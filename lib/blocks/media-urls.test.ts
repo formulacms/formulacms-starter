@@ -43,6 +43,14 @@ describe("readInIdGroups (VISITOR-LIMITS)", () => {
 })
 
 describe("refreshBlockImageUrls", () => {
+  it("drops stored URLs on explicit null while a failed-read fallback keeps them", async () => {
+    const blocks = [{ image: { storageId: "img_1", url: "/stale", alt: "Image" } }]
+    const suppressed = await refreshBlockImageUrls(blocks, async () => ({ img_1: null }))
+    expect(suppressed[0]?.image).toEqual({ storageId: "img_1", alt: "Image" })
+    expect(blocks[0]?.image.url).toBe("/stale")
+    expect(await refreshBlockImageUrls(blocks, async () => ({}))).toBe(blocks)
+  })
+
   it("gives image 101 of a 101-image page its fresh URL", async () => {
     const read = cappedStorageRead()
     const blocks = Array.from({ length: 101 }, (_, i) => ({

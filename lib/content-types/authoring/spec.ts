@@ -4,6 +4,7 @@ import {
   STAGING_ROW_FIELD_NAMES,
 } from "../../../convex/lib/pages/storageFields"
 import { POST_ONLY_SHARED_FIELDS } from "../../../convex/lib/definitions/check"
+import { pageHeadingFields } from "../../../convex/lib/contentTypes/perLanguageFields"
 
 export type ContentFieldSpec =
   | {
@@ -89,6 +90,7 @@ export type ContentFieldSpec =
     }
 
 export type ContentTypeCapabilitiesSpec = {
+  pageHeading: boolean
   blockBody: boolean
   revisions: boolean
   scheduling: boolean
@@ -467,14 +469,14 @@ function parseLabels(
 
 function parseCapabilities(value: unknown): ContentTypeCapabilitiesSpec {
   if (!isRecord(value)) fail("capabilities must be an object")
-  const keys: Array<keyof ContentTypeCapabilitiesSpec> = [
+  const keys = [
     "blockBody",
     "revisions",
     "scheduling",
     "presence",
     "requiresBodyContent",
-  ]
-  const result = {} as ContentTypeCapabilitiesSpec
+  ] as const
+  const result = { pageHeading: false } as ContentTypeCapabilitiesSpec
   for (const key of keys) {
     if (typeof value[key] !== "boolean") {
       fail(`capabilities.${key} must be boolean`)
@@ -558,6 +560,56 @@ function parseContentTypeSpec(value: unknown): ContentTypeSpec {
     value.localizedFields,
     "localizedFields"
   )
+  for (const field of Object.keys(pageHeadingFields)) {
+    if (field in localizedFields) {
+      fail(
+        `localizedFields.${field} is supplied by pageHeadingFields; do not hand-list it`
+      )
+    }
+  }
+  // Routable factory types own the Heading and browser Title. The Heading
+  // itself is supplied by pageHeadingFields in the emitted descriptor, never
+  // restated in a JSON spec. writePageHeading derives the plain card title.
+  if (value.routing !== undefined) {
+    capabilities.pageHeading = true
+    localizedFields.title ??= { kind: "text", public: true }
+    localizedFields.metaTitle ??= { kind: "text", optional: true, public: true }
+    localizedFields.metaDescription ??= {
+      kind: "text",
+      optional: true,
+      public: true,
+      config: { multiline: true },
+    }
+    // The public projector drops a private title, so the tab title would
+    // read "undefined"; a routed title must be public text.
+    if (
+      localizedFields.title.kind !== "text" ||
+      localizedFields.title.public !== true
+    ) {
+      fail("localizedFields.title must be a public text field")
+    }
+    if (localizedFields.metaTitle.kind !== "text") {
+      fail("localizedFields.metaTitle must be a text field")
+    }
+    // An empty Title falls back to the Heading, so it is never required.
+    if (
+      localizedFields.metaTitle.optional !== true ||
+      localizedFields.metaTitle.public !== true
+    ) {
+      fail(
+        "localizedFields.metaTitle must be optional and public: an empty Title falls back to the Heading"
+      )
+    }
+    if (
+      localizedFields.metaDescription.kind !== "text" ||
+      localizedFields.metaDescription.optional !== true ||
+      localizedFields.metaDescription.public !== true
+    ) {
+      fail(
+        "localizedFields.metaDescription must be optional and public text: it is a search field shown on the public page"
+      )
+    }
+  }
   for (const field of Object.keys(sharedFields)) {
     if (RESERVED_SHARED_FIELDS.has(field)) {
       fail(`sharedFields.${field} conflicts with a system field`)

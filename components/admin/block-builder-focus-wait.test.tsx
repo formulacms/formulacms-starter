@@ -76,7 +76,7 @@ afterEach(() => {
   })
 })
 
-async function renderFocusedRichTextField(generate?: FieldGenerate) {
+async function renderFocusedRichTextField(generate?: FieldGenerate, isStillCurrent?: () => boolean) {
   // Import after the module reset so the builder, the block definitions it
   // reads and the gated editor all come from the same fresh graph.
   const { blockDefs } = await import("@/convex/lib/blocks")
@@ -106,6 +106,7 @@ async function renderFocusedRichTextField(generate?: FieldGenerate) {
         blockId: block.id,
         fieldPath: FIELD_PATH,
         nonce: 1,
+        ...(isStillCurrent ? { isStillCurrent } : {}),
       }}
       generate={generate}
     />
@@ -170,6 +171,22 @@ describe("BlockBuilder focus for a lazily loaded editor", () => {
     expect(field.contains(document.activeElement)).toBe(true)
   })
 
+  it.each(["before the frame", "while the editor loads"] as const)(
+    "discards an expired checklist focus %s",
+    blockProfile([]),
+    async (phase) => {
+      let current = phase === "while the editor loads"
+      const isStillCurrent = vi.fn(() => current)
+      const { field } = await renderFocusedRichTextField(undefined, isStillCurrent)
+      await waitPastFixedRetry()
+      current = false
+      await act(async () => gate.release())
+      await waitFor(() => expect(field.querySelector("[contenteditable='true']")).not.toBeNull())
+      expect(isStillCurrent).toHaveReturnedWith(false)
+      expect(document.activeElement).toBe(document.body)
+    },
+  )
+
   it("does not take focus after the user has interacted elsewhere", blockProfile([]), async () => {
     const { field } = await renderFocusedRichTextField()
     await waitPastFixedRetry()
@@ -188,3 +205,8 @@ describe("BlockBuilder focus for a lazily loaded editor", () => {
     expect(document.activeElement).toBe(document.body)
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

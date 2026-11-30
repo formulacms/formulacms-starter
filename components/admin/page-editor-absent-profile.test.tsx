@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import type { ReactNode } from "react"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -25,9 +38,9 @@ const mocks = vi.hoisted(() => ({
     blockers: [],
     warnings: [
       {
-        code: "missing_seo_title",
+        code: "missing_seo_description",
         severity: "warning",
-        message: "Add an SEO title.",
+        message: "Add an SEO description.",
         locales: ["en"],
       },
     ],
@@ -79,9 +92,9 @@ vi.mock("convex/react", () => ({
         blockers: [],
         warnings: [
           {
-            code: "missing_seo_title",
+            code: "missing_seo_description",
             severity: "warning",
-            message: "Add an SEO title.",
+            message: "Add an SEO description.",
             locales: ["en"],
           },
         ],
@@ -104,9 +117,9 @@ vi.mock("convex/react", () => ({
             blockers: [],
             warnings: [
               {
-                code: "missing_seo_title",
+                code: "missing_seo_description",
                 severity: "warning",
-                message: "Add an SEO title.",
+                message: "Add an SEO description.",
                 locales: ["en"],
               },
             ],
@@ -138,9 +151,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -201,11 +217,11 @@ function localizedPage(): Page {
     updatedAt: 100,
     content: {
       en: {
-        title: "English title",
+        title: "English title", heading: headingDoc("English title"),
         blocks: [bodyBlock("block-en", "English body")],
       },
       fr: {
-        title: "Titre Français",
+        title: "Titre Français", heading: headingDoc("Titre Français"),
         blocks: [bodyBlock("block-fr", "Corps Français")],
       },
     },
@@ -252,9 +268,9 @@ describe("PageEditor all-off admin profile", () => {
       blockers: [],
       warnings: [
         {
-          code: "missing_seo_title",
+          code: "missing_seo_description",
           severity: "warning",
-          message: "Add an SEO title.",
+          message: "Add an SEO description.",
           locales: ["en"],
         },
       ],
@@ -290,11 +306,11 @@ describe("PageEditor all-off admin profile", () => {
   test("pulls another locale through the page-level Copy host", async () => {
     renderEditor()
 
-    expect(screen.getByTitle("Copy content between locales")).toBeEnabled()
+    expect(screen.getByTitle("Copy content between languages")).toBeEnabled()
     fireEvent.click(screen.getByRole("button", { name: /Copy from FR/i }))
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Page title")).toHaveValue("Titre Français")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Titre Français")
     })
     expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
       "Corps Français"
@@ -323,7 +339,7 @@ describe("PageEditor all-off admin profile", () => {
         "Copied EN content — review and save"
       )
     })
-    expect(screen.getByLabelText("Page title")).toHaveValue("English title")
+    expect(screen.getByLabelText("Heading")).toHaveValue("English title")
     expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
       "English body"
     )
@@ -412,3 +428,8 @@ describe("PageEditor all-off admin profile", () => {
     expect(mocks.confirm).not.toHaveBeenCalled()
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

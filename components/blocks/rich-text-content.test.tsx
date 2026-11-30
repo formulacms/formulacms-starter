@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { FeaturesIconGrid } from "./features-icon-grid"
 import { FaqSimple } from "./faq-simple"
-import { HeroWithImageCentered } from "./presentations/hero-with-image-centered"
 import { HeroAgency } from "./hero-agency"
 import { HeroWithImage } from "./hero-with-image"
 import { RichTextBody } from "./rich-text-body"
@@ -19,7 +18,30 @@ const ctx: BlockRenderContext = {
   locale: "en",
   defaultLocale: "en",
   pagePaths: {},
+  outline: { base: 2, pageHeading: "Page Heading", fields: {}, block: {} },
 }
+
+it.each([
+  ["fr", "« Un lieu accueillant »"],
+  ["en", "“A welcoming place”"],
+] as const)("%s blockquotes keep owner punctuation on the shared prose surface", (locale, text) => {
+  const value = JSON.stringify({ type: "doc", content: [{
+    type: "blockquote", content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  }] })
+  const container = document.createElement("div")
+  container.innerHTML = renderToStaticMarkup(<RichTextContent value={value} profile="full" ctx={{ ...ctx, locale }} />)
+  expect(container.firstElementChild).toHaveClass("prose")
+  expect(container.querySelector("blockquote")?.textContent).toBe(text)
+  // jsdom cannot compute pseudo-element content. Assert the shared CSS rule
+  // that overrides Typography's before/after marks instead.
+  const css = readFileSync("app/globals.css", "utf8")
+  const override = css.match(/\/\* rich-text-quotes:start \*\/[\s\S]*?\/\* rich-text-quotes:end \*\//)?.[0]
+  expect(override).toBeDefined()
+  expect(override).toContain("@layer utilities")
+  expect(override).toContain(".prose :where(blockquote p:first-of-type):not(:where(.not-prose, .not-prose *))::before,")
+  expect(override).toContain(".prose :where(blockquote p:last-of-type):not(:where(.not-prose, .not-prose *))::after {")
+  expect(override).toContain("content: none;")
+})
 
 describe("rich-text optional admin interception", () => {
   it("keeps public hero/body markup free of editing scaffolding", blockProfile([]), () => {
@@ -35,7 +57,7 @@ describe("rich-text optional admin interception", () => {
     expect(html).toContain("font-public-heading")
   })
 
-  it("passes explicit descriptor paths and the unchanged public node to admin interception", blockProfile([]), () => {
+  it("passes explicit descriptor paths and preserves public markup except for page.heading preview attributes", blockProfile([]), () => {
     const intercept = vi.fn(
       (
         field: Parameters<NonNullable<BlockRenderContext["previewRichText"]>>[0]
@@ -46,9 +68,16 @@ describe("rich-text optional admin interception", () => {
       <HeroAgency block={block} ctx={{ ...ctx, previewRichText: intercept }} />
     )
     const normal = renderToStaticMarkup(<HeroAgency block={block} ctx={ctx} />)
-    expect(intercepted).toBe(normal)
+    // PageHeading owns its preview hit target even when interception returns
+    // the node unchanged; the public render must still carry no preview data.
+    const expected = normal.replace(
+      /(<h2\b[^>]*)(>)/,
+      '$1 data-preview-field="page.heading" data-preview-inline-contract="title"$2'
+    )
+    expect(expected).not.toBe(normal)
+    expect(intercepted).toBe(expected)
     expect(intercept.mock.calls.map(([field]) => field.fieldPath)).toEqual([
-      "primary.title",
+      "page.heading",
       "primary.description",
     ])
     expect(
@@ -58,7 +87,7 @@ describe("rich-text optional admin interception", () => {
         field.profile,
       ])
     ).toEqual([
-      ["primary.title", "title", "inline"],
+      ["page.heading", "title", "inline"],
       ["primary.description", "basic", "basic"],
     ])
   })
@@ -81,7 +110,6 @@ for (const profileRow of [
   ["features-icon-grid", "items[0].body", "features-icon-grid"],
   ["hero-agency", "primary.description", "hero-agency"],
   ["hero-with-image", "primary.description", "hero-with-image"],
-  ["centered", "primary.description", undefined],
 ] as const) {
   it.each([profileRow])("%s %s inherits the existing field typography at the basic prose root", blockProfile([]),
     (type, path, overlay) => {
@@ -106,11 +134,6 @@ for (const profileRow of [
           <FeaturesIconGrid block={createSampleBlock(type)} ctx={context} />
         ) : type === "hero-agency" ? (
           <HeroAgency block={createSampleBlock(type)} ctx={context} />
-        ) : type === "centered" ? (
-          <HeroWithImageCentered
-            block={createSampleBlock("hero-with-image")}
-            ctx={context}
-          />
         ) : (
           <HeroWithImage block={createSampleBlock(type)} ctx={context} />
         )

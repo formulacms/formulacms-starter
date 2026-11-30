@@ -84,6 +84,32 @@ async function seedRule(
   })
 }
 
+async function publishTarget(owner: Caller, slug: string) {
+  const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
+  if (!settings?.homePageId) {
+    const homePageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      content: { en: { title: "Home", blocks: [] } },
+    })
+    await owner.run(async (ctx) => {
+      if (settings) await ctx.db.patch("siteSettings", settings._id, { homePageId })
+      else await ctx.db.insert("siteSettings", {
+        siteName: "Redirect fixture", siteUrl: "", defaultLocale: "en",
+        enabledLocales: ["en"], homePageId, updatedAt: 1,
+      })
+    })
+  }
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug, title: slug,
+    content: { en: { title: slug, blocks: [] } },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale: "en", expectedDraftGeneration: 1,
+    expectedSharedDraftGeneration: 1, expectedPublicGeneration: 0,
+    expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+}
+
 function redirectRows(t: App) {
   return t.run((ctx) => ctx.db.query("redirects").collect())
 }
@@ -131,6 +157,7 @@ describe("M01b Redirects private entries", () => {
     const owner = t.withIdentity(OWNER)
 
     await enableRedirectsForTest(owner)
+    await publishTarget(owner, "p2-new")
     const id = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p2-old",
       locale: "en",
@@ -184,7 +211,7 @@ describe("M01b Redirects public entries", () => {
     await seedRule(t, {
       fromPath: "/p3-unresolved",
       locale: "en",
-      toPath: "https://example.com/p3",
+      toPath: "/p3-unresolved-target",
       statusCode: 302,
     })
     await seedRule(t, {
@@ -227,7 +254,7 @@ describe("M01b Redirects public entries", () => {
         locale: "en",
       })
     ).resolves.toEqual({
-      destination: "https://example.com/p3",
+      destination: "/p3-unresolved-target",
       statusCode: 302,
     })
     await expect(
@@ -287,6 +314,7 @@ describe("M01b Redirects public entries", () => {
       const owner = t.withIdentity(OWNER)
       const unrelated = t.withIdentity(UNRELATED)
       await enableRedirectsForTest(owner)
+      await publishTarget(owner, "p4-new")
       const ruleId = await owner.mutation(api.cms.redirects.create, {
         fromPath: "/p4-old",
         locale: "en",
@@ -342,6 +370,7 @@ describe("M01b Redirects public entries", () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
+    await publishTarget(owner, "p5-new")
     const id = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p5-old",
       locale: "en",
@@ -361,10 +390,10 @@ describe("M01b Redirects public entries", () => {
       })
     })
 
-    // The broad resolver really fails here (counterexample C3 is live).
+    // EM-1: module preview no longer consults archived Email provider facts.
     await expect(
       owner.query(api.cms.modules.preview, { changes: [] })
-    ).rejects.toThrow("CMS_EMAIL_PROVIDER_MIGRATION_SOURCE_INVALID")
+    ).resolves.toMatchObject({blockers: []})
 
     await expect(
       t.query(api.cms.redirects.resolve, {

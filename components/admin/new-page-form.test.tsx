@@ -1,3 +1,4 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
@@ -12,15 +13,36 @@ const mocks = vi.hoisted(() => ({
   createPage: vi.fn(),
   error: vi.fn(),
   push: vi.fn(),
+  siteConfig: { enabledLocales: ["en"], defaultLocale: "en" },
   queryNames: [] as string[],
   stashPageDraftHandoff: vi.fn(),
   success: vi.fn(),
   requestedType: null as string | null,
   installedTypes: null as string[] | null,
-  importCallbacks: [] as ((data: MarkdownImportData) => void)[],
+  blockBody: true,
+  importCallbacks: [] as ((data: MarkdownImportData) => Promise<void>)[],
   usePaginatedQuery: vi.fn(),
   useQuery: vi.fn(),
 }))
+
+vi.mock("@/convex/lib/contentTypes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/convex/lib/contentTypes")>()
+  return {
+    ...actual,
+    get contentTypeDefs() {
+      return {
+        ...actual.contentTypeDefs,
+        page: {
+          ...actual.contentTypeDefs.page,
+          capabilities: {
+            ...actual.contentTypeDefs.page.capabilities,
+            blockBody: mocks.blockBody,
+          },
+        },
+      }
+    },
+  }
+})
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/convex/lib/blocks")>()
@@ -67,7 +89,7 @@ vi.mock("./import-markdown-dialog", () => ({
   ImportMarkdownDialog: ({
     onImport,
   }: {
-    onImport: (data: MarkdownImportData) => void
+    onImport: (data: MarkdownImportData) => Promise<void>
   }) => {
     mocks.importCallbacks.push(onImport)
     return null
@@ -98,6 +120,8 @@ describe("NewPageForm", () => {
     mocks.queryNames.length = 0
     mocks.requestedType = null
     mocks.installedTypes = null
+    mocks.blockBody = true
+    mocks.siteConfig = { enabledLocales: ["en"], defaultLocale: "en" }
     mocks.importCallbacks.length = 0
     mocks.usePaginatedQuery.mockReturnValue({
       loadMore: vi.fn(),
@@ -115,7 +139,7 @@ describe("NewPageForm", () => {
         }
       }
       if (name === "cms/settings:getSiteConfig") {
-        return { enabledLocales: ["en"], defaultLocale: "en" }
+        return mocks.siteConfig
       }
       if (name === "cms/roles:myPermissions") {
         return {
@@ -141,6 +165,7 @@ describe("NewPageForm", () => {
           <AdminModuleStateProvider>
             <NewPageForm
               aiWritingRouteData={{
+                pageCreation: null,
                 editorialCopy: null,
                 structuredOutlineMeta: null,
               }}
@@ -155,8 +180,9 @@ describe("NewPageForm", () => {
       expect(screen.getByRole("button", { name: "Create page" })).toBeEnabled()
       expect(screen.getByRole("button", { name: "Import .md" })).toBeEnabled()
       expect(
-        screen.queryByRole("button", { name: "Write page with AI" })
-      ).not.toBeInTheDocument()
+        screen.getByRole("button", { name: /^Create with Page creator/ })
+      ).toBeDisabled()
+      expect(screen.getByRole("link", { name: "Turn on AI" })).toHaveAttribute("href", "/admin/settings/modules")
       expect(mocks.queryNames).toContain("cms/modules:effective")
       for (const name of [
         "cms/aiSettings:status",
@@ -220,12 +246,13 @@ describe("NewPageForm", () => {
       const retainedImport = mocks.importCallbacks.at(-1)!
       expect(retainedImport).toBeTypeOf("function")
       mocks.installedTypes = [...installedTypes]
-      await act(async () =>
-        retainedImport({
+      await act(async () => {
+        await expect(retainedImport({
           title: "Imported",
+          heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })),
           body: '{"type":"doc","content":[]}',
-        })
-      )
+        })).rejects.toThrow()
+      })
       expect(mocks.createPage).not.toHaveBeenCalled()
       expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
       expect(mocks.push).not.toHaveBeenCalled()
@@ -240,11 +267,11 @@ describe("NewPageForm", () => {
     blockProfile(["rich-text-body"]),
     async (locale) => {
       renderForm(locale)
-      await act(async () =>
-        Reflect.apply(mocks.importCallbacks.at(-1)!, undefined, [
-          { title: "Invalid", body: null },
-        ])
-      )
+      await act(async () => {
+        await expect(Reflect.apply(mocks.importCallbacks.at(-1)!, undefined, [
+          { title: "Invalid", heading: JSON.stringify(buildPMDocForContract("Invalid", { contract: "title" })), body: null },
+        ])).rejects.toThrow()
+      })
       expect(mocks.createPage).not.toHaveBeenCalled()
       expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
       expect(mocks.push).not.toHaveBeenCalled()
@@ -255,25 +282,119 @@ describe("NewPageForm", () => {
   )
 
   test(
-    "preserves the Markdown draft handoff when Rich Text Body is installed",
+    "creates the saved Markdown body in one write without a draft handoff",
     blockProfile(["rich-text-body"]),
     async () => {
       renderForm()
       const imported = {
         title: "Imported",
+        heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })),
         body: '{"type":"doc","content":[]}',
       }
       await act(async () => mocks.importCallbacks.at(-1)!(imported))
       expect(mocks.createPage).toHaveBeenCalledOnce()
-      expect(mocks.stashPageDraftHandoff).toHaveBeenCalledWith("page-1", {
-        blocks: [
-          expect.objectContaining({
-            type: "rich-text-body",
-            primary: { body: imported.body },
-          }),
-        ],
-      })
-      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-1")
+      expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
+        content: { en: { title: imported.title, heading: imported.heading, blocks: [expect.objectContaining({
+          type: "rich-text-body", primary: { body: imported.body },
+        })] } },
+      }))
+      expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-1?locale=en")
+    }
+  )
+
+  test.each([["en", "fr"], ["fr", "en"]] as const)(
+    "creating %s content from %s admin opens the chosen language",
+    async (contentLocale, adminLocale) => {
+      mocks.siteConfig = { enabledLocales: ["en", "fr"], defaultLocale: adminLocale }
+      renderForm(adminLocale)
+      const messages = adminLocale === "fr" ? fr : en
+      fireEvent.change(screen.getByLabelText(messages.pages.newForm.languageLabel), { target: { value: contentLocale } })
+      fireEvent.change(screen.getByLabelText(adminLocale === "fr" ? "Titre" : "Title"), { target: { value: "Chosen language" } })
+      fireEvent.click(screen.getByRole("button", { name: adminLocale === "fr" ? "Créer : page" : "Create page" }))
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-1?locale=${contentLocale}`))
+      expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
+        defaultLocale: contentLocale, content: { [contentLocale]: { title: "Chosen language", blocks: [] } },
+      }))
+    }
+  )
+
+  test("hides Markdown import for a type without a block body", blockProfile(["rich-text-body"]), () => {
+    mocks.blockBody = false
+    renderForm()
+    expect(screen.queryByRole("button", { name: "Import .md" })).toBeNull()
+    expect(mocks.importCallbacks).toHaveLength(0)
+  })
+
+  test("a retained import callback refuses a type whose block body is unavailable", blockProfile(["rich-text-body"]), async () => {
+    renderForm()
+    const importMarkdown = mocks.importCallbacks.at(-1)!
+    mocks.blockBody = false
+    await act(async () => {
+      await expect(importMarkdown({ title: "Imported", heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })), body: '{"type":"doc","content":[]}' })).rejects.toThrow()
+    })
+    expect(mocks.createPage).not.toHaveBeenCalled()
+    expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
+  })
+
+  test("two import submissions before a render create only once", blockProfile(["rich-text-body"]), async () => {
+    renderForm()
+    const importMarkdown = mocks.importCallbacks.at(-1)!
+    const data = { title: "Imported", heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })), body: '{"type":"doc","content":[]}' }
+    await act(async () => {
+      const first = importMarkdown(data)
+      const second = importMarkdown(data)
+      await Promise.all([first, second])
+    })
+    expect(mocks.createPage).toHaveBeenCalledOnce()
+    expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledOnce()
+  })
+
+  test("a rejected import propagates without navigation and can be retried", blockProfile(["rich-text-body"]), async () => {
+    mocks.createPage.mockRejectedValueOnce(new Error("write refused"))
+    renderForm()
+    const data = { title: "Imported", heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })), body: '{"type":"doc","content":[]}' }
+    await act(async () => {
+      await expect(mocks.importCallbacks.at(-1)!(data)).rejects.toThrow("write refused")
+    })
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.success).not.toHaveBeenCalled()
+    expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith(en.pages.newForm.markdownImportFailed)
+    await act(async () => mocks.importCallbacks.at(-1)!(data))
+    expect(mocks.createPage).toHaveBeenCalledTimes(2)
+    expect(mocks.push).toHaveBeenCalledOnce()
+  })
+
+  test("double-clicking ordinary Create page creates only once", async () => {
+    renderForm()
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Ordinary page" } })
+    const create = screen.getByRole("button", { name: "Create page" })
+    await act(async () => {
+      fireEvent.click(create)
+      fireEvent.click(create)
+    })
+    await waitFor(() => expect(mocks.createPage).toHaveBeenCalledOnce())
+    expect(mocks.push).toHaveBeenCalledOnce()
+  })
+
+  test(
+    "Markdown imported from French admin opens the creation language",
+    blockProfile(["rich-text-body"]),
+    async () => {
+      mocks.siteConfig = { enabledLocales: ["en", "fr"], defaultLocale: "fr" }
+      renderForm("fr")
+      fireEvent.change(screen.getByLabelText(fr.pages.newForm.languageLabel), { target: { value: "en" } })
+      await act(async () => mocks.importCallbacks.at(-1)!({ title: "English import", heading: JSON.stringify(buildPMDocForContract("English import", { contract: "title" })), body: '{"type":"doc","content":[]}' }))
+      expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
+        defaultLocale: "en",
+        content: { en: { title: "English import", heading: JSON.stringify(buildPMDocForContract("English import", { contract: "title" })), blocks: [expect.objectContaining({
+          type: "rich-text-body", primary: { body: '{"type":"doc","content":[]}' },
+        })] } },
+      }))
+      expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-1?locale=en")
     }
   )
 
@@ -297,7 +418,7 @@ describe("NewPageForm", () => {
       expect(screen.getByRole("button", { name: "Create page" })).toBeDisabled()
       expect(screen.queryByRole("button", { name: "Starter hero" })).toBeNull()
       expect(
-        screen.queryByRole("button", { name: "Write page with AI" })
+        screen.queryByRole("button", { name: "Create with Page creator" })
       ).toBeNull()
     }
   )

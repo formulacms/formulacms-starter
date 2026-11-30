@@ -1,3 +1,4 @@
+import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { blockProfile } from "@/test-utils/block-profile"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
@@ -11,7 +12,6 @@ import {
   createSampleBlock,
 } from "@/lib/blocks/sample"
 import { HeroWithImage } from "@/components/blocks/hero-with-image"
-import { HeroWithImageCentered } from "@/components/blocks/presentations/hero-with-image-centered"
 import { BlockSimDevPage } from "./dev-page"
 
 const site = vi.hoisted(() => ({ defaults: {} }))
@@ -59,7 +59,7 @@ beforeEach(() => {
     Reflect.deleteProperty(site.defaults, key)
 })
 
-function configure(id = "centered", stale = false) {
+function configure(id = "default", stale = false) {
   Object.assign(site.defaults, {
     "hero-with-image": {
       id,
@@ -67,7 +67,7 @@ function configure(id = "centered", stale = false) {
         ? "sha256:stale-contract"
         : catalog.contractDigests["hero-with-image"],
       presentationContractSha256: catalog.entries.find(
-        (entry) => entry.type === "hero-with-image" && entry.id === "centered"
+        (entry) => entry.type === "hero-with-image" && entry.id === "default"
       )!.contractSha256,
     },
   })
@@ -88,7 +88,7 @@ function renderedSection(markup: string) {
     .querySelector("section")?.outerHTML
 }
 
-function expectedSection(centered = false) {
+function expectedSection() {
   const block = createSampleBlock("hero-with-image") as HeroWithImageBlock
   const ctx = {
     locale: "en",
@@ -96,24 +96,20 @@ function expectedSection(centered = false) {
     pagePaths: {},
     relationCards: createSampleRelationCards([block]),
     presentationCatalog: catalog,
+    outline: resolvePageOutline({ blocks: [block], locale: "en", mode: "section" }).fieldsByBlockId[block.id],
   }
   return renderedSection(
     renderToStaticMarkup(
-      centered ? (
-        <HeroWithImageCentered block={block} ctx={ctx} />
-      ) : (
-        <HeroWithImage block={block} ctx={ctx} />
-      )
+      <HeroWithImage block={block} ctx={ctx} />
     )
   )
 }
 
 describe("new: simulator thumbnail presentation resolution", () => {
-  test("configured default renders the owned centered presentation", blockProfile(["hero-with-image"]), async () => {
+  test("configured Default renders the owned Default presentation", blockProfile(["hero-with-image"]), async () => {
     configure()
     const section = renderedSection(await renderRoute("thumb"))
-    expect(section).toBe(expectedSection(true))
-    expect(section).not.toBe(expectedSection())
+    expect(section).toBe(expectedSection())
     expect(readBlockPresentationCatalog).toHaveBeenCalledOnce()
   })
 
@@ -127,11 +123,11 @@ describe("new: simulator thumbnail presentation resolution", () => {
   })
 
   test("stale configured contract falls back to legacy", blockProfile(["hero-with-image"]), async () => {
-    configure("centered", true)
+    configure("default", true)
     expect(renderedSection(await renderRoute("thumb"))).toBe(expectedSection())
   })
 
-  test("qualified catalog cannot hide an absent Type", blockProfile(["hero-with-image"]), async () => {
+  test("an unavailable Type is omitted from the public thumbnail", blockProfile(["hero-with-image"]), async () => {
     configure()
     vi.mocked(readBlockPresentationCatalog).mockResolvedValueOnce({
       ...catalog,
@@ -139,7 +135,7 @@ describe("new: simulator thumbnail presentation resolution", () => {
         (type) => type !== "hero-with-image"
       ),
     })
-    await expect(renderRoute("thumb")).rejects.toThrow("type-unavailable")
+    expect(renderedSection(await renderRoute("thumb"))).toBeUndefined()
   })
 
   test("ordinary bare workbench keeps its own legacy dispatch", blockProfile(["hero-with-image"]), async () => {

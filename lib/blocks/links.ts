@@ -34,6 +34,18 @@ export type BlockRenderContext = {
    * no further prefixing and don't trigger a 308 redirect.
    */
   pagePaths: Record<string, string>
+  /** Public rendering suppresses unresolved internal links; admin previews do not. */
+  publicLinksOnly?: boolean
+  /** Effective module visibility from the server or committed admin snapshot. */
+  moduleAvailability?: Readonly<Record<string, boolean>>
+  /** Private draft render: form interactions must never dispatch submissions. */
+  isPreview?: boolean
+  /**
+   * Stable locale-prefixed form address ("/en/contact" or "/fr/contact"),
+   * independent of the default language. Forms use it for their permalink and
+   * sourcePath. Set by the public route only; admin previews omit it.
+   */
+  publicPath?: string
   /**
    * Map of related page id -> depth-1 card projection. `null` means the stored
    * relation is dangling or points at content hidden for this render mode.
@@ -184,20 +196,7 @@ export function collectPageIds(blocks: Block[]): Id<"pages">[] {
 function collectFromValue(value: unknown, out: Set<string>): void {
   if (value == null) return
   if (typeof value === "string") {
-    // Rich-text fields are stored as PM-JSON strings; walk for link marks.
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(value)
-    } catch {
-      return
-    }
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { type?: unknown }).type === "doc"
-    ) {
-      collectFromPMNode(parsed, out)
-    }
+    collectRichTextPageIds(value, out)
     return
   }
   if (Array.isArray(value)) {
@@ -218,20 +217,38 @@ function collectFromValue(value: unknown, out: Set<string>): void {
   }
 }
 
-function collectFromPMNode(node: unknown, out: Set<string>): void {
-  if (typeof node !== "object" || node === null) return
-  const n = node as { marks?: unknown; content?: unknown }
-  if (Array.isArray(n.marks)) {
-    for (const m of n.marks) {
-      if (typeof m !== "object" || m === null) continue
-      const mark = m as { type?: unknown; attrs?: Record<string, unknown> }
-      if (mark.type === "link") {
-        const pageId = mark.attrs?.pageId
-        if (typeof pageId === "string" && pageId.length > 0) out.add(pageId)
-      }
+/** Collect page IDs only from link marks in a declared rich-text document. */
+export function collectRichTextPageIds(value: unknown, out: Set<string>): void {
+  let document = value
+  if (typeof value === "string") {
+    try {
+      document = JSON.parse(value)
+    } catch {
+      return
     }
   }
-  if (Array.isArray(n.content)) {
-    for (const child of n.content) collectFromPMNode(child, out)
+  if (document && typeof document === "object" &&
+      (document as { type?: unknown }).type === "doc") {
+    visitProseMirrorNodes(document, (node) => {
+      if (!Array.isArray(node.marks)) return
+      for (const mark of node.marks) {
+        if (!mark || typeof mark !== "object") continue
+        const { type, attrs } = mark as { type?: unknown; attrs?: Record<string, unknown> }
+        if (type === "link" && typeof attrs?.pageId === "string" && attrs.pageId.length > 0) {
+          out.add(attrs.pageId)
+        }
+      }
+    })
+  }
+}
+
+export function visitProseMirrorNodes(
+  node: unknown, visit: (node: Record<string, unknown>) => void
+): void {
+  if (!node || typeof node !== "object") return
+  const record = node as Record<string, unknown>
+  visit(record)
+  if (Array.isArray(record.content)) {
+    for (const child of record.content) visitProseMirrorNodes(child, visit)
   }
 }

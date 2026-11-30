@@ -75,7 +75,6 @@ const storedBlock: Block = {
       "url": "/block-samples/hero-with-image.webp",
       "width": 1500
     },
-    "title": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"People who care about your growth\"}]}]}"
   },
   "type": "hero-with-image"
 }

@@ -28,9 +28,9 @@ describe("buildPageReadinessSuggestions", () => {
         ],
         warnings: [
           {
-            code: "missing_seo_title",
+            code: "missing_seo_description",
             severity: "warning",
-            message: "Add an SEO title.",
+            message: "Add an SEO description.",
             locales: ["en"],
           },
           {
@@ -50,10 +50,35 @@ describe("buildPageReadinessSuggestions", () => {
     )
 
     expect(suggestions).toEqual([
-      { id: "focus-title", label: "Add title", locale: "en" },
+      { id: "focus-title", label: "Add title", locale: "en", item: expect.objectContaining({ code: "missing_default_locale_title" }) },
       { id: "open-content", label: "Review content", locale: "fr" },
       { id: "generate-meta", label: "Generate SEO suggestion", locale: "en" },
       { id: "review-locale", label: "Review FR content", locale: "fr" },
+    ])
+  })
+
+  // fix12: the open tab's own missing version opens a language with content
+  // instead of "Review EN content" (which reopens the same tab); another
+  // language's missing version keeps its review step.
+  it("an absent open tab links to its source language", () => {
+    const absentLanguage = {
+      text: "This page has no English version yet. Write it here.",
+      source: { locale: "fr", name: "French", href: "/admin/pages/page-1?locale=fr" },
+    }
+    const suggestions = buildPageReadinessSuggestions(
+      checklist({
+        blockers: [
+          { code: "missing_enabled_locale_translation", severity: "blocker", message: absentLanguage.text, locales: ["en"], absentLanguage },
+        ],
+        warnings: [
+          { code: "missing_enabled_locale_translation", severity: "warning", message: "Add DE content.", locales: ["de"] },
+        ],
+      }),
+      { canGenerateMeta: false }
+    )
+    expect(suggestions).toEqual([
+      { id: "open-locale", label: "Open French", locale: "fr", href: "/admin/pages/page-1?locale=fr" },
+      { id: "review-locale", label: "Review DE content", locale: "de" },
     ])
   })
 
@@ -62,9 +87,9 @@ describe("buildPageReadinessSuggestions", () => {
       checklist({
         warnings: [
           {
-            code: "missing_seo_title",
+            code: "missing_seo_description",
             severity: "warning",
-            message: "Add an SEO title.",
+            message: "Add an SEO description.",
             locales: ["en"],
           },
         ],
@@ -95,5 +120,45 @@ describe("buildPageReadinessSuggestions", () => {
     expect(suggestions).toEqual([
       { id: "add-content", label: "Add content", locale: "en" },
     ])
+  })
+})
+
+it("offers Heading repair in the affected language", () => {
+  expect(
+    buildPageReadinessSuggestions(
+      checklist({
+        blockers: [
+          {
+            code: "missing_heading",
+            severity: "blocker",
+            message: "Missing Heading",
+            locales: ["fr"],
+          },
+        ],
+      }),
+      { canGenerateMeta: false }
+    )
+  ).toEqual([{ id: "focus-title", label: "Add heading", locale: "fr", item: expect.objectContaining({ code: "missing_heading" }) }])
+})
+
+it("routes a misplaced opener to content review", () => {
+  const checklist = {
+    canPublish: false,
+    blockers: [
+      {
+        code: "opener_not_first",
+        severity: "blocker",
+        message: "Move it",
+        locales: ["fr"],
+      },
+    ],
+    warnings: [],
+  } as PrePublishChecklist
+  expect(
+    buildPageReadinessSuggestions(checklist, { canGenerateMeta: false })
+  ).toContainEqual({
+    id: "open-content",
+    label: "Review content",
+    locale: "fr",
   })
 })

@@ -339,3 +339,8 @@ test("history restore keeps the same-type holder suffix hidden for posts", async
   expect(String(mocks.success.mock.calls[0]![0])).toContain("Existing post")
   expect(String(mocks.success.mock.calls[0]![0])).not.toContain("(Post)")
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

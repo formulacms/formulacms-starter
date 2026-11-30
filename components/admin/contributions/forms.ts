@@ -1,13 +1,14 @@
+import { FORMS_BROWSER_PARTICIPANT } from "@/components/admin/submissions/forms-participant"
 import type { ComponentType } from "react"
 import type { LucideIcon } from "lucide-react"
 
 /** System-owned browser contract for the optional Submissions navigation item. */
 export type AdminFormsNavigationItem = Readonly<{
-  name: "Submissions"
+  name: "Inbox"
   href: "/admin/submissions"
   icon: LucideIcon
   keywords: string[]
-  moduleId: "forms"
+  moduleId: "inbox"
 }>
 
 /** Neutral sidebar inputs for the `admin.sidebar-status` slot. */
@@ -22,6 +23,6 @@ export type AdminFormsBrowserBinding = Readonly<{
   SidebarStatus: ComponentType<AdminFormsSidebarStatusProps>
 }>
 
-/** Community installs no M08 participant. Keep this a literal empty binding. */
+/** Installed Inbox contribution; visibility follows committed module state. */
 export const ADMIN_FORMS_BROWSER_BINDING: AdminFormsBrowserBinding | null =
-  null
+  FORMS_BROWSER_PARTICIPANT

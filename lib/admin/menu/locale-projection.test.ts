@@ -2,7 +2,10 @@ import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
 import { describe, expect, test } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import { localizeCanonicalNav } from "@/convex/lib/menu/canonical"
-import type { NavItem } from "@/convex/lib/menu"
+import { mapCanonicalMenuTargets, type NavItem, type Target } from "@/convex/lib/menu"
+import { convexTest } from "@/convexTestWithExplicitAdmin"
+import schema from "@/convex/schema"
+import { api } from "@/convex/_generated/api"
 import {
   mergeLocale,
   projectLocale,
@@ -286,8 +289,9 @@ for (const region of ["main", "footer"] as const) {
       }
       const projection = projectLocale(
         nav,
-        mode === "copy-empty" ? "fr" : "en",
-        "fr"
+        "en",
+        "fr",
+        mode === "copy-empty" ? "fr" : "en"
       )
       const edited =
         region === "main"
@@ -357,4 +361,169 @@ test("blank default optional text stays absent while other-locale optional text 
   const nextDraft = projectLocale(result, "en", "en")
   legacyPanel(nextDraft[0]!.panel!).sections[0]!.heading = ""
   expect(legacyPanel(replaceDefaultLocale(result, "en", nextDraft)[0]!.panel!).sections[0]).not.toHaveProperty("heading")
+})
+
+describe("external address locale projection", () => {
+  function addresses(): NavItem[] {
+    const target = { type: "external" as const, url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/aide", nl: "https://partner.example.com/hulp" } }
+    return [{ id: "partner", label: { en: "Partner", fr: "Partenaire" }, target, panel: {
+      layout: "columns", columns: [{ id: "column", sections: [
+        { id: "group", kind: "linkGroup", links: [{ id: "link", label: { en: "Link", fr: "Lien" }, target }] },
+        { id: "feature", kind: "featured", heading: { en: "Feature" }, link: { label: { en: "Open" }, target } },
+        { id: "recent", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label: { en: "All" }, target } },
+      ] }], footer: { sections: [{ id: "footer", kind: "featured", heading: { en: "Footer" }, link: { label: { en: "Open" }, target } }] },
+    } }]
+  }
+
+  test.each(["main", "footer"] as const)("Copy from EN keeps a decorative image in the public French %s while French and Dutch addresses survive", async (region) => {
+    const canonical = addresses()
+    const panel = canonical[0]!.panel
+    if (!panel || !("layout" in panel)) throw new Error("Expected column panel")
+    const section = region === "main" ? panel.columns[0]!.sections[1]! : panel.footer!.sections[0]!
+    if (section.kind !== "featured") throw new Error("Expected featured section")
+    section.image = { url: "https://example.com/decorative.jpg", alt: { en: "" } }
+    const copied = projectLocale(canonical, "fr", "en", "en")
+    expect(copied[0]!.label).toBe("Partner")
+    const merged = mergeLocale(canonical, "fr", copied)
+    let checked = 0
+    mapCanonicalMenuTargets(merged, (target) => {
+      expect(target).toMatchObject({ localizedUrls: { fr: "https://partner.example.com/aide", nl: "https://partner.example.com/hulp" } })
+      checked += 1
+      return target
+    })
+    expect(checked).toBe(5)
+    const reloaded: NavItem[] = JSON.parse(JSON.stringify(merged))
+    const savedPanel = reloaded[0]!.panel
+    if (!savedPanel || !("layout" in savedPanel)) throw new Error("Expected column panel")
+    const savedSection = region === "main" ? savedPanel.columns[0]!.sections[1]! : savedPanel.footer!.sections[0]!
+    expect(savedSection).toMatchObject({ image: { alt: { en: "", fr: "" } } })
+    expect(localizeCanonicalNav(reloaded, "fr")[0]!.target).toMatchObject({ localizedUrls: { fr: "https://partner.example.com/aide" } })
+    expect(projectLocale(reloaded, "fr", "en")[0]!.target).toMatchObject({ localizedUrls: { fr: "https://partner.example.com/aide" } })
+    // Exercise registered persistence and the signed-out public link resolver.
+    const identity = { subject: "menu-copy-owner", tokenIdentifier: "menu-copy-owner" }
+    const t = convexTest({ schema, modules: import.meta.glob("../../../convex/**/*.ts"), ownerIdentity: identity })
+    const owner = t.withIdentity(identity)
+    await owner.mutation(api.cms.settings.bootstrapInstallation, { siteName: "Copy addresses", timezone: "UTC", defaultLocale: "en" })
+    const changes = [{ moduleId: "multilingual", enabled: true }]
+    const preview = await owner.query(api.cms.modules.preview, { changes })
+    await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+    const { commandTokens } = await owner.query(api.cms.multilingual.getMultilingualState, {})
+    await owner.mutation(api.cms.multilingual.addSiteLanguage, {
+      locale: "fr", expectedSettingsUpdatedAt: commandTokens.settingsUpdatedAt!,
+      expectedModuleConfigurationVersion: commandTokens.moduleConfigurationVersion,
+      expectedAuthorityVersion: commandTokens.authorityVersion,
+    })
+    await t.run((ctx) => ctx.db.insert("menus", { slug: "primary", nav: canonical, updatedAt: 1 }))
+    const stored = await owner.query(api.cms.menus.getCanonical, { slug: "primary" })
+    await owner.mutation(api.cms.menus.saveCanonical, { slug: "primary", locale: "fr", nav: reloaded, expectedUpdatedAt: stored!.updatedAt })
+    const { languageVersion } = await t.query(api.cms.settings.getSiteConfig, {})
+    const publicMenu = await t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale: "fr", languageVersion })
+    expect(publicMenu!.nav[0]!.target).toMatchObject({ url: "https://partner.example.com/aide" })
+    const publicPanel = publicMenu!.nav[0]!.panel
+    if (!publicPanel || !("layout" in publicPanel)) throw new Error("Expected public column panel")
+    const publicSections = region === "main" ? publicPanel.columns[0]!.sections : publicPanel.footer!.sections
+    expect(publicSections).toContainEqual(expect.objectContaining({
+      id: section.id, heading: region === "main" ? "Feature" : "Footer",
+      image: expect.objectContaining({ alt: "" }),
+      link: expect.objectContaining({ target: expect.objectContaining({ url: "https://partner.example.com/aide" }) }),
+    }))
+  })
+
+  test.each([false, true])("default switch ignores and strips FR overrides (keep Dutch: %s)", (keepDutch) => {
+    const original = addresses()
+    const originalPanel = original[0]!.panel
+    if (!originalPanel || !("layout" in originalPanel)) throw new Error("Expected column panel")
+    originalPanel.footer!.sections.push({
+      id: "legacy-feature", kind: "featured", heading: { en: "Feature", fr: "À la une" },
+      target: original[0]!.target,
+    })
+    const canonical = mapCanonicalMenuTargets(original, (target) => {
+      if (target.type !== "external" || keepDutch) return target
+      return { ...target, localizedUrls: { fr: "https://partner.example.com/aide" } }
+    })
+    const draft = projectLocale(canonical, "fr", "fr")
+    const panel = draft[0]!.panel
+    if (!panel || !("layout" in panel)) throw new Error("Expected column panel")
+    const sections = [...panel.columns.flatMap((column) => column.sections), ...(panel.footer?.sections ?? [])]
+    const targets = [draft[0]!.target, ...sections.flatMap((section): (Target | undefined)[] => {
+      if (section.kind === "linkGroup") return section.links.map((link) => link.target)
+      if (section.kind === "dynamicList") return [section.seeAll?.target]
+      return [section.link?.target ?? section.target]
+    })]
+    expect(targets).toHaveLength(6)
+    for (const target of targets) {
+      if (target?.type !== "external") throw new Error("Expected external target")
+      expect(target.localizedUrls).toEqual({})
+      expect(target.url).toBe("https://partner.example.com/help")
+      target.url = "https://partner.example.com/nouvelle-aide"
+    }
+    let checked = 0
+    mapCanonicalMenuTargets(replaceDefaultLocale(canonical, "fr", draft), (target) => {
+      expect(target).toEqual({
+        type: "external", url: "https://partner.example.com/nouvelle-aide",
+        ...(keepDutch ? { localizedUrls: { nl: "https://partner.example.com/hulp" } } : {}),
+      })
+      checked += 1
+      return target
+    })
+    expect(checked).toBe(6)
+  })
+
+  test("French edits reach every nested target and preserve other-language addresses", () => {
+    const canonical = addresses()
+    const draft = projectLocale(canonical, "fr", "en")
+    const panel = draft[0]!.panel
+    if (!panel || !("layout" in panel)) throw new Error("Expected column panel")
+    const sections = [...panel.columns.flatMap((column) => column.sections), ...(panel.footer?.sections ?? [])]
+    const targets = [draft[0]!.target, ...sections.flatMap((section): (Target | undefined)[] => {
+      if (section.kind === "linkGroup") return section.links.map((link) => link.target)
+      if (section.kind === "dynamicList") return [section.seeAll?.target]
+      return [section.link?.target ?? section.target]
+    })]
+    expect(targets).toHaveLength(5)
+    for (const target of targets) {
+      if (target?.type !== "external") throw new Error("Expected external target")
+      expect(target.localizedUrls).toEqual({ fr: "https://partner.example.com/aide" })
+      target.localizedUrls = { fr: "https://partner.example.com/fr-new" }
+    }
+    const merged = mergeLocale(canonical, "fr", draft)
+    mapCanonicalMenuTargets(merged, (target) => {
+      expect(target).toMatchObject({ localizedUrls: { fr: "https://partner.example.com/fr-new", nl: "https://partner.example.com/hulp" } })
+      return target
+    })
+    expect(replaceDefaultLocale(merged, "en", projectLocale(merged, "en", "en"))).toEqual(merged)
+  })
+
+  test("FR round trip scopes every nested override and EN keeps all other languages", () => {
+    const canonical = addresses()
+    const draft = projectLocale(canonical, "fr", "en")
+    const target = draft[0]!.target
+    expect(target).toEqual({ type: "external", url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/aide" } })
+    if (target?.type !== "external") throw new Error("Expected external target")
+    target.localizedUrls = { fr: "https://partner.example.com/fr-new" }
+    const merged = mergeLocale(canonical, "fr", draft)
+    expect(merged[0]!.target).toEqual({ type: "external", url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/fr-new", nl: "https://partner.example.com/hulp" } })
+    expect(merged[0]!.panel).toEqual(canonical[0]!.panel)
+    const english = projectLocale(merged, "en", "en")
+    english[0]!.target = { type: "external", url: "https://partner.example.com/new" }
+    const replaced = replaceDefaultLocale(merged, "en", english)
+    expect(replaced[0]!.target).toEqual({ type: "external", url: "https://partner.example.com/new", localizedUrls: { fr: "https://partner.example.com/fr-new", nl: "https://partner.example.com/hulp" } })
+    expect(replaced[0]!.panel).toEqual(merged[0]!.panel)
+  })
+
+  test("clearing the French address removes it and keeps Dutch", () => {
+    const canonical = addresses()
+    const draft = projectLocale(canonical, "fr", "en")
+    const target = draft[0]!.target
+    if (target?.type !== "external") throw new Error("Expected external target")
+    target.localizedUrls = { fr: "" }
+    expect(mergeLocale(canonical, "fr", draft)[0]!.target).toEqual({ type: "external", url: "https://partner.example.com/help", localizedUrls: { nl: "https://partner.example.com/hulp" } })
+  })
+
+  test.each(["url", "type"])("locale projection refuses a shared %s change", (change) => {
+    const canonical = addresses()
+    const draft = projectLocale(canonical, "fr", "en")
+    draft[0]!.target = change === "url" ? { type: "external", url: "https://other.example.com" } : { type: "placeholder" }
+    expect(() => mergeLocale(canonical, "fr", draft)).toThrow(/shared structure or targets/)
+  })
 })

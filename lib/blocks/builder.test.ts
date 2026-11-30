@@ -18,8 +18,6 @@ describe("createDefaultBlock", () => {
     const hero = createInstalledDefaultBlock("hero-agency")
     expect(hero.primary).toEqual({
       eyebrow: "",
-      title:
-        '{"type":"doc","content":[{"type":"heading","attrs":{"level":2}}]}',
       description: '{"type":"doc","content":[{"type":"paragraph"}]}',
     })
   })
@@ -32,9 +30,9 @@ describe("createDefaultBlock", () => {
       (b as { items: unknown[] }).items
     )
     // Mutating one must not leak into the other.
-    ;(a.primary as { title: string }).title = "changed"
-    expect((b.primary as { title: string }).title).toBe(
-      '{"type":"doc","content":[{"type":"heading","attrs":{"level":2}}]}'
+    ;(a.primary as { description: string }).description = "changed"
+    expect((b.primary as { description: string }).description).toBe(
+      '{"type":"doc","content":[{"type":"paragraph"}]}'
     )
   })
 })
@@ -54,9 +52,7 @@ describe("block picker taxonomy", () => {
 
   test("homes shipped forms and body copy outside the misc fallback", blockProfile(["rich-text-body"]), () => {
     expect(BLOCK_METADATA["rich-text-body"]!.group).toBe("body-copy")
-    // FR2b rows S and F: the Community blueprint registers neither
-    // `contact-form` nor `site-search`, so look them up through a widened key
-    // and check each where it is registered.
+    // Form ships; Search metadata is available only in explicitly widened profiles.
     const optionalMetadata: Partial<Record<string, BlockMetadata>> =
       BLOCK_METADATA
     for (const [type, group] of [

@@ -31,8 +31,8 @@ vi.mock("convex/react", () => ({
   useMutation: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     if (name === "email:saveEmailProviderConfiguration") return mocks.save
-    if (name === "email:enableEmailProvider") return mocks.enable
-    if (name === "email:disableEmailProvider") return mocks.disable
+    if (name === "email:selectEmailProvider") return mocks.enable
+    if (name === "email:deselectEmailProvider") return mocks.disable
     if (name === "cms/owner:setNotificationEmail") {
       return mocks.setNotificationEmail
     }
@@ -68,6 +68,7 @@ const catalogue = [
     label: "SMTP",
     description: "Send email through your own mail server with SMTP.",
     registered: true,
+    moduleEnabled: true,
     bundled: true,
     documentationUrl: "https://nodemailer.com/smtp",
     environment: [
@@ -83,6 +84,7 @@ const catalogue = [
     label: "Resend",
     description: "Transactional email delivery through Resend.",
     registered: true,
+    moduleEnabled: true,
     bundled: true,
     documentationUrl: "https://resend.com/docs",
     environment: [{ name: "RESEND_API_KEY", required: true, present: true }],
@@ -94,6 +96,7 @@ const catalogue = [
     description:
       "Register a reviewed provider implementation in this application build.",
     registered: false,
+    moduleEnabled: false,
     bundled: false,
     documentationUrl:
       "https://github.com/formulacms/formulacms-starter/blob/main/docs/starter/operations.md#register-another-email-provider",
@@ -110,6 +113,7 @@ function emailSettings(
     activeProviderId: null,
     readiness: "fallback",
     configurationVersion: 0,
+    testRequired: false,
     ...overrides,
   }
 }
@@ -232,34 +236,30 @@ describe("EmailSettings first visit (step 1)", () => {
     expect(list().querySelectorAll("[data-provider]")).toHaveLength(3)
     for (const id of ["smtp", "resend"]) {
       const row = within(listRow(id))
-      const badge = row.getByText("Inactive")
-      expect(badge).toHaveAttribute("data-variant", "outline")
-      expect(row.getByRole("checkbox")).not.toBeChecked()
-      expect(row.getByText("Disabled")).toBeInTheDocument()
+      expect(row.getByRole("radio", { name: `Send with ${id === "smtp" ? "SMTP" : "Resend"}` })).not.toBeChecked()
+      expect(row.getByText(`Send with ${id === "smtp" ? "SMTP" : "Resend"}`)).toBeInTheDocument()
     }
     const more = within(listRow("custom"))
     expect(more.getByText("More providers")).toBeInTheDocument()
     expect(
       more.getByText("Add another provider with a small code change.")
     ).toBeInTheDocument()
-    expect(more.queryByRole("checkbox")).not.toBeInTheDocument()
+    expect(more.queryByRole("radio")).not.toBeInTheDocument()
     expect(more.queryByText("Inactive")).not.toBeInTheDocument()
     expect(screen.queryByText("Default")).not.toBeInTheDocument()
     expect(screen.queryByText("Included")).not.toBeInTheDocument()
 
     const detail = within(panel())
-    expect(
-      detail.getByRole("checkbox", { name: "Turn SMTP on or off" })
-    ).not.toBeChecked()
+    expect(detail.queryByRole("radio")).not.toBeInTheDocument()
     expect(
       within(listRow("smtp")).getByText(
         "Send through any mail server: a Gmail account, your own host or a mail service."
       )
     ).toBeInTheDocument()
     expect(detail.getByTestId("provider-state-line")).toHaveTextContent(
-      "SMTP is disabled. Enable it to use it for your site's email."
+      "SMTP is not selected. Select it above to send your site’s email."
     )
-    expect(detail.getByText("Not checked")).toBeInTheDocument()
+    expect(detail.getByText("Not verified")).toBeInTheDocument()
     expect(
       Array.from(
         detail.getByTestId("setting-names").querySelectorAll("code")
@@ -286,7 +286,7 @@ describe("EmailSettings first visit (step 1)", () => {
       .querySelectorAll("code")) {
       expect(node).toHaveClass("text-muted-foreground")
     }
-    expect(detail.getByText("Not checked")).toHaveClass(
+    expect(detail.getByText("Not verified")).toHaveClass(
       "text-muted-foreground"
     )
     expect(testButton()).toBeDisabled()
@@ -340,7 +340,7 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
   test("enables a provider at once when nothing is enabled", async () => {
     renderEmailSettings()
 
-    fireEvent.click(within(listRow("resend")).getByRole("checkbox"))
+    fireEvent.click(within(listRow("resend")).getByRole("radio"))
 
     await waitFor(() =>
       expect(mocks.enable).toHaveBeenCalledWith({ providerId: "resend" })
@@ -355,21 +355,16 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     renderEmailSettings()
 
     const row = within(listRow("smtp"))
-    expect(row.getByRole("checkbox")).toBeChecked()
-    expect(row.getByText("Enabled")).toBeInTheDocument()
-    expect(row.getByText("Inactive")).toHaveClass("text-amber-600")
+    expect(row.getByRole("radio")).toBeChecked()
+    expect(row.getByText("Send with SMTP")).toBeInTheDocument()
+    expect(row.queryByText("Test passed")).not.toBeInTheDocument()
     const detail = within(panel())
-    expect(detail.getByRole("checkbox")).toBeChecked()
-    expect(
-      detail.getAllByText("Inactive").every((badge) =>
-        badge.classList.contains("text-amber-600")
-      )
-    ).toBe(true)
+    expect(detail.getByRole("button", {name: "Stop using this service"})).toBeEnabled()
     expect(detail.getByTestId("provider-state-line")).toHaveTextContent(
-      "SMTP is enabled but not active yet. It becomes active when the mail server accepts a test email."
+      "SMTP is selected. Press Check configuration first."
     )
     expect(detail.getByTestId("provider-state-line")).toHaveClass(
-      "text-amber-600"
+      "text-warning"
     )
     expect(
       screen.getByRole("heading", { name: "No delivery provider active" })
@@ -378,7 +373,7 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     const howTo = detail.getByRole("link", { name: "How to set them" })
     expect(howTo).toHaveAttribute("href", "https://nodemailer.com/smtp")
     expect(howTo).toHaveAttribute("target", "_blank")
-    // Not checked yet: the test stays unavailable.
+    // Not verified yet: the test stays unavailable.
     expect(testButton()).toBeDisabled()
   })
 
@@ -386,7 +381,7 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     settingsState = emailSettings(smtpActive)
     renderEmailSettings()
 
-    fireEvent.click(within(listRow("resend")).getByRole("checkbox"))
+    fireEvent.click(within(listRow("resend")).getByRole("radio"))
     const dialog = await screen.findByRole("dialog")
     expect(
       within(dialog).getByRole("heading", { name: "Switch to Resend?" })
@@ -407,10 +402,10 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     )
     expect(mocks.enable).not.toHaveBeenCalled()
     // Resend opened with the click; SMTP stays enabled and active.
-    expect(within(panel("Resend")).getByRole("checkbox")).not.toBeChecked()
-    expect(within(listRow("smtp")).getByRole("checkbox")).toBeChecked()
+    expect(within(listRow("resend")).getByRole("radio")).not.toBeChecked()
+    expect(within(listRow("smtp")).getByRole("radio")).toBeChecked()
 
-    fireEvent.click(within(listRow("resend")).getByRole("checkbox"))
+    fireEvent.click(within(listRow("resend")).getByRole("radio"))
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Switch to Resend",
@@ -426,10 +421,10 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     settingsState = emailSettings(smtpActive)
     renderEmailSettings()
 
-    fireEvent.click(within(panel()).getByRole("checkbox"))
+    fireEvent.click(within(panel()).getByRole("button", {name: "Stop using this service"}))
     let dialog = await screen.findByRole("dialog")
     expect(
-      within(dialog).getByRole("heading", { name: "Turn off SMTP?" })
+      within(dialog).getByRole("heading", { name: "Stop using SMTP?" })
     ).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
     await waitFor(() =>
@@ -437,9 +432,9 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     )
     expect(mocks.disable).not.toHaveBeenCalled()
 
-    fireEvent.click(within(panel()).getByRole("checkbox"))
+    fireEvent.click(within(panel()).getByRole("button", {name: "Stop using this service"}))
     dialog = await screen.findByRole("dialog")
-    fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop using" }))
     await waitFor(() =>
       expect(mocks.disable).toHaveBeenCalledWith({ providerId: "smtp" })
     )
@@ -453,10 +448,10 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     mocks.disable.mockRejectedValueOnce(new Error("failed"))
     renderEmailSettings()
 
-    fireEvent.click(within(panel()).getByRole("checkbox"))
+    fireEvent.click(within(panel()).getByRole("button", {name: "Stop using this service"}))
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
-        name: "Turn off",
+        name: "Stop using",
       })
     )
     await waitFor(() =>
@@ -471,7 +466,7 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     settingsState = emailSettings(smtpEnabled)
     renderEmailSettings()
 
-    fireEvent.click(within(panel()).getByRole("checkbox"))
+    fireEvent.click(within(panel()).getByRole("button", {name: "Stop using this service"}))
     await waitFor(() =>
       expect(mocks.disable).toHaveBeenCalledWith({ providerId: "smtp" })
     )
@@ -488,10 +483,10 @@ describe("EmailSettings enable control (steps 3, 10, 12, 13)", () => {
     )
     renderEmailSettings()
 
-    const control = within(panel()).getByRole("checkbox")
+    const control = within(listRow("smtp")).getByRole("radio")
     fireEvent.click(control)
     await waitFor(() => expect(control).toBeDisabled())
-    expect(within(listRow("resend")).getByRole("checkbox")).toBeDisabled()
+    expect(within(listRow("resend")).getByRole("radio")).toBeDisabled()
     finish?.({ enabledProviderId: "smtp", configurationVersion: 1, status: "inactive" })
     await waitFor(() => expect(control).toBeEnabled())
   })
@@ -513,9 +508,11 @@ describe("EmailSettings server setup check (steps 4, 5, 6)", () => {
     expect(mocks.success).not.toHaveBeenCalled()
     const detail = within(panel())
     const badges = detail.getAllByText("Not detected")
-    // The card badge and the three required rows.
+    // The card badge beside Check configuration and the three required rows.
     expect(badges).toHaveLength(4)
-    expect(badges[0]).toHaveAttribute("data-variant", "destructive")
+    const cardBadge = checkButton().nextElementSibling
+    expect(badges).toContain(cardBadge)
+    expect(cardBadge).toHaveAttribute("data-variant", "destructive")
     expect(detail.getByText("Not set, 465 is used")).toBeInTheDocument()
     expect(testButton()).toBeDisabled()
   })
@@ -542,7 +539,7 @@ describe("EmailSettings server setup check (steps 4, 5, 6)", () => {
     await waitFor(() => expect(testButton()).toBeEnabled())
 
     fireEvent.click(within(listRow("resend")).getByRole("button"))
-    expect(within(panel("Resend")).getByText("Not checked")).toBeInTheDocument()
+    expect(within(panel("Resend")).getByText("Not verified")).toBeInTheDocument()
     fireEvent.click(within(listRow("smtp")).getByRole("button"))
     expect(within(panel()).getAllByText("Detected")).toHaveLength(4)
     expect(testButton()).toBeEnabled()
@@ -579,7 +576,7 @@ describe("EmailSettings server setup check (steps 4, 5, 6)", () => {
     const detail = within(panel("Resend"))
     expect(detail.getByText("RESEND_API_KEY")).toBeInTheDocument()
     expect(
-      detail.getByText("Set this on your server. Its value is never shown here.")
+      detail.getByText("npx convex env set RESEND_API_KEY")
     ).toBeInTheDocument()
     expect(detail.getByRole("link", { name: "How to set it" })).toHaveAttribute(
       "href",
@@ -684,9 +681,7 @@ describe("EmailSettings delivery test (steps 6, 7, 8)", () => {
     expect(state).toHaveClass("text-destructive")
     expect(state).toHaveTextContent("The provider did not accept the test.")
     expect(state).toHaveTextContent(sentence)
-    expect(within(listRow("smtp")).getByText("Inactive")).toHaveClass(
-      "text-amber-600"
-    )
+    expect(within(listRow("smtp")).queryByText("Test passed")).toBeNull()
   })
 
   test("shows only the refusal line when the server gives no reason", () => {
@@ -722,7 +717,7 @@ describe("EmailSettings delivery test (steps 6, 7, 8)", () => {
     expect(state).toHaveTextContent(
       "Delivery is uncertain. Send a new test before activation."
     )
-    expect(state).toHaveClass("text-amber-600")
+    expect(state).toHaveClass("text-warning")
   })
 
   test("shows a provider's result only on its own panel", () => {
@@ -756,15 +751,15 @@ describe("EmailSettings delivery test (steps 6, 7, 8)", () => {
     expect(
       screen.getByRole("heading", { name: "SMTP is active" })
     ).toBeInTheDocument()
-    const badges = screen.getAllByText("Active")
+    const badges = screen.getAllByText("Test passed")
     // The top card, the list row and the panel title.
     expect(badges).toHaveLength(3)
-    for (const badge of badges) expect(badge).toHaveClass("text-emerald-600")
+    for (const badge of badges) expect(badge).toHaveClass("text-success")
     expect(within(panel()).getByTestId("test-state")).toHaveTextContent(
       "The mail server accepted the test. SMTP is active."
     )
     expect(within(panel()).getByTestId("test-state")).toHaveClass(
-      "text-emerald-600"
+      "text-success"
     )
     expect(within(panel()).queryByTestId("provider-state-line")).toBeNull()
 
@@ -792,7 +787,7 @@ describe("EmailSettings delivery test (steps 6, 7, 8)", () => {
     })
     renderEmailSettings()
 
-    expect(screen.getAllByText("Active")).toHaveLength(3)
+    expect(screen.getAllByText("Test passed")).toHaveLength(3)
     expect(within(panel()).getByTestId("test-state")).toHaveTextContent(
       "The provider did not accept the test."
     )
@@ -821,7 +816,7 @@ describe("EmailSettings More providers (step 14)", () => {
     expect(
       detail.getByText("Most of these services also work today through SMTP.")
     ).toBeInTheDocument()
-    expect(detail.queryByRole("checkbox")).toBeNull()
+    expect(detail.queryByRole("radio")).toBeNull()
     expect(detail.queryByText("Inactive")).toBeNull()
   })
 })
@@ -831,7 +826,7 @@ describe("EmailSettings narrow screen (step 16)", () => {
     renderEmailSettings()
     expect(list()).toHaveClass("hidden")
 
-    fireEvent.click(within(panel()).getByRole("checkbox"))
+    fireEvent.click(within(listRow("smtp")).getByRole("radio", {hidden: true}))
     await waitFor(() =>
       expect(mocks.enable).toHaveBeenCalledWith({ providerId: "smtp" })
     )
@@ -848,10 +843,10 @@ describe("EmailSettings in French (step 15)", () => {
     settingsState = emailSettings()
     const view = renderEmailSettings("fr")
     const detail = within(screen.getByRole("region", { name: "SMTP" }))
-    expect(within(listRow("smtp")).getByText("Inactif")).toBeInTheDocument()
-    expect(within(listRow("smtp")).getByText("Désactivé")).toBeInTheDocument()
+    expect(within(listRow("smtp")).getByText("Envoyer avec SMTP")).toBeInTheDocument()
+    expect(within(listRow("smtp")).getByText("Envoyer avec SMTP")).toBeInTheDocument()
     expect(detail.getByTestId("provider-state-line")).toHaveTextContent(
-      "SMTP est désactivé. Activez-le pour l’utiliser pour les e-mails de votre site."
+      "SMTP n’est pas sélectionné. Sélectionnez-le ci-dessus pour envoyer les e-mails du site."
     )
     expect(
       screen.getByRole("button", { name: "Vérifier la configuration" })
@@ -860,9 +855,9 @@ describe("EmailSettings in French (step 15)", () => {
 
     settingsState = emailSettings(smtpEnabled)
     view.rerender(emailSettingsTree("fr"))
-    expect(within(listRow("smtp")).getByText("Activé")).toBeInTheDocument()
+    expect(within(listRow("smtp")).getByText("Envoyer avec SMTP")).toBeInTheDocument()
     expect(detail.getByTestId("provider-state-line")).toHaveTextContent(
-      "SMTP est activé mais pas encore actif. Il devient actif quand le serveur de messagerie accepte un e-mail de test."
+      "SMTP est sélectionné. Appuyez d’abord sur Vérifier la configuration."
     )
 
     settingsState = emailSettings(smtpActive)
@@ -870,7 +865,7 @@ describe("EmailSettings in French (step 15)", () => {
     expect(detail.getByTestId("test-state")).toHaveTextContent(
       "Le serveur de messagerie a accepté le test. SMTP est actif."
     )
-    expect(screen.getAllByText("Actif")).toHaveLength(3)
+    expect(screen.getAllByText("Test réussi")).toHaveLength(3)
     expect(mocks.success).toHaveBeenCalledWith("SMTP activé")
   })
 
@@ -889,7 +884,7 @@ describe("EmailSettings in French (step 15)", () => {
     )
     expect(screen.getByText("Non défini, 465 est utilisé")).toBeInTheDocument()
 
-    fireEvent.click(within(listRow("resend")).getByRole("checkbox"))
+    fireEvent.click(within(listRow("resend")).getByRole("radio"))
     const dialog = await screen.findByRole("dialog")
     expect(
       within(dialog).getByRole("heading", { name: "Passer à Resend ?" })
@@ -904,7 +899,7 @@ describe("EmailSettings in French (step 15)", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     )
     expect(mocks.enable).not.toHaveBeenCalled()
-    fireEvent.click(within(listRow("resend")).getByRole("checkbox"))
+    fireEvent.click(within(listRow("resend")).getByRole("radio"))
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Passer à Resend",
@@ -1025,3 +1020,224 @@ describe("EmailSettings notifications card (ADR-0056 rule 5)", () => {
     expect(call?.[1]).toBe("skip")
   })
 })
+
+// Approved v3.1: stable toggle labels and one actionable test prerequisite.
+describe.each(["en", "fr"] as const)("Email v3.1 in %s", (locale) => {
+  const messages = locale === "en" ? en : fr
+  const email = messages.settings.email
+
+  test("says Not verified directly beside Check configuration", () => {
+    renderEmailSettings(locale)
+    const check = screen.getByRole("button", { name: email.readiness.check })
+    const badge = within(panel()).getByText(locale === "en" ? "Not verified" : "Non vérifié")
+    expect(email.readiness.notChecked).toBe(messages.settings.aiScreen.words.notChecked)
+    expect(badge.parentElement).toBe(check.parentElement)
+    expect(check.nextElementSibling).toBe(badge)
+  })
+
+  test("shows no explainer paragraphs and names what the notification email receives", () => {
+    settingsState = emailSettings(smtpActive)
+    renderEmailSettings(locale)
+    const removed = locale === "en"
+      ? ["This is the selected delivery provider.", "Choose an included provider", "After you change the sender or the server settings", "automatic notifications"]
+      : ["C’est le fournisseur d’envoi sélectionné.", "Choisissez un fournisseur inclus", "Après un changement de l’expéditeur", "notifications automatiques"]
+    for (const text of removed) expect(document.body).not.toHaveTextContent(text)
+    expect(screen.getByText(locale === "en"
+      ? "Contact form messages are sent here."
+      : "Les messages du formulaire de contact sont envoyés ici.")).toBeVisible()
+  })
+
+  test("names the stop dialog after the Stop using button", async () => {
+    settingsState = emailSettings(smtpActive)
+    renderEmailSettings(locale)
+    const verb = locale === "en" ? "Stop using" : "Ne plus utiliser"
+    fireEvent.click(within(panel()).getByRole("button", { name: email.selection.deselect }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByRole("heading", { name: locale === "en" ? `${verb} SMTP?` : `${verb} SMTP ?` })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: verb })).toBeInTheDocument()
+    expect(email.selection.deselect.startsWith(verb)).toBe(true)
+    expect(within(dialog).queryByRole("button", { name: locale === "en" ? "Turn off" : "Désactiver" })).toBeNull()
+  })
+
+  // Owner, 2026-11-28: the ghost "Stop using this service" read as plain text.
+  test("shows Stop using this service as an outline button that still asks first", async () => {
+    settingsState = emailSettings(smtpActive)
+    renderEmailSettings(locale)
+    const stop = within(panel()).getByRole("button", { name: email.selection.deselect })
+    expect(stop).toHaveAttribute("data-variant", "outline")
+    expect(stop).toHaveClass("border-border", "bg-background", "shadow-xs")
+    fireEvent.click(stop)
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByRole("heading", { name: email.activation.turnOffTitle.replace("{provider}", "SMTP") })).toBeInTheDocument()
+  })
+
+  test("uses one selected-provider radio group and a test-passed badge", () => {
+    const view = renderEmailSettings(locale)
+    expect(within(listRow("smtp")).getByRole("radio")).not.toBeChecked()
+    expect(within(listRow("smtp")).getByText(messages.settings.email.selection.sendWith.replace("{provider}", "SMTP"))).toBeInTheDocument()
+    settingsState = emailSettings(smtpActive)
+    view.rerender(emailSettingsTree(locale))
+    expect(within(listRow("smtp")).getByRole("radio")).toBeChecked()
+    expect(within(listRow("smtp")).getByText(messages.settings.email.status.testPassed)).toBeInTheDocument()
+  })
+
+  test.each(["check", "sender", "save", "ready", "off"] as const)(
+    "shows only the applicable Send test reason: %s",
+    async (condition) => {
+      settingsState = emailSettings(
+        condition === "sender"
+          ? { enabledProviderId: "smtp" }
+          : condition === "off"
+            ? { sender }
+            : smtpEnabled
+      )
+      renderEmailSettings(locale)
+      const send = screen.getByRole("button", { name: email.test.send })
+      const checkControl = screen.getByRole("button", { name: email.readiness.check })
+      if (condition !== "check" && condition !== "off") {
+        fireEvent.click(checkControl)
+        await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce())
+        await waitFor(() => expect(screen.queryByText(email.test.prerequisite.check)).toBeNull())
+      }
+      if (condition === "save") {
+        fireEvent.change(screen.getByLabelText(email.sender.name), {
+          target: { value: "Changed sender" },
+        })
+      }
+      const reason = condition === "check" || condition === "sender" || condition === "save"
+        ? email.test.prerequisite[condition]
+        : condition === "off" ? email.test.blocked.not_configured : null
+      for (const text of Object.values(email.test.prerequisite)) {
+        if (text === reason) {
+          expect(screen.getAllByText(text)).toHaveLength(1)
+          expect(screen.getByText(text)).toBeVisible()
+        } else {
+          expect(screen.queryByText(text)).not.toBeInTheDocument()
+        }
+      }
+      if (reason) {
+        expect(send).toHaveAccessibleDescription(reason)
+        expect(
+          document.getElementById(send.getAttribute("aria-describedby") ?? "")
+        ).toHaveTextContent(reason)
+      } else {
+        expect(send).not.toHaveAttribute("aria-describedby")
+      }
+      if (condition === "ready") expect(send).toBeEnabled()
+      else expect(send).toBeDisabled()
+      if (condition === "off") {
+        expect(checkControl).toBeDisabled()
+        expect(screen.getByTestId("how-to-set").tagName).toBe("SPAN")
+      }
+    }
+  )
+
+  test("replaces the Check reason after an incomplete check, then clears it when ready", async () => {
+    settingsState = emailSettings(smtpEnabled)
+    renderEmailSettings(locale)
+    mocks.check.mockResolvedValueOnce(checked("needs_setup", {}))
+    const control = screen.getByRole("button", { name: email.readiness.check })
+    fireEvent.click(control)
+    await waitFor(() => expect(mocks.error).toHaveBeenCalled())
+    expect(screen.queryByText(email.test.prerequisite.check)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: email.test.send })).toHaveAccessibleDescription(email.test.blocked.needs_setup)
+    fireEvent.click(control)
+    await waitFor(() => expect(screen.getByRole("button", { name: email.test.send })).toBeEnabled())
+    expect(screen.queryByText(email.test.prerequisite.check)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: email.test.send })).not.toHaveAttribute("aria-describedby")
+  })
+
+  test.each(["typing", "paste"] as const)("Save buttons require an edit by %s", (method) => {
+    notificationEmailState = null
+    renderEmailSettings(locale)
+    const notificationSave = screen.getByRole("button", { name: email.notifications.save })
+    const senderSave = screen.getByRole("button", { name: email.sender.save })
+    expect(notificationSave).toBeDisabled()
+    expect(senderSave).toBeDisabled()
+    const notification = screen.getByLabelText(email.notifications.label)
+    const address = screen.getByLabelText(email.sender.address)
+    for (const [field, button] of [[notification, notificationSave], [address, senderSave]] as const) {
+      fireEvent.focus(field)
+      if (method === "paste") {
+        fireEvent.paste(field, {
+          clipboardData: {
+            getData: (format: string) =>
+              format === "text/plain" ? "owner@example.com" : "",
+          },
+        })
+      }
+      // fireEvent dispatches paste without performing the browser's insertion.
+      // Both typing and paste notify these controlled inputs through onChange.
+      fireEvent.change(field, { target: { value: "owner@example.com" } })
+      expect(button).toBeEnabled()
+      fireEvent.change(field, { target: { value: "" } })
+      expect(button).toBeDisabled()
+    }
+    expect(screen.queryByText("No changes to save.")).not.toBeInTheDocument()
+  })
+})
+
+describe.each(["en", "fr"] as const)("EM-1 provider modules (%s)", (locale) => {
+  const messages = locale === "en" ? en : fr
+  test("off services stay visible, muted and unselectable, with the Modules instruction", () => {
+    settingsState = emailSettings({catalogue: catalogue.map((entry) => ({...entry, moduleEnabled: false}))})
+    renderEmailSettings(locale)
+    const row = within(listRow("smtp"))
+    expect(row.getByRole("radio")).toBeDisabled()
+    expect(row.getByText(messages.settings.email.selection.turnOn.replace("{provider}", "SMTP"))).toBeInTheDocument()
+    expect(screen.getByText(messages.settings.email.status.turnOnProvider.replace("{providers}", "SMTP, Resend"))).toBeInTheDocument()
+  })
+  test("Email alone explains the next step; an available provider asks for selection", () => {
+    renderEmailSettings(locale)
+    expect(screen.getByText(messages.settings.email.status.selectProvider.replace("{providers}", "SMTP, Resend"))).toBeInTheDocument()
+    expect(screen.getByText(messages.settings.email.status.inactive)).toBeInTheDocument()
+    expect(screen.queryByText(messages.settings.email.status.testPassed)).toBeNull()
+  })
+  test.each(["check-first", "sender-first"] as const)(
+    "a retained selection shows prerequisites before Test again (%s)",
+    async (order) => {
+      settingsState = emailSettings({
+        ...smtpEnabled,
+        ...(order === "sender-first" ? { sender: undefined } : {}),
+        testRequired: true,
+      })
+      const view = renderEmailSettings(locale)
+      const email = messages.settings.email
+      const again = email.test.again.replace("{provider}", "SMTP")
+      const send = screen.getByRole("button", { name: email.test.send })
+      const check = screen.getByRole("button", { name: email.readiness.check })
+      expect(send).toBeDisabled()
+      expect(send).toHaveAccessibleDescription(email.test.prerequisite.check)
+      expect(screen.queryByText(again)).not.toBeInTheDocument()
+
+      if (order === "check-first") {
+        fireEvent.change(screen.getByLabelText(email.sender.name), {
+          target: { value: "Changed sender" },
+        })
+      }
+      fireEvent.click(check)
+      await waitFor(() => expect(send).toHaveAccessibleDescription(
+        email.test.prerequisite[order === "check-first" ? "save" : "sender"]
+      ))
+      expect(send).toBeDisabled()
+      expect(screen.queryByText(again)).not.toBeInTheDocument()
+      expect(within(listRow("smtp")).queryByText(email.status.testPassed)).not.toBeInTheDocument()
+
+      if (order === "sender-first") {
+        settingsState = emailSettings({ ...smtpEnabled, testRequired: true })
+        view.rerender(emailSettingsTree(locale))
+      } else {
+        fireEvent.change(screen.getByLabelText(email.sender.name), {
+          target: { value: sender.name },
+        })
+      }
+      await waitFor(() => expect(send).toBeEnabled())
+      expect(send).toHaveAccessibleDescription(again)
+      expect(screen.getByText(again)).toBeVisible()
+    }
+  )
+})
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

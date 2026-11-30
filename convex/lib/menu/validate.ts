@@ -9,10 +9,24 @@ import {
 } from "../menu"
 import { menuTextLeaves } from "./canonical"
 import { isActiveContentType } from "../contentTypes"
-import { isContactHref } from "../linkSchemes"
-import { guardOutboundUrl } from "../urlGuard"
+import { hasUnsafeUrlCharacters, isContactHref } from "../linkSchemes"
+import { guardOutboundUrl, OutboundUrlError } from "../urlGuard"
 
 const MENU_ICON_NAME_SET = new Set<string>(MENU_ICON_NAMES)
+
+/** Navigation to our configured origin is not an outbound server fetch. */
+export function isSameSiteMenuAddress(value: string, siteUrl?: string | null): boolean {
+  if (!siteUrl || !/^https?:\/\//i.test(value) || hasUnsafeUrlCharacters(value) || /\s/.test(value)) return false
+  try {
+    const url = new URL(value)
+    const site = new URL(siteUrl)
+    return /^https?:$/.test(site.protocol) &&
+      !site.username && !site.password && !url.username && !url.password &&
+      url.origin === site.origin
+  } catch {
+    return false
+  }
+}
 
 function reject(message: string): never {
   throw new ConvexError(message)
@@ -36,12 +50,27 @@ function requireDefaultText(
   }
 }
 
-function validateTarget(target: Target, path: string): void {
+function validateTarget(target: Target, path: string, siteUrl?: string | null): void {
   if (target.type === "external") {
     if (!hasText(target.url)) reject(`${path} must have an external URL`)
-    const url = target.url.trim()
-    if (isContactHref(url)) return
-    guardOutboundUrl(url)
+    // Shared and translated addresses have the same allowlist. Preserve guard
+    // codes across the public mutation boundary for the translated toast.
+    for (const value of [target.url, ...Object.values(target.localizedUrls ?? {})]) {
+      const url = value.trim()
+      if (isContactHref(url)) continue
+      try {
+        if (!isSameSiteMenuAddress(url, siteUrl)) guardOutboundUrl(url)
+        // Reject characters URL parsing would otherwise normalize.
+        if (hasUnsafeUrlCharacters(url) || /\s/.test(url)) {
+          throw new OutboundUrlError("invalid_url", "Enter a valid absolute URL")
+        }
+      } catch (error) {
+        if (error instanceof OutboundUrlError) {
+          throw new ConvexError({ code: error.code, message: error.message })
+        }
+        throw error
+      }
+    }
   } else if (target.type === "anchor") {
     if (!hasText(target.anchor) || !target.anchor.startsWith("#")) {
       reject(`${path} must have a #page-anchor`)
@@ -49,7 +78,7 @@ function validateTarget(target: Target, path: string): void {
   }
 }
 
-function validateMenuStructure(nav: readonly NavItem[]): void {
+function validateMenuStructure(nav: readonly NavItem[], siteUrl?: string | null): void {
   const ids = new Set<string>()
   const registerId = (id: string, path: string) => {
     if (!hasText(id)) reject(`${path} id must not be blank`)
@@ -60,7 +89,7 @@ function validateMenuStructure(nav: readonly NavItem[]): void {
   for (const item of nav) {
     const itemPath = `nav[${item.id}]`
     registerId(item.id, itemPath)
-    if (item.target) validateTarget(item.target, `${itemPath}.target`)
+    if (item.target) validateTarget(item.target, `${itemPath}.target`, siteUrl)
 
     const panel = item.panel
     if (panel && isColumnPanel(panel)) {
@@ -88,7 +117,7 @@ function validateMenuStructure(nav: readonly NavItem[]): void {
         for (const link of section.links) {
           const linkPath = `${sectionPath}.links[${link.id}]`
           registerId(link.id, linkPath)
-          validateTarget(link.target, `${linkPath}.target`)
+          validateTarget(link.target, `${linkPath}.target`, siteUrl)
           if (link.icon && !MENU_ICON_NAME_SET.has(link.icon)) {
             reject(`${linkPath} uses unknown icon "${link.icon}"`)
           }
@@ -110,7 +139,7 @@ function validateMenuStructure(nav: readonly NavItem[]): void {
           reject(`${sectionPath}.source.limit must be an integer from 1 to 12`)
         }
         if (section.seeAll) {
-          validateTarget(section.seeAll.target, `${sectionPath}.seeAll.target`)
+          validateTarget(section.seeAll.target, `${sectionPath}.seeAll.target`, siteUrl)
         }
         continue
       }
@@ -123,16 +152,16 @@ function validateMenuStructure(nav: readonly NavItem[]): void {
         reject(`${sectionPath}.image must select an image`)
       }
       if (section.target)
-        validateTarget(section.target, `${sectionPath}.target`)
+        validateTarget(section.target, `${sectionPath}.target`, siteUrl)
       if (section.link)
-        validateTarget(section.link.target, `${sectionPath}.link.target`)
+        validateTarget(section.link.target, `${sectionPath}.link.target`, siteUrl)
     }
   }
 }
 
 /** Save validity is independent of the current default and enabled languages. */
-export function validateCanonicalMenu(nav: readonly NavItem[]): void {
-  validateMenuStructure(nav)
+export function validateCanonicalMenu(nav: readonly NavItem[], siteUrl?: string | null): void {
+  validateMenuStructure(nav, siteUrl)
   for (const leaf of menuTextLeaves(nav)) {
     if (
       leaf.kind === "required" &&
@@ -149,9 +178,10 @@ export function validateCanonicalMenu(nav: readonly NavItem[]): void {
 /** F09 readiness retains the former strict per-locale rule, including headings. */
 export function validateCanonicalMenuForLocale(
   nav: readonly NavItem[],
-  locale: string
+  locale: string,
+  siteUrl?: string | null
 ): void {
-  validateMenuStructure(nav)
+  validateMenuStructure(nav, siteUrl)
   for (const leaf of menuTextLeaves(nav)) {
     if (
       !leaf.strictLocale ||

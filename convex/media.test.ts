@@ -2,6 +2,7 @@
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
+import { publicMediaUrl } from "./lib/mediaReferences"
 import type { Id } from "./_generated/dataModel"
 import { IMAGE_DIMENSION_FIXTURES } from "./lib/media/imageDimensions.testFixtures"
 import schema from "./schema"
@@ -335,7 +336,37 @@ describe("media dimension backfill", () => {
 })
 
 describe("public media storage URL resolution", () => {
-  test("omits an existing storage object that has no media row", async () => {
+  test("publicMediaUrl suppresses trash and missing files and prefers a live alias", async () => {
+    const t = mediaTest(), m = await createStoredMedia(t)
+    const read = (ref: Parameters<typeof publicMediaUrl>[1]) => t.run((ctx) => publicMediaUrl(ctx, ref))
+    await t.run((ctx) => ctx.db.patch("media", m.mediaId, { deletedAt: 2 }))
+    expect(await read({ mediaId: m.mediaId })).toBeNull()
+    const alias = await t.run((ctx) => ctx.db.insert("media", {
+      filename: "alias.png", storageId: m.storageId, url: m.url,
+      mimeType: "image/png", size: 10, uploadedAt: 3,
+    }))
+    expect(await read({ storageId: m.storageId })).toEqual(expect.any(String))
+    expect(await read({ mediaId: m.mediaId, storageId: m.storageId })).toBeNull()
+    await expect(t.query(api.cms.media.getStorageUrls, { storageIds: [m.storageId] }))
+      .resolves.toEqual({ [m.storageId]: expect.any(String) })
+    await t.run((ctx) => ctx.storage.delete(m.storageId))
+    expect(await read({ mediaId: alias })).toBeNull()
+  })
+
+  test("branding never falls back to a storage twin for a trashed media id", async () => {
+    const t = mediaTest(), m = await createStoredMedia(t, "branding.png")
+    await t.run((ctx) => ctx.db.insert("siteSettings", {
+      siteName: "Branding", siteUrl: "", defaultLocale: "en", enabledLocales: ["en"],
+      logoMediaId: m.mediaId, logoStorageId: m.storageId, updatedAt: 1,
+    }))
+    expect((await t.query(api.cms.settings.getBrandingUrls, {})).logo).toEqual(expect.any(String))
+    await t.run((ctx) => ctx.db.patch("media", m.mediaId, { deletedAt: 2 }))
+    await expect(t.query(api.cms.settings.getBrandingUrls, {})).resolves.toEqual({
+      logo: null, favicon: null, og: null,
+    })
+  })
+
+  test("returns explicit null for an existing storage object that has no media row", async () => {
     const t = mediaTest()
     const storageId = await t.run((ctx) =>
       ctx.storage.store(new Blob(["foreign object"], { type: "text/plain" }))
@@ -343,7 +374,7 @@ describe("public media storage URL resolution", () => {
 
     await expect(
       t.query(api.cms.media.getStorageUrls, { storageIds: [storageId] })
-    ).resolves.toEqual({})
+    ).resolves.toEqual({ [storageId]: null })
   })
 
   test("hides trashed media from public URLs, restores them, and keeps permanent deletion refused outside snapshot authority", async () => {
@@ -360,7 +391,7 @@ describe("public media storage URL resolution", () => {
     })
 
     await asUser.mutation(api.cms.media.softDelete, { id: media.mediaId })
-    await expect(resolve()).resolves.toEqual({})
+    await expect(resolve()).resolves.toEqual({ [media.storageId]: null })
 
     await asUser.mutation(api.cms.media.restore, { id: media.mediaId })
     await expect(resolve()).resolves.toEqual({
@@ -374,7 +405,7 @@ describe("public media storage URL resolution", () => {
     await expect(
       asUser.mutation(api.cms.media.remove, { id: media.mediaId })
     ).rejects.toThrow(/MEDIA_PURGE_NOT_AVAILABLE/)
-    await expect(resolve()).resolves.toEqual({})
+    await expect(resolve()).resolves.toEqual({ [media.storageId]: null })
   })
 
   async function storeMany(t: ReturnType<typeof mediaTest>, count: number) {

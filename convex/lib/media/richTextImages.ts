@@ -1,7 +1,8 @@
+import { visitProseMirrorNodes } from "@/lib/blocks/links"
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
-import { visitPageLeaves } from "../mediaReferences"
+import { assertMediaNotTrashed, visitPageLeaves } from "../mediaReferences"
 
 /**
  * Rich-text images (PERMANENT-DELETE).
@@ -41,18 +42,15 @@ function parseRichText(value: unknown): unknown {
   return value
 }
 
-function imageSources(node: unknown, out: string[]): void {
-  if (!node || typeof node !== "object") return
-  const record = node as {
-    type?: unknown
-    attrs?: { src?: unknown }
-    content?: unknown
-  }
-  if (record.type === "image" && typeof record.attrs?.src === "string") {
-    out.push(record.attrs.src)
-  }
-  if (Array.isArray(record.content))
-    for (const child of record.content) imageSources(child, out)
+/** Read image nodes from a declared rich-text field's stored document. */
+export function richTextImageSources(value: unknown): string[] {
+  const sources: string[] = []
+  visitProseMirrorNodes(parseRichText(value), (node) => {
+    if (node.type !== "image") return
+    const attrs = node.attrs as { src?: unknown } | undefined
+    if (typeof attrs?.src === "string") sources.push(attrs.src)
+  })
+  return sources
 }
 
 export function collectRichTextImages(
@@ -62,9 +60,7 @@ export function collectRichTextImages(
   const seen = new Set<string>()
   visitPageLeaves(page, ({ leaf, locale, path }) => {
     if (leaf.def.kind !== "richText") return
-    const sources: string[] = []
-    imageSources(parseRichText(leaf.value), sources)
-    for (const src of sources) {
+    for (const src of richTextImageSources(leaf.value)) {
       const key = `${locale ?? ""}\0${path}\0${src}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -88,12 +84,13 @@ export async function resolveRichTextImages(
   const seen = new Set<string>()
   for (const item of collected) {
     if (!byUrl.has(item.src)) {
+      const aliases = await ctx.db
+        .query("media")
+        .withIndex("by_url", (q) => q.eq("url", item.src))
+        .take(10)
       byUrl.set(
         item.src,
-        await ctx.db
-          .query("media")
-          .withIndex("by_url", (q) => q.eq("url", item.src))
-          .first()
+        aliases.find((row) => row.deletedAt === undefined) ?? aliases[0] ?? null
       )
     }
     const media = byUrl.get(item.src)
@@ -105,8 +102,10 @@ export async function resolveRichTextImages(
           .withIndex("by_url", (q) => q.eq("url", item.src))
           .first()
         if (gone) throw new ConvexError("PUBLICATION_MEDIA_REFERENCE_MISSING")
-      } else if (!(await ctx.db.system.get("_storage", media.storageId))) {
-        throw new ConvexError("PUBLICATION_MEDIA_STORAGE_MISSING")
+      } else {
+        assertMediaNotTrashed(media)
+        if (!(await ctx.db.system.get("_storage", media.storageId)))
+          throw new ConvexError("PUBLICATION_MEDIA_STORAGE_MISSING")
       }
     }
     if (!media) continue

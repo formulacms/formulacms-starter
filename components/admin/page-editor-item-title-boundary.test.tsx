@@ -71,7 +71,12 @@ vi.mock("sonner", () => ({ toast: {
   dismiss: vi.fn(), error: vi.fn(), loading: vi.fn(), message: vi.fn(), success: vi.fn(),
 } }))
 vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({ revalidatePagePaths: vi.fn(async () => undefined) }))
-vi.mock("@/components/providers/confirm-provider", () => ({ useConfirm: () => vi.fn(async () => true) }))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock()
+})
 vi.mock("@/components/admin/command-palette", () => ({ useRegisterAdminCommands() {} }))
 vi.mock("./contributions/ai-translation", () => ({
   ADMIN_AI_TRANSLATION_BROWSER_BINDING: (props: AdminAiTranslationHostProps) => props.children({

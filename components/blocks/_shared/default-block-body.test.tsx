@@ -16,7 +16,7 @@ const heroBlock = {
   id: "s1" as string,
   type: "hero-agency",
   enabled: true,
-  primary: { eyebrow: "", title: "Hero heading", description: "" },
+  primary: { eyebrow: "", description: "Hero description" },
   items: [],
 } as unknown as Block
 
@@ -31,7 +31,7 @@ function makePage(pageType: "landing-page" | "page") {
     updatedAt: 0,
     content: {
       en: {
-        title: "Sample page title",
+        title: "Sample page title", heading: "Sample page title",
         blocks: [],
       },
     },
@@ -46,7 +46,7 @@ describe("DefaultBlockBodyRenderer", () => {
     const page = makePage("landing-page")
     const props = {
       page: page as never,
-      content: { title: "Atelier Lune", blocks: [] } as never,
+      content: { title: "Atelier Lune", heading: "Atelier Lune", blocks: [] } as never,
       blocks: [] as Block[],
       ctx: { ...ctx, locale },
       locale,
@@ -94,14 +94,14 @@ describe("DefaultBlockBodyRenderer", () => {
         expect(container.children).toHaveLength(1)
         expect(
           screen.getByRole("heading", {
-            name: blocks.length ? "Hero heading" : "Sample page title",
+            name: "Sample page title",
             level: 1,
           })
         ).toBeInTheDocument()
         if (blocks.length === 0) {
           expect(screen.getByText("No content yet.")).toBeInTheDocument()
         } else {
-          expect(screen.getByText("Hero heading")).toBeInTheDocument()
+          expect(screen.getByText("Hero description")).toBeInTheDocument()
         }
       }
     )

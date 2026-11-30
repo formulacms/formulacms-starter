@@ -8,6 +8,7 @@ import { getActor } from "../lib/access/actor"
 import { readOwnerState } from "../lib/access/owner"
 import { requireOperationAccess } from "../lib/access/policy"
 import { requireOwnerAndOptionalModule } from "../lib/modules/state"
+import { requireAiTranslationModule } from "../lib/ai"
 import { enforceAiAuditRateLimit, enforceAiRateLimit } from "../lib/aiRateLimit"
 import { AGENTS, type AgentId } from "../lib/agents/registry"
 import {
@@ -91,6 +92,7 @@ type LocalGenerationTask = PreflightTask | AuditOnlyTask
 type LocalGenerationProfile =
   | "mechanical-translation"
   | "brand-translation"
+  | "page-creation"
   | "editorial-copy"
   | "structured-outline-meta"
   | "grounded-help"
@@ -140,8 +142,8 @@ const LOCAL_GENERATION_TASKS: Record<LocalGenerationKind, LocalGenerationTask> =
       usesBrandVoice: true,
     },
     "page-generate-fill": {
-      agent: "content",
-      profile: "editorial-copy",
+      agent: "page-creator",
+      profile: "page-creation",
       phase: "page-fill",
       pageOp: false,
       usesUserPrompt: true,
@@ -156,8 +158,8 @@ const LOCAL_GENERATION_TASKS: Record<LocalGenerationKind, LocalGenerationTask> =
       usesBrandVoice: true,
     },
     "page-generate-outline": {
-      agent: "content",
-      profile: "structured-outline-meta",
+      agent: "page-creator",
+      profile: "page-creation",
       phase: "page-outline",
       pageOp: true,
       usesUserPrompt: true,
@@ -188,8 +190,8 @@ const LOCAL_GENERATION_TASKS: Record<LocalGenerationKind, LocalGenerationTask> =
       usesBrandVoice: false,
     },
     "page-job-write": {
-      agent: "content",
-      profile: "editorial-copy",
+      agent: "page-creator",
+      profile: "page-creation",
       phase: "page-fill",
       pageOp: true,
       usesUserPrompt: true,
@@ -309,6 +311,7 @@ const localGenerationPreflightValidator = v.object({
   userPromptTemplate: v.union(v.string(), v.null()),
   brandVoice: v.union(v.string(), v.null()),
   assistantInstructions: v.union(v.string(), v.null()),
+  archivedBlockTypes: v.optional(v.array(v.string())),
 })
 
 type LocalGenerationPreflight = {
@@ -318,6 +321,8 @@ type LocalGenerationPreflight = {
   brandVoice: string | null
   /** The owner's Instructions for this task's assistant, as the Convex jobs send them. */
   assistantInstructions: string | null
+  /** The page planner only: its block list is `pageCreatorBlockTypes` (contentWriterContract) of these. */
+  archivedBlockTypes?: string[]
 }
 
 export const prepare = internalQuery({
@@ -326,6 +331,7 @@ export const prepare = internalQuery({
   handler: async (ctx, { kind }): Promise<LocalGenerationPreflight> => {
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
     const task = LOCAL_GENERATION_TASKS[kind]
+    if (task.agent === "translation") await requireAiTranslationModule(ctx)
     if (task.agent === null) {
       throw new ConvexError(
         "The Block creator does not use preflight; it has its own Instructions."
@@ -358,6 +364,7 @@ export const prepare = internalQuery({
         : null,
       brandVoice: task.usesBrandVoice ? (settings?.brandVoice ?? null) : null,
       assistantInstructions: instructions || null,
+      ...(kind === "page-generate-outline" ? { archivedBlockTypes: settings?.archivedBlockTypes ?? [] } : {}),
     }
   },
 })
@@ -384,6 +391,7 @@ export const localAuditErrorCodeValidator = v.union(
   v.literal("RATE_LIMITED"),
   v.literal("QUOTA_EXHAUSTED"),
   v.literal("UNSUPPORTED_CAPABILITY"),
+  v.literal("MODEL_UNAVAILABLE"),
   v.literal("INPUT_TOO_LARGE"),
   v.literal("TIMEOUT"),
   v.literal("CANCELLED"),

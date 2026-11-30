@@ -69,7 +69,7 @@ export type FieldSpec =
       config: RichTextContractConfig & { placeholder?: string }
     }
   | { kind: "image"; optional?: boolean }
-  | { kind: "link"; optional?: boolean }
+  | { kind: "link"; optional?: boolean; config?: { pairsWith?: string } }
   | {
       kind: "boolean"
       optional?: boolean
@@ -138,6 +138,8 @@ export interface BlockSpec {
   /** Picker section: one of the closed `BlockGroup` union values. Required —
    *  add a governed taxonomy value instead of overloading `misc`. */
   group: string
+  /** The first visible occurrence renders the page-owned Heading. */
+  opensPage?: boolean
   primary: GroupSpec
   items?: { item: FieldSpec; min?: number; max?: number }
   preview?: BlockSpecPreview
@@ -166,7 +168,7 @@ export function specToPrimitive(spec: FieldSpec): Primitive {
       p = image()
       break
     case "link":
-      p = link()
+      p = link(spec.config ?? {})
       break
     case "boolean":
       p = boolean(spec.config)
@@ -295,8 +297,16 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
             : {}),
         } as RichTextContractConfig & { placeholder?: string },
       }
+    case "link": {
+      const config = compactConfig({
+        pairsWith:
+          typeof p.config.pairsWith === "string" ? p.config.pairsWith : undefined,
+      })
+      return config
+        ? { kind: "link", ...optional, config }
+        : { kind: "link", ...optional }
+    }
     case "image":
-    case "link":
     case "geopoint":
       return { kind: p.kind, ...optional } as FieldSpec
     case "boolean":
@@ -617,7 +627,7 @@ function emitPrimitive(spec: FieldSpec, indent: number): string {
     case "image":
       return `image()${opt}`
     case "link":
-      return `link()${opt}`
+      return `link(${emitConfig(spec.config)})${opt}`
     case "relation":
       return `relation(${emitConfig(spec.config)})${opt}`
     case "boolean":
@@ -759,6 +769,7 @@ function buildDescriptor(spec: BlockSpec): string {
     ` *  and replace the renderer stub with designed JSX before merging. */`,
     `export const ${camel}Def = {`,
     `  type: "${spec.type}" as const,`,
+    ...(spec.opensPage !== undefined ? [`  opensPage: ${spec.opensPage},`] : []),
     `  primary,`,
     ...(itemsSrc ? [`  items,`] : []),
     `  validator: v.object({`,
@@ -959,6 +970,7 @@ function indentBody(body: string, spaces: number): string {
  *  emits the right import line. Cheap surface scan — the verify gate catches
  *  references that don't resolve. */
 const HELPER_NAMES = [
+  "PageHeading",
   "RichText",
   "Text",
   "Buttons",
@@ -1005,11 +1017,11 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
       `import { ${camel}Def } from "@/convex/lib/blocks"`,
       `import { bindBlockFields${
         [...helpers].some((name) =>
-          ["RichText", "Text", "Buttons", "KitImage"].includes(name)
+          ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
         )
           ? `, ${[...helpers]
               .filter((name) =>
-                ["RichText", "Text", "Buttons", "KitImage"].includes(name)
+                ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
               )
               .sort()
               .join(", ")}`
@@ -1128,10 +1140,15 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
     }
   }
 
-  const innerBody = [primaryJsx, itemsJsx].filter(Boolean).join("\n")
+  if (spec.opensPage) helpers.add("PageHeading")
+  const innerBody = [
+    ...(spec.opensPage ? ["        <PageHeading ctx={ctx} />"] : []),
+    primaryJsx,
+    itemsJsx,
+  ].filter(Boolean).join("\n")
   const kitHelpers = [...helpers]
     .filter((name) =>
-      ["RichText", "Text", "Buttons", "KitImage"].includes(name)
+      ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
     )
     .sort()
   const legacyHelpers = [...helpers]

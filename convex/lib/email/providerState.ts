@@ -54,8 +54,10 @@ export const emailProviderTestStateValidator = v.union(
     providerId: registeredEmailProviderIdValidator,
     configurationVersion: v.number(),
     state: v.literal("provider_accepted"),
-    activationReceiptId: v.id("emailProviderActivationReceipts"),
-    receiptExpiresAt: v.number(),
+    activationReceiptId: v.optional(v.id("emailProviderActivationReceipts")),
+    receiptExpiresAt: v.optional(v.number()),
+    // When the accepted test was queued. Missing means "test required".
+    startedAt: v.optional(v.number()),
     updatedAt: v.number(),
   }),
   v.object({
@@ -78,6 +80,7 @@ export const emailProviderStateFields = {
   sender: v.optional(emailSenderIdentityValidator),
   configurationVersion: v.number(),
   lastTest: v.optional(emailProviderTestStateValidator),
+  lastAttempt: v.optional(emailProviderTestStateValidator),
   updatedAt: v.number(),
 } as const
 
@@ -119,8 +122,10 @@ function validateTestState(test: EmailProviderTestState | undefined): void {
   if (
     !isNonNegativeSafeInteger(test.configurationVersion) ||
     !isNonNegativeSafeInteger(test.updatedAt) ||
-    (test.state === "provider_accepted" &&
-      !isNonNegativeSafeInteger(test.receiptExpiresAt))
+    (test.state === "provider_accepted" && test.receiptExpiresAt !== undefined &&
+      !isNonNegativeSafeInteger(test.receiptExpiresAt)) ||
+    (test.state === "provider_accepted" && test.startedAt !== undefined &&
+      !isNonNegativeSafeInteger(test.startedAt))
   ) {
     invalidState()
   }
@@ -161,6 +166,7 @@ export function emailProviderStateFromRows(
   }
   validateSender(state.sender)
   validateTestState(state.lastTest)
+  validateTestState(state.lastAttempt)
   if (
     state.provider.kind !== "fallback" &&
     !isRegisteredEmailProviderId(state.provider.providerId)

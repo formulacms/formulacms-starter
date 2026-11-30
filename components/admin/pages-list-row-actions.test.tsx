@@ -6,7 +6,7 @@ import type { PropsWithChildren } from "react"
 import type { Id } from "@/convex/_generated/dataModel"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
-import { usePageRowActions, type PublishTarget } from "./pages-list-row-actions"
+import { duplicateActionKey, usePageRowActions, type PublishTarget } from "./pages-list-row-actions"
 const mocks = vi.hoisted(() => ({
   publish: vi.fn(),
   error: vi.fn(),
@@ -119,3 +119,35 @@ test.each([
     expect(mocks.error).toHaveBeenCalledWith(expected)
   }
 )
+
+test("Duplicate locks the whole page synchronously across languages and unlocks after refusal", async () => {
+  const page = {
+    _id: "source" as Id<"pages">,
+    locales: [{ locale: "en", state: "draft" }, { locale: "fr", state: "draft" }],
+  } as Parameters<ReturnType<typeof usePageRowActions>["duplicate"]>[0]
+  let refuse!: (error: unknown) => void
+  mocks.publish.mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
+  const { result } = renderHook(() => usePageRowActions(), { wrapper })
+  let first!: Promise<void>
+  act(() => {
+    first = result.current.duplicate(page, "en", "en")
+    void result.current.duplicate(page, "fr", "en")
+  })
+  expect(mocks.publish).toHaveBeenCalledExactlyOnceWith({ pageId: "source", locale: "en" })
+  expect(result.current.pending.has(duplicateActionKey("source"))).toBe(true)
+  await act(async () => {
+    refuse(new ConvexError("PAGE_COPY_LIMIT"))
+    await first
+  })
+  expect(result.current.pending.has(duplicateActionKey("source"))).toBe(false)
+  expect(mocks.error).toHaveBeenCalledWith(en.caughtErrors.pageCopyLimit)
+  mocks.publish.mockRejectedValue(new ConvexError("NEW_COPY_REFUSAL"))
+  await act(() => result.current.duplicate(page, "fr", "en"))
+  expect(mocks.publish).toHaveBeenCalledTimes(2)
+  expect(mocks.error).toHaveBeenLastCalledWith(`${en.pages.list.toast.duplicateFailed} (NEW_COPY_REFUSAL)`)
+})
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

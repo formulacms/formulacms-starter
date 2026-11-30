@@ -230,3 +230,11 @@ describe("guard: two saves at once keep the file and the marker in agreement", (
     agree("translation")
   })
 })
+
+test.each(["claude", "codex"] as const)("provider-only %s save preserves marker ordering and empty dependent fields", async engine => {
+  const preference = { engine, model: "", effort: "" }
+  await expect(saveLocalToolChoices({ writing: preference })).resolves.toEqual({ writing: preference })
+  expect(mocks.fetchAuthMutation).toHaveBeenCalledWith(expect.anything(), { assistant: "writing", on: true })
+  expect(mocks.fetchAuthMutation.mock.invocationCallOrder[0]).toBeLessThan(mocks.writeLocalToolChoices.mock.invocationCallOrder[0]!)
+  expect(mocks.writeLocalToolChoices).toHaveBeenCalledWith({ writing: preference })
+})

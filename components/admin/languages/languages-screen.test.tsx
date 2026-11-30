@@ -2,10 +2,10 @@ import type { ModuleGateState } from "../module-gate"
 const moduleTestGate = vi.hoisted(() => ({ state: "on" as ModuleGateState, forced: null as ModuleGateState | null }))
 vi.mock("../admin-module-state-provider", () => ({ useModuleGate: () => ({ state: moduleTestGate.state }) }))
 import { StrictMode } from "react"
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import en from "@/messages/admin/en.json"
@@ -380,6 +380,15 @@ describe("the card", () => {
     expect(screen.queryByTestId("add-needs-module")).not.toBeInTheDocument()
   })
 
+  test("a disabled Add says why until a language is chosen", () => {
+    renderScreen(oneLanguageOn())
+
+    const add = screen.getByRole("button", { name: "Add" })
+    expect(add).toBeDisabled()
+    expect(add).toHaveAccessibleDescription("Choose a language first.")
+    expect(screen.getByText("Choose a language first.")).toBeVisible()
+  })
+
   test("Change language… is not offered, with Multilingual on or off", async () => {
     renderScreen(oneLanguage())
     expect(screen.queryByRole("button", { name: "Actions for English" })).not.toBeInTheDocument()
@@ -508,7 +517,7 @@ describe("the card", () => {
       fireEvent.keyDown(input, { key: "Enter" })
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
       expect(trigger).toHaveTextContent(/Português/)
-      expect(trigger).toHaveFocus()
+      await waitFor(() => expect(trigger).toHaveFocus())
     })
 
     test("typing resets the active option to the first match", async () => {
@@ -522,7 +531,7 @@ describe("the card", () => {
       const { input, trigger } = await openPicker()
       fireEvent.keyDown(input, { key: "Escape" })
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
-      expect(trigger).toHaveFocus()
+      await waitFor(() => expect(trigger).toHaveFocus())
       expect(trigger).not.toHaveTextContent(/Français/)
     })
   })
@@ -820,7 +829,7 @@ describe("remove with counts", () => {
     const view = renderScreen(makeState({ latestPreviews: [makePreview()] }))
 
     const dialog = await openRemove("Français")
-    expect(within(dialog).getByRole("heading", { name: "Remove Français?" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("heading", { name: "Remove French language support?" })).toBeInTheDocument()
     expect(
       within(dialog).getByText(/Addresses that start with \/fr\/ will show “not found”\./)
     ).toBeInTheDocument()
@@ -830,19 +839,19 @@ describe("remove with counts", () => {
     })
     // The started preview is matched by id, so it needs the id in state.
     await flush()
-    const counts = within(dialog).getByRole("list", { name: "What this changes" })
-    expect(counts).toHaveTextContent("3 published pages")
+    const counts = within(dialog).getByLabelText("What this changes")
+    expect(counts).toHaveTextContent("3 pages")
     expect(counts).not.toHaveTextContent("4 addresses")
     expect(counts).not.toHaveTextContent("1 redirect")
     expect(counts).toHaveTextContent("2 menus")
     // The whole list is shown; opening it records nothing.
-    const list = within(dialog).getByRole("region", { name: "Items to check" })
+    const list = within(dialog).getByRole("region", { name: "Pages" })
     expect(within(list).getByText("Page “À propos” uses /fr/a-propos.")).toBeInTheDocument()
     expect(view.actions.recordLanguageImpactReview).not.toHaveBeenCalled()
     expect(within(dialog).queryByRole("button", { name: /I have checked/ })).not.toBeInTheDocument()
 
     // One button: it records the receipt, then removes.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove French language support" }))
     await flush()
     await flush()
     expect(view.actions.recordLanguageImpactReview).toHaveBeenCalledWith({
@@ -853,7 +862,7 @@ describe("remove with counts", () => {
     expect(view.actions.removeLastExtraLanguage).toHaveBeenCalledTimes(1)
   })
 
-  test("a complete preview with no published pages or menus hides counts and completion text", async () => {
+  test("a complete empty preview shows zero counts without a completion message", async () => {
     renderScreen(makeState({
       latestPreviews: [makePreview({
         count: { publicPages: 0, routes: 2, manualRules: 1, menus: 0 },
@@ -864,9 +873,9 @@ describe("remove with counts", () => {
     const dialog = await openRemove("Français")
     await flush()
 
-    expect(within(dialog).queryByRole("list", { name: "What this changes" })).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText("What this changes")).toHaveTextContent("0 pages · 0 menu items in 0 menus")
     expect(within(dialog).queryByText("Everything has been checked.")).not.toBeInTheDocument()
-    expect(within(dialog).getByRole("button", { name: "Remove" })).toBeEnabled()
+    expect(within(dialog).getByRole("button", { name: "Remove French language support" })).toBeEnabled()
   })
 
   test("each address is shown in its own language: prefixed for the removed language, external untouched", async () => {
@@ -904,7 +913,7 @@ describe("remove with counts", () => {
 
     const dialog = await openRemove("Français")
     await flush()
-    const list = within(dialog).getByRole("region", { name: "Items to check" })
+    const list = within(dialog).getByRole("region", { name: "Pages" })
     expect(within(list).getByText("Page “Accueil” uses /fr.")).toBeInTheDocument()
     expect(within(list).getByText("Page “À propos” uses /fr/a-propos.")).toBeInTheDocument()
     expect(within(list).getByText("Old address /fr/ancien remains reserved.")).toBeInTheDocument()
@@ -941,7 +950,7 @@ describe("remove with counts", () => {
     const dialog = await openRemove("Français")
     await flush()
 
-    expect(within(dialog).getByRole("button", { name: "Remove" })).toBeDisabled()
+    expect(within(dialog).getByRole("button", { name: "Remove French language support" })).toBeDisabled()
   })
 
   test("the server's incomplete-review refusal is shown in plain words", async () => {
@@ -952,7 +961,7 @@ describe("remove with counts", () => {
     renderScreen(makeState({ latestPreviews: [makePreview()] }), setup)
     const dialog = await openRemove("Français")
     await flush()
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove French language support" }))
     await flush()
     await flush()
 
@@ -983,8 +992,8 @@ describe("remove with counts", () => {
       // Choosing Remove only opens the dialog: no mutation of any kind.
       expect(view.actions.prepareLanguageChange).not.toHaveBeenCalled()
       expect(view.actions.startLanguageImpactPreview).not.toHaveBeenCalled()
-      expect(within(dialog).getByRole("heading", { name: "Remove Français?" })).toBeInTheDocument()
-      expect(within(dialog).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument()
+      expect(within(dialog).getByRole("heading", { name: "Remove French language support?" })).toBeInTheDocument()
+      expect(within(dialog).queryByRole("button", { name: "Remove French language support" })).not.toBeInTheDocument()
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Count what is affected" }))
       await flush()
@@ -1092,7 +1101,7 @@ describe("remove with counts", () => {
     const dialog = await openRemove("Français")
     await flush()
 
-    const remove = within(dialog).getByRole("button", { name: "Remove" })
+    const remove = within(dialog).getByRole("button", { name: "Remove French language support" })
     expect(remove).toBeEnabled()
     fireEvent.click(remove)
     await flush()
@@ -1103,7 +1112,7 @@ describe("remove with counts", () => {
       expectedCount: { publicPages: 3, routes: 4, manualRules: 1, menus: 2 },
     })
     expect(view.actions.removeLanguage).not.toHaveBeenCalled()
-    expect(toast.success).toHaveBeenCalledWith("Français was removed.")
+    expect(toast.success).toHaveBeenCalledWith("French language support removed. Add French again to bring it back.")
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
@@ -1116,7 +1125,7 @@ describe("remove with counts", () => {
     )
     const dialog = await openRemove("Français")
     await flush()
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove French language support" }))
     await flush()
 
     expect(view.actions.removeLanguage).toHaveBeenCalledTimes(1)
@@ -1133,9 +1142,9 @@ describe("remove with counts", () => {
     await flush()
 
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "Counting what changes. A large site can take a moment."
+      "Counting what changes…"
     )
-    expect(within(dialog).getByRole("button", { name: "Remove" })).toBeDisabled()
+    expect(within(dialog).getByRole("button", { name: "Remove French language support" })).toBeDisabled()
   })
 
   test("a refusal from the server is shown and the dialog stays open", async () => {
@@ -1149,7 +1158,7 @@ describe("remove with counts", () => {
     )
     const dialog = await openRemove("Français")
     await flush()
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove French language support" }))
     await flush()
 
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
@@ -1538,3 +1547,143 @@ test("pending Add owns the Add spinner", async () => {
   expect(add.querySelector(".lucide-plus")).not.toBeInTheDocument()
   await act(async () => { pending.resolve({ authorityVersion: 5 }); await pending.promise })
 })
+
+test.each(["en", "fr"] as const)("removal names the support, counts menu items, and keeps consequences outside the lists (%s)", async (admin) => {
+  const setup = makeProps({ impactPage: {
+    stale: false, ordinal: 0, pageCount: 1, section: "menus", digest: "readable-menus",
+    items: Array.from({ length: 8 }, (_, index) => ({
+      kind: "menu_node" as const, menuId: `menu-${index % 2}` as Id<"menus">,
+      menuName: index % 2 ? "footer" : "primary", nodePath: `private-id-${index}`,
+      label: [index % 2 ? "footer" : "primary", ...(index === 0
+        ? admin === "fr" ? ["Nos services", "Brunch du week-end"] : ["Services", "Weekend brunch"]
+        : [index === 7 ? null : `Item ${index}`])],
+    })),
+  } })
+  renderScreen(makeState({ latestPreviews: [makePreview()] }), setup, admin)
+  const menu = await openMenu(admin === "en" ? "Actions for Français" : "Actions pour Français")
+  fireEvent.click(within(menu).getByRole("menuitem", { name: admin === "en" ? "Remove French language support" : "Supprimer le support du français" }))
+  const dialog = await screen.findByRole("dialog")
+  await flush()
+  expect(within(dialog).getByLabelText(admin === "en" ? "What this changes" : fr.settings.multilingualLanguages.preview.countsLabel)).toHaveTextContent(admin === "en" ? "3 pages · 8 menu items in 2 menus" : "3 pages · 8 éléments dans 2 menus")
+  const consequences = admin === "en" ? [
+    "These pages stop showing in French. They stay online in their other languages.",
+    "These items stay in the menu. Their French text is kept but not shown.",
+    "Nothing to do first: this happens when you confirm. Nothing is deleted; add French again to bring it back.",
+  ] : [
+    "Ces pages ne s’affichent plus en français. Elles restent en ligne dans leurs autres langues.",
+    "Ces éléments restent dans le menu. Leur texte français est gardé mais ne s’affiche plus.",
+    "Rien à faire avant\u00a0: tout se fait à la confirmation. Rien n’est supprimé\u00a0; réactivez cette langue (français) pour tout retrouver.",
+  ]
+  for (const text of consequences) expect(within(dialog).getByText(text.replace(/\u00a0/g, " ")).closest('[role="region"]')).toBeNull()
+  expect(within(dialog).getByText(admin === "en"
+    ? "Main navigation › Services › Weekend brunch"
+    : "Navigation principale › Nos services › Brunch du week-end")).toBeInTheDocument()
+  expect(within(dialog).getByText(`${(admin === "en" ? en : fr).menus.list.defaults.footer.name} › ${admin === "en" ? "Untitled item" : "Élément sans titre"}`)).toBeInTheDocument()
+  expect(dialog).not.toHaveTextContent(/primary|footer|private-id/)
+})
+
+test("legacy menu rows and blockers never print internal node paths", () => {
+  render(
+    <NextIntlClientProvider locale="fr" messages={fr}>
+      <DisclosureItems items={[
+        { kind: "menu_node", menuId: "private-menu-id" as Id<"menus">, menuName: "primary", nodePath: "private-node-id" },
+        { kind: "menu_blocker", menuId: "private-menu-id" as Id<"menus">, menuName: "footer", nodePath: "private-blocker-id", code: "DEFAULT_MIGRATION_MENU_TEXT_MISSING" },
+      ]} />
+    </NextIntlClientProvider>
+  )
+  const list = screen.getByTestId("language-disclosure-items")
+  expect(list).toHaveTextContent("Navigation principale › Élément sans titre")
+  expect(list).toHaveTextContent(fr.menus.list.defaults.footer.name)
+  expect(list).not.toHaveTextContent(/primary|footer|private-/)
+})
+
+test("French removal shows French labels and preserves a default-language fallback", async () => {
+  const setup = makeProps({ impactPage: {
+    stale: false, ordinal: 0, pageCount: 1, section: "menus", digest: "default-labels",
+    items: [
+      { kind: "menu_node", menuId: "menu-primary" as Id<"menus">, menuName: "primary", nodePath: "private-node", label: ["primary", "Nos services", "Brunch du week-end"] },
+      { kind: "menu_node", menuId: "menu-primary" as Id<"menus">, menuName: "primary", nodePath: "fallback-node", label: ["primary", "Nos services", "Dinner"] },
+      { kind: "selection", pageId: "about" as Id<"pages">, title: "À propos", path: "/a-propos" },
+    ],
+  } })
+  renderScreen(makeState({ latestPreviews: [makePreview()] }), setup, "fr")
+  const menu = await openMenu("Actions pour Français")
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Supprimer le support du français" }))
+  const dialog = await screen.findByRole("dialog")
+  await flush()
+  expect(within(dialog).getByText("Navigation principale › Nos services › Brunch du week-end")).toBeInTheDocument()
+  expect(within(dialog).getByText("Navigation principale › Nos services › Dinner")).toBeInTheDocument()
+  expect(dialog).not.toHaveTextContent(/Weekend brunch|Panel heading/)
+  expect(within(dialog).getByText("La page « À propos » utilise /fr/a-propos.")).toBeInTheDocument()
+})
+
+test.each(["Cancel", "Escape"])("removal returns focus to its row action on %s", async (method) => {
+  renderScreen(makeState({ latestPreviews: [makePreview()] }))
+  const trigger = screen.getByRole("button", { name: "Actions for Français" })
+  trigger.focus()
+  const menu = await openMenu("Actions for Français")
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove French language support" }))
+  const dialog = await screen.findByRole("dialog")
+  if (method === "Cancel") fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+  else fireEvent.keyDown(dialog, { key: "Escape" })
+  await flush()
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+test("counting gives the disabled removal button a visible reason", async () => {
+  const setup = makeProps()
+  setup.actions.startLanguageImpactPreview.mockReturnValue(new Promise(() => {}))
+  renderScreen(makeState(), setup)
+  const menu = await openMenu("Actions for Français")
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove French language support" }))
+  const dialog = await screen.findByRole("dialog")
+  const confirm = within(dialog).getByRole("button", { name: "Remove French language support" })
+  expect(confirm).toBeDisabled()
+  expect(confirm).toHaveAccessibleDescription("Counting what changes…")
+  expect(document.getElementById(confirm.getAttribute("aria-describedby")!)).toBeVisible()
+})
+
+test.each(["en", "fr"] as const)("obligations refusal explains recovery and the code (%s)", async (admin) => {
+  const setup = makeProps()
+  setup.actions.removeLastExtraLanguage.mockRejectedValue(new ConvexError("LANGUAGE_LOCALE_OBLIGATIONS_PRESENT"))
+  renderScreen(makeState({ latestPreviews: [makePreview()] }), setup, admin)
+  const menu = await openMenu(admin === "en" ? "Actions for Français" : "Actions pour Français")
+  const action = admin === "en" ? "Remove French language support" : "Supprimer le support du français"
+  fireEvent.click(within(menu).getByRole("menuitem", { name: action }))
+  const dialog = await screen.findByRole("dialog")
+  await flush()
+  fireEvent.click(within(dialog).getByRole("button", { name: action }))
+  await flush()
+  const alert = within(dialog).getByRole("alert")
+  expect(alert).toHaveTextContent("LANGUAGE_LOCALE_OBLIGATIONS_PRESENT")
+  expect(alert).toHaveTextContent(admin === "en" ? "French can't be removed yet" : "Cette langue (français) ne peut pas encore être supprimée")
+  expect(alert).toHaveTextContent(admin === "en" ? "reload the page and try again" : "rechargez la page et réessayez")
+  expect(toast.success).not.toHaveBeenCalled()
+})
+
+test.each(["en", "fr"] as const)("default refusal uses the existing default-language reason (%s)", async (admin) => {
+  const setup = makeProps()
+  setup.actions.removeLastExtraLanguage.mockRejectedValue(new ConvexError("LOCALE_IS_DEFAULT"))
+  renderScreen(makeState({ latestPreviews: [makePreview()] }), setup, admin)
+  const menu = await openMenu(admin === "en" ? "Actions for Français" : "Actions pour Français")
+  const action = admin === "en" ? "Remove French language support" : "Supprimer le support du français"
+  fireEvent.click(within(menu).getByRole("menuitem", { name: action }))
+  const dialog = await screen.findByRole("dialog")
+  await flush()
+  fireEvent.click(within(dialog).getByRole("button", { name: action }))
+  await flush()
+  expect(within(dialog).getByRole("alert")).toHaveTextContent((admin === "en" ? en : fr).settings.multilingualLanguages.list.removeDefaultFirst)
+})
+
+test("French default-language menu uses de l’anglais and the existing reason", async () => {
+  renderScreen(makeState(), makeProps(), "fr")
+  const menu = await openMenu("Actions pour English")
+  const remove = within(menu).getByRole("menuitem", { name: /Supprimer le support de l’anglais/ })
+  expect(remove).toHaveAttribute("aria-disabled", "true")
+  expect(remove).toHaveTextContent(fr.settings.multilingualLanguages.list.removeDefaultFirst)
+})
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

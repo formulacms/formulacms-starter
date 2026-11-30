@@ -37,7 +37,6 @@ export default async function AdminBlockDetailPage({
   if (!item) notFound()
 
   const t = await getTranslations("blocks.catalog")
-  const blockType: string = item.type
   const sampleHref = `/block-sim/${item.type}`
   const canMutate = isLocalDevelopment()
   const lifecycleSummaryPromise = fetchAuthQuery(
@@ -102,7 +101,7 @@ export default async function AdminBlockDetailPage({
         </section>
       )}
 
-      {canMutate && blockType === "hero-with-image" && (
+      {canMutate && (
         <BlockPresentationPanel key={item.type} type={item.type} />
       )}
 

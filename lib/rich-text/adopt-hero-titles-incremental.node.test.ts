@@ -17,14 +17,14 @@ vi.mock("@/convex/lib/richtext/write", async (importActual) => {
   return { ...actual, writeBlockFields }
 })
 
-import { adoptHeroTitles, prepareHeroTitleDraft } from "./adopt-hero-titles"
+import { prepareBlockTitles, prepareBlockTitleDraft } from "./title-write"
 
 function hero(id: string, title?: string): Block {
-  const sample = createSampleBlock("hero-with-image")
+  const sample = createSampleBlock("features-icon-grid")
   return {
     ...sample,
     id,
-    primary: { ...sample.primary, ...(title ? { title } : {}) },
+    primary: { ...sample.primary, ...(title ? { heading: title } : {}) },
     items: sample.items.map((row, index) => ({
       ...row,
       itemId: `${id}-row-${index}`,
@@ -41,65 +41,68 @@ describe("the page title check is incremental", () => {
 
   test("unchanged block objects are not re-checked", () => {
     const blocks = [hero("a"), hero("b"), hero("c")]
-    const first = adoptHeroTitles(blocks, "en")
+    const first = prepareBlockTitles(blocks, "en")
     expect(writeBlockFields).toHaveBeenCalledTimes(3)
     writeBlockFields.mockClear()
-    const second = adoptHeroTitles(first.value, "en")
+    const second = prepareBlockTitles(first.value, "en")
     expect(writeBlockFields).toHaveBeenCalledTimes(0)
     expect(second.value).toBe(first.value)
   })
 
   test("only the block whose identity changed is checked again", () => {
-    const first = adoptHeroTitles([hero("a"), hero("b"), hero("c")], "en").value
+    const first = prepareBlockTitles(
+      [hero("a"), hero("b"), hero("c")],
+      "en"
+    ).value
     writeBlockFields.mockClear()
     const edited = first.map((block, index) =>
       index === 1
         ? ({ ...block, primary: { ...block.primary } } as Block)
         : block
     )
-    const next = adoptHeroTitles(edited, "en")
+    const next = prepareBlockTitles(edited, "en")
     expect(writeBlockFields).toHaveBeenCalledTimes(1)
     expect(next.value[0]).toBe(first[0])
     expect(next.value[2]).toBe(first[2])
   })
 
   test("a different locale or a write-time call never reuses the result", () => {
-    const blocks = adoptHeroTitles([hero("a")], "en").value
+    const blocks = prepareBlockTitles([hero("a")], "en").value
     writeBlockFields.mockClear()
-    adoptHeroTitles(blocks, "fr")
+    prepareBlockTitles(blocks, "fr")
     expect(writeBlockFields).toHaveBeenCalledTimes(1)
-    adoptHeroTitles(blocks, "fr", [], true)
-    adoptHeroTitles(blocks, "fr", [], true)
+    prepareBlockTitles(blocks, "fr", [], true)
+    prepareBlockTitles(blocks, "fr", [], true)
     expect(writeBlockFields).toHaveBeenCalledTimes(3)
   })
 
   test("reports from a reused block are identical to a fresh check", () => {
     const blocks = [hero("a"), hero("legacy", legacy), hero("c")]
-    const fresh = adoptHeroTitles(blocks, "en")
+    const fresh = prepareBlockTitles(blocks, "en")
     const freshReports = JSON.stringify(fresh.reports)
     expect(fresh.reports).toEqual([
       {
         locale: "en",
         blockId: "legacy",
-        fieldPath: "primary.title",
+        fieldPath: "primary.heading",
         removedLinks: [{ href: "/fr" }],
       },
     ])
     // The same input objects again: served from the reused results.
     writeBlockFields.mockClear()
-    const reused = adoptHeroTitles(blocks, "en")
+    const reused = prepareBlockTitles(blocks, "en")
     expect(writeBlockFields).toHaveBeenCalledTimes(0)
     expect(JSON.stringify(reused.reports)).toBe(freshReports)
     expect(reused.value).toEqual(fresh.value)
     // Previous reports for the same field still merge, not duplicate.
-    const withPrevious = adoptHeroTitles(blocks, "en", fresh.reports)
+    const withPrevious = prepareBlockTitles(blocks, "en", fresh.reports)
     expect(withPrevious.reports).toHaveLength(1)
   })
 
-  test("prepareHeroTitleDraft keeps its report contract on reused blocks", () => {
+  test("prepareBlockTitleDraft keeps its report contract on reused blocks", () => {
     const blocks = [hero("a"), hero("legacy", legacy)]
-    const first = prepareHeroTitleDraft({ blocks }, "en", [])
-    const again = prepareHeroTitleDraft(
+    const first = prepareBlockTitleDraft({ blocks }, "en", [])
+    const again = prepareBlockTitleDraft(
       { blocks },
       "en",
       first.removedTitleLinks

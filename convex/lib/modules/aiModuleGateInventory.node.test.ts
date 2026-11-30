@@ -20,7 +20,6 @@ const groups = {
     ],
     "agents/localizer": ["translateField", "translateRichText", "localizePage"],
     "agents/helpAssistant": ["answer"],
-    "cms/agents": ["getContentPresets"],
     "cms/aiJobs": [
       "startPageJob",
       "cancelPageJob",
@@ -36,15 +35,18 @@ const groups = {
     "cms/aiSettings": [
       "setProductionAiConfiguration",
       "status",
+      "providerModels",
       "setAssistant",
       "setAssistantLocalTool",
       "blockCreator",
       "setBlockCreator",
     ],
     "cms/aiConnections": ["validateProductionConnection"],
-    "cms/agents": ["listAgents", "updateAgent"],
+    "cms/agents": ["listAgents", "updateAgent", "getContentPresets"],
+    // Owner session; null while AI is off, like getContentPresets.
+    "agents/contentWriter": ["pageCreatorOfferedBlockTypes"],
     // Owner session, AI module effective; no API connection needed.
-    "cms/aiLocalJobs": ["startLocalPageJob", "resumeLocalPageJob"],
+    "cms/aiLocalJobs": ["startLocalPageJob", "resumeLocalPageJob", "localPageJobRoute"],
   },
   L: {
     "cms/ai": ["admitLocalAttempt"],
@@ -126,7 +128,7 @@ function presentClassifications(
   )
 }
 
-test("every public AI function has exactly one C6 classification (32 plus S2a setup and the local job runner)", async () => {
+test("every public AI function has exactly one C6 classification (32 plus S2a setup, the local job runner and the Page creator menu)", async () => {
   const classified = Object.values(groups)
     .flatMap((group) =>
       Object.entries(group).flatMap(([path, names]) =>
@@ -134,8 +136,8 @@ test("every public AI function has exactly one C6 classification (32 plus S2a se
       )
     )
     .sort()
-  expect(classified).toHaveLength(45)
-  expect(new Set(classified).size).toBe(45)
+  expect(classified).toHaveLength(48)
+  expect(new Set(classified).size).toBe(48)
   expect(await inventory()).toEqual(
     presentClassifications(classified, Object.keys(functionModules))
   )

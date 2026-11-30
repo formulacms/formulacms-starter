@@ -3,6 +3,7 @@ import {
   buildLocalizedPath,
   canonicalPathForPage,
   toPublicPath,
+  publicPathForSubmission,
 } from "./url";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 
@@ -187,5 +188,29 @@ describe("toPublicPath", () => {
 
   test("home in non-default locale → /locale", () => {
     expect(toPublicPath("/", "fr", "en")).toBe("/fr");
+  });
+});
+
+describe("publicPathForSubmission", () => {
+  test.each([
+    ["/en/contact", "en", "en", "/contact"],
+    ["/fr/contact", "fr", "en", "/fr/contact"],
+    ["/fr/contact", "fr", "fr", "/contact"],
+    ["/en/contact", "en", "fr", "/en/contact"],
+    ["/en", "en", "en", "/"],
+    ["/fr", "fr", "en", "/fr"],
+    ["/en/encore", "en", "en", "/encore"],
+    ["/encore", "en", "en", "/encore"],
+    ["/encore", "en", "fr", "/encore"],
+    ["/en-US/contact", "en", "en", "/en-US/contact"],
+    ["/fr/contact", "en", "en", "/fr/contact"],
+    ["/contact", "en", "en", "/contact"],
+    ["/contact", "en", "fr", "/contact"],
+    ["/fr/a/b", "fr", "en", "/fr/a/b"],
+    ["/fr/a/b", "fr", "fr", "/a/b"],
+    ["/en/contact", undefined, "en", "/en/contact"],
+    [undefined, "en", "en", undefined],
+  ])("%s (%s, default %s) displays as %s", (path, locale, defaultLocale, expected) => {
+    expect(publicPathForSubmission(path, locale, defaultLocale)).toBe(expected);
   });
 });

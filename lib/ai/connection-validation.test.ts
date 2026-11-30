@@ -40,13 +40,13 @@ describe("validateApiConnection", () => {
     }
   )
 
-  test.each([401, 403])(
+  test.each([[401, "credentials-rejected"], [403, "access-refused"]] as const)(
     "normalizes rejected credentials (%s)",
-    async (status) => {
+    async (status, issue) => {
       const fetch = vi.fn(async () => new Response(null, { status }))
       await expect(
         validateApiConnection("openai", "bad-key", { fetch })
-      ).resolves.toEqual({ state: "invalid", issue: "credentials-rejected" })
+      ).resolves.toEqual({ state: "invalid", issue, statusCode: status })
     }
   )
 
@@ -65,19 +65,19 @@ describe("validateApiConnection", () => {
     )
     await expect(
       validateApiConnection("openrouter", "exhausted-key", { fetch })
-    ).resolves.toEqual({ state: "invalid", issue: "quota-exhausted" })
+    ).resolves.toEqual({ state: "invalid", issue: "spending-cap" })
   })
 
   test("normalizes rate limits and provider failures", async () => {
     const rateLimited = vi.fn(async () => new Response(null, { status: 429 }))
     await expect(
       validateApiConnection("anthropic", "key", { fetch: rateLimited })
-    ).resolves.toEqual({ state: "unreachable", issue: "rate-limited" })
+    ).resolves.toEqual({ state: "unreachable", issue: "busy", statusCode: 429 })
 
     const failed = vi.fn(async () => new Response(null, { status: 503 }))
     await expect(
       validateApiConnection("anthropic", "key", { fetch: failed })
-    ).resolves.toEqual({ state: "unreachable", issue: "service-error" })
+    ).resolves.toEqual({ state: "unreachable", issue: "busy", statusCode: 503 })
   })
 
   test("normalizes network failures without leaking vendor text", async () => {

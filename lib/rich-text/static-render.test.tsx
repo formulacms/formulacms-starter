@@ -4,7 +4,7 @@ import { hydrateRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup, renderToString } from "react-dom/server"
 import type { JSONContent } from "@tiptap/core"
 import { getSchema } from "@tiptap/core"
-import { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import { Node as ProseMirrorNode, DOMParser } from "@tiptap/pm/model"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -1450,7 +1450,6 @@ describe("static renderer compatibility adapter", () => {
       "a:rel",
       "a:target",
       "a:title",
-      "a:data-page-id",
       "ol:start",
       "th:colspan",
       "th:rowspan",
@@ -1907,3 +1906,48 @@ function registeredDefaultBlock(type: Block["type"]): Block {
     ...("items" in def ? { items: structuredClone(def.items.default) } : {}),
   } as Block
 }
+
+it("public unresolved internal links stay plain and formatted in the renderer and oracle", () => {
+  const value = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: "Services", marks: [{ type: "bold" }, { type: "link", attrs: { pageId: "target", href: "/en/services" } }] },
+    { type: "text", text: "External", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
+  ] }] })
+  const ctx: BlockRenderContext = { locale: "fr", defaultLocale: "en", pagePaths: {}, publicLinksOnly: true }
+  const actual = renderToStaticMarkup(createElement(RichTextContent, { value, profile: "basic", ctx }))
+  const oracle = renderToStaticMarkup(createElement(LegacyRichTextWalkerOracle, { value, profile: "basic", ctx }))
+  for (const html of [actual, oracle]) {
+    expect(html).toContain("<strong>Services</strong>")
+    expect(html).not.toContain("/en/services")
+    expect(html).toContain('href="https://example.com"')
+  }
+})
+
+
+it("internal public links keep href, target and rel without exposing the editor page id", () => {
+  const document = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{
+      type: "text", text: "About", marks: [{ type: "link", attrs: {
+        href: "/about", pageId: "internal-page-id", target: "_blank", noFollow: true,
+      } }],
+    }] }],
+  }
+  const html = renderToStaticMarkup(<>{renderStaticRichTextDocument(document, "full")}</>)
+  const host = window.document.createElement("div")
+  host.innerHTML = html
+  const link = host.querySelector("a")!
+  expect(link.getAttribute("href")).toBe("/about")
+  expect(link.getAttribute("target")).toBe("_blank")
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer nofollow")
+  expect(link.hasAttribute("data-page-id")).toBe(false)
+})
+
+
+it("editor links still parse stored data-page-id for internal resolution", () => {
+  const host = document.createElement("div")
+  host.innerHTML = '<p><a href="/about" data-page-id="internal-page-id">About</a></p>'
+  const schema = getSchema(extensionsForProfile("full"))
+  const doc = DOMParser.fromSchema(schema).parse(host)
+  expect(doc.firstChild?.firstChild?.marks.find((mark) => mark.type.name === "link")?.attrs.pageId)
+    .toBe("internal-page-id")
+})

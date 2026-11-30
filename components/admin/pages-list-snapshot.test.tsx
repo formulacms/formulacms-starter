@@ -12,6 +12,8 @@ import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import en from "../../messages/admin/en.json"
 import fr from "../../messages/admin/fr.json"
+import { blockProfile } from "@/test-utils/block-profile"
+import { installPublishRelationFixture, publishBlockerParityCases, publishTargetTitleCases, PublishReadinessReason } from "@/test-utils/publish-blocker-parity"
 
 const push = vi.fn()
 const refresh = vi.fn()
@@ -57,6 +59,7 @@ vi.mock("@/lib/admin/content-types", () => ({
 }))
 
 import { PagesListClient } from "./pages-list-client"
+import { SnapshotPageRows, type SnapshotListPage } from "./pages-list-snapshot-rows"
 
 const HOME = "home-page"
 const siteConfig = (extra: Record<string, unknown> = {}) => ({
@@ -279,13 +282,15 @@ describe("Pages list rows from per-language data", () => {
     expect(link).toHaveAttribute("href", "/admin/pages/about?locale=fr")
     expect(screen.getByText("/fr/a-propos")).toBeInTheDocument()
     expect(screen.getAllByText("Draft").length).toBeGreaterThan(0)
-    // Not translated: the first site language's title, muted, with a suffix and no address.
+    // F17: Contact has no French version: the row shows and opens its
+    // English one, with a language tag; its status stays French's.
     const missing = screen.getByRole("link", { name: "Contact" })
-    expect(missing).toHaveClass("text-muted-foreground")
-    expect(missing.parentElement).toHaveClass("[&_a]:italic")
-    expect(missing).toHaveAttribute("href", "/admin/pages/contact?locale=fr")
-    expect(screen.getByText("(not translated)")).toBeInTheDocument()
-    expect(screen.getAllByText("No address yet")).toHaveLength(1)
+    expect(missing).not.toHaveClass("text-muted-foreground")
+    expect(missing).toHaveAttribute("href", "/admin/pages/contact?locale=en")
+    expect(screen.queryByText("(not translated)")).toBeNull()
+    expect(screen.getByText("/contact")).toBeInTheDocument()
+    expect(screen.queryByText("No address yet")).toBeNull()
+    expect(badges("Not translated")).toHaveLength(1)
   })
 
   it("a language with no entry is Not translated, a null path shows nothing extra", () => {
@@ -304,7 +309,98 @@ describe("Pages list rows from per-language data", () => {
       }
     )
     expect(badges("Not translated")).toHaveLength(1)
-    expect(screen.getByText("No address yet")).toBeInTheDocument()
+    // The row shows the English version, whose address is not routable.
+    expect(screen.getByRole("link", { name: "Only" })).toHaveAttribute("href", "/admin/pages/only-en?locale=en")
+    expect(screen.queryByText("No address yet")).toBeNull()
+  })
+
+  // F17 (owner walk, 2026-11-29): a page without the filter language opens a
+  // language it has, never an empty tab.
+  describe("a page without the filter language", () => {
+    const frOnly = () =>
+      page("nos-pains", [
+        { locale: "fr", state: "published", title: "Nos pains", path: "/nos-pains" },
+      ])
+    const enOnly = () =>
+      page("bread", [
+        { locale: "en", state: "draft", title: "Our bread", path: "/our-bread" },
+      ])
+    const tag = (text: string) =>
+      screen.getByText(text, { selector: "[data-slot=badge]" })
+
+    it.each(["en", "fr"] as const)("%s admin, EN filter, French-only page: opens and shows French", (admin) => {
+      rows.push(frOnly(), about())
+      mount({ admin, config: { defaultLocale: "fr" } })
+      fireEvent.change(screen.getByRole("combobox", { name: admin === "en" ? copy.filters.locale : fr.pages.list.filters.locale }), { target: { value: "en" } })
+      const link = screen.getByRole("link", { name: "Nos pains" })
+      expect(link).toHaveAttribute("href", "/admin/pages/nos-pains?locale=fr")
+      expect(link).toHaveAttribute("lang", "fr")
+      expect(screen.getByText("/nos-pains")).toBeInTheDocument()
+      expect(tag("FR")).toBeInTheDocument()
+      expect(screen.queryByText(admin === "en" ? "(not translated)" : fr.pages.list.notTranslatedSuffix)).toBeNull()
+      // The page with both languages keeps the filter language.
+      expect(screen.getByRole("link", { name: "About us" })).toHaveAttribute("href", "/admin/pages/about?locale=en")
+    })
+
+    it.each(["en", "fr"] as const)("%s admin, FR filter, English-only page: opens and shows English", (admin) => {
+      rows.push(enOnly(), about())
+      mount({ admin })
+      fireEvent.change(screen.getByRole("combobox", { name: admin === "en" ? copy.filters.locale : fr.pages.list.filters.locale }), { target: { value: "fr" } })
+      const link = screen.getByRole("link", { name: "Our bread" })
+      expect(link).toHaveAttribute("href", "/admin/pages/bread?locale=en")
+      expect(screen.getByText("/our-bread")).toBeInTheDocument()
+      expect(tag("EN")).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "À propos" })).toHaveAttribute("href", "/admin/pages/about?locale=fr")
+    })
+
+    it("archived French-only page, EN admin + filter: opens French, keeps the archived badge", () => {
+      rows.push(
+        page(
+          "nos-pains",
+          [{ locale: "fr", state: "draft", title: "Nos pains", path: "/nos-pains" }],
+          { status: "archived" }
+        ),
+        about()
+      )
+      mount({ admin: "en", config: { defaultLocale: "fr" } })
+      fireEvent.change(screen.getByRole("combobox", { name: copy.filters.locale }), { target: { value: "en" } })
+      const link = screen.getByRole("link", { name: "Nos pains" })
+      expect(link).toHaveAttribute("href", "/admin/pages/nos-pains?locale=fr")
+      expect(link).toHaveAttribute("lang", "fr")
+      expect(tag("FR")).toBeInTheDocument()
+      expect(screen.getByText("Archived", { selector: "[data-slot=badge]" })).toBeInTheDocument()
+      expect(screen.queryByText("(not translated)")).toBeNull()
+    })
+
+    it("archived page that has English keeps the English tab", () => {
+      rows.push(
+        page(
+          "old-about",
+          [
+            { locale: "en", state: "draft", title: "Old about", path: "/old-about" },
+            { locale: "fr", state: "draft", title: "Vieux", path: "/vieux" },
+          ],
+          { status: "archived" }
+        )
+      )
+      mount({ admin: "en" })
+      fireEvent.change(screen.getByRole("combobox", { name: copy.filters.locale }), { target: { value: "en" } })
+      expect(screen.getByRole("link", { name: "Old about" })).toHaveAttribute("href", "/admin/pages/old-about?locale=en")
+    })
+
+    it("prefers the site default, else the first site language with content", async () => {
+      const { rowShownLanguage } = await import("./pages-list-locales")
+      type Source = Parameters<typeof rowShownLanguage>[0]
+      const three = { locales: [
+        { locale: "de", state: "draft" },
+        { locale: "fr", state: "draft" },
+      ] } as unknown as Source
+      const none: Source = { locales: [] }
+      expect(rowShownLanguage(three, "en", ["en", "fr", "de"], "de")).toBe("de")
+      expect(rowShownLanguage(three, "en", ["en", "fr", "de"], "en")).toBe("fr")
+      expect(rowShownLanguage(three, "fr", ["en", "fr", "de"], "en")).toBe("fr")
+      expect(rowShownLanguage(none, "en", ["en", "fr"], "en")).toBe("en")
+    })
   })
 
   it("the home row shows a Home page badge and its root address, French in French", () => {
@@ -440,7 +536,7 @@ describe("Pages list rows from per-language data", () => {
 })
 
 describe("Pages list row menu", () => {
-  it("offers this-language actions by state, then Whole page with Archive and no Duplicate", async () => {
+  it("offers language actions by state, then whole-page Duplicate and Archive", async () => {
     rows.push(about())
     mount()
     // EN is Published.
@@ -450,8 +546,8 @@ describe("Pages list row menu", () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: "Publish" })).toBeNull()
     expect(screen.getByText("Whole page")).toBeInTheDocument()
-    // The server refuses to duplicate pages under snapshot authority.
-    expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull()
+    // Snapshot duplication creates an unpublished copy of saved content.
+    expect(screen.getByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument()
     expect(
       screen.getByRole("menuitem", { name: "Archive" })
     ).toBeInTheDocument()
@@ -496,7 +592,7 @@ describe("Pages list row menu", () => {
     )
   })
 
-  it("maps the home lifecycle refusal to the same sentence, in French too", async () => {
+  it("keeps a legacy archived home Trash action disabled with its French reason", async () => {
     rows.push(
       page(
         HOME,
@@ -515,14 +611,14 @@ describe("Pages list row menu", () => {
     openMenu(/Actions pour/)
     fireEvent.click(
       await screen.findByRole("menuitem", {
-        name: "Déplacer vers la corbeille",
+        name: "Mettre à la corbeille",
       })
     )
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "La page d’accueil ne peut pas être archivée."
-      )
-    )
+    const trash = screen.getByRole("menuitem", { name: "Mettre à la corbeille" })
+    expect(trash).toHaveAttribute("aria-disabled", "true")
+    expect(trash).toHaveAccessibleDescription("La page d'accueil ne peut pas être mise à la corbeille.")
+    expect(confirm).not.toHaveBeenCalled()
+    expect(mutations["cms/publication:softDeletePage"]).not.toHaveBeenCalled()
   })
 })
 
@@ -583,13 +679,13 @@ describe("Pages list row Publish", () => {
     await chooseFrenchPublish()
     await waitFor(() => expect(toastError).toHaveBeenCalled())
     expect(toastError.mock.calls[0]![0]).toBe(
-      "Resolve 1 blocker before publishing"
+      'Can’t publish "À propos": Add a title for the default locale (the selected language) before publishing.'
     )
     expect(publish).not.toHaveBeenCalled()
     const action = toastError.mock.calls[0]![1].action
-    expect(action.label).toBe("Open editor")
+    expect(action.label).toBe("Go to field")
     action.onClick()
-    expect(push).toHaveBeenCalledWith("/admin/pages/about?locale=fr")
+    expect(push).toHaveBeenCalledWith("/admin/pages/about?locale=fr&fix=first-blocker")
   })
 
   it("fails closed when the checklist cannot be read", async () => {
@@ -625,7 +721,7 @@ describe("Pages list row Publish", () => {
         ? {
             canPublish: true,
             blockers: [],
-            warnings: [{ code: "missing_seo_title", message: "No SEO title" }],
+            warnings: [{ code: "missing_seo_description", message: "No SEO description" }],
           }
         : null
     )
@@ -685,6 +781,95 @@ describe("Pages list row Publish", () => {
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(copy.toast.publishFailed)
     )
+  })
+
+  describe("server refusal field parity", () => {
+    installPublishRelationFixture()
+    it.each(publishBlockerParityCases)("$locale $kind equals readiness through the Content list", blockProfile(["hero-with-image", "rich-text-body"]), async ({ locale, item, replacementWording }) => {
+      mutations["cms/publication:publishLocale"] = vi.fn().mockRejectedValue(
+        new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
+      )
+      rows.push(page("about", [{ locale, state: "draft", title: locale === "fr" ? "À propos" : "About us", path: "/about" }]))
+      mount({ admin: locale })
+      render(
+        <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
+          <PublishReadinessReason item={item} />
+        </NextIntlClientProvider>
+      )
+      const readiness = screen.getByTestId("readiness-reason").textContent
+      expect(readiness).toContain(" › ")
+      if (replacementWording) expect(readiness).toContain(replacementWording)
+      const listCopy = (locale === "fr" ? fr : en).pages.list
+      fireEvent.change(screen.getByRole("combobox", { name: listCopy.filters.locale }), { target: { value: locale } })
+      openMenu(locale === "fr" ? /Actions pour/ : /Actions for About/)
+      fireEvent.click(await screen.findByRole("menuitem", { name: locale === "fr" ? "Publier" : "Publish" }))
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(readiness))
+      expect(toastSuccess).not.toHaveBeenCalled()
+    })
+
+    it.each(publishTargetTitleCases)("$locale toast names the unpublished linked page by its title", async ({ locale, targetTitle, item }) => {
+      mutations["cms/publication:publishLocale"] = vi.fn().mockRejectedValue(
+        new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params }] })
+      )
+      rows.push(page("about", [{ locale, state: "draft", title: locale === "fr" ? "À propos" : "About us", path: "/about" }]))
+      mount({ admin: locale })
+      render(
+        <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
+          <PublishReadinessReason item={item} />
+        </NextIntlClientProvider>
+      )
+      const readiness = screen.getByTestId("readiness-reason").textContent
+      expect(readiness).toContain(targetTitle)
+      const listCopy = (locale === "fr" ? fr : en).pages.list
+      fireEvent.change(screen.getByRole("combobox", { name: listCopy.filters.locale }), { target: { value: locale } })
+      openMenu(locale === "fr" ? /Actions pour/ : /Actions for About/)
+      fireEvent.click(await screen.findByRole("menuitem", { name: locale === "fr" ? "Publier" : "Publish" }))
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(readiness))
+    })
+  })
+
+  it("shows the first checklist reason if the server refuses after readiness", async () => {
+    mutations["cms/publication:publishLocale"] = vi.fn().mockRejectedValue(
+      new ConvexError({
+        code: "PAGE_PUBLISH_BLOCKED",
+        locale: "fr",
+        blockers: [
+          { code: "missing_heading" },
+          { code: "missing_required_field", params: { variant: "body" } },
+        ],
+      })
+    )
+    await chooseFrenchPublish()
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Add a heading for FR before publishing.")
+    )
+    expect(toastSuccess).not.toHaveBeenCalled()
+  })
+
+  it("confirms alt text and opener warnings and publishes", async () => {
+    const publish = (mutations["cms/publication:publishLocale"] = vi.fn()
+      .mockResolvedValue({ snapshotId: "s", publicGeneration: 6, publishedAt: 1 }))
+    convexQuery.mockImplementation(async (reference: unknown) =>
+      getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
+        ? {
+            canPublish: true,
+            blockers: [],
+            warnings: [
+              { code: "missing_image_alt_text", severity: "warning", params: { blockType: "section" }, locales: ["fr"] },
+              { code: "opener_not_first", severity: "warning", locales: ["fr"] },
+            ],
+          }
+        : null
+    )
+    confirm.mockResolvedValue(true)
+    await chooseFrenchPublish()
+    await waitFor(() => expect(publish).toHaveBeenCalledOnce())
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: [
+        "FR content block image is missing alt text.",
+        en.editor.prePublish.items.openerNotFirst,
+      ].join("\n"),
+    }))
   })
 
   it("is disabled while pending: a second choice does not publish twice", async () => {
@@ -871,3 +1056,108 @@ describe("Pages list row Unpublish", () => {
     await waitFor(() => expect(withdraw).toHaveBeenCalledOnce())
   })
 })
+
+ describe("one-click page duplication", () => {
+  it.each(["page", "landing-page"])("places Duplicate directly above Archive for an active %s", async (pageType) => {
+    rows.push(page("copy-source", [{ locale: "en", state: "draft", title: "Source" }], { pageType }))
+    mount()
+    openMenu(/Actions for Source/)
+    const menu = await screen.findByRole("menu")
+    const items = within(menu).getAllByRole("menuitem")
+    const index = items.findIndex((item) => item.textContent === "Duplicate")
+    expect(index).toBeGreaterThanOrEqual(0)
+    expect(items[index + 1]).toHaveTextContent("Archive")
+  })
+
+  it("hides Duplicate on archived rows", async () => {
+    rows.push(page("archived", [{ locale: "en", state: "draft", title: "Archived source" }], { status: "archived", lifecycleState: "archived" }))
+    mount()
+    // The archived filter is the existing way to reach retained rows.
+    fireEvent.change(screen.getByRole("combobox", { name: copy.filters.status }), { target: { value: "archived" } })
+    openMenu(/Actions for Archived source/)
+    const menu = await screen.findByRole("menu")
+    expect(within(menu).queryByRole("menuitem", { name: "Duplicate" })).not.toBeInTheDocument()
+  })
+
+  it.each(["en", "fr"] as const)("opens the returned copy in its locale and toasts in %s", async (admin) => {
+    rows.push(home())
+    mount({ admin })
+    openMenu(admin === "fr" ? /Actions.*Bienvenue/ : /Actions for Welcome/)
+    const menu = await screen.findByRole("menu")
+    mutations["cms/publication:duplicatePage"]!.mockResolvedValue({ pageId: "new-copy", locale: admin })
+    fireEvent.click(within(menu).getByRole("menuitem", { name: admin === "fr" ? "Dupliquer" : "Duplicate" }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/admin/pages/new-copy?locale=${admin}&panel=settings`))
+    expect(mutations["cms/publication:duplicatePage"]).toHaveBeenCalledWith({ pageId: HOME, locale: admin })
+    expect(toastSuccess).toHaveBeenCalledWith(admin === "fr" ? "Copie créée" : "Copy created")
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  it("keeps Duplicate locked after closing and reopening any language menu until it settles", async () => {
+    rows.push(home())
+    mount()
+    let finish!: (result: { pageId: string; locale: string }) => void
+    openMenu(/Actions for Welcome/)
+    const duplicate = mutations["cms/publication:duplicatePage"]!
+    duplicate.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    openMenu(/Actions for Welcome/)
+    const item = await screen.findByRole("menuitem", { name: "Duplicate" })
+    expect(item).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(item)
+    expect(duplicate).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ pageId: "copy", locale: "en" }))
+    expect(item).not.toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("duplicates an untranslated French row using saved English and opens the server locale", async () => {
+    rows.push(page("english-only", [
+      { locale: "en", state: "draft", title: "English only" },
+      { locale: "fr", state: "not_translated" },
+    ]))
+    mount({ admin: "fr" })
+    openMenu(/Actions.*English only/)
+    const duplicate = mutations["cms/publication:duplicatePage"]!
+    duplicate.mockResolvedValue({ pageId: "english-copy", locale: "en" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Dupliquer" }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/admin/pages/english-copy?locale=en&panel=settings"))
+    expect(duplicate).toHaveBeenCalledExactlyOnceWith({ pageId: "english-only", locale: "en" })
+  })
+
+  it("shows the caught-error refusal and does not navigate", async () => {
+    rows.push(contact())
+    mount()
+    openMenu(/Actions for Contact/)
+    const menu = await screen.findByRole("menu")
+    mutations["cms/publication:duplicatePage"]!.mockRejectedValue(new ConvexError("PAGE_COPY_LIMIT"))
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(en.caughtErrors.pageCopyLimit))
+    expect(push).not.toHaveBeenCalled()
+  })
+})
+
+
+it.each([
+  ["page", "trashed"],
+  ["post", "active"],
+] as const)("does not offer Duplicate for %s with lifecycle %s", async (pageType, lifecycleState) => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SnapshotPageRows
+        pages={[page("unavailable-copy", [{ locale: "en", state: "draft", title: "No copy" }], { pageType, lifecycleState }) as SnapshotListPage]}
+        selected="en" archivedLocale="en" languages={["en"]} defaultLocale="en" homePageId={null}
+        pending={new Set()}
+        actions={{ duplicate: vi.fn(), publish: vi.fn(), unpublish: vi.fn(), translate: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), trash: vi.fn() }}
+      />
+    </NextIntlClientProvider>
+  )
+  openMenu(/Actions for No copy/)
+  const menu = await screen.findByRole("menu")
+  expect(within(menu).queryByRole("menuitem", { name: "Duplicate" })).not.toBeInTheDocument()
+})
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

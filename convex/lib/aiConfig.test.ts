@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from "vitest"
-import { BUNDLED_MODEL_CATALOG } from "../../lib/ai/model-catalog"
+import { BUNDLED_MODEL_CATALOG, BUNDLED_CATALOG_ENTRIES, catalogFromEntries } from "../../lib/ai/model-catalog"
 import {
   DEFAULT_AI_MODEL,
   isRuntimeReady,
@@ -284,7 +284,13 @@ describe("Production AI runtime selection precedence", () => {
       model: "gpt-5.6-sol",
       reasoning: { kind: "effort", effort: "high" },
     } as const
-    // vision-spec has a `high` effort floor — a `low` tuple does not qualify.
+    // Low effort is model-supported. A text-only live capability is what
+    // makes this persisted task choice incompatible with vision-spec.
+    const textOnlyCatalog = catalogFromEntries(BUNDLED_CATALOG_ENTRIES.map((entry) =>
+      entry.provider === "openai" && entry.model === "gpt-5.6-sol"
+        ? { ...entry, capability: { ...entry.capability!, inputModalities: ["text"] } }
+        : entry
+    ))
     const lowEffortTask = {
       mode: "catalog",
       provider: "openai",
@@ -294,13 +300,17 @@ describe("Production AI runtime selection precedence", () => {
 
     expect(() =>
       resolveRuntimeTuple({
-        catalog: BUNDLED_MODEL_CATALOG,
+        catalog: textOnlyCatalog,
         selection,
         profile: "vision-spec",
         providerDefaults: { openai: site },
         taskDefaults: { "vision-spec": lowEffortTask },
       })
     ).toThrow("Persisted AI model selection is incompatible with this task profile.")
+    expect(resolveRuntimeTuple({
+      catalog: BUNDLED_MODEL_CATALOG, selection, profile: "vision-spec",
+      providerDefaults: { openai: site }, taskDefaults: { "vision-spec": lowEffortTask },
+    })).toEqual({ tuple: lowEffortTask, source: "task" })
   })
 
   test("keeps legacy selection isolated and rejects an incompatible persisted tuple", () => {
@@ -327,12 +337,12 @@ describe("Production AI runtime selection precedence", () => {
           openai: {
             mode: "catalog",
             provider: "openai",
-            model: "gpt-5.6-luna",
-            reasoning: { kind: "effort", effort: "low" },
+            model: "gpt-6.1-sol",
+            reasoning: { kind: "effort", effort: "none" },
           },
         },
       })
-    ).toThrow(/incompatible/)
+    ).toThrow("Unsupported model and reasoning tuple.")
   })
 })
 
@@ -340,9 +350,9 @@ test("S3 fallback profile changes only catalog precedence and rejects incompatib
   const { taskProfileTuple } = await import("../../lib/ai/task-profiles")
   const selection = resolveRuntimeSelection("openai", { ...none, openai: true })
   const args = { selection, profile: "brand-translation" as const, fallbackProfile: "mechanical-translation" as const, catalog: BUNDLED_MODEL_CATALOG }
-  expect(resolveRuntimeTuple(args)).toEqual({ tuple: taskProfileTuple("openai", "mechanical-translation"), source: "catalog" })
+  expect(resolveRuntimeTuple(args)).toEqual({ tuple: { mode: "catalog", provider: "openai", model: "gpt-6-luna", reasoning: { kind: "effort", effort: "medium" } }, source: "catalog" })
   // The non-assistant default remains per task.
-  expect(resolveRuntimeTuple({ catalog: BUNDLED_MODEL_CATALOG, selection, profile: "brand-translation" })).toEqual({ tuple: taskProfileTuple("openai", "brand-translation"), source: "catalog" })
+  expect(resolveRuntimeTuple({ catalog: BUNDLED_MODEL_CATALOG, selection, profile: "brand-translation" })).toEqual({ tuple: { mode: "catalog", provider: "openai", model: "gpt-6.1-terra", reasoning: { kind: "effort", effort: "low" } }, source: "catalog" })
   const tuple = taskProfileTuple("openai", "editorial-copy") as NonNullable<import("./aiConfig").ProviderModelSelections["openai"]>
   for (const [overrides, source] of [
     [{ providerDefaults: { openai: tuple } }, "site"],
@@ -351,7 +361,22 @@ test("S3 fallback profile changes only catalog precedence and rejects incompatib
   ] as const) {
     expect(resolveRuntimeTuple({ ...args, ...overrides })).toEqual({ tuple, source })
   }
-  expect(() => resolveRuntimeTuple({ ...args, profile: "mechanical-translation", fallbackProfile: "editorial-copy" })).toThrow(
+  // A translation default can lack structured output. Its compatibility with
+  // the fallback profile cannot bypass the actual requested outline profile.
+  const noStructuredCatalog = catalogFromEntries(BUNDLED_CATALOG_ENTRIES.map((entry) =>
+    entry.provider === "openai" && entry.model === "gpt-6-luna"
+      ? { ...entry, capability: { ...entry.capability!, structuredOutput: false } } : entry))
+  expect(() => resolveRuntimeTuple({ ...args, catalog: noStructuredCatalog, profile: "structured-outline-meta" })).toThrow(
     "Persisted AI model selection is incompatible with this task profile."
   )
+})
+
+test.each(["missing", "connected", "refused", "unchecked"] as const)("no saved assistant choice stays unready with %s providers", async state => {
+  const { resolveAssistantConfiguration } = await import("./aiConfig")
+  const connections = (["anthropic", "openrouter", "openai"] as const).map(provider => ({ provider, state, envVar: "fixture" }))
+  const result = resolveAssistantConfiguration(undefined, connections, new Set(["ai", "multilingual"]))
+  for (const entry of result.assistants) {
+    expect(entry).toMatchObject({ ready: false, providerRequired: true })
+    expect(entry.tuple).toBeUndefined()
+  }
 })

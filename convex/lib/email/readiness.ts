@@ -1,5 +1,6 @@
 import { env, type MutationCtx, type QueryCtx } from "../../_generated/server"
 import { readEmailProviderStateDuringMigration } from "./providerMigration"
+import { resolveEmailSendEligibility } from "./sendEligibility"
 import { emailProviderEnvironmentReadiness } from "./providerReadiness"
 
 type EmailReadinessContext = QueryCtx | MutationCtx
@@ -20,7 +21,7 @@ const NEEDS_SETUP: EmailModuleReadiness = {
 }
 
 /**
- * Returns the sanitized Email module readiness fact from the successor state.
+ * Returns the sanitized sending readiness fact (not Email module readiness) from the successor state.
  * Console fallback and configured-but-inactive providers always need setup.
  * Only an active provider with sender identity and current server environment
  * readiness is production-ready.
@@ -29,7 +30,7 @@ export async function resolveEmailModuleReadiness(
   ctx: EmailReadinessContext
 ): Promise<EmailModuleReadiness> {
   const { state } = await readEmailProviderStateDuringMigration(ctx)
-  if (state.provider.kind !== "active" || !state.sender) return NEEDS_SETUP
+  if (!(await resolveEmailSendEligibility(ctx, state)).canSend || state.provider.kind === "fallback" || !state.sender) return NEEDS_SETUP
 
   return emailProviderEnvironmentReadiness(
     state.provider.providerId,

@@ -1,7 +1,13 @@
 "use client"
 
-import { isColumnPanel, panelSections, type LocalePanelSection } from "@/convex/lib/menu"
+import {
+  isColumnPanel,
+  panelSections,
+  type LocalePanelSection,
+  type Target,
+} from "@/convex/lib/menu"
 
+import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 
 import { useEffect, useId, useRef, useState } from "react"
@@ -13,6 +19,7 @@ import {
   menuDraftEqual,
   menuErrors,
   menuTextValid,
+  trimMenuTargetUrls,
   type TargetIntent,
 } from "@/lib/admin/menu/validation"
 import {
@@ -32,7 +39,7 @@ import {
   Save,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import { generateMenuId, type LocaleNavItem } from "@/convex/lib/menu"
 import type { Locale } from "@/lib/i18n/config"
@@ -45,7 +52,6 @@ import {
   withAuthoredAlt,
 } from "@/lib/admin/menu/locale-projection"
 import { moveItem } from "@/lib/use-drag-reorder"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -57,6 +63,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { CanonicalNavItemEditor } from "./canonical-nav-item-editor"
+import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
 interface MenuEditorProps {
   slug: string
@@ -75,10 +82,12 @@ function newNavItem(locale: string): LocaleNavItem {
 
 export function MenuEditor({ slug }: MenuEditorProps) {
   const t = useTranslations("menus.editor")
+  const caughtError = useCaughtError()
   const tList = useTranslations("menus.list")
   const confirm = useConfirm()
   const router = useRouter()
   const editorRef = useRef<HTMLDivElement>(null)
+  const saveReasonId = useId()
   const [intents, setIntents] = useState<Record<string, TargetIntent>>({})
   const [attempt, setAttempt] = useState(0)
   const [focusRequest, setFocusRequest] = useState<{ key: string } | null>(null)
@@ -94,6 +103,10 @@ export function MenuEditor({ slug }: MenuEditorProps) {
   const [draft, setDraft] = useState<MenuEditorDraft | null>(null)
   const activeLocale = draft?.locale ?? locale ?? defaultLocale
   const menu = useQuery(api.cms.menus.getCanonical, canList ? { slug } : "skip")
+  const configuredSiteUrl = useQuery(
+    api.cms.menus.getConfiguredSiteUrl,
+    canList ? {} : "skip"
+  )
   const saveMenu = useMutation(api.cms.menus.saveCanonical)
   const canonicalNav = menu?.nav ?? []
   const savedNav =
@@ -114,10 +127,13 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       : null
   const activeDraft = draft ?? savedDraft
   const nav = activeDraft?.values ?? []
-  const errors = menuErrors(nav, intents)
+  const errors = menuErrors(nav, intents, configuredSiteUrl)
+  const hasInvalidAddress = errors.some((error) => error.code === "url")
   const hasChanges =
     !menuDraftEqual(nav, savedNav) ||
     errors.some((error) => error.code === "page")
+  // A Save that is off because nothing changed needs no reason (owner, 2026-11-25).
+  const saveDisabledReason = hasInvalidAddress ? t("invalidAddress") : null
   const menuName =
     slug === "primary" || slug === "footer"
       ? tList(`defaults.${slug}.name`)
@@ -203,9 +219,12 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       return
     setIntents({})
     setAttempt(0)
-    const sourceProjection = projectLocale(canonicalNav, source, defaultLocale)
+    const currentCanonical = activeLocale === defaultLocale
+      ? replaceDefaultLocale(canonicalNav, defaultLocale, nav)
+      : mergeLocale(canonicalNav, activeLocale, nav)
+    const sourceProjection = projectLocale(currentCanonical, activeLocale, defaultLocale, source)
     const copiedCanonical = mergeLocale(
-      canonicalNav,
+      currentCanonical,
       activeLocale,
       sourceProjection
     )
@@ -216,7 +235,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
   async function handleSave() {
     if (!canUpdate || !draft || !hasChanges || !activeLocale || !defaultLocale)
       return
-    if (canEditStructure && errors.length) {
+    if ((canEditStructure && errors.length) || hasInvalidAddress) {
       setAttempt((current) => current + 1)
       setFocusRequest({ key: errors[0]!.key })
       toast.error(t("invalidFields"), {
@@ -244,7 +263,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       const saved = await saveMenu({
         slug,
         locale: submittedDraft.locale,
-        nav: nextCanonical,
+        nav: trimMenuTargetUrls(nextCanonical),
         expectedUpdatedAt: submittedDraft.expectedUpdatedAt,
       })
       setDraft((current) =>
@@ -253,8 +272,8 @@ export function MenuEditor({ slug }: MenuEditorProps) {
           : { ...current, expectedUpdatedAt: saved.updatedAt }
       )
       toast.success(t("saved"))
-    } catch {
-      toast.error(t("saveFailed"))
+    } catch (error) {
+      toast.error(caughtError(error, t("saveFailed")))
     } finally {
       setIsSaving(false)
     }
@@ -320,59 +339,81 @@ export function MenuEditor({ slug }: MenuEditorProps) {
 
   return (
     <div ref={editorRef} className="max-w-3xl space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      {/* The actions move under the title when the row is too narrow (tablet with sidebar). */}
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4">
         {heading}
-        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-          {hasChanges && (
-            <span className="text-xs text-amber-600">
-              {t("unsavedChanges")}
-            </span>
-          )}
-          {sourceLocales.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" disabled={isSaving}>
-                  <Copy className="size-4" />
-                  {t("copyFrom")}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {sourceLocales.map((source) => (
-                  <DropdownMenuItem
-                    key={source}
-                    onClick={() => handleCopyFromLocale(source)}
+        <div className="flex flex-col gap-1 sm:items-end">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            {hasChanges && (
+              <span className="text-xs text-warning">
+                {t("unsavedChanges")}
+              </span>
+            )}
+            {/* From tablet width Copy and Save stay together; only the unsaved note wraps on its own. */}
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            {sourceLocales.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isSaving}
                   >
                     <Copy className="size-4" />
-                    {t("copyFromLocale", { locale: source.toUpperCase() })}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <Button onClick={handleSave} disabled={!hasChanges || isSaving}>
-            {isSaving ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Save className="size-4" />
+                    {t("copyFrom")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {sourceLocales.map((source) => (
+                    <DropdownMenuItem
+                      key={source}
+                      onClick={() => handleCopyFromLocale(source)}
+                    >
+                      <Copy className="size-4" />
+                      {t("copyFromLocale", { locale: source.toUpperCase() })}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
-            {t("save")}
-          </Button>
+            <Button
+              onClick={handleSave}
+              disabled={!hasChanges || isSaving || hasInvalidAddress}
+              aria-describedby={saveDisabledReason ? saveReasonId : undefined}
+            >
+              {isSaving ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Save className="size-4" />
+              )}
+              {t("save")}
+            </Button>
+            </div>
+          </div>
+          {saveDisabledReason && (
+            <p id={saveReasonId} className="text-xs text-muted-foreground">
+              {saveDisabledReason}
+            </p>
+          )}
         </div>
       </div>
 
-      <LocaleTabs
-        currentLocale={activeLocale}
-        enabledLocales={enabledLocales}
-        availableLocales={availableLocales}
-        onLocaleChange={handleLocaleChange}
-        disabled={isSaving}
-      />
+      <div className="space-y-1">
+        <LocaleTabs
+          currentLocale={activeLocale}
+          enabledLocales={enabledLocales}
+          availableLocales={availableLocales}
+          onLocaleChange={handleLocaleChange}
+          disabled={isSaving}
+        />
+      </div>
 
       <MenuValidationContext.Provider
         value={{
           attempt,
           errors,
           intents,
+          siteUrl: configuredSiteUrl,
           setIntent: (key, intent) => {
             setIntents((current) => ({ ...current, [key]: intent }))
             setDraft((current) => current ?? savedDraft)
@@ -479,6 +520,7 @@ function LocalizedNavItemEditor({
   const tEmpty = useTranslations("menus.emptyText")
   const tPanel = useTranslations("menus.panel")
   const [expanded, setExpanded] = useState(false)
+  const labelId = useId()
 
   return (
     <div
@@ -486,7 +528,9 @@ function LocalizedNavItemEditor({
     >
       <div className="flex items-center gap-2 px-3 py-2.5">
         <div className="relative flex-1">
+          <label htmlFor={labelId} className="text-sm font-medium">{t("labelPlaceholder")}</label>
           <Input
+            id={labelId}
             value={item.label}
             onChange={(event) =>
               onChange({ ...item, label: event.target.value })
@@ -501,7 +545,6 @@ function LocalizedNavItemEditor({
             />
           )}
         </div>
-        {item.isDisabled && <Badge variant="secondary">{t("disabled")}</Badge>}
         <Button
           type="button"
           variant="ghost"
@@ -517,6 +560,17 @@ function LocalizedNavItemEditor({
           )}
         </Button>
       </div>
+
+      {expanded && item.target && (
+        <div className="border-t p-3" data-menu-field={item.id}>
+          <LocalizedAddressField
+            target={item.target}
+            locale={locale}
+            validationKey={item.id}
+            onChange={(target) => onChange({ ...item, target })}
+          />
+        </div>
+      )}
 
       {expanded && item.panel && !isColumnPanel(item.panel) && (
         <div className="space-y-3 border-t p-3">
@@ -636,11 +690,21 @@ function LocalizedSectionEditor({
                   })
                 }
               />
+              <LocalizedAddressField
+                target={link.target}
+                locale={locale}
+                validationKey={link.id}
+                onChange={(target) => onChange({
+                  ...section,
+                  links: section.links.map((current) =>
+                    current.id === link.id ? { ...current, target } : current),
+                })}
+              />
               <LocalizedTextarea
                 id={`${fieldId}-link-${link.id}-description`}
                 label={t("description")}
                 value={link.description ?? ""}
-                placeholder={placeholderLink?.description}
+                placeholder={t("descriptionPlaceholder")}
                 onChange={(description) =>
                   onChange({
                     ...section,
@@ -690,6 +754,16 @@ function LocalizedSectionEditor({
             }
           />
         )}
+        {section.seeAll && (
+          <LocalizedAddressField
+            target={section.seeAll.target}
+            locale={locale}
+            validationKey={`${section.id}-seeAll`}
+            onChange={(target) => onChange({
+              ...section, seeAll: { ...section.seeAll!, target },
+            })}
+          />
+        )}
       </div>
     )
   }
@@ -698,6 +772,22 @@ function LocalizedSectionEditor({
     placeholder?.kind === "featured" ? placeholder : undefined
   return (
     <div className="space-y-3 rounded-md border bg-background p-3">
+      <LocalizedAddressField
+        target={section.target}
+        locale={locale}
+        validationKey={section.id}
+        onChange={(target) => onChange({ ...section, target })}
+      />
+      {section.link && (
+        <LocalizedAddressField
+          target={section.link.target}
+          locale={locale}
+          validationKey={`${section.id}-link`}
+          onChange={(target) => onChange({
+            ...section, link: { ...section.link!, target },
+          })}
+        />
+      )}
       <LocalizedInput
         locale={locale}
         id={`${fieldId}-heading`}
@@ -711,7 +801,7 @@ function LocalizedSectionEditor({
         id={`${fieldId}-description`}
         label={t("description")}
         value={section.description ?? ""}
-        placeholder={placeholderFeatured?.description}
+        placeholder={t("descriptionPlaceholder")}
         onChange={(description) =>
           onChange({ ...section, description: description || undefined })
         }
@@ -730,6 +820,26 @@ function LocalizedSectionEditor({
       />
     </div>
   )
+}
+
+function LocalizedAddressField({
+  target,
+  locale,
+  validationKey,
+  onChange,
+}: {
+  target: Target | undefined
+  locale: string
+  validationKey: string
+  onChange: (target: Extract<Target, { type: "external" }>) => void
+}) {
+  return target?.type === "external" ? (
+    <div data-menu-field={validationKey}>
+      <MenuAddressField value={target} locale={locale} onChange={onChange} />
+    </div>
+  ) : target?.type === "internal" ? (
+    <MenuTargetField value={target} locale={locale} canEditTarget={false} onChange={() => {}} />
+  ) : null
 }
 
 function LocalizedInput({

@@ -88,6 +88,20 @@ describe("SMTP provider adapter", () => {
     }
   )
 
+  test("keeps the site sender and carries visitor Reply-To through the SDK", async () => {
+    const { sendSpy, seam } = fakeSmtp()
+    const result = await createFormulaCmsEmailService(adapterFor(baseEnvironment, seam)).dispatch({
+      message: { ...message, replyTo: { email: "visitor@example.test" } },
+      idempotencyKey: "contact:reply-to",
+    })
+    expect(result.state).toBe("provider_accepted")
+    expect(sendSpy.mock.calls[0]?.[0]).toMatchObject({
+      from: { email: "sender@example.test", name: "FormulaCMS" },
+      replyTo: { email: "visitor@example.test" }, text: message.text,
+    })
+    expect(sendSpy.mock.calls[0]?.[0]).not.toHaveProperty("html")
+  })
+
   test("passes a 64-character hex digest, not the delivery key, to the SDK", async () => {
     const { sendSpy, seam } = fakeSmtp()
     const adapter = adapterFor(baseEnvironment, seam)

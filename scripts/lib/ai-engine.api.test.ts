@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock("./local-api-model-catalog", () => ({ fetchLocalApiModelCatalog: async (_provider: string, _key: string, catalog: unknown) => catalog }))
 vi.mock("@openrouter/ai-sdk-provider", () => ({
   createOpenRouter: mocks.createOpenRouter,
 }))
@@ -50,10 +51,10 @@ vi.mock("@/lib/local-api-keys-file", async () => {
 import { createEngine, type EngineId, type GenerateRequest } from "./ai-engine"
 
 const API_CASES = [
-  ["openrouter", "openai/gpt-6.1-sol", "NEXTCMS_DEV_OPENROUTER_API_KEY"],
-  ["anthropic", "claude-sonnet-5-5", "NEXTCMS_DEV_ANTHROPIC_API_KEY"],
-  ["openai", "gpt-6.1-sol", "NEXTCMS_DEV_OPENAI_API_KEY"],
-] as const satisfies readonly [EngineId, string, string][]
+  ["openrouter", "openai/gpt-6.1-sol", "NEXTCMS_DEV_OPENROUTER_API_KEY", "medium"],
+  ["anthropic", "claude-sonnet-5-5", "NEXTCMS_DEV_ANTHROPIC_API_KEY", "high"],
+  ["openai", "gpt-6.1-sol", "NEXTCMS_DEV_OPENAI_API_KEY", "medium"],
+] as const satisfies readonly [EngineId, string, string, "high" | "medium" | undefined][]
 
 const CURRENT_API_KEY_CASES = [
   ["openrouter", "FORMULACMS_DEV_OPENROUTER_API_KEY"],
@@ -99,7 +100,7 @@ describe("local BYOK API engines", () => {
 
   test.each(API_CASES)(
     "%s uses its developer-local key and catalog vision tuple",
-    async (engineId, expectedModel, envName) => {
+    async (engineId, expectedModel, envName, expectedEffort) => {
       const imagePath = join(fixtureDir, "snapshot.png")
       await writeFile(imagePath, "PNG")
       const request: GenerateRequest = {
@@ -110,11 +111,8 @@ describe("local BYOK API engines", () => {
         phase: "block-spec",
       }
 
-      await expect(
-        createEngine(engineId, { accounting: createTestAccounting() }).generate(
-          request
-        )
-      ).resolves.toMatchObject({
+      const result = await createEngine(engineId, { accounting: createTestAccounting() }).generate(request)
+      expect(result).toMatchObject({
         text: "MODEL OUTPUT",
         attempts: 1,
         finishReason: "stop",
@@ -124,14 +122,26 @@ describe("local BYOK API engines", () => {
           provider: engineId,
           engine: `${engineId}-api`,
           model: expectedModel,
-          effort: "high",
+          ...(expectedEffort ? { effort: expectedEffort } : {}),
         },
         actual: {
           provider: engineId,
           engine: `${engineId}-api`,
           model: expectedModel,
-          effort: "high",
+          ...(expectedEffort ? { effort: expectedEffort } : {}),
         },
+      })
+
+      // Exact identities preserve the declared model effort without switching.
+      // Developer-local credentials never inherit runtime keys.
+      expect(result.selected).toEqual({
+        lane: "local-build", provider: engineId, engine: `${engineId}-api`,
+        model: expectedModel, ...(expectedEffort ? { effort: expectedEffort } : {}),
+      })
+      expect(result.actual).toEqual({
+        provider: engineId, engine: `${engineId}-api`, model: expectedModel,
+        ...(expectedEffort ? { effort: expectedEffort } : {}),
+        ...(engineId === "openrouter" ? { routedProvider: "selected-upstream" } : {}),
       })
 
       expect(mocks.createOpenRouter).toHaveBeenCalledTimes(

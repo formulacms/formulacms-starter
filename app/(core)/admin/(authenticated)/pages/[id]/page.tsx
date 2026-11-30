@@ -20,6 +20,7 @@ export default async function PageEditorPage({
     verify?: string | string[]
     language?: string | string[]
     locale?: string | string[]
+    panel?: string | string[]
   }>
 }) {
   const { id } = await params
@@ -69,6 +70,7 @@ export default async function PageEditorPage({
     <PageEditor
       key={view.page._id}
       page={view.page}
+      initialPanel={query?.panel === "settings" ? "settings" : "blocks"}
       requestedLocale={resolveRequestedEditorLocale(
         query?.locale,
         siteConfig.enabledLocales

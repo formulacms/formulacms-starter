@@ -18,6 +18,7 @@ import type {
 const message: FormulaCmsEmailMessage = {
   from: { email: "sender@example.test", name: "FormulaCMS" },
   to: { email: "owner@example.test" },
+  replyTo: { email: "visitor@example.test" },
   subject: "E02 provider contract",
   text: "Registry contract proof",
 }
@@ -169,6 +170,11 @@ describe("FormulaCMS email provider registry", () => {
       retry: "never",
     })
 
+    const payload = JSON.parse(String(resendFetch.mock.calls[0]?.[1]?.body))
+    expect(payload).not.toHaveProperty("html")
+    expect(payload).toMatchObject({
+      from: "FormulaCMS <sender@example.test>", reply_to: ["visitor@example.test"],
+    })
     expect(resendFetch).toHaveBeenCalledTimes(1)
     expect(privateSend).toHaveBeenCalledTimes(1)
     expect(privateSend).toHaveBeenCalledWith(message, {
@@ -177,10 +183,8 @@ describe("FormulaCMS email provider registry", () => {
     })
   })
 
-  test("a Resend failure carries no category and keeps today's verdict", async () => {
-    // Today the Email SDK marks a Resend HTTP failure as delivery unknown, so
-    // the result is terminal "unknown". Adding SMTP must not change that.
-    for (const status of [422, 500]) {
+  test("classifies definite Resend 4xx rejections without retrying ambiguous delivery", async () => {
+    for (const status of [401, 403, 422, 408, 409, 429, 500]) {
       const failingFetch = vi.fn(
         async () =>
           new Response(JSON.stringify({ message: "provider-error-sentinel" }), {
@@ -198,11 +202,12 @@ describe("FormulaCMS email provider registry", () => {
         {}
       )
       expect(result).toEqual({
-        state: "unknown",
+        state: [401, 403, 422].includes(status) ? "failed" : "unknown",
         providerId: "resend",
-        reason: "delivery_unknown",
+        reason: [401, 403, 422].includes(status) ? "provider_rejected" : "delivery_unknown",
         retry: "never",
       })
+      expect(failingFetch).toHaveBeenCalledTimes(1)
       expect(result).not.toHaveProperty("category")
       expect(JSON.stringify(result)).not.toContain("provider-error-sentinel")
     }

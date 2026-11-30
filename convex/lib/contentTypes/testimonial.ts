@@ -81,6 +81,8 @@ export const testimonialContentType: ContentTypeDescriptor<
   // No routing — testimonials are referenced by relation() only.
   // No SEO — no public URL.
   capabilities: {
+    aiPageCreation: false,
+    pageHeading: false,
     blockBody: false,
     revisions: true,
     scheduling: false,

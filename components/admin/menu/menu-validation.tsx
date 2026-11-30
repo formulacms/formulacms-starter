@@ -15,6 +15,7 @@ export const MenuValidationContext = createContext({
   attempt: 0,
   errors: [] as MenuFieldError[],
   intents: {} as Record<string, TargetIntent>,
+  siteUrl: undefined as string | undefined,
   setIntent: (() => {}) as (key: string, intent: TargetIntent) => void,
 })
 
@@ -43,7 +44,7 @@ export function EmptyLocaleIcon({ message }: { message: string }) {
         <button
           type="button"
           aria-label={message}
-          className="absolute top-1/2 right-2 -translate-y-1/2 text-amber-600"
+          className="absolute top-1/2 right-2 -translate-y-1/2 text-warning"
         >
           <EyeOff className="size-4" aria-hidden />
         </button>
@@ -99,4 +100,22 @@ export function useMenuReorder(
       </>
     ),
   }
+}
+
+export function MenuReorderReason({
+  id,
+  isFirst,
+  isLast,
+}: {
+  id: string
+  isFirst: boolean
+  isLast: boolean
+}) {
+  const t = useTranslations("menus.reorder")
+  if (!isFirst && !isLast) return null
+  return (
+    <p id={id} className="sr-only">
+      {t(isFirst && isLast ? "onlyItem" : isFirst ? "firstItem" : "lastItem")}
+    </p>
+  )
 }

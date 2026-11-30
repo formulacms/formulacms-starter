@@ -9,14 +9,15 @@ import { describe, expect, test } from "vitest"
 import { validate } from "convex-helpers/validators"
 import { createSampleBlock, hasCuratedPreview } from "./sample"
 import { BLOCK_TYPES, type BlockType } from "./builder"
-import { blockValidator, type ButtonField } from "@/convex/lib/blocks"
+import { blockDefs, blockValidator, type ButtonField } from "@/convex/lib/blocks"
 import { validateBlocksRichText } from "@/convex/lib/blocks/validate"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { hasRenderer } from "@/components/blocks/block-registry"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { walkValue } from "@/convex/lib/blocks/walk"
+import { CONTACT_COPY } from "@/lib/forms/contact"
 
-type RichTextSample = { path: string; value: string; placeholder?: string; full: boolean }
+type RichTextSample = { path: string; value: string; placeholder?: string; full: boolean; optional: boolean }
 
 function richTextSamples(type: BlockType): RichTextSample[] {
   const def = installedBlockDefinition(type)
@@ -29,6 +30,7 @@ function richTextSamples(type: BlockType): RichTextSample[] {
       value: leaf.value,
       placeholder: (leaf.def.config as { placeholder?: string }).placeholder,
       full: resolveFieldContract(leaf.def.config).profile === "full",
+      optional: leaf.def.validator.isOptional === "optional",
     })
   }
   walkValue(def.primary, block.primary, visit, "primary")
@@ -60,7 +62,13 @@ describe("createSampleBlock", () => {
       // "Add the example" stored and published.
       for (const sample of richTextSamples(type)) {
         const plain = richTextToPlainText(sample.value)
-        expect(plain.trim().length, sample.path).toBeGreaterThan(0)
+        if (type === "contact-form" && sample.path === "primary.privacyNote") {
+          expect(sample.optional).toBe(true)
+          expect(sample.placeholder).toBe("")
+          expect(plain).toBe("")
+        } else {
+          expect(plain.trim().length, sample.path).toBeGreaterThan(0)
+        }
         expect(plain, sample.path).not.toMatch(/^\s*start writing/i)
       }
     }
@@ -106,10 +114,23 @@ describe("createSampleBlock", () => {
     }
   )
 
+  test.each([
+    ["fr", "fr"], ["fr-CA", "fr"], ["en", "en"], ["de", "en"], [undefined, "en"],
+  ] as const)("contact-form sample copy follows the %s tab", blockProfile(["contact-form"]), (locale, language) => {
+    const primary = createSampleBlock("contact-form", { locale }).primary as Record<string, unknown>
+    for (const [key, text] of Object.entries(CONTACT_COPY[language])) expect(primary[key]).toBe(text)
+  })
+
+  test("a block without localized sample copy ignores the tab language", blockProfile(["hero-agency"]), () => {
+    const strip = (block: unknown) => JSON.stringify(block).replace(/"id":"[^"]+"/g, "")
+    expect(strip(createSampleBlock("hero-agency", { locale: "fr" }))).toBe(strip(createSampleBlock("hero-agency")))
+  })
+
   test("fills text and rich-text content for previews", blockProfile([]), () => {
     const hero = createSampleBlock("hero-agency")
     const primary = hero.primary as Record<string, unknown>
-    expect((primary.title as string).length).toBeGreaterThan(0)
+    expect(primary.eyebrow).toBeTruthy()
+    expect(primary).not.toHaveProperty("title")
     expect(primary.description).toContain("Web design")
     expect((hero as { items: unknown[] }).items.length).toBeGreaterThan(0)
   })
@@ -141,8 +162,8 @@ describe("createSampleBlock", () => {
 
     expect(hero.primary.eyebrow).toBe("We're hiring!")
     expect(hero.primary.eyebrowLinkLabel).toBe("Join our remote team")
-    expect(richTextToPlainText(hero.primary.title)).toBe(
-      "People who care about your growth"
+    expect(richTextToPlainText(blockDefs["hero-with-image"].preview.pageHeading.en)).toBe(
+      "Your morning starts here"
     )
     expect(richTextToPlainText(hero.primary.description)).toBe(
       "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more."

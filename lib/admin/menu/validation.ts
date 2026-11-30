@@ -1,12 +1,14 @@
 import {
   isColumnPanel,
+  mapCanonicalMenuTargets,
   panelSections,
   type LocaleNavItem,
   type NavItem,
   type Target,
 } from "@/convex/lib/menu"
 import { menuTextLeaves } from "@/convex/lib/menu/canonical"
-import { isContactHref } from "@/convex/lib/linkSchemes"
+import { isSameSiteMenuAddress } from "@/convex/lib/menu/validate"
+import { hasUnsafeUrlCharacters, isContactHref } from "@/convex/lib/linkSchemes"
 import { guardOutboundUrl, OutboundUrlError } from "@/convex/lib/urlGuard"
 
 export type TargetIntent = Target["type"] | "none"
@@ -17,20 +19,45 @@ export type MenuFieldError = {
   code: "url" | "page" | "image"
 }
 
-export function targetError(target: Target | undefined, intent?: TargetIntent) {
+/** Send the same trimmed addresses the server accepts and persists. */
+export function trimMenuTargetUrls(nav: readonly NavItem[]): NavItem[] {
+  return mapCanonicalMenuTargets(nav, (target) => {
+    if (target.type !== "external") return target
+    return {
+      ...target,
+      url: target.url.trim(),
+      ...(target.localizedUrls ? {
+        localizedUrls: Object.fromEntries(
+          Object.entries(target.localizedUrls).map(([locale, url]) => [locale, url.trim()])
+        ),
+      } : {}),
+    }
+  })
+}
+
+export function targetError(target: Target | undefined, intent?: TargetIntent, siteUrl?: string | null) {
   if (
     (intent ?? target?.type) === "internal" &&
     (target?.type !== "internal" || !target.pageId)
   )
     return "page"
   if (target?.type !== "external") return undefined
-  const url = target.url.trim()
-  if (isContactHref(url)) return undefined
-  try {
-    guardOutboundUrl(url)
-  } catch (error) {
-    if (error instanceof OutboundUrlError) return "url"
-    throw error
+  // Validate shared and authored language addresses, including collapsed rows.
+  const addresses = [
+    target.url,
+    ...Object.values(target.localizedUrls ?? {}).filter((value) => value.trim() !== ""),
+  ]
+  for (const value of addresses) {
+    const url = value.trim()
+    if (isContactHref(url)) continue
+    try {
+      if (!isSameSiteMenuAddress(url, siteUrl)) guardOutboundUrl(url)
+      // URL parsing can silently remove controls or encode internal spaces.
+      if (hasUnsafeUrlCharacters(url) || /\s/.test(url)) return "url"
+    } catch (error) {
+      if (error instanceof OutboundUrlError) return "url"
+      throw error
+    }
   }
   return undefined
 }
@@ -38,12 +65,13 @@ export function targetError(target: Target | undefined, intent?: TargetIntent) {
 /** Validate all authored destinations, including collapsed rows and both regions. */
 export function menuErrors(
   nav: LocaleNavItem[],
-  intents: Record<string, TargetIntent> = {}
+  intents: Record<string, TargetIntent> = {},
+  siteUrl?: string | null
 ): MenuFieldError[] {
   const errors: MenuFieldError[] = []
   for (const item of nav) {
     function check(key: string, target: Target | undefined, sectionId?: string) {
-      const code = targetError(target, intents[key])
+      const code = targetError(target, intents[key], siteUrl)
       if (code) errors.push({ key, itemId: item.id, sectionId, code })
     }
     check(item.id, item.target)

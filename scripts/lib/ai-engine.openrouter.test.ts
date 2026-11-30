@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { providerFetch } from "../../lib/ai/provider-fetch"
 import { createTestAccounting } from "@/lib/ai/accounting.testFixtures"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock("./local-api-model-catalog", () => ({ fetchLocalApiModelCatalog: async (_provider: string, _key: string, catalog: unknown) => catalog }))
 vi.mock("@openrouter/ai-sdk-provider", () => ({
   createOpenRouter: mocks.createOpenRouter,
 }))
@@ -70,11 +72,8 @@ describe("build OpenRouter engine", () => {
       phase: "block-spec",
     }
 
-    await expect(
-      createEngine("openrouter", {
-        accounting: createTestAccounting(),
-      }).generate(request)
-    ).resolves.toMatchObject({
+    const result = await createEngine("openrouter", { accounting: createTestAccounting() }).generate(request)
+    expect(result).toMatchObject({
       text: "MODEL OUTPUT",
       attempts: 1,
       selected: {
@@ -82,19 +81,26 @@ describe("build OpenRouter engine", () => {
         provider: "openrouter",
         engine: "openrouter-api",
         model: "openai/gpt-6.1-sol",
-        effort: "high",
+        effort: "medium",
       },
       actual: {
         provider: "openrouter",
         engine: "openrouter-api",
         model: "openai/gpt-6.1-sol",
-        effort: "high",
+        effort: "medium",
         routedProvider: "openai",
       },
     })
 
-    expect(mocks.createOpenRouter).toHaveBeenCalledWith({
+    expect(result.selected).toEqual({
+      lane: "local-build", provider: "openrouter", engine: "openrouter-api", model: "openai/gpt-6.1-sol", effort: "medium",
+    })
+    expect(result.actual).toEqual({
+      provider: "openrouter", engine: "openrouter-api", model: "openai/gpt-6.1-sol", effort: "medium", routedProvider: "openai",
+    })
+    expect(mocks.createOpenRouter).toHaveBeenCalledWith({ fetch: providerFetch,
       apiKey: "unit-test-key",
+      baseURL: "https://openrouter.ai/api/v1",
       appName: "formulacms-cli",
       appUrl: "https://github.com/formulacms",
     })
@@ -103,7 +109,7 @@ describe("build OpenRouter engine", () => {
         allow_fallbacks: false,
         require_parameters: true,
       },
-      reasoning: { effort: "high" },
+      reasoning: { effort: "medium" },
     })
     expect(mocks.generateText).toHaveBeenCalledWith({
       model: { modelId: "openai/gpt-6.1-sol" },

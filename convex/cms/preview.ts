@@ -104,6 +104,12 @@ async function requirePreviewSession(
   ) {
     throw new ConvexError("PREVIEW_SESSION_OWNER_MISMATCH")
   }
+  const page = await ctx.db.get("pages", session.pageId)
+  const states = await ctx.db.query("pagePublicationPageStates")
+    .withIndex("by_pageId", (q) => q.eq("pageId", session.pageId)).take(2)
+  if (!page || states.length !== 1 || states[0]!.lifecycleState !== "active")
+    throw new ConvexError("PAGE_NOT_PREVIEWABLE")
+  await assertOrdinaryLocale(ctx, session.requestedLocale)
   return { owner, session }
 }
 

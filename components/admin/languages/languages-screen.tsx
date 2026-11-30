@@ -5,10 +5,10 @@ import {
   useOptionalContributionRun,
 } from "../optional-contribution"
 import { useModuleGate } from "../admin-module-state-provider"
-import { useState, useTransition } from "react"
+import { useId, useState, useTransition } from "react"
 import Link from "next/link"
-import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { useLocale, useTranslations } from "next-intl"
+import { toast } from "@/lib/toast"
 import {
   ArrowRight,
   Loader2,
@@ -42,7 +42,7 @@ import {
 import { SUPPORTED_LOCALES, getLocaleDisplayName } from "@/lib/i18n/config"
 import { cn } from "@/lib/utils"
 import { LanguageTransition } from "../language-transition"
-import { useLanguageRun, languagesErrorMessage } from "./errors"
+import { useLanguageRun, languagesErrorMessage, removalMessageValues } from "./errors"
 import { Working } from "./impact-review"
 import { LanguagePicker } from "./language-picker"
 import { MakeDefaultDialog } from "./make-default-dialog"
@@ -206,6 +206,7 @@ function RowMenu({
   const multi = state.enabledLocales.length > 1
   const isDefault = code === state.defaultLocale
   const name = getLocaleDisplayName(code)
+  const languageValues = removalMessageValues(t, code, useLocale())
   // Multilingual is switched in Modules. While it is off this is a one-language
   // site and its row has no menu: Change language is not offered here (owner,
   // 2026-11-05; Site Language Change is a separate unit). While it is on, Set
@@ -220,6 +221,7 @@ function RowMenu({
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
+              id={`language-actions-${code}`}
               variant="ghost"
               size="icon"
               aria-label={t("list.actionsFor", { language: name })}
@@ -257,13 +259,13 @@ function RowMenu({
           <Trash2 className={isDefault ? "mt-0.5 opacity-60" : undefined} />
           {isDefault ? (
             <span className="flex flex-col gap-0.5">
-              <span className="opacity-60">{t("list.remove")}</span>
+              <span className="opacity-60">{t("list.remove", languageValues)}</span>
               <span className="text-xs text-muted-foreground">
                 {t("list.removeDefaultFirst")}
               </span>
             </span>
           ) : (
-            t("list.remove")
+            t("list.remove", languageValues)
           )}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -281,6 +283,7 @@ export function LanguagesScreen({
   actions,
   queries,
 }: LanguagesScreenProps) {
+  const adminLocale = useLocale()
   const t = useTranslations("settings.multilingualLanguages")
   const tShell = useTranslations("shell")
   const tModules = useTranslations("settings.modules")
@@ -404,17 +407,19 @@ export function LanguagesScreen({
           </div>
         )}
 
-      <Card>
-        <CardContent className="grid gap-4">
-          <ul className="divide-y rounded-md border">
+      <Card className="min-w-0">
+        <CardContent className="grid min-w-0 gap-4">
+          <ul className="min-w-0 divide-y rounded-md border">
             {locales.map((code) => (
               <li key={code} className="px-4 py-2.5">
                 <div className="flex items-center gap-3">
-                  <LanguageLabel code={code} className="text-sm font-medium" />
-                  {code === state.defaultLocale && (
-                    <Badge variant="secondary">{t("list.default")}</Badge>
-                  )}
-                  <div className="ml-auto">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                    <LanguageLabel code={code} className="min-w-0 flex-wrap text-sm font-medium [overflow-wrap:anywhere]" />
+                    {code === state.defaultLocale && (
+                      <Badge variant="secondary">{t("list.default")}</Badge>
+                    )}
+                  </div>
+                  <div className="ml-auto shrink-0">
                     <OptionalContribution
                       moduleId="multilingual"
                       slot="admin.language-add"
@@ -449,7 +454,7 @@ export function LanguagesScreen({
               </li>
             ))}
           </ul>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             {gate.state === "off" ? (
               <p
                 className="text-sm text-muted-foreground"
@@ -511,13 +516,8 @@ export function LanguagesScreen({
             />
           ) : (
             <PreparingDialog
-              title={t("remove.title", {
-                language: getLocaleDisplayName(dialog.locale),
-              })}
-              description={t("remove.description", {
-                language: getLocaleDisplayName(dialog.locale),
-                locale: dialog.locale,
-              })}
+              title={t("remove.title", removalMessageValues(t, dialog.locale, adminLocale))}
+              description={t("remove.description", removalMessageValues(t, dialog.locale, adminLocale))}
               preparing={dialog.preparing}
               onClose={close}
             />
@@ -661,6 +661,7 @@ function LanguageAdd({
   const run = useLanguageRun()
   const [pick, setPick] = useState("")
   const [conflict, setConflict] = useState<AddConflict | null>(null)
+  const addReasonId = useId()
   const available = SUPPORTED_LOCALES.filter(
     (code) => !state.enabledLocales.includes(code)
   )
@@ -700,6 +701,13 @@ function LanguageAdd({
     })
   }
 
+  const addReason =
+    state.openOperation !== null || (busy && !addPending)
+      ? t("list.addWaitOperation")
+      : !pick && !busy
+        ? t("list.addChooseFirst")
+        : null
+
   return (
     <>
       {" "}
@@ -716,12 +724,19 @@ function LanguageAdd({
             disabled={busy || state.openOperation !== null}
           />
           <Button
+            className="w-full sm:w-auto"
             disabled={!pick || state.openOperation !== null || busy}
+            aria-describedby={addReason ? addReasonId : undefined}
             onClick={addNow}
           >
             {addPending ? <Loader2 className="animate-spin" /> : <Plus />}{" "}
             {t("list.addButton")}
           </Button>
+          {addReason && (
+            <p id={addReasonId} className="text-xs text-muted-foreground sm:basis-full">
+              {addReason}
+            </p>
+          )}
           {conflict && <AddConflictMessage conflict={conflict} />}
         </>
       ) : (

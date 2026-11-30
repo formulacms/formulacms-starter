@@ -49,12 +49,6 @@ const MAX_RUNNING = 2
 /** Tries per runner mutation that throws (a network failure, for example). */
 const CALL_TRIES = 3
 
-/** Each job kind runs on the task profile and phase of its Workpool twin. */
-const TASKS = {
-  write: { profile: "editorial-copy", phase: "page-fill" },
-  translation: { profile: "brand-translation", phase: "translation" },
-} as const
-
 /** The Convex calls the runner needs; a fake in tests. */
 export type RunnerConvex = Pick<ConvexHttpClient, "mutation" | "query">
 type Claim = FunctionReturnType<typeof api.cms.aiLocalJobs.localClaimUnit>
@@ -203,7 +197,8 @@ async function runJob(
         instructions: claim.instructions,
         prompt: claim.prompt,
         images: [],
-        ...TASKS[claim.jobKind],
+        profile: claim.profile,
+        phase: claim.jobKind === "write" ? "page-fill" : "translation",
         signal: halt.signal,
       })
       text = generation.text

@@ -3,6 +3,8 @@ import { blockProfile } from "@/test-utils/block-profile"
 import { isActiveContentType } from "@/convex/lib/contentTypes"
 import { capturePageField } from "./page-editor/lib/page-inline-draft"
 import { useEffect, useLayoutEffect } from "react"
+import { Editor } from "@tiptap/core"
+import { extensionsForContract } from "@/lib/rich-text/extensions"
 import { act, fireEvent } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test-utils/admin-i18n"
@@ -10,6 +12,7 @@ import type { PreviewActiveEditHandle } from "./visual-editing-types"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import {
   LivePreviewFrame,
+  PREVIEW_BAR_HEIGHT,
   type PageLivePreviewProps,
 } from "./live-preview-frame"
 import { PageLivePreview } from "./page-live-preview"
@@ -32,6 +35,23 @@ import {
 class ResizeObserverStub {
   observe() {}
   disconnect() {}
+}
+function mockMobileQuery(initialMatches: boolean) {
+  const listeners = new Set<() => void>()
+  const query = {
+    matches: initialMatches,
+    addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener),
+  }
+  const matchMedia = vi.fn(() => query)
+  vi.stubGlobal("matchMedia", matchMedia)
+  return {
+    matchMedia,
+    change(matches: boolean) {
+      query.matches = matches
+      for (const listener of listeners) listener()
+    },
+  }
 }
 function setup(
   extra: Partial<PageLivePreviewProps> = {},
@@ -66,7 +86,10 @@ function setup(
 function handshake(
   view: ReturnType<typeof setup>,
   contextReady = true,
-  generation = "frame-1"
+  generation = "frame-1",
+  // false: the child refuses the editor's data, as its real connect does
+  // (it resets context, then its input check fails).
+  acceptsInput = true
 ) {
   const frame = view.getByTitle("Draft Page") as HTMLIFrameElement
   const child = frame.contentWindow as LiveFrameWindow
@@ -80,6 +103,10 @@ function handshake(
     buildId: "test-build",
     connect: vi.fn((_input, cb) => {
       callbacks = cb
+      if (!acceptsInput) {
+        cb.context(false)
+        return false
+      }
       if (!contextReady) cb.context(false)
       return true
     }),
@@ -120,7 +147,7 @@ const pendingValue = JSON.stringify({
 function recoveryCommit(block: ReturnType<typeof createSampleBlock>) {
   const frame = document.querySelector("iframe")!
   return {
-    ...capturePageField([block], "fr", block.id, "primary.title", 0)!,
+    ...capturePageField([block], "fr", block.id, "primary.description", 0)!,
     value: pendingValue,
     frameBinding: {
       sessionId: new URL(frame.src).searchParams.get("session")!,
@@ -260,6 +287,65 @@ describe("Page iframe consumer", () => {
     )
     expect(view.container.querySelector("iframe")).not.toBeNull()
   })
+  it.each([
+    ["en", true, 1280, "Mobile", "390"],
+    ["en", false, 390, "Desktop", "1280"],
+    ["fr", true, 1280, "Mobile", "390"],
+    ["fr", false, 390, "Ordinateur", "1280"],
+  ] as const)("%s browser mobile query %s with pane width %i defaults to %s", (locale, matches, paneWidth, name, frameWidth) => {
+    const media = mockMobileQuery(matches)
+    const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(paneWidth)
+    try {
+      const view = setup({}, locale)
+      expect(media.matchMedia).toHaveBeenCalledWith("(max-width: 767px)")
+      expect(view.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true")
+      expect(view.getByTitle("Draft Page")).toHaveAttribute("width", frameWidth)
+    } finally {
+      measure.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each(["en", "fr"] as const)("%s unpicked default follows browser media changes", (locale) => {
+    const media = mockMobileQuery(false)
+    try {
+      const view = setup({}, locale)
+      const desktop = locale === "en" ? "Desktop" : "Ordinateur"
+      expect(view.getByRole("button", { name: desktop })).toHaveAttribute("aria-pressed", "true")
+      act(() => media.change(true))
+      expect(view.getByRole("button", { name: "Mobile" })).toHaveAttribute("aria-pressed", "true")
+      expect(view.getByTitle("Draft Page")).toHaveAttribute("width", "390")
+      act(() => media.change(false))
+      expect(view.getByRole("button", { name: desktop })).toHaveAttribute("aria-pressed", "true")
+      expect(view.getByTitle("Draft Page")).toHaveAttribute("width", "1280")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each([
+    ["en", "Desktop", "1280"],
+    ["en", "Tablet", "768"],
+    ["en", "Mobile", "390"],
+    ["fr", "Ordinateur", "1280"],
+    ["fr", "Tablette", "768"],
+    ["fr", "Mobile", "390"],
+  ] as const)("%s keeps the owner's %s pick across browser media changes", (locale, name, frameWidth) => {
+    const media = mockMobileQuery(true)
+    try {
+      const view = setup({}, locale)
+      const frame = view.getByTitle("Draft Page") as HTMLIFrameElement
+      const source = frame.src
+      fireEvent.click(view.getByRole("button", { name }))
+      for (const matches of [false, true]) {
+        act(() => media.change(matches))
+        expect(view.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true")
+        expect(frame.width).toBe(frameWidth)
+        expect(view.getByTitle("Draft Page")).toBe(frame)
+        expect(frame.src).toBe(source)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it("uses a fixed real viewport and preserves its document through resize/zoom/input", () => {
     const view = setup()
     const { frame, bridge } = handshake(view)
@@ -269,7 +355,7 @@ describe("Page iframe consumer", () => {
     fireEvent.click(view.getByRole("button", { name: "Mobile" }))
     expect(frame.width).toBe("390")
     expect(frame.height).toBe("844")
-    fireEvent.change(view.getByRole("combobox"), { target: { value: "75" } })
+    fireEvent.change(view.getByRole("combobox", { name: "Preview zoom" }), { target: { value: "75" } })
     expect(frame.style.transform).toBe("scale(0.75)")
     view.rerender(
       <LivePreviewFrame
@@ -507,6 +593,29 @@ describe("Unit A NEW frame regressions", () => {
     } finally {
       window.removeEventListener("keydown", listener)
     }
+  })
+})
+
+describe("OF-1 refused editor data", () => {
+  it("shows the unavailable notice with Retry at once when the frame refuses the editor's data, and Retry sends the current data again", blockProfile(["hero-agency"]), () => {
+    const view = setup()
+    const refused = handshake(view, true, "frame-1", false)
+    expect(refused.bridge.connect).toHaveBeenCalledOnce()
+    // Not "loading" for good: the editor says so at once and offers Retry.
+    expect(view.getByRole("status")).toHaveTextContent(
+      "The page preview is unavailable"
+    )
+    const blocks = [createSampleBlock("hero-agency")]
+    view.rerender(<LivePreviewFrame {...view.props} blocks={blocks} />)
+    fireEvent.click(view.getByRole("button", { name: "Retry preview" }))
+    fireEvent.load(refused.frame)
+    const fresh = handshake(view, true, "frame-2")
+    expect(fresh.bridge.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ blocks }),
+      expect.any(Object)
+    )
+    expect(view.queryByRole("status")).toBeNull()
+    expect(view.queryByRole("button", { name: "Retry preview" })).toBeNull()
   })
 })
 
@@ -928,7 +1037,8 @@ describe("Conflict recovery", () => {
 })
 
 
-it("initial fit is measured in layout before passive effects and still observes resize", () => {
+it("initial fit is measured before passive effects and pane resize changes only Fit", () => {
+  mockMobileQuery(false)
   let phase = "render"
   let width = 640
   let resize: (() => void) | undefined
@@ -939,15 +1049,141 @@ it("initial fit is measured in layout before passive effects and still observes 
     useEffect(() => { phase = "passive" }, [])
     return null
   }
-  const props = setup().props
+  const fixture = setup()
+  const props = fixture.props
+  fixture.unmount()
   // setup's independent fixture has already measured; isolate the traced mount.
   measurements.length = 0
   vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resize = callback } observe() {} disconnect() {} })
   const view = render(<><Sentinel /><LivePreviewFrame {...props} /></>)
   expect(measurements[0]).toBe("layout")
-  expect(view.container.querySelector("iframe")?.style.transform).toBe("scale(0.5)")
+  expect(view.getByRole("button", { name: "Desktop" })).toHaveAttribute("aria-pressed", "true")
+  expect(view.container.querySelector("iframe")?.style.transform).toBe(`scale(${640 / 1280})`)
   width = 320
   act(() => resize?.())
-  expect(view.container.querySelector("iframe")?.style.transform).toBe("scale(0.25)")
+  expect(view.container.querySelector("iframe")?.style.transform).toBe(`scale(${320 / 1280})`)
+  width = 1280
+  act(() => resize?.())
+  expect(view.getByRole("button", { name: "Desktop" })).toHaveAttribute("aria-pressed", "true")
+  expect(view.container.querySelector("iframe")?.style.transform).toBe("scale(1)")
   measure.mockRestore()
+  vi.unstubAllGlobals()
 })
+
+// B178: a keyboard-focused field never sits under the sticky preview bar.
+it("publishes the sticky bar's height as the preview scroller's top scroll padding", () => {
+  const observers: { node: Element; callback: () => void }[] = []
+  let barHeight = 106
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("sticky") ? barHeight : 0
+    })
+  const fixture = setup()
+  const props = fixture.props
+  fixture.unmount()
+  // setup() installs its own no-op observer; record observed nodes after it.
+  vi.stubGlobal("ResizeObserver", class {
+    callback: () => void
+    constructor(callback: () => void) { this.callback = callback }
+    observe(node: Element) { observers.push({ node, callback: this.callback }) }
+    disconnect() {}
+  })
+  try {
+    const view = render(<div data-preview-scroller=""><LivePreviewFrame {...props} /></div>)
+    const scroller = view.container.querySelector<HTMLElement>("[data-preview-scroller]")!
+    const bar = view.container.querySelector("[data-preview-toolbar-row]")!.parentElement!
+    const resizeBar = () => act(() => observers.find((entry) => entry.node === bar)!.callback())
+    // Desktop: controls row plus the 40 px toolbar row.
+    expect(scroller.style.getPropertyValue(PREVIEW_BAR_HEIGHT)).toBe("106px")
+    // Phone: the controls wrap and the toolbar row is 66 px.
+    barHeight = 172
+    resizeBar()
+    expect(scroller.style.getPropertyValue(PREVIEW_BAR_HEIGHT)).toBe("172px")
+    // A hidden preview has no bar to clear.
+    barHeight = 0
+    resizeBar()
+    expect(scroller.style.getPropertyValue(PREVIEW_BAR_HEIGHT)).toBe("0px")
+    view.unmount()
+    expect(scroller.style.getPropertyValue(PREVIEW_BAR_HEIGHT)).toBe("")
+  } finally {
+    height.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+// P2 has no placement preference: one fixed row hosts the active field's toolbar.
+it("reserves the toolbar row before, during and after editing without replacing the frame", () => {
+  const view = setup()
+  const { frame, callbacks } = handshake(view)
+  const row = view.container.querySelector("[data-preview-toolbar-row]")!
+  const source = frame.src
+  const titleEditor = new Editor({ extensions: extensionsForContract("title") })
+  const fullEditor = new Editor({ extensions: extensionsForContract("full") })
+  try {
+    expect(row).toHaveClass("h-10", "items-center", "overflow-x-auto", "overflow-y-hidden",
+      "max-md:h-[66px]", "max-md:items-start", "max-md:overflow-visible")
+    const reservedClasses = row.className
+    const expectReservedRow = () => {
+      expect(row.className).toBe(reservedClasses)
+      expect(view.container.querySelector("[data-preview-toolbar-row]")).toBe(row)
+    }
+    expect(row.parentElement).toHaveClass("sticky", "top-0", "bg-background")
+    expect(row).toBeEmptyDOMElement()
+    expectReservedRow()
+    expect(view.getAllByRole("combobox")).toHaveLength(1)
+    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title", headingFloor: 2 }))
+    expect(view.getAllByRole("toolbar")).toHaveLength(1)
+    expectReservedRow()
+    expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
+      "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
+    expect(view.queryByRole("button", { name: "Heading" })).toBeNull()
+    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
+    expect(view.getAllByRole("toolbar")).toHaveLength(1)
+    expectReservedRow()
+    expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
+      "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
+    expect(view.getByRole("button", { name: "Heading" })).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "Code block" })).toBeInTheDocument()
+    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title", headingFloor: 2 }))
+    expect(view.queryByRole("button", { name: "Heading" })).toBeNull()
+    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
+    expect(view.getByRole("button", { name: "Heading" })).toBeInTheDocument()
+    expect(view.container.querySelector("[data-preview-toolbar-row]")).toBe(row)
+    expect(row).toHaveClass("h-10")
+    const button = row.querySelector<HTMLButtonElement>("button")!
+    const focus = vi.spyOn(button, "focus")
+    act(() => callbacks().focusToolbar?.())
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(row.contains(document.activeElement)).toBe(true)
+    act(() => callbacks().activeEditor?.(null, { contract: "full", headingFloor: 2 }))
+    expect(row).toBeEmptyDOMElement()
+    expectReservedRow()
+    expect(row).toHaveClass("h-10")
+    expect(view.container.querySelector("iframe")).toBe(frame)
+    expect(frame.src).toBe(source)
+  } finally { view.unmount(); titleEditor.destroy(); fullEditor.destroy() }
+})
+
+
+it.each(["blur to parent", "Escape", "frame reload", "language switch"] as const)(
+  "empties the reserved toolbar row on %s",
+  (ending) => {
+    const view = setup()
+    const { frame, callbacks } = handshake(view)
+    const editor = new Editor({ extensions: extensionsForContract("full") })
+    try {
+      act(() => callbacks().activeEditor?.(editor, { contract: "full", headingFloor: 2 }))
+      expect(view.getByRole("toolbar")).toBeInTheDocument()
+      if (ending === "frame reload") fireEvent.load(frame)
+      else if (ending === "language switch")
+        view.rerender(<LivePreviewFrame {...view.props} locale="en" />)
+      else act(() => callbacks().change(null))
+      const row = view.container.querySelector("[data-preview-toolbar-row]")!
+      expect(row).toBeEmptyDOMElement()
+      expect(row).toHaveClass("h-10")
+      expect(view.queryByRole("toolbar")).toBeNull()
+      // The bridge owns clearing chrome, even before TipTap is destroyed.
+      expect(editor.isDestroyed).toBe(false)
+    } finally { view.unmount(); editor.destroy() }
+  }
+)

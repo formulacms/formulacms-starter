@@ -24,7 +24,7 @@ import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { isStructuralListOperation } from "@/lib/editor-structure"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { FieldsEditor } from "./field-editor"
 
 const mocks = vi.hoisted(() => ({

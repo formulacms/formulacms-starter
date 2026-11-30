@@ -4,6 +4,7 @@ import {
   menuConversionBaseline,
   panelSections,
   mapPanelSections,
+  mapCanonicalMenuTargets,
   type PanelSection,
   type L10n,
   type NavItem,
@@ -28,6 +29,12 @@ function equal(left: unknown, right: unknown): boolean {
 }
 
 function sharedShape(nav: readonly NavItem[]): unknown {
+  nav = mapCanonicalMenuTargets(nav, (target) => {
+    if (target.type !== "external") return target
+    const { localizedUrls: _localizedUrls, ...shared } = target
+    void _localizedUrls
+    return shared
+  })
   return nav.map((item) => ({
     id: item.id,
     target: item.target,
@@ -107,12 +114,49 @@ function reject(message: string): never {
   throw new ConvexError(message)
 }
 
+/** A default save owns shared URLs; omitted translation bags still belong to their languages. */
+export function retainMenuAddressTranslations(
+  existing: readonly NavItem[],
+  next: readonly NavItem[]
+): NavItem[] {
+  const previous = new Map<string, L10n>()
+  mapCanonicalMenuTargets(existing, (target, _path, nodeId) => {
+    if (target.type === "external" && target.localizedUrls) {
+      previous.set(nodeId, target.localizedUrls)
+    }
+    return target
+  })
+  return mapCanonicalMenuTargets(next, (target, _path, nodeId) => {
+    const translations = previous.get(nodeId)
+    return target.type === "external" && translations
+      ? { ...target, localizedUrls: { ...translations, ...target.localizedUrls } }
+      : target
+  })
+}
+
 export function validateCanonicalWrite(
   existing: readonly NavItem[],
   next: readonly NavItem[],
   locale: string,
   defaultLocale: string
 ): void {
+  const beforeUrls = new Map<string, L10n>()
+  mapCanonicalMenuTargets(existing, (target, _path, nodeId) => {
+    if (target.type === "external") {
+      beforeUrls.set(nodeId, withoutLocale(target.localizedUrls ?? {}, locale))
+    }
+    return target
+  })
+  mapCanonicalMenuTargets(next, (target, _path, nodeId) => {
+    if (target.type !== "external" && locale === defaultLocale) return target
+    const before = beforeUrls.get(nodeId) ?? {}
+    const after = target.type === "external" ? withoutLocale(target.localizedUrls ?? {}, locale) : {}
+    const changedOtherLocale = locale === defaultLocale
+      ? Object.entries(after).some(([key, value]) => before[key] !== value)
+      : !equal(before, after)
+    if (changedOtherLocale) reject("Menu edits cannot change another locale's addresses")
+    return target
+  })
   for (const item of existing) {
     const nextPanel = next.find((candidate) => candidate.id === item.id)?.panel
     if (

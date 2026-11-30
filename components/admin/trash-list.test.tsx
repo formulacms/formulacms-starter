@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   authority: "snapshot_active" as "snapshot_active" | "invalid",
   defaultLocale: "en" as string | undefined,
+  homePageId: undefined as string | undefined,
   snapshotPages: [] as unknown[],
   pagesStatus: "Exhausted" as string,
   loadMorePages: vi.fn(),
@@ -86,7 +87,7 @@ vi.mock("convex/react", () => ({
   useQuery: vi.fn((reference) => {
     const name = getFunctionName(reference)
     if (name === "cms/settings:getSiteConfig")
-      return { defaultLocale: mocks.defaultLocale }
+      return { defaultLocale: mocks.defaultLocale, homePageId: mocks.homePageId }
     if (name === "cms/publication:getAdminAuthority") return mocks.authority
     throw new Error(`unexpected query ${name}`)
   }),
@@ -177,6 +178,7 @@ function openImagesTab() {
 }
 
 beforeEach(() => {
+  mocks.homePageId = undefined
   vi.clearAllMocks()
   mocks.confirm.mockResolvedValue(true)
   mocks.restoreSnapshot.mockResolvedValue({ addressNotices: [] })
@@ -205,7 +207,27 @@ beforeEach(() => {
 
 describe("TrashList snapshot pages", () => {
   beforeEach(() => {
+    mocks.homePageId = undefined
     mocks.authority = "snapshot_active"
+  })
+
+  test("home refusal copy belongs only to disabled home Delete actions, including a batch", () => {
+    mocks.snapshotPages = [snapshotPage("p1", "Ordinary page")]
+    const ordinary = render(<TrashList />)
+    expect(screen.queryByText("The home page can't be permanently deleted.")).toBeNull()
+    ordinary.unmount()
+    mocks.homePageId = "p1"
+    mocks.snapshotPages = [snapshotPage("p1", "Home")]
+    render(<TrashList />)
+    const button = screen.getByRole("button", { name: "Delete" })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription("The home page can't be permanently deleted.")
+    tick("Home")
+    const batch = screen.getByRole("button", { name: "Delete 1" })
+    expect(batch).toBeDisabled()
+    expect(batch).toHaveAccessibleDescription("The home page can't be permanently deleted.")
+    fireEvent.click(button)
+    expect(mocks.purgeImpact).not.toHaveBeenCalled()
   })
 
   test("keeps the notice for an unfinished publishing setup", () => {
@@ -922,7 +944,7 @@ describe("TrashList snapshot pages", () => {
       { pageId: "p1", expectedLifecycleGeneration: 5 },
       { pageId: "p2", expectedLifecycleGeneration: 5 },
     ])
-    expect(mocks.success.mock.calls[0]?.[0]).toBe("2 page(s) restored as draft(s)")
+    expect(mocks.success.mock.calls[0]?.[0]).toBe("2 pages restored as drafts.")
     expect(mocks.success.mock.calls[1]?.[0]).toContain("/workshops-2")
     expect(mocks.success.mock.calls[1]?.[0]).toContain("Workshops")
   })
@@ -1239,3 +1261,8 @@ test.each([
     expect(url).toHaveAttribute("lang", scenario.defaultLocale)
   else expect(url).not.toHaveAttribute("lang")
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

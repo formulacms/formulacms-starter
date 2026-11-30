@@ -2,7 +2,7 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile, createInstalledDefaultBlock } from "@/test-utils/block-profile"
 import * as legacyParser from "@/lib/rich-text/legacy-html"
 import { PreviewInlineEditor } from "../../preview-inline-editor"
-import { adoptHeroTitles } from "@/lib/rich-text/adopt-hero-titles"
+import { prepareBlockTitles } from "@/lib/rich-text/title-write"
 
 import { convexTest } from "@/convexTestWithExplicitAdmin"
 import schema from "@/convex/schema"
@@ -24,6 +24,7 @@ import {
 } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Locale } from "@/lib/i18n/config"
+import type { RecoveryBase } from "../lib/publication-base"
 
 import { AdminI18nProvider } from "@/test-utils/admin-i18n"
 import { staleSaveMessage, type Page } from "../lib/types"
@@ -149,6 +150,8 @@ function renderSaveHook({
   getDraftWriteCount = undefined as (() => number) | undefined,
   retainedSaveBase = undefined as RetainedPageSaveBase | undefined,
   retainedSharedDraft = undefined as RetainedSharedPageSaveDraft | undefined,
+  hasLiveLocaleBuffer = undefined as ((locale: Locale) => boolean) | undefined,
+  getSavedRecoveryBase = undefined as (() => RecoveryBase | null) | undefined,
 } = {}) {
   let savedSlugByLocale: Record<string, string> = { en: page.slug }
   const confirmPrePublishReadiness = vi.fn(async () => true)
@@ -170,6 +173,9 @@ function renderSaveHook({
         page: currentPage,
         defaultLocale: "en",
         currentLocale: locale,
+        hasLiveLocaleBuffer,
+        getSavedRecoveryBase,
+        getRecoveryBase: getSavedRecoveryBase,
         initialPageDraftHandoff: null,
         draft,
         retainedSaveBase,
@@ -261,6 +267,49 @@ describe("Save feedback lifetime", () => {
     vi.clearAllMocks()
   })
 
+  it("B137 live locale return skips recovery adoption without deleting the reload copy", () => {
+    const live = new Set<Locale>()
+    const hook = renderSaveHook({
+      hasLiveLocaleBuffer: (locale) => live.has(locale),
+      getSavedRecoveryBase: () => ({
+        draftGeneration: 2, sharedDraftGeneration: 4, lifecycleGeneration: 3,
+      }),
+    })
+    const english = makeDraft({ title: "Unsaved English words" })
+    hook.rerender({ draft: english })
+    live.add("en")
+    hook.rerender({ draft: makeDraft({ title: "Français" }), locale: "fr" })
+    expect(readRecoveryDraft(pageId, "en")?.title).toBe(english.title)
+    hook.rerender({ draft: english, locale: "en" })
+    expect(hook.result.current.recoveryDraft).toBeNull()
+    expect(hook.result.current.hasUnsaved).toBe(true)
+    const later = { ...english, title: "More English words" }
+    hook.rerender({ draft: later, locale: "en" })
+    act(() => window.dispatchEvent(new Event("pagehide")))
+    expect(readRecoveryDraft(pageId, "en")?.title).toBe(later.title)
+    hook.unmount()
+    // Initial loading remains authoritative even if a caller reports a buffer.
+    const reload = renderSaveHook({ hasLiveLocaleBuffer: () => true })
+    expect(reload.result.current.recoveryDraft?.title).toBe(later.title)
+  })
+
+  it("B137 an unanswered recovery offer survives a buffered locale round trip", () => {
+    const base = { draftGeneration: 2, sharedDraftGeneration: 4, lifecycleGeneration: 3 }
+    writeRecoveryDraft(pageId, {
+      ...makeDraft({ title: "Unrestored stored copy" }),
+      locale: "en", savedAt: Date.now(), base,
+    })
+    const hook = renderSaveHook({
+      hasLiveLocaleBuffer: () => true,
+      getSavedRecoveryBase: () => base,
+    })
+    expect(hook.result.current.recoveryDraft?.title).toBe("Unrestored stored copy")
+    hook.rerender({ draft: makeDraft({ title: "Français" }), locale: "fr" })
+    hook.rerender({ draft: makeDraft(), locale: "en" })
+    expect(hook.result.current.recoveryDraft?.title).toBe("Unrestored stored copy")
+    expect(readRecoveryDraft(pageId, "en")?.title).toBe("Unrestored stored copy")
+  })
+
   it(
     "drops lock-refusal feedback after unmount",
     async () => {
@@ -331,9 +380,112 @@ describe("Save feedback lifetime", () => {
       })
       expect(toast.success).not.toHaveBeenCalled()
       expect(toast.error).not.toHaveBeenCalled()
-      expect(saved).toBe(false)
+      expect(saved).toBe(outcome === "success")
+      expect(readRecoveryDraft(pageId, "en")?.title ?? null).toBe(
+        outcome === "success" ? null : "Submitted before navigation"
+      )
     }
   )
+
+  it.each([false, true])(
+    "records an accepted Save after a locale switch and preserves newer recovery=%s",
+    async (newerRecovery) => {
+      const write = deferred<{ updatedAt: number }>()
+      const submitted = makeDraft({ title: "Accepted English" })
+      const french = makeDraft({ title: "Accueil", slug: "accueil" })
+      const hook = renderSaveHook({
+        page: makePage({
+          content: { en: { title: "Home", blocks: [] }, fr: { title: "Accueil", blocks: [] } },
+          localizedSlugs: { fr: "accueil" },
+        } as Partial<Page>),
+        saveSnapshotDraft: vi.fn<SaveSnapshotEditorDraft>(() => write.promise),
+      })
+      hook.rerender({ draft: submitted })
+      let saving!: Promise<boolean>
+      act(() => { saving = hook.result.current.save() })
+      await waitFor(() => expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce())
+      hook.rerender({ draft: french, locale: "fr" })
+      expect(readRecoveryDraft(pageId, "en")?.title).toBe(submitted.title)
+      // Neither another locale's pending recovery nor later English work may
+      // be cleared by this accepted English write.
+      writeRecoveryDraft(pageId, {
+        base: null, ...french, title: "French recovery", locale: "fr", savedAt: Date.now(),
+      })
+      if (newerRecovery)
+        writeRecoveryDraft(pageId, {
+          base: null, ...submitted, title: "Newer English", locale: "en", savedAt: Date.now(),
+        })
+      vi.mocked(toast.success).mockClear()
+      await act(async () => {
+        write.resolve({ updatedAt: 101 })
+        expect(await saving).toBe(true)
+      })
+      expect(JSON.parse(hook.result.current.captureSaveBase("en").snapshot).title).toBe(submitted.title)
+      expect(readRecoveryDraft(pageId, "en")?.title ?? null).toBe(
+        newerRecovery ? "Newer English" : null
+      )
+      expect(readRecoveryDraft(pageId, "fr")?.title).toBe("French recovery")
+      expect(hook.result.current.hasUnsaved).toBe(false)
+      expect(toast.success).not.toHaveBeenCalled()
+      hook.rerender({ draft: submitted, locale: "en" })
+      expect(hook.result.current.hasUnsaved).toBe(false)
+      expect(hook.result.current.recoveryDraft?.title ?? null).toBe(
+        newerRecovery ? "Newer English" : null
+      )
+    }
+  )
+
+  it("clears matching recovery when the saved locale is revisited before its write resolves", async () => {
+    const write = deferred<{ updatedAt: number }>()
+    const submitted = makeDraft({ title: "Accepted after returning" })
+    const hook = renderSaveHook({
+      saveSnapshotDraft: vi.fn<SaveSnapshotEditorDraft>(() => write.promise),
+    })
+    hook.rerender({ draft: submitted })
+    let saving!: Promise<boolean>
+    act(() => { saving = hook.result.current.save() })
+    await waitFor(() => expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce())
+    hook.rerender({ draft: makeDraft({ title: "French", slug: "french" }), locale: "fr" })
+    hook.rerender({ draft: submitted, locale: "en" })
+    expect(hook.result.current.recoveryDraft?.title).toBe(submitted.title)
+    await act(async () => {
+      write.resolve({ updatedAt: 101 })
+      expect(await saving).toBe(true)
+    })
+    expect(hook.result.current.hasUnsaved).toBe(false)
+    expect(hook.result.current.recoveryDraft).toBeNull()
+    expect(readRecoveryDraft(pageId, "en")).toBeNull()
+  })
+
+  it("keeps an accepted old-page Save out of the new page's baseline and recovery", async () => {
+    const write = deferred<{ updatedAt: number }>()
+    const submitted = makeDraft({ title: "Old page accepted" })
+    const hook = renderSaveHook({
+      saveSnapshotDraft: vi.fn<SaveSnapshotEditorDraft>(() => write.promise),
+    })
+    hook.rerender({ draft: submitted })
+    let saving!: Promise<boolean>
+    act(() => { saving = hook.result.current.save() })
+    await waitFor(() => expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce())
+    const nextPageId = "page_2" as Id<"pages">
+    const nextDraft = makeDraft({ title: "New page typing" })
+    hook.rerender({
+      draft: nextDraft,
+      currentPage: makePage({ _id: nextPageId }),
+    })
+    writeRecoveryDraft(nextPageId, {
+      base: null, ...nextDraft, locale: "en", savedAt: Date.now(),
+    })
+    await act(async () => {
+      write.resolve({ updatedAt: 101 })
+      expect(await saving).toBe(true)
+    })
+    expect(hook.result.current.hasUnsaved).toBe(true)
+    expect(JSON.parse(hook.result.current.captureSaveBase("en").snapshot).title).toBe("Home")
+    expect(readRecoveryDraft(nextPageId, "en")?.title).toBe("New page typing")
+    expect(readRecoveryDraft(pageId, "en")).toBeNull()
+    expect(hook.router.refresh).not.toHaveBeenCalled()
+  })
 
   it(
     "saves a dirty initial draft once after StrictMode replay",
@@ -786,7 +938,7 @@ describe("Publish, discard and status feedback lifetime", () => {
     "lock refusal",
     "saveSnapshotDraft",
   ] as const)(
-    "expires Save paused at %s across EN-FR-EN without adopting its baseline",
+    "expires Save paused at %s across EN-FR-EN and records only server-accepted content",
     async (stage) => {
       const capture = deferred<PageSaveDraft | null>()
       const lock = deferred<boolean>()
@@ -873,8 +1025,10 @@ describe("Publish, discard and status feedback lifetime", () => {
         expect(hook.result.current.savedAt).toBeNull()
         expect(readRecoveryDraft(pageId, "en")).toEqual(storedRecovery)
         // Exercise lastSavedRef through its real consumer after another render.
+        hook.rerender({ draft: submitted, locale: "en" })
+        expect(hook.result.current.hasUnsaved).toBe(stage !== "saveSnapshotDraft")
         hook.rerender({ draft: makeDraft(), locale: "en" })
-        expect(hook.result.current.hasUnsaved).toBe(false)
+        expect(hook.result.current.hasUnsaved).toBe(stage === "saveSnapshotDraft")
         hook.rerender({ draft: newer, locale: "en" })
         expect(hook.result.current.hasUnsaved).toBe(true)
         expect(readRecoveryDraft(pageId, "en")).toEqual(storedRecovery)
@@ -1674,6 +1828,31 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     expect(hook.saveSnapshotDraft).toHaveBeenCalledTimes(1)
     expect(hook.publishPage).not.toHaveBeenCalled()
     expect(hook.result.current.hasUnsaved).toBe(true)
+    expect(toast.error).toHaveBeenCalledWith(
+      "Your latest changes aren't saved yet. Save, then publish again."
+    )
+  })
+
+  it("explains how to publish edits made while confirming readiness", async () => {
+    const readiness = deferred<boolean>()
+    const hook = renderSaveHook()
+    hook.confirmPrePublishReadiness.mockImplementationOnce(() => readiness.promise)
+    let publishing!: Promise<void>
+    act(() => { publishing = hook.result.current.publish() })
+    await waitFor(() => expect(hook.confirmPrePublishReadiness).toHaveBeenCalledOnce())
+    expect(hook.result.current.isPublishing).toBe(true)
+    expect(hook.result.current.isSaveOrPublishPending()).toBe(true)
+    hook.rerender({ draft: makeDraft({ title: "Typed during confirmation" }) })
+    await act(async () => {
+      readiness.resolve(true)
+      await publishing
+    })
+    expect(hook.publishPage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      "Your latest changes aren't saved yet. Save, then publish again."
+    )
+    expect(hook.result.current.isPublishing).toBe(false)
+    expect(hook.result.current.isSaveOrPublishPending()).toBe(false)
   })
 
   // The heartbeat that renews the editor lock pauses while the tab is hidden
@@ -2077,6 +2256,16 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     expect(toast.error).not.toHaveBeenCalledWith(raw)
   })
 
+  it("explains a trashed image when saving fails", async () => {
+    const hook = renderSaveHook({ saveSnapshotDraft: vi.fn(async () => { throw new ConvexError("MEDIA_TRASHED") }) })
+    hook.rerender({ draft: makeDraft({ title: "Unsaved change" }) })
+    await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
+    await act(async () => { await hook.result.current.save() })
+    expect(toast.error).toHaveBeenCalledWith(
+      "This image is in the Trash. Restore it from the Trash, or choose another image. (MEDIA_TRASHED)"
+    )
+  })
+
   it("explains a deleted image when saving fails", async () => {
     const hook = renderSaveHook({
       saveSnapshotDraft: vi.fn(async () => {
@@ -2106,6 +2295,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
       "PUBLICATION_REFERENCE_LIMIT",
       "This page has too many linked items to publish. Remove some links or related pages, then try again.",
     ],
+    ["MEDIA_TRASHED", "This image is in the Trash. Restore it from the Trash, or choose another image. (MEDIA_TRASHED)"],
     ...(
       [
         "PUBLICATION_MEDIA_REFERENCE_MISSING",
@@ -2124,9 +2314,12 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     })
 
     expect(toast.error).toHaveBeenCalledWith(expected)
-    expect(String(vi.mocked(toast.error).mock.calls.at(-1)?.[0])).not.toContain(
-      code
-    )
+    // The trashed-image message names its code on purpose (owner rule
+    // 2026-11-25: a failure shows reason, code and fix); the others stay plain.
+    if (code !== "MEDIA_TRASHED")
+      expect(
+        String(vi.mocked(toast.error).mock.calls.at(-1)?.[0])
+      ).not.toContain(code)
   })
 
   it("names the content type when its translation switch refuses Publish", async () => {
@@ -2637,7 +2830,7 @@ describe("D2 actual-consumer adoption", () => {
     }
   })
   it.each(["en", "fr"] as const)(
-    "two linked Heroes: edit/real inline flush/Save/reopen in %s adopts both and retains located reports", blockProfile(["hero-with-image"]),
+    "two linked Heroes: edit/real inline flush/Save/reopen in %s adopts both and retains located reports", blockProfile(["features-icon-grid"]),
     async (locale) => {
       window.sessionStorage.clear()
       const identity = {
@@ -2665,22 +2858,22 @@ describe("D2 actual-consumer adoption", () => {
       })
       await owner.mutation(api.cms.pages.acquirePageEditorLock, { pageId: id })
       const source = ["first", "second"].map((blockId) => ({
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: blockId,
         primary: {
-          ...createSampleBlock("hero-with-image").primary,
-          title: `<p><strong>Hello</strong><br><a href="/${blockId}">World</a></p>`,
+          ...createSampleBlock("features-icon-grid").primary,
+          heading: `<p><strong>Hello</strong><br><a href="/${blockId}">World</a></p>`,
         },
       }))
-      const adopted = adoptHeroTitles([source[0]], locale)
+      const adopted = prepareBlockTitles([source[0]], locale)
       const first = adopted.value[0]
       let flushed = ""
       let flush: (() => void) | null = null
       const inline = render(
         <PreviewInlineEditor
-          value={(first.primary as { title: string }).title}
+          value={(first.primary as { heading: string }).heading}
           contract="title"
-          fieldPath="primary.title"
+          fieldPath="primary.heading"
           label="Title"
           onChange={(value) => {
             flushed = value
@@ -2747,7 +2940,7 @@ describe("D2 actual-consumer adoption", () => {
                 ...(preparedDraft?.blocks[0] ?? first),
                 primary: {
                   ...first.primary,
-                  title: flushed,
+                  heading: flushed,
                   eyebrow: "Edited sibling",
                 },
               },
@@ -2789,7 +2982,7 @@ describe("D2 actual-consumer adoption", () => {
           },
         ],
       })
-      expect(reopened.blocks.map((block) => block.primary.title)).toEqual([
+      expect(reopened.blocks.map((block) => block.primary.heading)).toEqual([
         expected,
         expected,
       ])
@@ -2800,19 +2993,19 @@ describe("D2 actual-consumer adoption", () => {
       const expectedReports = ["first", "second"].map((blockId) => ({
         locale,
         blockId,
-        fieldPath: "primary.title",
+        fieldPath: "primary.heading",
         removedLinks: [{ href: `/${blockId}` }],
       }))
       expect(preparedDraft!.removedTitleLinks).toEqual(expectedReports)
       expect(hook.result.current.titleAdoptionReports.current).toEqual(
         expectedReports
       )
-      expect(adoptHeroTitles(reopened.blocks, locale).value).toEqual(
+      expect(prepareBlockTitles(reopened.blocks, locale).value).toEqual(
         reopened.blocks
       )
-      expect(source[1].primary.title).toContain('<a href="/second">')
+      expect(source[1].primary.heading).toContain('<a href="/second">')
       const preparedHero = preparedDraft!.blocks[0]
-      expect(preparedHero.type).toBe("hero-with-image")
+      expect(preparedHero.type).toBe("features-icon-grid")
       const firstIds =
         "items" in preparedHero
           ? preparedHero.items.map(
@@ -2840,8 +3033,8 @@ describe("D2 actual-consumer adoption", () => {
 
 test("D2 failed HTML adoption refuses Save before any durable write", blockProfile([]), () => {
   window.sessionStorage.clear()
-  const source = createSampleBlock("hero-with-image")
-  source.primary.title = "<p><strong>Do not lose this</strong></p>"
+  const source = createSampleBlock("features-icon-grid")
+  source.primary.heading = "<p><strong>Do not lose this</strong></p>"
   const before = JSON.stringify(source)
   const hook = renderSaveHook()
   hook.rerender({ draft: makeDraft({ blocks: [source] }) })
@@ -2870,13 +3063,13 @@ test.each(["lifecycle flush", "pending scope"] as const)(
     window.localStorage.clear()
     vi.useFakeTimers()
     const blocks = ["first", "second"].map((id) => ({
-      ...createSampleBlock("hero-with-image"),
+      ...createSampleBlock("features-icon-grid"),
       id,
     }))
     const reports = blocks.map((block) => ({
       locale: "en",
       blockId: block.id,
-      fieldPath: "primary.title",
+      fieldPath: "primary.heading",
       removedLinks: [{ href: `/${block.id}-capture` }],
     }))
     const capture = vi.fn((draft: PageSaveDraft) => ({

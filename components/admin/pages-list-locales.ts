@@ -40,6 +40,21 @@ export function localeEntry(
   return page.locales?.find((entry) => entry.locale === locale)
 }
 
+/** Duplicate copies all saved languages; this locale only selects the editor to open. */
+export function duplicateOpeningLocale(
+  page: { locales?: readonly { locale: string; state?: string; draftGeneration?: number }[] },
+  preferred: string,
+  defaultLocale: string
+): string {
+  const saved = page.locales?.filter((entry) =>
+    entry.state === "draft" || entry.state === "published" ||
+    (entry.state === undefined && (entry.draftGeneration ?? 0) > 0)
+  ) ?? []
+  return saved.find((entry) => entry.locale === preferred)?.locale ??
+    saved.find((entry) => entry.locale === defaultLocale)?.locale ??
+    saved[0]?.locale ?? preferred
+}
+
 /** No entry, or an entry that says so, is Not translated. */
 export function rowStatus(page: LocaleSource, locale: string): RowStatus {
   const entry = localeEntry(page, locale)
@@ -47,8 +62,45 @@ export function rowStatus(page: LocaleSource, locale: string): RowStatus {
   return entry.state
 }
 
+/**
+ * The language a one-language row opens and shows (F17): the filter language
+ * when the page has it; otherwise a language the page has, the site default
+ * first, then the first site language with content. Opening the filter
+ * language there would land on an empty tab.
+ */
+export function rowShownLanguage(
+  page: LocaleSource,
+  locale: string,
+  siteLocales: readonly string[],
+  defaultLocale: string
+): string {
+  if (rowStatus(page, locale) !== "notTranslated") return locale
+  if (rowStatus(page, defaultLocale) !== "notTranslated") return defaultLocale
+  return (
+    siteLocales.find((code) => rowStatus(page, code) !== "notTranslated") ??
+    locale
+  )
+}
+
 export function rowTitle(page: LocaleSource, locale: string): string {
   return localeEntry(page, locale)?.title?.trim() ?? ""
+}
+
+/** One titled language for a compact row, including its editor destination. */
+export function titledRowLanguage(
+  page: LocaleSource,
+  adminLocale: string,
+  defaultLocale: string | undefined
+): string {
+  if (rowTitle(page, adminLocale)) return adminLocale
+  if (defaultLocale && rowTitle(page, defaultLocale)) return defaultLocale
+  return (
+    page.locales?.find((entry) => entry.title?.trim())?.locale ??
+    page.locales?.find((entry) => entry.state !== "not_translated")?.locale ??
+    defaultLocale ??
+    page.locales?.[0]?.locale ??
+    adminLocale
+  )
 }
 
 /**

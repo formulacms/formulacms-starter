@@ -1,3 +1,4 @@
+import { isAbsolute, join } from "node:path"
 import type {
   GenerationUsage,
   ReasoningEffort,
@@ -167,7 +168,7 @@ export function buildClaudeCliInvocation(
     // switching to another model (https://code.claude.com/docs/en/settings-reference#switchmodelsonflag).
     // No `--fallback-model` is ever passed.
     "--settings",
-    '{"switchModelsOnFlag":false}',
+    '{"switchModelsOnFlag":false,"permissions":{"blockReadsOutsideWorkingDirectories":true}}',
     "--mcp-config",
     '{"mcpServers":{}}',
     "--strict-mcp-config",
@@ -316,7 +317,12 @@ function isModelForRequest(model: string, requested: ClaudeCliModel): boolean {
 
 export function parseClaudeCliOutput(
   stdout: string,
-  expectedModel: ClaudeCliModel
+  expectedModel: ClaudeCliModel,
+  stagedImages?: {
+    readonly cwd: string
+    readonly realCwd?: string
+    readonly imageFilenames: readonly string[]
+  }
 ): Readonly<ParsedClaudeCliEnvelope> {
   const events = parseStreamEvents(stdout)
   const initEvents = events.filter(
@@ -341,6 +347,40 @@ export function parseClaudeCliOutput(
     assistantModels.some((model) => model !== actualModel)
   ) {
     invalidOutput()
+  }
+
+  // Compare raw tool paths against exact staged spellings. Normalizing a
+  // reported path first would admit traversal that resolves back into cwd.
+  const allowedImagePaths = new Set<string>()
+  if (stagedImages) {
+    for (const filename of stagedImages.imageFilenames) {
+      if (!isSafeStagedBasename(filename)) invalidOutput()
+      allowedImagePaths.add(filename)
+      allowedImagePaths.add(`./${filename}`)
+      if (isAbsolute(stagedImages.cwd)) {
+        allowedImagePaths.add(join(stagedImages.cwd, filename))
+      }
+      if (stagedImages.realCwd && isAbsolute(stagedImages.realCwd)) {
+        allowedImagePaths.add(join(stagedImages.realCwd, filename))
+      }
+    }
+  }
+  for (const event of events) {
+    if (event.type !== "assistant") continue
+    const content = isObject(event.message) ? event.message.content : undefined
+    if (!Array.isArray(content)) invalidOutput()
+    for (const block of content) {
+      if (!isObject(block)) invalidOutput()
+      if (
+        block.type === "tool_use" &&
+        (block.name !== "Read" ||
+          !isObject(block.input) ||
+          typeof block.input.file_path !== "string" ||
+          !allowedImagePaths.has(block.input.file_path))
+      ) {
+        invalidOutput()
+      }
+    }
   }
 
   const resultEvents = events.filter((event) => event.type === "result")

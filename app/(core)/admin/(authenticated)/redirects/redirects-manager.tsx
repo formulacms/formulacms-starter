@@ -1,20 +1,20 @@
 "use client"
 
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useMutation, useQuery, usePaginatedQuery } from "convex/react"
 import { ConvexError } from "convex/values"
 import { ArrowRight, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -28,19 +28,46 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { hasUnsafeUrlCharacters } from "@/convex/lib/linkSchemes"
+import { hasOtherLocalePrefix, normalizeRedirectSource } from "@/convex/lib/redirects/source"
 
 type StatusCode = 301 | 302
-type FromMode = "page" | "custom"
-type ToMode = "page" | "external"
 
 type RedirectsManagerProps = {
   onModuleDisabled: () => void
 }
 
+/** Validate the same locale-relative source the server will store. */
+function redirectSourceError(
+  input: string,
+  locale: string,
+  enabledLocales: readonly string[],
+  publishedPaths: readonly string[]
+): "sourceInvalid" | "sourcePublished" | undefined {
+  if (input === "") return undefined
+  if (hasOtherLocalePrefix(input, locale, enabledLocales)) return "sourceInvalid"
+  const path = normalizeRedirectSource(input, locale)
+  if (hasUnsafeUrlCharacters(path) || !/^\/(?![\/\\])[A-Za-z0-9\-._~!$&()*+,;=:@%\/]*$/.test(path)) {
+    return "sourceInvalid"
+  }
+  const canonical = path.replace(/\/$/, "") || "/"
+  if (canonical === "/" || enabledLocales.some((code) => canonical.toLowerCase() === `/${code.toLowerCase()}`)) {
+    return "sourcePublished"
+  }
+  if (publishedPaths.some((publicPath) => (normalizeRedirectSource(publicPath, locale).replace(/\/$/, "") || "/") === canonical)) {
+    return "sourcePublished"
+  }
+  return undefined
+}
+
 // Mounted only after the route's status read reports Redirects on (M01c), so
 // its readers and mutations never open while the module is off.
 export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
+  const fieldId = useId()
+  const fromId = `${fieldId}-from`
+  const fromErrorId = `${fromId}-error`
+  const toId = `${fieldId}-to`
+  const toErrorId = `${toId}-error`
   const displayError = useCaughtError()
   const t = useTranslations("inventory.redirects")
   const paginatedRedirects = usePaginatedQuery(
@@ -62,12 +89,9 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
   const removeRedirect = useMutation(api.cms.redirects.remove)
 
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [fromMode, setFromMode] = useState<FromMode>("page")
-  const [toMode, setToMode] = useState<ToMode>("page")
-  const [fromPageLocaleKey, setFromPageLocaleKey] = useState<string>("")
   const [customFromPath, setCustomFromPath] = useState("")
   const [toPageId, setToPageId] = useState<string>("")
-  const [externalUrl, setExternalUrl] = useState("")
+  const [pageRequired, setPageRequired] = useState(false)
   // Locale is REQUIRED — a redirect always targets one locale. `localePick` is
   // null until the user picks; the displayed/persisted value derives down to
   // the site default. Derivation avoids a useEffect+setState cascade when
@@ -86,45 +110,16 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
       ? localePick
       : defaultLocale
 
-  // From-picker options for the selected locale. `getAllLocalizedPageUrls`
-  // already filters to published pages and excludes locales a page isn't
-  // translated into, so this is just a per-locale block. React Compiler caches
-  // these — no useMemo needed.
-  type FromOption = {
-    key: string
-    pageId: Id<"pages">
-    locale: string
-    url: string
-    title: string
-    pathNoLocale: string
-  }
-  const fromOptions: FromOption[] = []
-  if (allLocalizedUrls && pages && locale) {
-    const pageById = new Map(pages.map((p) => [p._id, p]))
-    for (const row of allLocalizedUrls) {
-      if (row.locale !== locale) continue
-      const page = pageById.get(row.pageId)
-      if (!page) continue
-      const title =
-        page.localizedTitles[locale] ??
-        page.localizedTitles[defaultLocale] ??
-        page.slug
-      fromOptions.push({
-        key: `${row.pageId}:${locale}`,
-        pageId: row.pageId,
-        locale,
-        url: row.url,
-        title,
-        pathNoLocale: stripLocalePrefix(row.url, locale, defaultLocale),
-      })
-    }
-    fromOptions.sort((a, b) => a.title.localeCompare(b.title))
-  }
+  const sourceErrorKey = redirectSourceError(
+    customFromPath, locale, enabledLocales,
+    (allLocalizedUrls ?? []).filter((route) => route.locale === locale).map((route) => route.url)
+  )
+  const sourceError = sourceErrorKey ? t(sourceErrorKey) : undefined
 
   // Destination: only pages translated into the selected locale (else the
   // visitor would land on a fallback URL, which is rarely the editor's intent).
   // Single-pass filter+map instead of `.filter().map().sort()`.
-  type ToPageOption = { pageId: Id<"pages">; title: string; slug: string }
+  type ToPageOption = { pageId: Id<"pages">; title: string; url: string }
   const toPageOptions: ToPageOption[] = []
   if (pages && allLocalizedUrls && locale) {
     const pageById = new Map(pages.map((page) => [page._id, page]))
@@ -138,7 +133,7 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
           p.localizedTitles[locale] ??
           p.localizedTitles[defaultLocale] ??
           p.slug,
-        slug: stripLocalePrefix(route.url, locale, defaultLocale),
+        url: route.url,
       })
     }
     toPageOptions.sort((a, b) => a.title.localeCompare(b.title))
@@ -153,12 +148,9 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
   const isLoadingMore = paginatedRedirects.status === "LoadingMore"
 
   function resetForm() {
-    setFromMode("page")
-    setToMode("page")
-    setFromPageLocaleKey("")
     setCustomFromPath("")
     setToPageId("")
-    setExternalUrl("")
+    setPageRequired(false)
     setLocalePick(null)
     setStatusCode(301)
   }
@@ -169,51 +161,19 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
       return
     }
 
-    let fromPath = ""
-    if (fromMode === "page") {
-      const opt = fromOptions.find((o) => o.key === fromPageLocaleKey)
-      if (!opt) {
-        toast.error(t("pickSourcePage"))
-        return
-      }
-      fromPath = opt.pathNoLocale
-    } else {
-      fromPath = customFromPath.trim()
-      if (!fromPath.startsWith("/")) {
-        toast.error(t("sourceSlash"))
-        return
-      }
+    if (sourceError) return
+    if (!toPageId) {
+      setPageRequired(true)
+      document.getElementById(toId)?.focus()
+      return
     }
+    if (!customFromPath) return
 
-    const args: {
-      fromPath: string
-      toPath?: string
-      toPageId?: Id<"pages">
-      locale: string
-      statusCode: StatusCode
-    } = {
-      fromPath,
+    const args = {
+      fromPath: customFromPath,
+      toPageId: toPageId as Id<"pages">,
       locale,
       statusCode,
-    }
-
-    if (toMode === "page") {
-      if (!toPageId) {
-        toast.error(t("pickDestinationPage"))
-        return
-      }
-      args.toPageId = toPageId as Id<"pages">
-    } else {
-      const url = externalUrl.trim()
-      if (!url) {
-        toast.error(t("enterDestination"))
-        return
-      }
-      if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) {
-        toast.error(t("destinationInvalid"))
-        return
-      }
-      args.toPath = url
     }
 
     // No try/finally: React Compiler can't lower a try-with-finalizer yet, and
@@ -256,9 +216,6 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold">{t("title")}</h1>
-          <p className="text-sm text-muted-foreground">
-            {t("subtitle")}
-          </p>
         </div>
         <Dialog
           open={dialogOpen}
@@ -273,15 +230,12 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
               {t("add")}
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-lg">
+          <DialogContent
+            aria-describedby={undefined}
+            className="max-w-lg max-h-[85dvh] overflow-y-auto"
+          >
             <DialogHeader>
               <DialogTitle>{t("add")}</DialogTitle>
-              <DialogDescription>
-                {t("dialogDescription")}
-              </DialogDescription>
-              <p className="text-xs text-muted-foreground">
-                {t("activationDelay")}
-              </p>
             </DialogHeader>
 
             <div className="space-y-5 py-1">
@@ -293,8 +247,15 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
                 >
                   {t("locale")}
                 </label>
-                <Select value={locale} onValueChange={setLocalePick}>
-                  <SelectTrigger id="redirect-locale">
+                <Select
+                  value={locale}
+                  onValueChange={(next) => {
+                    setLocalePick(next)
+                    setToPageId("")
+                    setPageRequired(false)
+                  }}
+                >
+                  <SelectTrigger id="redirect-locale" className="min-w-max">
                     <SelectValue placeholder={t("localePlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
@@ -308,105 +269,62 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
                 </Select>
               </section>
 
-              {/* From (heads a Tabs group, not one control — span, not label) */}
-              <section className="space-y-2">
-                <span className="text-sm font-medium">{t("from")}</span>
-                <Tabs
-                  value={fromMode}
-                  onValueChange={(v) => setFromMode(v as FromMode)}
-                >
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="page">{t("existingPage")}</TabsTrigger>
-                    <TabsTrigger value="custom">{t("customPath")}</TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="page" className="mt-2">
-                    <Select
-                      value={fromPageLocaleKey}
-                      onValueChange={setFromPageLocaleKey}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder={t("pageUrlPlaceholder")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {fromOptions.length === 0 ? (
-                          <div className="px-2 py-1.5 text-sm text-muted-foreground">
-                            {t("noPublishedPages")}
-                          </div>
-                        ) : (
-                          fromOptions.map((opt) => (
-                            <SelectItem key={opt.key} value={opt.key}>
-                              <span className="font-medium">{opt.title}</span>
-                              <span className="ml-2 text-muted-foreground">
-                                {opt.url}
-                              </span>
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </TabsContent>
-                  <TabsContent value="custom" className="mt-2">
-                    <Input
-                      value={customFromPath}
-                      onChange={(e) => setCustomFromPath(e.target.value)}
-                      placeholder={t("customPathPlaceholder")}
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {t("customPathHelp")}
-                    </p>
-                  </TabsContent>
-                </Tabs>
+              <section className="space-y-2" data-invalid={Boolean(sourceError)}>
+                <label htmlFor={fromId} className="text-sm font-medium">{t("from")}</label>
+                <Input
+                  id={fromId}
+                  value={customFromPath}
+                  onChange={(event) => setCustomFromPath(event.target.value)}
+                  aria-invalid={Boolean(sourceError)}
+                  aria-describedby={sourceError ? fromErrorId : undefined}
+                  placeholder={t("customPathPlaceholder")}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {sourceError && (
+                  <p id={fromErrorId} role="alert" className="text-xs text-destructive">
+                    {sourceError}
+                  </p>
+                )}
               </section>
 
-              {/* To */}
-              <section className="space-y-2">
-                <span className="text-sm font-medium">{t("to")}</span>
-                <Tabs
-                  value={toMode}
-                  onValueChange={(v) => setToMode(v as ToMode)}
+              <section className="space-y-2" data-invalid={pageRequired}>
+                <label htmlFor={toId} className="text-sm font-medium">{t("to")}</label>
+                <Select
+                  value={toPageId}
+                  onValueChange={(pageId) => {
+                    setToPageId(pageId)
+                    setPageRequired(false)
+                  }}
                 >
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="page">{t("existingPage")}</TabsTrigger>
-                    <TabsTrigger value="external">{t("externalUrl")}</TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="page" className="mt-2">
-                    <Select value={toPageId} onValueChange={setToPageId}>
-                      <SelectTrigger>
-                        <SelectValue placeholder={t("destinationPlaceholder")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {toPageOptions.length === 0 ? (
-                          <div className="px-2 py-1.5 text-sm text-muted-foreground">
-                            {t("noPublishedPages")}
-                          </div>
-                        ) : (
-                          toPageOptions.map((opt) => (
-                            <SelectItem key={opt.pageId} value={opt.pageId}>
-                              <span className="font-medium">{opt.title}</span>
-                              <span className="ml-2 text-muted-foreground">
-                                /{opt.slug}
-                              </span>
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {t("pageDestinationHelp")}
-                    </p>
-                  </TabsContent>
-                  <TabsContent value="external" className="mt-2">
-                    <Input
-                      value={externalUrl}
-                      onChange={(e) => setExternalUrl(e.target.value)}
-                      placeholder={t("externalPlaceholder")}
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                  </TabsContent>
-                </Tabs>
+                  <SelectTrigger
+                    id={toId}
+                    className="w-full"
+                    aria-invalid={pageRequired}
+                    aria-describedby={pageRequired ? toErrorId : undefined}
+                  >
+                    <SelectValue placeholder={t("destinationPlaceholder")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {toPageOptions.length === 0 ? (
+                      <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                        {t("noPublishedPages")}
+                      </div>
+                    ) : (
+                      toPageOptions.map((opt) => (
+                        <SelectItem key={opt.pageId} value={opt.pageId}>
+                          <span className="font-medium">{opt.title}</span>
+                          <span className="ml-2 text-muted-foreground">{opt.url}</span>
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+                {pageRequired && (
+                  <p id={toErrorId} role="alert" className="text-xs text-destructive">
+                    {t("pickDestinationPage")}
+                  </p>
+                )}
               </section>
 
               {/* Status */}
@@ -433,14 +351,12 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
             </div>
 
             <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => setDialogOpen(false)}
-                disabled={isCreating}
-              >
-                {t("cancel")}
-              </Button>
-              <Button onClick={handleCreate} disabled={isCreating}>
+              <DialogClose asChild>
+                <Button variant="outline" disabled={isCreating}>
+                  {t("cancel")}
+                </Button>
+              </DialogClose>
+              <Button onClick={handleCreate} disabled={isCreating || Boolean(sourceError)}>
                 {isCreating && <Loader2 className="size-4 animate-spin" />}
                 {t("create")}
               </Button>
@@ -540,18 +456,6 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
       )}
     </div>
   )
-}
-
-function stripLocalePrefix(
-  url: string,
-  locale: string,
-  defaultLocale: string
-): string {
-  if (locale === defaultLocale) return url || "/"
-  const prefix = `/${locale}`
-  if (url === prefix) return "/"
-  if (url.startsWith(`${prefix}/`)) return url.slice(prefix.length)
-  return url || "/"
 }
 
 

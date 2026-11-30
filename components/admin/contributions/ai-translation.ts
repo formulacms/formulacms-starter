@@ -53,6 +53,12 @@ export type SavedLanguageReload = Readonly<{
 export type AdminAiTranslationHostResult = Readonly<{
   fieldTranslate: FieldTranslate | undefined
   busy: boolean
+  /**
+   * The open tab's "Translate from …" can run now: AI and Multilingual are on,
+   * the Translation assistant is ready and the tab is still empty (the same
+   * readiness as the translate control). Absent means no.
+   */
+  translateReady?: boolean
   command: AdminCommand | null
   control: ReactNode | null
   /** Rendered once, under the editor header. */

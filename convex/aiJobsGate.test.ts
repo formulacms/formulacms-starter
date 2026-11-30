@@ -45,6 +45,7 @@ test("real catalog: every public U1b ingress fails closed, including Start CMS_M
   )
   const input = {
     kind: "write" as const,
+    pageType: "page" as const,
     brief: "Test",
     locale: "en" as const,
     meta: { title: "Test", slug: "test" },

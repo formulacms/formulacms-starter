@@ -11,6 +11,7 @@ import {
   Layers,
   Layout,
   LayoutGrid,
+  Mail,
   type LucideIcon,
 } from "lucide-react"
 // @block-codegen:block-icons:end
@@ -63,6 +64,13 @@ export type BlockMetadata = {
 // @block-codegen:block-metadata:start
 export const BLOCK_METADATA: Partial<Record<RegisteredBlockType, BlockMetadata>> &
   Record<BlockType, BlockMetadata> = {
+  "contact-form": {
+    label: "Contact Form",
+    description: "Contact details and a form for visitor messages.",
+    icon: Mail,
+    group: "forms",
+    origin: "user",
+  },
   "faq-simple": {
     label: "FAQ Simple",
     description: "Section heading with an expandable accordion of FAQ items.",

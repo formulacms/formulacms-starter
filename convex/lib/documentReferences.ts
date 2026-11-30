@@ -1,3 +1,4 @@
+import { collectRichTextPageIds } from "@/lib/blocks/links"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { MutationCtx } from "../_generated/server"
@@ -6,6 +7,7 @@ import { type Primitive, type Block } from "./blocks"
 import { walkDef, walkFieldMap, walkValue } from "./blocks/walk"
 import { contentTypeDefs, type ContentType } from "./contentTypes"
 import type { ContentTypeDescriptor } from "./contentTypes/types"
+import { visitPageLeaves } from "./mediaReferences"
 import { hasBlockBody } from "./pages/blockBodyContent"
 
 /**
@@ -38,6 +40,31 @@ export interface CollectedDocumentReference {
   sourceLocale?: string
   path: string
   source: DocumentReferenceSource
+}
+
+/** Publication-only link refs use the same source paths and scope as relations. */
+export function collectPublicationPageLinks(page: Doc<"pages">): CollectedDocumentReference[] {
+  const refs: CollectedDocumentReference[] = []
+  visitPageLeaves(page, ({ leaf, path, locale, area }) => {
+    const ids = new Set<string>()
+    if (leaf.def.kind === "richText") {
+      collectRichTextPageIds(leaf.value, ids)
+    } else if (leaf.def.kind === "link" && leaf.value && typeof leaf.value === "object") {
+      const link = leaf.value as { type?: string; pageId?: string }
+      if (link.type === "internal" && link.pageId) ids.add(link.pageId)
+    }
+    for (const targetId of ids) {
+      refs.push({
+        // Mark attributes are strings. The reference readers normalize IDs
+        // before looking them up so stale or invalid attributes are refused.
+        targetId: targetId as Id<"pages">,
+        ...(locale === undefined ? {} : { sourceLocale: locale }),
+        path,
+        source: area === "block" ? "block-body" : locale ? "localized-field" : "shared-field",
+      })
+    }
+  }, { enabledBlocksOnly: true })
+  return refs
 }
 
 function relationTargetId(value: unknown): Id<"pages"> | undefined {
@@ -150,7 +177,7 @@ export function collectDocumentReferences(
 
   for (const [locale, localeContent] of Object.entries(page.content ?? {})) {
     const blocks = localeContent.blocks ?? []
-    blocks.forEach((block: Block, blockIndex) => {
+    blocks.forEach((block: Block, blockIndex: number) => {
       const def = readBlockDefinition(readBlock(block).type)
       if (!def) return
       const blockPath = `content.${locale}.blocks[${blockIndex}]`

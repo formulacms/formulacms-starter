@@ -1,9 +1,16 @@
 "use client"
 
-import { useRef, useReducer } from "react"
+import { useRef, useReducer, useState, type RefObject } from "react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { FileText, Upload } from "lucide-react"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog"
 import {
   markdownToPmJson,
   readFileAsText,
@@ -11,6 +18,7 @@ import {
 
 export type MarkdownImportData = {
   title: string
+  heading: string
   /** PM-JSON string for the rich-text-body block. */
   body: string
 }
@@ -18,8 +26,9 @@ export type MarkdownImportData = {
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
+  returnFocusRef?: RefObject<HTMLButtonElement | null>
   /** Called when the user confirms the import. */
-  onImport: (data: MarkdownImportData) => void
+  onImport: (data: MarkdownImportData) => void | Promise<void>
 }
 
 type State = {
@@ -74,10 +83,12 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
+export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocusRef }: Props) {
   const displayError = useCaughtError()
   const t = useTranslations("editor.markdownImport")
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const importingRef = useRef(false)
+  const [isImporting, setIsImporting] = useState(false)
   const [state, dispatch] = useReducer(reducer, initialState)
   const { markdown, fileName, titleOverride, error, isDragging } = state
 
@@ -86,6 +97,7 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
   }
 
   function close() {
+    if (importingRef.current) return
     reset()
     onOpenChange(false)
   }
@@ -107,7 +119,7 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
         type: "LOAD_FILE",
         text,
         fileName: file.name,
-        titleOverride: baseName,
+        titleOverride: markdownToPmJson(text, baseName).title,
       })
     } catch {
       dispatch({
@@ -135,29 +147,50 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
     dispatch({ type: "SET_DRAGGING", payload: true })
   }
 
-  function handleConfirm() {
+  async function handleConfirm() {
+    if (importingRef.current) return
     if (!markdown.trim()) {
       dispatch({ type: "SET_ERROR", payload: t("noContent") })
       return
     }
+    importingRef.current = true
+    setIsImporting(true)
+    dispatch({ type: "SET_ERROR", payload: "" })
+    let fallback = t("parseFailed")
     try {
-      const fallback =
+      const fallbackTitle =
         titleOverride.trim() ||
         fileName.replace(/\.(md|markdown)$/i, "") ||
         t("importedPage")
-      const result = markdownToPmJson(markdown, fallback)
+      const result = markdownToPmJson(markdown, fallbackTitle)
       const title = titleOverride.trim() || result.title || t("importedPage")
-      onImport({ title, body: result.body })
+      fallback = t("importFailed")
+      const heading =
+        title === result.title
+          ? result.heading
+          : markdownToPmJson("", title).heading
+      await onImport({ title, heading, body: result.body })
+      importingRef.current = false
       close()
     } catch (err) {
       dispatch({
         type: "SET_ERROR",
-        payload:
-          displayError(err, t("parseFailed")),
+        payload: displayError(err, fallback),
       })
+    } finally {
+      importingRef.current = false
+      setIsImporting(false)
     }
   }
 
+  let extractedHeadingTitle = ""
+  if (markdown.trim() && !titleOverride) {
+    try {
+      extractedHeadingTitle = markdownToPmJson(markdown).title
+    } catch {
+      // Confirm shows the conversion error.
+    }
+  }
   const lineCount = markdown.trim() ? markdown.trim().split("\n").length : 0
   const wordCount = markdown.trim()
     ? markdown.trim().split(/\s+/).filter(Boolean).length
@@ -166,32 +199,49 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
   if (!open) return null
 
   return (
-    <div
-      role="dialog"
-      aria-modal={true}
-      aria-label={t("title")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) close()
+        else onOpenChange(nextOpen)
+      }}
     >
-      <div className="mx-4 w-full max-w-lg overflow-hidden rounded-xl border bg-card shadow-xl">
-        <div className="flex items-center gap-2 border-b px-5 py-4">
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocusRef?.current?.focus()
+        }}
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg flex-col gap-0 overflow-hidden border bg-card p-0 shadow-xl ring-0 sm:max-w-lg"
+      >
+        <DialogHeader className="shrink-0 flex-row items-center gap-2 border-b px-5 py-4">
           <FileText className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold">{t("title")}</h2>
-        </div>
+          <DialogTitle className="font-sans text-sm leading-5 font-semibold">
+            {t("title")}
+          </DialogTitle>
+        </DialogHeader>
 
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           {/* Drop zone / file picker */}
           {/* Drop zone — div instead of button to avoid <input> inside <button> (invalid HTML) */}
           <div
             role="button"
             tabIndex={0}
-            onDrop={handleDrop}
+            aria-disabled={isImporting}
+            onDrop={(e) => {
+              if (importingRef.current) e.preventDefault()
+              else handleDrop(e)
+            }}
             onDragOver={handleDragOver}
             onDragLeave={() =>
               dispatch({ type: "SET_DRAGGING", payload: false })
             }
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!importingRef.current) fileInputRef.current?.click()
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ")
+              if (!importingRef.current && (e.key === "Enter" || e.key === " "))
                 fileInputRef.current?.click()
             }}
             className={[
@@ -219,6 +269,7 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
               type="file"
               aria-label={t("fileLabel")}
               accept=".md,.markdown"
+              disabled={isImporting}
               className="sr-only"
               onChange={handleFileChange}
             />
@@ -235,6 +286,7 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
             <textarea
               id="markdown-paste"
               value={markdown}
+              disabled={isImporting}
               onChange={(e) =>
                 dispatch({ type: "SET_MARKDOWN", payload: e.target.value })
               }
@@ -252,14 +304,13 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
                 className="text-xs font-medium text-muted-foreground"
               >
                 {t("pageTitle")}
-                <span className="ml-1 font-normal">
-                  {t("pageTitleHint")}
-                </span>
+                <span className="ml-1 font-normal">{t("pageTitleHint")}</span>
               </label>
               <input
                 id="title-override"
                 type="text"
-                value={titleOverride}
+                value={titleOverride || extractedHeadingTitle}
+                disabled={isImporting}
                 onChange={(e) =>
                   dispatch({
                     type: "SET_TITLE_OVERRIDE",
@@ -275,24 +326,25 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport }: Props) {
           {error && <p className="text-xs text-destructive">{error}</p>}
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t px-5 py-4">
+        <DialogFooter className="shrink-0 flex-row items-center justify-end gap-3 border-t px-5 py-4">
           <button
             type="button"
             onClick={close}
+            disabled={isImporting}
             className="rounded-md border px-4 py-2 text-sm transition-colors hover:bg-accent"
           >
             {t("cancel")}
           </button>
           <button
             type="button"
-            disabled={!markdown.trim()}
+            disabled={isImporting || !markdown.trim()}
             onClick={handleConfirm}
             className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t("action")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

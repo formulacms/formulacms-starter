@@ -58,7 +58,7 @@ test("V06 French admin preference does not enable French public content", async 
     await expect(owner.locator("html")).toHaveAttribute("lang", "en")
     await owner.getByRole("combobox").click()
     await owner.getByRole("option", { name: getLocaleDisplayName("fr"), exact: true }).click()
-    await owner.getByRole("button", { name: (await pageTranslator(owner))("settings.account.ok"), exact: true }).click()
+    await owner.getByRole("button", { name: (await pageTranslator(owner))("settings.common.save"), exact: true }).click()
     await expect(owner.locator("html")).toHaveAttribute("lang", "fr")
     await expect(owner.getByRole("heading", { name: fr.settings.account.title })).toBeVisible()
     const home = await request.get("/")
@@ -67,7 +67,7 @@ test("V06 French admin preference does not enable French public content", async 
     await assertNotFoundWithNoindex(request, required("FR6_E2E_FRENCH_ABSENT_PATH"))
     await owner.getByRole("combobox").click()
     await owner.getByRole("option", { name: getLocaleDisplayName("en"), exact: true }).click()
-    await owner.getByRole("button", { name: (await pageTranslator(owner))("settings.account.ok"), exact: true }).click()
+    await owner.getByRole("button", { name: (await pageTranslator(owner))("settings.common.save"), exact: true }).click()
     await expect(owner.locator("html")).toHaveAttribute("lang", "en")
   } finally {
     await owner.context().close()

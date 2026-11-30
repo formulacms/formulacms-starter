@@ -29,6 +29,7 @@ import {
 import { useTranslations } from "next-intl"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import {
+  MenuReorderReason,
   useMenuReorder,
   useErrorExpansion,
   useMenuValidation,
@@ -85,6 +86,7 @@ function LinkGroupLinkEditor({
 }) {
   const t = useTranslations("menus.items")
   const fieldId = useId()
+  const reorderReasonId = useId()
 
   return (
     <div className="space-y-3 rounded-md border bg-background p-3">
@@ -99,6 +101,7 @@ function LinkGroupLinkEditor({
                 className="size-7"
                 onClick={onMoveUp}
                 disabled={isFirst}
+              aria-describedby={isFirst ? reorderReasonId : undefined}
                 aria-label={t("moveUp")}
               >
                 <ArrowUp className="size-3.5" />
@@ -110,6 +113,7 @@ function LinkGroupLinkEditor({
                 className="size-7"
                 onClick={onMoveDown}
                 disabled={isLast}
+              aria-describedby={isLast ? reorderReasonId : undefined}
                 aria-label={t("moveDown")}
               >
                 <ArrowDown className="size-3.5" />
@@ -142,6 +146,9 @@ function LinkGroupLinkEditor({
         )}
       </div>
 
+      {canEditStructure && (
+        <MenuReorderReason id={reorderReasonId} isFirst={isFirst} isLast={isLast} />
+      )}
       <div>
         <label htmlFor={`${fieldId}-label`} className="text-sm font-medium">
           {t("buttonLabel")}
@@ -209,6 +216,7 @@ export function CanonicalSectionEditor({
   const t = useTranslations("menus.items")
   const tSection = useTranslations("menus.section")
   const fieldId = useId()
+  const reorderReasonId = useId()
   const imageErrorId = `${fieldId}-image-error`
   const [expanded, setExpanded] = useErrorExpansion(
     (error) => error.sectionId === section.id,
@@ -265,6 +273,7 @@ export function CanonicalSectionEditor({
               type="button"
               onClick={onMoveUp}
               disabled={isFirst}
+              aria-describedby={isFirst ? reorderReasonId : undefined}
               aria-label={t("moveUp")}
               className="text-muted-foreground hover:text-foreground disabled:opacity-30"
             >
@@ -274,6 +283,7 @@ export function CanonicalSectionEditor({
               type="button"
               onClick={onMoveDown}
               disabled={isLast}
+              aria-describedby={isLast ? reorderReasonId : undefined}
               aria-label={t("moveDown")}
               className="text-muted-foreground hover:text-foreground disabled:opacity-30"
             >
@@ -321,6 +331,9 @@ export function CanonicalSectionEditor({
         )}
       </div>
 
+      {canEditStructure && (
+        <MenuReorderReason id={reorderReasonId} isFirst={isFirst} isLast={isLast} />
+      )}
       {expanded && (
         <div className="space-y-4 border-t p-3">
           {canEditStructure && (

@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
+import { tmpdir } from "node:os"
 import tailwind from "@tailwindcss/postcss"
 import { describe, expect, it } from "vitest"
 
@@ -62,5 +63,39 @@ describe.each([
     ])
     expect(layers.indexOf("base")).toBeGreaterThanOrEqual(0)
     expect(layers.indexOf("base")).toBeLessThan(layers.indexOf("utilities"))
+  })
+})
+
+// Our source declarations feed both Next bundlers through PostCSS. Test the
+// emitted watch dependencies, rather than assuming .gitignore stops watching.
+describe.each([
+  "app/globals.css",
+])("runtime state stays outside the CSS watch graph in %s", (path) => {
+  it("watches components, excluding current, legacy and backend runtime state", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "formulacms-css-watch-")))
+    try {
+      mkdirSync(join(root, ".git"))
+      writeFileSync(join(root, ".gitignore"), "/.formulacms/local/\n/.nextcms/\n/.convex/\n")
+      for (const file of ["components/probe.tsx", ".formulacms/local/local-tool-models.json", ".formulacms/local/dev-ai.json", ".nextcms/dev-ai.json", ".convex/local/state.json"]) {
+        mkdirSync(dirname(join(root, file)), { recursive: true })
+        writeFileSync(join(root, file), '"text-red-500"')
+      }
+      const exclusions = readFileSync(path, "utf8").match(/@source not [^;]+;/g) ?? []
+      const css = `@import "${installed.resolve("tailwindcss/index.css")}";\n${exclusions.join("\n")}`
+      mkdirSync(join(root, "app"), { recursive: true })
+      writeFileSync(join(root, "app/globals.css"), css)
+      const result = await postcss([tailwind({ base: root, optimize: false })])
+        .process(css, { from: join(root, "app/globals.css") })
+      const watched = result.messages.filter((message: { type: string }) => message.type === "dir-dependency") as { dir: string; glob: string }[]
+      expect(watched.some(({ dir }) => dir === join(root, "components"))).toBe(true)
+      for (const state of [".formulacms", ".nextcms", ".convex"]) {
+        expect(watched.filter(({ dir }) => dir === join(root, state) || dir.startsWith(join(root, state) + "/"))).toEqual([])
+      }
+      // Next webpack consumes the directory, not the glob: even a root
+      // "*" dependency would recursively watch the excluded runtime state.
+      expect(watched.filter(({ dir }) => dir === root)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

@@ -2,6 +2,8 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import { ConvexError, v } from "convex/values"
 import { contentTypeDefs } from "../contentTypes"
+import type { ContentTypeDescriptor } from "../contentTypes/types"
+import { writePageHeading } from "../contentTypes/pageHeading"
 import { type Block, type Primitive } from "../blocks"
 import { resolveFieldContract, type ResolvedFieldContract } from "./contracts"
 import { toFieldShape, type RemovedRichTextLink } from "./shape"
@@ -154,7 +156,11 @@ function repairedOriginalAt(
   if (!originalRows.every(isRecord) || !repairedRows.every(isRecord))
     return undefined
   const withoutIds = (rows: Record<string, unknown>[]) =>
-    rows.map(({ id: _id, ...row }) => row)
+    rows.map((value) => {
+      const row = { ...value }
+      delete row.id
+      return row
+    })
   if (
     JSON.stringify({ ...original, blocks: withoutIds(originalRows) }) !==
     JSON.stringify({ ...repaired, blocks: withoutIds(repairedRows) })
@@ -400,14 +406,29 @@ export function writeFieldMap(
   return next
 }
 
+/** All localized descriptor writes synchronize Heading and its plain title. */
+export function writeLocalizedFields(
+  descriptor: ContentTypeDescriptor,
+  values: Record<string, unknown>,
+  options: WriteOptions = {}
+) {
+  const localized = writePageHeading(descriptor, values)
+  // The Heading helper strictly validates its document. Do not reshape it:
+  // copying an already valid Heading must preserve its marks and bytes.
+  const fields = descriptor.capabilities.pageHeading
+    ? Object.fromEntries(Object.entries(descriptor.localizedFields).filter(([key]) => key !== "heading"))
+    : descriptor.localizedFields
+  return writeFieldMap(fields, localized, options)
+}
+
 export function writeLocaleContent(
   pageType: keyof typeof contentTypeDefs,
   content: Record<string, unknown>,
   locale: string,
   options: WriteOptions = {}
 ) {
-  const value = writeFieldMap(
-    contentTypeDefs[pageType].localizedFields,
+  const value = writeLocalizedFields(
+    contentTypeDefs[pageType],
     content,
     options
   )

@@ -39,3 +39,7 @@ export function render(
     ...options,
   })
 }
+
+/** Standard 80-character sender name for narrow-screen (390 px) checks. */
+export const LONG_SENDER_NAME =
+  "Marie-Christine Évangéline Adélaïde de La Rochefoucauld-Montmorency de Bellières"

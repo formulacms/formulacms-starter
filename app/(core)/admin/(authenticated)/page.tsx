@@ -126,10 +126,16 @@ export default async function AdminDashboardPage() {
                 // Was hardcoded to en/fr/ar, so a page authored only in any
                 // other enabled locale rendered as "Untitled". `localizedTitles`
                 // is locale-agnostic — take the first non-empty title.
-                const title =
-                  Object.values(page.localizedTitles).find((value) =>
+                const [titleLocale, shownTitle] =
+                  Object.entries(page.localizedTitles).find(([, value]) =>
                     value?.trim(),
-                  ) || t("untitled");
+                  ) ?? [];
+                const title = shownTitle || t("untitled");
+                // F17 sweep: open the language whose title is shown, not
+                // the admin language the page may not have.
+                const href = titleLocale
+                  ? `/admin/pages/${page._id}?locale=${encodeURIComponent(titleLocale)}`
+                  : `/admin/pages/${page._id}`;
                 const contentTypeKey = adminContentTypeSingularMessageKey(
                   page.pageType,
                 );
@@ -137,7 +143,7 @@ export default async function AdminDashboardPage() {
                   <div key={page._id} className="flex items-center justify-between py-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <Link
-                        href={`/admin/pages/${page._id}`}
+                        href={href}
                         className="text-sm font-medium truncate hover:underline"
                       >
                         {title}

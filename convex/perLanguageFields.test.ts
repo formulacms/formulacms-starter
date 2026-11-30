@@ -507,14 +507,12 @@ describe("the readiness checklist", () => {
     // The old shared meta text counts for the legacy language only.
     expect(await seoWarnings(site, pageId, "en")).toEqual([])
     expect(await seoWarnings(site, pageId, "fr")).toEqual([
-      "missing_seo_title",
       "missing_seo_description",
     ])
 
     await runBackfill(site)
     expect(await seoWarnings(site, pageId, "en")).toEqual([])
     expect(await seoWarnings(site, pageId, "fr")).toEqual([
-      "missing_seo_title",
       "missing_seo_description",
     ])
   })

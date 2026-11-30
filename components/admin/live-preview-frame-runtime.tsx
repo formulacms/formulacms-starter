@@ -15,6 +15,7 @@ import {
   type RequestForQueries,
 } from "convex/react"
 import { api } from "@/convex/_generated/api"
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
@@ -153,6 +154,7 @@ function ConnectedLivePreviewFrame({
           draftRevision = revision
       },
       disconnect() {
+        callbacks.current?.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
         if (!live) return
         callbacks.current = null
         inputRef.current = null
@@ -191,7 +193,12 @@ function ConnectedLivePreviewFrame({
         announce("ready")
     }
     const save = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "s"
+      ) {
         event.preventDefault()
         if (!event.repeat) callbacks.current?.save()
       }
@@ -257,7 +264,9 @@ function ConnectedLivePreviewFrame({
                   // Preview chrome is view-only; block interactions are intercepted below.
                   if (
                     event.target instanceof Element &&
-                    !event.target.closest("[data-preview-block-occurrence]")
+                    !event.target.closest(
+                      "[data-preview-block-occurrence], [data-preview-field='page.heading']"
+                    )
                   ) {
                     event.preventDefault()
                     event.stopPropagation()
@@ -271,6 +280,7 @@ function ConnectedLivePreviewFrame({
                 <PublicSiteShell {...shell}>
                   <PageLivePreviewCanvas
                     title={input.title}
+                    heading={input.heading}
                     blocks={input.blocks}
                     contentEpoch={input.contentEpoch}
                     inlineEditEcho={input.inlineEditEcho}
@@ -320,6 +330,8 @@ function ConnectedLivePreviewFrame({
                     }}
                     onActiveEditConflict={() => callbacks.current?.conflict()}
                     onActiveEditHandleChange={captureHandle}
+                    onActiveEditorChange={(editor, info) => callbacks.current?.activeEditor?.(editor, info)}
+                    onFocusToolbar={() => callbacks.current?.focusToolbar?.()}
                     renderBlocksTransform={(blocks) =>
                       applyFreshImageUrls(blocks, mediaUrls) as Block[]
                     }
@@ -345,6 +357,7 @@ function ConnectedLivePreviewFrame({
                               input.localizedFields
                             ),
                             title: input.title,
+                            heading: input.heading,
                             blocks,
                           }}
                           blocks={blocks}
@@ -441,7 +454,7 @@ function LiveFrameContext({
   onUnavailable(): void
   children(
     ctx: BlockRenderContext,
-    mediaUrls: Record<string, string>,
+    mediaUrls: Record<string, string | null>,
     ready: boolean,
     bylines: PublicByline[]
   ): ReactNode
@@ -462,6 +475,13 @@ function LiveFrameContext({
     config?.enabledLocales.includes(input.locale) === true &&
     config.languageVersion === input.languageVersion &&
     config.defaultLocale === input.defaultLocale
+  const needsModuleAvailability = input.blocks.some(
+    (block) => readBlockDefinition(block.type)?.requiresModule
+  )
+  const moduleAvailability = useQuery(
+    api.cms.modules.publicBlockAvailability,
+    authorized && needsModuleAvailability ? {} : "skip"
+  )
   const storage = new Set<Id<"_storage">>()
   collectImageStorageIds(input.blocks, storage)
   const storageIds = [...storage].toSorted()
@@ -548,12 +568,14 @@ function LiveFrameContext({
   const bylineResults = useQueries(bylineRequest.queries)
   const bylineValues = authorIds.map((_, index) =>
     bylineRequest.key === bylineKey
-      ? (bylineResults[String(index)] as PublicByline | null | undefined | Error)
+      ? (bylineResults[String(index)] as
+          PublicByline | null | undefined | Error)
       : undefined
   )
   const bylineFailed = bylineValues.some((value) => value instanceof Error)
   const ready =
     authorized &&
+    (!needsModuleAvailability || moduleAvailability !== undefined) &&
     loaded(mediaAnswers) &&
     loaded(pathAnswers) &&
     loaded(cardAnswers) &&
@@ -584,6 +606,7 @@ function LiveFrameContext({
         )
       : {},
     presentationCatalog,
+    moduleAvailability: authorized ? (moduleAvailability ?? {}) : {},
   }
   const bylines = ready
     ? bylineValues.filter(
@@ -591,7 +614,7 @@ function LiveFrameContext({
       )
     : []
   const mediaUrls = ready
-    ? mergeGroupAnswers(mediaAnswers as Record<string, string>[])
+    ? mergeGroupAnswers(mediaAnswers as Record<string, string | null>[])
     : {}
   return children(ctx, mediaUrls, ready, bylines)
 }

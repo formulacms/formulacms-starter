@@ -40,6 +40,7 @@ import { SYSTEM_OWNED_SHARED_FIELDS as CONTENT_TYPE_SYSTEM_OWNED_SHARED_FIELDS }
  */
 export const SYSTEM_OWNED_LOCALIZED_FIELDS: ReadonlySet<string> = new Set([
   "title",
+  "heading",
   "metaTitle",
   "metaDescription",
 ])

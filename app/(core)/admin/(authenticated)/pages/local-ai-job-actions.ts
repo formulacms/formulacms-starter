@@ -7,9 +7,12 @@ import type { FunctionArgs } from "convex/server"
 import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
+import { JOB_ASSISTANT } from "@/lib/ai/task-profiles"
 import type { PageOutline } from "@/convex/lib/agents/contentWriterContract"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
 import type { LocalToolRoute } from "@/lib/ai/local-engine-run"
+import { localToolRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
+import { localToolProviderView, type LocalToolPreference } from "@/scripts/lib/dev-ai-selection"
 import { isLocalToolRequest } from "@/lib/local-request"
 import type { PageOutlineArgs } from "./local-ai-run"
 import type { PageAiAssistant } from "./local-ai-routing"
@@ -37,6 +40,8 @@ export type LocalAiRefusal =
   | "LOCAL_TOOL_OTHER_DEVICE"
   /** Settings › AI no longer runs this assistant with a local tool. */
   | "LOCAL_TOOL_NOT_CHOSEN"
+  | "AI_MODEL_NO_LONGER_AVAILABLE"
+  | "AI_ASSISTANT_SETUP_REQUIRED"
   | "AI_JOB_ALREADY_ACTIVE"
   | "AI_JOB_TARGET_HAS_CONTENT"
   | "AI_JOB_SOURCE_TOO_LARGE"
@@ -44,10 +49,14 @@ export type LocalAiRefusal =
   | "AI_JOB_STILL_SETTLING"
   /** The content type's translation switch hides the target language. */
   | "CONTENT_TYPE_TRANSLATION_OFF"
+  /** A wizard row uses a block the owner archived. */
+  | "BLOCK_TYPE_ARCHIVED"
+  /** The job's language was removed from the site (a stale tab). */
+  | "LOCALE_NOT_ENABLED"
 
 export type LocalAiResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly refusal: LocalAiRefusal }
+  | { readonly ok: false; readonly refusal: LocalAiRefusal; readonly recovery?: AssistantRecovery }
 
 type PageJobInput = FunctionArgs<typeof api.cms.aiLocalJobs.startLocalPageJob>["input"]
 
@@ -58,6 +67,8 @@ const CONVEX_REFUSALS = new Set<string>([
   "AI_JOB_NOT_RESUMABLE",
   "AI_JOB_STILL_SETTLING",
   "CONTENT_TYPE_TRANSLATION_OFF",
+  "BLOCK_TYPE_ARCHIVED",
+  "LOCALE_NOT_ENABLED",
 ])
 
 const refused = (refusal: LocalAiRefusal) => ({ ok: false, refusal }) as const
@@ -72,15 +83,33 @@ async function checkLocalRequest(): Promise<LocalAiRefusal | null> {
   return (await isLocalToolRequest()) ? null : "LOCAL_TOOL_OTHER_DEVICE"
 }
 
-/** The assistant's local tool route, or the refusal to return. */
-async function localRoute(
+/** Authorization of local intent is independent of new-run model admission. */
+async function localChoice(
   assistant: PageAiAssistant
-): Promise<LocalAiResult<LocalToolRoute>> {
+): Promise<LocalAiResult<LocalToolPreference>> {
   const refusal = await checkLocalRequest()
   if (refusal) return refused(refusal)
   const { loadLocalToolChoice } = await import("./local-ai-routing")
   const choice = await loadLocalToolChoice(assistant)
-  return choice ? { ok: true, value: choice } : refused("LOCAL_TOOL_NOT_CHOSEN")
+  if (!choice) return refused("LOCAL_TOOL_NOT_CHOSEN")
+  return { ok: true, value: choice }
+}
+
+/** A new run must use the current, complete, listed assistant tuple. */
+async function localRoute(assistant: PageAiAssistant): Promise<LocalAiResult<LocalToolRoute>> {
+  const chosen = await localChoice(assistant)
+  if (!chosen.ok) return chosen
+  const choice = chosen.value
+  const { peekLocalToolModels } = await import("@/scripts/lib/local-tool-models")
+  const list = peekLocalToolModels()[choice.engine]
+  if (choice.model === "" || choice.effort === "") return {
+    ok: false, refusal: "AI_ASSISTANT_SETUP_REQUIRED",
+    recovery: localToolRecovery(choice.engine, localToolProviderView(list.checks)),
+  }
+  if (list.checks?.genuine && !list.models.some((row) => row.model === choice.model)) {
+    return refused("AI_MODEL_NO_LONGER_AVAILABLE")
+  }
+  return { ok: true, value: choice }
 }
 
 /** A new runner secret and the SHA-256 hex that Convex stores. */
@@ -106,8 +135,7 @@ async function convexRefusal<T>(work: () => Promise<T>): Promise<LocalAiResult<T
 
 const assistantOf = (input: PageJobInput): PageAiAssistant => {
   const kind: unknown = input && typeof input === "object" ? input.kind : undefined
-  if (kind === "write") return "writing"
-  if (kind === "translation") return "translation"
+  if (kind === "write" || kind === "translation") return JOB_ASSISTANT[kind]
   throw new Error("Unknown page job kind.")
 }
 
@@ -150,11 +178,19 @@ export async function resumeLocalPageJob(
 ): Promise<LocalAiResult<null>> {
   if (typeof jobId !== "string") throw new Error("Unknown job.")
   if (kind !== "write" && kind !== "translation") throw new Error("Unknown page job kind.")
-  const route = await localRoute(kind === "write" ? "writing" : "translation")
+  const refusal = await checkLocalRequest()
+  if (refusal) return refused(refusal)
+  const { fetchAuthQuery, fetchAuthMutation } = await auth()
+  const frozen = await convexRefusal(() => fetchAuthQuery(api.cms.aiLocalJobs.localPageJobRoute, { jobId, kind }))
+  if (!frozen.ok) return frozen
+  const assistant = kind === "write" && frozen.value.outputContract !== "page-creator" ? "writing" : JOB_ASSISTANT[kind]
+  const route = await localChoice(assistant)
   if (!route.ok) return route
+  const { peekLocalToolModels } = await import("@/scripts/lib/local-tool-models")
+  const list = peekLocalToolModels()[frozen.value.engine]
+  if (list.checks?.genuine && !list.models.some((row) => row.model === frozen.value.model)) return refused("AI_MODEL_NO_LONGER_AVAILABLE")
   const { startLocalJobRunner } = await runner()
   const { secret, hash } = mintRunnerSecret()
-  const { fetchAuthMutation } = await auth()
   const resumed = await convexRefusal(() =>
     fetchAuthMutation(api.cms.aiLocalJobs.resumeLocalPageJob, {
       jobId,
@@ -174,13 +210,13 @@ export async function generatePageOutlineLocal(
   // An assertion function needs a declared type to be called (TS2775).
   const local: typeof import("./local-ai-run") = await run()
   local.validatePageOutlineArgs(args)
-  const route = await localRoute("writing")
+  const route = await localRoute("pageCreator")
   if (!route.ok) return route
-  return {
-    ok: true,
-    value: await local.runPageOutlineLocally(
-      { brief: args.brief, locale: args.locale },
-      route.value
-    ),
+  try {
+    return { ok: true, value: await local.runPageOutlineLocally(args, route.value) }
+  } catch (error) {
+    // Expected refusals cross the Server Action boundary as values, not Error classes.
+    if (typeof error === "object" && error !== null && "category" in error && error.category === "MODEL_UNAVAILABLE") return refused("AI_MODEL_NO_LONGER_AVAILABLE")
+    throw error
   }
 }

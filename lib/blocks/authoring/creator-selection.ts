@@ -5,9 +5,6 @@
 
 type Provider = "anthropic" | "openrouter" | "openai"
 
-/** Same order as `AI_CONNECTION_ORDER` in `convex/lib/aiConfig.ts`. */
-const CONNECTION_ORDER: readonly Provider[] = ["anthropic", "openrouter", "openai"]
-
 export type SavedBlockCreatorTuple<Effort extends string = string> = {
   readonly provider: Provider
   readonly model: string
@@ -24,8 +21,7 @@ export type BlockCreatorSelection<Effort extends string = string> =
   | { readonly provider: null; readonly keyPresent: false }
 
 /** A saved tuple is kept even when its key is missing; it never falls back
- *  to another provider. With nothing saved, the first provider with a key
- *  runs on each step's own default model and effort. */
+ *  to another provider. Nothing saved means no provider, even with a key. */
 export function resolveBlockCreatorSelection<Effort extends string>(
   saved: SavedBlockCreatorTuple<Effort> | undefined,
   keys: Readonly<Record<Provider, boolean>>
@@ -38,8 +34,5 @@ export function resolveBlockCreatorSelection<Effort extends string>(
       keyPresent: keys[saved.provider],
     }
   }
-  const provider = CONNECTION_ORDER.find((candidate) => keys[candidate])
-  return provider
-    ? { provider, keyPresent: true }
-    : { provider: null, keyPresent: false }
+  return { provider: null, keyPresent: false }
 }

@@ -1,4 +1,4 @@
-import { normalizeFieldPath, type FieldAddress } from "./contracts"
+import { normalizeFieldPath, type FieldAddress, type FieldContract } from "./contracts"
 import { resolveFieldContract } from "./contracts"
 import { toFieldShape, type FieldShapeResult } from "./shape"
 import { validateLegacy } from "./strict"
@@ -71,8 +71,10 @@ export function readTransitionField(
 
 export function readFieldText(
   address: FieldAddress | undefined,
-  value: string
+  value: string,
+  contract?: FieldContract
 ): string {
+  if (contract === "title") return titlePlainProjection(value)
   const result = readTransitionField(address, value)
   return result.kind === "title"
     ? titlePlainProjection(result.value)

@@ -128,6 +128,7 @@ export const CLAUDE_SUBSCRIPTION_CLI_PROFILE_MAP = Object.freeze({
   "mechanical-translation": approved("claude-sonnet-5-5", "high"),
   "brand-translation": approved("claude-sonnet-5-5", "medium"),
   "editorial-copy": approved("claude-sonnet-5-5", "medium"),
+  "page-creation": approved("claude-sonnet-5-5", "medium"),
   "structured-outline-meta": approved("claude-sonnet-5-5", "medium"),
   "grounded-help": approved("claude-haiku-5-5", "low"),
   "vision-spec": approved("claude-sonnet-5-5", "high"),
@@ -141,6 +142,7 @@ export const CODEX_SUBSCRIPTION_CLI_PROFILE_MAP = Object.freeze({
   "mechanical-translation": approved("gpt-6-luna", "high"),
   "brand-translation": approved("gpt-6.1-terra", "low"),
   "editorial-copy": approved("gpt-6.1-terra", "low"),
+  "page-creation": approved("gpt-6.1-terra", "low"),
   "structured-outline-meta": approved("gpt-6.1-terra", "medium"),
   "grounded-help": approved("gpt-6-luna", "low"),
   "vision-spec": approved("gpt-6.1-sol", "high"),
@@ -246,6 +248,13 @@ export const CLAUDE_CLI_EFFORTS_BY_MODEL: Readonly<
   fable: SUBSCRIPTION_CLI_SELECTABLE_EFFORTS,
 })
 
+/** Missing handshake effort metadata hides the picker, but selection, Save and
+ * execution still use the same established per-model runtime defaults. */
+export function claudeRuntimeEfforts(model: string, declared: readonly string[] = []): readonly string[] {
+  const fallback = (CLAUDE_CLI_EFFORTS_BY_MODEL as Readonly<Record<string, readonly string[]>>)[model]
+  return declared.length > 0 ? declared : fallback ?? ["low", "medium", "high"]
+}
+
 /** A tuple a Claude run admits without the installed tool's list: a
  * committed model or a saved alias, at an effort it accepts, and never
  * Fable (the plan is not known here). Anything else needs
@@ -270,6 +279,8 @@ export function isSelectableClaudeCliTuple(
  * holds no plan: membership is a separate check from Fable's plan, which
  * every Fable run checks again itself. */
 export interface ClaudeOfferedModels {
+  /** The owner explicitly accepted this durable discovered list. */
+  readonly authoritative?: boolean
   /** True only for a list a run just read from the installed Claude Code
    * that came from the tool's own rows (`claudeOfferedFromHandshake`). The
    * cached list leaves it unset: it may be the committed fallback. A run

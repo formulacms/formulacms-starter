@@ -15,6 +15,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { localStateDirectory } from "@/lib/local-state/directory"
+import { assistantRecovery } from "@/lib/assistant-readiness"
 import {
   REASONING_EFFORTS,
   type ReasoningEffort,
@@ -66,6 +67,7 @@ export const DEV_TASK_PROFILE_KEYS = Object.freeze([
   "mechanical-translation",
   "brand-translation",
   "editorial-copy",
+  "page-creation",
   "structured-outline-meta",
   "grounded-help",
   "vision-spec",
@@ -551,6 +553,9 @@ export function resolveDevAiEngineEnvironment(
  * override for that profile, the override composes with the top-level
  * selection under `resolveTaskOverride`: a matching engine inherits model /
  * effort from the top-level, a different engine takes only its own tuple.
+ * An override naming only a local tool (Claude Code or Codex) means
+ * "provider chosen, no model yet": it refuses with the setup recovery unless
+ * `--engine-model` names the model for this run.
  *
  * An exported-but-empty FORMULACMS_DEV_AI_ENGINE counts as unset here (it falls
  * through to the settings file) — a deliberate deviation from resolveEngineId,
@@ -593,7 +598,8 @@ export function resolveDevAiSelection(
     persisted,
     options.profile && isDevTaskProfileKey(options.profile)
       ? options.profile
-      : undefined
+      : undefined,
+    options.flagModel !== undefined
   )
 
   if (resolved.engine === "off") {
@@ -647,9 +653,11 @@ export function resolveDevAiTaskSelection(
   )
 }
 
+/** `modelChosen`: a CLI `--engine-model` flag names the model for this run. */
 function resolveTaskOverride(
   persisted: DevAiSelection,
-  profile: DevTaskProfileKey | undefined
+  profile: DevTaskProfileKey | undefined,
+  modelChosen = false
 ): DevAiTaskEffectiveSelection {
   const topLevel: DevAiTaskEffectiveSelection = {
     engine: persisted.engine,
@@ -659,6 +667,12 @@ function resolveTaskOverride(
   if (!profile) return topLevel
   const override = persisted.tasks?.[profile]
   if (!override) return topLevel
+  if (!modelChosen && (override.engine === "claude" || override.engine === "codex") && override.model === undefined && override.effort === undefined) {
+    throw Object.assign(new Error("Choose a model in Settings › AI › Assistants"), {
+      code: "AI_ASSISTANT_SETUP_REQUIRED",
+      recovery: assistantRecovery({ provider: override.engine, word: "ready", modelRequired: true }),
+    })
+  }
   const engine = override.engine ?? persisted.engine
   // Same-engine overrides inherit missing model/effort from the top-level
   // provider; a different engine takes only its own tuple so we never mix a
@@ -702,6 +716,7 @@ function resolveTaskOverride(
 export const LOCAL_TOOL_ASSISTANT_TASKS = Object.freeze({
   help: Object.freeze(["grounded-help"] as const),
   blockCreator: Object.freeze(["vision-spec", "renderer-jsx"] as const),
+  pageCreator: Object.freeze(["page-creation"] as const),
   writing: Object.freeze(["editorial-copy", "structured-outline-meta"] as const),
   translation: Object.freeze([
     "brand-translation",
@@ -721,22 +736,33 @@ export interface LocalToolChoice {
   readonly effort: ReasoningEffort
 }
 
+/** Saved intent, with no executable tuple yet. Never use engine defaults. */
+export type LocalToolPreference = LocalToolChoice | {
+  readonly engine: LocalToolChoiceEngine
+  readonly model: ""
+  readonly effort: ""
+}
+
 export type LocalToolChoices = Partial<
-  Record<LocalToolAssistant, LocalToolChoice>
+  Record<LocalToolAssistant, LocalToolPreference>
 >
 /** `null` removes the assistant's local tool choice (an API service runs it). */
 export type LocalToolChoiceChanges = Partial<
-  Record<LocalToolAssistant, LocalToolChoice | null>
+  Record<LocalToolAssistant, LocalToolPreference | null>
 >
 
 /** The saved local tool choice of each assistant: explicit overrides only. */
 export function localToolChoicesOf(
   selection: DevAiSelection | null
 ): LocalToolChoices {
-  const choices: { [K in LocalToolAssistant]?: LocalToolChoice } = {}
+  const choices: LocalToolChoices = {}
   for (const assistant of LOCAL_TOOL_ASSISTANTS) {
     const override =
       selection?.tasks?.[LOCAL_TOOL_ASSISTANT_TASKS[assistant][0]]
+    if ((override?.engine === "claude" || override?.engine === "codex") && override.model === undefined && override.effort === undefined) {
+      choices[assistant] = { engine: override.engine, model: "", effort: "" }
+      continue
+    }
     if (
       (override?.engine === "claude" || override?.engine === "codex") &&
       override.model !== undefined &&
@@ -763,7 +789,7 @@ export function parseLocalToolChoiceChanges(
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     invalid("local tool choices", "expected a JSON object")
   }
-  const changes: { [K in LocalToolAssistant]?: LocalToolChoice | null } = {}
+  const changes: LocalToolChoiceChanges = {}
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!(LOCAL_TOOL_ASSISTANTS as readonly string[]).includes(key)) {
       invalid("local tool choices", `unknown assistant "${key}"`)
@@ -786,6 +812,10 @@ export function parseLocalToolChoiceChanges(
         `local tool choices ${key}`,
         `unknown local tool ${JSON.stringify(record.engine)}. Valid: claude, codex`
       )
+    }
+    if (record.model === "" && record.effort === "") {
+      changes[key as LocalToolAssistant] = { engine: record.engine, model: "", effort: "" }
+      continue
     }
     if (record.model === undefined || record.effort === undefined) {
       invalid(`local tool choices ${key}`, "model and effort are required")
@@ -824,8 +854,7 @@ function withLocalToolChoices(
       if (choice) {
         tasks[task] = {
           engine: choice.engine,
-          model: choice.model,
-          effort: choice.effort,
+          ...(choice.effort ? { model: choice.model, effort: choice.effort } : {}),
         }
       } else delete tasks[task]
     }
@@ -862,6 +891,8 @@ export interface LocalToolMenuModel {
   readonly model: string
   readonly name: string
   readonly efforts: readonly ReasoningEffort[]
+  /** Whether the tool declared efforts; false keeps the control hidden. */
+  readonly effortsDeclared: boolean
   /** The vendor's default effort for this model, within `efforts`. */
   readonly defaultEffort?: ReasoningEffort
   /** A listed, offered model the vendor suggests instead. */
@@ -872,12 +903,56 @@ export interface LocalToolMenuModel {
 
 /** The models each local tool offers: from the installed tool, or the
  * committed lists when it cannot say (`scripts/lib/local-tool-models.ts`). */
+/** Private, server-observed local checks; never stored in backend settings. */
+export type LocalToolCheckSnapshot = {
+  /** Monotonic mirror revision fences late action results against observations. */
+  readonly revision?: number
+  /** Server observation order, separate from discovery and authentication. */
+  readonly observedAt?: number
+  /** Current observation, independent of the last explicit check receipt. */
+  readonly observed?: { readonly status: "plan" | "api-key" | "unknown" | "signed-out" | "not-installed" | "check-failed"; readonly recheck: boolean }
+
+  readonly connection?: {
+    readonly status: "plan" | "api-key" | "check-failed" | "signed-out" | "not-installed"
+    readonly checkedAt: number
+    readonly everConnected: boolean
+  }
+  readonly modelCheck?: {
+    readonly result: "found" | "upToDate" | "failed"
+    readonly attemptedAt: number
+    readonly lastSuccessAt?: number
+    readonly nextRefreshAt?: number
+  }
+  readonly genuine?: boolean
+  /** False when retained rows belong to a superseded identity or failed check. */
+  readonly listCurrent?: boolean
+  readonly everConnected?: boolean
+  readonly lastSuccessAt?: number
+  readonly running?: boolean
+}
+
+/** Shared server/action provider view. Discovery history never certifies a connection. */
+export function localToolProviderView(checks: LocalToolCheckSnapshot | undefined) {
+  const observed = checks?.observed
+  // A passive observation shows only facts the owner can act on (signed out,
+  // not installed). "Check failed" comes only from an explicit Check
+  // connection (`connection.status`), never from an observed "unknown".
+  const revoked = observed?.status === "signed-out" || observed?.status === "not-installed" ? observed.status : undefined
+  const status = revoked ?? (observed?.recheck && checks?.connection ? "identity-changed" as const
+    : checks?.connection?.status ?? "unchecked" as const)
+  const modelsReady = (status === "plan" || status === "api-key") && checks?.genuine === true &&
+    checks.listCurrent !== false && checks.modelCheck !== undefined && checks.modelCheck.result !== "failed" && checks.running !== true
+  return { ...checks, status, checkedAt: checks?.connection?.checkedAt,
+    everConnected: Boolean(checks?.everConnected || checks?.connection?.everConnected), modelsReady }
+}
+
 export type LocalToolModels = Readonly<
   Record<
     LocalToolChoiceEngine,
     {
       readonly models: readonly LocalToolMenuModel[]
       readonly source: "installed" | "built-in"
+      readonly checks?: LocalToolCheckSnapshot
       /** Claude Code only: the plan read with the list, when it is current
        * and has a known name (display only; a run never reads it). */
       readonly plan?: ClaudePlanName
@@ -921,6 +996,7 @@ export function builtInLocalToolModels(): LocalToolModels {
         model,
         name: CLAUDE_CLI_MODEL_NAMES[model],
         efforts: CLAUDE_CLI_EFFORTS_BY_MODEL[model],
+        effortsDeclared: true,
         ...(isClaudeFableModel(model) ? { unavailable: "needsMaxOrUltra" as const } : {}),
       })),
     },
@@ -930,6 +1006,7 @@ export function builtInLocalToolModels(): LocalToolModels {
         model,
         name: CODEX_CLI_MODEL_NAMES[model] ?? model,
         efforts: CODEX_CLI_SELECTABLE_EFFORTS,
+        effortsDeclared: true,
         defaultEffort: CODEX_CLI_DEFAULT_EFFORTS[model],
       })),
     },
@@ -947,6 +1024,7 @@ export function assertOfferedLocalToolChoices(
 ): void {
   for (const [assistant, choice] of Object.entries(changes)) {
     if (!choice) continue
+    if (choice.model === "" && choice.effort === "") continue
     const row = models[choice.engine].models.find(
       (item) => item.model === choice.model
     )
@@ -962,7 +1040,7 @@ export function assertOfferedLocalToolChoices(
         `${choice.engine} model ${JSON.stringify(choice.model)} cannot be chosen: it needs a Max or Ultra plan`
       )
     }
-    if (!row.efforts.includes(choice.effort)) {
+    if (!choice.effort || !row.efforts.includes(choice.effort)) {
       invalid(
         `local tool choices ${assistant}`,
         `effort "${choice.effort}" is not available for ${choice.engine} model "${choice.model}"`

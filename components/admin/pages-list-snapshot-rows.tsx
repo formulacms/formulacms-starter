@@ -3,6 +3,7 @@
 import {
   Archive,
   ArchiveRestore,
+  Copy,
   Languages as LanguagesIcon,
   MoreHorizontal,
   Send,
@@ -44,6 +45,7 @@ import {
   firstTitle,
   localeEntry,
   rowAddress,
+  rowShownLanguage,
   rowStatus,
   rowTitle,
   type RowStatus,
@@ -51,6 +53,7 @@ import {
 import {
   publishTargetFor,
   rowActionKey,
+  duplicateActionKey,
   unpublishTargetFor,
   usePageRowActions,
   type UnpublishTarget,
@@ -58,14 +61,32 @@ import {
 
 export type SnapshotListPage = SnapshotAdminPageRow
 
+/** Core authoring: copying saved content never depends on the AI module. */
+export function DuplicatePageMenuItem({
+  disabled = false,
+  onDuplicate,
+}: {
+  disabled?: boolean
+  onDuplicate(): void
+}) {
+  const t = useTranslations("pages.list")
+  return (
+    <DropdownMenuItem disabled={disabled} onSelect={onDuplicate}>
+      <Copy className="size-4" />
+      {t("actions.duplicate")}
+    </DropdownMenuItem>
+  )
+}
+
 /** What the row menu can ask the list to do; the list owns the effects. */
 export type RowActions = {
+  duplicate(page: SnapshotListPage, locale: string): void
   publish(page: SnapshotListPage, locale: string): void
   unpublish(page: SnapshotListPage, locale: string): void
   translate(page: SnapshotListPage, locale: string): void
   archive(page: SnapshotListPage): void
   unarchive(page: SnapshotListPage, title: string): void
-  trash(page: SnapshotListPage): void
+  trash(page: SnapshotListPage, title: string): void
 }
 
 type Common = {
@@ -132,6 +153,7 @@ function RowMenu({
   title,
   isHome,
   busy,
+  duplicating,
   actions,
 }: {
   page: SnapshotListPage
@@ -140,6 +162,7 @@ function RowMenu({
   title: string
   isHome: boolean
   busy: boolean
+  duplicating: boolean
   actions: RowActions
 }) {
   const t = useTranslations("pages.list")
@@ -193,15 +216,14 @@ function RowMenu({
             </DropdownMenuLabel>
           </>
         )}
+        {!archived && page.lifecycleState === "active" && (page.pageType === "page" || page.pageType === "landing-page") && (
+          <DuplicatePageMenuItem disabled={busy || duplicating} onDuplicate={() => actions.duplicate(page, locale)} />
+        )}
         {archived ? (
           <>
             <DropdownMenuItem onSelect={() => actions.unarchive(page, title)}>
               <ArchiveRestore className="mr-2 size-4" />
               {t("actions.unarchive")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => actions.trash(page)}>
-              <Trash2 className="mr-2 size-4" />
-              {t("actions.moveToTrash")}
             </DropdownMenuItem>
           </>
         ) : isHome ? (
@@ -216,6 +238,18 @@ function RowMenu({
             {t("actions.archive")}
           </DropdownMenuItem>
         )}
+        {isHome ? (
+          <HomeDisabledMenuItem
+            icon={<Trash2 className="mr-2 size-4" />}
+            label={t("actions.moveToTrash")}
+            reason={t("actions.homeNoTrash")}
+          />
+        ) : (
+          <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => actions.trash(page, title)}>
+            <Trash2 className="mr-2 size-4" />
+            {t("actions.moveToTrash")}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -225,22 +259,34 @@ function RowMenu({
 function useRowParts(
   page: SnapshotListPage,
   locale: string,
-  { languages, defaultLocale, homePageId }: Common
+  { languages, defaultLocale, homePageId }: Common,
+  /** One-language view: a page without this language shows one it has. */
+  showOwnLanguage = false
 ) {
   const t = useTranslations("pages.list")
   const archived = page.status === "archived"
   const status: RowStatus | "archived" = archived
     ? "archived"
     : rowStatus(page, locale)
-  const missing = status === "notTranslated"
-  const own = rowTitle(page, locale)
+  // F17: the title, address and link follow a language the page has, with a
+  // language tag. The status badge and menu stay this language's: the status
+  // filter and the Translate action are about it. The choice follows the
+  // language content, not the badge: an archived page shows "archived" but may
+  // still lack this language. rowShownLanguage returns `locale` when the page
+  // has it.
+  const shownLocale = showOwnLanguage
+    ? rowShownLanguage(page, locale, languages, defaultLocale)
+    : locale
+  const otherLanguage = shownLocale !== locale
+  const missing = status === "notTranslated" && !otherLanguage
+  const own = rowTitle(page, shownLocale)
   const fallback = firstTitle(page, languages)
   const shownTitle = missing
     ? (fallback?.title ?? t("untitled"))
     : own || fallback?.title || t("untitled")
-  const titleLocale = own && !missing ? locale : fallback?.locale
+  const titleLocale = own && !missing ? shownLocale : fallback?.locale
   const isHome = homePageId != null && homePageId === page._id
-  const address = rowAddress(page, locale, defaultLocale)
+  const address = rowAddress(page, shownLocale, defaultLocale)
   // Muted when the title shown is not this language's own.
   const borrowed = missing || !own
   return {
@@ -250,6 +296,8 @@ function useRowParts(
     borrowed,
     shownTitle,
     titleLocale,
+    shownLocale,
+    otherLanguage,
     isHome,
     address,
   }
@@ -257,19 +305,18 @@ function useRowParts(
 
 function TitleLink({
   page,
-  locale,
   parts,
 }: {
   page: SnapshotListPage
-  locale: string
   parts: ReturnType<typeof useRowParts>
 }) {
-  const { t, missing, shownTitle, titleLocale } = parts
+  const { t, missing, shownTitle, titleLocale, shownLocale, otherLanguage } =
+    parts
   return (
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
       <span className={cn("min-w-0", missing && "[&_a]:italic")}>
         <RowTitle
-          href={`/admin/pages/${page._id}?locale=${locale}`}
+          href={`/admin/pages/${page._id}?locale=${encodeURIComponent(shownLocale)}`}
           locale={titleLocale}
           muted={parts.borrowed}
         >
@@ -281,22 +328,23 @@ function TitleLink({
           {t("notTranslatedSuffix")}
         </span>
       )}
+      {otherLanguage && (
+        <WrappingBadge muted>{shownLocale.toUpperCase()}</WrappingBadge>
+      )}
     </div>
   )
 }
 
 function AddressLine({
-  locale,
   parts,
 }: {
-  locale: string
   parts: ReturnType<typeof useRowParts>
 }) {
-  const { t, address, isHome, missing } = parts
+  const { t, address, isHome, missing, shownLocale } = parts
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {address.kind === "path" ? (
-        <RowUrlName value={address.value} locale={locale} />
+        <RowUrlName value={address.value} locale={shownLocale} />
       ) : address.kind === "none" ? (
         <span className="text-xs text-muted-foreground italic">
           {t("noAddress")}
@@ -327,13 +375,13 @@ function SingleRow({
   locale,
   ...common
 }: Common & { page: SnapshotListPage; locale: string }) {
-  const parts = useRowParts(page, locale, common)
+  const parts = useRowParts(page, locale, common, true)
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-accent/30">
       <div className="min-w-[140px] flex-1">
-        <TitleLink page={page} locale={locale} parts={parts} />
+        <TitleLink page={page} parts={parts} />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <AddressLine locale={locale} parts={parts} />
+          <AddressLine parts={parts} />
         </div>
       </div>
       <div className="ms-auto flex shrink-0 items-start gap-2 sm:-mt-0.5">
@@ -345,6 +393,7 @@ function SingleRow({
           title={parts.shownTitle}
           isHome={parts.isHome}
           busy={common.pending.has(rowActionKey(page._id, locale))}
+          duplicating={common.pending.has(duplicateActionKey(page._id))}
           actions={common.actions}
         />
       </div>
@@ -371,8 +420,8 @@ function GroupRow({
         {locale.toUpperCase()}
       </span>
       <div className="flex min-w-[140px] flex-1 flex-col gap-0.5">
-        <TitleLink page={page} locale={locale} parts={parts} />
-        <AddressLine locale={locale} parts={parts} />
+        <TitleLink page={page} parts={parts} />
+        <AddressLine parts={parts} />
       </div>
       <div className="ms-auto flex shrink-0 items-center gap-2">
         <StatusBadge status={parts.status} />
@@ -383,6 +432,7 @@ function GroupRow({
           title={`${parts.shownTitle} (${locale.toUpperCase()})`}
           isHome={parts.isHome}
           busy={common.pending.has(rowActionKey(page._id, locale))}
+          duplicating={common.pending.has(duplicateActionKey(page._id))}
           actions={common.actions}
         />
       </div>
@@ -555,7 +605,7 @@ export function SnapshotPagesBody({
   homePageId: Id<"pages"> | null | undefined
   onArchive(page: SnapshotListPage): void
   onUnarchive(page: SnapshotListPage, title: string): void
-  onTrash(page: SnapshotListPage): void
+  onTrash(page: SnapshotListPage, title: string): void
 }) {
   const t = useTranslations("pages.list")
   const rowActions = usePageRowActions()
@@ -565,6 +615,7 @@ export function SnapshotPagesBody({
   } | null>(null)
 
   const actions: RowActions = {
+    duplicate: (page, locale) => void rowActions.duplicate(page, locale, defaultLocale),
     publish(page, locale) {
       const entry = localeEntry(page, locale)
       if (entry) void rowActions.publish(publishTargetFor(page, entry))

@@ -213,7 +213,7 @@ const PAIRED_SECRETS: PairedSecret[] = [
     key: "CONTACT_IP_PROOF_SECRET",
     localRequired: true,
     consequence:
-      "Contact-form submissions cannot prove where they came from and are rejected.",
+      "Contact-form submissions are refused.",
   },
   {
     key: "REVALIDATE_SECRET",

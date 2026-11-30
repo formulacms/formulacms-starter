@@ -24,6 +24,9 @@ export type { ImageField, CMSLinkField, ButtonField } from "./fields"
 // and re-running the sync.
 
 // @block-codegen:block-exports:start
+export { contactFormDef, contactFormBlock } from "./contactForm"
+export type { ContactFormBlock } from "./contactForm"
+
 export { faqSimpleDef, faqSimpleBlock } from "./faqSimple"
 export type { FaqSimpleBlock } from "./faqSimple"
 
@@ -42,6 +45,7 @@ export type { RichTextBodyBlock } from "./richTextBody"
 
 // @block-codegen:block-imports:start
 import { withBlockOccurrencePresentation } from "./occurrencePresentation"
+import { contactFormDef } from "./contactForm"
 import { faqSimpleDef } from "./faqSimple"
 import { featuresIconGridDef } from "./featuresIconGrid"
 import { heroAgencyDef } from "./heroAgency"
@@ -52,6 +56,7 @@ import { richTextBodyDef } from "./richTextBody"
 /** The discriminated union of every registered block, built from registry defs. */
 // @block-codegen:block-validator:start
 export const blockValidator = v.union(
+  withBlockOccurrencePresentation(contactFormDef.validator),
   withBlockOccurrencePresentation(faqSimpleDef.validator),
   withBlockOccurrencePresentation(featuresIconGridDef.validator),
   withBlockOccurrencePresentation(heroAgencyDef.validator),
@@ -65,6 +70,7 @@ export type Block = Infer<typeof blockValidator>
 /** The static installed-code validator used by authoring and restore inputs. */
 // @block-codegen:block-installed-validator:start
 export const installedBlockValidator = v.union(
+  withBlockOccurrencePresentation(contactFormDef.validator),
   withBlockOccurrencePresentation(faqSimpleDef.validator),
   withBlockOccurrencePresentation(featuresIconGridDef.validator),
   withBlockOccurrencePresentation(heroAgencyDef.validator),
@@ -82,6 +88,7 @@ export type InstalledBlock = Infer<typeof installedBlockValidator>
  */
 // @block-codegen:block-defs:start
 export const blockDefs = {
+  "contact-form": contactFormDef,
   "faq-simple": faqSimpleDef,
   "features-icon-grid": featuresIconGridDef,
   "hero-agency": heroAgencyDef,
@@ -93,6 +100,7 @@ export const blockDefs = {
 /** Descriptor view exposed to the installed authoring profile. */
 // @block-codegen:block-installed-defs:start
 export const installedBlockDefs = {
+  "contact-form": contactFormDef,
   "faq-simple": faqSimpleDef,
   "features-icon-grid": featuresIconGridDef,
   "hero-agency": heroAgencyDef,
@@ -179,6 +187,18 @@ export const REGISTERED_BLOCK_TYPES = Object.keys(blockDefs) as BlockType[]
 export const INSTALLED_BLOCK_TYPES = Object.keys(
   installedBlockDefs
 ) as InstalledBlockType[]
+/**
+ * Block types an author may add now: installed and not archived. The hand
+ * editor's picker uses it as is; archived types keep rendering on existing
+ * pages. The Page creator narrows it with `pageCreatorBlockTypes`
+ * (`../agents/contentWriterContract`).
+ */
+export function activeBlockTypes(
+  archived: readonly string[]
+): InstalledBlockType[] {
+  const retired = new Set(archived)
+  return INSTALLED_BLOCK_TYPES.filter((type) => !retired.has(type))
+}
 /** @deprecated Choose REGISTERED_BLOCK_TYPES or INSTALLED_BLOCK_TYPES explicitly. */
 export const BLOCK_TYPES = INSTALLED_BLOCK_TYPES
 

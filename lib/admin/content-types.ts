@@ -37,6 +37,7 @@ export type AdminContentTypeField = {
 export type AdminContentTypeDetail = AdminContentType & {
   pathPrefix: string | null
   capabilities: {
+    aiPageCreation: boolean
     blockBody: boolean
     revisions: boolean
     scheduling: boolean
@@ -175,10 +176,11 @@ export function adminContentTypeLocalizedFields(
 }
 
 export function adminContentTypeCapabilities(type: ContentType): {
+  aiPageCreation: boolean
   blockBody: boolean
 } {
-  const { blockBody } = contentTypeDefs[type].capabilities
-  return { blockBody }
+  const { aiPageCreation, blockBody } = contentTypeDefs[type].capabilities
+  return { aiPageCreation, blockBody }
 }
 
 function fieldLabel(key: string): string {

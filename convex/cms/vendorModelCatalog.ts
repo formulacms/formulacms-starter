@@ -1,19 +1,12 @@
-// The Anthropic and OpenAI model lists, fetched with the owner's own API key
-// (AI-MODELS-1b, design § 2). Follows the OpenRouter sync pattern: a one-hour
-// lock, an Action Retrier for transient failures, an atomic publish, and the
-// last good snapshot kept on every failure. Nothing here changes a run; the
-// merged read model is `convex/lib/aiCatalog.ts`.
-import {
-  ActionRetrier,
-  runIdValidator,
-  runResultValidator,
-} from "@convex-dev/action-retrier"
-import type { RunId } from "@convex-dev/action-retrier"
+import { providerFetch } from "../../lib/ai/provider-fetch"
+// Keyed provider model lists. Each refresh makes one free connection check,
+// fetches once, and publishes under the existing fingerprint-fenced lease.
+// Manual failures are visible immediately; only successful publishes cool down.
+import { runIdValidator, runResultValidator } from "@convex-dev/action-retrier"
 import { v } from "convex/values"
-import { components, internal } from "../_generated/api"
+import { internal } from "../_generated/api"
 import type { Doc } from "../_generated/dataModel"
 import {
-  env,
   internalAction,
   internalMutation,
   mutation,
@@ -27,27 +20,27 @@ import {
   parseOpenAiModels,
   type VendorModel,
 } from "../../lib/ai/model-catalog"
-import { aiRateLimiter } from "../lib/aiRateLimit"
+import { providerBaseUrl } from "../../lib/ai/provider-url"
+import { providerFailure, responseFailure, ProviderRequestError, type ProviderFailure } from "../../lib/ai/provider-errors"
+import { runtimeProviderKey, providerUrlOverride, readProviderHealth } from "../lib/providerConnection"
+import { performProviderCheck } from "./aiConnections"
+import { runtimeApiProviderValidator, providerIssueValidator } from "../lib/aiValidators"
+import { parseOpenRouterRows } from "../../lib/ai/openrouter-catalog"
 import { reasoningEffortValidator } from "../lib/aiValidators"
 import {
   KEY_REFUSED_MESSAGE,
-  isCurrentAttempt,
-  keyIdentity,
+  CATALOG_REFRESH_LEASE_MS, isCurrentAttempt,
   readSyncState,
   startCatalogRefresh,
+  currentCatalogAttempt, markCatalogSuccess, markCatalogFailure,
+  type RefreshOutcome,
 } from "../lib/catalogRefresh"
 import { requireOwnerAndOptionalModule } from "../lib/modules/state"
 import { hashOwnerClaim } from "../lib/ownerClaim"
-import { startOpenRouterRefresh } from "./openRouterCatalog"
 
 const FETCH_TIMEOUT_MS = 15_000
 const ANTHROPIC_MAX_PAGES = 3
 const TOMBSTONE_MS = 180 * 24 * 60 * 60 * 1_000
-/** Shrink guard: with the same key, fewer than half of >= 10 rows is refused. */
-const SHRINK_GUARD_MIN_ROWS = 10
-
-const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models"
-const OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 /** Sent on the models call only; Messages calls are untouched. */
 const ANTHROPIC_MODELS_VERSION = "2026-10-21"
 
@@ -60,40 +53,13 @@ const directProviderValidator = v.union(
 type DirectProvider = "anthropic" | "openai"
 const DIRECT_PROVIDERS: readonly DirectProvider[] = ["anthropic", "openai"]
 
-/** Reads the key from the environment. Call it only inside internal actions
- * (`detectKeysAndStart`, `fetchAndPublish`); no query or mutation reads a key. */
-function providerKey(provider: DirectProvider): string | undefined {
-  const value =
-    provider === "anthropic" ? env.ANTHROPIC_API_KEY : env.OPENAI_API_KEY
-  return value?.trim() || undefined
+async function startVendorRefresh(ctx: MutationCtx, provider: DirectProvider): Promise<null> {
+  await startCatalogRefresh(ctx, provider, async (attemptAt) =>
+    String(await ctx.scheduler.runAfter(0, internal.cms.vendorModelCatalog.fetchAndPublish, { provider, attemptAt })))
+  return null
 }
 
-export const vendorCatalogRetrier = new ActionRetrier(
-  components.actionRetrier,
-  {
-    initialBackoffMs: 5_000,
-    base: 2,
-    maxFailures: 4,
-  }
-)
-
-async function startVendorRefresh(
-  ctx: MutationCtx,
-  provider: DirectProvider
-): Promise<null> {
-  return startCatalogRefresh(ctx, provider, async (attemptAt) => {
-    const runId: RunId = await vendorCatalogRetrier.run(
-      ctx,
-      internal.cms.vendorModelCatalog.fetchAndPublish,
-      { provider, attemptAt },
-      { onComplete: internal.cms.vendorModelCatalog.recordRefreshResult }
-    )
-    return runId as string
-  })
-}
-
-/** What asked for the refresh: the hourly key check, the daily refresh or
- * the owner's Refresh button. */
+/** Legacy trigger values remain readable; only an owner request may refresh. */
 type RefreshTrigger = "hourly" | "daily" | "owner"
 const refreshTriggerValidator = v.union(
   v.literal("hourly"),
@@ -102,21 +68,14 @@ const refreshTriggerValidator = v.union(
 )
 
 /**
- * The one retry rule. Automatic refreshes never retry a key the vendor
- * refused until it changes: the daily refresh runs for any other key, the
- * hourly check only when the provider never had a list or its key changed.
- * The owner's Refresh button always runs, so it retries a refused key.
+ * Background entry points are inert, including on a new or changed key.
  */
 export function refreshDue(
-  state: Doc<"openRouterCatalogSync"> | null,
-  keyFingerprint: string,
+  _state: Doc<"openRouterCatalogSync"> | null,
+  _keyFingerprint: string,
   trigger: RefreshTrigger
 ): boolean {
-  if (trigger === "owner") return true
-  const { snapshot, refused } = keyIdentity(state)
-  if (refused === keyFingerprint) return false
-  if (trigger === "daily") return true
-  return state?.lastSuccessAt === undefined || snapshot !== keyFingerprint
+  return trigger === "owner"
 }
 
 /**
@@ -133,6 +92,7 @@ export const startVendorRefreshes = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { trigger, keys }): Promise<null> => {
+    if (trigger !== "owner") return null
     for (const { provider, keyFingerprint } of keys) {
       const state = await readSyncState(ctx, provider)
       if (refreshDue(state, keyFingerprint, trigger)) {
@@ -150,7 +110,7 @@ async function detectKeysAndStart(
 ): Promise<null> {
   const keys: { provider: DirectProvider; keyFingerprint: string }[] = []
   for (const provider of DIRECT_PROVIDERS) {
-    const key = providerKey(provider)
+    const key = runtimeProviderKey(provider)
     if (key) keys.push({ provider, keyFingerprint: await hashOwnerClaim(key) })
   }
   if (keys.length === 0) return null
@@ -161,23 +121,18 @@ async function detectKeysAndStart(
   return null
 }
 
-/** Daily cron target. Refreshes each direct provider whose key is set. */
+/** Compatibility no-op: model lists never refresh in the background. */
 export const enqueueDailyRefresh = internalAction({
   args: {},
   returns: v.null(),
-  handler: (ctx): Promise<null> => detectKeysAndStart(ctx, "daily"),
+  handler: async (): Promise<null> => null,
 })
 
-/**
- * Hourly cron target. Keys are deployment variables, so there is no "key
- * saved" event: refresh a provider whose key is set when it was never
- * fetched, or when the key's fingerprint differs from the last list. A key
- * the vendor refused is not retried until it changes. No key: nothing runs.
- */
+/** Compatibility no-op for the retired automatic key check. */
 export const ensureVendorRefresh = internalAction({
   args: {},
   returns: v.null(),
-  handler: (ctx): Promise<null> => detectKeysAndStart(ctx, "hourly"),
+  handler: async (): Promise<null> => null,
 })
 
 /** Scheduled by the owner's Refresh button. */
@@ -187,61 +142,50 @@ export const refreshVendorCatalogsForOwner = internalAction({
   handler: (ctx): Promise<null> => detectKeysAndStart(ctx, "owner"),
 })
 
-/**
- * Owner button (UI is a later step): refresh all three catalogs now, respecting
- * the locks. One use per five minutes for the whole deployment. The direct
- * lists start in an action, because only actions read the API keys; a key
- * the vendor refused is retried.
- */
+const refreshOutcomeValidator = v.object({
+  provider: runtimeApiProviderValidator,
+  outcome: v.union(v.literal("scheduled"), v.literal("tooRecent"), v.literal("running"), v.literal("missing")),
+  nextRefreshAt: v.optional(v.number()),
+})
+
+/** Per-provider single flight; the cooldown begins only at successful publish. */
 export const refreshModelCatalogs = mutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx): Promise<null> => {
+  args: { provider: v.optional(runtimeApiProviderValidator) },
+  returns: v.object({
+    outcome: refreshOutcomeValidator.fields.outcome,
+    providers: v.array(refreshOutcomeValidator),
+  }),
+  handler: async (ctx, { provider }) => {
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
-    await aiRateLimiter.limit(ctx, "modelCatalogRefresh", { throws: true })
-    await startOpenRouterRefresh(ctx)
-    await ctx.scheduler.runAfter(
-      0,
-      internal.cms.vendorModelCatalog.refreshVendorCatalogsForOwner,
-      {}
-    )
-    return null
+    const providers: RefreshOutcome[] = []
+    for (const source of provider ? [provider] : ["anthropic", "openrouter", "openai"] as const) {
+      providers.push(await startCatalogRefresh(ctx, source, async (attemptAt) =>
+        String(await ctx.scheduler.runAfter(0, internal.cms.vendorModelCatalog.fetchAndPublish, { provider: source, attemptAt }))))
+    }
+    const outcome = providers.some((r) => r.outcome === "scheduled") ? "scheduled" as const
+      : providers.some((r) => r.outcome === "running") ? "running" as const
+      : providers.some((r) => r.outcome === "tooRecent") ? "tooRecent" as const : "missing" as const
+    return { outcome, providers }
   },
 })
 
 class VendorRequestError extends Error {}
 
-/** One GET. Error text is the status plus a fixed phrase, never the body. */
-async function getJson(
-  url: string,
-  headers: Record<string, string>,
-  vendor: string
-): Promise<unknown> {
-  let response: Response
+async function getJson(url: string, headers: Record<string, string>, provider: "anthropic" | "openai" | "openrouter"): Promise<unknown> {
   try {
-    response = await fetch(url, {
+    const response = await providerFetch(url, {
       headers: { accept: "application/json", ...headers },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      cache: "no-store", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
-  } catch {
-    throw new VendorRequestError(`${vendor} model list request failed.`)
-  }
-  if (response.status === 401 || response.status === 403) {
-    throw new KeyRefused()
-  }
-  if (!response.ok) {
-    throw new VendorRequestError(
-      `${vendor} model list responded ${response.status}.`
-    )
-  }
-  try {
-    return await response.json()
-  } catch {
-    throw new VendorRequestError(`${vendor} model list was not valid JSON.`)
+    if (!response.ok) throw new ProviderRequestError(await responseFailure(response, provider))
+    try { return await response.json() } catch {
+      throw new ProviderRequestError({ state: "unreachable", issue: "service-error", statusCode: response.status })
+    }
+  } catch (error) {
+    if (error instanceof ProviderRequestError) throw error
+    throw new ProviderRequestError(providerFailure(error, provider))
   }
 }
-
-class KeyRefused extends Error {}
 
 async function fetchAnthropic(key: string): Promise<VendorModel[]> {
   const headers = {
@@ -257,9 +201,8 @@ async function fetchAnthropic(key: string): Promise<VendorModel[]> {
     }
     if (afterId) params.set("after_id", afterId)
     const body = await getJson(
-      `${ANTHROPIC_MODELS_URL}?${params.toString()}`,
-      headers,
-      "Anthropic"
+      `${providerBaseUrl("anthropic", providerUrlOverride())}/models?${params.toString()}`,
+      headers, "anthropic"
     )
     models.push(...parseAnthropicModels(body))
     if (models.length > VENDOR_CATALOG_MAX_MODELS) {
@@ -278,65 +221,123 @@ async function fetchAnthropic(key: string): Promise<VendorModel[]> {
 
 async function fetchOpenAi(key: string): Promise<VendorModel[]> {
   const body = await getJson(
-    OPENAI_MODELS_URL,
-    { authorization: `Bearer ${key}` },
-    "OpenAI"
+    `${providerBaseUrl("openai", providerUrlOverride())}/models`,
+    { authorization: `Bearer ${key}` }, "openai"
   )
-  return parseOpenAiModels(body)
+  return parseOpenAiModels(body, { includeAll: true })
 }
 
 const publishResultValidator = v.union(
   v.object({ status: v.literal("published"), count: v.number() }),
   v.object({ status: v.literal("refused") }),
   v.object({ status: v.literal("no-key") }),
+  v.object({ status: v.literal("failed") }),
   // A newer run started meanwhile; this run wrote nothing.
   v.object({ status: v.literal("stale") })
 )
 
-/**
- * Retried external read. The key is read from the environment here and never
- * leaves this function: it is not an argument, not stored, not logged. Only
- * its fingerprint is stored, so the stored fingerprint is always the key the
- * list was fetched with. 401/403 is recorded and returned (no retry); every
- * other failure throws so the retrier tries again. `attemptAt` fences the
- * writes: a run that is no longer the current one writes nothing.
- */
+/** No raw key is stored or logged. Every result is fenced by the current
+ * key and attempt; retries are explicit rather than hidden by a retrier. */
 export const fetchAndPublish = internalAction({
-  args: { provider: directProviderValidator, attemptAt: v.number() },
+  args: { provider: runtimeApiProviderValidator, attemptAt: v.number() },
   returns: publishResultValidator,
-  handler: async (
-    ctx,
-    { provider, attemptAt }
-  ): Promise<
-    | { status: "published"; count: number }
-    | { status: "refused" }
-    | { status: "no-key" }
-    | { status: "stale" }
+  handler: async (ctx, { provider, attemptAt }): Promise<
+    { status: "published"; count: number } | { status: "refused" } | { status: "no-key" } | { status: "stale" } | { status: "failed" }
   > => {
-    const key = providerKey(provider)
-    if (!key) return { status: "no-key" }
-    const keyFingerprint = await hashOwnerClaim(key)
-    let models: VendorModel[]
+    const key = runtimeProviderKey(provider)
+    const keyFingerprint = key ? await hashOwnerClaim(key) : ""
+    const lease: boolean = await ctx.runMutation(internal.cms.vendorModelCatalog.assertCurrentAttempt, { provider, attemptAt, keyFingerprint })
+    if (!lease) return { status: "stale" }
+    let healthToken: string | undefined
     try {
-      models =
-        provider === "anthropic"
-          ? await fetchAnthropic(key)
-          : await fetchOpenAi(key)
-    } catch (error) {
-      if (error instanceof KeyRefused) {
-        const recorded: boolean = await ctx.runMutation(
-          internal.cms.vendorModelCatalog.recordKeyRefused,
-          { provider, keyFingerprint, attemptAt }
-        )
-        return { status: recorded ? "refused" : "stale" }
+      const checked = await performProviderCheck(ctx, provider)
+      healthToken = checked.token
+      if (checked.check.state === "checking") {
+        await ctx.runMutation(internal.cms.vendorModelCatalog.recordFetchFailure, {
+          provider, attemptAt, keyFingerprint,
+          failure: { state: "unreachable", issue: "busy" },
+        })
+        return { status: "failed" }
       }
-      throw error
+      if (checked.check.state !== "authenticated") {
+        await ctx.runMutation(internal.cms.vendorModelCatalog.recordFetchFailure, {
+          provider, attemptAt, keyFingerprint,
+          failure: {
+            state: checked.check.state === "invalid" ? "refused" : "unreachable",
+            issue: checked.check.issue,
+            ...(checked.check.statusCode === undefined ? {} : { statusCode: checked.check.statusCode }),
+          },
+        })
+        return { status: checked.check.state === "not-configured" ? "no-key" : checked.check.state === "invalid" ? "refused" : "failed" }
+      }
+      if (checked.keyFingerprint !== keyFingerprint) return { status: "stale" }
+      let count: number | null
+      if (provider === "openrouter") {
+        const body = await getJson(`${providerBaseUrl(provider, providerUrlOverride())}/models/user?output_modalities=all`, { authorization: `Bearer ${key}` }, "openrouter")
+        const models = parseOpenRouterRows(body, { includeAll: true })
+        count = await ctx.runMutation(internal.cms.openRouterCatalog.publishCatalog, {
+          models, syncedAt: Date.now(), keyFingerprint, attemptAt,
+        })
+      } else {
+        const models = provider === "anthropic" ? await fetchAnthropic(key!) : await fetchOpenAi(key!)
+        count = await ctx.runMutation(internal.cms.vendorModelCatalog.publishVendorCatalog, {
+          provider, models, syncedAt: Date.now(), keyFingerprint, attemptAt,
+        })
+      }
+      return count === null ? { status: "stale" } : { status: "published", count }
+    } catch (error) {
+      const failure: ProviderFailure = error instanceof ProviderRequestError ? error.failure
+        : { state: "unreachable", issue: "service-error" }
+      await ctx.runMutation(internal.cms.vendorModelCatalog.recordFetchFailure, {
+        provider, attemptAt, keyFingerprint, failure, ...(healthToken ? { healthToken } : {}),
+      })
+      return { status: failure.state === "refused" ? "refused" : "failed" }
     }
-    const count: number | null = await ctx.runMutation(
-      internal.cms.vendorModelCatalog.publishVendorCatalog,
-      { provider, models, syncedAt: Date.now(), keyFingerprint, attemptAt }
-    )
-    return count === null ? { status: "stale" } : { status: "published", count }
+  },
+})
+
+/** A scheduled action can terminate before it records an outcome. This
+ * timeout only owns its stored attempt, even after key removal or rotation. */
+export const expireRefresh = internalMutation({
+  args: { provider: runtimeApiProviderValidator, attemptAt: v.number(), keyFingerprint: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const state = await readSyncState(ctx, args.provider)
+    if (isCurrentAttempt(state, args.attemptAt) && state.attemptKeyFingerprint === args.keyFingerprint &&
+        Date.now() >= state.lastAttemptAt + CATALOG_REFRESH_LEASE_MS) {
+      await markCatalogFailure(ctx, state, { state: "unreachable", issue: "timeout" })
+    }
+    return null
+  },
+})
+
+export const assertCurrentAttempt = internalMutation({
+  args: { provider: runtimeApiProviderValidator, attemptAt: v.number(), keyFingerprint: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => Boolean(await currentCatalogAttempt(ctx, args.provider, args.attemptAt, args.keyFingerprint)),
+})
+
+export const recordFetchFailure = internalMutation({
+  args: {
+    provider: runtimeApiProviderValidator, attemptAt: v.number(), keyFingerprint: v.string(),
+    failure: v.object({ state: v.union(v.literal("refused"), v.literal("unreachable")), issue: providerIssueValidator, statusCode: v.optional(v.number()) }),
+    healthToken: v.optional(v.string()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await currentCatalogAttempt(ctx, args.provider, args.attemptAt, args.keyFingerprint)
+    if (!state) return false
+    // The stored enum is a superset for missing/wrong-key check metadata.
+    await markCatalogFailure(ctx, state, args.failure)
+    const health = await readProviderHealth(ctx, args.provider)
+    const rejectsCredential = args.failure.statusCode === 401 || args.failure.statusCode === 403
+    if (rejectsCredential && args.healthToken && health?.sourceAttemptKey === args.healthToken && health.keyFingerprint === args.keyFingerprint) {
+      await ctx.db.patch("aiProviderHealth", health._id, {
+        state: args.failure.state, issue: args.failure.issue,
+        statusCode: args.failure.statusCode, observedAt: Date.now(),
+      })
+    }
+    return true
   },
 })
 
@@ -440,11 +441,11 @@ export const publishVendorCatalog = internalMutation({
     ctx,
     { provider, models, syncedAt, keyFingerprint, attemptAt }
   ) => {
-    if (models.length === 0 || models.length > VENDOR_CATALOG_MAX_MODELS) {
+    if (models.length > VENDOR_CATALOG_MAX_MODELS) {
       throw new Error("Refusing to publish an invalid model list size.")
     }
-    const state = await readSyncState(ctx, provider)
-    if (!isCurrentAttempt(state, attemptAt)) return null
+    const state = await currentCatalogAttempt(ctx, provider, attemptAt, keyFingerprint)
+    if (!state) return null
     // Every publish tombstones what it did not list, so at most one list's
     // worth of rows is listed at any time.
     const present = await ctx.db
@@ -455,13 +456,6 @@ export const publishVendorCatalog = internalMutation({
       .take(VENDOR_CATALOG_MAX_MODELS + 1)
     if (present.length > VENDOR_CATALOG_MAX_MODELS) {
       throw new Error("Stored model list exceeds its safety bound.")
-    }
-    if (
-      keyIdentity(state).snapshot === keyFingerprint &&
-      present.length >= SHRINK_GUARD_MIN_ROWS &&
-      models.length * 2 < present.length
-    ) {
-      throw new Error("Refusing a model list that is less than half the last one.")
     }
 
     const byId = new Map(present.map((row) => [row.modelId, row]))
@@ -515,19 +509,7 @@ export const publishVendorCatalog = internalMutation({
       await ctx.db.delete("aiVendorModels", row._id)
     }
 
-    const update = {
-      key: provider,
-      status: "success" as const,
-      lastAttemptAt: state.lastAttemptAt,
-      lastSuccessAt: syncedAt,
-      modelCount: listed.size,
-      keyFingerprint,
-      ...(state.runId === undefined ? {} : { runId: state.runId }),
-      ...(state.lastFailureAt === undefined
-        ? {}
-        : { lastFailureAt: state.lastFailureAt }),
-    }
-    await ctx.db.replace("openRouterCatalogSync", state._id, update)
+    await markCatalogSuccess(ctx, state, keyFingerprint, listed.size, syncedAt)
     return listed.size
   },
 })
@@ -542,18 +524,15 @@ export const recordKeyRefused = internalMutation({
     provider: directProviderValidator,
     keyFingerprint: v.string(),
     attemptAt: v.number(),
+    statusCode: v.optional(v.union(v.literal(401), v.literal(403))),
   },
   returns: v.boolean(),
-  handler: async (ctx, { provider, keyFingerprint, attemptAt }) => {
-    const state = await readSyncState(ctx, provider)
-    if (!isCurrentAttempt(state, attemptAt)) return false
-    await ctx.db.patch("openRouterCatalogSync", state._id, {
-      status: "failed",
-      lastFailureAt: Date.now(),
-      error: KEY_REFUSED_MESSAGE,
-      // Undefined removes a legacy row's refused fingerprint from this field.
-      keyFingerprint: keyIdentity(state).snapshot,
-      refusedKeyFingerprint: keyFingerprint,
+  handler: async (ctx, { provider, keyFingerprint, attemptAt, statusCode }) => {
+    const state = await currentCatalogAttempt(ctx, provider, attemptAt, keyFingerprint)
+    if (!state) return false
+    await markCatalogFailure(ctx, { ...state, attemptKeyFingerprint: keyFingerprint }, {
+      state: "refused", issue: statusCode === 403 ? "access-refused" : "credentials-rejected",
+      ...(statusCode === undefined ? {} : { statusCode }),
     })
     return true
   },
@@ -563,33 +542,15 @@ export const recordKeyRefused = internalMutation({
 export const recordRefreshResult = internalMutation({
   args: { runId: runIdValidator, result: runResultValidator },
   returns: v.null(),
-  handler: async (ctx, { runId, result }) => {
+  handler: async (ctx, { runId }) => {
     let state: Doc<"openRouterCatalogSync"> | null = null
     for (const provider of DIRECT_PROVIDERS) {
       const candidate = await readSyncState(ctx, provider)
       if (candidate?.runId === runId) state = candidate
     }
-    if (!state) return null
-    if (result.type === "success") {
-      // The action returned without publishing (key removed meanwhile).
-      if (state.status === "running") {
-        await ctx.db.patch("openRouterCatalogSync", state._id, {
-          status: state.lastSuccessAt === undefined ? "failed" : "success",
-          ...(state.lastSuccessAt === undefined
-            ? { error: "No API key is set." }
-            : {}),
-        })
-      }
-      return null
-    }
-    await ctx.db.patch("openRouterCatalogSync", state._id, {
-      status: "failed",
-      lastFailureAt: Date.now(),
-      error:
-        result.type === "failed"
-          ? result.error.slice(0, 400)
-          : "Catalog refresh canceled.",
-    })
+    if (!state || state.status !== "running") return null
+    // Success without a published snapshot is not a successful model refresh.
+    await markCatalogFailure(ctx, state, { state: "unreachable", issue: "service-error" })
     return null
   },
 })

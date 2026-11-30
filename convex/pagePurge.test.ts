@@ -532,7 +532,7 @@ describe("refusals", () => {
     expect(results.map((entry) => entry.reason)).toEqual([
       "not_trashed",
       "stale",
-      "not_trashed",
+      "home",
     ])
     // A trashed page that is also the settings home is refused as home.
     await f.t.run(async (ctx) => {
@@ -859,6 +859,7 @@ describe("stale closure and failures", () => {
     // A redirect may not point at it.
     await expect(
       f.owner.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/to-marked",
         toPageId: pageId,
         statusCode: 301,
@@ -1085,9 +1086,12 @@ describe("stale closure and failures", () => {
       })
     )
     await purge(f, [{ pageId, generation: g }])
+    const before = await f.t.run((ctx) => ctx.db.get("menus", menuId))
     await expect(
       f.owner.mutation(api.cms.menus.restore, { id: menuId })
     ).rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
+    // B24 must not strip the purging target and accidentally restore the menu.
+    expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toEqual(before)
   })
 
   test("an incoming link is found even behind many rows of a page that goes away too", async () => {
@@ -1803,10 +1807,10 @@ describe("delete is a request; the daily batch does the work", () => {
         .first()
     )
   // Publication intents now schedule an instant-refresh drain; these tests count purge work only.
-  const pendingJobs = (f: Site) =>
+  const pendingFullPurgeJobs = (f: Site) =>
     f.t.run(async (ctx) =>
       (await ctx.db.system.query("_scheduled_functions").collect()).filter(
-        (job) => job.state.kind === "pending" && job.name !== "cms/revalidate:drainPublicationRevalidationIntents"
+        (job) => job.state.kind === "pending" && job.name !== "cms/revalidate:drainPublicationRevalidationIntents" && job.name !== "cms/publication:drainQueuedPageRedirects"
       )
     )
   const trashList = (f: Site) =>
@@ -1815,18 +1819,18 @@ describe("delete is a request; the daily batch does the work", () => {
       scope: "trash",
     })
 
-  test("a request queues the marker, starts no worker, and hides the row", async () => {
+  test("a request queues the marker, starts no full-purge worker, and hides the row", async () => {
     const f = await setup()
     const pageId = await newPage(f, "queued")
     const g = await trash(f, pageId)
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
     const [res] = await requestPurge(f, [{ pageId, generation: g }])
     expect(res).toMatchObject({ pageId, status: "started" })
     const marker = await markerOf(f, pageId)
     expect(marker).toMatchObject({ attempts: 0, slug: "queued" })
     expect(marker!.stalledAt).toBeUndefined()
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
     // Nothing was removed yet; the row is hidden from Trash.
     expect(await f.t.run((ctx) => ctx.db.get("pages", pageId))).not.toBeNull()
     const list = await trashList(f)
@@ -1838,6 +1842,45 @@ describe("delete is a request; the daily batch does the work", () => {
         expectedLifecycleGeneration: g,
       })
     ).rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
+  })
+
+  test("redirect-only batches are bounded, tolerate a second request and leave page purges queued", async () => {
+    const f = await setup()
+    const first = await newPage(f, "first-redirects")
+    const second = await newPage(f, "second-redirects")
+    const g1 = await trash(f, first)
+    const g2 = await trash(f, second)
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    await f.t.run(async (ctx) => {
+      for (const pageId of [first, second]) for (let i = 0; i < 650; i++)
+        await ctx.db.insert("redirects", { fromPath: `/old-${pageId}-${i}`, toPageId: pageId, statusCode: 301, createdAt: 1, updatedAt: 1 })
+    })
+    await requestPurge(f, [{ pageId: first, generation: g1 }])
+    expect(await f.t.run((ctx) => ctx.db.query("redirects").collect())).toHaveLength(1300)
+    await f.t.mutation(internal.cms.publication.drainQueuedPageRedirects, { pageId: first })
+    expect(await f.t.run((ctx) => ctx.db.query("redirects").withIndex("by_toPageId", (q) => q.eq("toPageId", first)).collect())).toHaveLength(394)
+    // A second request queues a sibling and repeats the first while its continuation is pending.
+    await requestPurge(f, [{ pageId: second, generation: g2 }, { pageId: first, generation: g1 }])
+    await f.t.mutation(internal.cms.publication.drainQueuedPageRedirects, { pageId: second })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.t.run((ctx) => ctx.db.query("redirects").collect())).toEqual([])
+    for (const pageId of [first, second]) {
+      expect(await f.t.run((ctx) => ctx.db.get("pages", pageId))).not.toBeNull()
+      expect(await markerOf(f, pageId)).toMatchObject({ phase: "redirects", attempts: 0 })
+      expect((await markerOf(f, pageId))!.startedAt).toBeUndefined()
+    }
+  })
+
+  test("a redirect continuation with a missing purge marker writes and schedules nothing", async () => {
+    const f = await setup()
+    const pageId = await newPage(f, "missing-marker")
+    await f.t.run((ctx) => ctx.db.insert("redirects", { fromPath: "/kept", toPageId: pageId, statusCode: 301, createdAt: 1, updatedAt: 1 }))
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const before = await f.t.run((ctx) => ctx.db.query("redirects").collect())
+    const beforeJobs = await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())
+    await f.t.mutation(internal.cms.publication.drainQueuedPageRedirects, { pageId })
+    expect(await f.t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(before)
+    expect(await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual(beforeJobs)
   })
 
   test("a second Delete on a queued page changes nothing", async () => {
@@ -1852,7 +1895,7 @@ describe("delete is a request; the daily batch does the work", () => {
     expect(
       await f.t.run((ctx) => ctx.db.query("pagePurges").collect())
     ).toHaveLength(1)
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
   })
 
   test("refusals stay immediate and queue nothing", async () => {
@@ -1865,7 +1908,7 @@ describe("delete is a request; the daily batch does the work", () => {
     expect(
       await f.t.run((ctx) => ctx.db.query("pagePurges").collect())
     ).toHaveLength(0)
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
   })
 
   test("the daily batch removes more pages than one batch holds, across reschedules", async () => {
@@ -1878,7 +1921,7 @@ describe("delete is a request; the daily batch does the work", () => {
     }
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     await requestPurge(f, targets)
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
     expect(
       await f.t.run((ctx) => ctx.db.query("pagePurges").collect())
     ).toHaveLength(4)
@@ -1922,7 +1965,7 @@ describe("delete is a request; the daily batch does the work", () => {
     const marker = await markerOf(f, pageId)
     expect(marker!.stalledAt).toBeUndefined()
     expect(marker!.attempts).toBe(0)
-    expect((await pendingJobs(f)).length).toBe(0)
+    expect((await pendingFullPurgeJobs(f)).length).toBe(0)
     expect(
       (await trashList(f)).page.find((r) => r._id === pageId)
     ).toBeUndefined()
@@ -2077,6 +2120,41 @@ describe("delete is a request; the daily batch does the work", () => {
     expect(
       await t.run((ctx) => ctx.db.query("pagePurges").collect())
     ).toHaveLength(1)
+  })
+
+  test("redirect cleanup defers to the daily purge when a language operation opens between batches", async () => {
+    const { f, t, owner, start } = await languageSite()
+    const pageId = await newPage(f, "redirect-waits")
+    const generation = await trash(f, pageId)
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 650; i++) await ctx.db.insert("redirects", { fromPath: `/old-${i}`, toPageId: pageId, statusCode: 301, createdAt: 1, updatedAt: 1 })
+    })
+    await requestPurge(f, [{ pageId, generation }])
+    await t.mutation(internal.cms.publication.drainQueuedPageRedirects, { pageId })
+    const transitionId = await start()
+    const before = await t.run((ctx) => ctx.db.query("redirects").collect())
+    expect(before).toHaveLength(394)
+    const redirectJobs = () => t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect())
+        .filter((job) => job.state.kind === "pending" && job.name === "cms/publication:drainQueuedPageRedirects")
+    )
+    const beforeJobs = await redirectJobs()
+    await t.mutation(internal.cms.publication.drainQueuedPageRedirects, { pageId })
+    expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(before)
+    expect(await redirectJobs()).toEqual(beforeJobs)
+    expect((await markerOf(f, pageId))!.startedAt).toBeUndefined()
+    // Cancel already-queued callbacks after checking the open-operation branch; no new chain was scheduled.
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.system.query("_scheduled_functions").collect())
+        if (job.state.kind === "pending" && job.name === "cms/publication:drainQueuedPageRedirects") await ctx.scheduler.cancel(job._id)
+    })
+    const transition = (await t.run((ctx) => ctx.db.get("siteLanguageTransitions", transitionId)))!
+    await owner.mutation(api.cms.language.cancelLanguageTransition, { transitionId, expectedGeneration: transition.generation, discardTargetDrafts: true })
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(before)
+    await t.mutation(internal.cms.publication.startQueuedPagePurges, {})
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual([])
   })
 
   test("the batch waits for an open language operation, then finishes", async () => {

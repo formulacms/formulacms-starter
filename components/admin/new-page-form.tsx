@@ -2,7 +2,7 @@
 
 import { usePageAddressMessages } from "@/lib/admin/page-address-messages"
 
-import { useState } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -28,13 +28,16 @@ import {
   ImportMarkdownDialog,
   type MarkdownImportData,
 } from "./import-markdown-dialog"
-import { stashPageDraftHandoff } from "./page-editor/lib/page-draft-handoff"
 import { getLocaleDisplayName, type Locale } from "@/lib/i18n/config"
 import {
   adminContentTypeSingularMessageKey,
   adminContentTypes,
 } from "@/lib/admin/content-types"
-import { CONTENT_TYPES, type ContentType } from "@/convex/lib/contentTypes"
+import {
+  CONTENT_TYPES,
+  contentTypeDefs,
+  type ContentType,
+} from "@/convex/lib/contentTypes"
 import { validate } from "convex-helpers/validators"
 import {
   INSTALLED_BLOCK_TYPES,
@@ -108,7 +111,9 @@ export function NewPageForm({
   const locale =
     picked && enabledLocales.includes(picked) ? picked : defaultLocale
   const [isCreating, setIsCreating] = useState(false)
+  const creatingRef = useRef(false)
   const [importOpen, setImportOpen] = useState(false)
+  const importButtonRef = useRef<HTMLButtonElement>(null)
   const ownerResolved = owner !== undefined && owner !== null
   const visibleContentTypes = contentTypes.filter((contentType) => {
     if (
@@ -144,9 +149,13 @@ export function NewPageForm({
     !archivedContentTypes.archived.has(pageType) &&
     ownerResolved
   const canSubmit = canCreateSelected && title.trim().length > 0
-  const canImportMarkdown = (
-    INSTALLED_BLOCK_TYPES as readonly string[]
-  ).includes("rich-text-body")
+  const canImportMarkdown =
+    contentTypeDefs[pageType].capabilities.blockBody &&
+    (INSTALLED_BLOCK_TYPES as readonly string[]).includes("rich-text-body")
+
+  function openCreatedPage(id: string) {
+    router.push(`/admin/pages/${id}?locale=${encodeURIComponent(locale)}`)
+  }
 
   async function createShellPage() {
     if (!canSubmit) return
@@ -161,11 +170,21 @@ export function NewPageForm({
     })
   }
 
-  const handleSubmit = form.handleSubmit(async () => {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    await form.handleSubmit(submitValues)(event)
+  }
+
+  async function submitValues() {
+    if (creatingRef.current) return
+    creatingRef.current = true
     setIsCreating(true)
     try {
       const id = await createShellPage()
-      if (!id) return
+      if (!id) {
+        creatingRef.current = false
+        setIsCreating(false)
+        return
+      }
       const allocation = await convex
         .query(api.cms.publication.addressAvailability, { pageId: id, locale })
         .catch(() => null)
@@ -177,35 +196,38 @@ export function NewPageForm({
           pageType
         )
       )
-      router.push(`/admin/pages/${id}`)
+      openCreatedPage(id)
     } catch (err) {
       toast.error(displayError(err, tNew("createFailed")))
+      creatingRef.current = false
       setIsCreating(false)
     }
-  })
+  }
 
   async function handleMarkdownImport(data: MarkdownImportData) {
-    if (
-      !(INSTALLED_BLOCK_TYPES as readonly string[]).includes(
-        "rich-text-body"
-      ) ||
-      !canCreateSelected
-    ) {
-      toast.error(tNew("availabilityNotConfirmed"))
-      return
-    }
-    const importedBlock: unknown = {
-      id: crypto.randomUUID(),
-      type: "rich-text-body",
-      enabled: true,
-      primary: { body: data.body },
-    }
-    if (!validate(installedBlockValidator, importedBlock)) {
-      toast.error(tNew("availabilityNotConfirmed"))
-      return
-    }
+    if (creatingRef.current) return
+    creatingRef.current = true
     setIsCreating(true)
+    let fallback = tNew("markdownImportFailed")
     try {
+      if (
+        !contentTypeDefs[pageType].capabilities.blockBody ||
+        !(INSTALLED_BLOCK_TYPES as readonly string[]).includes("rich-text-body") ||
+        !canCreateSelected
+      ) {
+        fallback = tNew("availabilityNotConfirmed")
+        throw new Error(fallback)
+      }
+      const importedBlock: unknown = {
+        id: crypto.randomUUID(),
+        type: "rich-text-body",
+        enabled: true,
+        primary: { body: data.body },
+      }
+      if (!validate(installedBlockValidator, importedBlock)) {
+        fallback = tNew("availabilityNotConfirmed")
+        throw new Error(fallback)
+      }
       const effectiveTitle =
         data.title || title.trim() || getContentDefault(locale, "importedPage")
       const id = await createPage({
@@ -214,21 +236,25 @@ export function NewPageForm({
         title: effectiveTitle,
         defaultLocale: locale,
         content: {
-          [locale]: { title: effectiveTitle, blocks: [] },
+          [locale]: {
+            title: effectiveTitle,
+            ...(contentTypeDefs[pageType].capabilities.pageHeading
+              ? { heading: data.heading }
+              : {}),
+            blocks: [importedBlock],
+          },
         },
       })
       if (!id) {
-        setIsCreating(false)
-        return
+        throw new Error(fallback)
       }
-      stashPageDraftHandoff(id, {
-        blocks: [importedBlock],
-      })
       toast.success(tNew("createdFromMarkdown"))
-      router.push(`/admin/pages/${id}`)
+      openCreatedPage(id)
     } catch (err) {
-      toast.error(displayError(err, tNew("createFailed")))
+      toast.error(displayError(err, fallback))
+      creatingRef.current = false
       setIsCreating(false)
+      throw err
     }
   }
 
@@ -350,10 +376,11 @@ export function NewPageForm({
                     })}
               </button>
               {pageType !== "author" && participant?.starterHeroControl}
-              {pageType !== "author" && participant?.pageWizardControl}
+              {participant?.pageWizardControl}
               {pageType !== "author" && canImportMarkdown && (
                 <button
                   type="button"
+                  ref={importButtonRef}
                   onClick={() => setImportOpen(true)}
                   disabled={isCreating || participantBusy || !canCreateSelected}
                   className="inline-flex items-center gap-1.5 rounded-md border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
@@ -373,6 +400,7 @@ export function NewPageForm({
         </Form>
         {canImportMarkdown && (
           <ImportMarkdownDialog
+            returnFocusRef={importButtonRef}
             open={importOpen}
             onOpenChange={setImportOpen}
             onImport={handleMarkdownImport}

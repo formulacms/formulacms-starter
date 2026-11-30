@@ -44,6 +44,7 @@ const unit = (index: number, jobKind: "write" | "translation" = "write") => ({
   unitId: `unit-${index}`,
   claimToken: `token-${index}`,
   jobKind,
+  profile: jobKind === "write" ? "editorial-copy" : "brand-translation",
   localRoute: ROUTE,
   instructions: "Write well.",
   prompt: `Section ${index}`,
@@ -445,4 +446,12 @@ test.each(["ineligible", "unreachable"])("pre-dispatch state %s releases the cla
   expect(fake.names().filter((name) => name === "localReleaseUnit")).toHaveLength(1)
   expect(call(fake, "localReleaseUnit")).toMatchObject({ unitId: "unit-0", claimToken: "token-0" })
   expect(fake.names()).not.toContain("localFailUnit")
+})
+
+
+test("uses the server claim Page creator profile instead of deriving it from write kind", async () => {
+  const fake = fakeConvex({ localClaimUnit: claims({ ...unit(0), profile: "page-creation" }), localSaveUnit: settles({ kind: "saved" }) })
+  const generate = vi.fn(async () => generation("Copy"))
+  await start(fake.convex, { generate })
+  expect(generate).toHaveBeenCalledWith(ROUTE, expect.objectContaining({ profile: "page-creation", phase: "page-fill" }))
 })

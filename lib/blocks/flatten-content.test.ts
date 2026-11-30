@@ -14,7 +14,6 @@ describe("typed block target entries", () => {
         ...heroWithImageDef.preview.primary,
         eyebrow: "",
         eyebrowLinkLabel: "",
-        title: "",
         description: "",
         image: { url: "", alt: "" },
       },
@@ -33,7 +32,7 @@ describe("typed block target entries", () => {
           kind: "text",
         }),
         expect.objectContaining({
-          path: "primary.title",
+          path: "primary.description",
           text: "",
           kind: "richText",
         }),

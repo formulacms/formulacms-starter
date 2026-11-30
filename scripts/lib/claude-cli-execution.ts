@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { extname, join } from "node:path"
 import type {
@@ -180,8 +180,14 @@ export async function executeClaudeCliGeneration(
   const needsList = wellFormed && !isSelectableClaudeCliTuple(model, effort)
   const phase = request.phase
   let offered: ClaudeOfferedModels | undefined
+  // A genuine explicitly updated list is authoritative even for source-known IDs.
+  // Tests inject this seam; legacy aliases retain their existing admission.
+  const retained = versioned && (deps.readOffered || !isTestRun()) ? await (deps.readOffered ?? defaultReadOffered)() : undefined
+  if (retained?.authoritative === true && !lists(retained, model)) {
+    throw makeSubscriptionCliError("MODEL_UNAVAILABLE", { selected: Object.freeze({ lane: "local-build", engine: "claude-cli", model, effort: effort as ReasoningEffort }), attempts: 0, phase })
+  }
   if (needsList) {
-    const cached = await (deps.readOffered ?? defaultReadOffered)()
+    const cached = retained ?? await (deps.readOffered ?? defaultReadOffered)()
     let fresh: ClaudeOfferedModels | undefined
     if (versioned && !lists(cached, model)) {
       try {
@@ -233,13 +239,20 @@ export async function executeClaudeCliGeneration(
     }
     fablePlanChecked = true
   }
-  let staged: StagedClaudeCliRun
+  let staged: StagedClaudeCliRun | undefined
+  let realCwd: string
   try {
     staged = await (deps.stageRun ?? defaultStageRun)({
       systemPrompt: request.systemPrompt,
       images: request.images,
     })
+    realCwd = await realpath(staged.cwd)
   } catch {
+    if (staged) {
+      await Promise.allSettled(staged.cleanupPaths.map((path) =>
+        rm(path, { recursive: true, force: true })
+      ))
+    }
     throw makeSubscriptionCliError("LOCAL_PROCESS_FAILED", {
       selected,
       attempts: 0,
@@ -280,7 +293,11 @@ export async function executeClaudeCliGeneration(
   }
   let parsed: ReturnType<typeof parseClaudeCliOutput>
   try {
-    parsed = parseClaudeCliOutput(processResult.stdout, invocation.selected.model)
+    parsed = parseClaudeCliOutput(processResult.stdout, invocation.selected.model, {
+      cwd: staged.cwd,
+      realCwd,
+      imageFilenames: staged.imageFilenames,
+    })
   } catch (error) {
     if (error instanceof ClaudeCliOutputError) {
       throw makeSubscriptionCliError("INVALID_OUTPUT", {

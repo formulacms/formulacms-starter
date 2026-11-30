@@ -161,7 +161,7 @@ describe("RichTextContent XSS boundary", () => {
     )
 
     expect(html).toContain('href="/fr/a-propos"')
-    expect(html).toContain('data-page-id="page-1"')
+    expect(html).not.toContain("data-page-id")
     expect(html).not.toContain('href="/old"')
   })
 

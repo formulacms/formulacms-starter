@@ -1,3 +1,4 @@
+import { safeHref } from "@/lib/navigation/safe-href"
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 import { fetchQuery } from "convex/nextjs"
@@ -342,11 +343,13 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
         locale: currentLocale,
         languageVersion: config.languageVersion,
       })
-      if (hit) {
-        const target = /^https?:\/\//i.test(hit.destination)
-          ? new URL(hit.destination)
-          : new URL(hit.destination, request.url)
-        return redirectTo(target, hit.statusCode)
+      // B77: even a stale backend response cannot send a manual Location
+      // outside this origin. Absolute destinations are never manual rules.
+      if (hit && hit.destination.startsWith("/") && safeHref(hit.destination)) {
+        const target = new URL(hit.destination, request.url)
+        if (target.origin === request.nextUrl.origin) {
+          return redirectTo(target, hit.statusCode)
+        }
       }
     } catch (error) {
       if (isSiteLanguageVersionChanged(error)) {

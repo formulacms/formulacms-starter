@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest"
 import {
   AdminModuleStateProvider,
   useModuleGate,
+  useBlockModuleAvailability,
   useModuleStateFailure,
   type ModuleGateState,
 } from "./admin-module-state-provider"
@@ -25,6 +26,7 @@ function Host() {
     <>
       <input aria-label="Required draft" defaultValue="unsaved" />
       <p>{state}</p>
+      <output data-testid="availability">{JSON.stringify(useBlockModuleAvailability())}</output>
       <p>{String(useModuleStateFailure())}</p>
       {gate.state === "needs_setup" && <p>{gate.setup.join(",")}</p>}
     </>
@@ -42,6 +44,7 @@ test("all five states and global read failure remain values below the host", () 
     </AdminModuleStateProvider>
   )
   expect(screen.getByText("loading")).toBeInTheDocument()
+  expect(screen.getByTestId("availability")).toHaveTextContent("{}")
   for (const outcome of ["off", "needs_setup", "on", "error"] as const) {
     mocks.result = {
       version: 2,
@@ -53,6 +56,7 @@ test("all five states and global read failure remain values below the host", () 
       </AdminModuleStateProvider>
     )
     expect(screen.getByText(outcome)).toBeInTheDocument()
+    expect(screen.getByTestId("availability")).toHaveTextContent(JSON.stringify({ fake: outcome === "on" }))
     expect(screen.getByText("false")).toBeInTheDocument()
     if (outcome === "needs_setup")
       expect(screen.getByText("required")).toBeInTheDocument()
@@ -64,6 +68,7 @@ test("all five states and global read failure remain values below the host", () 
     </AdminModuleStateProvider>
   )
   expect(screen.getByText("error")).toBeInTheDocument()
+  expect(screen.getByTestId("availability")).toHaveTextContent("{}")
   expect(screen.getByText("true")).toBeInTheDocument()
   expect(screen.getByLabelText("Required draft")).toHaveValue("unsaved")
   expect(mocks.read).toHaveBeenLastCalledWith({
@@ -86,5 +91,6 @@ test("server shared-read failure feeds the same failure value", () => {
     </AdminModuleStateProvider>
   )
   expect(screen.getByText("error")).toBeInTheDocument()
+  expect(screen.getByTestId("availability")).toHaveTextContent("{}")
   expect(screen.getByText("true")).toBeInTheDocument()
 })

@@ -44,31 +44,31 @@ describe("resolveBlockCreatorSelection", () => {
     })
   })
 
-  test("nothing saved and one key: that provider, no model, no effort", () => {
+  test("nothing saved and one key: no provider, model or effort", () => {
     const selection = resolveBlockCreatorSelection(undefined, {
       ...NO_KEYS,
       openai: true,
     })
-    expect(selection).toEqual({ provider: "openai", keyPresent: true })
+    expect(selection).toEqual({ provider: null, keyPresent: false })
     expect(selection).not.toHaveProperty("model")
     expect(selection).not.toHaveProperty("effort")
   })
 
-  test("nothing saved and two keys: the connection order decides", () => {
+  test("nothing saved and two keys: no implicit provider", () => {
     expect(
       resolveBlockCreatorSelection(undefined, {
         anthropic: false,
         openrouter: true,
         openai: true,
       })
-    ).toEqual({ provider: "openrouter", keyPresent: true })
+    ).toEqual({ provider: null, keyPresent: false })
     expect(
       resolveBlockCreatorSelection(undefined, {
         anthropic: true,
         openrouter: true,
         openai: false,
       })
-    ).toEqual({ provider: "anthropic", keyPresent: true })
+    ).toEqual({ provider: null, keyPresent: false })
   })
 
   test("no key at all: no provider", () => {

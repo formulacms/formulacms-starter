@@ -18,7 +18,7 @@ import {
   type AbstractIntlMessages,
 } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { hasSiteAddressScheme } from "@/lib/site-address"
+import { siteAddressError } from "@/lib/site-address"
 import { api } from "@/convex/_generated/api"
 import { useSignOut, useUsernamePasswordSignIn } from "@/lib/auth/client"
 import { SUPPORTED_LOCALES, getLocaleDisplayName } from "@/lib/i18n/config"
@@ -56,22 +56,6 @@ const STEPS: StepKey[] = ["language", "account", "identity"]
 // Convex Auth password limits (ADR-0056): 10 to 100 characters.
 const MIN_PASSWORD_LENGTH = 10
 
-/** Empty means no address; anything else must be a full http(s) address. */
-function isSiteAddressValid(value: string): boolean {
-  if (value === "") return true
-  const siteUrl = value.trim()
-  if (!hasSiteAddressScheme(siteUrl)) return false
-  try {
-    const url = new URL(siteUrl)
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.hostname !== ""
-    )
-  } catch {
-    return false
-  }
-}
-
 function isSiteUrlRefusal(error: unknown): boolean {
   if (!(error instanceof ConvexError)) return false
   const data: unknown = error.data
@@ -93,7 +77,7 @@ export type SetupWizardMessages = Record<
 >
 
 const SELECT_CLASS =
-  "h-9 w-full rounded-md border border-input bg-transparent px-2.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+  "h-9 w-full rounded-md border border-input bg-transparent px-2.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring dark:bg-input-background/30"
 
 function detectTimezone(): string {
   try {
@@ -530,7 +514,6 @@ function SetupWizardBody({
   // A refusal of the password itself shows under the password field.
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [confirmPassword, setConfirmPassword] = useState("")
-  const [notificationEmail, setNotificationEmail] = useState("")
   const [ownerClaim, setOwnerClaim] = useState("")
   const passwordsMatch = password === confirmPassword
   const passwordAcceptable =
@@ -677,9 +660,6 @@ function SetupWizardBody({
           name: name.trim(),
           username: accountUsername,
           password,
-          ...(notificationEmail.trim()
-            ? { notificationEmail: notificationEmail.trim() }
-            : {}),
         })
         if (created.status === "unavailable") {
           let claimAvailable = false
@@ -738,7 +718,7 @@ function SetupWizardBody({
 
   async function handleIdentity() {
     setError(null)
-    if (!isSiteAddressValid(siteUrl)) {
+    if (siteAddressError(siteUrl)) {
       setSiteUrlError(tErrors("siteUrlInvalid"))
       siteUrlRef.current?.focus()
       return
@@ -1204,27 +1184,6 @@ function SetupWizardBody({
                             </p>
                           )}
                         </PasswordField>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="notificationEmail">
-                            {t("fields.notificationEmail")}
-                          </Label>
-                          <Input
-                            id="notificationEmail"
-                            name="notificationEmail"
-                            type="email"
-                            value={notificationEmail}
-                            autoComplete="email"
-                            inputMode="email"
-                            spellCheck={false}
-                            disabled={busy}
-                            onChange={(e) =>
-                              setNotificationEmail(e.target.value)
-                            }
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            {t("fields.notificationEmailHint")}
-                          </p>
-                        </div>
                       </>
                     )}
                     <div className="space-y-1.5">
@@ -1274,7 +1233,9 @@ function SetupWizardBody({
                 }
                 onChange={(e) => {
                   setSiteUrl(e.target.value)
-                  if (isSiteAddressValid(e.target.value)) setSiteUrlError(null)
+                  setSiteUrlError(
+                    siteAddressError(e.target.value) ? tErrors("siteUrlInvalid") : null
+                  )
                 }}
               />
               <p id="siteUrlHint" className="text-xs text-muted-foreground">

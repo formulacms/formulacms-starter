@@ -8,9 +8,79 @@ import {
   menuErrors,
   menuTextValid,
   targetError,
+  trimMenuTargetUrls,
 } from "./validation"
 import { withAuthoredAlt } from "./locale-projection"
 import { decideMenu } from "./public-visibility"
+
+test.each(["https://store.example.com", "http://localhost:3300"])(
+  "validates menu navigation addresses against configured site %s", (siteUrl) => {
+    for (const [url, accepted] of [
+      [`${siteUrl}/our-story`, true],
+      [`${siteUrl}/missing`, true],
+      [`${siteUrl}/our-story?q=1#top`, true],
+      [`${siteUrl}/a b`, false],
+      [`${siteUrl}/a\\b`, false],
+      [`${siteUrl}/a\tb`, false],
+      [`${siteUrl}/a\nb`, false],
+      [`${siteUrl}/a\u0000b`, false],
+      [siteUrl.replace(":3300", ":3301").replace("store.example.com", "store.example.com:444"), false],
+      ["http://other.localhost:3300/our-story", false],
+      [siteUrl.replace("://", "://user:pass@") + "/our-story", false],
+      ["javascript:void(0)", false],
+      ["JaVaScRiPt:console.log(1)", false],
+      ["  javascript:console.log(1)", false],
+      ["java\tscript:console.log(1)", false],
+      ["javascript%3Aconsole.log(1)", false],
+      ["data:text/html,<b>x</b>", false],
+      ["vbscript:x", false],
+      ["<script>console.log(1)</script>", false],
+      ['"><img src=x onerror=console.log(1)>', false],
+      ["//evil.example", false],
+      [String.raw`/\evil.example`, false],
+      ["https://user:pass@evil.example", false],
+    ] as const) {
+      const target = { type: "external" as const, url }
+      expect(targetError(target, undefined, siteUrl), url).toBe(accepted ? undefined : "url")
+      expect(menuErrors([{ id: "story", label: "Story", target }], {}, siteUrl), url)
+        .toHaveLength(accepted ? 0 : 1)
+      expect(targetError({ type: "external", url: `${siteUrl}/`, localizedUrls: { fr: url } }, undefined, siteUrl), url)
+        .toBe(accepted ? undefined : "url")
+    }
+    // A public foreign origin keeps today's outbound-policy admission.
+    expect(targetError({ type: "external", url: "https://other.example.com/our-story" }, undefined, siteUrl)).toBeUndefined()
+    expect(targetError({ type: "external", url: "http://localhost:3301/our-story" }, undefined, siteUrl)).toBe("url")
+    expect(targetError({ type: "external", url: "https://localhost:3300/our-story" }, undefined, siteUrl)).toBe("url")
+  }
+)
+
+test("whitespace-only translated addresses inherit while an empty shared address is invalid", () => {
+  const target = {
+    type: "external" as const,
+    url: "https://partner.example.com/help",
+    localizedUrls: { fr: " " },
+  }
+  expect(targetError(target)).toBeUndefined()
+  expect(menuErrors([{ id: "help", label: "Help", target }])).toEqual([])
+  expect(targetError({ ...target, url: " " })).toBe("url")
+})
+
+test("trims shared and translated addresses in the canonical payload without changing the draft", () => {
+  const target = {
+    type: "external" as const,
+    url: " https://partner.example.com/aide ",
+    localizedUrls: { fr: " mailto:owner@example.com ", nl: " tel:+15149550226 " },
+  }
+  const nav = [{ id: "partner", label: { en: "Partner" }, target }]
+  expect(trimMenuTargetUrls(nav)[0]!.target).toEqual({
+    type: "external",
+    url: "https://partner.example.com/aide",
+    localizedUrls: { fr: "mailto:owner@example.com", nl: "tel:+15149550226" },
+  })
+  expect(nav[0]!.target).toBe(target)
+  expect(target.url).toBe(" https://partner.example.com/aide ")
+  expect(target.localizedUrls.fr).toBe(" mailto:owner@example.com ")
+})
 
 test.each([
   "/",
@@ -224,6 +294,12 @@ test.each([
   ["mailto:hello@example.com", true],
   [" tel:+15149550226 ", true],
   [" mailto:hello@example.com ", true],
+  [" https://example.com/help ", true],
+  ["  javascript:console.log(1)", false],
+  ["https://exa\tmple.com", false],
+  ["https://example.com/a\nb", false],
+  ["https://example.com/a b", false],
+  ["https://example.com/a\u0000b", false],
   ["TEL:+15149550226", true],
   ["MAILTO:hello@example.com", true],
   ["https://example.com", true],
@@ -245,5 +321,28 @@ test.each([
     expect(targetError({ type: "external", url })).toBe(
       accepted ? undefined : "url"
     )
+    expect(targetError({
+      type: "external",
+      url: "https://example.com",
+      localizedUrls: { fr: url },
+    })).toBe(accepted ? undefined : "url")
   }
 )
+
+
+test.each([
+  "javascript:void(0)", "JaVaScRiPt:console.log(1)", "//evil.example",
+  "/\\evil.example", "https://user:pass@evil.example", "/", "/fr/",
+])("translated external addresses use the same allowlist: %s", (url) => {
+  const target = {
+    type: "external" as const,
+    url: "https://example.com/help",
+    localizedUrls: { fr: url },
+  }
+  expect(targetError(target)).toBe("url")
+  expect(menuErrors([{ id: "help", label: "Help", target }])).toEqual([
+    { key: "help", itemId: "help", code: "url" },
+  ])
+  expect(targetError({ ...target, localizedUrls: { fr: "" } })).toBeUndefined()
+  expect(targetError({ ...target, localizedUrls: { fr: "https://example.com/aide" } })).toBeUndefined()
+})

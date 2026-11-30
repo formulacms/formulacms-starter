@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConvexError } from "convex/values"
+import { createInstalledSampleBlock } from "@/test-utils/block-profile"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import type { MutationCtx } from "./_generated/server"
@@ -3256,7 +3257,7 @@ describe("F09a preparation", () => {
       sourceSlug: "about",
       targetRouteConflict: false,
     })
-    expect(aboutReport!.contentKeys).toEqual(["blocks", "seo", "title"])
+    expect(aboutReport!.contentKeys).toEqual(["blocks", "heading", "seo", "title"])
     expect(aboutReport!.seoJson).toContain("About us")
     expect(report.page.map((entry) => entry.pageId).sort()).toEqual(
       [homeId, about].sort()
@@ -3266,7 +3267,7 @@ describe("F09a preparation", () => {
   test.runIf(isActiveContentType("post") && isActiveContentType("author"))("row 34: hidden-target preparation orders ancestry and defers references to validation", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
-    const homeId = await bootstrap(t, owner)
+    await bootstrap(t, owner)
     // Created before its parent, so the first pass must wait for the parent.
     const child = await createPage(owner, "child")
     const parent = await createPage(owner, "parent")
@@ -3287,7 +3288,7 @@ describe("F09a preparation", () => {
       status: "draft",
       slug: "news",
       title: "News",
-      content: { en: { title: "News", blocks: [] } },
+      content: { en: { title: "News", blocks: [createInstalledSampleBlock("rich-text-body")] } },
     })
     const author = await owner.mutation(api.cms.pages.create, {
       pageType: "author",

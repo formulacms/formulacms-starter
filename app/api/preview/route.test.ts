@@ -22,6 +22,8 @@ vi.mock("@/lib/auth/server", () => ({
   safeIsAuthenticated: mocks.safeIsAuthenticated,
 }))
 
+import { ConvexError } from "convex/values"
+import { cookies, draftMode } from "next/headers"
 import { GET as enterPreview } from "./route"
 import { GET as exitPreview } from "./exit/route"
 
@@ -73,6 +75,60 @@ describe("preview Route Handlers", () => {
     )
     expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
     expect(mocks.enable).not.toHaveBeenCalled()
+  })
+
+  describe("refused preview sessions", () => {
+    const previewUrl =
+      "https://example.test/api/preview?path=%2Ffr%2Fpage&pageId=page-1&locale=fr"
+    const refusalCodes = [
+      "PAGE_NOT_PREVIEWABLE",
+      "PAGE_NOT_FOUND",
+      "LOCALE_NOT_ENABLED",
+    ] as const
+
+    function expectNoPreviewState() {
+      expect(vi.mocked(draftMode)).not.toHaveBeenCalled()
+      expect(vi.mocked(cookies)).not.toHaveBeenCalled()
+      expect(mocks.enable).not.toHaveBeenCalled()
+      expect(mocks.cookieSet).not.toHaveBeenCalled()
+      expect(mocks.redirect).not.toHaveBeenCalled()
+    }
+
+    test.each(
+      refusalCodes.flatMap((code) => [
+        [`${code} string data`, new ConvexError(code)],
+        [`${code} object code`, new ConvexError({ code })],
+      ])
+    )("returns a plain 404 for %s", async (_label, error) => {
+      mocks.fetchAuthMutation.mockRejectedValueOnce(error)
+      const response = await enterPreview(new Request(previewUrl))
+      expect(response.status).toBe(404)
+      expect(await response.text()).toBe("Not found")
+      expect(response.headers.get("set-cookie")).toBeNull()
+      expectNoPreviewState()
+    })
+
+    test.each([
+      ["another ConvexError code", new ConvexError("PREVIEW_SESSION_TTL_INVALID")],
+      ["another ConvexError object code", new ConvexError({ code: "FORBIDDEN" })],
+      ["an ordinary Error naming a refusal code", new Error("PAGE_NOT_FOUND")],
+      [
+        "a ConvexError lookalike object",
+        { name: "ConvexError", data: { code: "PAGE_NOT_FOUND" } },
+      ],
+    ])("rethrows %s by identity", async (_label, error) => {
+      mocks.fetchAuthMutation.mockRejectedValueOnce(error)
+      await expect(enterPreview(new Request(previewUrl))).rejects.toBe(error)
+      expectNoPreviewState()
+    })
+
+    test("leaves refusal codes thrown after the session mutation unmapped", async () => {
+      const error = new ConvexError("PAGE_NOT_FOUND")
+      vi.mocked(draftMode).mockRejectedValueOnce(error)
+      await expect(enterPreview(new Request(previewUrl))).rejects.toBe(error)
+      expect(mocks.cookieSet).not.toHaveBeenCalled()
+      expect(mocks.redirect).not.toHaveBeenCalled()
+    })
   })
 
   test("exit clears both Draft Mode and the preview-session cookie", async () => {

@@ -9,6 +9,13 @@ import { convexTest } from "../convexTestWithExplicitAdmin"
 
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
 
+// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
+  const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
+  return testPresentationReaders(actual, "hero-with-image")
+})
+
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
   subject: "occurrence-owner",

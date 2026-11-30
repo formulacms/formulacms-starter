@@ -5,6 +5,7 @@ import type { HeroWithImageBlock } from "@/convex/lib/blocks/heroWithImage"
 import { heroWithImageDef } from "@/convex/lib/blocks/heroWithImage"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
+  PageHeading,
   bindBlockFields,
   Buttons,
   KitImage,
@@ -22,17 +23,17 @@ export function HeroWithImage({
 }) {
   const { primary } = block
   const fields = bindBlockFields(heroWithImageDef, block)
-  const hasTitle = isOutlineFieldVisible(primary.title)
+  const hasTitle = isOutlineFieldVisible(ctx.outline?.pageHeading)
   const headingId = `${block.id}-heading`
   const eyebrowLink = blockLinkAttrs(primary.eyebrowLink, ctx)
   const hasEyebrow = !fields.isEmpty("primary.eyebrow")
   const announcement = hasEyebrow ? (
     <>
-      <span className="rounded-full border border-brand/25 bg-surface px-2.5 py-0.5">
+      <span className="max-w-full min-w-0 rounded-xl border border-brand/25 bg-surface px-2.5 py-0.5 [overflow-wrap:anywhere]">
         <Text fields={fields} fieldPath="primary.eyebrow" as="span" ctx={ctx} />
       </span>
       {eyebrowLink && !fields.isEmpty("primary.eyebrowLinkLabel") && (
-        <span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">
           <Text
             fields={fields}
             fieldPath="primary.eyebrowLinkLabel"
@@ -47,7 +48,7 @@ export function HeroWithImage({
 
   const content = (
     <section
-      aria-label={hasTitle ? ctx.regionLabel : undefined}
+      aria-label={ctx.regionLabel}
       aria-labelledby={hasTitle && !ctx.regionLabel ? headingId : undefined}
       className="bg-background p-2"
     >
@@ -61,20 +62,18 @@ export function HeroWithImage({
                   download={eyebrowLink.download}
                   target={eyebrowLink.target}
                   rel={eyebrowLink.rel}
-                  className="inline-flex w-max items-center gap-2 rounded-full border border-brand/25 bg-brand/5 py-1 pr-2 pl-1 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-brand/25 bg-brand/5 py-1 pr-2 pl-1 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-2 focus-visible:outline-offset-2"
                 >
                   {announcement}
                 </Link>
               ) : (
-                <div className="inline-flex w-max items-center gap-2 rounded-full border border-brand/25 bg-brand/5 py-1 pr-2 pl-1 text-caption font-medium text-brand">
+                <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-brand/25 bg-brand/5 py-1 pr-2 pl-1 text-caption font-medium text-brand">
                   {announcement}
                 </div>
               ))}
 
             {hasTitle && (
-              <RichText
-                fields={fields}
-                fieldPath="primary.title"
+              <PageHeading
                 id={headingId}
                 className="mt-6 w-full max-w-sm min-w-0 font-public-heading text-display font-semibold tracking-tight [overflow-wrap:anywhere] text-on-surface"
                 ctx={ctx}

@@ -66,9 +66,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => vi.fn(async () => true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock()
+})
 
 vi.mock("./command-palette", () => ({
   useRegisterAdminCommands: vi.fn(),
@@ -113,7 +116,7 @@ import { PageEditor } from "./page-editor"
 
 const pageId = "page-1" as Id<"pages">
 
-function emptyImportedPage(): Page {
+function importedPage(blocks: Block[]): Page {
   return {
     _id: pageId,
     _creationTime: 1,
@@ -125,7 +128,7 @@ function emptyImportedPage(): Page {
     content: {
       en: {
         title: "Imported page",
-        blocks: [],
+        blocks,
       },
     },
     tags: [],
@@ -133,7 +136,7 @@ function emptyImportedPage(): Page {
   } as Page
 }
 
-describe("Markdown import draft handoff", () => {
+describe("Markdown import saved draft", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
@@ -163,7 +166,7 @@ describe("Markdown import draft handoff", () => {
     })
   })
 
-  test("opens the editor with imported Markdown as an unsaved one-shot draft", blockProfile(["rich-text-body"]), async () => {
+  test("opens and reloads the editor with saved Markdown without a client handoff", blockProfile(["rich-text-body"]), async () => {
     const newPage = render(<NewPageForm />)
 
     expect(screen.getByRole("button", { name: "Import .md" })).toBeEnabled()
@@ -179,36 +182,37 @@ describe("Markdown import draft handoff", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: "Import as draft" }))
 
-    await waitFor(() => expect(mocks.createPage).toHaveBeenCalledOnce())
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledOnce())
+    expect(mocks.createPage).toHaveBeenCalledOnce()
     expect(mocks.createPage).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Imported page",
         content: {
           en: {
             title: "Imported page",
-            blocks: [],
+            heading: expect.stringContaining("Imported page"),
+            blocks: [expect.objectContaining({
+              type: "rich-text-body",
+              primary: { body: expect.stringContaining("Imported body survives") },
+            })],
           },
         },
       })
     )
-    expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/${pageId}`)
+    expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/${pageId}?locale=en`)
 
-    const stashed = readPageDraftHandoff(pageId)
-    expect(stashed?.blocks).toEqual([
-      expect.objectContaining({
-        type: "rich-text-body",
-        primary: {
-          body: expect.stringContaining("Imported body survives"),
-        },
-      }),
-    ])
+    expect(readPageDraftHandoff(pageId)).toBeNull()
+    expect(window.sessionStorage.length).toBe(0)
+    // The server read-back is proved in convex/pages.test.ts. Here the editor
+    // receives that saved payload, including on a fresh mount with no storage.
+    const savedBlocks = mocks.createPage.mock.calls[0][0].content.en.blocks as Block[]
 
     newPage.unmount()
-    render(
+    const editor = (
       <StrictMode>
         <PageEditor
-          page={emptyImportedPage()}
-          hasStaging={false}
+          page={importedPage(savedBlocks)}
+          hasStaging={true}
           stagingUpdatedAt={undefined}
           publication={{
             authority: "snapshot_active",
@@ -217,7 +221,7 @@ describe("Markdown import draft handoff", () => {
             locales: [
               {
                 locale: "en",
-                draftGeneration: 0,
+                draftGeneration: 1,
                 publicGeneration: 0,
                 releaseGeneration: 0,
               },
@@ -226,32 +230,24 @@ describe("Markdown import draft handoff", () => {
         />
       </StrictMode>
     )
+    const firstMount = render(editor)
 
     expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
       "Imported body survives the route change."
     )
-    expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
-    await waitFor(() => expect(readPageDraftHandoff(pageId)).toBeNull())
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
+    expect(mocks.saveEditorDraft).not.toHaveBeenCalled()
+    expect(readPageDraftHandoff(pageId)).toBeNull()
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(mocks.saveEditorDraft).toHaveBeenCalledOnce())
-    expect(mocks.saveEditorDraft).toHaveBeenCalledWith(
-      expect.objectContaining({
-        localized: expect.objectContaining({
-          locale: "en",
-          draft: expect.objectContaining({
-            blocks: [
-              expect.objectContaining({
-                type: "rich-text-body",
-                primary: {
-                  body: expect.stringContaining("Imported body survives"),
-                },
-              }),
-            ],
-          }),
-        }),
-      })
+    firstMount.unmount()
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+    render(editor)
+    expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
+      "Imported body survives the route change."
     )
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
+    expect(mocks.saveEditorDraft).not.toHaveBeenCalled()
+    expect(window.sessionStorage.length).toBe(0)
   })
 })

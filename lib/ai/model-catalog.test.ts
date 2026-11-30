@@ -95,7 +95,7 @@ describe("OpenRouter feed rows", () => {
       reasoningMandatory: true,
       contextLength: 1_050_000,
       maxOutputTokens: 128_000,
-      reasoningEfforts: ["high", "medium", "low"],
+      reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
       ceilingInputPerM: 5,
       ceilingOutputPerM: 15,
     })
@@ -241,7 +241,7 @@ describe("id mapping", () => {
 })
 
 describe("merge precedence", () => {
-  test("committed data wins over the vendor and OpenRouter", () => {
+  test("committed structural facts enrich live declarations and prices", () => {
     const entry = buildCatalogModel({
       provider: "anthropic",
       model: "claude-opus-5-5",
@@ -251,14 +251,14 @@ describe("merge precedence", () => {
     })
     expect(entry).toMatchObject({
       capabilitySource: "committed",
-      defaultEffort: "medium", // OpenRouter says high; the committed file says medium.
+      defaultEffort: "high", // The live declared list and its default are authoritative.
       priceSource: "committed",
       listed: "live",
       family: "Opus",
       releasedAt: Date.UTC(2026, 10, 10),
     })
     expect(entry.capability?.reasoning).toMatchObject({
-      supportedEfforts: ["low", "medium", "high", "xhigh", "max"],
+      supportedEfforts: ["high"],
     })
   })
 

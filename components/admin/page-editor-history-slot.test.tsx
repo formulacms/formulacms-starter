@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { convexTest } from "@/convexTestWithExplicitAdmin"
 import schema from "@/convex/schema"
 import { api } from "@/convex/_generated/api"
@@ -8,12 +21,13 @@ import {
 } from "./page-editor/lib/page-draft-handoff"
 import * as pageSaveHook from "./page-editor/hooks/use-page-save"
 import type { PageSaveDraft } from "./page-editor/hooks/use-page-save"
-import * as titleAdoption from "@/lib/rich-text/adopt-hero-titles"
+import * as titleAdoption from "@/lib/rich-text/title-write"
 import * as legacyParser from "@/lib/rich-text/legacy-html"
 import type { AdminAiTranslationHostProps } from "./contributions/ai-translation"
 import { mergeBlockText } from "./block-editor-text"
 import { blockDefs } from "@/convex/lib/blocks"
 import { PreviewInlineEditor } from "./preview-inline-editor"
+import { PREVIEW_CLICK_SETTLE_MS } from "./rich-text-caret"
 import type { Editor } from "@tiptap/core"
 import { PageLivePreviewCanvas } from "./page-live-preview-canvas"
 import {
@@ -436,7 +450,7 @@ function page(): Page {
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    content: { en: { title: "About", blocks: [] } },
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
     tags: [],
     createdBy: "owner-1",
   } as Page
@@ -460,6 +474,7 @@ function publication() {
 
 describe("PageEditor with a bound History participant (FR2c row H)", () => {
   beforeEach(() => {
+    HTMLElement.prototype.scrollIntoView = vi.fn()
     vi.clearAllMocks()
     mocks.commandIds = []
     mocks.registeredCommands = []
@@ -490,11 +505,11 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
     blockProfile([]),
     () => {
       const block = {
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: "block_focus",
       }
       const withBlock = page()
-      withBlock.content = { en: { title: "About", blocks: [block] } }
+      withBlock.content = { en: { title: "About", heading: headingDoc("About"), blocks: [block] } }
       render(
         <PageEditor
           page={withBlock}
@@ -528,63 +543,68 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
     "shows no notice for a form-only field, and shows and hides another refusal only after a preview click sequence",
     blockProfile([]),
     async () => {
-      // A form-only field raises no notice (owner, 2026-11-21): its form
-      // control takes the focus. Another refusal's notice sits above the
-      // split view, so a change during a double or triple click would move
-      // the preview under the pointer.
-      const block = {
-        ...createSampleBlock("hero-with-image"),
-        id: "block_notice",
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        // A form-only field raises no notice (owner, 2026-11-21): its form
+        // control takes the focus. Another refusal's notice sits above the
+        // split view, so a change during a double or triple click would move
+        // the preview under the pointer.
+        const block = {
+          ...createSampleBlock("features-icon-grid"),
+          id: "block_notice",
+        }
+        const withBlock = page()
+        withBlock.content = { en: { title: "About", heading: headingDoc("About"), blocks: [block] } }
+        render(
+          <PageEditor
+            page={withBlock}
+            hasStaging={false}
+            stagingUpdatedAt={undefined}
+            publication={publication()}
+          />
+        )
+        const current = () => mocks.blockProps.at(-1)!
+        const advance = (ms: number) =>
+          act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+        // An image is always edited in the form (a plain text field such as
+        // the eyebrow opens in place since PR A3).
+        const formOnly = { blockId: block.id, fieldPath: "primary.image" }
+        const unsupported = { status: "refused", reason: "unsupported" } as const
+        const stale = { status: "refused", reason: "stale" } as const
+
+        // A form-only click: the form control is focused, and no notice
+        // shows, during or after the click sequence.
+        act(() => current().onPreviewSelectField(formOnly, unsupported))
+        expect(current().focusedFieldTarget).toMatchObject(formOnly)
+        await advance(PREVIEW_CLICK_SETTLE_MS)
+        expect(current().previewInlineRefusal).toBeNull()
+
+        // A stale double click, clicks 150 ms apart: no notice yet.
+        act(() => current().onPreviewSelectField(formOnly, stale))
+        await advance(150)
+        act(() =>
+          current().onPreviewSelectField({ ...formOnly, clickCount: 2 }, stale)
+        )
+        await advance(PREVIEW_CLICK_SETTLE_MS - 1)
+        expect(current().previewInlineRefusal).toBeNull()
+        // Exactly at the settle boundary after the last click it shows.
+        await advance(1)
+        expect(current().previewInlineRefusal).toBe("stale")
+
+        // A title opened in place: the notice stays during the sequence, and
+        // the owner's own scrolling does not keep it from updating.
+        const inPlace = { blockId: block.id, fieldPath: "primary.heading" }
+        act(() =>
+          current().onPreviewSelectField(inPlace, { status: "activated" })
+        )
+        fireEvent.wheel(document.body)
+        await advance(PREVIEW_CLICK_SETTLE_MS - 1)
+        expect(current().previewInlineRefusal).toBe("stale")
+        await advance(1)
+        expect(current().previewInlineRefusal).toBeNull()
+      } finally {
+        vi.useRealTimers()
       }
-      const withBlock = page()
-      withBlock.content = { en: { title: "About", blocks: [block] } }
-      render(
-        <PageEditor
-          page={withBlock}
-          hasStaging={false}
-          stagingUpdatedAt={undefined}
-          publication={publication()}
-        />
-      )
-      const current = () => mocks.blockProps.at(-1)!
-      const wait = (ms: number) =>
-        act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-      // An image is always edited in the form (a plain text field such as
-      // the eyebrow opens in place since PR A3).
-      const formOnly = { blockId: block.id, fieldPath: "primary.image" }
-      const unsupported = { status: "refused", reason: "unsupported" } as const
-      const stale = { status: "refused", reason: "stale" } as const
-
-      // A form-only click: the form control is focused, and no notice
-      // shows, during or after the click sequence.
-      act(() => current().onPreviewSelectField(formOnly, unsupported))
-      expect(current().focusedFieldTarget).toMatchObject(formOnly)
-      await wait(650)
-      expect(current().previewInlineRefusal).toBeNull()
-
-      // A stale double click, clicks 150 ms apart: no notice yet.
-      act(() => current().onPreviewSelectField(formOnly, stale))
-      await wait(150)
-      act(() =>
-        current().onPreviewSelectField({ ...formOnly, clickCount: 2 }, stale)
-      )
-      await wait(400)
-      expect(current().previewInlineRefusal).toBeNull()
-      // About 500 ms after the last click it shows.
-      await wait(200)
-      expect(current().previewInlineRefusal).toBe("stale")
-
-      // A title opened in place: the notice stays during the sequence, and
-      // the owner's own scrolling does not keep it from updating.
-      const inPlace = { blockId: block.id, fieldPath: "primary.title" }
-      act(() =>
-        current().onPreviewSelectField(inPlace, { status: "activated" })
-      )
-      fireEvent.wheel(document.body)
-      await wait(400)
-      expect(current().previewInlineRefusal).toBe("stale")
-      await wait(200)
-      expect(current().previewInlineRefusal).toBeNull()
     }
   )
 
@@ -593,11 +613,11 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
     blockProfile([]),
     async () => {
       const block = {
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: "block_fallback",
       }
       const withBlock = page()
-      withBlock.content = { en: { title: "About", blocks: [block] } }
+      withBlock.content = { en: { title: "About", heading: headingDoc("About"), blocks: [block] } }
       render(
         <PageEditor
           page={withBlock}
@@ -619,6 +639,352 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
         blockId: block.id,
       })
       expect(current().previewInlineRefusal).toBeNull()
+    }
+  )
+
+  test(
+    "B83 keeps locale switching disabled from Save through Publish and returns without recovery",
+    blockProfile([]),
+    async () => {
+      mocks.enabledLocales = ["en", "fr"]
+      type SaveResult = {
+        updatedAt: number
+        draftGeneration: number
+        sharedDraftGeneration: number
+      }
+      let finishSave!: (value: SaveResult) => void
+      const saving = new Promise<SaveResult>((resolve) => { finishSave = resolve })
+      let finishPublish!: (value: unknown) => void
+      const publishing = new Promise<unknown>((resolve) => { finishPublish = resolve })
+      mocks.saveDraft.mockImplementationOnce(() => saving)
+      mocks.publish.mockImplementationOnce(() => publishing)
+      const checklist = mocks.convex.query.getMockImplementation()
+      mocks.convex.query.mockImplementation(async (reference) =>
+        getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
+          ? { canPublish: true, blockers: [], warnings: [] }
+          : []
+      )
+      const handlers = vi.spyOn(pageSaveHook, "usePageSave")
+      const currentSave = () => handlers.mock.results.at(-1)!.value as ReturnType<
+        typeof pageSaveHook.usePageSave
+      >
+      try {
+        const original = page()
+        const state = publication()
+        state.locales.push({
+          locale: "fr", draftGeneration: 0, publicGeneration: 0, releaseGeneration: 0,
+        })
+        const view = render(
+          <PageEditor
+            page={original}
+            hasStaging={false}
+            stagingUpdatedAt={undefined}
+            publication={state}
+          />
+        )
+        fireEvent.change(screen.getByDisplayValue("About"), {
+          target: { value: "Saved and published English" },
+        })
+        let save!: Promise<boolean>
+        act(() => { save = currentSave().save() })
+        await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledOnce())
+        let publish!: Promise<void>
+        act(() => { publish = currentSave().publish() })
+        const frenchTab = () => screen.getByRole("tab", { name: /français/i })
+        expect(frenchTab()).toBeDisabled()
+        fireEvent.click(frenchTab())
+        // A programmatic caller must obey the same gate as the disabled tab.
+        act(() => { mocks.localeTabs!.onLocaleChange("fr") })
+        expect(mocks.blockProps.at(-1)!.currentLocale).toBe("en")
+        await act(async () => {
+          finishSave({ updatedAt: 101, draftGeneration: 3, sharedDraftGeneration: 4 })
+          expect(await save).toBe(true)
+        })
+        await waitFor(() => expect(mocks.publish).toHaveBeenCalledOnce())
+        expect(frenchTab()).toBeDisabled()
+        expect(currentSave().isSaving).toBe(false)
+        expect(currentSave().isPublishing).toBe(true)
+        fireEvent.click(frenchTab())
+        expect(mocks.blockProps.at(-1)!.currentLocale).toBe("en")
+        await act(async () => {
+          finishPublish({ publishedAt: 102, publicGeneration: 2, snapshotId: "snapshot-b83" })
+          await publish
+        })
+        expect(mocks.publish).toHaveBeenCalledWith(expect.objectContaining({
+          locale: "en", expectedDraftGeneration: 3,
+        }))
+        expect(frenchTab()).toBeEnabled()
+        expect(readRecoveryDraft(pageId, "en")).toBeNull()
+        // Supply the accepted subscription result, as the router refresh does.
+        view.rerender(
+          <PageEditor
+            page={{
+              ...original,
+              status: "published",
+              updatedAt: 102,
+              content: { en: { title: "Saved and published English", heading: headingDoc("Saved and published English"), blocks: [] } },
+            } as Page}
+            hasStaging={false}
+            stagingUpdatedAt={undefined}
+            publication={{ ...state, locales: [
+              {
+                ...state.locales[0]!, state: "published", draftGeneration: 3,
+                publicGeneration: 2,
+                currentSnapshotId: "snapshot-b83" as Id<"pagePublishedSnapshots">,
+              },
+              state.locales[1]!,
+            ] }}
+          />
+        )
+        fireEvent.click(frenchTab())
+        fireEvent.click(screen.getByRole("tab", { name: /english/i }))
+        expect(screen.getByDisplayValue("Saved and published English")).toBeInTheDocument()
+        expect(screen.getByText("Published", { exact: true })).toBeInTheDocument()
+        expect(currentSave().recoveryDraft).toBeNull()
+        expect(currentSave().hasUnsaved).toBe(false)
+        expect(readRecoveryDraft(pageId, "en")).toBeNull()
+      } finally {
+        handlers.mockRestore()
+        if (checklist) mocks.convex.query.mockImplementation(checklist)
+      }
+    }
+  )
+
+  test(
+    "B137 live EN to FR to EN keeps unsaved text, preview edits and reload recovery",
+    blockProfile([]),
+    () => {
+      mocks.enabledLocales = ["en", "fr"]
+      const editor = b1Page()
+      const body = pmB1("Unsaved English body")
+      act(() => expect(editor.current().onPreviewInlineEditCommit({
+        ...editor.binding(), value: body,
+      })).toBe(true))
+      fireEvent.change(screen.getByLabelText("Heading"), {
+        target: { value: "Unsaved English title" },
+      })
+      fireEvent.click(screen.getByRole("tab", { name: /français/i }))
+      fireEvent.click(screen.getByRole("tab", { name: /english/i }))
+      expect(screen.getByLabelText("Heading")).toHaveValue("Unsaved English title")
+      expect(editor.current().blocks[0].primary).toMatchObject({ body })
+      expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument()
+      const laterBody = pmB1("English body after returning")
+      act(() => expect(editor.current().onPreviewInlineEditCommit({
+        ...editor.binding(), value: laterBody,
+      })).toBe(true))
+      act(() => window.dispatchEvent(new Event("pagehide")))
+      expect(readRecoveryDraft(pageId, "en")?.blocks[0].primary).toMatchObject({ body: laterBody })
+      expect(editor.source.content?.en?.title).toBe("About")
+      editor.view.unmount()
+      render(<PageEditor page={editor.source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />)
+      expect(screen.getByRole("button", { name: "Restore" })).toBeVisible()
+      expect(screen.getByLabelText("Heading")).toHaveValue("About")
+      act(() => fireEvent.click(screen.getByRole("button", { name: "Restore" })))
+      expect(screen.getByLabelText("Heading")).toHaveValue("Unsaved English title")
+      expect(editor.current().blocks[0].primary).toMatchObject({ body: laterBody })
+    }
+  )
+
+  test.each(["success", "refused"] as const)(
+    "B133 Copy locks dirty FR until save %s and preserves exact titles",
+    blockProfile([]),
+    async (outcome) => {
+      mocks.enabledLocales = ["en", "fr"]
+      const editor = b1Page()
+      const english = structuredClone(editor.source.content!.en!)
+      const englishBlocks = structuredClone(editor.current().blocks)
+      fireEvent.click(screen.getByRole("tab", { name: /français/i }))
+      fireEvent.change(screen.getByLabelText("Heading"), {
+        target: { value: "Mon brouillon français" },
+      })
+      let resolveSave!: (value: unknown) => void
+      let rejectSave!: (reason: Error) => void
+      mocks.saveDraft.mockImplementationOnce(() => new Promise((resolve, reject) => {
+        resolveSave = resolve
+        rejectSave = reject
+      }))
+      fireEvent.click(screen.getByRole("button", { name: "Copy content between languages" }))
+      await act(async () => { mocks.transfer!.onPullCopy("en") })
+      await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledOnce())
+      const title = screen.getByLabelText("Heading")
+      expect(title).toBeDisabled()
+      fireEvent.change(title, { target: { value: "Typing during Copy" } })
+      expect(title).toHaveValue("Mon brouillon français")
+      expect(screen.getByTestId("block-panel").closest("fieldset")).toBeDisabled()
+      expect(screen.getByTestId("block-panel").closest("fieldset")).toHaveAttribute("inert")
+      // The inline callback captured before the lock must refuse as well.
+      act(() => expect(editor.current().onPreviewInlineEditCommit({
+        ...editor.binding(), locale: "fr", value: pmB1("Late input"),
+      })).toBe(false))
+      await act(async () => {
+        if (outcome === "success") resolveSave({ updatedAt: 101, draftGeneration: 3, sharedDraftGeneration: 4 })
+        else rejectSave(new Error("Save refused"))
+      })
+      await waitFor(() => expect(title).toBeEnabled())
+      expect(title).toHaveValue(outcome === "success" ? "About" : "Mon brouillon français")
+      expect(editor.current().blocks).toEqual(outcome === "success" ? [expect.objectContaining({ primary: editor.block.primary })] : [])
+      fireEvent.click(screen.getByRole("tab", { name: /english/i }))
+      expect(screen.getByLabelText("Heading")).toHaveValue(english.title)
+      expect(editor.current().blocks).toEqual(englishBlocks)
+      expect(editor.source.content?.en).toEqual(english)
+      expect(mocks.publish).not.toHaveBeenCalled()
+    }
+  )
+
+  test.each(
+    (["copy", "push"] as const).flatMap((direction) =>
+      ([
+        "never settles",
+        "resolves after a language switch",
+        "resolves after unmount",
+        "resolves after a page switch",
+        "resolves normally",
+        "refused",
+      ] as const).map((outcome) => ({ direction, outcome }))
+    )
+  )(
+    "B133 $direction lock liveness: save $outcome",
+    blockProfile([]),
+    async ({ direction, outcome }) => {
+      // Hold only the awaited save seam: usePageSave still owns the real scope
+      // generation and locale buffers. This lets navigation expire the scope
+      // without bypassing the existing Save-in-flight tab/handler gate.
+      let resolveSave!: (saved: boolean) => void
+      const pendingSave = new Promise<boolean>((resolve) => { resolveSave = resolve })
+      const ensureSaved = vi.fn(() => pendingSave)
+      const usePageSave = pageSaveHook.usePageSave
+      const hook = vi.spyOn(pageSaveHook, "usePageSave").mockImplementation((options) => ({
+        ...usePageSave(options), ensureSaved,
+      }))
+      try {
+        mocks.enabledLocales = ["en", "fr"]
+        const editor = b1Page()
+        const source = structuredClone(editor.source)
+        fireEvent.click(screen.getByRole("tab", { name: /français/i }))
+        fireEvent.change(screen.getByLabelText("Heading"), {
+          target: { value: "Mon brouillon français" },
+        })
+        fireEvent.click(screen.getByRole("button", { name: "Copy content between languages" }))
+        await act(async () => {
+          if (direction === "copy") mocks.transfer!.onPullCopy("en")
+          else mocks.transfer!.onPush("en", "copy")
+        })
+        expect(ensureSaved).toHaveBeenCalledOnce()
+        expect(screen.getByLabelText("Heading")).toBeDisabled()
+        expect(screen.getByTestId("block-panel").closest("fieldset")).toBeDisabled()
+        expect(screen.getByTestId("block-panel").closest("fieldset")).toHaveAttribute("inert")
+
+        const confirmations = mocks.confirm.mock.calls.length
+        // Call the live handlers, rather than a disabled control that could
+        // prevent this test from ever reaching the duplicate-transfer guard.
+        await act(async () => {
+          mocks.transfer!.onPullCopy("en")
+          mocks.transfer!.onPush("en", "copy")
+        })
+        expect(ensureSaved).toHaveBeenCalledOnce()
+        expect(mocks.confirm).toHaveBeenCalledTimes(confirmations)
+        expect(mocks.saveDraft).not.toHaveBeenCalled()
+        expect(toast.success).not.toHaveBeenCalled()
+        expect(screen.getByLabelText("Heading")).toHaveValue("Mon brouillon français")
+        expect(editor.current().blocks).toEqual([])
+
+        if (outcome === "never settles" || outcome === "resolves after a language switch") {
+          fireEvent.click(screen.getByRole("tab", { name: /english/i }))
+        } else if (outcome === "resolves after unmount") {
+          editor.view.unmount()
+          render(<PageEditor page={editor.source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />)
+        } else if (outcome === "resolves after a page switch") {
+          editor.view.rerender(<PageEditor page={{ ...editor.source, _id: "another-page" as Id<"pages"> }} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />)
+        }
+        const expired = outcome !== "resolves normally" && outcome !== "refused"
+        const titleBeforeSettlement = (screen.getByLabelText("Heading") as HTMLInputElement).value
+        const blocksBeforeSettlement = structuredClone(editor.current().blocks)
+        if (expired) expect(screen.getByLabelText("Heading")).toBeEnabled()
+        else expect(screen.getByLabelText("Heading")).toBeDisabled()
+
+        if (outcome !== "never settles") {
+          await act(async () => { resolveSave(outcome !== "refused") })
+        }
+        await waitFor(() => expect(screen.getByLabelText("Heading")).toBeEnabled())
+        expect(screen.getByTestId("block-panel").closest("fieldset")).toBeEnabled()
+        expect(screen.getByTestId("block-panel").closest("fieldset")).not.toHaveAttribute("inert")
+        if (expired) {
+          expect(screen.getByLabelText("Heading")).toHaveValue(titleBeforeSettlement)
+          expect(editor.current().blocks).toEqual(blocksBeforeSettlement)
+          expect(toast.success).not.toHaveBeenCalled()
+        } else {
+          expect(screen.getByLabelText("Heading")).toHaveValue(
+            outcome === "resolves normally" && direction === "copy" ? "About" : "Mon brouillon français"
+          )
+          expect(mocks.localeTabs!.currentLocale).toBe(
+            outcome === "resolves normally" && direction === "push" ? "en" : "fr"
+          )
+        }
+        fireEvent.change(screen.getByLabelText("Heading"), {
+          target: { value: "Typing after the lock lifts" },
+        })
+        expect(screen.getByLabelText("Heading")).toHaveValue("Typing after the lock lifts")
+        expect(editor.source).toEqual(source)
+        expect(mocks.publish).not.toHaveBeenCalled()
+      } finally {
+        hook.mockRestore()
+      }
+    }
+  )
+
+  test.each(["copy", "push"] as const)(
+    "B133 old %s settlement cannot unlock a newer transfer in a revisited scope",
+    blockProfile([]),
+    async (direction) => {
+      let resolveFirst!: (saved: boolean) => void
+      let resolveSecond!: (saved: boolean) => void
+      const first = new Promise<boolean>((resolve) => { resolveFirst = resolve })
+      const second = new Promise<boolean>((resolve) => { resolveSecond = resolve })
+      const ensureSaved = vi.fn<() => Promise<boolean>>()
+        .mockReturnValueOnce(first).mockReturnValueOnce(second)
+      const usePageSave = pageSaveHook.usePageSave
+      const hook = vi.spyOn(pageSaveHook, "usePageSave").mockImplementation((options) => ({
+        ...usePageSave(options), ensureSaved,
+      }))
+      try {
+        mocks.enabledLocales = ["en", "fr"]
+        b1Page()
+        fireEvent.click(screen.getByRole("tab", { name: /français/i }))
+        fireEvent.change(screen.getByLabelText("Heading"), {
+          target: { value: "Mon brouillon français" },
+        })
+        fireEvent.click(screen.getByRole("button", { name: "Copy content between languages" }))
+        const start = () => {
+          if (direction === "copy") mocks.transfer!.onPullCopy("en")
+          else mocks.transfer!.onPush("en", "copy")
+        }
+        await act(async () => { start() })
+        expect(ensureSaved).toHaveBeenCalledOnce()
+        expect(screen.getByLabelText("Heading")).toBeDisabled()
+        fireEvent.click(screen.getByRole("tab", { name: /english/i }))
+        expect(screen.getByLabelText("Heading")).toBeEnabled()
+        fireEvent.click(screen.getByRole("tab", { name: /français/i }))
+        expect(screen.getByLabelText("Heading")).toBeEnabled()
+        await act(async () => { start() })
+        expect(ensureSaved).toHaveBeenCalledTimes(2)
+        expect(screen.getByLabelText("Heading")).toBeDisabled()
+        await act(async () => { resolveFirst(true) })
+        expect(screen.getByLabelText("Heading")).toBeDisabled()
+        expect(screen.getByTestId("block-panel").closest("fieldset")).toBeDisabled()
+        expect(screen.getByLabelText("Heading")).toHaveValue("Mon brouillon français")
+        expect(mocks.localeTabs!.currentLocale).toBe("fr")
+        expect(toast.success).not.toHaveBeenCalled()
+        await act(async () => { resolveSecond(true) })
+        await waitFor(() => expect(screen.getByLabelText("Heading")).toBeEnabled())
+        expect(screen.getByTestId("block-panel").closest("fieldset")).toBeEnabled()
+        expect(screen.getByLabelText("Heading")).toHaveValue(direction === "copy" ? "About" : "Mon brouillon français")
+        fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "Newer transfer finished" } })
+        expect(screen.getByLabelText("Heading")).toHaveValue("Newer transfer finished")
+        expect(ensureSaved).toHaveBeenCalledTimes(2)
+        expect(mocks.publish).not.toHaveBeenCalled()
+      } finally {
+        hook.mockRestore()
+      }
     }
   )
 
@@ -738,10 +1104,10 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
       })
       fireEvent.click(readiness)
       expect(
-        screen.getByText(
-          "Add FR content before publishing to every enabled locale."
-        )
-      ).toBeInTheDocument()
+        screen.getAllByText(
+          "This page has no French version yet. Write it here."
+        ).length
+      ).toBeGreaterThan(0)
       expect(
         screen.queryByText("Checking the saved draft…")
       ).not.toBeInTheDocument()
@@ -749,7 +1115,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
       const saved = page()
       saved.content = {
         ...saved.content,
-        fr: { title: kind === "absent" ? "À propos" : "", blocks: [] },
+        fr: { title: kind === "absent" ? "À propos" : "", heading: headingDoc(kind === "absent" ? "À propos" : ""), blocks: [] },
       }
       const savedPublication = publication()
       savedPublication.locales.push({
@@ -787,7 +1153,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
       const frozen = page()
       frozen.content = {
         ...frozen.content,
-        fr: { title: "Version publiée", blocks: [] },
+        fr: { title: "Version publiée", heading: headingDoc("Version publiée"), blocks: [] },
       }
       const frozenPublication = publication()
       frozenPublication.locales.push({
@@ -872,7 +1238,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
         </TestErrorBoundary>
       )
 
-      const title = screen.getByLabelText("Page title")
+      const title = screen.getByLabelText("Heading")
       fireEvent.change(title, { target: { value: "Unsaved page title" } })
       expect(title).toHaveValue("Unsaved page title")
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
@@ -890,7 +1256,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
         </TestErrorBoundary>
       )
 
-      expect(screen.getByLabelText("Page title")).toHaveValue(
+      expect(screen.getByLabelText("Heading")).toHaveValue(
         "Unsaved page title"
       )
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
@@ -916,7 +1282,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
         ).toBeInTheDocument()
       )
       expect(mocks.checklistRequests.at(-1)).toEqual(originalRequest)
-      expect(screen.getByLabelText("Page title")).toHaveValue(
+      expect(screen.getByLabelText("Heading")).toHaveValue(
         "Unsaved page title"
       )
       expect(screen.getByTestId("block-panel")).toBe(previewPanel)
@@ -1011,7 +1377,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
           page={
             {
               ...original,
-              content: { en: { title: "Restored English", blocks: [] } },
+              content: { en: { title: "Restored English", heading: headingDoc("Restored English"), blocks: [] } },
             } as Page
           }
           hasStaging
@@ -1052,14 +1418,14 @@ const pmB1 = (text: string) =>
   })
 function b1Page(repeated = false) {
   const block = {
-    ...createSampleBlock(repeated ? "features-icon-grid" : "hero-agency"),
+    ...createSampleBlock(repeated ? "features-icon-grid" : "features-icon-grid"),
     id: "b1-block",
   }
   const source = {
     ...page(),
     content: {
-      en: { title: "About", blocks: [block] },
-      fr: { title: "Français", blocks: [] },
+      en: { title: "About", heading: headingDoc("About"), blocks: [block] },
+      fr: { title: "Français", heading: headingDoc("Français"), blocks: [] },
     },
   } as Page
   const view = render(
@@ -1076,7 +1442,7 @@ function b1Page(repeated = false) {
       current().blocks,
       current().currentLocale,
       block.id,
-      repeated ? "items.0.body" : "primary.description",
+      repeated ? "items.0.body" : "primary.body",
       current().contentEpoch ?? 0,
       current().presentationCatalog?.revision ?? ""
     )!
@@ -1091,9 +1457,9 @@ describe("ED10 R1 parent publication", () => {
   const current = () => mocks.blockProps.at(-1)!
   const description = () => {
     const block = current().blocks.find((item) => item.id === "ed10-first")!
-    if (!("description" in block.primary))
+    if (!("body" in block.primary))
       throw new Error("Description fixture missing")
-    return block.primary.description
+    return block.primary.body
   }
   const rangeRects = {
     getClientRects: Object.getOwnPropertyDescriptor(
@@ -1130,18 +1496,18 @@ describe("ED10 R1 parent publication", () => {
   })
   async function setup() {
     mocks.realSidebar = true
-    const sample = createSampleBlock("hero-agency")
+    const sample = createSampleBlock("features-icon-grid")
     const blocks = ["ed10-first", "ed10-second", "ed10-third"].map((id) => ({
       ...sample,
       id,
-      primary: { ...sample.primary, description: doc("Copy") },
+      primary: { ...sample.primary, body: doc("Copy") },
     })) as Block[]
     const commits = vi.fn()
     const view = render(
       <Profiler id="ed10-parent" onRender={commits}>
         <PageEditor
           page={
-            { ...page(), content: { en: { title: "About", blocks } } } as Page
+            { ...page(), content: { en: { title: "About", heading: headingDoc("About"), blocks } } } as Page
           }
           hasStaging={false}
           stagingUpdatedAt={undefined}
@@ -1150,11 +1516,11 @@ describe("ED10 R1 parent publication", () => {
       </Profiler>
     )
     fireEvent.click(
-      screen.getAllByRole("button", { name: /Hero Agency.*1/ })[0]!
+      screen.getAllByRole("button", { name: /Features Icon Grid.*1/ })[0]!
     )
-    const sidebar = (await screen.findByRole("textbox", {
-      name: "Description",
-    })) as HTMLElement & { editor: Editor }
+    const sidebar = (await screen.findAllByRole("textbox", {
+      name: "Body",
+    })).find((element) => element.closest('[data-block-field-path="primary.body"]')) as HTMLElement & { editor: Editor }
     return { view, sidebar, editor: sidebar.editor, commits }
   }
   async function island() {
@@ -1255,7 +1621,7 @@ describe("ED10 R1 parent publication", () => {
     )
     fireEvent.click(
       frame.container.querySelector(
-        '[data-preview-field="primary.description"]'
+        '[data-preview-field="primary.body"]'
       )!
     )
     const host = (await within(frame.container).findByRole(
@@ -1315,7 +1681,7 @@ describe("ED10 R1 parent publication", () => {
         // Native focusin only: TipTap's separate focus transaction must not
         // incidentally promote the queued parent update in this renderer model.
         screen
-          .getByRole("button", { name: "Move Hero Agency 1 down" })
+          .getByRole("button", { name: "Move Features Icon Grid 1 down" })
           .dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
         expect(order).toEqual(["canvas document capture"])
         expect(child.handle()?.hasActiveSession()).toBe(false)
@@ -1334,7 +1700,7 @@ describe("ED10 R1 parent publication", () => {
         expect(toast.error).not.toHaveBeenCalled()
         commits.mockClear()
         screen
-          .getByRole("button", { name: "Move Hero Agency 1 down" })
+          .getByRole("button", { name: "Move Features Icon Grid 1 down" })
           .dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
         await new Promise<void>((resolve) => queueMicrotask(resolve))
         // Eager bailout may call components; quiescent focus needs no commit.
@@ -1356,7 +1722,7 @@ describe("ED10 R1 parent publication", () => {
       const errors = vi.spyOn(console, "error")
       try {
         const down = screen.getByRole("button", {
-          name: "Move Hero Agency 1 down",
+          name: "Move Features Icon Grid 1 down",
         })
         act(() => down.focus())
         await act(async () => {})
@@ -1546,11 +1912,11 @@ describe("B1 real Page consumer replacement safety", () => {
       expect(capture).not.toHaveBeenCalled()
       expect(
         mocks.saveDraft.mock.calls[0][0].localized.draft.blocks[0].primary
-          .description
+          .body
       ).toBe(value)
       expect(
         (view.current().blocks[0].primary as Record<string, unknown>)
-          .description
+          .body
       ).toBe(value)
     }
   )
@@ -1575,7 +1941,7 @@ describe("B1 real Page consumer replacement safety", () => {
       expect(mocks.saveDraft).not.toHaveBeenCalled()
       expect(
         (view.current().blocks[0].primary as Record<string, unknown>)
-          .description
+          .body
       ).toBe(value)
     }
   )
@@ -1597,7 +1963,7 @@ describe("B1 real Page consumer replacement safety", () => {
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
       expect(
         (view.current().blocks[0].primary as Record<string, unknown>)
-          .description
+          .body
       ).toBe(value)
       expect(
         screen.getByDisplayValue("Manual parent title")
@@ -1762,14 +2128,14 @@ describe("D2 R1 actual-consumer diagnostics", () => {
     blockProfile([]),
     async (mode) => {
       const heroes = ["first", "second"].map((id) => ({
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id,
       }))
       const original = heroes.map((block, i) => ({
         ...block,
         primary: {
           ...block.primary,
-          title: JSON.stringify({
+          heading: JSON.stringify({
             type: "doc",
             content: [
               {
@@ -1789,8 +2155,8 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       const source = {
         ...page(),
         content: {
-          en: { title: "About", blocks: heroes },
-          fr: { title: "Français", blocks: heroes },
+          en: { title: "About", heading: headingDoc("About"), blocks: heroes },
+          fr: { title: "Français", heading: headingDoc("Français"), blocks: heroes },
         },
       } as Page
       const view = render(
@@ -1813,7 +2179,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
           ...block,
           primary: {
             ...block.primary,
-            title: JSON.stringify({
+            heading: JSON.stringify({
               type: "doc",
               content: [
                 {
@@ -1832,7 +2198,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
             removedTitleLinks: heroes.map((block) => ({
               locale: "fr",
               blockId: block.id,
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: [{ href: `/${block.id}` }],
             })),
           })
@@ -1844,16 +2210,16 @@ describe("D2 R1 actual-consumer diagnostics", () => {
             current().blocks,
             "en",
             block.id,
-            "primary.title",
+            "primary.heading",
             current().contentEpoch ?? 0,
             current().presentationCatalog?.revision ?? ""
           )!
           let flush: (() => void) | null = null
           const inline = render(
             <PreviewInlineEditor
-              value={block.primary.title}
+              value={block.primary.heading}
               contract="title"
-              fieldPath="primary.title"
+              fieldPath="primary.heading"
               label="Title"
               onChange={(value, removedLinks) => {
                 expect(
@@ -1882,14 +2248,14 @@ describe("D2 R1 actual-consumer diagnostics", () => {
             ? mergeBlockText(
                 heroes[i],
                 block,
-                blockDefs["hero-with-image"].primary,
+                blockDefs["features-icon-grid"].primary,
                 mode === "source copy" ? "copy" : "write"
               )
             : {
                 ...block,
                 primary: {
                   ...block.primary,
-                  title:
+                  heading:
                     mode === "HTML page-id"
                       ? `<p><a data-page-id="${block.id}-page">${i ? "Second" : "First"}</a></p>`
                       : `<p><a href="/${block.id}">${i ? "Second" : "First"}</a></p>`,
@@ -1899,9 +2265,9 @@ describe("D2 R1 actual-consumer diagnostics", () => {
         act(() => current().onBlocksChange(incoming as Block[]))
       }
       for (const block of current().blocks) {
-        expect(block.type).toBe("hero-with-image")
-        if (block.type === "hero-with-image")
-          expect(validateStrict("title", block.primary.title)).toEqual({
+        expect(block.type).toBe("features-icon-grid")
+        if (block.type === "features-icon-grid")
+          expect(validateStrict("title", block.primary.heading)).toEqual({
             ok: true,
           })
       }
@@ -1910,7 +2276,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       const reports = heroes.map((block) => ({
         locale: reportLocale,
         blockId: block.id,
-        fieldPath: "primary.title",
+        fieldPath: "primary.heading",
         removedLinks: [
           mode === "HTML page-id"
             ? { pageId: `${block.id}-page` }
@@ -1922,8 +2288,8 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       )
       expect(
         recovery.blocks.map((block) =>
-          block.type === "hero-with-image"
-            ? JSON.parse(block.primary.title).content[0].content[0].text
+          block.type === "features-icon-grid"
+            ? JSON.parse(block.primary.heading).content[0].content[0].text
             : ""
         )
       ).toEqual(["First", "Second"])
@@ -1932,11 +2298,11 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       const saved = mocks.saveDraft.mock.calls.at(-1)![0]
       expect(
         saved.localized.draft.blocks.map((block: Block) =>
-          block.type === "hero-with-image" ? block.primary.title : ""
+          block.type === "features-icon-grid" ? block.primary.heading : ""
         )
       ).toEqual(
         recovery.blocks.map((block) =>
-          block.type === "hero-with-image" ? block.primary.title : ""
+          block.type === "features-icon-grid" ? block.primary.heading : ""
         )
       )
       // Locale-cache restore must not discard reports already attached to canonical values.
@@ -1958,7 +2324,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       expect(
         readRecoveryDraft(source._id, reportLocale)!.removedTitleLinks
       ).toEqual(expect.arrayContaining(reports))
-      expect(JSON.stringify(original)).toContain('"link"')
+      expect(original.map((block) => block.primary.heading).join("")).toContain('"link"')
       view.unmount()
     }
   )
@@ -1994,21 +2360,21 @@ describe("D2 R3 recovery adoption failure", () => {
     blockProfile([]),
     async ({ locale, order, failure }) => {
       const html = {
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: "html",
         items: [],
         primary: {
-          ...createSampleBlock("hero-with-image").primary,
-          title: '<p><a href="/first">First</a></p>',
+          ...createSampleBlock("features-icon-grid").primary,
+          heading: '<p><a href="/first">First</a></p>',
         },
       }
       const pm = {
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: "pm",
         items: [],
         primary: {
-          ...createSampleBlock("hero-with-image").primary,
-          title: JSON.stringify({
+          ...createSampleBlock("features-icon-grid").primary,
+          heading: JSON.stringify({
             type: "doc",
             content: [
               {
@@ -2127,7 +2493,7 @@ describe("D2 R3 recovery adoption failure", () => {
         )
         expect(
           current().blocks.map(
-            (block) => (block.primary as { title: string }).title
+            (block) => (block.primary as { heading: string }).heading
           )
         ).toEqual(expectedTitles)
         await act(async () => current().onSave())
@@ -2136,7 +2502,7 @@ describe("D2 R3 recovery adoption failure", () => {
         expect(saved.localized.locale).toBe(locale)
         expect(
           saved.localized.draft.blocks.map(
-            (block: Block) => (block.primary as { title: string }).title
+            (block: Block) => (block.primary as { heading: string }).heading
           )
         ).toEqual(expectedTitles)
         fireEvent.change(screen.getByDisplayValue("Recovered draft"), {
@@ -2149,13 +2515,13 @@ describe("D2 R3 recovery adoption failure", () => {
             {
               locale,
               blockId: "html",
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: [{ href: "/first" }],
             },
             {
               locale,
               blockId: "pm",
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: [{ href: "/second" }],
             },
           ])
@@ -2199,10 +2565,10 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
     })
   const hero = (id: string, title: string) =>
     ({
-      ...createSampleBlock("hero-with-image"),
+      ...createSampleBlock("features-icon-grid"),
       id,
       items: [],
-      primary: { ...createSampleBlock("hero-with-image").primary, title },
+      primary: { ...createSampleBlock("features-icon-grid").primary, heading: title },
     }) as Block
   test.each(
     ["en", "fr"].flatMap((locale) =>
@@ -2228,13 +2594,13 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         ...page(),
         content: {
           en: {
-            title: "English baseline",
+            title: "English baseline", heading: headingDoc("English baseline"),
             metaTitle: "English meta",
             metaDescription: "English description",
             blocks: [hero("en-prior", linked("Prior EN", "/prior-en"))],
           },
           fr: {
-            title: "French baseline",
+            title: "French baseline", heading: headingDoc("French baseline"),
             metaTitle: "French meta",
             metaDescription: "French description",
             blocks: [hero("fr-prior", linked("Prior FR", "/prior-fr"))],
@@ -2246,7 +2612,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
       ) as Page["content"]
       const observedPreparation = vi.spyOn(
         titleAdoption,
-        "prepareHeroTitleDraft"
+        "prepareBlockTitleDraft"
       )
       const view = render(
         <PageEditor
@@ -2313,10 +2679,10 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
       const pm = hero("pm", linked("Second", "/second"))
       const raw = order === "HTML-first" ? [html, pm] : [pm, html]
       if (failure === "corrupt-PM")
-        (pm.primary as { title: string }).title =
+        (pm.primary as { heading: string }).heading =
           '{"type":"doc","content":false}'
       const incoming = {
-        title: "Incoming title",
+        title: "Incoming title", heading: headingDoc("Incoming title"),
         slug: "incoming-slug",
         slugLinked: false,
         metaTitle: "Incoming meta",
@@ -2327,7 +2693,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
           {
             locale: other,
             blockId: "html",
-            fieldPath: "primary.title",
+            fieldPath: "primary.heading",
             removedLinks: [{ href: "/retained" }],
           },
         ],
@@ -2339,7 +2705,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         blocks: Block[]
       }
       Object.assign(targetBag, {
-        title: incoming.title,
+        title: incoming.title, heading: headingDoc(incoming.title),
         metaTitle: incoming.metaTitle,
         metaDescription: incoming.metaDescription,
         blocks: raw,
@@ -2412,7 +2778,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
           expect(current().selectedBlockId).toBe(selection)
         }
         failuresLeft = 0
-        ;(pm.primary as { title: string }).title = linked("Second", "/second")
+        ;(pm.primary as { heading: string }).heading = linked("Second", "/second")
         await attempt()
         const result = ["translation-source", "translation-store"].includes(
           ingress
@@ -2421,7 +2787,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
           : { blocks: current().blocks }
         expect(
           result.blocks.map(
-            (s) => JSON.parse((s.primary as { title: string }).title).content[0]
+            (s) => JSON.parse((s.primary as { heading: string }).heading).content[0]
           )
         ).toEqual(
           raw.map((s) => ({
@@ -2448,7 +2814,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         ]) {
           const s = current().blocks.find(
             (s) =>
-              JSON.parse((s.primary as { title: string }).title).content[0]
+              JSON.parse((s.primary as { heading: string }).heading).content[0]
                 .content[0].text === text
           )!
           expect(accepted.removedTitleLinks).toEqual(
@@ -2456,7 +2822,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
               {
                 locale: acceptedLocale,
                 blockId: s.id,
-                fieldPath: "primary.title",
+                fieldPath: "primary.heading",
                 removedLinks: expect.arrayContaining([{ href }]),
               },
             ])
@@ -2481,7 +2847,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         ...page(),
         content: {
           [locale]: {
-            title: "Inline baseline",
+            title: "Inline baseline", heading: headingDoc("Inline baseline"),
             blocks: [
               hero("html", linked("First", "/first")),
               hero("pm", linked("Second", "/second")),
@@ -2489,8 +2855,8 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
           },
         },
       } as Page
-      const prepare = titleAdoption.prepareHeroTitleDraft
-      const observer = vi.spyOn(titleAdoption, "prepareHeroTitleDraft")
+      const prepare = titleAdoption.prepareBlockTitleDraft
+      const observer = vi.spyOn(titleAdoption, "prepareBlockTitleDraft")
       const view = render(
         <PageEditor
           page={source}
@@ -2513,7 +2879,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         current().blocks,
         locale,
         "html",
-        "primary.title",
+        "primary.heading",
         current().contentEpoch ?? 0,
         current().presentationCatalog?.revision ?? ""
       )!
@@ -2559,7 +2925,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
             {
               locale,
               blockId: "html",
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: expect.arrayContaining([{ href: "/inline" }]),
             },
           ])
@@ -2576,9 +2942,9 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
     async (locale) => {
       const source = {
         ...page(),
-        content: { [locale]: { title: "Translation baseline", blocks: [] } },
+        content: { [locale]: { title: "Translation baseline", heading: headingDoc("Translation baseline"), blocks: [] } },
       } as Page
-      const observer = vi.spyOn(titleAdoption, "prepareHeroTitleDraft")
+      const observer = vi.spyOn(titleAdoption, "prepareBlockTitleDraft")
       const view = render(
         <PageEditor
           page={source}
@@ -2598,7 +2964,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
         />
       )
       const draft = {
-        title: "Translated",
+        title: "Translated", heading: headingDoc("Translated"),
         slug: "translated",
         slugLinked: true,
         metaTitle: "Translated meta",
@@ -2631,13 +2997,13 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
             {
               locale,
               blockId: "html",
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: [{ href: "/first" }],
             },
             {
               locale,
               blockId: "pm",
-              fieldPath: "primary.title",
+              fieldPath: "primary.heading",
               removedLinks: [{ href: "/second" }],
             },
           ])
@@ -2667,12 +3033,12 @@ describe("D2 R5 canonical diagnostic recipients", () => {
   })
   const canonical = () =>
     ["first", "second"].map((id) => ({
-      ...createSampleBlock("hero-with-image"),
+      ...createSampleBlock("features-icon-grid"),
       id,
       items: [],
       primary: {
-        ...createSampleBlock("hero-with-image").primary,
-        title: JSON.stringify({
+        ...createSampleBlock("features-icon-grid").primary,
+        heading: JSON.stringify({
           type: "doc",
           content: [
             {
@@ -2685,16 +3051,16 @@ describe("D2 R5 canonical diagnostic recipients", () => {
       },
     })) as Block[]
   function heroTitle(block: Block) {
-    expect(block.type).toBe("hero-with-image")
-    if (block.type !== "hero-with-image")
+    expect(block.type).toBe("features-icon-grid")
+    if (block.type !== "features-icon-grid")
       throw new Error("Expected Hero fixture")
-    return block.primary.title
+    return block.primary.heading
   }
   const reportsFor = (locale: string) =>
     ["first", "second"].map((blockId) => ({
       locale,
       blockId,
-      fieldPath: "primary.title",
+      fieldPath: "primary.heading",
       removedLinks: [{ href: `/${blockId}-attached` }],
     }))
   const rawRecovery = (locale: string) =>
@@ -2705,8 +3071,8 @@ describe("D2 R5 canonical diagnostic recipients", () => {
     page: {
       ...page(),
       content: {
-        en: { title: "English", blocks: canonical() },
-        fr: { title: "French", blocks: canonical() },
+        en: { title: "English", heading: headingDoc("English"), blocks: canonical() },
+        fr: { title: "French", heading: headingDoc("French"), blocks: canonical() },
       },
     } as Page,
     hasStaging: false,
@@ -2743,7 +3109,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
       let expected = reports
       const host = mocks.translation!
       const incoming = {
-        title: "Attached",
+        title: "Attached", heading: headingDoc("Attached"),
         slug: "attached",
         slugLinked: true,
         metaTitle: "",
@@ -2753,7 +3119,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
           ...block,
           primary: {
             ...block.primary,
-            title: (block.primary as { title: string }).title
+            heading: (block.primary as { heading: string }).heading
               .replace('"first"', '"Incoming first"')
               .replace('"second"', '"Incoming second"'),
           },
@@ -2789,7 +3155,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
             current().blocks,
             "en",
             "first",
-            "primary.title",
+            "primary.heading",
             current().contentEpoch ?? 0,
             current().presentationCatalog?.revision ?? ""
           )!
@@ -2797,7 +3163,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
             expect(
               current().onPreviewInlineEditCommit({
                 ...binding,
-                value: (incoming.blocks[0].primary as { title: string }).title,
+                value: (incoming.blocks[0].primary as { heading: string }).heading,
                 removedLinks: [{ href: "/inline-attached" }],
               })
             ).toBe(true)
@@ -2824,7 +3190,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
           )
           locale = "fr"
           if (boundary === "source copy") {
-            fireEvent.click(screen.getByTitle("Copy content between locales"))
+            fireEvent.click(screen.getByTitle("Copy content between languages"))
             await act(async () =>
               fireEvent.click(
                 screen.getByRole("button", { name: /^Copy from EN/ })
@@ -2879,7 +3245,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
         ...block,
         primary: {
           ...block.primary,
-          title: JSON.stringify({
+          heading: JSON.stringify({
             type: "doc",
             content: [
               {
@@ -2907,7 +3273,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
           ...input.page,
           content: {
             ...input.page.content,
-            en: { title: "English", blocks: source },
+            en: { title: "English", heading: headingDoc("English"), blocks: source },
           },
         } as Page
       else
@@ -3022,8 +3388,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     ({
       ...page(),
       content: {
-        en: { title: en, blocks: [] },
-        ...(fr === undefined ? {} : { fr: { title: fr, blocks: [] } }),
+        en: { title: en, heading: headingDoc(en), blocks: [] },
+        ...(fr === undefined ? {} : { fr: { title: fr, heading: headingDoc(fr), blocks: [] } }),
       },
     }) as Page
   const tab = (pageProp: Page, publicationProp: ReturnType<typeof states>) => (
@@ -3062,13 +3428,11 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     })),
   })
   const expectPageActions = async (status: "draft" | "published") => {
-    const primary = screen.getByRole("button", {
-      name: status === "published" ? "Publish changes" : "Publish",
-    })
+    // Both languages in these lifecycle fixtures have publication history.
+    // Whole-page status controls the lifecycle actions, not the publish label.
+    const primary = screen.getByRole("button", { name: "Publish changes" })
     expect(primary).toBeInTheDocument()
-    expect(screen.queryByRole("button", {
-      name: status === "published" ? "Publish" : "Publish changes",
-    })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull()
     fireEvent.keyDown(screen.getByRole("button", { name: "More page actions" }), {
       key: "Enter",
     })
@@ -3326,7 +3690,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         await expectPageActions("draft")
         await act(async () => { mocks.localeTabs!.onLocaleChange("fr") })
         expect(screen.getByText("Draft", { exact: true })).toBeInTheDocument()
-        type("Page title", "À propos modifié")
+        type("Heading", "À propos modifié")
         await act(async () => { await handlers().publish() })
         expect(mocks.saveDraft).toHaveBeenCalledOnce()
         expect(localizedOf(sent())).toMatchObject({
@@ -3363,8 +3727,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         )
       )
       // The refresh did not reload this tab: it still holds its own text.
-      expect(screen.getByLabelText("Page title")).toHaveValue("About")
-      type("Page title", "Mine")
+      expect(screen.getByLabelText("Heading")).toHaveValue("About")
+      type("Heading", "Mine")
       await save()
       expect(mocks.saveDraft).toHaveBeenCalledOnce()
       expect(sent()).toMatchObject({ expectedLifecycleGeneration: 3 })
@@ -3374,7 +3738,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       })
       // An unedited shared half is not sent at all (same payload as before).
       expect(sent().shared).toBeUndefined()
-      expect(screen.getByLabelText("Page title")).toHaveValue("Mine")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Mine")
       // The save result updated this tab's own base, never the server prop.
       expect(mounted.locales[0]!.draftGeneration).toBe(2)
     }
@@ -3397,7 +3761,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       expect(sent().localized).toBeUndefined()
       // The refresh after that save carries B's en 3 and B's shared 8.
       view.rerender(tab(pageOf("Their title"), states({ en: 3, shared: 8 })))
-      type("Page title", "Our body edit")
+      type("Heading", "Our body edit")
       act(() => mocks.seoProps!.onSeoOgImageChange("/our-second-social.png"))
       mocks.saveDraft.mockClear()
       await save()
@@ -3407,7 +3771,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         draft: { localized: { title: "Our body edit" } },
       })
       expect(sent().shared).toMatchObject({ expectedGeneration: 5 })
-      expect(screen.getByLabelText("Page title")).toHaveValue("Our body edit")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Our body edit")
     }
   )
 
@@ -3418,15 +3782,15 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       mocks.enabledLocales = ["en", "fr"]
       const view = render(tab(pageOf("About", "Français"), states({ fr: 5 })))
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-      type("Page title", "Mon fr")
+      type("Heading", "Mon fr")
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
       // B saved French (fr 6) and this tab refreshed.
       view.rerender(tab(pageOf("About", "Leur fr"), states({ fr: 6, en: 2 })))
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
       // The revisit shows this tab's cached buffer, so it keeps fr 5.
-      expect(screen.getByLabelText("Page title")).toHaveValue("Mon fr")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Mon fr")
       await keepBrowserCopy()
-      type("Page title", "Mon fr 2")
+      type("Heading", "Mon fr 2")
       await save()
       expect(localizedOf(sent())).toMatchObject({
         locale: "fr",
@@ -3447,8 +3811,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         tab(pageOf("Their en", "Leur fr"), states({ fr: 6, en: 9, shared: 8 }))
       )
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-      expect(screen.getByLabelText("Page title")).toHaveValue("Leur fr")
-      type("Page title", "Après leur fr")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Leur fr")
+      type("Heading", "Après leur fr")
       await save()
       // French content and base come from the same payload.
       expect(localizedOf(sent())).toMatchObject({
@@ -3457,7 +3821,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       })
       // English was loaded at mount, so its base did not move.
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
-      type("Page title", "Our en")
+      type("Heading", "Our en")
       mocks.saveDraft.mockClear()
       await save()
       expect(localizedOf(sent())).toMatchObject({
@@ -3474,7 +3838,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       mocks.enabledLocales = ["en", "fr"]
       const view = render(tab(pageOf("About", "Français"), states({ fr: 5 })))
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-      type("Page title", "Mon fr")
+      type("Heading", "Mon fr")
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
       fireEvent.click(screen.getByTitle("History"))
       await act(async () =>
@@ -3489,14 +3853,14 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         )
       )
       await waitFor(() =>
-        expect(screen.getByLabelText("Page title")).toHaveValue(
+        expect(screen.getByLabelText("Heading")).toHaveValue(
           "Restored English"
         )
       )
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-      expect(screen.getByLabelText("Page title")).toHaveValue("Mon fr")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Mon fr")
       await keepBrowserCopy()
-      type("Page title", "Mon fr 2")
+      type("Heading", "Mon fr 2")
       mocks.saveDraft.mockClear()
       await save()
       expect(localizedOf(sent())).toMatchObject({
@@ -3506,7 +3870,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       })
       // The restored language was reloaded, so it adopts the refreshed base.
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
-      type("Page title", "After restore")
+      type("Heading", "After restore")
       mocks.saveDraft.mockClear()
       await save()
       expect(localizedOf(sent())).toMatchObject({
@@ -3533,15 +3897,15 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           draftGeneration: 4,
           sharedDraftGeneration: 4,
         })
-      type("Page title", "One")
+      type("Heading", "One")
       await save()
-      type("Page title", "Two")
+      type("Heading", "Two")
       await save()
       expect(localizedOf(sent(0))).toMatchObject({ expectedGeneration: 2 })
       expect(localizedOf(sent(1))).toMatchObject({ expectedGeneration: 3 })
       // The refresh of save one arrives last.
       view.rerender(tab(pageOf("One"), states({ en: 3 })))
-      type("Page title", "Three")
+      type("Heading", "Three")
       await save()
       expect(localizedOf(sent(2))).toMatchObject({ expectedGeneration: 4 })
     }
@@ -3553,7 +3917,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     async () => {
       const view = render(tab(pageOf("About"), states({})))
       // Our own save first; its refresh has not arrived.
-      type("Page title", "Saved here")
+      type("Heading", "Saved here")
       await save()
       fireEvent.click(screen.getByTitle("History"))
       expect(mocks.slotProps.at(-1)!.readSnapshotRestore!()).toEqual({
@@ -3602,7 +3966,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       seoOgDescription: "",
       seoOgImage: "/recovered-social.png",
       sharedFieldValues: {},
-      localizedFieldValues: {},
+      localizedFieldValues: { heading: headingDoc("My recovered words") },
       base,
     })
     const restore = async () =>
@@ -3729,7 +4093,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       blockProfile([]),
       async () => {
         const first = render(tab(pageOf("About"), states({ en: 5, shared: 6 })))
-        type("Page title", "My recovered words")
+        type("Heading", "My recovered words")
         act(() => window.dispatchEvent(new Event("pagehide")))
         expect(readRecoveryDraft(pageId, "en")?.base).toEqual({
           draftGeneration: 5,
@@ -3757,7 +4121,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         const view = render(
           tab(pageOf("About", "Bonjour"), states({ en: 5, shared: 6, fr: 1 }))
         )
-        type("Page title", "Unsaved English")
+        type("Heading", "Unsaved English")
         view.rerender(
           tab(
             pageOf("Their title", "Bonjour"),
@@ -3830,14 +4194,14 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           status: "draft",
           slug: "home",
           title: "Home",
-          content: { en: { title: "Home", blocks: [] } },
+          content: { en: { title: "Home", heading: headingDoc("Home"), blocks: [] } },
         })
         const id = await owner.mutation(api.cms.pages.create, {
           pageType: "page",
           status: "draft",
           slug: "about",
           title: "About",
-          content: { en: { title: "About", blocks: [] } },
+          content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
         })
         await t.run(async (ctx) => {
           await ctx.db.insert("siteSettings", {
@@ -3946,6 +4310,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             lifecycleGeneration: 3,
           }),
           title: "Their title",
+          localizedFieldValues: { heading: headingDoc("Their title") },
         } as never)
         render(tab(pageOf("Their title"), states({ en: 5, shared: 6 })))
         await restore()
@@ -4025,15 +4390,15 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           status: "draft",
           slug: "about",
           content: {
-            en: { title: "Their title", blocks: [] },
-            fr: { title: "Bonjour", blocks: [] },
-            de: { title: "Guten Tag", blocks: [] },
+            en: { title: "Their title", heading: headingDoc("Their title"), blocks: [] },
+            fr: { title: "Bonjour", heading: headingDoc("Bonjour"), blocks: [] },
+            de: { title: "Guten Tag", heading: headingDoc("Guten Tag"), blocks: [] },
           },
         })
         let content = {
-          en: { title: "Their title", blocks: [] },
-          fr: { title: "Bonjour", blocks: [] },
-          de: { title: "Guten Tag", blocks: [] },
+          en: { title: "Their title", heading: headingDoc("Their title"), blocks: [] },
+          fr: { title: "Bonjour", heading: headingDoc("Bonjour"), blocks: [] },
+          de: { title: "Guten Tag", heading: headingDoc("Guten Tag"), blocks: [] },
         }
         let pub = {
           authority: "snapshot_active" as const,
@@ -4140,6 +4505,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           }),
           savedAt: 1500,
           title: which === 6 ? "Their title" : "My recovered words",
+          localizedFieldValues: { heading: headingDoc(which === 6 ? "Their title" : "My recovered words") },
           seoOgImage: "",
         } as never)
         if (which === 5)
@@ -4152,6 +4518,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             savedAt: 1500,
             locale: "fr",
             title: "French recovered",
+            localizedFieldValues: { heading: headingDoc("French recovered") },
             slug: "bonjour",
             seoOgImage: "/recovered-social.png",
           } as never)
@@ -4182,7 +4549,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             })
             await ctx.db.patch("pageLocaleDrafts", draft!._id, {
               generation: draft!.generation + 1,
-              content: { title: "History " + locale, blocks: [] },
+              content: { title: "History " + locale, heading: headingDoc("History " + locale), blocks: [] },
             })
             await ctx.db.patch("pageSharedDrafts", shared!._id, {
               generation: 7,
@@ -4199,7 +4566,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           }
           content = {
             ...content,
-            [locale]: { title: "History " + locale, blocks: [] },
+            [locale]: { title: "History " + locale, heading: headingDoc("History " + locale), blocks: [] },
           }
           updatedAt = 3000
           return {
@@ -4239,7 +4606,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             await act(async () => release())
             view.rerender(<PageEditor {...props()} />)
             await waitFor(() =>
-              expect(screen.getByLabelText("Page title")).toHaveValue(
+              expect(screen.getByLabelText("Heading")).toHaveValue(
                 "French recovered"
               )
             )
@@ -4281,7 +4648,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
               expect(mocks.snapshotRestore).toHaveBeenCalledOnce()
               view.rerender(<PageEditor {...props()} />)
               await waitFor(() =>
-                expect(screen.getByLabelText("Page title")).toHaveValue(
+                expect(screen.getByLabelText("Heading")).toHaveValue(
                   which === 6 ? "History en" : "History fr"
                 )
               )
@@ -4293,7 +4660,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
                 expect(
                   seam.mock.calls.at(-1)![0].retainedSharedDraft
                 ).toBeUndefined()
-              } else type("Page title", "After History")
+              } else type("Heading", "After History")
             }
             if (which === 3) {
               clock.mockReturnValue(4000)
@@ -4325,7 +4692,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             }
             if (which === 7) {
               language(/français/i)
-              type("Page title", "Fresh French")
+              type("Heading", "Fresh French")
             }
           }
           const before = await rows()
@@ -4552,7 +4919,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         await act(async () =>
           fireEvent.click(screen.getByRole("button", { name: "Restore" }))
         )
-        expect(screen.getByLabelText("Page title")).toHaveValue(
+        expect(screen.getByLabelText("Heading")).toHaveValue(
           "My unsaved words"
         )
         view.rerender(tab(pageOf("Newest"), states({ en: 9, shared: 6 })))
@@ -4645,7 +5012,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         async () => {
           writeRecoveryDraft(pageId, copy("My unsaved words"))
           render(tab(pageOf("About"), states({})))
-          type("Page title", "Typing while the bar waits")
+          type("Heading", "Typing while the bar waits")
           await save()
           expect(toast.error).not.toHaveBeenCalled()
           const alert = refusalAlert()
@@ -4662,7 +5029,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         async (choice) => {
           writeRecoveryDraft(pageId, copy("My unsaved words"))
           render(tab(pageOf("About"), states({})))
-          type("Page title", "Typing while the bar waits")
+          type("Heading", "Typing while the bar waits")
           await save()
           expect(refusalAlert()).toBeDefined()
           await act(async () =>
@@ -4672,7 +5039,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             screen.queryByRole("button", { name: "Restore" })
           ).not.toBeInTheDocument()
           expect(screen.queryByText(refusal)).not.toBeInTheDocument()
-          type("Page title", "Saved after the choice")
+          type("Heading", "Saved after the choice")
           await save()
           expect(mocks.saveDraft).toHaveBeenCalledOnce()
           expect(screen.queryByText(refusal)).not.toBeInTheDocument()
@@ -4685,13 +5052,13 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         async () => {
           writeRecoveryDraft(pageId, copy("My unsaved words"))
           render(tab(pageOf("About"), states({})))
-          type("Page title", "Typing while the bar waits")
+          type("Heading", "Typing while the bar waits")
           expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
           expect(screen.queryByText(/to save\)$/)).not.toBeInTheDocument()
           await act(async () =>
             fireEvent.click(screen.getByRole("button", { name: "Discard" }))
           )
-          type("Page title", "Typing after the choice")
+          type("Heading", "Typing after the choice")
           expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
           expect(screen.getByText(/to save\)$/)).toBeInTheDocument()
         }
@@ -4704,7 +5071,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     blockProfile([]),
     async () => {
       const view = render(tab(pageOf("About"), states({})))
-      type("Page title", "One")
+      type("Heading", "One")
       await save()
       // Refresh with our own result.
       view.rerender(tab(pageOf("One"), states({ en: 3 })))
@@ -4713,7 +5080,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         draftGeneration: 4,
         sharedDraftGeneration: 4,
       })
-      type("Page title", "Two")
+      type("Heading", "Two")
       await save()
       expect(localizedOf(sent())).toMatchObject({ expectedGeneration: 3 })
       view.rerender(tab(pageOf("Two"), states({ en: 4 })))
@@ -4769,7 +5136,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       }
       render(tab(pageOf("About", "Brouillon"), states({ fr: 5 })))
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-      type("Page title", "Mon fr")
+      type("Heading", "Mon fr")
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
       await act(async () =>
         fireEvent.click(
@@ -4781,7 +5148,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       expect(mocks.refresh).not.toHaveBeenCalled()
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
       // The revisit loads from the payload, not from the cached buffer.
-      expect(screen.getByLabelText("Page title")).toHaveValue("Brouillon")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Brouillon")
       // The browser copy of the old typing is a separate, explicit choice.
       await act(async () =>
         fireEvent.click(screen.getByRole("button", { name: "Discard" }))
@@ -4793,14 +5160,14 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         new ConvexError("PAGE_LOCALE_DRAFT_STALE")
       )
       mocks.confirm.mockResolvedValueOnce(false)
-      type("Page title", "Nouveau")
+      type("Heading", "Nouveau")
       await save()
       expect(localizedOf(sent())).toMatchObject({
         locale: "fr",
         expectedGeneration: 5,
       })
       expect(toast.error).toHaveBeenCalledWith("This page changed elsewhere")
-      expect(screen.getByLabelText("Page title")).toHaveValue("Nouveau")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Nouveau")
       expect(mocks.refresh).not.toHaveBeenCalled()
     }
   )
@@ -4837,8 +5204,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         const read = mocks.translation!.readSourceContent("fr")
         expect(read.title).toBe("Leur fr")
         fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-        expect(screen.getByLabelText("Page title")).toHaveValue("Leur fr")
-        type("Page title", "Après leur fr")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Leur fr")
+        type("Heading", "Après leur fr")
         await save()
         expect(localizedOf(sent())).toMatchObject({
           locale: "fr",
@@ -4853,14 +5220,14 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       async () => {
         const { props, view } = mountWithTranslation()
         fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-        type("Page title", "Mon fr")
+        type("Heading", "Mon fr")
         fireEvent.click(screen.getByRole("tab", { name: /english/i }))
         view.rerender(props(pageOf("About", "Leur fr"), states({ fr: 6 })))
         mocks.translation!.readSourceContent("fr")
         fireEvent.click(screen.getByRole("tab", { name: /français/i }))
         await keepBrowserCopy()
-        expect(screen.getByLabelText("Page title")).toHaveValue("Mon fr")
-        type("Page title", "Mon fr 2")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Mon fr")
+        type("Heading", "Mon fr 2")
         await save()
         expect(localizedOf(sent())).toMatchObject({
           locale: "fr",
@@ -4876,7 +5243,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         const { props, view } = mountWithTranslation()
         view.rerender(props(pageOf("About", "Leur fr"), states({ fr: 6 })))
         mocks.translation!.storeDraft("fr", {
-          title: "Traduit",
+          title: "Traduit", heading: headingDoc("Traduit"),
           slug: "traduit",
           slugLinked: false,
           metaTitle: "",
@@ -4885,8 +5252,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           localizedFieldValues: {},
         })
         fireEvent.click(screen.getByRole("tab", { name: /français/i }))
-        expect(screen.getByLabelText("Page title")).toHaveValue("Traduit")
-        type("Page title", "Traduit 2")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Traduit")
+        type("Heading", "Traduit 2")
         await save()
         expect(localizedOf(sent())).toMatchObject({
           locale: "fr",
@@ -4939,7 +5306,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       return reload
     }
     const typeFrench = () => {
-      type("Page title", "Mon titre")
+      type("Heading", "Mon titre")
       fireEvent.click(screen.getByTitle("SEO"))
       act(() => mocks.seoProps!.onMetaTitleChange("Mon méta"))
     }
@@ -4963,11 +5330,11 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         expect(mocks.refresh).toHaveBeenCalledOnce()
         view.rerender(translated())
         expect(openLocale()).toBe("fr")
-        expect(screen.getByLabelText("Page title")).toHaveValue("Traduit")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Traduit")
         expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
         expect(screen.queryByRole("button", { name: "Restore" })).toBeNull()
         // The reloaded tab saves on the translation's generation.
-        type("Page title", "Traduit 2")
+        type("Heading", "Traduit 2")
         await save()
         expect(localizedOf(sent())).toMatchObject({
           locale: "fr",
@@ -5012,7 +5379,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     // The live buffer, read before any browser copy could be restored.
     function expectFrenchKept() {
       expect(openLocale()).toBe("fr")
-      expect(screen.getByLabelText("Page title")).toHaveValue("Mon titre")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Mon titre")
       fireEvent.click(screen.getByTitle("SEO"))
       expect(mocks.seoProps!.metaTitle).toBe("Mon méta")
       expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
@@ -5028,7 +5395,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       await save()
       expect(mocks.saveDraft).not.toHaveBeenCalled()
       expect(toast.error).toHaveBeenCalledWith("This page changed elsewhere")
-      expect(screen.getByLabelText("Page title")).toHaveValue("Mon titre")
+      expect(screen.getByLabelText("Heading")).toHaveValue("Mon titre")
     }
 
     test.each([
@@ -5037,7 +5404,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         async () => {
           const reload = await pressAccept()
           // English typed while the Accept waits.
-          type("Page title", "About 2")
+          type("Heading", "About 2")
           return reload
         },
       ],
@@ -5045,7 +5412,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         "the target tab",
         async () => {
           // English typed before, kept unsaved in its tab.
-          type("Page title", "About 2")
+          type("Heading", "About 2")
           openTab(french)
           return pressAccept()
         },
@@ -5060,13 +5427,13 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         view.rerender(translated())
         expect(openLocale()).toBe("fr")
         expect(urlLocale()).toBe("fr")
-        expect(screen.getByLabelText("Page title")).toHaveValue("Traduit")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Traduit")
         expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
         openTab(english)
-        expect(screen.getByLabelText("Page title")).toHaveValue("About 2")
+        expect(screen.getByLabelText("Heading")).toHaveValue("About 2")
         expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
         await keepBrowserCopy()
-        expect(screen.getByLabelText("Page title")).toHaveValue("About 2")
+        expect(screen.getByLabelText("Heading")).toHaveValue("About 2")
       }
     )
 
@@ -5084,7 +5451,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         view.rerender(translated())
         expect(openLocale()).toBe("fr")
         expect(urlLocale()).toBe("fr")
-        expect(screen.getByLabelText("Page title")).toHaveValue("Traduit")
+        expect(screen.getByLabelText("Heading")).toHaveValue("Traduit")
         expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
       }
     )
@@ -5145,12 +5512,12 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     blockProfile([]),
     async (timing) => {
       const block = {
-        ...createSampleBlock("hero-with-image"),
+        ...createSampleBlock("features-icon-grid"),
         id: "f1-block",
       }
       const source = {
         ...page(),
-        content: { en: { title: "About", blocks: [block] } },
+        content: { en: { title: "About", heading: headingDoc("About"), blocks: [block] } },
       } as Page
       const actual = pageSaveHook.usePageSave
       let release!: () => void
@@ -5171,7 +5538,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         )
       const view = render(tab(source, states({})))
       try {
-        type("Page title", "Older title")
+        type("Heading", "Older title")
         let saving!: Promise<unknown>
         act(() => {
           saving = Promise.resolve(mocks.blockProps.at(-1)!.onSave())
@@ -5185,7 +5552,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           )
         if (timing === "rendered") {
           act(() => newer())
-          type("Page title", "Newer title")
+          type("Heading", "Newer title")
           await act(async () => {
             release()
             await saving
@@ -5205,7 +5572,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
             .eyebrow
         ).toBe("Newer eyebrow")
         if (timing === "rendered")
-          expect(screen.getByLabelText("Page title")).toHaveValue("Newer title")
+          expect(screen.getByLabelText("Heading")).toHaveValue("Newer title")
         act(() => window.dispatchEvent(new Event("pagehide")))
         const copy = readRecoveryDraft(pageId, "en")!
         expect(
@@ -5274,16 +5641,16 @@ describe("per-language identifier intent boundaries", () => {
         slug: "contact-2",
         localizedSlugs: { fr: "contact-2" },
         content: {
-          en: { title: "Contact", blocks: [] },
-          fr: { title: "Contact", blocks: [] },
+          en: { title: "Contact", heading: headingDoc("Contact"), blocks: [] },
+          fr: { title: "Contact", heading: headingDoc("Contact"), blocks: [] },
         },
       } as Page
       const typedLocale = boundary === "saved target" ? other : locale
-      source.content![typedLocale] = { title: "Typed Match", blocks: [] }
+      source.content![typedLocale] = { title: "Typed Match", heading: headingDoc("Typed Match"), blocks: [] }
       if (typedLocale === "en") source.slug = "typed-match"
       else source.localizedSlugs = { fr: "typed-match" }
       if (boundary === "copy") {
-        source.content![other] = { title: "Copy Source", blocks: [] }
+        source.content![other] = { title: "Copy Source", heading: headingDoc("Copy Source"), blocks: [] }
         if (other === "en") source.slug = "copy-source"
         else source.localizedSlugs = { fr: "copy-source" }
       }
@@ -5415,7 +5782,7 @@ describe("per-language identifier intent boundaries", () => {
             act(() => settings().onTitleChange("Other generated"))
             await switchTo(locale)
           } else if (boundary === "copy") {
-            fireEvent.click(screen.getByTitle("Copy content between locales"))
+            fireEvent.click(screen.getByTitle("Copy content between languages"))
             await act(async () =>
               fireEvent.click(
                 screen.getByRole("button", {
@@ -5437,7 +5804,7 @@ describe("per-language identifier intent boundaries", () => {
               // Exercise the existing neutral host seam; core retains this test
               // while the optional AI producer is absent from its projection.
               const prepared = host.storeDraft(locale, {
-                title: "Translated Contact",
+                title: "Translated Contact", heading: headingDoc("Translated Contact"),
                 slug: "translated-contact",
                 slugLinked: true,
                 metaTitle: "",
@@ -5545,7 +5912,7 @@ describe("round4 loading availability provenance", () => {
         status: "draft",
         slug: "home",
         title: "Home",
-        content: { en: { title: "Home", blocks: [] } },
+        content: { en: { title: "Home", heading: headingDoc("Home"), blocks: [] } },
       })
       await t.run((ctx) =>
         ctx.db.insert("siteSettings", {
@@ -5563,8 +5930,8 @@ describe("round4 loading availability provenance", () => {
         slug: "contact",
         title: "Occupied Contact",
         content: {
-          en: { title: "Occupied Contact", blocks: [] },
-          fr: { title: "Occupied Contact", blocks: [] },
+          en: { title: "Occupied Contact", heading: headingDoc("Occupied Contact"), blocks: [] },
+          fr: { title: "Occupied Contact", heading: headingDoc("Occupied Contact"), blocks: [] },
         },
       })
       const body = {
@@ -5577,8 +5944,8 @@ describe("round4 loading availability provenance", () => {
         slug: "contact",
         title: "Contact",
         content: {
-          en: { title: "Contact", blocks: [body] },
-          fr: { title: "Contact", blocks: [body] },
+          en: { title: "Contact", heading: headingDoc("Contact"), blocks: [body] },
+          fr: { title: "Contact", heading: headingDoc("Contact"), blocks: [body] },
         },
       })
       const initial = (await owner.query(api.cms.pages.getForEdit, { id }))!

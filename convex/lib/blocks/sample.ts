@@ -232,24 +232,31 @@ export function hasCuratedPreview(type: BlockType): boolean {
 
 /**
  * Build a filled, schema-valid sample block of the given type with a fresh id.
+ * `locale` applies the descriptor's `localizedSample` copy for that language.
  * Output shape matches `createDefaultBlock` (`{ id, type, enabled, primary,
  * items? }`); the value passes `blockValidator` and each rich-text field passes
  * its profile.
  */
 export function createSampleBlock<T extends BlockType = BlockType>(
-  type: T
+  type: T,
+  options: { locale?: string } = {}
 ): Extract<Block, { type: T }> {
   const def = readBlockDefinition(type)
   if (!def) throw new Error(`Block type is not registered: ${String(type)}`)
   const preview = (def as { preview?: PreviewOverride }).preview
+  const primary =
+    preview?.primary !== undefined
+      ? structuredClone(preview.primary)
+      : sampleValue(def.primary, "primary", 0)
+  // Copy written for one language (the tab the block is added in), keyed by
+  // base language: "fr-CA" reads "fr". Other languages keep the sample.
+  const language = options.locale?.split("-")[0]?.toLowerCase()
+  const localized = language ? def.localizedSample?.[language] : undefined
   const block: Record<string, unknown> = {
     id: crypto.randomUUID(),
     type,
     enabled: true,
-    primary:
-      preview?.primary !== undefined
-        ? structuredClone(preview.primary)
-        : sampleValue(def.primary, "primary", 0),
+    primary: localized ? { ...(primary as object), ...localized } : primary,
   }
   if (def.items !== undefined) {
     block.items =

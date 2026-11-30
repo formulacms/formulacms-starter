@@ -1,11 +1,12 @@
 import { ConvexError } from "convex/values"
 
 /** Which notice a failed Help answer shows. */
-export type HelpErrorKind = "unreachable" | "busy" | "refused" | "missing" | "other"
+export type HelpErrorKind = "unreachable" | "busy" | "refused" | "missing" | "other" | "modelUnavailable"
 
 // Categories of the AI execution contract (`lib/ai/execution-contract.ts`).
 // Written out here: the admin shell must not import the AI runtime library.
 const KIND_BY_CATEGORY: Readonly<Record<string, HelpErrorKind>> = {
+  MODEL_UNAVAILABLE: "modelUnavailable",
   PROVIDER_UNAVAILABLE: "unreachable",
   TIMEOUT: "unreachable",
   RATE_LIMITED: "busy",

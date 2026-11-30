@@ -42,6 +42,8 @@ export type ReferenceCard = {
   title: string
   /** Code-owned fallback only; UI may translate without changing owner text. */
   titleFallback?: "untitled"
+  /** Admin-only address for distinguishing pages with the same Heading. */
+  address?: string
   subtitle?: string
   href?: string
   imageMediaId?: Id<"media">
@@ -95,6 +97,12 @@ export type DescriptorFieldMap = Record<string, DescriptorField>
  * complexity, not the other way around.
  */
 export type ContentTypeCapabilities = {
+  /** Can be created by Page creator from title, slug, heading, metadata and blocks. */
+  aiPageCreation: boolean
+
+  /** Owns the localized rich Heading and its derived plain title. */
+  pageHeading: boolean
+
   /**
    * `content[locale].blocks[]` — long-form block-composed body. The three
    * current page-type flavors all set this; a pure reference target

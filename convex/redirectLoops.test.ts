@@ -41,7 +41,7 @@ type Rule = {
 }
 
 function create(app: App, rule: Rule) {
-  return app.owner.mutation(api.cms.redirects.create, { statusCode: 301, ...rule })
+  return app.owner.mutation(api.cms.redirects.create, { statusCode: 301, ...rule, locale: rule.locale ?? "en" })
 }
 
 // Direct writes represent already-stored bad rules, not a new mutation API.
@@ -58,7 +58,8 @@ async function seedRules({ t }: App, rules: Rule[]) {
   })
 }
 
-async function expectRefusal(app: App, rule: Rule, code = "REDIRECT_LOOP") {
+// B77, owner-approved prototype v3 (2026-11-25): non-page targets refuse before the loop walk.
+async function expectRefusal(app: App, rule: Rule, code = "REDIRECT_TARGET_UNAVAILABLE") {
   const rows = () => app.t.run((ctx) => ctx.db.query("redirects").take(100))
   const before = await rows()
   const recordPublicChange = vi.spyOn(freshness, "recordPublicChange")
@@ -75,6 +76,31 @@ async function expectRefusal(app: App, rule: Rule, code = "REDIRECT_LOOP") {
   }
 }
 
+async function publishDestination({ owner }: App, slug: string, locale: string) {
+  const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
+  if (!settings?.homePageId) {
+    const homePageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      content: { en: { title: "Home", blocks: [] } },
+    })
+    await owner.run(async (ctx) => {
+      if (settings) await ctx.db.patch("siteSettings", settings._id, { homePageId })
+      else await ctx.db.insert("siteSettings", {
+        siteName: "Redirect fixture", siteUrl: "", defaultLocale: "en",
+        enabledLocales: ["en"], homePageId, updatedAt: 1,
+      })
+    })
+  }
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug, title: slug, defaultLocale: "en",
+    content: { en: { title: slug, blocks: [] }, ...(locale === "fr" ? { fr: { title: slug, blocks: [] } } : {}) },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale, expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+    expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+}
+
 function seedPage({ t }: App) {
   return t.run((ctx) => ctx.db.insert("pages", {
     pageType: "page",
@@ -86,14 +112,14 @@ function seedPage({ t }: App) {
   }))
 }
 
-describe("redirect loop save refusal", () => {
+describe("redirect admission with legacy loop fixtures", () => {
   test.each([
     ["en", 2], ["en", 3], ["fr", 2], ["fr", 3],
-  ] as const)("refuses a %s %i-hop loop", async (locale, hops) => {
+  ] as const)("admission refuses a non-page target closing a %s %i-hop legacy loop", async (locale, hops) => {
     const app = await setup()
-    await create(app, { fromPath: "/a", toPath: "/b", locale })
+    await seedRules(app, [{ fromPath: "/a", toPath: "/b", locale }])
     if (hops === 3) {
-      await create(app, { fromPath: "/b", toPath: "/c", locale })
+      await seedRules(app, [{ fromPath: "/b", toPath: "/c", locale }])
     }
     await expectRefusal(app, {
       fromPath: hops === 2 ? "/b" : "/c", toPath: "/a", locale,
@@ -102,13 +128,15 @@ describe("redirect loop save refusal", () => {
 
   test("allows the same paths in different languages", async () => {
     const app = await setup()
+    await publishDestination(app, "b", "en")
+    await publishDestination(app, "a", "fr")
     await create(app, { fromPath: "/a", toPath: "/b", locale: "en" })
     await expect(create(app, {
       fromPath: "/b", toPath: "/a", locale: "fr",
     })).resolves.toBeDefined()
   })
 
-  test("refuses a chain entering an existing loop", async () => {
+  test("admission refuses a non-page target entering an existing loop", async () => {
     const app = await setup()
     await seedRules(app, [
       { fromPath: "/b", toPath: "/c", locale: "en" },
@@ -117,10 +145,12 @@ describe("redirect loop save refusal", () => {
     await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
   })
 
-  test("saves a valid chain and resolve still returns each single hop", async () => {
+  test("a stored legacy chain still resolves each single hop", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/a", toPath: "/b", locale: "en" })
-    await create(app, { fromPath: "/b", toPath: "/c", locale: "en", statusCode: 302 })
+    await seedRules(app, [
+      { fromPath: "/a", toPath: "/b", locale: "en" },
+      { fromPath: "/b", toPath: "/c", locale: "en", statusCode: 302 },
+    ])
     for (const [path, destination, statusCode] of [
       ["/a", "/b", 301], ["/b", "/c", 302],
     ] as const) {
@@ -133,152 +163,154 @@ describe("redirect loop save refusal", () => {
   test.each(["en", "fr"])("refuses normalized same paths with %s", async (locale) => {
     const app = await setup()
     await expectRefusal(app, {
-      fromPath: " /a/ ", toPath: " /a ", locale,
-    }, "REDIRECT_SAME_PATH")
+      fromPath: "/a/", toPath: "/a", locale,
+    })
   })
 
-  test("drops query, hash and trailing slash before matching the next hop", async () => {
+  test("refuses query, hash and trailing slash targets before walking a legacy chain", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/b", toPath: "/a", locale: "en" })
+    await seedRules(app, [{ fromPath: "/b", toPath: "/a", locale: "en" }])
     await expectRefusal(app, {
       fromPath: "/a", toPath: "/b/?x=1#details", locale: "en",
     })
   })
 
-  test("collapses repeated slashes before matching the next hop", async () => {
+  test("refuses a non-page repeated-slash target before walking a legacy chain", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/news/b", toPath: "/a", locale: "en" })
+    await seedRules(app, [{ fromPath: "/news/b", toPath: "/a", locale: "en" }])
     await expectRefusal(app, {
       fromPath: "/a", toPath: "/news//b", locale: "en",
     })
   })
 
-  test("refuses a loop crossing French and English", async () => {
+  test("refuses an absolute cross-language destination", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/b", toPath: `${SITE_URL}/a`, locale: "fr" })
-    await expectRefusal(app, { fromPath: "/a", toPath: "/fr/b", locale: "en" })
+    await expectRefusal(app, {
+      fromPath: "/b", toPath: `${SITE_URL}/a`, locale: "fr",
+    }, "REDIRECT_DESTINATION_EXTERNAL")
   })
 
   test.each([`${SITE_URL}/a`, "//example.test/a"])(
-    "refuses a loop through same-site absolute URL %s", async (toPath) => {
+    "refuses same-site absolute destination %s", async (toPath) => {
       const app = await setup()
-      await create(app, { fromPath: "/b", toPath, locale: "en" })
-      await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
+      await expectRefusal(app, {
+        fromPath: "/b", toPath, locale: "en",
+      }, "REDIRECT_DESTINATION_EXTERNAL")
     }
   )
 
-  test("ends the walk at another origin", async () => {
+  test("refuses a new non-page target while withholding a legacy external destination", async () => {
     const app = await setup()
-    await create(app, {
+    await seedRules(app, [{
       fromPath: "/b", toPath: "https://other.test/a", locale: "en",
-    })
-    await expect(create(app, {
-      fromPath: "/a", toPath: "/b", locale: "en",
-    })).resolves.toBeDefined()
+    }])
+    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/b", locale: "en", languageVersion: 0,
+    })).resolves.toBeNull()
   })
 
-  test("allows an English protocol-relative destination at another origin", async () => {
+  test.each(["en", "fr"])("refuses protocol-relative destinations in %s", async (locale) => {
     const app = await setup()
-    await expect(create(app, {
-      fromPath: "/a", toPath: "//other.test/a", locale: "en",
-    })).resolves.toBeDefined()
+    for (const toPath of ["//other.test/a", "//example.test/b"]) {
+      await expectRefusal(app, {
+        fromPath: "/a", toPath, locale,
+      }, "REDIRECT_DESTINATION_EXTERNAL")
+    }
   })
 
-  test("refuses an English loop through a same-origin protocol-relative destination", async () => {
-    const app = await setup()
-    await create(app, { fromPath: "/b", toPath: "/a", locale: "en" })
-    await expectRefusal(app, {
-      fromPath: "/a", toPath: "//example.test/b", locale: "en",
-    })
-  })
-
-  test("refuses a French loop through a protocol-relative internal path", async () => {
-    const app = await setup()
-    await create(app, {
-      fromPath: "/example.test/b", toPath: "/a", locale: "fr",
-    })
-    await expectRefusal(app, {
-      fromPath: "/a", toPath: "//example.test/b", locale: "fr",
-    })
-  })
-
-  test("a malformed site URL cannot establish a same-site destination", async () => {
+  test("a malformed site URL never permits an absolute destination", async () => {
     const app = await setup()
     await app.t.run(async (ctx) => {
       const settings = await ctx.db.query("siteSettings").first()
       await ctx.db.patch("siteSettings", settings!._id, { siteUrl: "not a URL" })
     })
-    await create(app, { fromPath: "/b", toPath: `${SITE_URL}/a`, locale: "en" })
-    await expect(create(app, {
-      fromPath: "/a", toPath: "/b", locale: "en",
-    })).resolves.toBeDefined()
+    await expectRefusal(app, {
+      fromPath: "/b", toPath: `${SITE_URL}/a`, locale: "en",
+    }, "REDIRECT_DESTINATION_EXTERNAL")
   })
 
-  test("a toPageId destination ends the walk under snapshot authority", async () => {
+  test("a stored toPageId does not make its redirect source an admissible destination", async () => {
     const app = await setup()
     const toPageId = await seedPage(app)
-    await expect(create(app, {
-      fromPath: "/a", toPageId, locale: "en",
-    })).resolves.toBeDefined()
+    await seedRules(app, [{ fromPath: "/b", toPageId, locale: "en" }])
+    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/b", locale: "en", languageVersion: 0,
+    })).resolves.toBeNull()
   })
 
-  test("a legacy toPageId URL continues the walk", async () => {
+  test("legacy page destinations remain inadmissible for new rules", async () => {
     const app = await setup("legacy")
     const toPageId = await seedPage(app)
-    await create(app, { fromPath: "/b", toPageId, locale: "en" })
+    await seedRules(app, [{ fromPath: "/b", toPageId, locale: "en" }])
     await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/b", locale: "en", languageVersion: 0,
+    })).resolves.toEqual({ destination: "/a", statusCode: 301 })
   })
 
-  test("a missing legacy page with no path ends the walk", async () => {
+  test("a missing legacy page cannot admit a new rule", async () => {
     const app = await setup("legacy")
     const toPageId = await seedPage(app)
     await app.t.run((ctx) => ctx.db.delete("pages", toPageId))
     await seedRules(app, [{ fromPath: "/b", toPageId, locale: "en" }])
-    await expect(create(app, {
-      fromPath: "/a", toPath: "/b", locale: "en",
-    })).resolves.toBeDefined()
+    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "en" })
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/b", locale: "en", languageVersion: 0,
+    })).resolves.toBeNull()
   })
 
-  test.each(["en", "fr"])("refuses an unscoped rule closing a loop in %s", async (locale) => {
+  test.each(["en", "fr"])("refuses an unscoped proposal before walking a loop in %s", async (locale) => {
     const app = await setup()
-    await create(app, { fromPath: "/b", toPath: "/a", locale })
-    await expectRefusal(app, { fromPath: "/a", toPath: "/b" })
+    await seedRules(app, [{ fromPath: "/b", toPath: "/a", locale }])
+    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "" }, "REDIRECT_LOCALE_REQUIRED")
   })
 
-  test("an exact-language rule shadows an unscoped start", async () => {
+  test("an unscoped stored start still blocks a duplicate scoped path", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/a", toPath: "/safe", locale: "en" })
-    await create(app, { fromPath: "/b", toPath: "/a", locale: "en" })
-    await expect(create(app, { fromPath: "/a", toPath: "/b" })).resolves.toBeDefined()
+    await seedRules(app, [{ fromPath: "/a", toPath: "/safe" }])
+    await publishDestination(app, "target", "fr")
+    await expect(create(app, { fromPath: "/a", toPath: "/target", locale: "fr" })).rejects.toThrow("REDIRECT_EXISTS")
   })
 
-  test("an unscoped stored rule is used as a fallback in a language walk", async () => {
+  test("duplicate checking retains the exact-language rule", async () => {
     const app = await setup()
-    await create(app, { fromPath: "/b", toPath: "/a" })
-    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "fr" })
+    await seedRules(app, [{ fromPath: "/a", toPath: "/safe", locale: "en" }])
+    await seedRules(app, [{ fromPath: "/b", toPath: "/a", locale: "en" }])
+    await publishDestination(app, "target", "en")
+    await expect(create(app, { fromPath: "/a", toPath: "/target", locale: "en" })).rejects.toThrow("REDIRECT_EXISTS")
   })
 
-  test("an exact-language rule shadows an unscoped proposal mid-walk", async () => {
+  test("admission refuses non-page targets; legacy resolution retains the unscoped fallback", async () => {
     const app = await setup("legacy")
-    await create(app, { fromPath: "/a", toPath: "/safe", locale: "fr" })
-    await expect(create(app, {
+    await seedRules(app, [{ fromPath: "/b", toPath: "/a" }])
+    await expectRefusal(app, { fromPath: "/a", toPath: "/b", locale: "fr" })
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/b", locale: "fr", languageVersion: 0,
+    })).resolves.toEqual({ destination: "/fr/a", statusCode: 301 })
+  })
+
+  test("refuses a same-site absolute address even when a French rule would end the walk", async () => {
+    const app = await setup("legacy")
+    await seedRules(app, [{ fromPath: "/a", toPath: "/safe", locale: "fr" }])
+    await expectRefusal(app, {
       fromPath: "/a", toPath: `${SITE_URL}/fr/a`,
-    })).resolves.toBeDefined()
+    }, "REDIRECT_DESTINATION_EXTERNAL")
     await expect(app.t.query(api.cms.redirects.resolve, {
       path: "/a", locale: "fr", languageVersion: 0,
     })).resolves.toEqual({ destination: "/fr/safe", statusCode: 301 })
   })
 
-  test.each([32, 33])("%i-hop boundary counts the proposed rule", async (hops) => {
+  test.each([32, 33])("admission refuses a non-page target before the %i-hop boundary; legacy hops still resolve", async (hops) => {
     const app = await setup()
     await seedRules(app, Array.from({ length: hops - 1 }, (_, i) => ({
       fromPath: `/hop-${i + 1}`, toPath: `/hop-${i + 2}`, locale: "en",
     })))
     const rule = { fromPath: "/hop-0", toPath: "/hop-1", locale: "en" }
-    if (hops === 33) {
-      await expectRefusal(app, rule, "REDIRECT_CHAIN_TOO_LONG")
-    } else {
-      await expect(create(app, rule)).resolves.toBeDefined()
-    }
+    await expectRefusal(app, rule)
+    await expect(app.t.query(api.cms.redirects.resolve, {
+      path: "/hop-1", locale: "en", languageVersion: 0,
+    })).resolves.toEqual({ destination: "/hop-2", statusCode: 301 })
   })
 })

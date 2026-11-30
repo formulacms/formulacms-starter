@@ -3,7 +3,11 @@
 // convex/lib/agents/registry.ts; the DB (`agentConfigs`) stores only overrides.
 import { v, ConvexError } from "convex/values"
 import { mutation, query } from "../_generated/server"
-import { requireOwnerAndOptionalModule } from "../lib/modules/state"
+import {
+  requireOwnerAndOptionalModule,
+  resolveOptionalModuleGuardState,
+} from "../lib/modules/state"
+import { requireOperationAccess } from "../lib/access/policy"
 import {
   AGENTS,
   requiredUserPlaceholders,
@@ -24,12 +28,14 @@ import type { TaskProfile } from "../../lib/ai/execution-contract"
 const agentLiteral = v.union(
   v.literal("translation"),
   v.literal("content"),
+  v.literal("page-creator"),
   v.literal("help-assistant")
 )
 const presetValidator = v.object({ label: v.string(), body: v.string() })
 
 export const AGENT_TASK_PROFILES = {
   translation: ["mechanical-translation", "brand-translation"],
+  "page-creator": ["page-creation"],
   content: ["editorial-copy", "structured-outline-meta"],
   "help-assistant": ["grounded-help"],
 } as const satisfies Record<AgentId, readonly TaskProfile[]>
@@ -117,18 +123,22 @@ export const listAgents = query({
   },
 })
 
-/** Public-ish: presets only, gated on the F01 operation seam. The editor's
- *  Write/Refine dialogs call this. Returns the effective presets (override
- *  or defaults) for one agent. */
+/** Owner-only presets; no provider connection is needed to read starting text.
+ * Returns null while AI is off so open subscriptions survive module changes. */
 export const getContentPresets = query({
   args: {},
-  returns: v.object({
-    writeBriefs: v.array(presetValidator),
-    refinePresets: v.array(presetValidator),
-    pageBriefs: v.array(presetValidator),
-  }),
+  returns: v.union(
+    v.object({
+      writeBriefs: v.array(presetValidator),
+      refinePresets: v.array(presetValidator),
+      pageBriefs: v.array(presetValidator),
+    }),
+    v.null()
+  ),
   handler: async (ctx) => {
-    await requireOwnerAndOptionalModule(ctx, "ai")
+    await requireOperationAccess(ctx)
+    const guard = await resolveOptionalModuleGuardState(ctx, "ai")
+    if (!guard.effective) return null
     const def = AGENTS.content
     const row = await ctx.db
       .query("agentConfigs")

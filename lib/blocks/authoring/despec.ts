@@ -59,6 +59,7 @@ export function blockTypeToSpec(type: BlockType): BlockSpec {
     description: meta.description,
     icon: meta.icon,
     group: meta.group,
+    ...(def.opensPage !== undefined ? { opensPage: def.opensPage } : {}),
     primary: groupSpecFor(type, def.primary),
     ...(items ? { items } : {}),
     aiHint: {

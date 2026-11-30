@@ -1,3 +1,4 @@
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import type { Buffered } from "./publication-base"
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -36,6 +37,16 @@ export type PrePublishChecklistItem = {
   params?: PrePublishChecklistParams
   field?: string
   locales?: string[]
+  /**
+   * Editor-only (never from the server): the open tab's language has no
+   * version yet. `text` is the final wording in the admin language; `source`
+   * is a language with content to open.
+   */
+  absentLanguage?: AbsentLanguage
+}
+export type AbsentLanguage = {
+  text: string
+  source?: { locale: string; name: string; href: string }
 }
 export type PrePublishChecklist = {
   canPublish: boolean
@@ -59,7 +70,7 @@ export type CopiedLanguageValues = {
   cardExcerpt?: string
 }
 
-export type LocaleDraft = Buffered<{
+export type LocaleDraft = Buffered<PageHeadingContent & {
   removedTitleLinks?: import("@/convex/lib/richtext/write").TitleWriteReport[]
   title: string
   slug: string
@@ -77,7 +88,7 @@ export type LocaleDraft = Buffered<{
   seoOgDescription?: string
   copiedLanguageValues?: CopiedLanguageValues
 }>
-export type PageEditorRecoveryDraft = {
+export type PageEditorRecoveryDraft = PageHeadingContent & {
   /** Optional on read for pre-base v3 payloads; null denotes legacy authority. */
   base?: import("./publication-base").RecoveryBase | null
   removedTitleLinks?: import("@/convex/lib/richtext/write").TitleWriteReport[]

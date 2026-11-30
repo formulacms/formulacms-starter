@@ -24,7 +24,7 @@ export function collectImageStorageIds(
 
 export function applyFreshImageUrls(
   value: unknown,
-  urls: Record<string, string>
+  urls: Record<string, string | null>
 ): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => applyFreshImageUrls(item, urls))
@@ -37,7 +37,8 @@ export function applyFreshImageUrls(
   }
   if (typeof value.storageId === "string") {
     const freshUrl = urls[value.storageId]
-    if (freshUrl) next.url = freshUrl
+    if (freshUrl === null) delete next.url
+    else if (freshUrl) next.url = freshUrl
   }
   return next
 }
@@ -46,11 +47,12 @@ export function applyFreshImageUrls(
  * Replace each image's stored `url` with a fresh one from its `storageId`.
  * `loadUrls` reads the URLs for every distinct id on the page (the caller
  * splits them into groups the batch read accepts). Blocks come back unchanged
- * when there are no images or no URL could be read.
+ * when there are no images or the read failed (an empty result).
+ * Explicit nulls suppress stored URLs for trashed or missing library images.
  */
 export async function refreshBlockImageUrls<T>(
   blocks: T,
-  loadUrls: (storageIds: Id<"_storage">[]) => Promise<Record<string, string>>
+  loadUrls: (storageIds: Id<"_storage">[]) => Promise<Record<string, string | null>>
 ): Promise<T> {
   const ids = new Set<Id<"_storage">>()
   collectImageStorageIds(blocks, ids)

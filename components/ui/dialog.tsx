@@ -56,11 +56,14 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
   const t = useTranslations("accessibility")
+  const returnFocusRef = React.useRef<HTMLElement | null>(null)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -71,6 +74,30 @@ function DialogContent({
           className
         )}
         {...props}
+        onOpenAutoFocus={(event) => {
+          onOpenAutoFocus?.(event)
+          // FocusScope dispatches this before moving focus into the dialog.
+          const activeElement = document.activeElement
+          returnFocusRef.current =
+            activeElement instanceof HTMLElement && activeElement !== document.body
+              ? activeElement
+              : null
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          const target = returnFocusRef.current
+          returnFocusRef.current = null
+          const content = event.currentTarget
+          if (
+            !event.defaultPrevented &&
+            target?.isConnected &&
+            content instanceof HTMLElement &&
+            !content.contains(target)
+          ) {
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }
+        }}
       >
         {children}
         {showCloseButton && (

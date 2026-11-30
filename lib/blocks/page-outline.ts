@@ -1,6 +1,11 @@
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { JSONContent } from "@tiptap/core"
-import type { Block } from "@/convex/lib/blocks"
+import {
+  blockDefs as registeredBlockDefs,
+  readBlockDefinition,
+  type Block,
+} from "@/convex/lib/blocks"
+const blockDefs = registeredBlockDefs
 import { withUniqueBlockRenderIds } from "@/convex/lib/blocks/identity"
 import {
   hasVisibleInlineRichText,
@@ -10,14 +15,14 @@ import { readFieldText } from "@/convex/lib/richtext/transitions"
 import type { FieldAddress } from "@/convex/lib/richtext/contracts"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 
-export type PageHeadingMode = "lead-or-fallback" | "owned" | "section"
+export type PageHeadingMode = "page" | "owned" | "section"
 export type OutlineField = {
   parent?: string
   kind?: "text" | "body"
   profile?: RichTextProfile
 }
 export type BlockOutlineDescriptor = {
-  canOpenPage: boolean
+  opensPage: boolean
   blockTitle?: string
   fields: Record<string, OutlineField>
 }
@@ -25,15 +30,13 @@ export type BlockOutlineDescriptor = {
 /** Display metadata only: these do not adopt title contracts or change writes. */
 export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
   {
+    // Not shipped in the starter; kept as display metadata. It opens the page like every Hero.
     "hero-with-testimonial-overlay": {
-      canOpenPage: true,
-      blockTitle: "primary.title",
-      fields: {
-        "primary.title": {},
-      },
+      opensPage: true,
+      fields: {},
     },
     "faq-accordion-two-column": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.title",
       fields: {
         "primary.title": {},
@@ -46,7 +49,7 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "pricing-tier-cards": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.title",
       fields: {
         "primary.title": {},
@@ -54,7 +57,7 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "starter-steps-numbered": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: {
         "primary.heading": {},
@@ -62,31 +65,34 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "hero-agency": {
-      canOpenPage: true,
-      blockTitle: "primary.title",
+      opensPage: Boolean(
+        (blockDefs as Record<string, { opensPage?: boolean }>)["hero-agency"]
+          ?.opensPage
+      ),
       fields: {
-        "primary.title": {},
         "primary.description": {
-          parent: "primary.title",
+          parent: "page.heading",
           kind: "body",
           profile: "basic",
         },
       },
     },
     "hero-with-image": {
-      canOpenPage: true,
-      blockTitle: "primary.title",
+      opensPage: Boolean(
+        (blockDefs as Record<string, { opensPage?: boolean }>)[
+          "hero-with-image"
+        ]?.opensPage
+      ),
       fields: {
-        "primary.title": {},
         "primary.description": {
-          parent: "primary.title",
+          parent: "page.heading",
           kind: "body",
           profile: "basic",
         },
       },
     },
     "contact-form": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: {
         "primary.heading": {},
@@ -94,12 +100,12 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "cta-band": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: { "primary.heading": {} },
     },
     "faq-simple": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: {
         "primary.heading": {},
@@ -112,7 +118,7 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "features-icon-grid": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: {
         "primary.heading": {},
@@ -126,11 +132,11 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
       },
     },
     "rich-text-body": {
-      canOpenPage: false,
+      opensPage: false,
       fields: { "primary.body": { kind: "body", profile: "full" } },
     },
     "site-search": {
-      canOpenPage: false,
+      opensPage: false,
       blockTitle: "primary.heading",
       fields: { "primary.heading": {} },
     },
@@ -138,20 +144,22 @@ export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
 
 export type BlockFieldOutline = {
   base: number
+  pageHeading?: string
   fields: Record<string, OutlineField>
   block: unknown
 }
 export type PageOutline = {
   mode: PageHeadingMode
   locale: string
-  leadBlockId?: string
-  hostRendersFallbackH1: boolean
+  pageHeading?: string
+  openerBlockId?: string
+  hostRendersHeading: boolean
   baseByBlockId: Record<string, number>
   fieldsByBlockId: Record<string, BlockFieldOutline>
 }
 
 export function pageHeadingModeFor(pageType: string): PageHeadingMode {
-  return pageType === "author" ? "owned" : "lead-or-fallback"
+  return pageType === "author" ? "owned" : "page"
 }
 
 /** Shared by the resolver and zone so hidden/duplicate occurrences cannot disagree. */
@@ -232,6 +240,7 @@ export function validateOutlineDescriptor(
     let cursor = path
     let parent = field.parent
     while (parent) {
+      if (parent === "page.heading" && descriptor.opensPage) break
       if (
         !descriptor.fields[parent] ||
         descriptor.fields[parent].kind === "body"
@@ -266,29 +275,28 @@ export function resolvePageOutline({
   blocks,
   locale,
   mode,
+  pageHeading,
   descriptors = BLOCK_OUTLINE_DESCRIPTORS,
 }: {
   blocks: Block[]
   locale: string
   mode: PageHeadingMode
+  pageHeading?: string
   descriptors?: Record<string, BlockOutlineDescriptor>
 }): PageOutline {
   const visible = visibleOutlineBlocks(blocks)
-  const leadBlockId =
-    mode === "lead-or-fallback"
-      ? readBlock(
-          visible.find((block) => {
-            const opening = descriptors[readBlock(block).type]
-            return (
-              opening?.canOpenPage &&
-              opening.blockTitle &&
-              isOutlineFieldVisible(at(block, opening.blockTitle), {
-                ...opening.fields[opening.blockTitle],
-                address: fieldAddress(block, opening.blockTitle),
-              })
-            )
-          })
-        )?.id
+  const first = visible[0]
+  // The registered definition decides who opens the page, so a factory-made
+  // opener needs no display entry; unregistered types read their entry.
+  const opensPage = (type: string) => {
+    const registered = readBlockDefinition(type)
+    return registered
+      ? Boolean(registered.opensPage)
+      : Boolean(descriptors[type]?.opensPage)
+  }
+  const openerBlockId =
+    mode === "page" && first && opensPage(readBlock(first).type)
+      ? readBlock(first).id
       : undefined
   const baseByBlockId: Record<string, number> = {}
   const fieldsByBlockId: Record<string, BlockFieldOutline> = {}
@@ -298,10 +306,17 @@ export function resolvePageOutline({
       const errors = validateOutlineDescriptor(descriptor)
       if (errors.length) throw new Error(errors.join("; "))
     }
-    const base = readBlock(block).id === leadBlockId ? 1 : 2
+    const base = readBlock(block).id === openerBlockId ? 1 : 2
     baseByBlockId[readBlock(block).id] = base
     fieldsByBlockId[readBlock(block).id] = {
       base,
+      pageHeading:
+        readBlock(block).id === openerBlockId
+          ? pageHeading
+          : mode === "section" && opensPage(readBlock(block).type)
+            ? readBlockDefinition(readBlock(block).type)?.preview
+                ?.pageHeading?.[locale]
+            : undefined,
       fields: descriptor?.fields ?? {},
       block,
     }
@@ -309,8 +324,9 @@ export function resolvePageOutline({
   return {
     mode,
     locale,
-    leadBlockId,
-    hostRendersFallbackH1: mode === "lead-or-fallback" && !leadBlockId,
+    pageHeading,
+    openerBlockId,
+    hostRendersHeading: mode === "page" && !openerBlockId,
     baseByBlockId,
     fieldsByBlockId,
   }
@@ -327,6 +343,10 @@ export function fieldHeadingLevel(
   let parent = field?.parent
   let level = outline.base
   while (parent) {
+    if (parent === "page.heading") {
+      if (isOutlineFieldVisible(outline.pageHeading)) level += 1
+      break
+    }
     const resolvedParent = sameRowParentPath(parent, path)
     if (
       isOutlineFieldVisible(at(outline.block, resolvedParent), {

@@ -1,12 +1,16 @@
 /// <reference types="vite/client" />
 import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { convexTest } from "../convexTestWithExplicitAdmin"
+import { api } from "./_generated/api"
+import schema from "./schema"
 import { isActiveContentType } from "./lib/contentTypes"
 import { coreRows } from "../test-utils/authorization-matrix/core"
 import { coreLanguageRows } from "../test-utils/authorization-matrix/core_language"
 import { coreMultilingualRows } from "../test-utils/authorization-matrix/core_multilingual"
 import { contentRows } from "../test-utils/authorization-matrix/content"
 import { integrationsRows } from "../test-utils/authorization-matrix/integrations"
+import { defineRow, MATRIX_STATES, setupModuleLanguageState, stateLabel } from "../test-utils/authorization-matrix/harness"
 import type {
   AuthorizationRow,
   FunctionKind,
@@ -18,6 +22,23 @@ import type {
  * present modules. The API proxy and generated declarations are not an
  * inventory; exported registrations in loaded function modules are.
  */
+// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
+  const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
+  return testPresentationReaders(actual, "hero-with-image")
+})
+
+vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentationRendererInventory")>()
+  return {
+    ...actual,
+    hasOwnedBlockPresentationRenderer: (type: string, id: string) =>
+      (type === "hero-with-image" && id === "centered") ||
+      actual.hasOwnedBlockPresentationRenderer(type, id),
+  }
+})
+
 const functionModules = import.meta.glob([
   "./**/*.ts",
   "!./**/*.test.ts",
@@ -31,6 +52,7 @@ const testModules = import.meta.glob("./**/*.ts")
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
 })
 
 type Registration = ((...args: never[]) => unknown) & {
@@ -93,14 +115,63 @@ function assertOneExecutableRowPerPublicFunction(
   }
 }
 
+// This setup read requires owner + enabled AI, but deliberately not readiness.
+// Exercise it with the same replaced-owner actors and read-only checks as every
+// other row, in all shared module/language states, both AI-off and AI-on.
+const providerModelsRow = defineRow({
+  name: "cms/aiSettings:providerModels",
+  kind: "query",
+  scenarios: MATRIX_STATES.flatMap((state) => [false, true].map((aiEnabled) => ({
+    label: stateLabel(state) + (aiEnabled ? "/ai-enabled" : ""),
+    setup: async (t) => {
+      await setupModuleLanguageState(t, state)
+      if (aiEnabled) await t.run(async (ctx) => {
+        const modules = await ctx.db.query("cmsModuleState").unique()
+        const enabledModules = [...(modules?.enabledModules ?? []), { moduleId: "ai", configVersion: 1 }]
+        if (modules) await ctx.db.patch("cmsModuleState", modules._id, { enabledModules })
+        else await ctx.db.insert("cmsModuleState", { key: "owner", configurationVersion: 1, enabledModules })
+      })
+    },
+    call: (actor) => actor.query(api.cms.aiSettings.providerModels, { provider: "openai" }),
+    outcomes: {
+      owner: aiEnabled ? { value: [] } : { error: "CMS_MODULE_DISABLED" },
+      signedOut: { error: "UNAUTHENTICATED" },
+      unrelated: { error: "CMS_OWNER_REQUIRED" },
+      former: { error: "CMS_OWNER_REQUIRED" },
+    },
+    readOnly: true,
+  }))),
+})
+
 const rows: AuthorizationRow[] = [
   ...coreRows, ...coreLanguageRows, ...coreMultilingualRows,
-  ...contentRows, ...integrationsRows,
+  ...contentRows, ...integrationsRows, providerModelsRow,
 ]
 const presentModules = new Set(Object.keys(functionModules).map((path) => path.slice(2, -3)))
 const executableRows = rows.filter(({ name }) =>
   presentModules.has(name.slice(0, name.lastIndexOf(":")))
 )
+
+test.each([
+  { saved: "https://saved.example.test/", fallback: "https://env.example.test/", expected: "https://saved.example.test" },
+  { saved: "", fallback: "https://env.example.test/", expected: "https://env.example.test" },
+  { saved: undefined, fallback: "https://env.example.test/", expected: "https://env.example.test" },
+  { saved: "", fallback: "", expected: "" },
+])("admin menu origin uses saved=$saved, fallback=$fallback", async ({ saved, fallback, expected }) => {
+  vi.stubEnv("SITE_URL", fallback)
+  const identity = { subject: "menu-origin-owner", tokenIdentifier: "menu-origin-owner" }
+  const t = convexTest({ schema, modules: testModules, ownerIdentity: identity })
+  const owner = t.withIdentity(identity)
+  await owner.mutation(api.cms.settings.bootstrapInstallation, {
+    siteName: "Menu origin", timezone: "UTC", defaultLocale: "en",
+  })
+  await t.run(async (ctx) => {
+    const settings = (await ctx.db.query("siteSettings").first())!
+    if (saved === undefined) await ctx.db.delete("siteSettings", settings._id)
+    else await ctx.db.patch("siteSettings", settings._id, { siteUrl: saved })
+  })
+  expect(await owner.query(api.cms.menus.getConfiguredSiteUrl, {})).toBe(expected)
+})
 
 describe("public Convex authorization matrix", () => {
   test("every discovered public query, mutation, and action has one executable row", async () => {

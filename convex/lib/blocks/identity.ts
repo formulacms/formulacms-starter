@@ -182,11 +182,35 @@ export type BlockStructure = {
 
 export type BlockDescriptorStructure = {
   type: string
+  /** Optional module required to offer and render this block; never stored on rows. */
+  requiresModule?: string
+  /** The block stays on the page when its module is off; its renderer omits the module-owned part. */
+  renderWithoutModule?: boolean
+  opensPage?: boolean
   primary: Primitive
   items?: Primitive
   validator: GenericValidator
   aiHint: AIHint
-  preview?: { primary?: unknown; items?: unknown }
+  preview?: { primary?: unknown; items?: unknown; pageHeading?: Record<string, string> }
+  /** Primary text fields per base language ("fr"), used when a block is added in that language. */
+  localizedSample?: Readonly<Record<string, Readonly<Record<string, string>>>>
+}
+
+/** Unknown/loading/failed module state cannot enable a module-owned block. */
+export function isBlockModuleAvailable(
+  descriptor: Pick<BlockDescriptorStructure, "requiresModule"> | undefined,
+  availability: Readonly<Record<string, boolean>>
+): boolean {
+  return !descriptor?.requiresModule || availability[descriptor.requiresModule] === true
+}
+
+/** Render-time module gate. The editor form, which passes no availability map, renders every block. */
+export function isBlockModuleRendered(
+  descriptor: Pick<BlockDescriptorStructure, "requiresModule"> | undefined,
+  ctx: { moduleAvailability?: Readonly<Record<string, boolean>>; publicLinksOnly?: boolean }
+): boolean {
+  return !(ctx.moduleAvailability || ctx.publicLinksOnly) ||
+    isBlockModuleAvailable(descriptor, ctx.moduleAvailability ?? {})
 }
 
 /** A read view preserves concrete inputs; an impossible branch still has structure. */

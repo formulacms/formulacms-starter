@@ -150,3 +150,8 @@ describe("ContentTypeLanguagesCard", () => {
     }
   )
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

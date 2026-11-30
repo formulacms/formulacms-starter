@@ -1,8 +1,10 @@
 "use client"
 
+import { useChecklistTarget } from "./checklist-target"
+
 import type { useConvex } from "convex/react"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { useConfirm } from "@/components/providers/confirm-provider"
@@ -32,8 +34,7 @@ export type PrePublishReadinessCopy = {
  * closed when it cannot be read, stop on blockers, ask about the language-change
  * warning, then ask about checklist warnings (once per identical set).
  *
- * This is client parity, not server enforcement: the server does not run the
- * checklist on publish yet.
+ * The mutation checks the draft again inside the publication transaction.
  */
 export async function confirmCurrentPrePublishReadiness({
   convex,
@@ -57,7 +58,7 @@ export async function confirmCurrentPrePublishReadiness({
   itemMessage(item: PrePublishChecklist["warnings"][number]): string
   copy: PrePublishReadinessCopy
   /** Replaces the default blocker toast (the Pages list adds an action). */
-  onBlockers?(count: number): void
+  onBlockers?(count: number, first: PrePublishChecklist["blockers"][number]): void
 }): Promise<boolean> {
   // `publish()` saves first. Read again after that mutation instead of
   // trusting the subscription value captured before the save, so a newly
@@ -72,7 +73,7 @@ export async function confirmCurrentPrePublishReadiness({
   }
 
   if (latestChecklist.blockers.length > 0) {
-    if (onBlockers) onBlockers(latestChecklist.blockers.length)
+    if (onBlockers) onBlockers(latestChecklist.blockers.length, latestChecklist.blockers[0])
     else toast.error(copy.resolveBlockers(latestChecklist.blockers.length))
     return false
   }
@@ -109,6 +110,7 @@ export function usePrePublishReadinessCopy(): {
   const tChecklist = useTranslations("editor.prePublish")
   const tContentType = useTranslations("sidebar.contentType")
   const tField = useTranslations("inventory.contentTypes.fieldLabels")
+  const resolveTarget = useChecklistTarget()
   return {
     languageChange: tLanguageChange,
     itemMessage: (item) =>
@@ -116,6 +118,8 @@ export function usePrePublishReadinessCopy(): {
         item,
         (key, values) => tChecklist(`items.${key}`, values),
         {
+          block: (item) => resolveTarget(item).fieldLabel,
+          blockType: (type) => resolveTarget({ code: "", severity: "blocker", message: "", params: { blockType: type } }, undefined, tChecklist("items.blockType")).label,
           contentType: (type) => {
             const key = adminContentTypeSingularMessageKey(type)
             return key ? tContentType(key) : type

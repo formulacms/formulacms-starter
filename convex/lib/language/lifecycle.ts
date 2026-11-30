@@ -27,8 +27,11 @@ export function configuredRevalidationOrigin(
 export function configuredSiteAddress(
   siteUrl: string | undefined
 ): string | null {
-  const origin = (siteUrl || env.SITE_URL || "").replace(/\/$/, "")
-  return origin || null
+  try {
+    return new URL(siteUrl || env.SITE_URL || "").origin
+  } catch {
+    return null
+  }
 }
 
 /**

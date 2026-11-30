@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, test, vi } from "vitest"
@@ -11,7 +11,8 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions", () => (
 }))
 import en from "../../../messages/admin/en.json"
 import fr from "../../../messages/admin/fr.json"
-import type { ContentType } from "@/convex/lib/contentTypes"
+import { startLocalPageJob, resumeLocalPageJob, generatePageOutlineLocal } from "@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions"
+import { CONTENT_TYPES, contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
 import type { AdminAiWritingNewPageHostResult } from "../contributions/ai-writing"
 import type { ModuleGate } from "../module-gate"
 import { NewPageWritingSlot } from "./new-page-participant"
@@ -42,8 +43,9 @@ vi.mock("convex/react", () => {
         })
       ),
     useQuery: (reference: unknown, args: unknown) => {
+      if (args === "skip") return undefined
       const name = getFunctionName(reference as never)
-      if (args !== "skip") mocks.queryNames.push(name)
+      mocks.queryNames.push(name)
       return mocks.data[name]
     },
     useMutation: callable,
@@ -74,7 +76,7 @@ const status = (
   ],
   assistants: [
     { id: "translation", provider: "openrouter", ready: true, available: true },
-    { id: "writing", provider: "anthropic", ready, available: true },
+    { id: "pageCreator", apiTupleOffered: true, provider: "anthropic", ready, available: true, choices: { anthropic: [{ model: "claude-sonnet-5-5", name: "Sonnet", efforts: ["high"], providerDefault: "high" }] }, effective: { mode: "catalog", provider: "anthropic", model: "claude-sonnet-5-5", reasoning: { kind: "effort", effort: "high" } } },
   ],
   card: { state: ready ? "active" : "missing" },
 })
@@ -108,13 +110,14 @@ const job = (jobId: string, over: Record<string, unknown> = {}) => ({
 })
 
 type SlotOptions = {
+  title?: string
   pageType?: ContentType
   locale?: string
   isCreating?: boolean
   canCreateSelected?: boolean
   language?: "en" | "fr"
   /** Writing's route data: `{ engine }` on this computer, null elsewhere. */
-  route?: { engine: "claude" | "codex" | null } | null
+  route?: { engine: "claude" | "codex" | null; ready?: boolean; status?: string; modelsReady?: boolean; modelRequired?: boolean } | null
 }
 
 function slot(options: SlotOptions = {}) {
@@ -126,10 +129,11 @@ function slot(options: SlotOptions = {}) {
     >
       <NewPageWritingSlot
         routeData={{
-          editorialCopy: options.route ?? null,
+          pageCreation: options.route ?? null,
+          editorialCopy: null,
           structuredOutlineMeta: options.route ?? null,
         }}
-        title=""
+        title={options.title ?? ""}
         locale={options.locale ?? "en"}
         pageType={options.pageType ?? "page"}
         canSubmit={false}
@@ -156,7 +160,29 @@ function slot(options: SlotOptions = {}) {
 
 const renderSlot = (options?: SlotOptions) => render(slot(options))
 const writeButton = () =>
-  screen.queryByRole("button", { name: "Write page with AI" })
+  screen.queryByRole("button", { name: /^Create with Page creator|^Créer avec le Créateur de pages/ })
+
+/** Shared guard for every unavailable dependency; a disabled entry never starts AI. */
+function expectDisabledWriting(reason: string, href: string) {
+  const button = writeButton()!
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleDescription(reason)
+  // F6: the name is the visible text only; the reason is its description.
+  expect(button.textContent).toMatch(/^(Create with Page creator|Créer avec le Créateur de pages)$/)
+  expect(button).toHaveAccessibleName(button.textContent!)
+  const action = screen.getByRole("link", { name: reason })
+  expect(action).toBeVisible()
+  expect(action).toHaveAttribute("href", href)
+  expect(screen.getByTestId("button-row")).toContainElement(button)
+  expect(screen.getByTestId("button-row")).toContainElement(action)
+  expect(screen.queryByTestId("api-key-notice")).not.toBeInTheDocument()
+  fireEvent.click(button)
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  for (const call of Object.values(mocks.calls)) expect(call).not.toHaveBeenCalled()
+  expect(startLocalPageJob).not.toHaveBeenCalled()
+  expect(resumeLocalPageJob).not.toHaveBeenCalled()
+  expect(generatePageOutlineLocal).not.toHaveBeenCalled()
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -182,113 +208,112 @@ beforeEach(() => {
 })
 
 describe("module off", () => {
-  test.each([
-    { state: "off" },
-    { state: "loading" },
-    { state: "error" },
-  ] as ModuleGate[])(
-    "$state: the form renders alone and no AI read opens",
-    (gate) => {
-      mocks.gate = gate
-      mocks.data["cms/aiJobs:pageJobProgress"] = [job("job-1")]
-      renderSlot()
-      expect(
-        screen.getByRole("button", { name: "Create page" })
-      ).toBeInTheDocument()
-      expect(mocks.results.at(-1)).toEqual({
-        busy: false,
-        starterHeroControl: null,
-        pageWizardControl: null,
-      })
+  test.each((["en", "fr"] as const).flatMap((language) =>
+    ([{ state: "off" }, { state: "loading" }, { state: "error" }] as ModuleGate[]).map((gate) => ({ language, gate }))))
+  ("$language $gate.state: disabled Write stays in the form without AI reads", ({ language, gate }) => {
+    mocks.gate = gate
+    mocks.data["cms/aiJobs:pageJobProgress"] = [job("job-1")]
+    renderSlot({ language })
+    expect(screen.getByRole("button", { name: "Create page" })).toBeEnabled()
+    expect(mocks.results.at(-1)).toMatchObject({ busy: false, starterHeroControl: null })
+    expectDisabledWriting(language === "en" ? "Turn on AI" : "Activer l’IA", "/admin/settings/modules")
+    expect(screen.queryByTestId("job-progress")).not.toBeInTheDocument()
+    expect(mocks.queryNames.filter((name) => AI_QUERY.test(name))).toEqual([])
+  })
+})
+
+describe("descriptor-owned Page creator entry", () => {
+  test.each(CONTENT_TYPES.flatMap((pageType) =>
+    (["en", "fr"] as const).flatMap((language) =>
+      (["on", "off"] as const).map((state) => ({ pageType, language, state })))))
+  ("$language $state $pageType follows its capability", ({ pageType, language, state }) => {
+    mocks.gate = { state }
+    renderSlot({ pageType, language })
+    if (!contentTypeDefs[pageType].capabilities.aiPageCreation) {
       expect(writeButton()).not.toBeInTheDocument()
-      expect(screen.queryByTestId("job-progress")).not.toBeInTheDocument()
-      expect(mocks.queryNames.filter((name) => AI_QUERY.test(name))).toEqual([])
+    } else if (state === "off") {
+      expectDisabledWriting(language === "en" ? "Turn on AI" : "Activer l’IA", "/admin/settings/modules")
+    } else {
+      expect(writeButton()).toBeEnabled()
+      fireEvent.click(writeButton()!)
+      const messages = language === "en" ? en : fr
+      const label = Object.entries(messages.sidebar.contentType).find(([type]) => type === pageType)?.[1].singular ?? contentTypeDefs[pageType].label.singular
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(
+        messages.pages.aiWrite.wizard.title.replace("{type}", label.toLowerCase())
+      )
     }
-  )
+    if (state === "off") expect(mocks.queryNames.filter((name) => AI_QUERY.test(name))).toEqual([])
+  })
+
+  test.each(["en", "fr"] as const)("%s Landing page has the same provider recovery", (language) => {
+    const data = status(false)
+    mocks.data["cms/aiSettings:status"] = { ...data, assistants: data.assistants.map((entry) => entry.id === "pageCreator" ? { ...entry, providerRequired: true } : entry) }
+    renderSlot({ pageType: "landing-page", language })
+    expectDisabledWriting(language === "en" ? "Page creator: choose a provider in Settings › AI › Assistants" : "Créateur de pages : choisissez un fournisseur dans Paramètres › IA › Assistants", "/admin/settings/ai?tab=assistants#assistant-title-pageCreator")
+  })
 })
 
 describe("module on, Writing not ready", () => {
-  test("the key notice replaces the button; an existing job keeps its card", () => {
+  test.each((["en", "fr"] as const).flatMap((language) =>
+    (["anthropic", "openai", "openrouter"] as const).flatMap((provider) =>
+      (["missing", "refused"] as const).map((state) => ({ language, provider, state })))))
+  ("$language $provider $state: disabled Write names one exact key action", ({ language, provider, state }) => {
+    const data = status(false, state)
+    data.connections = [{ provider, envVar: `${provider.toUpperCase()}_API_KEY`, state }]
+    data.assistants[1] = { ...data.assistants[1]!, provider }
+    mocks.data["cms/aiSettings:status"] = data
+    renderSlot({ language })
+    const brand = provider === "anthropic" ? "Anthropic" : provider === "openai" ? "OpenAI" : "OpenRouter"
+    const label = language === "fr" ? `API ${brand}` : `${brand} API`
+    const reason = language === "en"
+      ? `${state === "missing" ? "Add" : "Replace"} the ${label} key in Settings › AI › ${label}`
+      : `${state === "missing" ? "Ajouter" : "Remplacer"} la clé ${label} dans Paramètres › IA › ${label}`
+    expectDisabledWriting(reason, `/admin/settings/ai?tab=${provider}-api`)
+  })
+
+  test("a missing key keeps existing jobs and the disabled entry in the normal button row", () => {
     mocks.data["cms/aiSettings:status"] = status(false)
     mocks.data["cms/aiJobs:pageJobProgress"] = [job("job-1")]
     renderSlot()
-    expect(writeButton()).not.toBeInTheDocument()
-    const notice = screen.getByTestId("api-key-notice")
-    expect(notice).toHaveTextContent("Not configured: API key is missing")
-    // On its own line under the form, never in the form's button row.
-    const form = screen.getByRole("form", { name: "New page" })
-    expect(form).not.toContainElement(notice)
-    expect(
-      form.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    expect(
-      [...screen.getByTestId("button-row").children].map(
-        (node) => node.textContent
-      )
-    ).toEqual(["Create page", "Import .md"])
-    expect(
-      screen.getByRole("link", { name: "Go to Settings › AI" })
-    ).toHaveAttribute("href", "/admin/settings/ai")
-    // Jobs are read whatever Writing's setup: only a new job needs it.
+    expectDisabledWriting("Add the Anthropic API key in Settings › AI › Anthropic API", "/admin/settings/ai?tab=anthropic-api")
+    expect([...screen.getByTestId("button-row").querySelectorAll("button")].map((button) => button === writeButton() ? "Create with Page creator" : button.textContent))
+      .toEqual(["Create page", "Create with Page creator", "Import .md"])
     expect(screen.getByTestId("job-progress")).toBeInTheDocument()
     expect(mocks.queryNames).toContain("cms/aiJobs:pageJobProgress")
   })
 
-  test("no job: nothing above the form, and a refused jobs read reports nothing", () => {
+  test("a refused jobs read leaves the disabled entry and the form usable", () => {
     mocks.gate = { state: "needs_setup", setup: ["required"] }
     mocks.data["cms/aiSettings:status"] = status(false)
     mocks.data["cms/aiJobs:pageJobProgress"] = new Error("CMS_MODULE_NOT_READY")
     renderSlot({ route: { engine: null } })
     expect(screen.queryByTestId("job-progress")).not.toBeInTheDocument()
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.getByTestId("api-key-notice")).toBeInTheDocument()
+    expectDisabledWriting("Add the Anthropic API key in Settings › AI › Anthropic API", "/admin/settings/ai?tab=anthropic-api")
   })
 
-  test("a refused key names the provider and its variable", () => {
-    mocks.gate = { state: "needs_setup", setup: ["required"] }
-    mocks.data["cms/aiSettings:status"] = status(false, "refused")
-    renderSlot()
-    expect(screen.getByTestId("api-key-notice")).toHaveTextContent(
-      "Key refused: Anthropic rejected ANTHROPIC_API_KEY"
-    )
-    // No setup link from the containment boundary: the notice is the only hint.
-    expect(screen.getAllByRole("link")).toHaveLength(1)
-  })
-
-  test("French key notice", () => {
-    mocks.data["cms/aiSettings:status"] = status(false, "refused")
-    renderSlot({ language: "fr" })
-    expect(screen.getByTestId("api-key-notice")).toHaveTextContent(
-      "Clé refusée : Anthropic a rejeté ANTHROPIC_API_KEY"
-    )
-    expect(
-      screen.getByRole("link", { name: "Aller dans Paramètres › IA" })
-    ).toBeInTheDocument()
-    mocks.data["cms/aiSettings:status"] = status(false)
-    renderSlot({ language: "fr" })
-    expect(screen.getAllByTestId("api-key-notice")[1]).toHaveTextContent(
-      "Non configuré : la clé API est absente"
-    )
+  test.each(["en", "fr"] as const)("%s no saved model names the Assistants pane", (language) => {
+    const data = status(false, "connected")
+    mocks.data["cms/aiSettings:status"] = { ...data, assistants: data.assistants.map((item) => item.id === "pageCreator" ? { ...item, tuple: undefined, modelRequired: true } : item) }
+    renderSlot({ language })
+    expectDisabledWriting(language === "en" ? "Choose a model in Settings › AI › Assistants" : "Choisir un modèle dans Paramètres › IA › Assistants", "/admin/settings/ai?tab=assistants")
   })
 
   test.each([
     ["page type Post", { pageType: "post" as ContentType }, ["en", "fr"]],
     ["no English or French site language", {}, ["de"]],
-  ])("no key notice for %s", (_case, options, locales) => {
+  ])("no Writing entry for unsupported %s", (_case, options, locales) => {
     mocks.data["cms/aiSettings:status"] = status(false)
-    mocks.data["cms/settings:getSiteConfig"] = {
-      enabledLocales: locales,
-      defaultLocale: locales[0],
-    }
+    mocks.data["cms/settings:getSiteConfig"] = { enabledLocales: locales, defaultLocale: locales[0] }
     renderSlot(options)
     expect(screen.queryByTestId("api-key-notice")).not.toBeInTheDocument()
     expect(writeButton()).not.toBeInTheDocument()
   })
 
-  test("the status read is still loading: nothing shows", () => {
+  test("the status read is still loading: Write remains disabled", () => {
     mocks.data["cms/aiSettings:status"] = undefined
     renderSlot()
-    expect(writeButton()).not.toBeInTheDocument()
+    expect(writeButton()).toBeDisabled()
     expect(screen.queryByTestId("api-key-notice")).not.toBeInTheDocument()
   })
 })
@@ -299,14 +324,14 @@ describe("module on, Writing ready", () => {
     const row = screen.getByTestId("button-row")
     expect(
       [...row.querySelectorAll("button")].map((button) => button.textContent)
-    ).toEqual(["Create page", "Write page with AI", "Import .md"])
+    ).toEqual(["Create page", "Create with Page creator", "Import .md"])
     expect(writeButton()).toBeEnabled()
   })
 
   test("French button", () => {
     renderSlot({ language: "fr" })
     expect(
-      screen.getByRole("button", { name: "Écrire la page avec l'IA" })
+      screen.getByRole("button", { name: "Créer avec le Créateur de pages" })
     ).toBeInTheDocument()
   })
 
@@ -334,7 +359,7 @@ describe("module on, Writing ready", () => {
     renderSlot({ locale: "fr" })
     fireEvent.click(writeButton()!)
     expect(
-      screen.getByRole("dialog", { name: "Write a page with AI" })
+      screen.getByRole("dialog", { name: "Create a page with Page creator" })
     ).toBeInTheDocument()
     expect(screen.getByLabelText("Language")).toHaveValue("fr")
     fireEvent.change(screen.getByLabelText("Brief"), {
@@ -354,7 +379,7 @@ describe("module on, Writing ready", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     )
-    expect(screen.getByTestId("api-key-notice")).toBeInTheDocument()
+    expectDisabledWriting("Add the Anthropic API key in Settings › AI › Anthropic API", "/admin/settings/ai?tab=anthropic-api")
   })
 
   test("Write job cards show above the form, in order; translation jobs do not", () => {
@@ -435,40 +460,47 @@ describe("module on, Writing ready", () => {
     mocks.data["cms/aiSettings:status"] = new Error("Server Error")
     renderSlot()
     expect(screen.getByRole("button", { name: "Create page" })).toBeEnabled()
-    expect(writeButton()).not.toBeInTheDocument()
+    expect(writeButton()).toBeDisabled()
     signal.mockRestore()
   })
 })
 
 // Approved image 4(a) and ADR-0057 readiness (owner, 2026-11-16).
 describe("Writing on a local tool", () => {
-  const marked = { brandVoice: "", aiRuntime: { assistants: { writing: { localTool: true } } } }
+  const marked = { brandVoice: "", aiRuntime: { assistants: { pageCreator: { localTool: true } } } }
 
   test("on this computer with no API connection: the button shows, with no notice", () => {
     mocks.gate = { state: "needs_setup", setup: ["required"] }
     mocks.data["cms/aiSettings:status"] = status(false)
     mocks.data["cms/settings:getSettings"] = marked
-    renderSlot({ route: { engine: "claude" } })
+    renderSlot({ route: { engine: "claude", ready: true } })
     expect(writeButton()).toBeInTheDocument()
     expect(screen.queryByTestId("api-key-notice")).not.toBeInTheDocument()
     expect(screen.queryByTestId("local-tool-elsewhere")).not.toBeInTheDocument()
   })
 
-  test.each([
-    ["en", "Writing runs with a local tool. Open the admin on the computer that runs formulacms, or choose an API connection in Settings › AI.", "Settings › AI"],
-    ["fr", "La rédaction utilise un outil local. Ouvrez l'administration sur l'ordinateur qui exécute formulacms, ou choisissez une connexion API dans Paramètres › IA.", "Paramètres › IA"],
-  ] as const)("another device (%s): the button stays hidden and the message shows in its place", (language, text, link) => {
-    // Even with a working API key: Convex refuses the API run while marked.
+  test.each(["en", "fr"] as const)("another device (%s): disabled Write names the exact computer and pane", (language) => {
     mocks.data["cms/settings:getSettings"] = marked
     renderSlot({ language })
-    expect(screen.queryByRole("button", { name: /Write page with AI|Écrire la page avec l'IA/ })).not.toBeInTheDocument()
-    const notice = screen.getByTestId("local-tool-elsewhere")
-    expect(notice).toHaveTextContent(text)
-    // Same notice as Help's (image 4): one component, one role.
-    expect(notice).toHaveAttribute("data-slot", "amber-notice")
-    expect(notice).toHaveAttribute("role", "status")
-    expect(screen.getByRole("link", { name: link })).toHaveAttribute("href", "/admin/settings/ai")
-    expect(screen.getByRole("form", { name: "New page" })).not.toContainElement(notice)
+    expectDisabledWriting(language === "en" ? "Open Settings › AI › Assistants on this site’s computer" : "Ouvrir Paramètres › IA › Assistants sur l’ordinateur de ce site", "/admin/settings/ai?tab=assistants")
+    expect(screen.queryByTestId("local-tool-elsewhere")).not.toBeInTheDocument()
+  })
+
+  test.each((["en", "fr"] as const).flatMap((language) =>
+    (["claude", "codex"] as const).flatMap((engine) =>
+      (["signed-out", "not-installed", "unchecked"] as const).map((state) => ({ language, engine, state })))))
+  ("$language $engine $state: disabled Write offers one tool action without key wording", ({ language, engine, state }) => {
+    mocks.data["cms/aiSettings:status"] = status(false)
+    mocks.data["cms/settings:getSettings"] = marked
+    renderSlot({ language, route: { engine, ready: false, status: state, modelsReady: false } })
+    const provider = engine === "claude" ? "Claude Code" : "Codex"
+    const reason = state === "unchecked"
+      ? `${language === "en" ? "Check connection" : "Vérifier la connexion"} · ${provider}`
+      : language === "en"
+        ? `${state === "signed-out" ? "Sign in to" : "Install"} ${provider} in Settings › AI › ${provider}`
+        : `${state === "signed-out" ? "Se connecter à" : "Installer"} ${provider} dans Paramètres › IA › ${provider}`
+    expectDisabledWriting(reason, `/admin/settings/ai?tab=${engine === "claude" ? "claude-code" : "codex"}`)
+    expect(screen.getByTestId("button-row")).not.toHaveTextContent(/API key|clé API|ANTHROPIC_API_KEY/)
   })
 
   test("another device: the local job's card still shows", () => {
@@ -495,8 +527,8 @@ describe("Writing on a local tool", () => {
     expect(screen.getByTestId(control)).toBeInTheDocument()
     if (state === "canceled") expect(screen.getByTestId("dismiss-job")).toBeInTheDocument()
     // Starting a new job still needs a ready service.
-    expect(writeButton()).not.toBeInTheDocument()
-    expect(screen.getByTestId("api-key-notice")).toBeInTheDocument()
+    expect(writeButton()).toBeDisabled()
+    expectDisabledWriting("Add the Anthropic API key in Settings › AI › Anthropic API", "/admin/settings/ai?tab=anthropic-api")
   })
 
   test("no marker: no local message on any device", () => {
@@ -505,3 +537,36 @@ describe("Writing on a local tool", () => {
     expect(screen.queryByTestId("local-tool-elsewhere")).not.toBeInTheDocument()
   })
 })
+
+test.each(["en", "fr"] as const)("%s first-run Write has exactly the choose-provider action", language => {
+  const value = status(false, "connected")
+  value.assistants = value.assistants.map(entry => ({ ...entry, providerRequired: true }))
+  mocks.data["cms/aiSettings:status"] = value
+  renderSlot({ language })
+  expectDisabledWriting(language === "en" ? "Page creator: choose a provider in Settings › AI › Assistants" : "Créateur de pages : choisissez un fournisseur dans Paramètres › IA › Assistants", "/admin/settings/ai?tab=assistants#assistant-title-pageCreator")
+})
+
+test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as const).map(engine => ({ language, engine }))))("$language connected provider-only $engine Writing keeps the disabled choose-model action", ({ language, engine }) => {
+  mocks.data["cms/aiSettings:status"] = status(false)
+  renderSlot({ language, route: { engine, ready: false, status: "plan", modelsReady: true, modelRequired: true } })
+  expectDisabledWriting((language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel, "/admin/settings/ai?tab=assistants")
+})
+
+
+test.each(["en", "fr"] as const)("silver walk %s: the New page title reaches the real Writing wizard", async (language) => {
+  const words = (language === "fr" ? fr : en).pages.aiWrite
+  const title = language === "fr" ? "Ma boulangerie" : "My bakery"
+  const outline = { title: "AI replacement", slug: "ai-replacement", metaTitle: "AI replacement", metaDescription: "A bakery", outline: [{ type: "faq-simple", purpose: "Welcome" }] }
+  mocks.calls["agents/contentWriter:generatePageOutline"] = vi.fn().mockResolvedValue(outline)
+  // The wizard's block menu comes from the server; Plan waits for it.
+  mocks.data["agents/contentWriter:pageCreatorOfferedBlockTypes"] = ["faq-simple"]
+  renderSlot({ language, locale: language, title })
+  fireEvent.click(screen.getByRole("button", { name: words.button }))
+  fireEvent.change(screen.getByLabelText(words.wizard.brief), { target: { value: "Bakery page" } })
+  fireEvent.click(screen.getByRole("button", { name: words.wizard.plan }))
+  expect(await screen.findByLabelText(words.wizard.pageTitle)).toHaveValue(title)
+})
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

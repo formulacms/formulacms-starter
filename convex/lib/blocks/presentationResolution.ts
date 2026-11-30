@@ -1,41 +1,19 @@
 import type { BlockType } from "./index"
-// @starter-projection:hero-presentations:start
-import { HERO_PRESENTATION_DEFINITIONS } from "./heroPresentationDefinitions"
-// @starter-projection:hero-presentations:end
 
 export const BLOCK_PRESENTATION_CATALOG_VERSION = "block-presentations-v1"
-export type BlockPresentationId =
-  | "default"
-  // @starter-projection:hero-presentations:start
-  | (typeof HERO_PRESENTATION_DEFINITIONS)[number]["id"]
-// @starter-projection:hero-presentations:end
+export type BlockPresentationId = string
 export type BlockPresentationState = "active" | "archived" | "unavailable"
 
-// @starter-projection:hero-presentations:start
-/**
- * SHA-256 of the exact Hero descriptor bytes in authoringState's JSON format.
- * Conservatively includes validator/default/preview/hint metadata. Any change
- * requires review and repinning; matching bytes do not prove visual semantics.
- */
-export const HERO_PRESENTATION_CONTRACT_SHA256 =
-  HERO_PRESENTATION_DEFINITIONS[0].contractSha256
-// @starter-projection:hero-presentations:end
-
-export type BlockPresentationEntry = Readonly<
-  {
-    label: string
-    state: BlockPresentationState
-    /** Source implementation availability, not public reader rollout proof. */
-    installed: boolean
-    contractSha256: string
-    rendererSource: string
-  } & (
-    // @starter-projection:hero-presentations:start
-    | { type: "hero-with-image"; id: Exclude<BlockPresentationId, "default"> }
-    // @starter-projection:hero-presentations:end
-    | { type: BlockType; id: "default" }
-  )
->
+export type BlockPresentationEntry = Readonly<{
+  type: BlockType
+  id: BlockPresentationId
+  label: string
+  state: BlockPresentationState
+  /** Source implementation availability, not public reader rollout proof. */
+  installed: boolean
+  contractSha256: string
+  rendererSource: string
+}>
 
 export type BlockPresentationCatalog = Readonly<{
   version: typeof BLOCK_PRESENTATION_CATALOG_VERSION

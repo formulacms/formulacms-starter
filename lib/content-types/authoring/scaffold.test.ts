@@ -100,6 +100,7 @@ describe("scaffoldContentType", () => {
     expect(output.descriptorSource).toContain(
       'routing: { pathPrefix: "events" }'
     )
+    expect(output.descriptorSource).toContain("aiPageCreation: false")
     expect(output.descriptorSource).toContain("referenceCard:")
     expect(output.descriptorSource).not.toContain("Product")
     expect(output.manifestEntry).toMatchObject({

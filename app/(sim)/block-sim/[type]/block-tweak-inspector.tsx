@@ -92,7 +92,7 @@ export function BlockTweakInspector({
             <ScopeIcon />
             <SelectValue>{scopeLabels[store.scope]}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent aria-label="Change scope">
             <SelectGroup>
               {Object.entries(scopeLabels).map(([value, label]) => (
                 <SelectItem key={value} value={value}>

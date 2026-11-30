@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import {
   fireEvent,
   render as renderWithProvider,
@@ -8,7 +21,11 @@ import { render } from "@/test-utils/admin-i18n"
 import { NextIntlClientProvider } from "next-intl"
 import { toast } from "sonner"
 import fr from "@/messages/admin/fr.json"
+import en from "@/messages/admin/en.json"
+import { blockProfile } from "@/test-utils/block-profile"
+import { installPublishRelationFixture, publishBlockerParityCases, publishTargetTitleCases, PublishReadinessReason } from "@/test-utils/publish-blocker-parity"
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 import type { Id } from "@/convex/_generated/dataModel"
@@ -126,9 +143,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (
@@ -201,7 +221,7 @@ function page(
   } as Page
 }
 
-function publication() {
+function publication(status: Page["status"] = "published") {
   return {
     authority: "snapshot_active" as const,
     lifecycleGeneration: 3,
@@ -210,8 +230,8 @@ function publication() {
       {
         locale: "en",
         draftGeneration: 2,
-        publicGeneration: 1,
-        releaseGeneration: 1,
+        publicGeneration: status === "draft" ? 0 : 1,
+        releaseGeneration: status === "draft" ? 0 : 1,
       },
     ],
   }
@@ -221,7 +241,7 @@ function renderTargetEditor(pageType: Page["pageType"] = "page") {
   return render(
     <PageEditor
       page={page(
-        { en: { title: "About", blocks: [] } } as Page["content"],
+        { en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"],
         "published",
         pageType
       )}
@@ -255,7 +275,7 @@ describe("PageEditor new-language version during a replacement", () => {
   // Tags are a shared field only blog posts declare.
   function stageTargetAndShared() {
     renderTargetEditor("post")
-    const title = screen.getByLabelText("Page title")
+    const title = screen.getByLabelText("Heading")
     fireEvent.change(title, { target: { value: "À propos" } })
     fireEvent.click(screen.getByTitle("Settings"))
     const tags = screen.getByLabelText("Synthetic shared tags")
@@ -400,7 +420,7 @@ describe("PageEditor new-language version during a replacement", () => {
     renderTargetEditor()
 
     // The French version starts empty: it is not the English text.
-    const title = screen.getByLabelText("Page title")
+    const title = screen.getByLabelText("Heading")
     expect(title).toHaveValue("")
     fireEvent.change(title, { target: { value: "À propos" } })
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -449,8 +469,8 @@ describe("PageEditor new-language version during a replacement", () => {
       <PageEditor
         page={{
           ...page({
-            en: { title: "About", blocks: [] },
-            fr: { title: "About (copied)", blocks: [] },
+            en: { title: "About", heading: headingDoc("About"), blocks: [] },
+            fr: { title: "About (copied)", heading: headingDoc("About (copied)"), blocks: [] },
           } as Page["content"]),
           localizedSlugs: { fr: "about-fr" },
         }}
@@ -461,7 +481,7 @@ describe("PageEditor new-language version during a replacement", () => {
       />
     )
 
-    const title = screen.getByLabelText("Page title")
+    const title = screen.getByLabelText("Heading")
     expect(title).toHaveValue("About (copied)")
     fireEvent.change(title, { target: { value: "À propos" } })
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -486,7 +506,7 @@ describe("PageEditor new-language version during a replacement", () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "EN" })).not.toBeInTheDocument()
     expect(
-      screen.queryByTitle("Copy content between locales")
+      screen.queryByTitle("Copy content between languages")
     ).not.toBeInTheDocument()
     expect(screen.getByText("Français version · private")).toBeInTheDocument()
     expect(
@@ -521,8 +541,8 @@ describe("PageEditor new-language version during a replacement", () => {
     render(
       <PageEditor
         page={page({
-          fr: { title: "À propos", blocks: [] },
-          en: { title: "About", blocks: [] },
+          fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] },
+          en: { title: "About", heading: headingDoc("About"), blocks: [] },
         } as Page["content"])}
         hasStaging={false}
         stagingUpdatedAt={undefined}
@@ -531,7 +551,7 @@ describe("PageEditor new-language version during a replacement", () => {
       />
     )
 
-    expect(screen.getByLabelText("Page title")).toHaveValue("About")
+    expect(screen.getByLabelText("Heading")).toHaveValue("About")
     expect(
       screen.getByText("Your site is changing to Français.")
     ).toBeInTheDocument()
@@ -561,8 +581,8 @@ describe("PageEditor new-language version during a replacement", () => {
     render(
       <PageEditor
         page={page({
-          en: { title: "About", blocks: [] },
-          fr: { title: "Brouillon conserve", blocks: [] },
+          en: { title: "About", heading: headingDoc("About"), blocks: [] },
+          fr: { title: "Brouillon conserve", heading: headingDoc("Brouillon conserve"), blocks: [] },
         } as Page["content"])}
         hasStaging
         stagingUpdatedAt={undefined}
@@ -605,7 +625,7 @@ function renderSourceEditorInFrench() {
   return renderWithProvider(
     <NextIntlClientProvider locale="es" messages={fr}>
       <PageEditor
-        page={page({ en: { title: "About", blocks: [] } } as Page["content"])}
+        page={page({ en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"])}
         hasStaging
         stagingUpdatedAt={undefined}
         publication={publication()}
@@ -620,12 +640,12 @@ function renderSourceEditorWithStatus(status: Page["status"] = "published") {
     <NextIntlClientProvider locale="en" messages={fr}>
       <PageEditor
         page={page(
-          { en: { title: "About", blocks: [] } } as Page["content"],
+          { en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"],
           status
         )}
         hasStaging
         stagingUpdatedAt={undefined}
-        publication={publication()}
+        publication={publication(status)}
         replacementTargetLocale="fr"
       />
     </NextIntlClientProvider>
@@ -637,7 +657,7 @@ function freshWarnings(warnings: PrePublishChecklist["warnings"]) {
 }
 
 const SEO_WARNING = {
-  code: "missing_seo_title",
+  code: "missing_seo_description",
   severity: "warning",
   message: "SERVER ENGLISH SEO",
   locales: ["en"],
@@ -673,7 +693,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       "title",
       "Vous pourrez publier une fois la page vérifiée. Sélectionnez Réessayer."
     )
-    const titleInput = screen.getByLabelText("Titre de la page")
+    const titleInput = screen.getByLabelText("Titre principal")
     expect(titleInput).toBeEnabled()
     fireEvent.change(titleInput, { target: { value: "About revised" } })
     expect(screen.getByRole("button", { name: "Enregistrer" })).toBeEnabled()
@@ -730,7 +750,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       blockers: [],
       warnings: [],
     }
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us" },
     })
     await waitFor(() => expect(publishButton).toBeEnabled())
@@ -764,7 +784,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     ])
     const original = JSON.stringify(mocks.freshChecklist)
     renderSourceEditorInFrench()
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us" },
     })
     fireEvent.click(
@@ -790,7 +810,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     expect(mocks.confirm.mock.calls[0]![0]).toMatchObject({
       title: "Publier malgré les avertissements ?",
       description: [
-        "Ajoutez un titre pour les moteurs de recherche en EN avant de publier.",
+        "Ajoutez une description pour les moteurs de recherche en EN avant de publier.",
         "Page : le champ obligatoire Titre.first est vide.",
         "Ce contenu (Page) renvoie à « Équipe », dont le type de contenu n’est pas autorisé ici. Choisissez une autre page.",
         "Future compatibility message",
@@ -806,7 +826,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     // Message text is deliberately absent from checklistItemsKey: keep that
     // existing acknowledgement contract while presenting localized messages.
     mocks.freshChecklist.warnings[0]!.message = "CHANGED SERVER BYTES"
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us again" },
     })
     fireEvent.click(
@@ -825,7 +845,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
         locales: ["en"],
       },
     ])
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us later" },
     })
     fireEvent.click(
@@ -836,6 +856,103 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       description:
         "Ajoutez une description pour les moteurs de recherche en EN avant de publier.",
     })
+  })
+
+  describe("server refusal field parity", () => {
+    installPublishRelationFixture()
+    test.each(publishBlockerParityCases)("$locale $kind equals readiness through the editor", blockProfile(["hero-with-image", "rich-text-body"]), async ({ locale, item, replacementWording }) => {
+      mutation("cms/publication:publishLocale").mockRejectedValueOnce(
+        new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
+      )
+      renderWithProvider(
+        <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
+          <PublishReadinessReason item={item} />
+          <PageEditor
+            page={page({ en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"])}
+            hasStaging stagingUpdatedAt={undefined} publication={publication()} replacementTargetLocale="fr"
+          />
+        </NextIntlClientProvider>
+      )
+      const readiness = screen.getByTestId("readiness-reason").textContent
+      expect(readiness).toContain(" › ")
+      if (replacementWording) expect(readiness).toContain(replacementWording)
+      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier les modifications" : "Publish changes" }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(readiness))
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+
+    test.each(publishTargetTitleCases)("$locale refusal names the unpublished linked page by its title", async ({ locale, targetTitle, item }) => {
+      mutation("cms/publication:publishLocale").mockRejectedValueOnce(
+        new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params }] })
+      )
+      renderWithProvider(
+        <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
+          <PublishReadinessReason item={item} />
+          <PageEditor
+            page={page({ en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"])}
+            hasStaging stagingUpdatedAt={undefined} publication={publication()} replacementTargetLocale="fr"
+          />
+        </NextIntlClientProvider>
+      )
+      const readiness = screen.getByTestId("readiness-reason").textContent
+      expect(readiness).toContain(targetTitle)
+      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier les modifications" : "Publish changes" }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(readiness))
+    })
+  })
+
+  test("a server Publish refusal shows the first localized checklist reason", async () => {
+    mutation("cms/publication:publishLocale").mockRejectedValueOnce(
+      new ConvexError({
+        code: "PAGE_PUBLISH_BLOCKED",
+        locale: "en",
+        blockers: [
+          { code: "missing_heading" },
+          { code: "missing_required_field", params: { variant: "body" } },
+        ],
+      })
+    )
+    renderSourceEditorInFrench()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publier les modifications" })
+    )
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Ajoutez un titre principal en EN avant de publier."
+      )
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  test("alt text and opener warnings use French readiness copy and allow Publish", async () => {
+    freshWarnings([
+      {
+        code: "missing_image_alt_text",
+        severity: "warning",
+        message: "",
+        params: { blockType: "section" },
+        locales: ["en"],
+      },
+      {
+        code: "opener_not_first",
+        severity: "warning",
+        message: "",
+        locales: ["en"],
+      },
+    ])
+    renderSourceEditorInFrench()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publier les modifications" })
+    )
+    await waitFor(() =>
+      expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce()
+    )
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: [
+        "EN bloc de contenu : une image n’a pas de texte alternatif.",
+        fr.editor.prePublish.items.openerNotFirst,
+      ].join("\n"),
+    }))
   })
 
   test("declined warnings are asked again and a changed warning locale requires acknowledgement", async () => {
@@ -856,7 +973,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(2)
 
     freshWarnings([{ ...SEO_WARNING, locales: ["fr"] }])
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us" },
     })
     fireEvent.click(
@@ -865,7 +982,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(3))
     expect(mocks.confirm.mock.calls[2]![0]).toMatchObject({
       description:
-        "Ajoutez un titre pour les moteurs de recherche en FR avant de publier.",
+        "Ajoutez une description pour les moteurs de recherche en FR avant de publier.",
     })
   })
 
@@ -886,7 +1003,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       "Publier pendant le changement de langue de votre site ?",
       "Publier malgré les avertissements ?",
     ])
-    fireEvent.change(screen.getByLabelText("Titre de la page"), {
+    fireEvent.change(screen.getByLabelText("Titre principal"), {
       target: { value: "About us" },
     })
     fireEvent.click(
@@ -919,7 +1036,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
   test("target replacement notice renders French privacy and reconfirmation without publication controls", () => {
     render(
       <PageEditor
-        page={page({ en: { title: "About", blocks: [] } } as Page["content"])}
+        page={page({ en: { title: "About", heading: headingDoc("About"), blocks: [] } } as Page["content"])}
         hasStaging={false}
         stagingUpdatedAt={undefined}
         publication={publication()}

@@ -20,6 +20,7 @@ const prepared = {
   sender: { address: "sender@example.test", name: "FormulaCMS" },
   message: {
     to: "recipient@example.test",
+    replyTo: "visitor@example.test",
     subject: "E04 delivery",
     text: "private-message-sentinel",
   },
@@ -83,6 +84,7 @@ describe("E04 FormulaCMS delivery executor", () => {
     expect(memory.raw?.sent[0]?.message).toMatchObject({
       from: { email: "sender@example.test", name: "FormulaCMS" },
       to: { email: "recipient@example.test" },
+      replyTo: { email: "visitor@example.test" },
       subject: "E04 delivery",
       text: "private-message-sentinel",
     })

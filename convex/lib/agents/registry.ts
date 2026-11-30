@@ -17,7 +17,10 @@
 // Legacy `agentConfigs` rows for those two IDs are inert; the schema union
 // retains their literals for compatibility.
 
+import { PAGE_CREATOR_CONTRACT, renderAgentContract } from "./contracts"
+
 export type AgentId =
+  | "page-creator"
   | "translation"
   | "content"
   | "help-assistant"
@@ -123,6 +126,14 @@ Context you may use to answer:
 Question: {question}`
 
 export const AGENTS: Record<AgentId, AgentDef> = {
+  "page-creator": {
+    id: "page-creator",
+    label: "Page creator",
+    description: "Creates one reviewable draft of the chosen content type.",
+    defaultSystemPrompt: `${renderAgentContract(PAGE_CREATOR_CONTRACT)}\nWrite in {language} only.`,
+    defaultUserPromptTemplate: "Brief: {brief}",
+    userPlaceholders: ["{brief}"],
+  },
   translation: {
     id: "translation",
     label: "Translation",

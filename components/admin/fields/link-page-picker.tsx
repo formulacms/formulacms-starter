@@ -16,6 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
+import { titleFor } from "@/lib/admin/page-picker-title"
 
 export type LinkPagePickerLabels = {
   archived: string
@@ -53,13 +54,6 @@ const LABEL_KEYS = [
   "unavailableWarning",
 ] as const
 
-function titleFor(
-  page: { localizedTitles: Record<string, string>; slug: string },
-  locale: string
-): string {
-  return page.localizedTitles[locale] || page.slug
-}
-
 function slugFor(
   page: { localizedSlugs?: Record<string, string>; slug: string },
   locale: string
@@ -84,6 +78,7 @@ export function LinkPagePicker({
   invalid,
   describedBy,
   publishedOnly = false,
+  readOnly = false,
 }: {
   value: Id<"pages"> | undefined
   onChange: (pageId: Id<"pages">) => void
@@ -95,6 +90,8 @@ export function LinkPagePicker({
   invalid?: boolean
   describedBy?: string
   publishedOnly?: boolean
+  /** A translated menu shows its shared destination as plain text. */
+  readOnly?: boolean
 }) {
   const t = useTranslations("editor.linkPagePicker")
   const tType = useTranslations("sidebar.contentType")
@@ -113,7 +110,7 @@ export function LinkPagePicker({
       const key = adminContentTypeSingularMessageKey(type)
       return key ? tType(key) : type
     })
-  const pages = useQuery(api.cms.pages.listLinkablePages, {
+  const pages = useQuery(api.cms.pages.listLinkablePages, readOnly ? "skip" : {
     locale,
     includeDrafts: !publishedOnly,
     limit: 100,
@@ -150,6 +147,17 @@ export function LinkPagePicker({
     setSearchQuery("")
   }
 
+  if (readOnly) {
+    return (
+      <p className="text-sm [overflow-wrap:anywhere]">
+        {selectedPage
+          ? `${titleFor(selectedPage, locale)} · ${resolvePageTypeLabel(selectedPage.pageType)}`
+          : selection === undefined ? labels.loadingPages
+            : isMissing ? labels.missingPage : labels.unavailablePage}
+      </p>
+    )
+  }
+
   return (
     <div className="space-y-1">
       <Popover open={open} onOpenChange={setOpen}>
@@ -175,7 +183,7 @@ export function LinkPagePicker({
                 <Badge variant="secondary" className="shrink-0 text-xs">
                   {resolvePageTypeLabel(selectedPage.pageType)}
                 </Badge>
-                {isArchived && (
+                {isArchived && !publishedOnly && (
                   <Badge
                     variant="outline"
                     className="shrink-0 border-destructive/50 text-xs text-destructive"
@@ -187,22 +195,22 @@ export function LinkPagePicker({
             ) : isMissing ? (
               <span className="flex items-center gap-2 truncate">
                 <span className="truncate">{labels.missingPage}</span>
-                <Badge
+                {!publishedOnly && <Badge
                   variant="outline"
                   className="shrink-0 border-destructive/50 text-xs text-destructive"
                 >
                   {labels.deleted}
-                </Badge>
+                </Badge>}
               </span>
             ) : isUnavailable ? (
               <span className="flex items-center gap-2 truncate">
                 <span className="truncate">{labels.unavailablePage}</span>
-                <Badge
+                {!publishedOnly && <Badge
                   variant="outline"
                   className="shrink-0 text-xs text-muted-foreground"
                 >
                   {labels.unavailable}
-                </Badge>
+                </Badge>}
               </span>
             ) : value !== undefined ? (
               <span>{labels.selectedPage}</span>
@@ -212,7 +220,7 @@ export function LinkPagePicker({
             <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[360px] p-0" align="start">
+        <PopoverContent aria-label={t("selectPagePlaceholder")} className="w-[360px] p-0" align="start">
           <div className="flex items-center gap-2 border-b px-3">
             <Search className="size-3.5 text-muted-foreground" />
             <input
@@ -220,7 +228,7 @@ export function LinkPagePicker({
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={labels.searchPlaceholder}
               aria-label={labels.searchLabel}
-              className="h-9 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="h-9 flex-1 bg-transparent text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring placeholder:text-muted-foreground"
             />
           </div>
           <div className="max-h-[300px] overflow-y-auto p-1">
@@ -265,13 +273,13 @@ export function LinkPagePicker({
           </div>
         </PopoverContent>
       </Popover>
-      {isArchived && (
+      {isArchived && !publishedOnly && (
         <p className="text-xs text-destructive">{labels.archivedWarning}</p>
       )}
-      {isMissing && (
+      {isMissing && !publishedOnly && (
         <p className="text-xs text-destructive">{labels.missingWarning}</p>
       )}
-      {isUnavailable && (
+      {isUnavailable && !publishedOnly && (
         <p className="text-xs text-muted-foreground">
           {labels.unavailableWarning}
         </p>

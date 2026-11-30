@@ -1,3 +1,4 @@
+import { applyPageHeadingCommit, capturePageHeading } from "./preview-inline-session"
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -39,18 +40,16 @@ const pm = (text: string) =>
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
-const block: Block = {
+const block = {
   id: "hero",
   type: "hero-agency",
   enabled: true,
   primary: {
     eyebrow: "Agency",
-    title:
-      '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Agency"}]}]}',
     description: pm("First"),
   },
   items: [],
-}
+} satisfies Block
 const input: LiveFrameInput = {
   buildId: "build-a",
   sessionId: "session-id",
@@ -1157,4 +1156,36 @@ it("NEW P3 primary own echo with changed ancestor refuses the next frame commit"
     expect(JSON.stringify(view.parent())).toBe(beforeRefusal)
     expect(JSON.stringify(block)).toBe(sourceBefore)
   })
+})
+
+it("binds page.heading to its own title-contract baseline, without a synthetic block", () => {
+  const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Page" }] }] })
+  const target = capturePageHeading(heading, "en", 7, "catalog")!
+  expect(target).toMatchObject({ blockId: "page", fieldPath: "page.heading", kind: "richText" })
+  expect(applyPageHeadingCommit(heading, "en", target, 7, "catalog")).toBe(heading)
+  expect(applyPageHeadingCommit(heading, "fr", target, 7, "catalog")).toBeNull()
+  expect(applyPageHeadingCommit(heading, "en", target, 8, "catalog")).toBeNull()
+  expect(applyPageHeadingCommit(heading, "en", target, 7, "changed")).toBeNull()
+})
+
+it("toolbar callbacks stay optional and ignore a retired frame generation", blockProfile([]), () => {
+  const view = setup()
+  const activeEditor = vi.fn()
+  const focusToolbar = vi.fn()
+  view.controller.replaceCallbacks({ ...view.calls, activeEditor, focusToolbar })
+  const info = { contract: "basic" as const, headingFloor: 3 }
+  view.first.callbacks().activeEditor?.(null, info)
+  view.first.callbacks().focusToolbar?.()
+  expect(activeEditor).toHaveBeenCalledWith(null, info)
+  expect(focusToolbar).toHaveBeenCalledOnce()
+  const next = view.make("child-2")
+  expect(view.controller.connect(next.bridge)).toBe(true)
+  activeEditor.mockClear()
+  focusToolbar.mockClear()
+  view.first.callbacks().activeEditor?.(null, info)
+  view.first.callbacks().focusToolbar?.()
+  expect(activeEditor).not.toHaveBeenCalled()
+  expect(focusToolbar).not.toHaveBeenCalled()
+  next.callbacks().focusToolbar?.()
+  expect(focusToolbar).toHaveBeenCalledOnce()
 })

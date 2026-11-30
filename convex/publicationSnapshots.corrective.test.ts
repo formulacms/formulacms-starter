@@ -148,7 +148,10 @@ describe("F08a corrective authority and ownership proof", () => {
           ...heroWithImageDef.preview.primary,
           eyebrowLink: { type: "media" as const, [identity]: media[identity] },
         },
-        items: [],
+        items: heroWithImageDef.preview.items.map((item) => ({
+          ...item,
+          itemId: `download-${item.id}`,
+        })),
       }
       const save = (generation: number, blocks: (typeof block)[]) =>
         owner.mutation(api.cms.publication.saveEditorDraft, {
@@ -1293,7 +1296,16 @@ describe("F08a corrective authority and ownership proof", () => {
           expectedLifecycleGeneration: 1,
           expectedReleaseGeneration: 0,
         })
-      ).rejects.toThrow("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
+      ).rejects.toMatchObject({
+        data: {
+          code: "PAGE_PUBLISH_BLOCKED",
+          locale: "fr",
+          blockers: [{
+            code: "archived_relation_target",
+            params: { contentType: "post", localeSpecific: true },
+          }],
+        },
+      })
       const after = await t.run(async (ctx) => ({
         candidates: await ctx.db
           .query("pageLocalePublicationCandidates")

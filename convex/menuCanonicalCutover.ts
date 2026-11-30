@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import { internalQuery } from "./_generated/server"
 import { validateCanonicalMenu } from "./lib/menu/validate"
+import { configuredSiteAddress } from "./lib/language/lifecycle"
 
 const SAMPLE_LIMIT = 20
 
@@ -35,12 +36,14 @@ export const verifyNarrowed = internalQuery({
     const invalidSlugs = new Set<string>()
     let invalidCount = 0
     let rowCount = 0
+    const settings = await ctx.db.query("siteSettings").first()
+    const siteUrl = configuredSiteAddress(settings?.siteUrl)
 
     for await (const menu of ctx.db.query("menus").withIndex("by_slug")) {
       rowCount += 1
       counts.set(menu.slug, (counts.get(menu.slug) ?? 0) + 1)
       try {
-        validateCanonicalMenu(menu.nav)
+        validateCanonicalMenu(menu.nav, siteUrl)
       } catch {
         invalidCount += 1
         invalidSlugs.add(menu.slug)

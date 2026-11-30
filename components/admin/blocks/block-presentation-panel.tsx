@@ -36,9 +36,8 @@ type Change = {
   expectedCatalogRevision: string
 }
 
-/** The approved curation surface currently covers only the owned Hero choices. */
+/** Curation is useful only for Types with more than one presentation. */
 export function BlockPresentationPanel({ type }: { type: string }) {
-  if (type !== "hero-with-image") return null
   return <OwnerPresentationPanel key={type} type={type} />
 }
 
@@ -99,6 +98,12 @@ function OwnerPresentationPanel({ type }: { type: string }) {
       expectedCatalogRevision: catalog.revision,
     }).status === "resolved"
 
+  if (
+    !catalog ||
+    catalog.entries.filter((entry) => entry.type === type).length <= 1
+  )
+    return null
+
   return (
     <section aria-label={t("title")} className="flex min-w-0 flex-col gap-4">
       <div>
@@ -142,9 +147,7 @@ function PresentationCards({
   const t = useTranslations("blocks.presentations")
   const labels = useTranslations("editor.blockEditor.presentation")
   const presentationLabel = (entry: { id: string; label: string }) =>
-    entry.id === "default" || entry.id === "centered"
-      ? labels(entry.id)
-      : entry.label
+    entry.id === "default" ? labels(entry.id) : entry.label
   const [confirmation, setConfirmation] = useState<string | null>(null)
   const changing = catalog.entries.find(
     (entry) =>
@@ -220,7 +223,12 @@ function PresentationCards({
                     </p>
                   </CardContent>
                 )}
-                <CardFooter className="justify-end">
+                <CardFooter className="justify-end gap-3">
+                  {required && (
+                    <p className="mr-auto text-sm text-muted-foreground">
+                      {t("locked")}
+                    </p>
+                  )}
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button

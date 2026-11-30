@@ -381,8 +381,8 @@ describe("SetupWizard auth bridge", () => {
   })
 
   const SITE_URL_MESSAGE = {
-    en: "Enter a full web address, such as https://example.com",
-    fr: "Saisissez une adresse web complète, par exemple https://example.com",
+    en: "Enter only your site's main address, such as https://example.com.",
+    fr: "Saisissez seulement l’adresse principale du site, par exemple https://example.com.",
   } as const
 
   function openIdentity(locale: TestLocale) {
@@ -404,6 +404,31 @@ describe("SetupWizard auth bridge", () => {
     }
   }
 
+  test("pasted invalid Site address validates before submit and clears when valid or empty", () => {
+    const { field } = openIdentity("en")
+    const message = SITE_URL_MESSAGE.en
+    const invalid = "https://example.com/about"
+    fireEvent.paste(field, {
+      clipboardData: { getData: () => invalid },
+    })
+    // jsdom does not perform the browser's default paste insertion.
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(field).toHaveAttribute("aria-invalid", "true")
+    expect(mocks.bootstrapInstallation).not.toHaveBeenCalled()
+
+    fireEvent.change(field, { target: { value: "https://example.com" } })
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(field).not.toHaveAttribute("aria-invalid", "true")
+
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(screen.getByText(message)).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: "" } })
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(field).not.toHaveAttribute("aria-invalid", "true")
+    expect(mocks.bootstrapInstallation).not.toHaveBeenCalled()
+  })
+
   test.each([
     ["en", "https:example.com"],
     ["en", "https:/example.com"],
@@ -411,13 +436,21 @@ describe("SetupWizard auth bridge", () => {
     ["en", "https//example.com"],
     ["en", "example.com"],
     ["en", "ftp://example.com"],
+    ["en", "https://example.com/about"],
+    ["en", "https://example.com?ref=x"],
+    ["en", "https://example.com#top"],
+    ["en", "https://user:pass@example.com"],
+    ["fr", "https://example.com/about"],
     ["fr", "example.com"],
+    // Whitespace-only is refused like the server does; only "" clears.
+    ["en", "   "],
   ] as const)(
     "%s: Site address %s is refused under the field before setup saves",
     async (locale, typed) => {
       const { field, finish } = openIdentity(locale)
       const message = SITE_URL_MESSAGE[locale]
       fireEvent.change(field, { target: { value: typed } })
+      expect(screen.getByText(message)).toBeInTheDocument()
       finish()
       await act(async () => {})
 
@@ -777,59 +810,10 @@ describe("SetupWizard auth bridge", () => {
     )
   })
 
-  test("shows the optional notification email before the setup code and sends it trimmed", async () => {
+  test.each(["en", "fr"] as const)("setup does not collect notification email (%s)", async (locale) => {
     mocks.session = null
-
-    render(<SetupWizard />)
-
-    expect(
-      Array.from(document.querySelectorAll("label"), (label) =>
-        label.textContent?.trim()
-      )
-    ).toEqual([
-      "Your name",
-      "Username",
-      "Account password (min 10 chars)",
-      "Confirm password",
-      "Notification email (optional)",
-      "Owner setup code",
-    ])
-    expect(
-      screen.getByText("Enter your email to receive formulacms automatic notifications.")
-    ).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText("Notification email (optional)"), {
-      target: { value: " owner@example.com " },
-    })
-    fillNewAccount()
-
-    await waitFor(() =>
-      expect(mocks.createOwnerAccount).toHaveBeenCalledWith({
-        code: "one-time-owner-code",
-        name: "First Owner",
-        username: "owner",
-        password: "password123",
-        notificationEmail: "owner@example.com",
-      })
-    )
-  })
-
-  test("names the notification email when the server refuses it", async () => {
-    mocks.session = null
-    mocks.createOwnerAccount.mockResolvedValue({
-      status: "invalid_input",
-      error: "EMAIL_INVALID",
-    })
-
-    render(<SetupWizard />)
-    fireEvent.change(screen.getByLabelText("Notification email (optional)"), {
-      target: { value: "not-an-email" },
-    })
-    fillNewAccount()
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      en.caughtErrors.invalidEmail
-    )
-    expect(mocks.signIn).not.toHaveBeenCalled()
+    render(<SetupWizard />, locale)
+    expect(document.querySelector('[name="notificationEmail"]')).toBeNull()
   })
 
   test.each([

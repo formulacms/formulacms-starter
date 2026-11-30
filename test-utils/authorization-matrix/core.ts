@@ -1,6 +1,7 @@
 import { expect, vi } from "vitest"
 import { api } from "../../convex/_generated/api"
 import type { Id } from "../../convex/_generated/dataModel"
+import { seedPublishedContentPages } from "./content"
 import {
   defineRow,
   F09_STATES,
@@ -38,13 +39,14 @@ function protectedRow(
   call: (actor: CallTarget, fixture: Fixture) => Promise<unknown>,
   ownerValue: (state: MatrixState) => unknown,
   ownerOffAllowed = false,
+  setupFixture: (t: Site, state: MatrixState) => Promise<Fixture> = setup,
 ): AuthorizationRow {
   return defineRow({
     name,
     kind,
     scenarios: MATRIX_STATES.map((state) => ({
       label: stateLabel(state),
-      setup: (t: Site) => setup(t, state),
+      setup: (t: Site) => setupFixture(t, state),
       call,
       outcomes: {
         signedOut: { error: "UNAUTHENTICATED" },
@@ -474,7 +476,7 @@ function authSurfaceRows(): AuthorizationRow[] {
       kind: "query",
       scenarios: perState(
         (actor) => actor.query(api.cms.owner.getNotificationEmail, {}),
-        { ...protectedReadDenials, owner: { value: null } },
+        { ...protectedReadDenials, owner: { error: "CMS_MODULE_DISABLED" } },
         true
       ),
     }),
@@ -486,7 +488,7 @@ function authSurfaceRows(): AuthorizationRow[] {
           actor.mutation(api.cms.owner.setNotificationEmail, {
             email: "owner@example.test",
           }),
-        { ...protectedReadDenials, owner: { value: { status: "saved" } } },
+        { ...protectedReadDenials, owner: { error: "CMS_MODULE_DISABLED" } },
         false
       ),
     }),
@@ -1112,6 +1114,21 @@ export const coreRows: AuthorizationRow[] = [
     })),
   }),
   defineRow({
+    name: "cms/modules:publicBlockAvailability",
+    kind: "query",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: (t: Site) => setupModuleLanguageState(t, state),
+      call: (actor: CallTarget) => actor.query(api.cms.modules.publicBlockAvailability, {}),
+      outcomes: {
+        owner: { value: { form: false } },
+        signedOut: { value: { form: false } },
+        unrelated: { value: { form: false } },
+        former: { value: { form: false } },
+      },
+    })),
+  }),
+  defineRow({
     name: "cms/modules:effective",
     kind: "query",
     scenarios: MATRIX_STATES.map((state) => ({
@@ -1123,6 +1140,11 @@ export const coreRows: AuthorizationRow[] = [
           value: {
             version: state.redirects === "on" || state.language === "M05" ? 1 : 0,
             modules: [
+              { id: "email", outcome: "off" },
+              { id: "smtp", outcome: "off" },
+              { id: "resend", outcome: "off" },
+              { id: "inbox", outcome: "off" },
+              { id: "form", outcome: "off" },
               { id: "redirects", outcome: state.redirects === "on" ? "on" : "off" },
               { id: "multilingual", outcome: state.language === "M05" ? "on" : "off" },
               { id: "ai", outcome: "off" },
@@ -1182,9 +1204,13 @@ export const coreRows: AuthorizationRow[] = [
     ]) })),
   protectedRow("cms/redirects:create", "mutation",
     (actor) => actor.mutation(api.cms.redirects.create, {
-      fromPath: "/old-new", toPath: "/new", statusCode: 301,
+      fromPath: "/old-new", toPath: "/matrix-page", locale: "en", statusCode: 301,
     }),
-    () => expect.any(String)),
+    () => expect.any(String), false, async (t, state) => {
+      const fixture = await setup(t, state)
+      await seedPublishedContentPages(t, ["en"])
+      return fixture
+    }),
   protectedRow("cms/redirects:remove", "mutation",
     (actor, fixture) => actor.mutation(api.cms.redirects.remove, { id: fixture.redirectId }),
     () => null),

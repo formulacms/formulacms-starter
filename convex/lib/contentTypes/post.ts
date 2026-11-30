@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import { boolean, list, relation, text } from "../blocks/primitives"
 import type { ContentTypeDescriptor } from "./types"
+import { pageHeadingFields } from "./perLanguageFields"
 
 /**
  * Post — carries a byline (`authorIds`, plural per plan 029 C10) +
@@ -35,6 +36,7 @@ const sharedFields = {
 } as const
 // ADR-0037 amendment (2026-11-17): the category is written in each language.
 const localizedFields = {
+  ...pageHeadingFields,
   title: text({ placeholder: "Untitled post" }).public(),
   metaTitle: text().optional().public(),
   metaDescription: text({ multiline: true }).optional().public(),
@@ -65,6 +67,7 @@ export const postContentType: PostDescriptor = {
     promoteToFront: sharedFields.promoteToFront.validator,
   }) as unknown as PostDescriptor["sharedValidator"],
   localizedValidator: v.object({
+    heading: localizedFields.heading.validator,
     title: localizedFields.title.validator,
     metaTitle: localizedFields.metaTitle.validator,
     metaDescription: localizedFields.metaDescription.validator,
@@ -73,6 +76,8 @@ export const postContentType: PostDescriptor = {
   routing: { pathPrefix: "" },
   seo: { schemaOrgType: "Article", ogType: "article" },
   capabilities: {
+    aiPageCreation: false,
+    pageHeading: true,
     blockBody: true,
     revisions: true,
     scheduling: true,

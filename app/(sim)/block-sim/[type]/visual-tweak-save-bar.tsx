@@ -1,5 +1,6 @@
 "use client"
 import Link from "next/link"
+import { useTranslations } from "next-intl"
 import { Loader2, Redo2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -71,6 +72,7 @@ function TypographyReview({
 }
 
 export function VisualTweakSaveBar({ compact = false }: { compact?: boolean }) {
+  const t = useTranslations("accessibility")
   const {
     editCount,
     saving,
@@ -136,7 +138,7 @@ export function VisualTweakSaveBar({ compact = false }: { compact?: boolean }) {
           <PopoverContent
             align="end"
             className="w-80 max-w-[calc(100vw-2rem)]"
-            aria-label="Appearance review"
+            aria-label={t("appearanceReview")}
             onOpenAutoFocus={(event) => event.preventDefault()}
           >
             <div className="flex flex-col gap-3">

@@ -213,3 +213,8 @@ export function bufferRecoveryBase(
     lifecycleGeneration: -1,
   }
 }
+
+/** Public generation only advances after this language has had a publication. */
+export function wasLocalePublished(locale: { publicGeneration: number } | undefined): boolean {
+  return (locale?.publicGeneration ?? 0) > 0
+}

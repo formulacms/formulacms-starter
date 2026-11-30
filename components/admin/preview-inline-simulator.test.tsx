@@ -39,6 +39,105 @@ const pm = JSON.stringify({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
 })
+test.each([
+  ["title", false, "false"],
+  ["inline", false, "true"], // Inline permits hardBreak; it is not one line.
+  ["basic", false, "true"],
+  ["full", false, "true"],
+  ["inline", true, "false"], // Explicit plain-line fields still forbid breaks.
+] as const)("%s preview (plain line: %s) announces aria-multiline=%s on mount and rerender", (contract, plainText, multiline) => {
+  const props = {
+    value: plainText ? "Content" : pm, contract, plainText,
+    fieldPath: "primary.content", label: "Content",
+    onChange: vi.fn(), onCancel: vi.fn(), onCommit: vi.fn(), onCompositionChange: vi.fn(),
+  }
+  const view = render(<PreviewInlineEditor {...props} />)
+  expect(view.getByRole("textbox", { name: "Content" })).toHaveAttribute("aria-multiline", multiline)
+  view.rerender(<PreviewInlineEditor {...props} label="Updated content" />)
+  expect(view.getByRole("textbox", { name: "Updated content" })).toHaveAttribute("aria-multiline", multiline)
+  view.unmount()
+})
+
+test.each(["inline", "title", "basic", "full"] as const)(
+  "%s preview injects the ProseMirror whitespace base rules",
+  (contract) => {
+    // Another editor's stylesheet must not hide a disabled injection option.
+    document.querySelector("style[data-tiptap-style]")?.remove()
+    const view = render(<PreviewInlineEditor
+      value={pm} contract={contract} fieldPath="primary.content" label="Content"
+      onChange={vi.fn()} onCancel={vi.fn()} onCommit={vi.fn()} onCompositionChange={vi.fn()}
+    />)
+    const editable = view.container.querySelector<HTMLElement>("[contenteditable]")!
+    expect(editable).toHaveClass("ProseMirror")
+    expect(editable.ownerDocument.querySelector("style[data-tiptap-style]")?.textContent)
+      .toMatch(/\.ProseMirror\s*\{[^}]*white-space:\s*pre-wrap/)
+  }
+)
+
+test.each(["inline", "title", "basic", "full"] as const)(
+  "%s preview commits ordinary spaces and intentional NBSP unchanged after an edit",
+  (contract) => {
+    for (const text of ["Two  ordinary spaces ", "Intentional\u00a0space  here "]) {
+      const value = JSON.stringify({
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      })
+      const change = vi.fn()
+      const commit = vi.fn()
+      let flush: (() => void) | null = null
+      const props = {
+        value, contract, fieldPath: "primary.content", label: "Content",
+        onChange: change, onCancel: vi.fn(), onCommit: commit, onCompositionChange: vi.fn(),
+        onFlushHandleChange: (next: (() => void) | null) => { flush = next },
+      }
+      const view = render(<PreviewInlineEditor {...props} />)
+      const editable = view.container.querySelector<HTMLElement>("[contenteditable]")!
+      const editor = (editable as HTMLElement & { editor: Editor }).editor
+      act(() => editor.view.dispatch(editor.state.tr.insertText("X", 1)))
+      act(() => flush?.())
+      const saved = change.mock.calls.at(-1)![0] as string
+      const expected = `X${text}`
+      expect(JSON.parse(saved).content[0].content[0].text).toBe(expected)
+      expect(saved.match(/\u00a0/g)?.length ?? 0).toBe(text.match(/\u00a0/g)?.length ?? 0)
+      fireEvent.blur(editable, { relatedTarget: document.createElement("button") })
+      expect(commit).toHaveBeenCalledOnce()
+      view.unmount()
+
+      const reopened = render(<PreviewInlineEditor {...props} value={saved} />)
+      expect(reopened.container.querySelector("[contenteditable]")?.textContent).toBe(expected)
+      reopened.unmount()
+    }
+  }
+)
+
+test.each(["title", "basic", "full"] as const)(
+  "%s preview keeps the editing outline on mount and label rerender",
+  async (contract) => {
+    const props = {
+      value: pm,
+      contract,
+      fieldPath: "primary.content",
+      label: "Content",
+      onChange: vi.fn(),
+      onCancel: vi.fn(),
+      onCommit: vi.fn(),
+      onCompositionChange: vi.fn(),
+    }
+    const { container, rerender } = render(<PreviewInlineEditor {...props} />)
+    await waitFor(() =>
+      expect(container.querySelector("[contenteditable]")).not.toBeNull()
+    )
+    const editable = container.querySelector("[contenteditable]")!
+    expect(editable).toHaveClass("outline-ring", "outline-1")
+    expect(editable).not.toHaveClass("outline-none")
+
+    rerender(<PreviewInlineEditor {...props} label="Updated content" />)
+    expect(container.querySelector("[contenteditable]")).toBe(editable)
+    expect(editable).toHaveAttribute("aria-label", "Updated content")
+    expect(editable).toHaveClass("outline-ring", "outline-1")
+    expect(editable).not.toHaveClass("outline-none")
+  }
+)
 test("plain simulator labels keep JSON, HTML and Markdown literal and refuse formatting", async () => {
   let controller: PreviewInlineController | null = null
   const literals = [

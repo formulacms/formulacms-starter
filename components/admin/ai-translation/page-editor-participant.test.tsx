@@ -61,9 +61,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }),
 }))
 vi.mock("sonner", () => ({ toast: mocks.toast }))
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 const AI_QUERY = /^cms\/(ai|agents)|^agents\//
 const PROGRESS = "cms/aiJobs:pageJobProgress"
@@ -173,7 +176,7 @@ type SlotOptions = {
   hasUnsavedTarget?: (locale: Locale) => boolean
   getActiveLocale?: () => Locale
   /** Translation's route data: `{ engine }` on this computer, null elsewhere. */
-  route?: { engine: "claude" | "codex" | null } | null
+  route?: { engine: "claude" | "codex" | null; ready?: boolean; status?: string; modelsReady?: boolean; modelRequired?: boolean } | null
 }
 
 function slot(options: SlotOptions = {}) {
@@ -301,7 +304,7 @@ describe("gate", () => {
     renderSlot()
     expect(translateButton()).not.toBeInTheDocument()
     const notice = screen.getByTestId("api-key-notice")
-    expect(notice).toHaveTextContent("Not configured: API key is missing")
+    expect(notice).toHaveTextContent("Add the OpenRouter API key in Settings › AI › OpenRouter API")
     expect(screen.getByTestId("header")).toContainElement(notice)
     // Jobs are read whatever Translation's setup; with none, no panel shows.
     expect(mocks.queryNames).toContain(PROGRESS)
@@ -312,7 +315,7 @@ describe("gate", () => {
     mocks.data["cms/aiSettings:status"] = status(false, "refused")
     renderSlot()
     expect(screen.getByTestId("api-key-notice")).toHaveTextContent(
-      "OPENROUTER_API_KEY"
+      "Replace the OpenRouter API key in Settings › AI › OpenRouter API"
     )
   })
 
@@ -539,7 +542,8 @@ describe("Translate from EN", () => {
     expect(screen.queryByTestId("start-job")).not.toBeInTheDocument()
     expect(
       screen.getByRole("link", { name: "Open the running job" })
-    ).toHaveAttribute("href", "/admin/pages/page-9#ai-page-job-job-9")
+    // fix11 (33d529da): a translation job's link opens its language's tab.
+    ).toHaveAttribute("href", "/admin/pages/page-9?locale=fr#ai-page-job-job-9")
   })
 
   test("AI_JOB_ALREADY_ACTIVE at Start shows the running notice", async () => {
@@ -873,7 +877,7 @@ describe("Translation on a local tool", () => {
     mocks.data["cms/aiSettings:status"] = status(false)
     mocks.data["cms/settings:getSettings"] = marked
     vi.mocked(startLocalPageJob).mockResolvedValue({ ok: true, value: "job-3" } as never)
-    renderSlot({ route: { engine: "codex" } })
+    renderSlot({ route: { engine: "codex", ready: true } })
     fireEvent.click(translateButton()!)
     fireEvent.click(screen.getByTestId("start-job"))
     await waitFor(() =>
@@ -955,14 +959,85 @@ describe("AI off with a local tool", () => {
     mocks.data[PROGRESS] = [
       job("job-de", { locale: "de", targetLocale: "de", state: "done", units: [segment(0), segment(1)], localTool: { engine } }),
     ]
-    const view = renderSlot({ route: { engine } })
+    const view = renderSlot({ route: { engine, ready: true } })
     fireEvent.click(translateButton()!)
     expect(screen.getByTestId("start-job")).toBeInTheDocument()
     mocks.data["cms/aiSettings:status"] = null
-    view.rerender(slot({ route: { engine } }))
+    view.rerender(slot({ route: { engine, ready: true } }))
     expect(screen.queryByTestId("start-job")).not.toBeInTheDocument()
     expect(translateButton()).not.toBeInTheDocument()
     expect(screen.getByTestId("job-progress")).toBeInTheDocument()
     expect(startLocalPageJob).not.toHaveBeenCalled()
   })
+})
+
+test.each(["en", "fr"] as const)("%s first-run Translation directs the owner to choosing a provider", language => {
+  const value = status(false, "connected")
+  mocks.data["cms/aiSettings:status"] = { ...value, assistants: value.assistants.map(entry => ({ ...entry, providerRequired: true })) }
+  renderSlot({ language })
+  expect(screen.getByRole("link", { name: language === "en" ? "Translation assistant: choose a provider in Settings › AI › Assistants" : "Assistant de traduction : choisissez un fournisseur dans Paramètres › IA › Assistants" })).toHaveAttribute("href", "/admin/settings/ai?tab=assistants#assistant-title-translation")
+  expect(lastResult().translateReady).toBe(false)
+})
+
+// fix12: the editor's untranslated-tab text offers translating only when the
+// same readiness as the translate control says it can run.
+test("translateReady follows the translate control's readiness", () => {
+  const view = renderSlot()
+  expect(translateButton()).toBeInTheDocument()
+  expect(lastResult().translateReady).toBe(true)
+  mocks.data["cms/aiSettings:status"] = status(false)
+  view.rerender(slot())
+  expect(translateButton()).not.toBeInTheDocument()
+  expect(lastResult().translateReady).toBe(false)
+  mocks.gates = { ai: { state: "off" }, multilingual: { state: "on" } } as Record<string, ModuleGate>
+  view.rerender(slot())
+  expect(lastResult().translateReady).toBe(false)
+})
+
+// Batch3p: a connected provider cannot supply a missing assistant model.
+test.each(["en", "fr"] as const)("%s provider-only Translation and editor controls link to choosing a model", language => {
+  const value = status(false, "connected")
+  mocks.data["cms/aiSettings:status"] = { ...value, assistants: value.assistants.map(entry => entry.id === "translation" ? { ...entry, modelRequired: true } : entry) }
+  renderSlot({ language })
+  const text = (language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel
+  expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", "/admin/settings/ai?tab=assistants")
+  expect(translateButton()).not.toBeInTheDocument()
+  expect(lastResult().fieldTranslate).toBeUndefined()
+  expect(lastResult().command).toBeNull()
+  expect(screen.queryByText(/Check connection|Finish setup|Vérifier la connexion|Terminer la configuration/)).not.toBeInTheDocument()
+})
+
+test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as const).map(engine => ({ language, engine }))))("$language connected provider-only $engine editor Translation keeps the choose-model action", ({ language, engine }) => {
+  mocks.data["cms/aiSettings:status"] = status(false)
+  renderSlot({ language, route: { engine, ready: false, status: "plan", modelsReady: true, modelRequired: true } })
+  expect(screen.getByRole("link", { name: (language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel })).toHaveAttribute("href", "/admin/settings/ai?tab=assistants")
+  expect(translateButton()).not.toBeInTheDocument()
+  expect(lastResult().fieldTranslate).toBeUndefined()
+})
+
+
+test("silver walk: an already mounted Translation review hides a closed result from another tab", () => {
+  mocks.data[PROGRESS] = [job("job-1", { state: "done" })]
+  const view = renderSlot()
+  fireEvent.click(screen.getByRole("button", { name: "Review translation" }))
+  expect(screen.getByTestId("translation-review")).toBeInTheDocument()
+  mocks.data[RESULT] = { ...(mocks.data[RESULT] as object), sections: [], closed: true }
+  view.rerender(slot())
+  expect(screen.queryByTestId("translation-review")).not.toBeInTheDocument()
+  expect(mocks.calls[ACCEPT]).not.toHaveBeenCalled()
+})
+
+test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as const).flatMap(engine => ([undefined, false, true] as const).map(ready => ({ language, engine, ready })))))("r227 $language $engine Translation ready=$ready gates its controls", ({ language, engine, ready }) => {
+  mocks.gates.ai = { state: "on" }
+  mocks.data["cms/aiSettings:status"] = status(false)
+  mocks.data["cms/settings:getSettings"] = { aiRuntime: { assistants: { translation: { localTool: true } } } }
+  renderSlot({ language, route: { engine, ready, status: ready ? "plan" : "signed-out", modelsReady: ready === true } })
+  if (ready) expect(translateButton()).toBeEnabled()
+  else {
+    expect(translateButton()).not.toBeInTheDocument()
+    expect(lastResult().fieldTranslate).toBeUndefined()
+    expect(lastResult().command).toBeNull()
+    expect(screen.getByTestId("ai-settings-link")).toHaveAttribute("href", `/admin/settings/ai?tab=${engine === "claude" ? "claude-code" : "codex"}`)
+  }
+  expect(startLocalPageJob).not.toHaveBeenCalled()
 })

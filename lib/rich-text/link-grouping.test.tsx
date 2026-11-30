@@ -300,8 +300,9 @@ describe("static renderer adjacent-link grouping", () => {
       pagePaths: { about: "/fr/a-propos" },
     })
     expect(markup(document)).toBe(
-      '<div><p><a href="/fr/a-propos" data-page-id="about">onetwo</a></p></div>'
+      '<div><p><a href="/fr/a-propos">onetwo</a></p></div>'
     )
+    expect(markup(document)).not.toContain("data-page-id")
   })
 
   it("repairs excluded wrapper, heading, mark, and malformed-child classes explicitly", () => {

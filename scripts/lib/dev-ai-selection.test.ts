@@ -20,6 +20,7 @@ import {
   devAiSelectionPath,
   localToolChoicesOf,
   localToolMenus,
+  localToolProviderView,
   parseDevAiSelection,
   parseLocalToolChoiceChanges,
   readLocalToolChoices,
@@ -46,6 +47,34 @@ import {
 } from "./subscription-cli-capabilities"
 
 const roots: string[] = []
+
+describe("localToolProviderView", () => {
+  const receipt = { status: "plan", checkedAt: 100, everConnected: true } as const
+  const modelCheck = { result: "found", attemptedAt: 100, lastSuccessAt: 100 } as const
+  test("genuine history alone never certifies connection success", () => {
+    expect(localToolProviderView({ genuine: true, lastSuccessAt: 100, modelCheck })).toMatchObject({ status: "unchecked", modelsReady: false, everConnected: false })
+  })
+  test.each(["signed-out", "not-installed"] as const)("current %s observation supersedes an old success without losing its clock", (status) => {
+    expect(localToolProviderView({ connection: receipt, genuine: true, modelCheck, observed: { status, recheck: true } })).toMatchObject({
+      status, checkedAt: 100, everConnected: true, modelsReady: false,
+    })
+  })
+  test.each(["unknown", "check-failed"] as const)("an observed %s is never a failed check: only an explicit check records one", (status) => {
+    expect(localToolProviderView({ observed: { status, recheck: false } })).toMatchObject({ status: "unchecked", modelsReady: false })
+    expect(localToolProviderView({ connection: receipt, genuine: true, modelCheck, observed: { status, recheck: true } })).toMatchObject({
+      status: "identity-changed", checkedAt: 100, everConnected: true, modelsReady: false,
+    })
+    const failed = { ...receipt, status: "check-failed" } as const
+    expect(localToolProviderView({ connection: failed, observed: { status, recheck: false } })).toMatchObject({ status: "check-failed", modelsReady: false })
+  })
+  test("an accepted connection cannot admit a superseded list; a failed discovery disables retained rows", () => {
+    const connected = { connection: receipt, genuine: true, modelCheck }
+    expect(localToolProviderView({ ...connected, listCurrent: false })).toMatchObject({ status: "plan", modelsReady: false })
+    expect(localToolProviderView({ ...connected, observed: { status: "plan", recheck: true } })).toMatchObject({ status: "identity-changed", modelsReady: false })
+    expect(localToolProviderView({ ...connected, modelCheck: { ...modelCheck, result: "failed" } })).toMatchObject({ status: "plan", modelsReady: false })
+    expect(localToolProviderView({ ...connected, listCurrent: true })).toMatchObject({ status: "plan", modelsReady: true })
+  })
+})
 
 function tempRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "dev-ai-selection-"))
@@ -989,6 +1018,7 @@ describe("local tool choices (Settings › AI on localhost)", () => {
       help: { model: "claude-haiku-5-5", effort: "low" },
       blockCreator: { model: "claude-sonnet-5-5", effort: "high" },
       writing: { model: "claude-sonnet-5-5", effort: "medium" },
+      pageCreator: { model: "claude-sonnet-5-5", effort: "medium" },
       translation: { model: "claude-sonnet-5-5", effort: "medium" },
     })
   })
@@ -1003,23 +1033,24 @@ describe("local tool choices (Settings › AI on localhost)", () => {
     // Owner 2026-11-15: "use full model with version"; Fable is listed but,
     // with no plan known, cannot be chosen.
     expect(menus.claude.models).toEqual([
-      { model: "claude-haiku-5-5", name: "Haiku 5.5", efforts: xhigh },
-      { model: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: xhigh },
-      { model: "claude-opus-5-5", name: "Opus 5.5", efforts: xhigh },
-      { model: "claude-fable-5-2", name: "Fable 5.2", efforts: xhigh, unavailable: "needsMaxOrUltra" },
+      { model: "claude-haiku-5-5", name: "Haiku 5.5", effortsDeclared: true, efforts: xhigh },
+      { model: "claude-sonnet-5-5", name: "Sonnet 5.5", effortsDeclared: true, efforts: xhigh },
+      { model: "claude-opus-5-5", name: "Opus 5.5", effortsDeclared: true, efforts: xhigh },
+      { model: "claude-fable-5-2", name: "Fable 5.2", effortsDeclared: true, efforts: xhigh, unavailable: "needsMaxOrUltra" },
     ])
     // Owner 2026-11-15: versioned names, and gpt-6-sol is never offered.
     // Default efforts: the real Codex 0.163.0 `model/list`, 2026-11-16.
     expect(menus.codex.models).toEqual([
-      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", efforts: xhigh, defaultEffort: "low" },
-      { model: "gpt-6-astra", name: "GPT-6 Astra", efforts: xhigh, defaultEffort: "medium" },
-      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", efforts: xhigh, defaultEffort: "low" },
-      { model: "gpt-6-luna", name: "GPT-6 Luna", efforts: xhigh, defaultEffort: "medium" },
+      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", effortsDeclared: true, efforts: xhigh, defaultEffort: "low" },
+      { model: "gpt-6-astra", name: "GPT-6 Astra", effortsDeclared: true, efforts: xhigh, defaultEffort: "medium" },
+      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", effortsDeclared: true, efforts: xhigh, defaultEffort: "low" },
+      { model: "gpt-6-luna", name: "GPT-6 Luna", effortsDeclared: true, efforts: xhigh, defaultEffort: "medium" },
     ])
     expect(menus.codex.defaults).toEqual({
       help: { model: "gpt-6-luna", effort: "medium" },
       blockCreator: { model: "gpt-6.1-sol", effort: "low" },
       writing: { model: "gpt-6.1-terra", effort: "low" },
+      pageCreator: { model: "gpt-6.1-terra", effort: "low" },
       translation: { model: "gpt-6.1-terra", effort: "low" },
     })
     // Codex defaults mirror the OpenAI API defaults for every profile.
@@ -1052,13 +1083,14 @@ describe("local tool choices (Settings › AI on localhost)", () => {
   // installed Codex lists for that model; the committed effort otherwise.
   test("a Codex default starts at the installed Codex's own effort for its model", () => {
     const listed = { ...builtInLocalToolModels(), codex: { source: "installed" as const, models: [
-      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", efforts: ["low", "medium", "high", "xhigh"] as const, defaultEffort: "medium" as const },
-      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", efforts: ["low", "medium", "high"] as const },
+      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"] as const, defaultEffort: "medium" as const },
+      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", effortsDeclared: true, efforts: ["low", "medium", "high"] as const },
     ] } }
     expect(localToolMenus(listed).codex.defaults).toEqual({
       help: { model: "gpt-6-luna", effort: "low" },
       blockCreator: { model: "gpt-6.1-sol", effort: "medium" },
       writing: { model: "gpt-6.1-terra", effort: "low" },
+      pageCreator: { model: "gpt-6.1-terra", effort: "low" },
       translation: { model: "gpt-6.1-terra", effort: "low" },
     })
     expect(localToolMenus(listed).claude.defaults).toEqual(localToolMenus().claude.defaults)
@@ -1175,4 +1207,30 @@ describe("local tool choices (Settings › AI on localhost)", () => {
     )
     expect(() => readLocalToolChoices(root)).toThrow(/unsafe codex model id "gpt 4o"/)
   })
+})
+
+// Batch3p: provider-only intent is durable and never an executable default.
+test.each(["claude", "codex"] as const)("provider-only %s preferences survive save/reload for every assistant", engine => {
+  const root = tempRoot()
+  writeDevAiSelection({ version: 3, engine, model: engine === "claude" ? "claude-sonnet-5-5" : "gpt-6.1-sol", effort: "high" }, root)
+  const preference = { engine, model: "", effort: "" } as const
+  const raw = { writing: preference, translation: preference, help: preference, blockCreator: preference }
+  const changes = parseLocalToolChoiceChanges(raw)
+  expect(() => assertOfferedLocalToolChoices(changes, builtInLocalToolModels())).not.toThrow()
+  expect(writeLocalToolChoices(changes, root)).toEqual(raw)
+  expect(readLocalToolChoices(root)).toEqual(raw)
+  for (const profile of ["editorial-copy", "structured-outline-meta", "brand-translation", "mechanical-translation", "grounded-help", "vision-spec", "renderer-jsx"] as const)
+    expect(() => resolveDevAiTaskSelection(readDevAiSelection(root), profile)).toThrow("Choose a model in Settings › AI › Assistants")
+  writeLocalToolChoices({ help: null }, root)
+  expect(readLocalToolChoices(root)).toEqual({ writing: preference, translation: preference, blockCreator: preference })
+})
+
+// Review 7 P3: an engine-only local override is provider-only intent; a CLI
+// --engine-model flag names the model for that run instead of refusing.
+test.each(["claude", "codex"] as const)("an engine-only %s task override runs with the --engine-model flags and refuses without them", (engine) => {
+  const persisted = { version: 3, engine: "openrouter", tasks: { "vision-spec": { engine } } } as const
+  const model = engine === "claude" ? "claude-sonnet-5-5" : "gpt-6.1-sol"
+  expect(resolveDevAiSelection({ persisted, env: "", profile: "vision-spec", flagModel: model, flagEffort: "high" })).toEqual({ engineId: engine, model, effort: "high", source: "settings" })
+  expect(() => resolveDevAiSelection({ persisted, env: "", profile: "vision-spec" })).toThrow("Choose a model in Settings › AI › Assistants")
+  expect(() => resolveDevAiSelection({ persisted, env: "", profile: "vision-spec", flagEffort: "high" })).toThrow("Choose a model in Settings › AI › Assistants")
 })

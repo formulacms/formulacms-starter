@@ -17,7 +17,7 @@ import {
 import { useRouter } from "next/navigation"
 import { useQuery } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
   renameBlockAction,
@@ -483,6 +483,11 @@ export function BlockLifecyclePanel({
             </>
           )}
         </div>
+        {canMutate && deletable && summary && !summary.archived && (
+          <p className="text-sm text-muted-foreground">
+            {t("lifecycle.archiveFirst")}
+          </p>
+        )}
       </CardContent>
     </Card>
   )

@@ -49,8 +49,10 @@ function AdminSidebarContent({
   }
 
   const redirectsGate = useModuleGate("redirects")
+  const inboxGate = useModuleGate("inbox")
   const visibleNav = ADMIN_NAVIGATION.filter(
-    (item) => item.moduleId !== "redirects" || showsModuleEntry(redirectsGate)
+    (item) => (item.moduleId !== "redirects" || showsModuleEntry(redirectsGate))
+      && (item.moduleId !== "inbox" || showsModuleEntry(inboxGate))
   )
 
   async function handleLogout() {

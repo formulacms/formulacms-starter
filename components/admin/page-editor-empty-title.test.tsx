@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -11,6 +24,8 @@ import type { Page } from "./page-editor/lib/types"
 // Mounted editor: a blank title refuses Save before any mutation, keeps the
 // title marked until one is typed, and a blank address refuses with a toast.
 const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  duplicate: vi.fn(),
   convex: { query: vi.fn(async () => []) },
   mutationNames: [] as string[],
   mutationCalls: [] as Array<{ name: string; args: unknown[] }>,
@@ -38,6 +53,7 @@ vi.mock("convex/react", () => ({
     return vi.fn(async (...args: unknown[]) => {
       mocks.mutationNames.push(name)
       mocks.mutationCalls.push({ name, args })
+      if (name === "cms/publication:duplicatePage") return mocks.duplicate(...args)
       return { status: "acquired", updatedAt: 101, generation: 1 }
     })
   },
@@ -64,7 +80,7 @@ vi.mock("convex/react", () => ({
 
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(),
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mocks.push, refresh: vi.fn(), replace: vi.fn() }),
 }))
 
 vi.mock("sonner", () => ({
@@ -81,10 +97,14 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => () =>
-    mocks.confirm ? mocks.confirm() : Promise.resolve(true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(() =>
+    mocks.confirm ? mocks.confirm() : Promise.resolve(true)
+  )
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -146,6 +166,7 @@ beforeEach(() => {
   mocks.locales = ["en"]
   mocks.closeCalls.length = 0
   mocks.confirm = null
+  mocks.duplicate.mockReset().mockResolvedValue({ pageId: "page-copy", locale: "en" })
   window.localStorage.clear()
   window.sessionStorage.clear()
 })
@@ -174,8 +195,8 @@ function mount(
     createdAt: 100,
     updatedAt: 100,
     content: {
-      en: { title: savedTitle, blocks: [] },
-      ...(twoLocales ? { fr: { title: "À propos", blocks: [] } } : {}),
+      en: { title: savedTitle, heading: headingDoc(savedTitle), blocks: [] },
+      ...(twoLocales ? { fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } } : {}),
     },
     tags: [],
     createdBy: "owner-1",
@@ -367,6 +388,7 @@ test("Copy from: a title refusal after the popover already closed leaves no stal
 
   // A later, unrelated close of the popover returns focus to its trigger.
   mocks.confirm = null
+  mocks.duplicate.mockReset().mockResolvedValue({ pageId: "page-copy", locale: "en" })
   fireEvent.click(trigger)
   await view.findByRole("button", { name: /FR/ })
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
@@ -376,4 +398,28 @@ test("Copy from: a title refusal after the popover already closed leaves no stal
   expect(trigger).toHaveFocus()
   expect(mocks.closeCalls.length).toBeGreaterThan(1)
   expect(mocks.closeCalls.every((took) => !took)).toBe(true)
+})
+
+
+test("editor More duplicates once, directly above Archive, then opens the copy", async () => {
+  const { view } = mount()
+  fireEvent.keyDown(view.getByRole("button", { name: en.editor.page.moreActions }), { key: "Enter" })
+  const duplicate = await view.findByRole("menuitem", { name: "Duplicate" })
+  const items = view.getAllByRole("menuitem")
+  expect(items[items.indexOf(duplicate) + 1]).toHaveTextContent(en.editor.page.archive)
+  fireEvent.click(duplicate)
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-copy?locale=en&panel=settings"))
+  expect(mocks.duplicate).toHaveBeenCalledOnce()
+  expect(mocks.duplicate).toHaveBeenCalledWith({ pageId: "page-1", locale: "en" })
+  expect(toast.success).toHaveBeenCalledWith("Copy created")
+})
+
+test("editor Duplicate waits for its existing Save and stops on a blank-title refusal", async () => {
+  const { view, input, saveCopy } = mount()
+  fireEvent.change(input, { target: { value: "" } })
+  fireEvent.keyDown(view.getByRole("button", { name: en.editor.page.moreActions }), { key: "Enter" })
+  fireEvent.click(await view.findByRole("menuitem", { name: "Duplicate" }))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(saveCopy.titleRequired))
+  expect(mocks.duplicate).not.toHaveBeenCalled()
+  expect(mocks.push).not.toHaveBeenCalled()
 })

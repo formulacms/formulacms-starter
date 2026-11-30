@@ -56,7 +56,7 @@ describe("static module catalog validation", () => {
     ])
   })
 
-  it("contains the reviewed required modules and sole pilot", () => {
+  it("contains the reviewed required modules and shipped optional modules", () => {
     expect(validateModuleCatalog(MODULE_CATALOG).map(({ id }) => id)).toEqual([
       "system",
       "owner-access",
@@ -66,6 +66,10 @@ describe("static module catalog validation", () => {
       "media",
       "language",
       "email",
+      "smtp",
+      "resend",
+      "inbox",
+      "form",
       "redirects",
       "multilingual",
       "ai",
@@ -77,10 +81,10 @@ describe("static module catalog validation", () => {
       MODULE_CATALOG.filter((module) => !module.required).map(
         (module) => module.id
       )
-    ).toEqual(["redirects", "multilingual", "ai"])
+    ).toEqual(["email", "smtp", "resend", "inbox", "form", "redirects", "multilingual", "ai"])
   })
 
-  it("closes the exact reviewed descriptor metadata for all eleven entries", () => {
+  it("closes the exact reviewed descriptor metadata for all thirteen entries", () => {
     expect(MODULE_CATALOG).toEqual([
       {
         id: "system",
@@ -167,13 +171,64 @@ describe("static module catalog validation", () => {
       {
         id: "email",
         name: "Email",
-        summary: "Recovery and transactional email configuration foundations.",
+        summary: "Site email settings and provider selection.",
         descriptorVersion: 1,
         configVersion: 1,
-        required: true,
+        required: false,
         dependencies: ["system", "owner-access"],
         environments: ["browser", "server", "worker"],
         contributions: [],
+      },
+      {
+        id: "smtp", name: "SMTP", summary: "Send site email with SMTP.",
+        descriptorVersion: 1, configVersion: 1, required: false,
+        dependencies: ["email"], environments: ["browser", "server", "worker"], contributions: [],
+      },
+      {
+        id: "resend", name: "Resend", summary: "Send site email with Resend.",
+        descriptorVersion: 1, configVersion: 1, required: false,
+        dependencies: ["email"], environments: ["browser", "server", "worker"], contributions: [],
+      },
+      {
+        "id": "inbox",
+        "name": "Inbox",
+        "summary": "Contact messages received from visitors.",
+        "descriptorVersion": 1,
+        "configVersion": 1,
+        "required": false,
+        "dependencies": [
+          "email",
+          "owner-access",
+          "system"
+        ],
+        "environments": [
+          "browser",
+          "server"
+        ],
+        "contributions": [
+          "admin.navigation",
+          "admin.sidebar-status"
+        ]
+      },
+      {
+        "id": "form",
+        "name": "Form",
+        "summary": "A contact form for public pages.",
+        "descriptorVersion": 1,
+        "configVersion": 1,
+        "required": false,
+        "dependencies": [
+          "email",
+          "inbox"
+        ],
+        "environments": [
+          "browser",
+          "server"
+        ],
+        "contributions": [
+          "content.block",
+          "public.action"
+        ]
       },
       {
         id: "redirects",

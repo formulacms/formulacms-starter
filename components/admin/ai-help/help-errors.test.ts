@@ -41,3 +41,7 @@ describe("helpErrorKind", () => {
     expect(helpErrorKind(error)).toBe("other")
   })
 })
+
+test("a removed saved model has its own model-selection recovery state", () => {
+  expect(helpErrorKind(new ConvexError({ category: "MODEL_UNAVAILABLE" }))).toBe("modelUnavailable")
+})

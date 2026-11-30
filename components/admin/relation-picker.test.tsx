@@ -28,6 +28,7 @@ describe("MultiRelationPicker", () => {
             id: "about-page" as Id<"pages">,
             type: "page",
             title: "About us",
+            address: "about-us",
           },
         ]
       }
@@ -48,6 +49,7 @@ describe("MultiRelationPicker", () => {
     expect(
       screen.getByRole("option", { name: /About us/i })
     ).toBeInTheDocument()
+    expect(screen.getByText("/about-us")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("option", { name: /About us/i }))
     expect(mocks.onChange).toHaveBeenCalledWith(["about-page"])
     expect(

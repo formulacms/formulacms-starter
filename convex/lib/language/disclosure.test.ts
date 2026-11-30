@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { Id } from "../../_generated/dataModel"
+import { menuNodeLabels } from "../menuNodeLabels"
 import {
   DISCLOSURE_CHAIN_EMPTY_DIGEST,
   DISCLOSURE_FIELD_MAX_BYTES,
@@ -55,6 +56,48 @@ const digestOf = (
   })
 
 describe("M05 P17 disclosure digest", () => {
+  test("menu label segments prefer the removed language, then default text, then null; link paths skip sections", () => {
+    const labels = menuNodeLabels([
+      {
+        id: "services",
+        label: { en: "Services", fr: "Prestations" },
+        panel: {
+          columns: 1,
+          sections: [{
+            id: "meals",
+            kind: "linkGroup",
+            heading: { fr: "Repas" },
+            links: [
+              { id: "brunch", label: { en: "Brunch", fr: "Déjeuner" }, target: { type: "anchor", anchor: "#top" } },
+              { id: "dessert", label: { en: "Dessert", fr: " " }, target: { type: "anchor", anchor: "#top" } },
+              { id: "unnamed", label: {}, target: { type: "anchor", anchor: "#top" } },
+            ],
+          }],
+        },
+      },
+    ], "Main", "fr", "en")
+    expect([...labels.entries()]).toEqual([
+      ["services", ["Main", "Prestations"]],
+      ["services/meals", ["Main", "Prestations", "Repas"]],
+      ["services/meals/brunch", ["Main", "Prestations", "Déjeuner"]],
+      ["services/meals/dessert", ["Main", "Prestations", "Dessert"]],
+      ["services/meals/unnamed", ["Main", "Prestations", null]],
+    ])
+  })
+
+  test("menu labels, including unnamed segments, are bound into the review digest", async () => {
+    const node: DisclosureItem = {
+      kind: "menu_node", menuId: menu(1), menuName: "Main", nodePath: "services/group/brunch",
+      label: ["Main", "Services", null, "Brunch"],
+    }
+    const digest = await digestOf([node])
+    expect(await digestOf([{ ...node, label: ["Main", "Services", null, "Déjeuner"] }])).not.toBe(digest)
+    expect(await digestOf([{ ...node, label: ["Main", "Services", "", "Brunch"] }])).not.toBe(digest)
+    const { label: _label, ...legacy } = node
+    void _label
+    expect(await digestOf([legacy])).not.toBe(digest)
+    expect(await digestOf([{ ...node, label: [...node.label!] }])).toBe(digest)
+  })
   test("the empty-chain constant is frozen to its derivation", async () => {
     expect(DISCLOSURE_CHAIN_EMPTY_DIGEST).toBe(
       `sha256:${await sha256Hex(
@@ -177,6 +220,17 @@ describe("M05 P17 disclosure digest", () => {
 })
 
 describe("M05 P17 oversized items", () => {
+  test("clips breadcrumb segments within the existing menu page budget", () => {
+    const item = truncateDisclosureItem({
+      kind: "menu_node", menuId: menu(1), menuName: "m".repeat(2048), nodePath: "n".repeat(2048),
+      label: ["Main", null, "é".repeat(300), "Brunch"],
+    })
+    expect(item).toMatchObject({ truncated: true })
+    if (item.kind !== "menu_node") throw new Error("kind")
+    expect(item.label?.[1]).toBeNull()
+    expect(new TextEncoder().encode(item.label!.join("")).byteLength).toBeLessThanOrEqual(DISCLOSURE_FIELD_MAX_BYTES.label)
+    expect(disclosureItemsBytes(Array.from({ length: DISCLOSURE_SECTION_BATCH.menus }, () => item))).toBeLessThanOrEqual(DISCLOSURE_PAGE_ITEMS_MAX_BYTES)
+  })
   test("UTF-8 truncation never splits a code point", () => {
     const text = "é".repeat(10) // 2 bytes each
     const cut = truncateUtf8(text, 5)

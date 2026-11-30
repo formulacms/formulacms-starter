@@ -105,6 +105,12 @@ function ownerOnly(
     label: stateLabel(state),
     setup: async (t) => {
       const fixture = await seedState(t, state)
+      if (name.startsWith("email:")) await t.run(async (ctx) => {
+        const row = await ctx.db.query("cmsModuleState").unique()
+        const email = ["email", "resend"].map((moduleId) => ({moduleId, configVersion: 1, enabledAt: 1}))
+        if (row) await ctx.db.patch("cmsModuleState", row._id, {enabledModules: [...row.enabledModules, ...email]})
+        else await ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1, enabledModules: email})
+      })
       await options.setup?.(t)
       return fixture
     },
@@ -128,6 +134,7 @@ async function seedActiveEmailProvider(t: Site): Promise<void> {
     provider: { kind: "active", providerId: "resend", configuration: {} },
     sender: { address: "owner@example.test" },
     configurationVersion: 1,
+    lastTest: {providerId: "resend", configurationVersion: 1, state: "provider_accepted", updatedAt: 2},
     updatedAt: 1,
   }))
 }
@@ -182,6 +189,7 @@ function localJobRows(): AuthorizationRow[] {
   const route = { engine: "claude", model: "matrix-model", effort: "high" } as const
   const input = {
     kind: "write",
+    pageType: "page",
     brief: "Matrix job",
     locale: "en",
     meta: { title: "Matrix job", slug: "matrix-job" },
@@ -209,17 +217,18 @@ function localJobRows(): AuthorizationRow[] {
   }
   type Local = { jobId: Id<"aiJobs">; unitId: Id<"aiJobUnits"> }
   const sessionRow = (
-    entry: "startLocalPageJob" | "resumeLocalPageJob",
-    args: (fixture: Local) => Record<string, unknown>
+    entry: "startLocalPageJob" | "resumeLocalPageJob" | "localPageJobRoute",
+    args: (fixture: Local) => Record<string, unknown>,
+    kind: "mutation" | "query" = "mutation"
   ) =>
     defineRow({
       name: `cms/aiLocalJobs:${entry}`,
-      kind: "mutation",
+      kind,
       scenarios: MATRIX_STATES.map((state) => ({
         label: stateLabel(state),
         setup: (t: Site) => seedLocalJob(t, state),
         call: (actor: CallTarget, fixture: Local) =>
-          invoke(actor, "mutation", `cms/aiLocalJobs:${entry}`, args(fixture)),
+          invoke(actor, kind, `cms/aiLocalJobs:${entry}`, args(fixture)),
         outcomes: {
           owner: { error: "CMS_MODULE_DISABLED" },
           signedOut: { error: "UNAUTHENTICATED" },
@@ -263,6 +272,7 @@ function localJobRows(): AuthorizationRow[] {
     sessionRow("resumeLocalPageJob", (fixture) => ({
       jobId: fixture.jobId, kind: "write", runnerSecretHash: MATRIX_SECRET_HASH,
     })),
+    sessionRow("localPageJobRoute", (fixture) => ({ jobId: fixture.jobId, kind: "write" }), "query"),
     runnerRow("localClaimUnit", () => ({}), { kind: "refused" }),
     runnerRow("localHeartbeat", () => ({}), { keepGoing: false }),
     runnerRow("localJobState", () => ({}), { keepGoing: false }, "query"),
@@ -335,6 +345,7 @@ export const integrationsRows: AuthorizationRow[] = [
                 ? {
                     input: {
                       kind: "write",
+                      pageType: "page",
                       brief: "Matrix job",
                       locale: "en",
                       meta: { title: "Matrix job", slug: "matrix-job" },
@@ -384,10 +395,10 @@ export const integrationsRows: AuthorizationRow[] = [
   }), { value: { enabledProviderId: null, configurationVersion: 1, status: "disabled" } }),
   ownerOnly("email:checkEmailProviderConfiguration", "action", () => ({ providerId: "resend" }), object),
   ownerOnly("email:sendTestEmail", "action", noArgs,
-    { value: { status: "blocked", reason: "owner_email_missing" } }, { readOnly: true }),
-  ownerOnly("email:enableEmailProvider", "mutation", () => ({ providerId: "resend" }),
+    { value: { status: "blocked", reason: "not_configured" } }, { readOnly: true }),
+  ownerOnly("email:selectEmailProvider", "mutation", () => ({ providerId: "resend" }),
     { value: { enabledProviderId: "resend", configurationVersion: 1, status: "inactive" } }),
-  ownerOnly("email:disableEmailProvider", "mutation", () => ({ providerId: "resend" }),
+  ownerOnly("email:deselectEmailProvider", "mutation", () => ({ providerId: "resend" }),
     { value: { enabledProviderId: null, configurationVersion: 2, status: "disabled" } },
     { setup: seedActiveEmailProvider }),
   ownerOnly("webhooks:listEndpoints", "query", noArgs, array),
@@ -421,7 +432,8 @@ export const integrationsRows: AuthorizationRow[] = [
     },
   }),
   ownerOnly("cms/agents:listAgents", "query", noArgs, { error: "CMS_MODULE_DISABLED" }),
-  ownerOnly("cms/agents:getContentPresets", "query", noArgs, { error: "CMS_MODULE_DISABLED" }),
+  ownerOnly("cms/agents:getContentPresets", "query", noArgs, nullable),
+  ownerOnly("agents/contentWriter:pageCreatorOfferedBlockTypes", "query", noArgs, nullable),
   ownerOnly("cms/agents:updateAgent", "mutation", () => ({ agent: "content" }), { error: "CMS_MODULE_DISABLED" }),
   ownerOnly("cms/ai:getModelsSettings", "query", noArgs, { error: "CMS_MODULE_DISABLED" }),
   ownerOnly("cms/ai:admitLocalAttempt", "mutation", () => ({ request: {
@@ -471,7 +483,7 @@ export const integrationsRows: AuthorizationRow[] = [
     locale: "en", context: { pageTitle: "Matrix page" },
   }), object),
   aiOwnerOnly("agents/contentWriter:generatePageOutline", () => ({
-    brief: "A useful matrix page", locale: "en",
+    brief: "A useful matrix page", locale: "en", pageType: "page",
   }), object),
   aiOwnerOnly("agents/contentWriter:generatePageBlock", () => ({
     blockType: "hero-agency", pageBrief: "A useful matrix page", purpose: "Introduce the topic", locale: "en",

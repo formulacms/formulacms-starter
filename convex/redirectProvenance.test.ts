@@ -24,6 +24,32 @@ function app() {
   return convexTest({ schema, modules, ownerIdentity: OWNER })
 }
 
+async function publishTarget(t: ReturnType<typeof app>, slug: string, locale = "en") {
+  const owner = t.withIdentity(OWNER)
+  const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
+  if (!settings?.homePageId) {
+    const homePageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      content: { en: { title: "Home", blocks: [] } },
+    })
+    await owner.run(async (ctx) => {
+      if (settings) await ctx.db.patch("siteSettings", settings._id, { homePageId })
+      else await ctx.db.insert("siteSettings", {
+        siteName: "Redirect fixture", siteUrl: "", defaultLocale: "en",
+        enabledLocales: ["en"], homePageId, updatedAt: 1,
+      })
+    })
+  }
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug, title: slug, defaultLocale: "en",
+    content: { en: { title: slug, blocks: [] }, ...(locale === "fr" ? { fr: { title: slug, blocks: [] } } : {}) },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale, expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+    expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+}
+
 describe("redirectRuleOrigin", () => {
   test("reads only the explicit origin field", () => {
     expect(redirectRuleOrigin({ origin: "manual" })).toBe("manual")
@@ -37,19 +63,26 @@ describe("cms.redirects provenance", () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
+    await t.run((ctx) => ctx.db.insert("siteSettings", {
+      siteName: "Redirects", siteUrl: "", defaultLocale: "en", enabledLocales: ["en", "fr"], updatedAt: 1,
+    }))
+
+    await publishTarget(t, "nouvel-article", "fr")
+    await publishTarget(t, "offer")
 
     // Shapes that could be mistaken for historical locale continuity (a
     // locale-prefixed retired slug, locale-scoped) are still manual rules.
     const ids = [
       await owner.mutation(api.cms.redirects.create, {
         fromPath: "/fr/ancien-article",
-        toPath: "/fr/nouvel-article",
+        toPath: "/nouvel-article",
         locale: "fr",
         statusCode: 301,
       }),
       await owner.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/promo",
-        toPath: "https://example.com/offer",
+        toPath: "/offer",
         statusCode: 302,
       }),
     ]
@@ -70,6 +103,7 @@ describe("cms.redirects provenance", () => {
 
     await expect(
       owner.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/spoofed",
         toPath: "/target",
         statusCode: 301,
@@ -81,7 +115,7 @@ describe("cms.redirects provenance", () => {
     ).resolves.toEqual([])
   })
 
-  test("pre-provenance rows are preserved, unresolved, and served unchanged", async () => {
+  test("pre-provenance rows are preserved and unresolved; only site paths are served", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
@@ -113,6 +147,7 @@ describe("cms.redirects provenance", () => {
       Promise.all(legacyIds.map((id) => ctx.db.get("redirects", id)))
     )
 
+    await publishTarget(t, "elsewhere")
     await owner.mutation(api.cms.redirects.create, {
       fromPath: "/manual",
       toPath: "/elsewhere",
@@ -130,17 +165,14 @@ describe("cms.redirects provenance", () => {
       expect(redirectRuleOrigin(row!)).toBe("unresolved")
     }
 
-    // Matching and key listing do not partition by provenance.
+    // B77 withholds external destinations regardless of provenance; rows stay intact.
     await expect(
       t.query(api.cms.redirects.resolve, {
         languageVersion: 0,
         path: "/campaign",
         locale: "en",
       })
-    ).resolves.toEqual({
-      destination: "https://example.com/landing",
-      statusCode: 302,
-    })
+    ).resolves.toBeNull()
     await expect(
       t.query(api.cms.redirects.resolve, {
         languageVersion: 0,
@@ -187,13 +219,15 @@ describe("cms.redirects provenance", () => {
       })
     })
 
+    await publishTarget(t, "other")
     await expect(
       owner.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/retired",
         toPath: "/other",
         statusCode: 302,
       })
-    ).rejects.toThrow("A redirect from /retired already exists")
+    ).rejects.toThrow("A redirect from /retired for locale en already exists")
     await expect(t.run((ctx) => ctx.db.get("redirects", legacyId))).resolves.toMatchObject({
       toPath: "/current",
     })

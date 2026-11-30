@@ -1,3 +1,4 @@
+import { publicMediaUrls } from "../lib/mediaReferences"
 import { ConvexError, v } from "convex/values"
 import { getActor } from "../lib/access/actor"
 import { paginationOptsValidator } from "convex/server"
@@ -128,29 +129,10 @@ async function mapWithConcurrency<T, R>(
 
 export const getStorageUrls = query({
   args: { storageIds: v.array(v.id("_storage")) },
-  returns: v.record(v.string(), v.string()),
+  returns: v.record(v.string(), v.union(v.string(), v.null())),
   handler: async (ctx, { storageIds }) => {
     assertIdBatchSize(storageIds)
-    const unique = [...new Set(storageIds)]
-    const entries = await Promise.all(
-      unique.map(async (storageId) => {
-        const media = await ctx.db
-          .query("media")
-          .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-          .first()
-        // D3 (2026-11-22): trashed media has no public URL for any caller.
-        if (!media || media.deletedAt !== undefined) {
-          return [storageId, null] as const
-        }
-        const url = await ctx.storage.getUrl(storageId)
-        return [storageId, url] as const
-      })
-    )
-    return Object.fromEntries(
-      entries.filter((entry): entry is readonly [Id<"_storage">, string] =>
-        Boolean(entry[1])
-      )
-    )
+    return publicMediaUrls(ctx, storageIds)
   },
 })
 

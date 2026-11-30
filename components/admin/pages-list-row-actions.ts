@@ -2,11 +2,11 @@
 
 import { usePageAddressMessages } from "@/lib/admin/page-address-messages"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { useConvex, useMutation, useQuery } from "convex/react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type {
@@ -24,15 +24,21 @@ import {
   type SourcePublicationNotice,
 } from "@/components/admin/page-editor/language-notice"
 import { pageSaveErrorMessage } from "@/components/admin/page-editor/hooks/use-page-save"
+import { publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { duplicateOpeningLocale } from "./pages-list-locales"
 import { rowErrorKind } from "./pages-list-errors"
+import { useChecklistTarget } from "./page-editor/lib/checklist-target"
 import { useTranslationOffMessage } from "./content-types/content-type-names"
+
+const PUBLISH_BLOCKERS_TOAST_PREFIX = "publish-blockers"
 
 /** The tokens a Publish needs, captured when the row action is chosen. */
 export type PublishTarget = {
   pageId: Id<"pages">
   locale: string
   pageType?: string
+  title?: string
   expectedDraftGeneration: number
   expectedSharedDraftGeneration: number
   expectedPublicGeneration: number
@@ -60,6 +66,7 @@ export function publishTargetFor(
 ): PublishTarget {
   return {
     pageId: page._id,
+    ...(entry.title ? { title: entry.title } : {}),
     ...(page.pageType ? { pageType: page.pageType } : {}),
     locale: entry.locale,
     expectedDraftGeneration: entry.draftGeneration,
@@ -88,6 +95,10 @@ export function rowActionKey(pageId: string, locale: string): string {
   return `${pageId}:${locale}`
 }
 
+export function duplicateActionKey(pageId: string): string {
+  return `duplicate:${pageId}`
+}
+
 /**
  * Per-language Publish and Unpublish for a Pages list row (snapshot sites).
  * Every call carries the exact token tuple captured when the action was
@@ -105,7 +116,17 @@ export function usePageRowActions() {
   const config = useQuery(api.cms.settings.getSiteConfig)
   const addressMessages = usePageAddressMessages(config?.defaultLocale ?? "en")
   const readiness = usePrePublishReadinessCopy()
+  const resolveTarget = useChecklistTarget()
+  const tPrePublish = useTranslations("editor.prePublish")
+  const publishAttempts = useRef(new Map<string, number>())
+  const blockerExits = useRef(new Map<string, number>())
+  const blockerTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = blockerTimers.current
+    return () => { for (const timer of timers.values()) clearTimeout(timer) }
+  }, [])
   const publishLocale = useMutation(api.cms.publication.publishLocale)
+  const duplicatePage = useMutation(api.cms.publication.duplicatePage)
   const withdrawLocale = useMutation(api.cms.publication.withdrawLocale)
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
   const pendingRef = useRef(new Set<string>())
@@ -153,6 +174,7 @@ export function usePageRowActions() {
           PAGE_HOME_LIFECYCLE_REFUSED: tSave("homeArchiveRefused"),
           PUBLICATION_MEDIA_REFERENCE_MISSING: tSave("publication.imageMissing"),
           PUBLICATION_MEDIA_STORAGE_MISSING: tSave("publication.imageMissing"),
+          MEDIA_TRASHED: tSave("publication.imageInTrash", { code: "MEDIA_TRASHED" }),
           CONTENT_TYPE_TRANSLATION_OFF: translationOffMessage(
             pageType ?? "page"
           ),
@@ -160,11 +182,11 @@ export function usePageRowActions() {
     }
   }
 
-  function openEditor(pageId: string, locale: string) {
-    router.push(`/admin/pages/${pageId}?locale=${locale}`)
+  function openEditor(pageId: string, locale: string, fix = false) {
+    router.push(`/admin/pages/${pageId}?locale=${encodeURIComponent(locale)}${fix ? "&fix=first-blocker" : ""}`)
   }
 
-  async function ready(target: PublishTarget): Promise<boolean> {
+  async function ready(target: PublishTarget, attempt: number): Promise<boolean> {
     const key = rowActionKey(target.pageId, target.locale)
     let notice: SourcePublicationNotice
     try {
@@ -190,21 +212,49 @@ export function usePageRowActions() {
         setAcknowledged((current) => ({ ...current, [key]: warningKey })),
       itemMessage: readiness.itemMessage,
       copy: readiness.copy,
-      onBlockers: (count) =>
-        toast.error(readiness.copy.resolveBlockers(count), {
-          action: {
-            label: t("toast.openEditor"),
-            onClick: () => openEditor(target.pageId, target.locale),
-          },
-        }),
+      onBlockers: (count, first) => {
+        const isLatest = () => publishAttempts.current.get(target.pageId) === attempt
+        if (!isLatest()) return
+        const id = `${PUBLISH_BLOCKERS_TOAST_PREFIX}:${target.pageId}`
+        const blocker = resolveTarget(first, target.locale, readiness.itemMessage(first))
+        const show = () => {
+          if (!isLatest()) return
+          toast.error(t("toast.publishBlockers", {
+            title: target.title ?? t("untitled"), reason: blocker.reason.replace(/\.$/u, ""), count: count - 1,
+          }), {
+            id,
+            // Sonner #791/#730: never update an id while its old host exits.
+            // v2.0.8 unmounts after 200 ms; keep this adaptation at this caller.
+            onDismiss: () => { blockerExits.current.set(id, Date.now() + 250) },
+            action: {
+              label: tPrePublish("goToField"),
+              onClick: () => {
+                blockerExits.current.set(id, Date.now() + 250)
+                openEditor(target.pageId, target.locale, true)
+              },
+            },
+          })
+        }
+        const pending = blockerTimers.current.get(id)
+        if (pending) clearTimeout(pending)
+        const remaining = (blockerExits.current.get(id) ?? 0) - Date.now()
+        if (remaining > 0) {
+          blockerTimers.current.set(id, setTimeout(() => {
+            blockerTimers.current.delete(id)
+            show()
+          }, remaining))
+        } else show()
+      },
     })
   }
 
   async function publish(target: PublishTarget) {
     const key = rowActionKey(target.pageId, target.locale)
     if (!begin(key)) return
+    const attempt = (publishAttempts.current.get(target.pageId) ?? 0) + 1
+    publishAttempts.current.set(target.pageId, attempt)
     try {
-      if (await ready(target)) {
+      if (await ready(target, attempt)) {
         await publishLocale({
           pageId: target.pageId,
           locale: target.locale,
@@ -222,10 +272,28 @@ export function usePageRowActions() {
       }
     } catch (error) {
       toast.error(
-        failureMessage(error, t("toast.publishFailed"), target.pageType)
+        publishBlockerMessage(error, readiness.itemMessage) ??
+          failureMessage(error, t("toast.publishFailed"), target.pageType)
       )
     }
     end(key)
+  }
+
+  async function duplicate(page: SnapshotAdminPageRow, locale: string, defaultLocale: string) {
+    const key = duplicateActionKey(page._id)
+    if (!begin(key)) return
+    try {
+      const result = await duplicatePage({
+        pageId: page._id,
+        locale: duplicateOpeningLocale(page, locale, defaultLocale),
+      })
+      toast.success(t("toast.copyCreated"))
+      router.push(`/admin/pages/${result.pageId}?locale=${encodeURIComponent(result.locale)}&panel=settings`)
+    } catch (error) {
+      toast.error(displayError(error, t("toast.duplicateFailed"), true))
+    } finally {
+      end(key)
+    }
   }
 
   async function unpublish(target: UnpublishTarget) {
@@ -250,5 +318,5 @@ export function usePageRowActions() {
     end(key)
   }
 
-  return { pending, publish, unpublish, openEditor }
+  return { pending, publish, unpublish, duplicate, openEditor }
 }

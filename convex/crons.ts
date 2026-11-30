@@ -98,41 +98,13 @@ crons.cron(
   {}
 )
 
-// OpenRouter publishes model availability and per-token pricing. Refresh the
-// bounded local snapshot daily so a new model has a price within a day; Action
-// Retrier handles transient network and upstream failures while the previous
-// valid snapshot remains active.
+// AI model lists update only after explicit owner checks.
+
+// Retention remains active even while Form or Inbox is disabled.
 crons.cron(
-  "openrouter model catalog refresh",
-  "5 5 * * *",
-  internal.cms.openRouterCatalog.enqueueWeeklyRefresh,
-  {}
-)
-
-// The Anthropic and OpenAI model lists, fetched with the owner's own key.
-// Providers without a key are skipped.
-crons.cron(
-  "vendor model catalog refresh",
-  "10 5 * * *",
-  internal.cms.vendorModelCatalog.enqueueDailyRefresh,
-  {}
-)
-
-// Keys are deployment variables, so a new or changed key has no save event.
-// Hourly: fetch a provider that was never fetched or whose key changed.
-crons.interval(
-  "vendor model catalog key check",
-  { hours: 1 },
-  internal.cms.vendorModelCatalog.ensureVendorRefresh,
-  {}
-)
-
-// A new site has no OpenRouter prices until a refresh succeeds. Convex runs an
-// interval job first when it is deployed; after the first success this no-ops.
-crons.interval(
-  "openrouter model catalog first refresh",
-  { hours: 1 },
-  internal.cms.openRouterCatalog.ensureFirstRefresh,
+  "form-submissions purge",
+  "0 2 * * *",
+  internal.cms.formSubmissions.purgeExpiredSubmissions,
   {}
 )
 

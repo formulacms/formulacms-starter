@@ -121,9 +121,7 @@ describe("admin dictionaries", () => {
     expect(french.get("inventory.contentTypes.fieldLabels.metaTitle")).toBe(
       "Titre pour les moteurs de recherche"
     )
-    expect(french.get("editor.seo.metaTitle")).toBe(
-      "Titre pour les moteurs de recherche"
-    )
+    expect(french.get("editor.seo.metaTitle")).toBe("Titre de l’onglet")
   })
 
   test("unset preference follows a site language with a dictionary, else English", () => {

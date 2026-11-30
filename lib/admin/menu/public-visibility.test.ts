@@ -111,7 +111,7 @@ const cases: Record<string, (locale: string) => Fixture> = {
     ],
     decisions: [["item", false, "No address"]],
   }),
-  "invalid external item": () => ({
+  "unsafe external item keeps its label for the rendering guard": () => ({
     items: [
       {
         id: "item",
@@ -119,7 +119,7 @@ const cases: Record<string, (locale: string) => Fixture> = {
         target: { type: "external", url: "javascript:alert(1)" },
       },
     ],
-    decisions: [["item", false, "No address"]],
+    decisions: [["item", true, null]],
   }),
   "placeholder stays a link": () => ({
     items: [{ id: "item", label: "Placeholder", target }],
@@ -448,16 +448,18 @@ test.each(["tel:+15149550226", "mailto:hello@example.com"])(
 )
 
 test.each(["javascript:alert(1)", "tel:", "tel:abc", "mailto:hello"])(
-  "hides invalid destination %s as No address",
+  "retains nonempty destination %s for the rendering guard",
   (url) => {
     const result = decideMenu(
       [{ id: "bad", label: "Bad", target: { type: "external", url } }],
       {}
     )
-    expect(result.items).toEqual([])
+    expect(result.items[0]).toMatchObject({
+      label: "Bad", target: { type: "external", url },
+    })
     expect(result.nodes.get("bad")).toMatchObject({
-      shown: false,
-      reason: "No address",
+      shown: true,
+      reason: null,
     })
   }
 )

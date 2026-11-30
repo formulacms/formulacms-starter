@@ -4,17 +4,12 @@ import { button } from "./fields"
 import { buildPMDoc, buildPMDocForContract } from "../richtext/build"
 
 const primary = group({
-  eyebrow: text({ placeholder: "We're hiring!" }),
+  eyebrow: text({ placeholder: "We're hiring!" }).optional(),
   eyebrowLinkLabel: text({ placeholder: "Join our remote team" }).optional(),
-  eyebrowLink: link(),
-  title: richText({
-    contract: "title",
-    heading: { role: "blockTitle" },
-    placeholder: "People who care about your growth",
-  }),
+  eyebrowLink: link({ pairsWith: "eyebrowLinkLabel" }),
   description: richText({
     contract: "basic",
-    headingFloor: { parent: "primary.title" },
+    headingFloor: { parent: "page.heading" },
     placeholder:
       "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more.",
   }),
@@ -33,13 +28,6 @@ const previewPrimary: Infer<typeof primary.validator> = {
     type: "external",
     url: "https://example.com/careers",
   },
-  title: JSON.stringify(
-    buildPMDocForContract(
-      "People who care about your growth",
-      { contract: "title" },
-      { emphasis: true }
-    )
-  ),
   description: bodyDoc(
     "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more."
   ),
@@ -73,6 +61,7 @@ const previewItems: Infer<typeof items.validator> = [
 /** Hero with Image block descriptor with reference-backed simulator content. */
 export const heroWithImageDef = {
   type: "hero-with-image" as const,
+  opensPage: true,
   primary,
   items,
   validator: v.object({
@@ -82,18 +71,25 @@ export const heroWithImageDef = {
     primary: primary.validator,
     items: items.validator,
   }),
-  preview: { primary: previewPrimary, items: previewItems },
+  preview: {
+    primary: previewPrimary,
+    items: previewItems,
+    pageHeading: {
+      en: JSON.stringify(
+        buildPMDocForContract("Your morning starts here", { contract: "title" })
+      ),
+      fr: JSON.stringify(
+        buildPMDocForContract("Votre matin commence ici", { contract: "title" })
+      ),
+    },
+  },
   aiHint: {
     purpose:
-      "Write a bold hero section with an optional eyebrow announcement, headline, supporting copy, two CTAs, and a side image.",
+      "Write a bold hero section with an optional eyebrow announcement and link, supporting copy, up to two optional CTAs, and a side image. The heading comes from the page.",
     fields: [
       "Return the fields below, each wrapped in matching fenced tags.",
       "[eyebrow]\nShort announcement label, e.g., We're hiring!\n[/eyebrow]",
-      "[eyebrowLinkLabel]\nVisible label for the eyebrow CTA, e.g., Join our remote team\n[/eyebrowLinkLabel]",
-      "[eyebrowLink]\nDestination metadata for the eyebrow CTA\n[/eyebrowLink]",
-      "[title]\nMain headline for the hero section\n[/title]",
       "[description]\nOne or two sentences supporting the headline\n[/description]",
-      "[items]\n- Demo\n- Sign up\n[/items]",
     ].join("\n\n"),
   },
 }

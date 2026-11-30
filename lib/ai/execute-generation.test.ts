@@ -20,15 +20,30 @@ import {
   safeGenerationError,
   type ProviderAttemptSettlement,
 } from "./execute-generation"
-import { taskProfileTuple } from "./task-profiles"
-import { BUNDLED_MODEL_CATALOG } from "./model-catalog"
+import { BUNDLED_MODEL_CATALOG, type CatalogModel } from "./model-catalog"
+
+// Executor/error cases need a compatible declared model, independent of changing
+// bundled recommendations and feeds that do not declare reasoning levels.
+const EXECUTION_TUPLE = Object.freeze({
+  mode: "catalog" as const, provider: "openrouter" as const,
+  model: "google/gemini-3-flash-preview",
+  reasoning: Object.freeze({ kind: "effort" as const, effort: "medium" as const }),
+})
+const EXECUTION_ENTRY: CatalogModel = {
+  ...BUNDLED_MODEL_CATALOG.get("openrouter", EXECUTION_TUPLE.model)!,
+  capability: {
+    inputModalities: ["text"], outputModalities: ["text"], structuredOutput: true,
+    reasoning: { kind: "effort", supportedEfforts: ["low", "medium", "high"], providerDefault: "medium" },
+  },
+  defaultEffort: "medium",
+}
 
 function request(
   overrides: Partial<GenerationRequest<unknown>> = {}
 ): GenerationRequest<unknown> {
   return withEntry({
     target: { lane: "runtime", provider: "openrouter" },
-    tuple: taskProfileTuple("openrouter", "editorial-copy"),
+    tuple: EXECUTION_TUPLE,
     profile: "editorial-copy",
     phase: "content-generation",
     input: { prompt: "CUSTOMER_PROMPT_SENTINEL" },
@@ -38,10 +53,11 @@ function request(
   })
 }
 
-/** The bundled catalog entry for the request's tuple, unless a test sets one. */
+/** Use the explicit fixture only for its exact model; preserve negative cases. */
 function withEntry<T extends GenerationRequest<unknown>>(merged: T): T {
   if ("catalogEntry" in merged || merged.tuple.mode !== "catalog") return merged
-  return { ...merged, catalogEntry: BUNDLED_MODEL_CATALOG.get(merged.tuple.provider, merged.tuple.model) }
+  return { ...merged, catalogEntry: merged.tuple.provider === EXECUTION_TUPLE.provider && merged.tuple.model === EXECUTION_TUPLE.model
+    ? EXECUTION_ENTRY : BUNDLED_MODEL_CATALOG.get(merged.tuple.provider, merged.tuple.model) }
 }
 
 function result(
@@ -80,8 +96,9 @@ test.each([
     .rejects.toMatchObject({ category })
   const settlements = accounting.settlements as ProviderAttemptSettlement[]
   expect(settlements.length).toBe(statusCode === 503 ? 2 : 1)
-  for (const settlement of settlements) {
-    if (state) expect(settlement.providerObservation).toEqual({ state, observedAt: expect.any(Number) })
+  for (const [index, settlement] of settlements.entries()) {
+    if (statusCode === 503 && index === 0) { expect(settlement).not.toHaveProperty("providerObservation"); continue }
+    if (state) expect(settlement.providerObservation).toMatchObject({ state, observedAt: expect.any(Number) })
     else expect(settlement).not.toHaveProperty("providerObservation")
   }
 })
@@ -101,13 +118,14 @@ test.each([
   ["Anthropic 403 permission_error", apiCallError(403, { type: "error", error: { type: "permission_error", message: "Not allowed" } }), undefined],
   ["Anthropic 401 authentication_error", apiCallError(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }), "refused"],
   ["OpenRouter 403 moderation", apiCallError(403, { error: { code: 403, message: "Input flagged by moderation", type: null, param: null, metadata: { reasons: ["violence"] } } }), undefined],
+  ["OpenAI 403 model access", apiCallError(403, { error: { code: "model_access_denied", message: "No access to this model" } }), undefined],
   ["OpenRouter 401", apiCallError(401, { error: { code: 401, message: "User not found.", type: null, param: null } }), "refused"],
-] as const)("only a rejected key marks the provider refused; a 403 still fails the call: %s", async (_name, thrown, state) => {
+] as const)("only credential refusal updates provider health: %s", async (_name, thrown, state) => {
   const accounting = createTestAccounting()
   await expect(executeGeneration(request(), adapter(async () => { throw thrown }), accounting))
     .rejects.toMatchObject({ category: "AUTH_REQUIRED" })
   const [settlement] = accounting.settlements as ProviderAttemptSettlement[]
-  if (state) expect(settlement?.providerObservation).toEqual({ state, observedAt: expect.any(Number) })
+  if (state) expect(settlement?.providerObservation).toMatchObject({ state, observedAt: expect.any(Number) })
   else expect(settlement).not.toHaveProperty("providerObservation")
 })
 
@@ -131,8 +149,17 @@ test.each([
   const accounting = createTestAccounting()
   await expect(executeGeneration(request(), adapter(async () => { throw error }), accounting))
     .rejects.toMatchObject({ category })
-  for (const settlement of accounting.settlements as ProviderAttemptSettlement[]) {
-    expect(settlement.providerObservation?.state).toBe(state)
+  const settlements = accounting.settlements as ProviderAttemptSettlement[]
+  expect(settlements).toHaveLength(category === "PROVIDER_UNAVAILABLE" ? 2 : 1)
+  for (const [index, settlement] of settlements.entries()) {
+    // A transient first failure must not disconnect a provider before retry.
+    if (category === "PROVIDER_UNAVAILABLE" && index === 0) {
+      expect(settlement).not.toHaveProperty("providerObservation")
+    } else if (state) {
+      expect(settlement.providerObservation).toMatchObject({ state, observedAt: expect.any(Number) })
+    } else {
+      expect(settlement).not.toHaveProperty("providerObservation")
+    }
   }
 })
 
@@ -301,20 +328,20 @@ describe("frozen tuple, retry, and no fallback", () => {
       {
         mode: "catalog",
         provider: "openrouter",
-        model: "anthropic/claude-sonnet-5",
+        model: EXECUTION_TUPLE.model,
         reasoning: { kind: "effort", effort: "medium" },
       },
       Object.freeze({
         mode: "catalog",
         provider: "openrouter",
-        model: "anthropic/claude-sonnet-5",
+        model: EXECUTION_TUPLE.model,
         reasoning: Object.freeze({ kind: "effort", effort: "medium" }),
         credential: "extraneous",
       }),
       Object.freeze({
         mode: "catalog",
         provider: "openrouter",
-        model: "anthropic/claude-sonnet-5",
+        model: EXECUTION_TUPLE.model,
       }),
     ]
     for (const tuple of invalid) {
@@ -525,4 +552,12 @@ describe("fake-clock deadlines and cancellation", () => {
     expect(remove).toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
+})
+
+test("an unlisted saved model fails before adapter or spending admission", async () => {
+  const generate = vi.fn()
+  const accounting = createTestAccounting()
+  await expect(executeGeneration(request({ catalogEntry: { ...EXECUTION_ENTRY, listed: "absent" } }), adapter(generate), accounting)).rejects.toMatchObject({ category: "MODEL_UNAVAILABLE", attempts: 0 })
+  expect(generate).not.toHaveBeenCalled()
+  expect(accounting.settlements).toEqual([])
 })

@@ -5,6 +5,8 @@ type RemotePattern = NonNullable<
 >[number]
 
 type ImageOptimizationEnv = {
+  NEXT_PUBLIC_CONVEX_URL?: string
+  NEXT_PUBLIC_CONVEX_SITE_URL?: string
   NODE_ENV?: string
   FORMULACMS_ALLOW_LOCAL_IMAGE_IPS?: string
   NEXTCMS_ALLOW_LOCAL_IMAGE_IPS?: string
@@ -18,71 +20,49 @@ export function allowsLocalIpImageOptimization(
   return env.NODE_ENV === "development" || configured === "1"
 }
 
-// Convex storage URLs are the only remote images the public starter needs.
-// Keep this list narrow: Next.js docs recommend remotePatterns over broad
-// domains so arbitrary third-party images cannot be proxied through the app.
-export const convexStorageRemotePatterns = [
-  {
-    protocol: "https",
-    hostname: "storage.convex.dev",
-    pathname: "/file",
-  },
-  {
-    protocol: "https",
-    hostname: "**.convex.cloud",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "https",
-    hostname: "**.convex.site",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "127.0.0.1",
-    port: "3210",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "127.0.0.1",
-    port: "3211",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "127.0.0.1",
-    port: "3212",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "127.0.0.1",
-    port: "3213",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "localhost",
-    port: "3210",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "localhost",
-    port: "3211",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "localhost",
-    port: "3212",
-    pathname: "/api/storage/**",
-  },
-  {
-    protocol: "http",
-    hostname: "localhost",
-    port: "3213",
-    pathname: "/api/storage/**",
-  },
-] satisfies RemotePattern[]
+// Keep hosted patterns narrow and local ports tied to the selected backend.
+export function getConvexStorageRemotePatterns(
+  env: ImageOptimizationEnv = process.env
+): RemotePattern[] {
+  const ports = new Set<string>()
+  for (const raw of [env.NEXT_PUBLIC_CONVEX_URL, env.NEXT_PUBLIC_CONVEX_SITE_URL]) {
+    if (!raw) continue
+    try {
+      const url = new URL(raw)
+      if (
+        url.protocol === "http:" &&
+        (url.hostname === "localhost" ||
+          url.hostname === "[::1]" ||
+          /^127\.\d+\.\d+\.\d+$/.test(url.hostname))
+      ) {
+        ports.add(url.port)
+      }
+    } catch {
+      // Unset or non-local endpoints use the normal local-backend fallback.
+    }
+  }
+  if (ports.size === 0) {
+    for (const port of ["3210", "3211", "3212", "3213"]) ports.add(port)
+  }
+  return [
+    { protocol: "https", hostname: "storage.convex.dev", pathname: "/file" },
+    {
+      protocol: "https",
+      hostname: "**.convex.cloud",
+      pathname: "/api/storage/**",
+    },
+    {
+      protocol: "https",
+      hostname: "**.convex.site",
+      pathname: "/api/storage/**",
+    },
+    ...[...ports].flatMap((port) =>
+      ["localhost", "127.0.0.1"].map((hostname) => ({
+        protocol: "http" as const,
+        hostname,
+        port,
+        pathname: "/api/storage/**",
+      }))
+    ),
+  ]
+}

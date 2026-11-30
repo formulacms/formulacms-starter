@@ -10,7 +10,7 @@ import { group, list, richText, text } from "@/convex/lib/blocks/primitives"
 import type { AdminContentType } from "@/lib/admin/content-types"
 import type { FieldGenerate } from "./fields/field-editor"
 import { ContentTypeFieldsPanel } from "./content-type-fields-panel"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(async () => true),
@@ -391,3 +391,8 @@ test("slash AI answer after target-row unmount, before destruction timer", async
     "This field changed, so the AI answer was not applied."
   )
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

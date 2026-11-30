@@ -214,6 +214,7 @@ describe("B1 parent-owned field draft", () => {
     const listTitle = richText({ profile: "inline" })
     const syntheticPrimary = group({
       ...originalDef.primary.config.fields,
+      title: richText({ contract: "title" }),
       features: list(group({ title: listTitle })),
     })
     expect(
@@ -226,6 +227,7 @@ describe("B1 parent-owned field draft", () => {
     )
 
     const block = createSampleBlock("hero-with-image")
+    Reflect.set(block.primary, "title", pm("Root title"))
     Reflect.set(block.primary, "features", [{ title: pm("List title") }])
     Reflect.set(blockDefs, "hero-with-image", {
       ...originalDef,

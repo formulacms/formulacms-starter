@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { blockProfile } from "@/test-utils/block-profile"
 import { createHash } from "node:crypto"
 import type { AdminAiTranslationHostProps } from "./contributions/ai-translation"
@@ -191,9 +204,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => vi.fn(async () => true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock()
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -225,7 +241,7 @@ function page(): Page {
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    content: { en: { title: "About", blocks: [] } },
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
     tags: [],
     createdBy: "owner-1",
   } as Page
@@ -313,9 +329,9 @@ vi.mock("react", async (importOriginal) => {
     },
   }
 })
-vi.mock("@/lib/rich-text/adopt-hero-titles", async (importOriginal) => {
+vi.mock("@/lib/rich-text/title-write", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@/lib/rich-text/adopt-hero-titles")>()
+    await importOriginal<typeof import("@/lib/rich-text/title-write")>()
   const share = (before: Block[], after: Block[]) =>
     boundary.control === "q38-only" &&
     after.every((block, index) => block === before[index])
@@ -323,14 +339,14 @@ vi.mock("@/lib/rich-text/adopt-hero-titles", async (importOriginal) => {
       : after
   return {
     ...actual,
-    adoptHeroTitles: (...args: Parameters<typeof actual.adoptHeroTitles>) => {
-      const result = actual.adoptHeroTitles(...args)
+    prepareBlockTitles: (...args: Parameters<typeof actual.prepareBlockTitles>) => {
+      const result = actual.prepareBlockTitles(...args)
       return { ...result, value: share(args[0], result.value) }
     },
-    prepareHeroTitleDraft: (
-      ...args: Parameters<typeof actual.prepareHeroTitleDraft>
+    prepareBlockTitleDraft: (
+      ...args: Parameters<typeof actual.prepareBlockTitleDraft>
     ) => {
-      const result = actual.prepareHeroTitleDraft(...args)
+      const result = actual.prepareBlockTitleDraft(...args)
       const blocks = share(args[0].blocks, result.blocks)
       boundary.trace.push([
         "actual-prepare",
@@ -442,7 +458,7 @@ vi.mock("./page-live-preview-canvas", async (importOriginal) => {
   }
 })
 function titleOf(blocks: Block[]) {
-  const value = (blocks as Array<{ primary?: Record<string, unknown> }>)?.[0]?.primary?.title
+  const value = (blocks as Array<{ primary?: Record<string, unknown> }>)?.[0]?.primary?.heading
   return typeof value === "string"
     ? (JSON.parse(value).content?.[0]?.content?.[0]?.text ?? "")
     : ""
@@ -501,12 +517,12 @@ async function setupBoundary(locale: "en" | "fr") {
   const blocks = [
     {
       id: "hero",
-      type: "hero-agency",
+      type: "features-icon-grid",
       enabled: true,
       primary: {
         eyebrow: "Agency",
-        title: titleDoc(initial),
-        description: JSON.stringify({
+        heading: titleDoc(initial),
+        body: JSON.stringify({
           type: "doc",
           content: [
             { type: "paragraph", content: [{ type: "text", text: "Copy" }] },
@@ -616,11 +632,11 @@ async function setupBoundary(locale: "en" | "fr") {
   )
   await waitFor(() =>
     expect(
-      runtime.container.querySelector('[data-preview-field="primary.title"]')
+      runtime.container.querySelector('[data-preview-field="primary.heading"]')
     ).toBeTruthy()
   )
   fireEvent.click(
-    runtime.container.querySelector('[data-preview-field="primary.title"]')!
+    runtime.container.querySelector('[data-preview-field="primary.heading"]')!
   )
   await waitFor(() =>
     expect(
@@ -649,7 +665,7 @@ async function setupBoundary(locale: "en" | "fr") {
     },
     latest: () => mocks.blockProps.at(-1)!,
     title: () =>
-      runtime.container.querySelector('[data-preview-field="primary.title"]')
+      runtime.container.querySelector('[data-preview-field="primary.heading"]')
         ?.textContent,
   }
 }
@@ -706,7 +722,7 @@ function assertComplete(
   expect(frame.parent.container.querySelector('[role="alert"]')).toBeNull()
 }
 test.each(["en", "fr"] as const)(
-  "R accepted B before TipTap C retains every character (%s)", blockProfile(["hero-agency"]),
+  "R accepted B before TipTap C retains every character (%s)", blockProfile(["features-icon-grid"]),
   async (locale) => {
     const frame = await setupBoundary(locale)
     let triggered = false
@@ -724,7 +740,7 @@ test.each(["en", "fr"] as const)(
   }
 )
 test.each(["en", "fr"] as const)(
-  "W child layout C then real passive B preserves next TipTap D (%s)", blockProfile(["hero-agency"]),
+  "W child layout C then real passive B preserves next TipTap D (%s)", blockProfile(["features-icon-grid"]),
   async (locale) => {
     const frame = await setupBoundary(locale)
     let layoutTriggered = false

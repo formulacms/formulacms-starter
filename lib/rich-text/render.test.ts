@@ -84,18 +84,33 @@ describe("richTextToHtml — link mark rendering", () => {
     expect(html).not.toContain("/old-cached-slug")
   })
 
-  test("pageId with no path in ctx falls back to cached href", () => {
+  test("public pageId with no path renders as plain words", () => {
     const ctx: BlockRenderContext = {
       locale: "fr",
       defaultLocale: "fr",
       pagePaths: {},
+      publicLinksOnly: true,
     }
     const html = richTextToHtml(
       paragraphWithLink({ href: "/cached", pageId: "abc123" }),
       "basic",
       ctx
     )
-    expect(html).toContain('href="/cached"')
+    expect(html).toBe("<p>link</p>")
+  })
+
+  test("preview contexts with an empty map retain the authoring href", () => {
+    expect(richTextToHtml(paragraphWithLink({ href: "/cached", pageId: "abc123" }), "basic", {
+      locale: "fr", defaultLocale: "en", pagePaths: {},
+    })).toContain('href="/cached"')
+  })
+
+  test("public links return when the same language path is available again", () => {
+    const value = paragraphWithLink({ href: "/en/cached", pageId: "abc123" })
+    const ctx: BlockRenderContext = { locale: "fr", defaultLocale: "en", pagePaths: {}, publicLinksOnly: true }
+    expect(richTextToHtml(value, "basic", ctx)).toBe("<p>link</p>")
+    expect(richTextToHtml(value, "basic", { ...ctx, pagePaths: { abc123: "/fr/retour" } })).toContain('href="/fr/retour"')
+    expect(JSON.parse(value).content[0].content[0].marks).toHaveLength(1)
   })
 
   test("resolved href is the full localized path (prefix + ancestry)", () => {

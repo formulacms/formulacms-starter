@@ -52,6 +52,7 @@ type FormulaCmsEmailContent =
 export type FormulaCmsEmailMessage = Readonly<{
   from: FormulaCmsEmailAddress
   to: FormulaCmsEmailAddress
+  replyTo?: FormulaCmsEmailAddress
   subject: string
 }> &
   FormulaCmsEmailContent
@@ -112,6 +113,7 @@ function toSdkMessage(message: FormulaCmsEmailMessage): SdkEmailMessage {
   const envelope = {
     from: message.from,
     to: message.to,
+    ...(message.replyTo ? { replyTo: message.replyTo } : {}),
     subject: message.subject,
   }
   if (typeof message.text === "string") {

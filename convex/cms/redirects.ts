@@ -9,11 +9,16 @@ import { buildLocaleRelativePath } from "../lib/contentTypes/routing"
 import { resolveModuleGuardState } from "../lib/modules/state"
 import {
   readCurrentSnapshotProjection,
+  readHeldHistoricalRows,
   readPublicationAuthority,
 } from "../lib/publishing/snapshots"
 import { assertPublicLanguageVersion } from "../lib/language/state"
 import { recordPublicChange } from "../lib/language/freshness"
+import { matchPublishedPageAddress } from "../lib/pages/addressMatch"
+import { matchTypedRedirectAddress, splitLocale } from "../lib/addresses/typedAddress"
+import { hasUnsafeUrlCharacters } from "../lib/linkSchemes"
 import { assertNoPagePurge } from "../lib/publishing/pagePurge"
+import { hasOtherLocalePrefix, normalizeRedirectSource } from "../lib/redirects/source"
 
 // Inline locale config: Convex modules can't share helpers freely, and pages.ts
 // keeps its `getLocaleConfig` private. Reads the same settings row.
@@ -27,6 +32,13 @@ async function getLocaleConfig(ctx: QueryCtx) {
         : ["en"],
     homePageId: settings?.homePageId ?? null,
   }
+}
+
+// Home is always published, including the default language's prefixed alias.
+// Normalize legacy trailing slashes too; admission already strips them.
+function isHomeAddress(path: string, enabledLocales: readonly string[]): boolean {
+  const normalized = path.replace(/\/$/, "").toLowerCase() || "/"
+  return normalized === "/" || enabledLocales.some((code) => normalized === `/${code.toLowerCase()}`)
 }
 
 // Delegates the `pageType`-aware body build to the shared routing seam
@@ -99,11 +111,15 @@ async function redirectsEnabled(ctx: QueryCtx): Promise<boolean> {
 }
 
 
-// Admin route status read (M01c). Owner first, then only the narrow guard, so
-// another module's readiness (a corrupt Email row) can never hide this route.
-// Returns one sanitized fact; invalid state throws `CMS_MODULE_STATE_INVALID`.
+// Admission, resolution and loop walks all require a single-slash site path.
+// Check raw input: parsing or trimming must not repair an unsafe address.
 function isExternal(url: string): boolean {
-  return /^https?:\/\//i.test(url)
+  return (
+    !url.startsWith("/") ||
+    url.startsWith("//") ||
+    hasUnsafeUrlCharacters(url) ||
+    /[\s\p{Cc}<>"]/u.test(url)
+  )
 }
 
 // Locale-scoped match first (`locale` exact), then locale-agnostic fallback
@@ -151,6 +167,7 @@ export const resolve = query({
     const authority = await readPublicationAuthority(ctx)
     if (authority === "invalid") return null
     const cfg = await getLocaleConfig(ctx)
+    if (isHomeAddress(path, cfg.enabledLocales)) return null
     if (
       authority === "snapshot_active" &&
       (!locale || !cfg.enabledLocales.includes(locale))
@@ -165,7 +182,7 @@ export const resolve = query({
             )
             .first()
         : await findMatch(ctx, path, locale)
-    if (!row) return null
+    if (!row || (row.toPath && isExternal(row.toPath))) return null
     const targetLocale = locale ?? cfg.defaultLocale
 
     let destination: string | null = null
@@ -178,18 +195,13 @@ export const resolve = query({
       )
     }
     if (!destination && row.toPath) {
-      if (isExternal(row.toPath)) {
-        destination = row.toPath
-      } else {
-        // Stored as locale-stripped path; re-add locale prefix per i18n rule
-        // (default locale unprefixed, others prefixed).
-        const localePrefix =
-          targetLocale === cfg.defaultLocale ? "" : `/${targetLocale}`
-        const body = row.toPath === "/" ? "" : row.toPath
-        destination = `${localePrefix}${body}` || "/"
-      }
+      // Stored as locale-stripped path; re-add its language prefix.
+      const localePrefix =
+        targetLocale === cfg.defaultLocale ? "" : `/${targetLocale}`
+      const body = row.toPath === "/" ? "" : row.toPath
+      destination = `${localePrefix}${body}` || "/"
     }
-    if (!destination) return null
+    if (!destination || isExternal(destination)) return null
 
     return { destination, statusCode: row.statusCode }
   },
@@ -224,9 +236,12 @@ export const listActiveKeys = query({
   handler: async (ctx, { languageVersion }) => {
     await assertPublicLanguageVersion(ctx, languageVersion)
     if (!(await redirectsEnabled(ctx))) return []
-    if ((await readPublicationAuthority(ctx)) === "invalid") return []
+    const authority = await readPublicationAuthority(ctx)
+    if (authority === "invalid") return []
     const rows = await ctx.db.query("redirects").take(REDIRECT_KEY_CAP)
-    return rows.map((r) => ({ fromPath: r.fromPath, locale: r.locale }))
+    return rows
+      .filter((row) => authority !== "snapshot_active" || Boolean(row.locale))
+      .map((r) => ({ fromPath: r.fromPath, locale: r.locale }))
   },
 })
 
@@ -313,25 +328,24 @@ async function enrichRedirectRow(
 }
 
 function validateFromPath(p: string): string {
-  const trimmed = p.trim()
-  if (!trimmed.startsWith("/")) {
-    throw new ConvexError("Source path must start with /")
+  // Prototype v3 admits only a site pathname, never a query or fragment.
+  if (isExternal(p) || !/^\/(?![\/\\])[A-Za-z0-9\-._~!$&()*+,;=:@%\/]*$/.test(p)) {
+    throw new ConvexError({ code: "REDIRECT_SOURCE_INVALID" })
   }
-  if (trimmed.length > 1 && trimmed.endsWith("/")) {
-    return trimmed.slice(0, -1)
+  if (p.length > 1 && p.endsWith("/")) {
+    return p.slice(0, -1)
   }
-  return trimmed
+  return p
 }
 
 function validateToPath(p: string): string {
-  const trimmed = p.trim()
-  if (!isExternal(trimmed) && !trimmed.startsWith("/")) {
-    throw new ConvexError("Destination must be an absolute path or full URL")
+  if (isExternal(p)) {
+    throw new ConvexError({ code: "REDIRECT_DESTINATION_EXTERNAL" })
   }
-  if (trimmed.length > 1 && !isExternal(trimmed) && trimmed.endsWith("/")) {
-    return trimmed.slice(0, -1)
+  if (p.length > 1 && p.endsWith("/")) {
+    return p.slice(0, -1)
   }
-  return trimmed
+  return p
 }
 
 /*
@@ -341,20 +355,6 @@ function validateToPath(p: string): string {
  * Under snapshot authority the walk also follows rules saved without a language (API only), which the resolver ignores there; this can refuse a safe redirect but never saves a loop.
  */
 type Rule = Pick<Doc<"redirects">, "fromPath" | "toPath" | "toPageId" | "locale">
-
-// Same pathname split as proxy.ts; paths in the walk have no language prefix.
-function splitLocale(
-  pathname: string,
-  enabledLocales: string[],
-  defaultLocale: string
-): { locale: string; path: string } {
-  const segments = pathname.split("/").filter((s) => s.length > 0)
-  if (segments.length > 0 && enabledLocales.includes(segments[0])) {
-    const rest = segments.slice(1).join("/")
-    return { locale: segments[0], path: rest ? `/${rest}` : "/" }
-  }
-  return { locale: defaultLocale, path: pathname || "/" }
-}
 
 /** Read-only save guard; reuse the resolver's matching and legacy page URL seams. */
 async function assertRedirectDoesNotLoop(
@@ -416,34 +416,19 @@ async function assertRedirectDoesNotLoop(
           ctx, row.toPageId, state.locale, cfg
         )
       }
+      if (row.toPath && isExternal(row.toPath)) break
       if (!destination && row.toPath) {
-        if (/^https?:\/\//i.test(row.toPath)) {
-          destination = row.toPath
-        } else {
-          const prefix =
-            state.locale === cfg.defaultLocale ? "" : `/${state.locale}`
-          const body = row.toPath === "/" ? "" : row.toPath
-          destination = `${prefix}${body}` || "/"
-        }
+        const prefix =
+          state.locale === cfg.defaultLocale ? "" : `/${state.locale}`
+        const body = row.toPath === "/" ? "" : row.toPath
+        destination = `${prefix}${body}` || "/"
       }
-      if (!destination) break
+      if (!destination || isExternal(destination)) break
 
-      const absolute = /^(?:https?:)?\/\//i.test(destination)
-      const settings = absolute
-        ? await ctx.db.query("siteSettings").first()
-        : null
       let pathname: string
       try {
-        if (absolute) {
-          const siteUrl = new URL(settings?.siteUrl ?? "")
-          const target = new URL(destination, siteUrl)
-          if (target.origin !== siteUrl.origin) break
-          pathname = target.pathname
-        } else {
-          pathname = new URL(destination, "https://redirect.invalid").pathname
-        }
+        pathname = new URL(destination, "https://redirect.invalid").pathname
       } catch {
-        // Invalid site URLs cannot establish that an absolute URL is same-site.
         break
       }
       // Next.js normalizes repeated slashes before the proxy runs.
@@ -461,22 +446,62 @@ export const create = mutation({
     fromPath: v.string(),
     toPath: v.optional(v.string()),
     toPageId: v.optional(v.id("pages")),
-    locale: v.optional(v.string()),
+    locale: v.string(),
     statusCode: v.union(v.literal(301), v.literal(302)),
   },
   returns: v.id("redirects"),
   handler: async (ctx, args) => {
     await requireOperationAccess(ctx)
     await requireOwnerAndOptionalModule(ctx, "redirects")
+    if (!args.locale.trim()) {
+      throw new ConvexError({ code: "REDIRECT_LOCALE_REQUIRED" })
+    }
+    const cfg = await getLocaleConfig(ctx)
+    if (!cfg.enabledLocales.includes(args.locale)) {
+      throw new ConvexError({ code: "REDIRECT_LOCALE_DISABLED" })
+    }
+    if (hasOtherLocalePrefix(args.fromPath, args.locale, cfg.enabledLocales)) {
+      throw new ConvexError({ code: "REDIRECT_SOURCE_INVALID" })
+    }
+    const fromPath = validateFromPath(normalizeRedirectSource(args.fromPath, args.locale))
+    if (isHomeAddress(fromPath, cfg.enabledLocales)) {
+      throw new ConvexError({ code: "REDIRECT_SOURCE_PUBLISHED" })
+    }
+    const authority = await readPublicationAuthority(ctx)
+    if (authority === "snapshot_active") {
+      if (await matchPublishedPageAddress(ctx, { locale: args.locale, path: fromPath })) {
+        throw new ConvexError({ code: "REDIRECT_SOURCE_PUBLISHED" })
+      }
+      const held = await readHeldHistoricalRows(ctx, args.locale, fromPath)
+      if (held === null || held.length > 0) {
+        throw new ConvexError({ code: "REDIRECT_SOURCE_RESERVED" })
+      }
+    }
     if (!args.toPath && !args.toPageId) {
       throw new ConvexError({ code: "REDIRECT_DESTINATION_REQUIRED", message: "Destination required: pick a page or enter a URL" })
     }
     if (args.toPath && args.toPageId) {
       throw new ConvexError({ code: "REDIRECT_DESTINATION_AMBIGUOUS", message: "Specify either a page or a URL, not both" })
     }
-    if (args.toPageId) await assertNoPagePurge(ctx, args.toPageId)
-    const fromPath = validateFromPath(args.fromPath)
-    const toPath = args.toPath ? validateToPath(args.toPath) : undefined
+    if (args.toPageId) {
+      await assertNoPagePurge(ctx, args.toPageId)
+      if (
+        authority !== "snapshot_active" ||
+        !(await readCurrentSnapshotProjection(ctx, args.toPageId, args.locale))?.path
+      ) {
+        throw new ConvexError({ code: "REDIRECT_TARGET_UNAVAILABLE" })
+      }
+    }
+    let toPath = args.toPath ? validateToPath(args.toPath) : undefined
+    let toPageId = args.toPageId
+    if (toPath) {
+      const matched = await matchTypedRedirectAddress(ctx, toPath, args.locale)
+      if (!matched) {
+        throw new ConvexError({ code: "REDIRECT_TARGET_UNAVAILABLE" })
+      }
+      toPageId = matched
+      toPath = undefined
+    }
 
     if (toPath && fromPath === toPath) {
       throw new ConvexError({ code: "REDIRECT_SAME_PATH", message: "Source and destination must differ" })
@@ -496,15 +521,15 @@ export const create = mutation({
 
     await assertRedirectDoesNotLoop(
       ctx,
-      { fromPath, toPath, toPageId: args.toPageId, locale: args.locale },
-      await getLocaleConfig(ctx)
+      { fromPath, toPath, toPageId, locale: args.locale },
+      cfg
     )
 
     const now = Date.now()
     const id = await ctx.db.insert("redirects", {
       fromPath,
       toPath,
-      toPageId: args.toPageId,
+      toPageId,
       locale: args.locale,
       statusCode: args.statusCode,
       createdAt: now,

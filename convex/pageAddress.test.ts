@@ -110,7 +110,15 @@ async function fixture() {
         : {}),
     })
   }
-  return { t, owner, create, publish, save, clocks, home }
+  const move = async (pageId: Id<"pages">, next: { parentId?: Id<"pages">; clearParent?: boolean }) => {
+    const p = await clocks(pageId)
+    return owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId,
+      expectedLifecycleGeneration: p.lifecycleGeneration,
+      shared: { expectedGeneration: p.sharedDraftGeneration, ...next },
+    })
+  }
+  return { t, owner, create, publish, save, move, clocks, home }
 }
 
 describe("snapshot-backed recovery address", () => {
@@ -777,6 +785,21 @@ describe("round4 durable allocation provenance", () => {
 })
 
 describe("unique page address: transactional policies", () => {
+  test("a conflicting shared-only parent move refuses before changing clocks", async () => {
+    const f = await fixture(), parent = await f.create("p")
+    await f.publish(parent)
+    const b = await f.create("a", parent), a = await f.create("a")
+    await f.publish(b)
+    await f.publish(a)
+    const before = await f.clocks(a)
+    const warning = await f.owner.query(api.cms.publication.addressAvailability, {
+      pageId: a, locale: "en", parentId: parent,
+    })
+    expect(warning.entries[0]?.check).toMatchObject({ kind: "taken", holder: { pageId: b } })
+    await expect(f.move(a, { parentId: parent })).rejects.toThrow("PAGE_PARENT_ADDRESS_TAKEN")
+    expect(await f.clocks(a)).toEqual(before)
+  })
+
   test("number create, retain allocation provenance, refuse typed, generate linked", async () => {
     const f = await fixture(),
       first = await f.create("contact"),

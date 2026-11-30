@@ -452,7 +452,7 @@ describe("pages — relation cards", () => {
           pageType: "post",
           status: "draft",
           title: page.en,
-          content: { en: { title: page.en, blocks: [] } },
+          content: { en: { title: page.en, blocks: [createSampleBlock("rich-text-body")] } },
         })
         if (page.fr)
           await owner.mutation(api.cms.publication.saveLocaleDraft, {
@@ -464,7 +464,7 @@ describe("pages — relation cards", () => {
             draft: {
               pageType: "post",
               localized: { title: page.fr },
-              blocks: [],
+              blocks: [createSampleBlock("rich-text-body")],
             },
           })
         clock += 1000
@@ -575,29 +575,28 @@ describe("pages — localized ancestry", () => {
 })
 
 describe("pages — pre-publish checklist", () => {
-  const heroAgency = (title: string, enabled = true): Block => ({
+  const heroAgency = (eyebrow: string, enabled = true): Block => ({
     id: "hero-1",
     type: "hero-agency",
     enabled,
     primary: {
-      eyebrow: "Agency",
-      title,
+      eyebrow,
       description: canonicalBody("Copy"),
     },
-    items: [],
+    items: createSampleBlock("hero-agency").items,
   })
-  const heroWithImage = (alt: string): Block => ({
+  const heroWithImage = (alt: string): import("./lib/blocks/heroWithImage").HeroWithImageBlock => ({
     id: "hero-1",
     type: "hero-with-image",
     enabled: true,
     primary: {
       eyebrow: "Launch",
-      eyebrowLink: { type: "none" },
-      title: "Image page",
+      eyebrowLinkLabel: "About us",
+      eyebrowLink: { type: "external", url: "https://example.test/about" },
       description: canonicalBody("Copy"),
       image: { url: "https://example.com/image.jpg", alt },
     },
-    items: [],
+    items: createSampleBlock("hero-with-image").items,
   })
   async function checklistFor(
     pageType: "landing-page" | "post",
@@ -615,6 +614,21 @@ describe("pages — pre-publish checklist", () => {
     return owner.query(api.cms.pages.getPrePublishChecklist, { pageId })
   }
   const codes = (items: { code: string }[]) => items.map((item) => item.code)
+
+  test.each(["", undefined])("required block blockers identify their occurrence and descriptor field with optional eyebrow %s", blockProfile(["hero-with-image"]), async (eyebrow) => {
+    const block = heroWithImage("Image")
+    block.primary.eyebrow = eyebrow
+    block.primary.description = canonicalBody("")
+    block.primary.image = { url: "/block-placeholders/placeholder.png" }
+    const checklist = await checklistFor("landing-page", "Incomplete", [block])
+    const blockers = checklist.blockers.filter((item) => item.code === "missing_required_block_field")
+    expect(blockers).toHaveLength(2)
+    expect(blockers.map((item) => item.params)).toEqual([
+      { blockType: "hero-with-image", blockId: block.id, fieldName: "description" },
+      { blockType: "hero-with-image", blockId: block.id, fieldName: "image", variant: "image" },
+    ])
+    expect(blockers.some((item) => item.params?.fieldName === "eyebrow")).toBe(false)
+  })
 
   // Each case: the blocks a page carries, the profile they need, and the
   // codes the checklist must report.
@@ -637,7 +651,6 @@ describe("pages — pre-publish checklist", () => {
       blockers: [],
       warnings: [
         "missing_default_locale_content",
-        "missing_seo_title",
         "missing_seo_description",
       ],
     },
@@ -657,11 +670,12 @@ describe("pages — pre-publish checklist", () => {
       blockersInclude: ["missing_required_block_field"],
     },
     {
-      name: "a real block image without alt text blocks",
+      name: "a real block image without alt text warns",
       types: ["hero-with-image"],
       title: "Image page",
       blocks: (): Block[] => [heroWithImage("")],
-      blockersInclude: ["missing_image_alt_text"],
+      blockers: [],
+      warningsInclude: ["missing_image_alt_text"],
     },
   ]
   for (const c of landingCases) {
@@ -801,7 +815,7 @@ describe("pages — pre-publish checklist", () => {
     const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, {
       pageId,
     })
-    expect(codes(checklist.blockers)).toContain("missing_default_locale_title")
+    expect(codes(checklist.blockers)).toContain("missing_heading")
     // The public page is still the published title until Publish runs.
     const { languageVersion } = await t.query(api.cms.settings.getSiteConfig, {})
     await expect(
@@ -1177,7 +1191,7 @@ function legacyIdentityHeroBlock(id: string, title: string): Block {
     id,
     type: "hero-agency",
     enabled: true,
-    primary: { eyebrow: "Agency", title, description: canonicalBody("Copy") },
+    primary: { eyebrow: title, description: canonicalBody("Copy") },
     items: [],
   }
 }
@@ -1836,7 +1850,7 @@ describe("menu picker successor writer seam", () => {
       expectedReleaseGeneration: 0,
     })
 
-  test.each(["fr", "en"])("link picker paths include localized ancestry and keep home words: %s", async (locale) => {
+  test.each(["fr", "en"])("link picker paths include localized ancestry, language prefix and home alias: %s", async (locale) => {
     const { t, owner } = await pickerSite()
     const parentId = await newPage(owner, "parent")
     for (const lang of ["fr", "en"]) await publishNow(t, owner, parentId, lang)
@@ -1847,7 +1861,7 @@ describe("menu picker successor writer seam", () => {
       expectedLifecycleGeneration: 1,
       parentId,
     })
-    const path = locale === "fr" ? "/parent/child" : "/english-parent/english-child"
+    const path = locale === "fr" ? "/parent/child" : "/en/english-parent/english-child"
     const draftRows = await owner.query(api.cms.pages.listLinkablePages, { locale })
     expect(draftRows.find((row) => row._id === pageId)).toHaveProperty("path", path)
     await publishNow(t, owner, pageId, locale)
@@ -1874,7 +1888,7 @@ describe("menu picker successor writer seam", () => {
     })
     await publishNow(t, owner, homeId, locale)
     const homeRows = await owner.query(api.cms.pages.listLinkablePages, { locale })
-    expect(homeRows.find((row) => row._id === homeId)).toHaveProperty("path", locale === "fr" ? "/accueil" : "/home")
+    expect(homeRows.find((row) => row._id === homeId)).toHaveProperty("path", locale === "fr" ? "/" : "/en")
   })
 
   test.runIf(isActiveContentType("author"))("link picker paths include the content type prefix in both locales", async () => {
@@ -1888,7 +1902,7 @@ describe("menu picker successor writer seam", () => {
       draft: { pageType: "author", localized: { title: "Ada EN" }, blocks: [] },
     })
     for (const locale of ["fr", "en"]) {
-      const path = locale === "fr" ? "/authors/ada" : "/authors/ada-en"
+      const path = locale === "fr" ? "/authors/ada" : "/en/authors/ada-en"
       const draftRows = await owner.query(api.cms.pages.listLinkablePages, { locale })
       expect(draftRows.find((row) => row._id === pageId)).toHaveProperty("path", path)
       await publishNow(t, owner, pageId, locale)
@@ -2705,5 +2719,272 @@ describe("pages — id batch limits", () => {
       publicArgs(leaves)
     )
     expect(paths).toEqual(expected)
+  })
+})
+
+test("public picker addresses are /, /fr/a-propos and /fr on an English-default site", async () => {
+  const { t, owner } = await bootstrappedSite("en", "fr")
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug: "about", title: "About",
+    content: { en: { title: "About", blocks: [] } },
+  })
+  await owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId, locale: "fr", slug: "a-propos", expectedDraftGeneration: 0, expectedLifecycleGeneration: 1,
+    draft: { pageType: "landing-page", localized: { title: "À propos" }, blocks: [] },
+  })
+  await publishNow(t, owner, pageId, "fr")
+  const settings = await t.run((ctx) => ctx.db.query("siteSettings").unique())
+  const homePageId = settings!.homePageId!
+  const home = await t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
+    .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", homePageId).eq("locale", "fr")).unique())
+  await owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId: homePageId, locale: "fr", slug: "accueil", expectedDraftGeneration: home?.draftGeneration ?? 0,
+    expectedLifecycleGeneration: 1,
+    draft: { pageType: "landing-page", localized: { title: "Accueil" }, blocks: [] },
+  })
+  await publishNow(t, owner, homePageId, "fr")
+  const enRows = await owner.query(api.cms.pages.listLinkablePages, { locale: "en" })
+  const frRows = await owner.query(api.cms.pages.listLinkablePages, { locale: "fr" })
+  expect(enRows.find((row) => row._id === homePageId)?.path).toBe("/")
+  expect(frRows.find((row) => row._id === homePageId)?.path).toBe("/fr")
+  expect(frRows.find((row) => row._id === pageId)?.path).toBe("/fr/a-propos")
+  const summaries = await owner.query(api.cms.pages.listSummaries, {})
+  expect(summaries.find((row) => row._id === homePageId)?.path).toBe("/")
+})
+
+test("summaries use the published locale address", async () => {
+  const { t, owner } = await bootstrappedSite("en", "fr")
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug: "about", title: "About",
+    content: { en: { title: "About", blocks: [] } },
+  })
+  const summary = async () => (await owner.query(api.cms.pages.listSummaries, {}))
+    .find((row) => row._id === pageId)
+  expect(await summary()).toMatchObject({ path: "/about", status: "draft" })
+  await owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId, locale: "fr", slug: "a-propos", expectedDraftGeneration: 0, expectedLifecycleGeneration: 1,
+    draft: { pageType: "landing-page", localized: { title: "À propos" }, blocks: [] },
+  })
+  await publishNow(t, owner, pageId, "fr")
+  expect(await summary()).toMatchObject({ path: "/fr/a-propos", status: "published" })
+  await publishNow(t, owner, pageId, "en")
+  expect(await summary()).toMatchObject({ path: "/about", status: "published" })
+})
+
+
+// B108 data-counterexample checklist: 1/9 byte-preserving read/save/read;
+// 2 marks, link targets, attributes and edge paragraphs in the shape table;
+// 3 structured-looking plain text remains text; 4 the editor query consumes
+// the saved body; 5 imported block identity/order and representative node shapes;
+// 6 empty/omitted blocks stay supported, missing IDs are refused, existing
+// rows stay untouched; 7 refusal leaves every creation table unchanged;
+// 8 creation locale and Published Snapshots remain independent;
+// 10 the token table covers eight realistic normalized import shapes.
+// 11 no worker, callback, deadline, charge or background settlement exists
+// on this path; in-flight/retry order is covered by the form/dialog tests.
+describe("B108 — Markdown body is created with its page", () => {
+  const text = (value: string) => ({ type: "text", text: value })
+  const paragraph = (...content: unknown[]) => ({ type: "paragraph", content })
+  const document = (...content: unknown[]) => JSON.stringify({ type: "doc", content })
+  const imported = (body: string, id = "imported-body"): Block => ({
+    id, type: "rich-text-body", enabled: true, primary: { body },
+  })
+  // These are normalized PM-JSON values entering pages.create, not tests of
+  // marked/TipTap parsing or Word/Google Docs internals (unchanged by B108).
+  const shapes = [
+    {
+      name: "loose text around block content",
+      body: document(paragraph(text("Opening words")), { type: "blockquote", content: [paragraph(text("Quoted middle"))] }, paragraph(text("Closing words"))),
+      words: "Opening words Quoted middle Closing words",
+    },
+    {
+      name: "marks and link attributes",
+      body: document(paragraph({ ...text("Bold"), marks: [{ type: "bold" }] }, text(" and "), { ...text("linked words"), marks: [{ type: "link", attrs: { href: "https://example.com/first", target: "_blank", rel: "noopener" } }] })),
+      words: "Bold and linked words",
+    },
+    {
+      name: "heading with empty edge paragraphs",
+      body: document(paragraph(), { type: "heading", attrs: { level: 2 }, content: [text("Middle heading")] }, paragraph()),
+      words: "Middle heading",
+    },
+    {
+      name: "Google Docs style nested lists",
+      body: document({ type: "bulletList", content: [{ type: "listItem", content: [paragraph(text("Outer item")), { type: "orderedList", attrs: { start: 1 }, content: [{ type: "listItem", content: [paragraph(text("Nested item"))] }] }] }] }),
+      words: "Outer item Nested item",
+    },
+    {
+      name: "code and line breaks",
+      body: document({ type: "codeBlock", attrs: { language: null }, content: [text("const value = 1;\nreturn value;")] }, paragraph(text("Next"), { type: "hardBreak" }, text("line"))),
+      words: "const value = 1; return value; Next line",
+    },
+    {
+      name: "table header and cells",
+      body: document({ type: "table", content: [{ type: "tableRow", content: [{ type: "tableHeader", content: [paragraph(text("Name"))] }, { type: "tableCell", content: [paragraph(text("Value"))] }] }] }),
+      words: "Name Value",
+    },
+    {
+      name: "image between Word style paragraphs",
+      body: document(paragraph(text("Before image")), { type: "image", attrs: { src: "https://example.com/photo.png", alt: "A photo", title: null } }, paragraph(text("After image"))),
+      words: "Before image After image",
+    },
+    {
+      name: "nonbreaking space and JSON HTML Markdown looking text",
+      body: document(paragraph(text('Keep\u00a0all {"key":"value"} <strong>literal</strong> **literal** words'))),
+      words: 'Keep all {"key":"value"} <strong>literal</strong> **literal** words',
+    },
+  ]
+  const tokens = (value: string) => value.match(/\S+/g) ?? []
+  type TextNode = { text?: string; content?: TextNode[] }
+  function bodyTokens(body: string): string[] {
+    const words: string[] = []
+    function visit(node: TextNode) {
+      if (node.text !== undefined) words.push(node.text)
+      for (const child of node.content ?? []) visit(child)
+    }
+    visit(JSON.parse(body))
+    return tokens(words.join(" "))
+  }
+  async function creationRows(t: BootstrappedSite["t"]) {
+    return t.run(async (ctx) => ({
+      pages: await ctx.db.query("pages").collect(),
+      shared: await ctx.db.query("pageSharedDrafts").collect(),
+      drafts: await ctx.db.query("pageLocaleDrafts").collect(),
+      states: await ctx.db.query("pageLocalePublicationStates").collect(),
+      lifecycle: await ctx.db.query("pagePublicationPageStates").collect(),
+      snapshots: await ctx.db.query("pagePublishedSnapshots").collect(),
+      blockReferences: await ctx.db.query("pagePublicationBlockReferences").collect(),
+      documentReferences: await ctx.db.query("pagePublicationDocumentReferences").collect(),
+      mediaReferences: await ctx.db.query("pagePublicationMediaReferences").collect(),
+    }))
+  }
+
+  test.each(shapes)("fresh editor read preserves $name byte for byte and every token in order", blockProfile(["rich-text-body"]), async ({ body, words }) => {
+    const { owner } = await bootstrappedSite()
+    const block = imported(body)
+    const id = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "Imported", defaultLocale: "en",
+      content: { en: { title: "Imported", blocks: [block] } },
+    })
+    const saved = await owner.query(api.cms.pages.getForEdit, { id })
+    expect(saved).toMatchObject({ page: { status: "draft", content: { en: { blocks: [block] } } } })
+    const savedBody = (saved!.page.content!.en as { blocks: Block[] }).blocks[0]
+    expect(savedBody).toEqual(block)
+    if (savedBody.type !== "rich-text-body") throw new Error("Wrong body fixture")
+    expect(savedBody.primary.body).toBe(body)
+    expect(bodyTokens(savedBody.primary.body)).toEqual(tokens(words))
+  })
+
+  test.each([
+    { name: "malformed rich-text JSON", block: imported("not JSON"), error: /Invalid rich-text content/ },
+    { name: "unsupported rich-text node", block: imported(document({ type: "unsupported", content: [text("Do not drop me")] })), error: /Invalid rich-text content/ },
+    { name: "missing block ID", block: imported(canonicalBody("Body"), ""), error: /non-empty ID/ },
+  ])("$name is refused without any creation rows or changes to existing data", blockProfile(["rich-text-body"]), async ({ block, error }) => {
+    const { t, owner } = await bootstrappedSite()
+    const before = await creationRows(t)
+    await expect(owner.mutation(api.cms.pages.create, {
+      slug: "refused-import", pageType: "page", status: "draft", title: "Refused",
+      content: { en: { title: "Refused", blocks: [block] } },
+    })).rejects.toThrow(error)
+    expect(await creationRows(t)).toEqual(before)
+    expect((await creationRows(t)).pages.some((page) => page.slug === "refused-import")).toBe(false)
+  })
+
+  test("blocks for a pure-form type are refused, including blocks outside the default locale", blockProfile(["rich-text-body"]), async () => {
+    const { t, owner } = await bootstrappedSite()
+    const before = await creationRows(t)
+    // Testimonial is registered but may be inactive in the starter. The
+    // submitted-data refusal must still precede any shaping/creation.
+    await expect(owner.mutation(api.cms.pages.create, {
+      slug: "refused-testimonial", pageType: "testimonial", status: "draft", title: "Refused", defaultLocale: "en",
+      content: { en: { title: "Refused", blocks: [] }, fr: { title: "Refusé", blocks: [imported(canonicalBody("Do not discard"))] } },
+    })).rejects.toThrow("PAGE_BLOCK_BODY_UNSUPPORTED")
+    expect(await creationRows(t)).toEqual(before)
+    expect((await creationRows(t)).pages.some((page) => page.slug === "refused-testimonial")).toBe(false)
+  })
+
+  test.each([
+    { name: "omitted", blocks: undefined },
+    { name: "empty", blocks: [] as Block[] },
+  ])("$name block arrays still create an empty saved draft", blockProfile([]), async ({ blocks }) => {
+    const { owner } = await bootstrappedSite()
+    const id = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "Empty",
+      content: { en: { title: "Empty", ...(blocks ? { blocks: [...blocks] } : {}) } },
+    })
+    expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks: [] } } } })
+  })
+
+  test("import leaves an existing legacy ID-less row untouched", blockProfile(["rich-text-body"]), async () => {
+    const { t, owner } = await bootstrappedSite()
+    const legacyId = await t.run((ctx) => ctx.db.insert("pages", {
+      pageType: "page", status: "draft", slug: "legacy-import", createdAt: 1, updatedAt: 1,
+      content: { en: { title: "Legacy", blocks: [imported(canonicalBody("Legacy words"), "")] } },
+    }))
+    const legacy = await t.run((ctx) => ctx.db.get("pages", legacyId))
+    const block = imported(canonicalBody("New words"))
+    const id = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "New import",
+      content: { en: { title: "New import", blocks: [block] } },
+    })
+    expect(await t.run((ctx) => ctx.db.get("pages", legacyId))).toEqual(legacy)
+    expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks: [block] } } } })
+  })
+
+  test("same words with different marks, link targets, attributes and edge paragraphs stay distinct", blockProfile(["rich-text-body"]), async () => {
+    const { owner } = await bootstrappedSite()
+    const bodies = [
+      document(paragraph(), paragraph({ ...text("Read this"), marks: [{ type: "link", attrs: { href: "https://example.com/first" } }] }), paragraph()),
+      document(paragraph(), paragraph({ ...text("Read this"), marks: [{ type: "link", attrs: { href: "https://example.com/second" } }] }), paragraph()),
+      document(paragraph(), paragraph({ ...text("Read this"), marks: [{ type: "italic" }] }), paragraph()),
+      document(paragraph(text("First")), { type: "heading", attrs: { level: 3 }, content: [text("Read this")] }, paragraph(text("Last"))),
+    ]
+    for (const [index, body] of bodies.entries()) {
+      const block = imported(body)
+      const id = await owner.mutation(api.cms.pages.create, {
+        pageType: "page", status: "draft", title: `Formatting ${index}`,
+        content: { en: { title: `Formatting ${index}`, blocks: [block] } },
+      })
+      expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks: [block] } } } })
+    }
+  })
+
+  test("load-save-load preserves block IDs, order, an empty body and structured-looking text", blockProfile(["rich-text-body"]), async () => {
+    const { owner } = await bootstrappedSite()
+    const blocks = [imported(shapes[7].body, "first"), imported(canonicalBody(""), "empty"), imported(shapes[1].body, "last")]
+    const id = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "Round trip", defaultLocale: "en",
+      content: { en: { title: "Round trip", blocks } },
+    })
+    const loaded = await owner.query(api.cms.pages.getForEdit, { id })
+    expect(loaded).toMatchObject({ page: { content: { en: { blocks } } } })
+    await owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: id, expectedLifecycleGeneration: 1,
+      localized: { locale: "en", slug: loaded!.page.slug, expectedGeneration: 1, draft: { pageType: "page", localized: { title: "Round trip" }, blocks } },
+    })
+    expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks } } } })
+  })
+
+  test.each(["en", "fr"])("only the creation language %s is stored and existing published content stays unchanged", blockProfile(["rich-text-body"]), async (locale) => {
+    const { t, owner } = await bootstrappedSite("en", "fr")
+    const previous = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "Existing",
+      content: { en: { title: "Existing", blocks: [imported(canonicalBody("Published English"))] }, fr: { title: "Existant", blocks: [imported(canonicalBody("French draft"))] } },
+    })
+    await publishFirst(owner, previous)
+    const before = await creationRows(t)
+    const existingEditor = await owner.query(api.cms.pages.getForEdit, { id: previous })
+    const block = imported(canonicalBody("New language body"))
+    const id = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", title: "New import", defaultLocale: locale,
+      content: { [locale]: { title: "New import", blocks: [block] } },
+    })
+    const saved = await owner.query(api.cms.pages.getForEdit, { id })
+    expect(Object.keys(saved!.page.content!)).toEqual([locale])
+    expect(saved).toMatchObject({ page: { status: "draft", content: { [locale]: { blocks: [block] } } } })
+    const after = await creationRows(t)
+    expect(after.snapshots).toEqual(before.snapshots)
+    expect(after.states.filter((row) => row.pageId === id)).toMatchObject([{ locale, draftGeneration: 1, publicGeneration: 0, hasCurrentSnapshot: false }])
+    expect(after.states.filter((row) => row.pageId === previous)).toEqual(before.states.filter((row) => row.pageId === previous))
+    expect(await owner.query(api.cms.pages.getForEdit, { id: previous })).toEqual(existingEditor)
   })
 })

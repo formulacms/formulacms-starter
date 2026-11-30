@@ -23,10 +23,13 @@ describe("Add block on the Blocks list", () => {
     mocks.gate = "on"
   })
 
-  test.each([true, false])("renders nothing while the AI module is off (ready %s)", (ready) => {
+  test.each([true, false])("AI off keeps Add block disabled and links to Modules (ready %s)", (ready) => {
     mocks.gate = "off"
-    const { container } = renderEntry(ready)
-    expect(container).toBeEmptyDOMElement()
+    renderEntry(ready)
+    expect(screen.getByRole("button", { name: "Add block" })).toBeDisabled()
+    expect(screen.getByRole("link", { name: "Turn on AI" })).toHaveAttribute("href", "/admin/settings/modules")
+    expect(screen.queryByRole("link", { name: "Add block" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Finish setup" })).not.toBeInTheDocument()
   })
 
   test("when the Block creator is ready, Add block opens Create block", () => {
@@ -58,4 +61,17 @@ describe("Add block on the Blocks list", () => {
       screen.getByRole("link", { name: "Terminer la configuration" })
     ).toHaveAttribute("href", "/admin/settings/ai")
   })
+})
+
+
+test.each(["en", "fr"] as const)("silver walk %s: a connected Block creator works while the AI module needs API setup", (locale) => {
+  mocks.gate = "needs_setup"
+  const words = (locale === "fr" ? fr : en).blocks.catalog
+  const view = renderEntry(true, locale)
+  expect(screen.getByRole("link", { name: words.addBlock })).toHaveAttribute("href", "/admin/blocks/create")
+  expect(screen.queryByText(words.finishSetup)).not.toBeInTheDocument()
+  view.unmount()
+  renderEntry(false, locale)
+  expect(screen.getByRole("button", { name: words.addBlock })).toBeDisabled()
+  expect(screen.getByRole("link", { name: words.finishSetup })).toHaveAttribute("href", "/admin/settings/ai")
 })

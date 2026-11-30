@@ -1,11 +1,15 @@
+import type { Metadata } from "next"
 import { draftMode } from "next/headers"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { PublicSiteShell } from "@/components/public/public-site-shell"
-import { loadPublicSiteShell } from "@/lib/blocks/public-site-shell.server"
+import {
+  loadPublicBranding,
+  loadPublicSiteShell,
+} from "@/lib/blocks/public-site-shell.server"
 import { Providers } from "@/components/providers"
 import { ThemeProvider } from "@/components/theme-provider"
-import { Toaster } from "sonner"
+import { Toaster } from "@/components/ui/sonner"
 import { fontClassName } from "@/lib/fonts"
 import { cachedCmsRead, requiredCmsRead, CMS_TAGS } from "@/lib/cms/cache"
 import {
@@ -23,6 +27,11 @@ import "../../globals.css"
 // its own root layout in `(core)`). The header's nav + locale switcher are
 // rebuilt on the ISR floor below (matches the page renderer).
 export const revalidate = 300
+
+export async function generateMetadata(): Promise<Metadata> {
+  const branding = await loadPublicBranding()
+  return { icons: { icon: branding?.favicon ?? "/favicon.ico" } }
+}
 
 const CONFIG_FALLBACK = {
   onboardingCompletedAt: null as number | null,
@@ -70,6 +79,9 @@ export default async function PublicLayout({
         config.defaultLocale
       )
       const direction = getLocaleDirection(locale)
+      const { default: messages } = await (locale === "fr"
+        ? import("@/messages/admin/fr.json")
+        : import("@/messages/admin/en.json"))
       // Degrade gracefully if Convex is briefly unreachable — render the shell
       // without nav rather than 500-ing. All language-sensitive reads below
       // share the exact configuration version used for this render attempt.
@@ -90,9 +102,17 @@ export default async function PublicLayout({
               >
                 <ThemeProvider>
                   <PublicSiteShell {...shell}>{children}</PublicSiteShell>
+                  <Toaster
+                    richColors
+                    closeButton
+                    duration={5000}
+                    containerAriaLabel={messages.accessibility.notifications}
+                    toastOptions={{
+                      closeButtonAriaLabel: messages.accessibility.closeToast,
+                    }}
+                  />
                 </ThemeProvider>
               </PresentationLocaleProvider>
-              <Toaster richColors closeButton duration={5000} />
             </Providers>
           </body>
         </html>

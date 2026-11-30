@@ -147,7 +147,7 @@ describe("answerHelpQuestion", () => {
     ).resolves.toEqual({
       answer: "Open Pages, choose New page, then pick the AI drafting option.",
       sources: [
-        "Draft a page with AI",
+        "Create a page with Page creator",
         "Publish a page",
       ],
       suggestedAction: {
@@ -619,4 +619,16 @@ describe("Help audit after the session token expired during the run", () => {
       attemptId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     })
   })
+})
+
+test("provider-only API Help refusal keeps recovery without claiming a local tool ran", async () => {
+  vi.clearAllMocks()
+  mocks.isLocalDevelopment.mockReturnValue(true)
+  mocks.isLocalToolRequest.mockResolvedValue(true)
+  mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner-auth" })
+  helpRoute({ engine: "off" })
+  const recovery = { action: "chooseModel", provider: "anthropic", href: "/admin/settings/ai?tab=assistants" }
+  mocks.fetchAuthAction.mockRejectedValue(new ConvexError({ category: "CONFIG_MISSING", recovery }))
+  await expect(askHelp({ question: "Where are pages?", route: "/admin/pages" })).resolves.toEqual({ ok: false, category: "CONFIG_MISSING", localTool: false, recovery })
+  expect(mocks.createEngine).not.toHaveBeenCalled()
 })

@@ -1,3 +1,6 @@
+/** Admission, generation and reverse authoring share the same opener metadata. */
+export type PageOpenerSpec = Pick<import("./scaffold").BlockSpec, "opensPage">
+
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
 import { BLOCK_ICON_NAMES } from "@/lib/blocks/icon-names"
 import {
@@ -258,6 +261,11 @@ For text fields, set config.placeholder to the visible sample copy from the
 snapshot when it is readable. The sample renderer uses placeholders as preview
 copy, so this makes the first sample render resemble the snapshot without
 requiring high-fidelity design code.
+
+A page opener declares top-level "opensPage": true, has no primary.title or
+blockTitle field, and renders the stored page Heading with kit <PageHeading ctx={ctx} />.
+An opener body uses headingFloor: { parent: "page.heading" }. Only the first visible
+opener receives the Heading; later openers render no title. Never author an h1 field.
 
 Every field intended as a heading must be richText with contract "title" and an
 explicit heading role ("blockTitle" or "itemTitle"). Basic/full body fields

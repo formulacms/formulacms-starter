@@ -1,3 +1,5 @@
+import { providerFetch } from "../provider-fetch"
+import { providerBaseUrl } from "../provider-url"
 import { providerReceipt } from "../provider-receipt"
 import {
   createOpenRouter,
@@ -10,6 +12,7 @@ import type {
 } from "../execution-contract"
 
 export interface OpenRouterAdapterOptions {
+  readonly baseURL?: string
   readonly apiKey: string
   readonly appName: string
   readonly appUrl: string
@@ -20,6 +23,8 @@ export function createOpenRouterGenerationAdapter(
 ): ApiGenerationAdapter {
   const openrouter = createOpenRouter({
     apiKey: options.apiKey,
+    fetch: providerFetch,
+    baseURL: options.baseURL ?? providerBaseUrl("openrouter"),
     appName: options.appName,
     appUrl: options.appUrl,
   })

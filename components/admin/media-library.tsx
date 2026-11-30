@@ -222,7 +222,7 @@ export function MediaLibrary() {
           {t("subtitle")}
         </p>
       </div>
-      <div className="min-h-0 flex-1">
+      <div data-help-clearance className="min-h-0 flex-1">
         <MediaBrowser onItemClick={setSelected} />
       </div>
       <MediaDetailDialog
@@ -341,18 +341,19 @@ function MediaDetailDialog({
           }
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl">
           {media && (
             <>
-              <DialogHeader>
+              <DialogHeader className="shrink-0">
                 <DialogTitle className="truncate">{media.filename}</DialogTitle>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
                 {imageDefaults ? (
                   <MediaImagePreview image={imageDefaults} />
                 ) : null}
                 <p className="text-xs text-muted-foreground">
-                  {media.mimeType} · {formatMediaBytes(media.size, adminLocale, t)}
+                  {media.mimeType} ·{" "}
+                  {formatMediaBytes(media.size, adminLocale, t)}
                   {media.width && media.height
                     ? ` · ${media.width}×${media.height}`
                     : ""}
@@ -380,7 +381,12 @@ function MediaDetailDialog({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="media-folder-select" className="block text-sm font-medium">{t("folder")}</label>
+                  <label
+                    htmlFor="media-folder-select"
+                    className="block text-sm font-medium"
+                  >
+                    {t("folder")}
+                  </label>
                   <Select
                     value={currentDraft.folder || NO_FOLDER}
                     onValueChange={(value) =>
@@ -421,7 +427,7 @@ function MediaDetailDialog({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex shrink-0 items-center justify-between">
                 <button
                   type="button"
                   onClick={handleDelete}

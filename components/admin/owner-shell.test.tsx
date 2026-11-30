@@ -124,6 +124,9 @@ describe("AdminShell owner boundary", () => {
         expect.stringContaining(
           "body:has([data-help-launcher]) main[data-admin-main]"
         ),
+        expect.stringMatching(
+          /body:has\(\[data-help-launcher\]\) \[data-help-clearance\] \{\s*padding-bottom: 6rem;/
+        ),
       ])
     )
 

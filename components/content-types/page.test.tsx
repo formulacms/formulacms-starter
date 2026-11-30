@@ -11,7 +11,7 @@ const page = {
   status: "published",
   createdAt: 0,
   updatedAt: 0,
-  content: { en: { title: "Page title", blocks: [] } },
+  content: { en: { title: "Page title", heading: "Page title", blocks: [] } },
 } as unknown as Doc<"pages">
 
 describe("PageRenderer", () => {

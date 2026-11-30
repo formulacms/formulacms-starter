@@ -1,3 +1,4 @@
+import { providerFetch } from "../provider-fetch"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => {
@@ -82,7 +83,7 @@ describe("OpenAI catalog adapter", () => {
       actualModel: "gpt-6.1-sol",
     })
 
-    expect(mocks.createOpenAI).toHaveBeenCalledWith({ apiKey: "unit-test-key" })
+    expect(mocks.createOpenAI).toHaveBeenCalledWith({ fetch: providerFetch, apiKey: "unit-test-key", baseURL: "https://api.openai.com/v1" })
     expect(mocks.responses).toHaveBeenCalledWith("gpt-6.1-sol")
     expect(mocks.generateText).toHaveBeenCalledWith({
       model: { modelId: "gpt-6.1-sol" },

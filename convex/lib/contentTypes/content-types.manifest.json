@@ -21,6 +21,7 @@
     "rendererExport": "LandingPageRenderer",
     "sharedFieldKeys": [],
     "localizedFieldKeys": [
+      "heading",
       "title",
       "metaTitle",
       "metaDescription"
@@ -48,6 +49,7 @@
     "rendererExport": "PageRenderer",
     "sharedFieldKeys": [],
     "localizedFieldKeys": [
+      "heading",
       "title",
       "metaTitle",
       "metaDescription"
@@ -81,6 +83,7 @@
       "promoteToFront"
     ],
     "localizedFieldKeys": [
+      "heading",
       "title",
       "metaTitle",
       "metaDescription",

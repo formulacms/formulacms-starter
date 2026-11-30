@@ -18,6 +18,7 @@ import {
   readOwnerState,
   resolveOwnerPrincipal,
 } from "../lib/access/owner"
+import { requireOwnerAndOptionalModule } from "../lib/modules/state"
 import { isEmailAddress } from "../lib/email/providerState"
 import {
   requireInstallationOwner,
@@ -286,7 +287,7 @@ export const getNotificationEmail = query({
   args: {},
   returns: v.union(v.string(), v.null()),
   handler: async (ctx) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     return await getOwnerNotificationEmail(ctx)
   },
 })
@@ -300,7 +301,7 @@ export const setNotificationEmail = mutation({
   args: { email: v.union(v.string(), v.null()) },
   returns: setNotificationEmailResultValidator,
   handler: async (ctx, { email }) => {
-    const principal = await requireInstallationOwner(ctx)
+    const principal = await requireOwnerAndOptionalModule(ctx, "email")
     let value: string | undefined
     if (email !== null && email.trim()) {
       const parsed = parseNotificationEmail(email)

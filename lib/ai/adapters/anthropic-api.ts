@@ -1,3 +1,5 @@
+import { providerFetch } from "../provider-fetch"
+import { providerBaseUrl } from "../provider-url"
 import { providerReceipt } from "../provider-receipt"
 import {
   createAnthropic,
@@ -19,13 +21,14 @@ function isAnthropicSdkEffort(effort: ReasoningEffort): effort is AnthropicSdkEf
 }
 
 export interface AnthropicAdapterOptions {
+  readonly baseURL?: string
   readonly apiKey: string
 }
 
 export function createAnthropicGenerationAdapter(
   options: AnthropicAdapterOptions
 ): ApiGenerationAdapter {
-  const anthropic = createAnthropic({ apiKey: options.apiKey })
+  const anthropic = createAnthropic({ apiKey: options.apiKey, fetch: providerFetch, baseURL: options.baseURL ?? providerBaseUrl("anthropic") })
 
   return {
     provider: "anthropic",

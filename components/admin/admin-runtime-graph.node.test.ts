@@ -69,6 +69,7 @@ const ENTRY_EXPECTATIONS: readonly EntryExpectation[] = [
 ]
 
 const FORBIDDEN_EXACT_MODULES = new Set([
+  "components/admin/contributions/ai-settings.actions",
   "app/(core)/admin/(authenticated)/pages/local-ai-routing",
   "app/(core)/admin/(authenticated)/pages/local-ai-job-actions",
   "app/(core)/admin/(authenticated)/help-ai-routing",
@@ -100,6 +101,13 @@ const FORBIDDEN_EXACT_MODULES = new Set([
 // or an AI seam makes on purpose (ADR-0057, AI-LOCAL-1). Exact `from -> to`;
 // the scan still stops at the target, so nothing behind it enters the graph.
 const ALLOWED_AI_EDGES: ReadonlyMap<string, string> = new Map([
+  ["components/admin/ai-settings-screen.tsx -> components/admin/contributions/ai-settings.actions.ts", "The owner/local/module-gated connection check is a use-server action; the browser receives only its reference."],
+  ["components/admin/ai-settings-screen.tsx -> lib/ai/model-list-search.ts", "Pure bounded list ordering and provider-created date predicates; no SDK, credentials, network or server imports."],
+  ["components/admin/ai-settings-model-picker.tsx -> lib/ai/model-list-search.ts", "The picker shares pure list ordering and date predicates, without importing execution or provider code."],
+  ["components/admin/ai-settings-screen.tsx -> lib/ai/task-profiles.ts", "Settings shares the pure task-to-assistant routing vocabulary and default-tuple helper; the dependency guard below refuses runtime provider, SDK or server dependencies."],
+  ["components/admin/contributions/ai-settings.server.ts -> lib/ai/task-profiles.ts", "Block creator readiness shares Settings' pure saved-tuple admission; the dependency guard below refuses runtime provider, SDK or server dependencies."],
+  ["components/admin/ai-settings-screen.tsx -> lib/ai/default-model.ts", "Pure ranking of the provider's listed models for the Settings fill; no SDK, server or Convex code, enforced by the dependency guard below."],
+
   [
     "app/(core)/admin/(authenticated)/help-ai-chat.ts -> app/(core)/admin/(authenticated)/help-ai-actions.ts",
     "The Help chat's server action loads the Help runtime lazily, on the server, when a local tool answers a question.",
@@ -133,16 +141,12 @@ const ALLOWED_AI_EDGES: ReadonlyMap<string, string> = new Map([
     "Translation's route data loads the one route check lazily, in local development only; the live site reads nothing.",
   ],
   [
-    "components/admin/contributions/ai-settings.server.ts -> scripts/lib/dev-ai-connections.ts",
-    "Settings › AI checks the local tools lazily, for a browser on this computer only.",
+    "components/admin/contributions/ai-settings.server.ts -> lib/ai/local-block-creator-readiness.server.ts",
+    "Settings and Block creator admission share this server-only helper; its passive local reads run only after the existing owner, AI-module and same-computer guards.",
   ],
   [
     "components/admin/contributions/ai-settings.server.ts -> scripts/lib/dev-ai-selection.ts",
     "Settings › AI reads the local tool choices lazily, for a browser on this computer only.",
-  ],
-  [
-    "components/admin/contributions/ai-settings.server.ts -> scripts/lib/local-tool-models.ts",
-    "Settings › AI asks the installed Codex and Claude Code for their models lazily, for a browser on this computer only.",
   ],
   [
     "components/admin/contributions/ai-settings.server.ts -> app/(core)/admin/(authenticated)/settings/ai/actions.ts",
@@ -473,6 +477,7 @@ const HELP_INTENTS_MODULE = "convex/lib/help/intents.ts"
 // The AI-owned files that the seams reach. A source-only test checks this
 // list against the AI module's owned paths, which the starter does not ship.
 const AI_OWNED_PATHS: ReadonlySet<string> = new Set([
+  "components/admin/ai-connection-status.tsx",
   "components/admin/ai-help/help-chat.tsx",
   "components/admin/ai-help/help-errors.ts",
   "components/admin/ai-help/help-participant.tsx",
@@ -497,7 +502,12 @@ function typeEdgeViolations(
 ): string[] {
   return edges.filter((edge) => {
     const [from = "", to] = edge.split(" -> ")
-    return !(to === HELP_INTENTS_MODULE && exempt.has(from.replace(/:\d+$/, "")))
+    const source = from.replace(/:\d+$/, "")
+    // Settings names the closed local check snapshot type; this erased edge
+    // must not authorize a runtime import of the local execution module.
+    const localCheckMetadata = source === "components/admin/ai-settings-screen.tsx" &&
+      to === "scripts/lib/dev-ai-selection.ts"
+    return !(localCheckMetadata || (to === HELP_INTENTS_MODULE && exempt.has(source)))
   })
 }
 
@@ -735,6 +745,58 @@ describe("all-off admin runtime graph", () => {
         edge.startsWith(`${chat}:`)
       )
     ).toBe(true)
+  })
+
+  test("allows only Settings' erased local-check metadata edge, never its runtime equivalent", () => {
+    const edge = "components/admin/ai-settings-screen.tsx:58 -> scripts/lib/dev-ai-selection.ts"
+    const siblings = [
+      "components/admin/command-palette.tsx:58 -> scripts/lib/dev-ai-selection.ts",
+      "components/admin/ai-settings-screen.tsx:58 -> scripts/lib/local-tool-models.ts",
+    ]
+    expect(typeEdgeViolations([edge, ...siblings], new Set())).toEqual(siblings)
+    expect(unallowedEdges([edge])).toEqual([edge])
+  })
+
+  test("Settings routing metadata stays pure and its exception never admits sibling callers", () => {
+    // Settings may share routing vocabulary and pure model ranking, but none
+    // of these modules may grow a runtime provider, SDK, server or Convex dependency.
+    for (const [path, expected] of [
+      ["lib/ai/task-profiles.ts", ["./execution-contract"]],
+      ["lib/ai/default-model.ts", ["./execution-contract", "./model-list-search"]],
+      ["lib/ai/model-list-search.ts", []],
+      ["lib/ai/execution-contract.ts", []],
+    ] as const) {
+      const source = ts.createSourceFile(path, readFileSync(join(REPOSITORY_ROOT, path), "utf8"), ts.ScriptTarget.Latest, true)
+      expect(sourceDependencies(source).filter((edge) => edge.runtime).map((edge) => edge.specifier)).toEqual(expected)
+    }
+    const settings = "components/admin/ai-settings-screen.tsx:28 -> lib/ai/task-profiles.ts"
+    const settingsServer = "components/admin/contributions/ai-settings.server.ts:1 -> lib/ai/task-profiles.ts"
+    const defaultModel = "components/admin/ai-settings-screen.tsx:30 -> lib/ai/default-model.ts"
+    expect(unallowedEdges([settings, settingsServer, defaultModel])).toEqual([])
+    const siblings = [
+      "components/admin/new-page-form.tsx:1 -> lib/ai/task-profiles.ts",
+      "components/admin/new-page-form.tsx:1 -> lib/ai/default-model.ts",
+      "components/admin/new-page-form.tsx:1 -> scripts/lib/dev-ai-connections.ts",
+      "components/admin/contributions/ai-writing.ts:1 -> scripts/lib/local-tool-models.ts",
+      "components/admin/contributions/ai-writing.ts:1 -> scripts/lib/dev-ai-selection.ts",
+    ]
+    expect(unallowedEdges(siblings)).toEqual(siblings)
+  })
+
+  test("shared local-tool readiness stays behind the Settings AI server seam", () => {
+    const target = "lib/ai/local-block-creator-readiness.server.ts"
+    expect(isForbidden(target)).toBe(true)
+    const permitted = `components/admin/contributions/ai-settings.server.ts:1 -> ${target}`
+    expect(unallowedEdges([permitted])).toEqual([])
+    const siblings = [
+      "components/admin/new-page-form.tsx",
+      "components/admin/command-palette.tsx",
+      "components/admin/contributions/ai-writing.ts",
+      "components/admin/ai-settings-screen.tsx",
+    ].map(from => `${from}:1 -> ${target}`)
+    expect(unallowedEdges(siblings)).toEqual(siblings)
+    const helper = readFileSync(join(REPOSITORY_ROOT, target), "utf8")
+    expect(helper).toMatch(/^import "server-only"/)
   })
 
   test("every allowed AI edge is still made, each with a reason", () => {

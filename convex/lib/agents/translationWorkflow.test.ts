@@ -5,6 +5,8 @@ import {
   translatePrimitiveValue,
   translateRichText,
   translateBlock,
+  enumerateSegments,
+  assembleTranslation,
 } from "./translationWorkflow"
 import { group, list, table, text } from "../blocks/primitives"
 import type { HeroAgencyBlock, Block } from "../blocks"
@@ -17,13 +19,13 @@ describe("translation workflow", () => {
   test.each(["", " \n "])(
     "RF4c removes empty translated nodes through the registered block consumer: %j",
     async (empty) => {
-      const sample = createSampleBlock("hero-with-image")
+      const sample = createSampleBlock("features-icon-grid")
       const source = {
         ...sample,
         primary: {
           ...sample.primary,
-          title: JSON.stringify(buildFieldDoc("Keep", "title")),
-          description: JSON.stringify(buildFieldDoc("Drop", "basic")),
+          heading: JSON.stringify(buildFieldDoc("Keep", "title")),
+          body: JSON.stringify(buildFieldDoc("Drop", "basic")),
         },
       }
       const before = JSON.stringify(source)
@@ -38,17 +40,17 @@ describe("translation workflow", () => {
       // Translation output is not stored as is: a translated newline makes the
       // raw title invalid, and the write path joins it into one line (ADR-0055
       // one-line titles amendment, 2026-11-04).
-      expect(validateStrict("title", result.primary.title).ok).toBe(false)
+      expect(validateStrict("title", result.primary.heading).ok).toBe(false)
       expect(
         validateStrict(
           "title",
-          (writeBlockFields(result, "fr").value as typeof source).primary.title
+          (writeBlockFields(result, "fr").value as typeof source).primary.heading
         )
       ).toEqual({ ok: true })
-      expect(validateStrict("basic", result.primary.description)).toEqual({
+      expect(validateStrict("basic", result.primary.body)).toEqual({
         ok: true,
       })
-      expect(JSON.parse(result.primary.title).content).toEqual([
+      expect(JSON.parse(result.primary.heading).content).toEqual([
         {
           type: "heading",
           attrs: { level: 2 },
@@ -58,10 +60,10 @@ describe("translation workflow", () => {
       // A title is one line: the write path turns the translated newline into a space.
       expect(
         JSON.parse(
-          (writeBlockFields(result, "fr").value as typeof source).primary.title
+          (writeBlockFields(result, "fr").value as typeof source).primary.heading
         ).content[0].content
       ).toEqual([{ type: "text", text: "Ligne une Ligne deux" }])
-      expect(JSON.parse(result.primary.description).content).toEqual([
+      expect(JSON.parse(result.primary.body).content).toEqual([
         { type: "paragraph", content: [] },
       ])
       expect(JSON.stringify(source)).toBe(before)
@@ -209,15 +211,6 @@ describe("translation workflow", () => {
   })
 
   test("block traversal translates editorial copy without changing button identity", async () => {
-    const title = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "We build products" }],
-        },
-      ],
-    })
     const description = JSON.stringify({
       type: "doc",
       content: [
@@ -233,7 +226,6 @@ describe("translation workflow", () => {
       enabled: true,
       primary: {
         eyebrow: "Montreal",
-        title,
         description,
       },
       items: [
@@ -256,15 +248,6 @@ describe("translation workflow", () => {
       ...block,
       primary: {
         eyebrow: "tx:Montreal",
-        title: JSON.stringify({
-          type: "doc",
-          content: [
-            {
-              type: "paragraph",
-              content: [{ type: "text", text: "tx:We build products" }],
-            },
-          ],
-        }),
         description: JSON.stringify({
           type: "doc",
           content: [
@@ -362,6 +345,40 @@ describe("translation workflow", () => {
     })
   })
 
+  test("page Heading translates its text leaves once, preserving bold and strikethrough in immediate and queued traversal", async () => {
+    const base = buildFieldDoc("Our story", "title")
+    const heading = JSON.stringify({
+      ...base,
+      content: [{
+        ...base.content[0],
+        content: [
+          { type: "text", text: "Our", marks: [{ type: "bold" }] },
+          { type: "text", text: " story", marks: [{ type: "strike" }] },
+        ],
+      }],
+    })
+    const page = { title: "Our story", heading, blocks: [] }
+    const translateText = vi.fn(async (text: string) => text === "Our" ? "Notre" : "histoire")
+    const immediate = await translatePageContent(page, { translateText })
+    expect(immediate.title).toBe("Notre histoire")
+    expect(JSON.parse(immediate.heading!).content[0].content).toEqual([
+      { type: "text", text: "Notre", marks: [{ type: "bold" }] },
+      { type: "text", text: " histoire", marks: [{ type: "strike" }] },
+    ])
+    expect(translateText.mock.calls).toEqual([["Our"], ["story"]])
+    const segments = await enumerateSegments(page)
+    expect(segments.map((segment) => [segment.kind, segment.text])).toEqual([
+      ["richText", "Our"], ["richText", "story"],
+    ])
+    expect(await assembleTranslation(page, segments.map((segment, index) => ({
+      address: segment.address,
+      text: ["Notre", "histoire"][index]!,
+    })))).toEqual(immediate)
+    translateText.mockClear()
+    expect(await translatePageContent(page, { enabled: false, translateText })).toMatchObject(page)
+    expect(translateText).not.toHaveBeenCalled()
+  })
+
   test("page traversal preserves absent and explicitly empty metadata", async () => {
     const translateText = vi.fn(async (value: string) => `tx:${value}`)
 
@@ -410,7 +427,6 @@ describe("translation workflow", () => {
               openInNewTab: true,
               sponsored: true,
             },
-            title: "Build with us",
             description: richText,
             image: {
               url: "https://example.com/hero.jpg",

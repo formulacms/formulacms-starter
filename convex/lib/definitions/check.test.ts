@@ -1,7 +1,8 @@
 import { v } from "convex/values"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { blockDefs } from "../blocks"
 import { group, list, relation, text } from "../blocks/primitives"
+import { pageHeadingFields } from "../contentTypes/perLanguageFields"
 import { contentTypeDefs, CONTENT_TYPES } from "../contentTypes"
 import type {
   ContentTypeDescriptor,
@@ -66,6 +67,17 @@ describe("today's registries", () => {
 })
 
 describe("content type rules", () => {
+  test("pageHeading capability and localized title-contract Heading must agree", () => {
+    const base = descriptor("event", {localized: {...baseLocalized, ...pageHeadingFields}})
+    expect(contentTypeDefinitionProblems({definitions:{event:base}}).some(p => p.field === "heading")).toBe(true)
+    const valid = {...base, capabilities:{...base.capabilities, pageHeading:true}}
+    expect(contentTypeDefinitionProblems({definitions:{event:valid}})).toEqual([])
+    const missing = {...descriptor("event"), capabilities:{...base.capabilities, pageHeading:true}}
+    expect(contentTypeDefinitionProblems({definitions:{event:missing}}).some(p => p.field === "heading")).toBe(true)
+    const plain = descriptor("event", {localized:{...baseLocalized, heading:text().optional()}})
+    expect(contentTypeDefinitionProblems({definitions:{event:{...plain, capabilities:valid.capabilities}}}).some(p => p.field === "heading")).toBe(true)
+  })
+
   test("key-mismatch names the key and the descriptor type", () => {
     const problem = onlyProblem(
       contentTypeDefinitionProblems({ definitions: { event: descriptor("job") } }),
@@ -300,6 +312,29 @@ describe("content type rules", () => {
 
 describe("block rules", () => {
   const [goodType, good] = Object.entries(blockDefs)[0]
+
+  test.each([undefined, "form"])("accepts optional module requirement %s", (requiresModule) => {
+    expect(blockDefinitionProblems({ definitions: { [goodType]: { ...good, requiresModule } } })).toEqual([])
+  })
+
+  test.each(["unknown-module", "system", ""])("refuses non-optional module %s", (requiresModule) => {
+    expect(blockDefinitionProblems({ definitions: { [goodType]: { ...good, requiresModule } } }))
+      .toEqual([expect.objectContaining({ field: "requiresModule", rule: "module-requirement" })])
+  })
+
+  test("unknown module requirement fails when the registry loads", async () => {
+    vi.resetModules()
+    vi.doMock("../blocks/contactForm", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../blocks/contactForm")>()
+      return { ...actual, contactFormDef: { ...actual.contactFormDef, requiresModule: "unknown-module" } }
+    })
+    try {
+      await expect(import("../blocks/index")).rejects.toThrow(/requiresModule.*module-requirement/)
+    } finally {
+      vi.doUnmock("../blocks/contactForm")
+      vi.resetModules()
+    }
+  })
 
   test("key-mismatch: the key differs from the descriptor type", () => {
     const problems = blockDefinitionProblems({

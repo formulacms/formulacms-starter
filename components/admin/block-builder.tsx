@@ -1,7 +1,8 @@
 "use client"
 
+import { useBlockModuleAvailability } from "./admin-module-state-provider"
 import { readBlockMetadata } from "@/lib/blocks/builder"
-import { readBlock } from "@/convex/lib/blocks/identity"
+import { isBlockModuleAvailable, readBlock } from "@/convex/lib/blocks/identity"
 
 import {
   adminBlockMetadata,
@@ -41,7 +42,8 @@ import {
   WandSparkles,
 } from "lucide-react"
 import type { Block } from "@/convex/lib/blocks"
-import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
+import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { activeBlockTypes, readBlockDefinition } from "@/convex/lib/blocks"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import {
   repairBlockIds,
@@ -137,6 +139,8 @@ function nthOfTypeInSource(
 }
 
 type BlockBuilderLatest = {
+  pageHeading?: boolean
+  insertBlock?: (block: Block) => boolean
   blocks: Block[]
   currentLocale: string
   onChange: (next: Block[]) => void
@@ -189,7 +193,11 @@ async function runStarterBlockGeneration({
       toast.error(changedDuringEditMessage)
       return
     }
-    state.onChange([...repairBlockIds(state.blocks), block])
+    if (state.insertBlock) {
+      if (!state.insertBlock(block)) return
+    } else {
+      state.onChange([...repairBlockIds(state.blocks), block])
+    }
     setExpanded(readBlock(block).id)
     state.onSelectedBlockIdChange?.(readBlock(block).id)
     state.onPickerOpenChange(false)
@@ -207,6 +215,7 @@ async function runStarterBlockGeneration({
 export function BlockBuilder({
   title,
   pageId,
+  pageType,
   contentEpoch,
   otherLocales,
   blocks,
@@ -227,6 +236,7 @@ export function BlockBuilder({
 }: {
   title?: string
   pageId?: string
+  pageType?: string
   contentEpoch?: number
   otherLocales?: readonly string[]
   blocks: Block[]
@@ -239,7 +249,7 @@ export function BlockBuilder({
   pickerOpen: boolean
   onPickerOpenChange: (open: boolean) => void
   selectedBlockId?: string | null
-  focusedFieldTarget?: BlockFieldFocusTarget | null
+  focusedFieldTarget?: (BlockFieldFocusTarget & { isStillCurrent?: () => boolean }) | null
   focusedFirstControlTarget?: BlockFirstControlFocusTarget | null
   /** A click on a preview field selected this block: do not scroll to it. */
   previewClickSelection?: BlockPreviewClickSelection | null
@@ -264,10 +274,69 @@ export function BlockBuilder({
     : observedArchivedTypesQuery
   const archivedTypes =
     archivedTypesQuery.status === "success" ? archivedTypesQuery.data : null
-  const archivedSet = new Set(archivedTypes ?? [])
-  const availableTypes = INSTALLED_BLOCK_TYPES.filter(
-    (type) => !archivedSet.has(type)
+  const moduleAvailability = useBlockModuleAvailability()
+  const pageHeading =
+    !pageType ||
+    (Object.hasOwn(contentTypeDefs, pageType) &&
+      contentTypeDefs[pageType as ContentType].capabilities.pageHeading)
+  const [refusal, setRefusal] = useState<{
+    control: string
+    messageKey: "openerDuplicate" | "openerUnsupported" | "openerPinned"
+  } | null>(null)
+  const availableTypes = activeBlockTypes(archivedTypes ?? []).filter(
+    (type) =>
+      isBlockModuleAvailable(readBlockDefinition(type), moduleAvailability) &&
+      (pageHeading || !readBlockDefinition(type)?.opensPage)
   )
+  function insertionRefusal(type: Block["type"], currentBlocks: Block[]) {
+    if (!readBlockDefinition(type)?.opensPage) return undefined
+    if (!pageHeading) return { messageKey: "openerUnsupported" } as const
+    if (
+      currentBlocks.some(
+        (entry) => readBlockDefinition(readBlock(entry).type)?.opensPage
+      )
+    ) return { messageKey: "openerDuplicate" } as const
+    return undefined
+  }
+  function insertBlock(block: Block, action: "sample" | "starter") {
+    const state = latest.current
+    if (!state) return false
+    const opener = readBlockDefinition(readBlock(block).type)?.opensPage
+    const refused = insertionRefusal(readBlock(block).type, state.blocks)
+    if (refused) {
+      setRefusal({
+        control: `add:${readBlock(block).type}:${action}`,
+        messageKey: refused.messageKey,
+      })
+      return false
+    }
+    setRefusal(null)
+    const repaired = repairBlockIds(state.blocks)
+    state.onChange(opener ? [block, ...repaired] : [...repaired, block])
+    return true
+  }
+  function reorder(
+    from: number,
+    to: number,
+    action: "moveUp" | "moveDown" | "drag",
+    source = blocks
+  ) {
+    const next = moveItem(repairBlockIds(source), from, to)
+    if (
+      next.some(
+        (entry, index) =>
+          index !== 0 && readBlockDefinition(readBlock(entry).type)?.opensPage
+      )
+    ) {
+      setRefusal({
+        control: `row:${readBlock(source[from]).id}:${action}`,
+        messageKey: "openerPinned",
+      })
+      return
+    }
+    setRefusal(null)
+    onChange(next)
+  }
   const emptyWithNoTypes =
     blocks.length === 0 &&
     archivedTypesQuery.status === "success" &&
@@ -306,20 +375,13 @@ export function BlockBuilder({
       archivedTypes,
       selectedBlockId,
       onSelectedBlockIdChange,
+      pageHeading,
+      insertBlock: (block) => insertBlock(block, "starter"),
     }
     return () => {
       latest.current = null
     }
-  }, [
-    blocks,
-    currentLocale,
-    onChange,
-    onPickerOpenChange,
-    generate,
-    archivedTypes,
-    selectedBlockId,
-    onSelectedBlockIdChange,
-  ])
+  })
 
   const { dragHandlers } = useDragReorder((from, to) => {
     const state = latest.current
@@ -332,7 +394,7 @@ export function BlockBuilder({
       toast.error(t("changedDuringEdit"))
       return
     }
-    state.onChange(moveItem(repairBlockIds(state.blocks), from, to))
+    reorder(from, to, "drag", state.blocks)
   })
 
   useEffect(() => {
@@ -375,6 +437,10 @@ export function BlockBuilder({
       stopReveal = revealAfterPreviewClicks(field)
     }
     function focusField(preferEditableOnly = false) {
+      if (target.isStillCurrent?.() === false) {
+        stopWaiting()
+        return true
+      }
       const field = Array.from(
         rowNode.querySelectorAll<HTMLElement>("[data-block-field-path]")
       ).find((node) => node.dataset.blockFieldPath === target.fieldPath)
@@ -498,8 +564,9 @@ export function BlockBuilder({
     // Seed every newly-added block with the descriptor's sample content (the
     // same data the thumbnail/sim renders), so an editor never lands on an
     // empty checkerboard — handoff Track 1. Editors override from there.
-    const block = createSampleBlock(type)
-    onChange([...repairBlockIds(blocks), block])
+    // The tab language picks the descriptor's localized sample copy.
+    const block = createSampleBlock(type, { locale: currentLocale })
+    if (!insertBlock(block, "sample")) return
     setExpanded(readBlock(block).id)
     selectBlock(readBlock(block).id)
     onPickerOpenChange(false)
@@ -507,6 +574,14 @@ export function BlockBuilder({
 
   async function addStarterBlock(type: BlockType) {
     if (!generate || starterType) return
+    const refused = insertionRefusal(type, blocks)
+    if (refused) {
+      setRefusal({
+        control: `add:${type}:starter`,
+        messageKey: refused.messageKey,
+      })
+      return
+    }
     const meta = readBlockMetadata(type)
     const metaLabel = meta?.label ?? type
     setStarterType(type)
@@ -650,6 +725,8 @@ export function BlockBuilder({
           >
             <div
               {...drag}
+              role="group"
+              aria-label={t("drag")}
               onDragStart={() => {
                 dragBaseline.current = {
                   locale: currentLocale,
@@ -667,6 +744,11 @@ export function BlockBuilder({
               }}
               className={`flex flex-wrap items-center gap-2 p-3 ${disabled ? "opacity-60" : ""}`}
             >
+              {refusal?.control === `row:${readBlock(block).id}:drag` && (
+                <span role="status" className="text-xs text-destructive">
+                  {t(refusal.messageKey)}
+                </span>
+              )}
               <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground" />
               <button
                 type="button"
@@ -705,9 +787,7 @@ export function BlockBuilder({
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    onChange(moveItem(repairBlockIds(blocks), i, i - 1))
-                  }
+                  onClick={() => reorder(i, i - 1, "moveUp")}
                   disabled={i === 0}
                   data-block-reorder=""
                   aria-label={t("moveUp", { label: sectionName })}
@@ -715,11 +795,17 @@ export function BlockBuilder({
                 >
                   <ArrowUp className="size-4" />
                 </button>
+                {refusal?.control === `row:${readBlock(block).id}:moveUp` && (
+                  <span
+                    role="status"
+                    className="max-w-48 text-xs text-destructive"
+                  >
+                    {t(refusal.messageKey)}
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    onChange(moveItem(repairBlockIds(blocks), i, i + 1))
-                  }
+                  onClick={() => reorder(i, i + 1, "moveDown")}
                   disabled={i === renderBlocks.length - 1}
                   data-block-reorder=""
                   aria-label={t("moveDown", { label: sectionName })}
@@ -727,6 +813,14 @@ export function BlockBuilder({
                 >
                   <ArrowDown className="size-4" />
                 </button>
+                {refusal?.control === `row:${readBlock(block).id}:moveDown` && (
+                  <span
+                    role="status"
+                    className="max-w-48 text-xs text-destructive"
+                  >
+                    {t(refusal.messageKey)}
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -841,6 +935,8 @@ export function BlockBuilder({
                       const meta = adminBlockMetadata(type, tMetadata)
                       const Icon = meta?.icon ?? AlertTriangle
                       const label = meta?.label ?? type
+                      const disabledReason = insertionRefusal(type, blocks)
+                      const disabledReasonId = `${sectionRegionsId}-add-${type}-reason`
                       return (
                         <div
                           key={type}
@@ -885,20 +981,36 @@ export function BlockBuilder({
                             <button
                               type="button"
                               aria-label={`${t("sample")} — ${label}`}
-                              onClick={() => addBlock(type)}
+                              aria-disabled={disabledReason ? true : undefined}
+                              aria-describedby={disabledReason ? disabledReasonId : undefined}
+                              onClick={() => {
+                                if (!disabledReason) addBlock(type)
+                              }}
                               disabled={starterType !== null}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
                             >
                               <Plus aria-hidden className="size-3.5" />
                               {t("sample")}
                             </button>
+                            {!disabledReason && refusal?.control === `add:${type}:sample` && (
+                              <span
+                                role="status"
+                                className="text-xs text-destructive"
+                              >
+                                {t(refusal.messageKey)}
+                              </span>
+                            )}
                             {generate && (
                               <button
                                 type="button"
                                 aria-label={`${t("starter")} — ${label}`}
-                                onClick={() => addStarterBlock(type)}
+                                aria-disabled={disabledReason ? true : undefined}
+                                aria-describedby={disabledReason ? disabledReasonId : undefined}
+                                onClick={() => {
+                                  if (!disabledReason) void addStarterBlock(type)
+                                }}
                                 disabled={starterType !== null}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
                               >
                                 {starterType === type ? (
                                   <Loader2
@@ -914,6 +1026,22 @@ export function BlockBuilder({
                                 {t("starter")}
                               </button>
                             )}
+                            {!disabledReason && refusal?.control === `add:${type}:starter` && (
+                              <span
+                                role="status"
+                                className="text-xs text-destructive"
+                              >
+                                {t(refusal.messageKey)}
+                              </span>
+                            )}
+                            {disabledReason ? (
+                              <span
+                                id={disabledReasonId}
+                                className="col-span-full text-xs text-muted-foreground"
+                              >
+                                {t(disabledReason.messageKey)}
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       )

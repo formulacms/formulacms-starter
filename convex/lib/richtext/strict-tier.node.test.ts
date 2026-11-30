@@ -12,7 +12,7 @@ import { validateStrict } from "./strict"
 import { isRichTextEmpty } from "./emptiness"
 import { richTextToPlainText } from "./pmText"
 import { prepareLegacyRichText } from "../../../lib/rich-text/legacy-html"
-import { adoptHeroTitles } from "../../../lib/rich-text/adopt-hero-titles"
+import { prepareBlockTitles } from "../../../lib/rich-text/title-write"
 
 const profiles = ["inline", "basic", "full"] as const
 const paragraph = (value = "Body") =>
@@ -307,11 +307,11 @@ describe("RF5 parent preparation", () => {
     "canonicalizes a supported legacy body before authored save: %s", blockProfile([]),
     (body) => {
       const source = blockWith(body)
-      const adopted = adoptHeroTitles([source], "en")
+      const adopted = prepareBlockTitles([source], "en")
       const output = adopted.value[0].primary as typeof source.primary
       expect(validateStrict("basic", output.description)).toEqual({ ok: true })
       expect(source.primary.description).toBe(body)
-      expect(adoptHeroTitles(adopted.value, "en", adopted.reports)).toEqual(
+      expect(prepareBlockTitles(adopted.value, "en", adopted.reports)).toEqual(
         adopted
       )
       if (body.includes("data-page-id")) {
@@ -327,9 +327,9 @@ describe("RF5 parent preparation", () => {
   test("keeps canonical PM bytes and text fields, and refuses malformed PM rather than reinterpreting it", blockProfile([]), () => {
     const source = blockWith(paragraph())
     source.primary.eyebrow = "<p>literal text</p>"
-    expect(adoptHeroTitles([source], "en").value[0]).toEqual(source)
+    expect(prepareBlockTitles([source], "en").value[0]).toEqual(source)
     for (const value of ['{"type":', JSON.stringify({ type: "doc" }), nested])
-      expect(() => adoptHeroTitles([blockWith(value)], "en")).toThrow()
+      expect(() => prepareBlockTitles([blockWith(value)], "en")).toThrow()
   })
 })
 
@@ -380,7 +380,7 @@ test("RF5 parent prepares registered full primary and basic item bodies", blockP
     { ...faq, items: [{ ...faq.items[0], answer: body }] },
   ]
   const before = JSON.stringify(incoming)
-  const adopted = adoptHeroTitles(incoming, "en")
+  const adopted = prepareBlockTitles(incoming, "en")
   const nextFull = adopted.value[0]
   const nextFaq = adopted.value[1]
   if (nextFull.type !== "rich-text-body" || nextFaq.type !== "faq-simple")
@@ -390,7 +390,7 @@ test("RF5 parent prepares registered full primary and basic item bodies", blockP
   expect(nextFull.primary.body).toContain('"href":"/target"')
   expect(nextFaq.items[0].answer).toContain('"type":"italic"')
   expect(JSON.stringify(incoming)).toBe(before)
-  expect(adoptHeroTitles(adopted.value, "en", adopted.reports)).toEqual(adopted)
+  expect(prepareBlockTitles(adopted.value, "en", adopted.reports)).toEqual(adopted)
 })
 
 test("RF5 repaired occurrence provenance preserves distinct original legacy bodies", blockProfile([]), async () => {
@@ -467,10 +467,10 @@ test("RF5 repaired identity view cannot broaden original title HTML preservation
   const { repairLocalizedBlockIds } = await import("../blocks/identity")
   const original = {
     en: {
-      blocks: [blockWith("Body"), blockWith("Other body")].map((row) => ({
-        ...row,
+      blocks: ["Body", "Other body"].map((body) => ({
+        ...createSampleBlock("features-icon-grid"),
         id: "duplicate",
-        primary: { ...row.primary, title: "<p>Legacy title</p>" },
+        primary: { heading: "<p>Legacy title</p>", body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: body }] }] }) },
       })),
     },
   }

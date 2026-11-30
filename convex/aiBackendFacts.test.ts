@@ -18,9 +18,71 @@ import {
 } from "./lib/modules/state"
 import { MODULE_CATALOG } from "../lib/modules/catalog"
 import { taskProfileTuple } from "../lib/ai/task-profiles"
+import rateLimiterTest from "@convex-dev/rate-limiter/test"
+import { startCatalogRefresh, readSyncState } from "./lib/catalogRefresh"
 import actionRetrierTest from "@convex-dev/action-retrier/test"
 
+import { OPENROUTER_API_CATALOG } from "../lib/ai/capabilities/openrouter-api"
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import { beginProviderCheck, finishProviderCheck, runtimeProviderKey } from "./lib/providerConnection"
+/** A configured fixture records the owner's choices; a checked key alone is insufficient. */
+const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
+  pageCreator: { tuple: taskProfileTuple(provider, "page-creation") },
+  translation: { tuple: taskProfileTuple(provider, "mechanical-translation") },
+  help: { tuple: taskProfileTuple(provider, "grounded-help") },
+})
+
 const modules = import.meta.glob("./**/*.ts")
+/** A normally configured fixture: a checked key and its successful live list.
+ * This is opt-in setup, never a substitute for unchecked/refused-key cases. */
+async function seedConnectedCatalogs(
+  t: ReturnType<typeof convexTest>,
+  providers: readonly ("openrouter" | "anthropic" | "openai")[]
+) {
+  await t.run(async (ctx) => {
+    for (const provider of providers) {
+      const started = await beginProviderCheck(ctx, provider)
+      if (!started?.keyFingerprint) throw new Error(`Missing fixture key: ${provider}`)
+      await finishProviderCheck(ctx, { provider, ...started, check: { state: "authenticated", method: "api-key" } })
+      const now = Date.now()
+      const previousSync = await ctx.db.query("openRouterCatalogSync").withIndex("by_key", (q) => q.eq("key", provider)).unique()
+      if (previousSync) await ctx.db.delete("openRouterCatalogSync", previousSync._id)
+      if (provider === "openrouter") {
+        for (const row of await ctx.db.query("openRouterCatalogModels").take(1000)) await ctx.db.delete("openRouterCatalogModels", row._id)
+      } else {
+        for (const row of await ctx.db.query("aiVendorModels").withIndex("by_provider_and_modelId", (q) => q.eq("provider", provider)).take(1000)) await ctx.db.delete("aiVendorModels", row._id)
+      }
+      await ctx.db.insert("openRouterCatalogSync", {
+        key: provider, status: "success", runId: "fixture-connected", lastAttemptAt: now, lastSuccessAt: now,
+        keyFingerprint: started.keyFingerprint,
+      })
+      for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+        const cap = entry.capability!
+        const reasoning = provider === "openrouter" ? OPENROUTER_API_CATALOG[entry.model].reasoning : cap.reasoning
+        if (provider === "openrouter") {
+          await ctx.db.insert("openRouterCatalogModels", {
+            modelId: entry.model, name: entry.name, inputModalities: [...cap.inputModalities],
+            structuredOutput: cap.structuredOutput,
+            reasoningEfforts: reasoning.kind === "effort" ? [...reasoning.supportedEfforts] : [],
+            ...(reasoning.kind === "effort" ? { vendorEfforts: [...reasoning.supportedEfforts], defaultEffort: reasoning.providerDefault, hasReasoning: true } : {}),
+            ...(entry.price ? { inputPerM: entry.price.inputPerM / 1_000_000, outputPerM: entry.price.outputPerM / 1_000_000,
+              ceilingInputPerM: entry.price.inputPerM / 1_000_000, ceilingOutputPerM: entry.price.outputPerM / 1_000_000 } : {}),
+            syncedAt: now,
+          })
+        } else {
+          await ctx.db.insert("aiVendorModels", {
+            provider, modelId: entry.model, name: entry.name, lifecycle: "active",
+            inputModalities: [...cap.inputModalities], structuredOutput: cap.structuredOutput,
+            effortControl: reasoning.kind === "effort" ? "effort" : "none",
+            ...(reasoning.kind === "effort" ? { efforts: [...reasoning.supportedEfforts] } : {}),
+            syncedAt: now,
+          })
+        }
+      }
+    }
+  })
+}
+
 const OWNER = {
   subject: "facts-owner",
   tokenIdentifier: "facts-owner",
@@ -41,6 +103,7 @@ afterEach(() => {
 
 async function app(settings = true) {
   const t = convexTest(schema, modules)
+  rateLimiterTest.register(t)
   await seedCommunityOwner(t, OWNER)
   await t.run(async (ctx) => {
     await ctx.db.insert("cmsModuleState", {
@@ -51,6 +114,7 @@ async function app(settings = true) {
     if (settings)
       await ctx.db.insert("siteSettings", {
         siteName: "Facts",
+        aiRuntime: { assistants: savedFixtureAssistants(runtimeProviderKey("openai") ? "openai" : runtimeProviderKey("anthropic") ? "anthropic" : "openrouter") },
         siteUrl: "https://example.test",
         defaultLocale: "en",
         enabledLocales: ["en"],
@@ -63,13 +127,14 @@ async function app(settings = true) {
 test("fake generation reaches runtime settlement with the action's trimmed-key fingerprint", async () => {
   vi.stubEnv("OPENAI_API_KEY", `  ${KEY}  `)
   const { t, owner } = await app()
+  await seedConnectedCatalogs(t, ["openai"])
   const ctx = { runMutation: t.mutation.bind(t) } as unknown as ActionCtx
   await executeGeneration(
     {
       target: { lane: "runtime", provider: "openai" },
-      tuple: taskProfileTuple("openai", "editorial-copy"),
-      catalogEntry: BUNDLED_MODEL_CATALOG.get("openai", taskProfileTuple("openai", "editorial-copy").model),
-      profile: "editorial-copy",
+      tuple: taskProfileTuple("openai", "page-creation"),
+      catalogEntry: BUNDLED_MODEL_CATALOG.get("openai", taskProfileTuple("openai", "page-creation").model),
+      profile: "page-creation",
       phase: "content-generation",
       input: { prompt: "Fake provider wiring proof" },
       requirements: { inputModalities: ["text"], structuredOutput: false },
@@ -96,9 +161,9 @@ test("fake generation reaches runtime settlement with the action's trimmed-key f
 
 test.each([
   ["all missing", "", undefined, "missing", false],
-  ["one present", KEY, undefined, "active", true],
+  ["one unchecked", KEY, undefined, "missing", false],
   ["refused only", KEY, "refused", "refused", false],
-  ["unreachable only", KEY, "unreachable", "active", true],
+  ["unreachable only", KEY, "unreachable", "missing", false],
 ] as const)("status/readiness: %s", async (_name, key, health, card, ready) => {
   vi.stubEnv("ANTHROPIC_API_KEY", ` ${key} `)
   const { t, owner } = await app()
@@ -122,7 +187,7 @@ test.each([
     ["openai", "OPENAI_API_KEY"],
   ])
   expect(status.card.state).toBe(card)
-  expect(status.assistants.find((a) => a.id === "writing")?.ready).toBe(ready)
+  expect(status.assistants.find((a) => a.id === "pageCreator")?.ready).toBe(ready)
   expect(status.assistants.find((a) => a.id === "translation")?.available).toBe(
     false
   )
@@ -141,11 +206,15 @@ test.each([
 test("explicit tuples do not fall back; translation alone needs Multilingual; refused wins missing", async () => {
   vi.stubEnv("OPENROUTER_API_KEY", KEY)
   const { t, owner } = await app()
-  for (const id of ["writing", "help"] as const)
-    await owner.mutation(api.cms.aiSettings.setAssistant, {
-      id,
-      tuple: taskProfileTuple("anthropic", "editorial-copy"),
-    })
+  await seedConnectedCatalogs(t, ["openrouter"])
+  await t.run(async (ctx) => {
+    const settings = (await ctx.db.query("siteSettings").unique())!
+    await ctx.db.patch("siteSettings", settings._id, { aiRuntime: { assistants: {
+      pageCreator: { tuple: taskProfileTuple("anthropic", "page-creation") },
+      translation: { tuple: taskProfileTuple("openrouter", "mechanical-translation") },
+      help: { tuple: taskProfileTuple("anthropic", "page-creation") },
+    } } })
+  })
   expect(((await owner.query(api.cms.aiSettings.status, {}))!).card).toEqual({
     state: "missing",
   })
@@ -168,7 +237,7 @@ test("explicit tuples do not fall back; translation alone needs Multilingual; re
   )
   expect(
     ((await owner.query(api.cms.aiSettings.status, {}))!).connections[0].state
-  ).toBe("connected")
+  ).toBe("unchecked")
   await t.run((ctx) =>
     recordProviderObservation(
       ctx,
@@ -182,7 +251,7 @@ test("explicit tuples do not fall back; translation alone needs Multilingual; re
     )
   )
   await t.run(async (ctx) => {
-    const row = await ctx.db.query("aiProviderHealth").first()
+    const row = await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "anthropic")).unique()
     await ctx.db.patch("aiProviderHealth", row!._id, {
       keyFingerprint: await hashOwnerClaim(KEY),
     })
@@ -194,9 +263,10 @@ test("explicit tuples do not fall back; translation alone needs Multilingual; re
 })
 const hashPlaceholder = "not-current"
 
-test("default fallback uses first usable connection; legacy off is no setup preference", async () => {
+test("saved choices persist when another usable provider connects; legacy off is no preference", async () => {
   vi.stubEnv("OPENAI_API_KEY", KEY)
-  const { owner } = await app()
+  const { t, owner } = await app()
+  await seedConnectedCatalogs(t, ["openai"])
   await owner.mutation(api.cms.aiSettings.setProductionAiConfiguration, {
     selectedProvider: "off",
     providerDefaults: {},
@@ -207,18 +277,24 @@ test("default fallback uses first usable connection; legacy off is no setup pref
     )
   ).toBe(true)
   vi.stubEnv("OPENROUTER_API_KEY", KEY)
+  await seedConnectedCatalogs(t, ["openrouter"])
   expect(
     ((await owner.query(api.cms.aiSettings.status, {}))!).assistants.every(
-      (a) => a.provider === "openrouter"
+      (a) => a.provider === "openai"
     )
   ).toBe(true)
 })
 
-test("saving Writing on a legacy row preserves absent selection and other assistants", async () => {
+test("saving Page creator on a legacy row preserves absent selection and other assistants", async () => {
   vi.stubEnv("OPENROUTER_API_KEY", KEY)
   vi.stubEnv("ANTHROPIC_API_KEY", KEY)
   vi.stubEnv("CMS_AI_MODEL", "legacy/model")
   const { t, owner } = await app()
+  await t.run(async ctx => {
+    const settings = (await ctx.db.query("siteSettings").unique())!
+    await ctx.db.patch("siteSettings", settings._id, { aiRuntime: undefined })
+  })
+  await seedConnectedCatalogs(t, ["anthropic", "openrouter"])
   const availability = { openrouter: true, anthropic: true, openai: false }
   const beforeSettings = await t.run((ctx) => ctx.db.query("siteSettings").unique())
   expect(beforeSettings).not.toHaveProperty("aiRuntime")
@@ -228,23 +304,23 @@ test("saving Writing on a legacy row preserves absent selection and other assist
   expect(before.assistants.map(({ provider }) => provider)).toEqual([
     "openrouter", "openrouter", "openrouter",
   ])
-  const tuple = taskProfileTuple("anthropic", "editorial-copy")
-  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })
+  const tuple = taskProfileTuple("anthropic", "page-creation")
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })
   const runtime = await t.run(async (ctx) =>
     (await ctx.db.query("siteSettings").unique())?.aiRuntime
   )
   const after = (await owner.query(api.cms.aiSettings.status, {}))!
   const otherProviders = (status: typeof before) => status.assistants
-    .filter(({ id }) => id !== "writing")
+    .filter(({ id }) => id !== "pageCreator")
     .map(({ id, provider }) => ({ id, provider }))
   expect({
     runtime,
-    writing: after.assistants.find(({ id }) => id === "writing")?.provider,
+    pageCreator: after.assistants.find(({ id }) => id === "pageCreator")?.provider,
     otherProviders: otherProviders(after),
     selection: resolveRuntimeSelection(runtime?.selectedProvider, availability, true),
   }).toEqual({
-    runtime: { assistants: { writing: { tuple } } },
-    writing: "anthropic",
+    runtime: { assistants: { pageCreator: { tuple } } },
+    pageCreator: "anthropic",
     otherProviders: otherProviders(before),
     selection: beforeSelection,
   })
@@ -252,16 +328,18 @@ test("saving Writing on a legacy row preserves absent selection and other assist
 
 test("assistant writes validate every profile and bound instructions; whole-object writer preserves assistants", async () => {
   const { t, owner } = await app()
+  vi.stubEnv("OPENAI_API_KEY", KEY)
+  await seedConnectedCatalogs(t, ["openai"])
   const tuple = taskProfileTuple("openai", "mechanical-translation")
   await expect(
     owner.mutation(api.cms.aiSettings.setAssistant, {
       id: "translation",
-      tuple: taskProfileTuple("openai", "brand-translation"),
+      tuple: { mode: "catalog", provider: "openai", model: "gpt-6-sol", reasoning: { kind: "effort", effort: "high" } },
     })
   ).rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
   await expect(
     owner.mutation(api.cms.aiSettings.setAssistant, {
-      id: "writing",
+      id: "pageCreator",
       instructions: "x".repeat(4001),
     })
   ).rejects.toThrow("AI_ASSISTANT_INSTRUCTIONS_TOO_LONG")
@@ -440,13 +518,18 @@ test("health transitions: stale/non-current/duplicate dropped, refusal latched, 
 async function runtimeHealthHarness() {
   vi.stubEnv("ANTHROPIC_API_KEY", KEY)
   const { t } = await app()
+  await seedConnectedCatalogs(t, ["anthropic"])
+  await t.run(async (ctx) => {
+    const health = (await ctx.db.query("aiProviderHealth").unique())!
+    await ctx.db.patch("aiProviderHealth", health._id, { observedAt: 0 })
+  })
   const keyFingerprint = await hashOwnerClaim(KEY)
   const admit = (attemptKey: string) => t.mutation(internal.cms.ai.admitRuntimeAttempt, {
     authId: OWNER.subject,
     request: {
       attemptKey, lane: "runtime", provider: "anthropic",
-      modelId: taskProfileTuple("anthropic", "editorial-copy").model,
-      profile: "editorial-copy", phase: "content-generation",
+      modelId: taskProfileTuple("anthropic", "page-creation").model,
+      profile: "page-creation", phase: "content-generation",
       inputTokens: 10, imageTokens: 0, maxOutputTokens: 10,
     },
   })
@@ -466,10 +549,10 @@ test.each([
   ["unreachable", "refused"],
 ] as const)("r1 health ordering: %s repeated before delayed %s", async (repeated, delayed) => {
   const { admit, settle, health, keyFingerprint } = await runtimeHealthHarness()
+  for (const source of ["first", "newest", "delayed"]) await admit(source)
   for (const [state, observedAt, source] of [
     [repeated, 10, "first"], [repeated, 30, "newest"], [delayed, 20, "delayed"],
   ] as const) {
-    await admit(source)
     await settle(source, state, observedAt)
   }
   expect(await health()).toMatchObject({
@@ -531,7 +614,7 @@ test("r1 health deadline response records once even across an intervening observ
   const { t, admit, settle, health } = await runtimeHealthHarness()
   await admit("deadline-attempt")
   const deadline = await t.mutation(internal.cms.ai.settleAttemptAtDeadline, { attemptKey: "deadline-attempt" })
-  expect(await health()).toBeNull()
+  expect(await health()).toMatchObject({ state: "ok", observedAt: 0 })
   expect(await settle("deadline-attempt", "ok", 10)).toEqual(deadline)
   expect(await health()).toMatchObject({ state: "ok", observedAt: 10, sourceAttemptKey: "deadline-attempt" })
   await admit("after-deadline")
@@ -542,12 +625,18 @@ test("r1 health deadline response records once even across an intervening observ
 })
 
 test("r1 health key rotation replaces regardless of time and drops the old key response", async () => {
-  const { admit, settle, health } = await runtimeHealthHarness()
+  const { t, admit, settle, health } = await runtimeHealthHarness()
   await admit("old-first")
   await settle("old-first", "ok", 10)
   await admit("old-late")
   vi.stubEnv("ANTHROPIC_API_KEY", "rotated-fake-provider-key")
   const rotated = await hashOwnerClaim("rotated-fake-provider-key")
+  await expect(admit("new-key")).rejects.toMatchObject({ data: { category: "CONFIG_MISSING" } })
+  await seedConnectedCatalogs(t, ["anthropic"])
+  await t.run(async (ctx) => {
+    const current = (await ctx.db.query("aiProviderHealth").unique())!
+    await ctx.db.patch("aiProviderHealth", current._id, { observedAt: 0 })
+  })
   await admit("new-key")
   await settle("new-key", "unreachable", 1, rotated)
   const committed = await health()
@@ -556,10 +645,12 @@ test("r1 health key rotation replaces regardless of time and drops the old key r
   expect(await health()).toEqual(committed)
 })
 
-test.each(["writing", "translation", "help"] as const)(
+test.each(["pageCreator", "translation", "help"] as const)(
   "r1 tuple validation: unsupported reasoning for %s leaves settings unchanged",
   async (id) => {
     const { t, owner } = await app()
+    vi.stubEnv("OPENROUTER_API_KEY", KEY)
+    await seedConnectedCatalogs(t, ["openrouter"])
     const before = await t.run((ctx) => ctx.db.query("siteSettings").unique())
     const tuple = {
       mode: "catalog", provider: "openrouter", model: "openai/gpt-4.1-mini",
@@ -571,17 +662,19 @@ test.each(["writing", "translation", "help"] as const)(
   }
 )
 
-test.each(["writing", "translation", "help"] as const)(
+test.each(["pageCreator", "translation", "help"] as const)(
   "r1 tuple validation: active image-only catalog for %s leaves settings unchanged",
   async (id) => {
     const { t, owner } = await app()
+    vi.stubEnv("OPENROUTER_API_KEY", KEY)
+    await seedConnectedCatalogs(t, ["openrouter"])
     const tuple = {
       mode: "catalog", provider: "openrouter", model: "example/image-only-model",
       reasoning: { kind: "effort", effort: "high" },
     } as const
     await t.run((ctx) => ctx.db.insert("openRouterCatalogModels", {
       modelId: tuple.model, name: "Image-only Model", inputModalities: ["image"],
-      structuredOutput: false, reasoningEfforts: ["high"], syncedAt: 1,
+      structuredOutput: false, reasoningEfforts: ["high"], vendorEfforts: ["high"], hasReasoning: true, defaultEffort: "high", ceilingInputPerM: 1, ceilingOutputPerM: 2, syncedAt: 1,
     }))
     const before = await t.run((ctx) => ctx.db.query("siteSettings").unique())
     await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id, tuple }))
@@ -590,8 +683,13 @@ test.each(["writing", "translation", "help"] as const)(
   }
 )
 
-test("r1 tuple validation: valid synchronized capabilities override bundled writing limits", async () => {
+test("r1 tuple validation: valid synchronized capabilities override bundled pageCreator limits", async () => {
   const { t, owner } = await app()
+  vi.stubEnv("OPENROUTER_API_KEY", KEY)
+  await t.run(async (ctx) => {
+    const check = (await beginProviderCheck(ctx, "openrouter"))!
+    await finishProviderCheck(ctx, { provider: "openrouter", ...check, check: { state: "authenticated", method: "api-key" } })
+  })
   const tuple = {
     mode: "catalog", provider: "openrouter", model: "amazon/nova-2-lite-v1",
     reasoning: { kind: "effort", effort: "high" },
@@ -601,31 +699,31 @@ test("r1 tuple validation: valid synchronized capabilities override bundled writ
   await t.run(async (ctx) => {
     await ctx.db.insert("openRouterCatalogModels", {
       modelId: tuple.model, name: "Active Nova", inputModalities: ["text", "image"],
-      structuredOutput: true, reasoningEfforts: ["high"], syncedAt: 1,
+      structuredOutput: true, reasoningEfforts: ["high"], vendorEfforts: ["high"], defaultEffort: "high", hasReasoning: true, syncedAt: 1,
       ceilingInputPerM: 1, ceilingOutputPerM: 2,
     })
     await ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter", status: "success", lastAttemptAt: 1, lastSuccessAt: 1,
+      key: "openrouter", status: "success", lastAttemptAt: 1, lastSuccessAt: 1, keyFingerprint: await hashOwnerClaim(KEY),
     })
   })
-  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })).resolves.toBeNull()
+  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })).resolves.toBeNull()
   expect(await t.run((ctx) => ctx.db.query("siteSettings").unique())).toMatchObject({
-    aiRuntime: { assistants: { writing: { tuple } } },
+    aiRuntime: { assistants: { pageCreator: { tuple } } },
   })
 })
 
 const cardCases = [
-  { name: "unused refused connection", states: ["refused", "missing", "missing"], mode: "explicit-openai", multilingual: true, card: { state: "refused", provider: "anthropic" }, facts: [["writing", "openai", true, false], ["translation", "openai", true, false], ["help", "openai", true, false]], ready: false },
-  { name: "two unused refusals", states: ["refused", "refused", "missing"], mode: "explicit-openai", multilingual: true, card: { state: "refused", provider: "anthropic" }, facts: [["writing", "openai", true, false], ["translation", "openai", true, false], ["help", "openai", true, false]], ready: false },
-  { name: "translation unavailable", states: ["refused", "missing", "missing"], mode: "explicit-openai", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["writing", "openai", true, false], ["translation", "openai", false, false], ["help", "openai", true, false]], ready: false },
-  { name: "writing active beats refusals", states: ["refused", "refused", "connected"], mode: "writing", multilingual: false, card: { state: "active" }, facts: [["writing", "openai", true, true], ["translation", "anthropic", false, false], ["help", "anthropic", true, false]], ready: true },
-  { name: "help active beats refusals", states: ["refused", "refused", "connected"], mode: "help", multilingual: false, card: { state: "active" }, facts: [["writing", "anthropic", true, false], ["translation", "anthropic", false, false], ["help", "openai", true, true]], ready: true },
-  { name: "translation active beats refusals", states: ["refused", "refused", "connected"], mode: "translation", multilingual: true, card: { state: "active" }, facts: [["writing", "anthropic", true, false], ["translation", "openai", true, true], ["help", "anthropic", true, false]], ready: true },
-  { name: "unavailable translation cannot activate card", states: ["refused", "refused", "connected"], mode: "translation", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["writing", "anthropic", true, false], ["translation", "openai", false, false], ["help", "anthropic", true, false]], ready: false },
-  { name: "refused default never falls back", states: ["refused", "connected", "missing"], mode: "defaults", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["writing", "anthropic", true, false], ["translation", "openrouter", false, false], ["help", "anthropic", true, false]], ready: false },
-  { name: "missing default falls back to first usable", states: ["missing", "connected", "connected"], mode: "defaults", multilingual: false, card: { state: "active" }, facts: [["writing", "openrouter", true, true], ["translation", "openrouter", false, false], ["help", "openrouter", true, true]], ready: true },
-  { name: "unreachable default remains usable", states: ["unreachable", "connected", "missing"], mode: "defaults", multilingual: false, card: { state: "active" }, facts: [["writing", "anthropic", true, true], ["translation", "openrouter", false, false], ["help", "anthropic", true, true]], ready: true },
-  { name: "OpenRouter precedes OpenAI refusal", states: ["missing", "refused", "refused"], mode: "explicit-anthropic", multilingual: false, card: { state: "refused", provider: "openrouter" }, facts: [["writing", "anthropic", true, false], ["translation", "anthropic", false, false], ["help", "anthropic", true, false]], ready: false },
+  { name: "unused refused connection", states: ["refused", "missing", "missing"], mode: "explicit-openai", multilingual: true, card: { state: "refused", provider: "anthropic" }, facts: [["pageCreator", "openai", true, false], ["translation", "openai", true, false], ["help", "openai", true, false]], ready: false },
+  { name: "two unused refusals", states: ["refused", "refused", "missing"], mode: "explicit-openai", multilingual: true, card: { state: "refused", provider: "anthropic" }, facts: [["pageCreator", "openai", true, false], ["translation", "openai", true, false], ["help", "openai", true, false]], ready: false },
+  { name: "translation unavailable", states: ["refused", "missing", "missing"], mode: "explicit-openai", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["pageCreator", "openai", true, false], ["translation", "openai", false, false], ["help", "openai", true, false]], ready: false },
+  { name: "pageCreator active beats refusals", states: ["refused", "refused", "connected"], mode: "pageCreator", multilingual: false, card: { state: "active" }, facts: [["pageCreator", "openai", true, true], ["translation", "anthropic", false, false], ["help", "anthropic", true, false]], ready: true },
+  { name: "help active beats refusals", states: ["refused", "refused", "connected"], mode: "help", multilingual: false, card: { state: "active" }, facts: [["pageCreator", "anthropic", true, false], ["translation", "anthropic", false, false], ["help", "openai", true, true]], ready: true },
+  { name: "translation active beats refusals", states: ["refused", "refused", "connected"], mode: "translation", multilingual: true, card: { state: "active" }, facts: [["pageCreator", "anthropic", true, false], ["translation", "openai", true, true], ["help", "anthropic", true, false]], ready: true },
+  { name: "unavailable translation cannot activate card", states: ["refused", "refused", "connected"], mode: "translation", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["pageCreator", "anthropic", true, false], ["translation", "openai", false, false], ["help", "anthropic", true, false]], ready: false },
+  { name: "refused default never falls back", states: ["refused", "connected", "missing"], mode: "defaults", multilingual: false, card: { state: "refused", provider: "anthropic" }, facts: [["pageCreator", "anthropic", true, false], ["translation", "openrouter", false, false], ["help", "anthropic", true, false]], ready: false },
+  { name: "missing default falls back to first usable", states: ["missing", "connected", "connected"], mode: "defaults", multilingual: false, card: { state: "missing" }, facts: [["pageCreator", "openrouter", true, false], ["translation", "openrouter", false, false], ["help", "openrouter", true, false]], ready: false },
+  { name: "unreachable default falls back to connected provider", states: ["unreachable", "connected", "missing"], mode: "defaults", multilingual: false, card: { state: "missing" }, facts: [["pageCreator", "openrouter", true, false], ["translation", "openrouter", false, false], ["help", "openrouter", true, false]], ready: false },
+  { name: "OpenRouter precedes OpenAI refusal", states: ["missing", "refused", "refused"], mode: "explicit-anthropic", multilingual: false, card: { state: "refused", provider: "openrouter" }, facts: [["pageCreator", "anthropic", true, false], ["translation", "anthropic", false, false], ["help", "anthropic", true, false]], ready: false },
 ] as const
 
 test.each(cardCases)("r1 card precedence: $name", async ({ states, mode, multilingual, card, facts, ready }) => {
@@ -635,17 +733,18 @@ test.each(cardCases)("r1 card precedence: $name", async ({ states, mode, multili
   for (const [index, provider] of providers.entries()) {
     const state = states[index]!
     vi.stubEnv(`${provider.toUpperCase()}_API_KEY`, state === "missing" ? "" : KEY)
+    if (state === "connected") await seedConnectedCatalogs(t, [provider])
     if (state === "refused" || state === "unreachable") {
       await t.run((ctx) => ctx.db.insert("aiProviderHealth", {
         provider, keyFingerprint, state, observedAt: 1, sourceAttemptKey: `card-${provider}`,
       }))
     }
   }
-  const tupleFor = (id: "writing" | "translation" | "help") => taskProfileTuple(
+  const tupleFor = (id: "pageCreator" | "translation" | "help") => taskProfileTuple(
     mode === "explicit-openai" || mode === id ? "openai" : "anthropic", "mechanical-translation"
   )
   const assistants = mode === "defaults" ? {} : {
-    writing: { tuple: tupleFor("writing") }, translation: { tuple: tupleFor("translation") }, help: { tuple: tupleFor("help") },
+    pageCreator: { tuple: tupleFor("pageCreator") }, translation: { tuple: tupleFor("translation") }, help: { tuple: tupleFor("help") },
   }
   await t.run(async (ctx) => {
     const settings = await ctx.db.query("siteSettings").unique()
@@ -667,6 +766,8 @@ test.each(cardCases)("r1 card precedence: $name", async ({ states, mode, multili
 test("runtime health is independent of deadline finance; local settlement rejects health; owner erasure clears it", async () => {
   vi.stubEnv("OPENAI_API_KEY", KEY)
   const { t, owner } = await app()
+  await seedConnectedCatalogs(t, ["openai"])
+  await t.run(async (ctx) => { const health = (await ctx.db.query("aiProviderHealth").unique())!; await ctx.db.patch("aiProviderHealth", health._id, { observedAt: 0 }) })
   const attemptKey = "late-response"
   await t.mutation(internal.cms.ai.admitRuntimeAttempt, {
     authId: OWNER.subject,
@@ -675,7 +776,7 @@ test("runtime health is independent of deadline finance; local settlement reject
       provider: "openai",
       modelId: "gpt-5.6-luna",
       lane: "runtime",
-      profile: "editorial-copy",
+      profile: "page-creation",
       phase: "content-generation",
       inputTokens: 10,
       imageTokens: 0,
@@ -797,7 +898,7 @@ test("parked cap admits and records spend above five dollars", async () => {
       provider: "openai",
       modelId: "gpt-5.6-terra",
       lane: "local-build",
-      profile: "editorial-copy",
+      profile: "page-creation",
       phase: "content-generation",
       inputTokens: 1,
       imageTokens: 0,
@@ -824,7 +925,7 @@ test("parked cap admits and records spend above five dollars", async () => {
       provider: "openai",
       modelId: "gpt-5.6-terra",
       lane: "local-build",
-      profile: "editorial-copy",
+      profile: "page-creation",
       phase: "content-generation",
       inputTokens: 1,
       imageTokens: 0,
@@ -910,8 +1011,14 @@ test.each([
 
 test("OpenRouter local admission passes once the default model has a published price", async () => {
   const { t, owner } = await app()
+  vi.stubEnv("OPENROUTER_API_KEY", KEY)
+  const lease = await t.run(async (ctx) => {
+    await startCatalogRefresh(ctx, "openrouter", async () => "local-price-fixture")
+    return (await readSyncState(ctx, "openrouter"))!
+  })
   const modelId = taskProfileTuple("openrouter", "vision-spec").model
   await t.mutation(internal.cms.openRouterCatalog.publishCatalog, {
+    attemptAt: lease.lastAttemptAt, keyFingerprint: lease.attemptKeyFingerprint!,
     models: [
       {
         modelId,
@@ -933,9 +1040,9 @@ test("OpenRouter local admission passes once the default model has a published p
   expect(admission.admitted).toBe(true)
 })
 
-// ensureFirstRefresh starts the Action Retrier run; the scheduled action is a
-// real fetch, so the global fetch never resolves and no request leaves a test.
+// Retired automatic refresh entry points must not schedule or fetch metadata.
 async function refreshApp() {
+  vi.stubEnv("OPENROUTER_API_KEY", KEY)
   const made = await app()
   actionRetrierTest.register(made.t)
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})))
@@ -949,18 +1056,21 @@ const syncRow = (t: Awaited<ReturnType<typeof app>>["t"]) =>
       .unique()
   )
 
-test("ensureFirstRefresh starts a refresh when none ever ran", async () => {
+test("ensureFirstRefresh is inert when no list ever existed", async () => {
   const { t } = await refreshApp()
   await t.mutation(internal.cms.openRouterCatalog.ensureFirstRefresh, {})
-  expect(await syncRow(t)).toMatchObject({ status: "running" })
-  expect((await syncRow(t))?.runId).toEqual(expect.any(String))
+  expect(await syncRow(t)).toBeNull()
+  await t.mutation(internal.cms.openRouterCatalog.enqueueWeeklyRefresh, {})
+  expect(await t.action(internal.cms.openRouterCatalog.fetchAndPublish, {})).toBe(0)
+  expect(await syncRow(t)).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 test("ensureFirstRefresh does nothing after a refresh succeeded", async () => {
   const { t } = await refreshApp()
-  await t.run((ctx) =>
+  await t.run(async (ctx) =>
     ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter",
+      key: "openrouter", keyFingerprint: await hashOwnerClaim(KEY),
       status: "success",
       lastAttemptAt: 1,
       lastSuccessAt: 1,
@@ -988,7 +1098,7 @@ test("ensureFirstRefresh leaves a run inside the lock window alone", async () =>
   expect(await syncRow(t)).toEqual(before)
 })
 
-test("ensureFirstRefresh retries after a failed first attempt", async () => {
+test("ensureFirstRefresh never retries a failed first attempt", async () => {
   const { t } = await refreshApp()
   await t.run((ctx) =>
     ctx.db.insert("openRouterCatalogSync", {
@@ -1000,33 +1110,24 @@ test("ensureFirstRefresh retries after a failed first attempt", async () => {
       error: "boom",
     })
   )
+  const before = await syncRow(t)
   await t.mutation(internal.cms.openRouterCatalog.ensureFirstRefresh, {})
-  const after = await syncRow(t)
-  expect(after).toMatchObject({ status: "running", lastFailureAt: 1 })
-  expect(after?.runId).not.toBe("old-run")
+  expect(await syncRow(t)).toEqual(before)
 })
 
 test("live status has no Block creator and module readiness is unchanged", async () => {
   vi.stubEnv("ANTHROPIC_API_KEY", KEY)
   vi.stubEnv("OPENAI_API_KEY", KEY)
   const { t, owner } = await app()
-  // Anthropic stays usable; OpenAI is refused, and Writing and Help are pinned to it.
+  await seedConnectedCatalogs(t, ["anthropic", "openai"])
+  // Anthropic stays usable; OpenAI is refused, and Page creator and Help are pinned to it.
   await t.run(async (ctx) => {
-    await ctx.db.insert("aiProviderHealth", {
-      provider: "openai",
-      keyFingerprint: await hashOwnerClaim(KEY),
-      state: "refused",
-      observedAt: 10,
-      sourceAttemptKey: "seed",
-    })
-  })
-  await owner.mutation(api.cms.aiSettings.setAssistant, {
-    id: "writing",
-    tuple: taskProfileTuple("openai", "editorial-copy"),
-  })
-  await owner.mutation(api.cms.aiSettings.setAssistant, {
-    id: "help",
-    tuple: taskProfileTuple("openai", "grounded-help"),
+    const health = (await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "openai")).unique())!
+    await ctx.db.patch("aiProviderHealth", health._id, { state: "refused" })
+    const settings = (await ctx.db.query("siteSettings").unique())!
+    await ctx.db.patch("siteSettings", settings._id, { aiRuntime: { assistants: {
+      pageCreator: { tuple: taskProfileTuple("openai", "page-creation") }, help: { tuple: taskProfileTuple("openai", "grounded-help") },
+    } } })
   })
   const observe = async () => ({
     status: (await owner.query(api.cms.aiSettings.status, {}))!,
@@ -1034,7 +1135,7 @@ test("live status has no Block creator and module readiness is unchanged", async
     readiness: await t.run((ctx) => resolveAiModuleReadiness(ctx, new Set(["ai"]))),
   })
   const before = await observe()
-  expect(before.status.assistants.map(({ id }) => id)).toEqual(["writing", "translation", "help"])
+  expect(before.status.assistants.map(({ id }) => id)).toEqual(["pageCreator", "translation", "help"])
   expect(before.status.card).toEqual({ state: "refused", provider: "openai" })
   expect(before.configured).toBe(false)
 
@@ -1045,7 +1146,7 @@ test("live status has no Block creator and module readiness is unchanged", async
 
   const after = await observe()
   expect(after).toEqual(before)
-  expect(after.status.assistants.map(({ id }) => id)).toEqual(["writing", "translation", "help"])
+  expect(after.status.assistants.map(({ id }) => id)).toEqual(["pageCreator", "translation", "help"])
   expect(after.status.card.state).not.toBe("active")
   expect(JSON.stringify(after.status)).not.toContain("blockCreator")
 })

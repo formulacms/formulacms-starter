@@ -1,8 +1,12 @@
 /// <reference types="vite/client" />
+import { taskProfileTuple } from "../../lib/ai/task-profiles"
+import { BUNDLED_CATALOG_ENTRIES } from "../../lib/ai/model-catalog"
+import { beginProviderCheck, finishProviderCheck } from "../lib/providerConnection"
+import { readSyncState, startCatalogRefresh } from "../lib/catalogRefresh"
 
 import { createTestAccounting } from "@/lib/ai/accounting.testFixtures"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { api } from "../_generated/api"
+import { api, internal } from "../_generated/api"
 import { validateStrict } from "../lib/richtext/strict"
 import {
   makeSite,
@@ -20,11 +24,46 @@ vi.mock("../lib/ai", async (original) => ({
   generateRuntimeText: mocks.generateRuntimeText,
   createRuntimeAccounting: () => createTestAccounting(),
 }))
-vi.mock("../lib/aiRateLimit", () => ({
+vi.mock("../lib/aiRateLimit", async (original) => ({
+  ...(await original<typeof import("../lib/aiRateLimit")>()),
   enforceAiRateLimit: mocks.enforceAiRateLimit,
 }))
 
 afterEach(() => vi.unstubAllEnvs())
+
+/** A checked key and its matching successful vendor-list attempt. */
+async function seedConnectedOpenAI(t: ReturnType<typeof makeSite>) {
+  const attempt = await t.run(async (ctx) => {
+    const check = await beginProviderCheck(ctx, "openai")
+    if (!check?.keyFingerprint) throw new Error("Missing OpenAI fixture key")
+    expect(await finishProviderCheck(ctx, {
+      provider: "openai", ...check,
+      check: { state: "authenticated", method: "api-key" },
+    })).toBe(true)
+    expect((await startCatalogRefresh(ctx, "openai", async () => "fixture-catalog")).outcome).toBe("scheduled")
+    const state = await readSyncState(ctx, "openai")
+    if (!state) throw new Error("Missing fixture catalog attempt")
+    return { keyFingerprint: check.keyFingerprint, attemptAt: state.lastAttemptAt }
+  })
+  expect(await t.mutation(internal.cms.vendorModelCatalog.publishVendorCatalog, {
+    provider: "openai", ...attempt, syncedAt: Date.now(),
+    models: BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === "openai" && entry.capability).map((entry) => ({
+      provider: "openai" as const, modelId: entry.model, name: entry.name,
+      inputModalities: [...entry.capability!.inputModalities],
+      structuredOutput: entry.capability!.structuredOutput,
+      effortControl: entry.capability!.reasoning.kind === "effort" ? "effort" as const : "none" as const,
+      ...(entry.capability!.reasoning.kind === "effort" ? { efforts: [...entry.capability!.reasoning.supportedEfforts] } : {}),
+      lifecycle: "active" as const,
+    })),
+  })).toBeGreaterThan(0)
+}
+
+/** A configured fixture records the owner's choices; a checked key alone is insufficient. */
+const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
+  writing: { tuple: taskProfileTuple(provider, "editorial-copy") },
+  translation: { tuple: taskProfileTuple(provider, "mechanical-translation") },
+  help: { tuple: taskProfileTuple(provider, "grounded-help") },
+})
 
 const modules = import.meta.glob("../**/*.ts", { base: "../" })
 
@@ -54,6 +93,7 @@ function generation(text: string) {
 async function site() {
   const t = makeSite(modules)
   await seedReplacedOwner(t)
+  await seedConnectedOpenAI(t)
   await t.run((ctx) =>
     ctx.db.insert("cmsModuleState", {
       key: "owner",
@@ -61,6 +101,12 @@ async function site() {
       enabledModules: [{ moduleId: "ai", configVersion: 1 }],
     })
   )
+  await t.run(async ctx => {
+    const settings = await ctx.db.query("siteSettings").first()
+    const aiRuntime = { assistants: savedFixtureAssistants("openai") }
+    if (settings) await ctx.db.patch("siteSettings", settings._id, { aiRuntime })
+    else await ctx.db.insert("siteSettings", { siteName: "AI fixture", siteUrl: "", defaultLocale: "en", enabledLocales: ["en"], updatedAt: 1, aiRuntime })
+  })
   return t.withIdentity(OWNER)
 }
 

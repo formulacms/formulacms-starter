@@ -9,6 +9,7 @@ import {
   type LocaleNavItem,
   type NavItem,
   type NavLink,
+  type Target,
 } from "@/convex/lib/menu"
 import { menuTextKey, menuTextLeaves } from "@/convex/lib/menu/canonical"
 
@@ -24,10 +25,61 @@ export function withAuthoredAlt(
   return { ...section, [altPresence]: true, image: { ...section.image, alt } }
 }
 
+// Keep the shared URL intact; the locale editor owns only its scoped override.
+function projectTarget(
+  target: Target,
+  locale: string,
+  defaultLocale: string
+): Target {
+  if (target.type !== "external") return target
+  const { localizedUrls, ...shared } = target
+  return {
+    ...shared,
+    localizedUrls: locale !== defaultLocale && localizedUrls?.[locale]
+      ? { [locale]: localizedUrls[locale] }
+      : {},
+  }
+}
+
+function sharedTarget(target: Target | undefined): Target | undefined {
+  if (target?.type !== "external") return target
+  const { localizedUrls: _localizedUrls, ...shared } = target
+  void _localizedUrls
+  return shared
+}
+
+function mergeTarget(target: Target, edited: Target, locale: string): Target {
+  if (target.type !== "external" || edited.type !== "external") return target
+  const localizedUrls = withOptionalLocale(target.localizedUrls, locale, edited.localizedUrls?.[locale])
+  const { localizedUrls: _localizedUrls, ...shared } = target
+  void _localizedUrls
+  return localizedUrls ? { ...shared, localizedUrls } : shared
+}
+
+function defaultTarget(
+  edited: Target,
+  existing: Target | undefined,
+  defaultLocale: string
+): Target {
+  if (edited.type !== "external") return edited
+  const { localizedUrls: _localizedUrls, ...shared } = edited
+  void _localizedUrls
+  const localizedUrls = withOptionalLocale(
+    existing?.type === "external" ? existing.localizedUrls : undefined,
+    defaultLocale,
+    undefined
+  )
+  return localizedUrls && Object.keys(localizedUrls).length > 0
+    ? { ...shared, localizedUrls }
+    : shared
+}
+
 function projectSection(
   section: PanelSection,
   locale: string,
-  texts: Map<string, string | undefined>
+  defaultLocale: string,
+  texts: Map<string, string | undefined>,
+  textLocale: string
 ): LocalePanelSection & AltPresence {
   const key = (field: string) => menuTextKey("section", section.id, field)
   if (section.kind === "linkGroup") {
@@ -36,6 +88,7 @@ function projectSection(
       heading: texts.get(key("heading")),
       links: section.links.map((link) => ({
         ...link,
+        target: projectTarget(link.target, locale, defaultLocale),
         label: texts.get(menuTextKey("link", link.id, "label")) ?? "",
         description: texts.get(menuTextKey("link", link.id, "description")),
       })),
@@ -46,18 +99,19 @@ function projectSection(
       ...section,
       heading: texts.get(key("heading")),
       seeAll: section.seeAll
-        ? { ...section.seeAll, label: texts.get(key("seeAll/label")) ?? "" }
+        ? { ...section.seeAll, target: projectTarget(section.seeAll.target, locale, defaultLocale), label: texts.get(key("seeAll/label")) ?? "" }
         : undefined,
     }
   }
   return {
     ...section,
-    [altPresence]: section.image ? Object.hasOwn(section.image.alt, locale) : false,
+    target: section.target ? projectTarget(section.target, locale, defaultLocale) : undefined,
+    [altPresence]: section.image ? Object.hasOwn(section.image.alt, textLocale) : false,
     image: section.image
       ? { ...section.image, alt: texts.get(key("image/alt")) ?? "" }
       : undefined,
     link: section.link
-      ? { ...section.link, label: texts.get(key("link/label")) ?? "" }
+      ? { ...section.link, target: projectTarget(section.link.target, locale, defaultLocale), label: texts.get(key("link/label")) ?? "" }
       : undefined,
     heading: texts.get(key("heading")) ?? "",
     description: texts.get(key("description")),
@@ -67,13 +121,13 @@ function projectSection(
 export function projectLocale(
   nav: readonly NavItem[],
   locale: string,
-  _defaultLocale: string
+  defaultLocale: string,
+  textLocale: string = locale
 ): LocaleNavItem[] {
-  // Retain the third argument for existing callers; text never falls back.
-  void _defaultLocale
   const texts = new Map(
     menuTextLeaves(nav).map((leaf) => {
-      const value = leaf.bag?.[locale]
+      // Text copy changes only this lookup; targets remain owned by `locale`.
+      const value = leaf.bag?.[textLocale]
       return [
         leaf.path,
         leaf.kind === "optional" && !value?.trim() ? undefined : value,
@@ -84,11 +138,12 @@ export function projectLocale(
     const panel =
       item.panel &&
       mapPanelSections(item.panel, (values) =>
-        values.map((section) => projectSection(section, locale, texts))
+        values.map((section) => projectSection(section, locale, defaultLocale, texts, textLocale))
       )
 
     return {
       ...item,
+      target: item.target ? projectTarget(item.target, locale, defaultLocale) : undefined,
       label: texts.get(menuTextKey("item", item.id, "label")) ?? "",
       panel:
         panel && isColumnPanel(panel)
@@ -185,7 +240,7 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
         links: section.links.map((link) => ({
           id: link.id,
           icon: link.icon,
-          target: link.target,
+          target: sharedTarget(link.target),
           isDisabled: link.isDisabled,
         })),
       }
@@ -196,7 +251,7 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
         kind: section.kind,
         span: section.span,
         source: section.source,
-        seeAll: section.seeAll ? { target: section.seeAll.target } : undefined,
+        seeAll: section.seeAll ? { target: sharedTarget(section.seeAll.target) } : undefined,
       }
     }
     return {
@@ -208,13 +263,13 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
         Object.fromEntries(
           Object.entries(section.image).filter(([key]) => key !== "alt")
         ),
-      target: section.target,
-      link: section.link ? { target: section.link.target } : undefined,
+      target: sharedTarget(section.target),
+      link: section.link ? { target: sharedTarget(section.link.target) } : undefined,
     }
   }
   return nav.map((item) => ({
     id: item.id,
-    target: item.target,
+    target: sharedTarget(item.target),
     isDisabled: item.isDisabled,
     panel: item.panel
       ? (() => {
@@ -265,6 +320,7 @@ function mergeSectionLocale(
         }
         return {
           ...link,
+          target: mergeTarget(link.target, editedLink.target, locale),
           label: withLocale(link.label, locale, editedLink.label),
           description: withOptionalLocale(
             link.description,
@@ -278,6 +334,7 @@ function mergeSectionLocale(
   if (section.kind === "featured" && edited.kind === "featured") {
     return {
       ...section,
+      target: section.target && edited.target ? mergeTarget(section.target, edited.target, locale) : undefined,
       image:
         section.image && edited.image
           ? {
@@ -294,6 +351,7 @@ function mergeSectionLocale(
         section.link && edited.link
           ? {
               ...section.link,
+              target: mergeTarget(section.link.target, edited.link.target, locale),
               label: withLocale(section.link.label, locale, edited.link.label),
             }
           : undefined,
@@ -313,6 +371,7 @@ function mergeSectionLocale(
         section.seeAll && edited.seeAll
           ? {
               ...section.seeAll,
+              target: mergeTarget(section.seeAll.target, edited.seeAll.target, locale),
               label: withLocale(
                 section.seeAll.label,
                 locale,
@@ -374,6 +433,7 @@ export function mergeLocale(
     }
     return {
       ...item,
+      target: item.target && editedItem.target ? mergeTarget(item.target, editedItem.target, locale) : undefined,
       label: withLocale(item.label, locale, editedItem.label),
       panel,
     }
@@ -445,7 +505,7 @@ function replaceDefaultSection(
               }
             : {}),
           ...(link.icon !== undefined ? { icon: link.icon } : {}),
-          target: link.target,
+          target: defaultTarget(link.target, existingLink?.target, defaultLocale),
           ...(link.isDisabled !== undefined
             ? { isDisabled: link.isDisabled }
             : {}),
@@ -476,7 +536,7 @@ function replaceDefaultSection(
                 defaultLocale,
                 edited.seeAll.label
               ),
-              target: edited.seeAll.target,
+              target: defaultTarget(edited.seeAll.target, existingDynamic?.seeAll?.target, defaultLocale),
             },
           }
         : {}),
@@ -519,10 +579,11 @@ function replaceDefaultSection(
           ),
         }
       : {}),
-    target: edited.target,
+    target: edited.target ? defaultTarget(edited.target, existingFeatured?.target, defaultLocale) : undefined,
     link: edited.link
       ? {
           ...edited.link,
+          target: defaultTarget(edited.link.target, existingFeatured?.link?.target, defaultLocale),
           label: defaultBag(
             existingFeatured?.link?.label,
             defaultLocale,
@@ -596,7 +657,7 @@ export function replaceDefaultLocale(
     return {
       id: item.id,
       label: defaultBag(existing?.label, defaultLocale, item.label),
-      ...(item.target !== undefined ? { target: item.target } : {}),
+      ...(item.target !== undefined ? { target: defaultTarget(item.target, existing?.target, defaultLocale) } : {}),
       ...(panel ? { panel } : {}),
       ...(item.isDisabled !== undefined ? { isDisabled: item.isDisabled } : {}),
     }

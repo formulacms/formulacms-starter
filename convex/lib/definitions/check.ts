@@ -163,6 +163,17 @@ export function contentTypeDefinitionProblems(input: {
 
   const seenPrefixes = new Map<string, string>()
   for (const [key, descriptor] of Object.entries(input.definitions)) {
+    const heading = descriptor.localizedFields.heading
+    const storesHeading = "heading" in descriptor.localizedValidator.fields
+    const ownsHeading = descriptor.capabilities.pageHeading === true
+    if (ownsHeading !== Boolean(heading) || ownsHeading !== storesHeading ||
+        "heading" in descriptor.sharedFields || "heading" in descriptor.sharedValidator.fields) {
+      add(key, "heading", "validator-parity",
+        'pageHeading must be enabled exactly when a localized heading field is declared and stored; heading cannot be shared.')
+    }
+    if (heading && (heading.kind !== "richText" || heading.config.contract !== "title")) {
+      add(key, "heading", "validator-parity", 'heading must use the title rich-text contract.')
+    }
     // Reserved names: the arm builders spread the descriptor's fields after
     // (shared) or before (localized) the storage fields and would silently
     // replace a field of the same name.

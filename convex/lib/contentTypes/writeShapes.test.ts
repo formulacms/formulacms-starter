@@ -36,6 +36,8 @@ const eventDescriptor = {
   }),
   routing: { pathPrefix: "events" },
   capabilities: {
+    aiPageCreation: false,
+    pageHeading: false,
     blockBody: true,
     revisions: true,
     scheduling: true,

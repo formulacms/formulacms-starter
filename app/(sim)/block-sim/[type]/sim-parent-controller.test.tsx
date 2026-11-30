@@ -1,6 +1,8 @@
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, useLayoutEffect } from "react"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 import { SIM_FRAME_CONNECTED, type SimFrameWindow } from "./sim-frame-bridge"
 import { installSimTestBridge } from "./sim-frame-test-support"
@@ -604,3 +606,13 @@ test("beforeinput retains flush-first queued Undo and refused-flush default owne
   expect(h.state().canRedo).toBe(true)
   expect(h.replace).toHaveBeenCalledTimes(calls)
 })
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

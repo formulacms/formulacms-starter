@@ -43,3 +43,13 @@ describe("shared rich-text emptiness", () => {
     expect(fieldHasContent("legacy copy")).toBe(true)
   })
 })
+
+test("the shared image predicate preserves storage identity and treats only neutral images as empty", async () => {
+  const { isPlaceholderImage, PLACEHOLDER_IMAGE_URL, image } = await import("../blocks/primitives")
+  const placeholder = { url: PLACEHOLDER_IMAGE_URL, crop: { x: 0, y: 0, width: 100, height: 100 } }
+  expect(isPlaceholderImage(placeholder)).toBe(true)
+  expect(isPrimitiveValueEmpty(image(), placeholder)).toBe(true)
+  expect(isPlaceholderImage({ ...placeholder, storageId: "stored-image" })).toBe(false)
+  expect(isPlaceholderImage({ url: "/real.jpg" })).toBe(false)
+  expect(isPlaceholderImage(undefined)).toBe(true)
+})

@@ -353,6 +353,7 @@ function stateFields(
     ...(row.sender ? { sender: row.sender } : {}),
     configurationVersion: row.configurationVersion,
     ...(row.lastTest ? { lastTest: row.lastTest } : {}),
+    ...(row.lastAttempt ? { lastAttempt: row.lastAttempt } : {}),
     updatedAt: row.updatedAt,
   }
 }

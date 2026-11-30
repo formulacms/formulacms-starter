@@ -114,3 +114,8 @@ test("picking a folder sends that folder name", async () => {
     expect.objectContaining({ id: "media-1", folder: "Team" })
   )
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

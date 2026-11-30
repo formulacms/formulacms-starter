@@ -2,7 +2,7 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { validateStrict } from "@/convex/lib/richtext/strict"
-import { adoptHeroTitles } from "@/lib/rich-text/adopt-hero-titles"
+import { prepareBlockTitles } from "@/lib/rich-text/title-write"
 import { toFieldShape, mergeRemovedLinks } from "@/convex/lib/richtext/shape"
 import { validate } from "convex-helpers/validators"
 import { type Primitive, type Block } from "@/convex/lib/blocks"
@@ -13,6 +13,7 @@ import {
   applyPreviewInlineEdit,
   currentBlockOccurrence,
 } from "./page-editor/lib/block-occurrence"
+import { isPreviewEditableContract } from "./page-editor/lib/page-inline-draft"
 import { parseFieldPath } from "./page-editor/lib/field-path"
 import { repeatedItemIdentity } from "./page-editor/lib/repeated-item-identity"
 
@@ -76,7 +77,7 @@ export function validatedPreviewCommit(
   if (
     session.repeatedTarget &&
     descriptor.kind === "richText" &&
-    !["inline", "title", "basic"].includes(contract!.contract)
+    !isPreviewEditableContract(contract?.contract)
   )
     return null
   const shaped = contract
@@ -116,7 +117,7 @@ export function validatedPreviewCommit(
   )
     return null
   try {
-    const scratch = adoptHeroTitles([patched], locale).value
+    const scratch = prepareBlockTitles([patched], locale).value
     validateBlocksRichText(scratch)
   } catch {
     return null
@@ -191,4 +192,69 @@ export function acceptPreviewCapture(
     ...(repeatedTarget ? { repeatedTarget } : {}),
     cancellationValue: commit.value,
   }
+}
+
+/** A page-owned target cannot collide with a block's primary/items paths. */
+export function isPageHeadingTarget(
+  target: Pick<PreviewInlineEditCommit, "blockId" | "fieldPath">
+) {
+  return target.blockId === "page" && target.fieldPath === "page.heading"
+}
+
+export function capturePageHeading(
+  heading: string | undefined,
+  locale: string,
+  contentEpoch: number,
+  catalogRevision = ""
+): PreviewInlineEditCommit | null {
+  if (
+    typeof heading !== "string" ||
+    !validateStrict(resolveFieldContract("title"), heading).ok
+  )
+    return null
+  return {
+    blockId: "page",
+    blockType: "page",
+    fieldPath: "page.heading",
+    kind: "richText",
+    locale,
+    expectedBlock: JSON.stringify({ heading }),
+    value: heading,
+    fieldBinding: {
+      contentEpoch,
+      catalogRevision,
+      presentation: "",
+      descriptor: "page.heading:title",
+      lastApplied: heading,
+    },
+  }
+}
+
+/** Compare-and-set the page Heading without projecting a fictitious block. */
+export function applyPageHeadingCommit(
+  heading: string | undefined,
+  locale: string,
+  commit: PreviewInlineEditCommit,
+  contentEpoch: number,
+  catalogRevision = ""
+): string | null {
+  const binding = commit.fieldBinding
+  if (
+    !isPageHeadingTarget(commit) ||
+    commit.blockType !== "page" ||
+    commit.kind !== "richText" ||
+    commit.locale !== locale ||
+    commit.sourceInvalidated ||
+    commit.repeatedTarget ||
+    commit.rendererSource ||
+    !binding ||
+    binding.contentEpoch !== contentEpoch ||
+    binding.catalogRevision !== catalogRevision ||
+    binding.presentation !== "" ||
+    binding.descriptor !== "page.heading:title" ||
+    binding.lastApplied !== heading ||
+    !validateStrict(resolveFieldContract("title"), commit.value).ok
+  )
+    return null
+  return commit.value
 }

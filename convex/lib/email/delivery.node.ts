@@ -58,6 +58,9 @@ export async function dispatchPreparedEmail(
           ...(prepared.sender.name ? { name: prepared.sender.name } : {}),
         },
         to: { email: prepared.message.to },
+        ...(prepared.message.replyTo
+          ? { replyTo: { email: prepared.message.replyTo } }
+          : {}),
         subject: prepared.message.subject,
         text: prepared.message.text,
         ...(prepared.message.html ? { html: prepared.message.html } : {}),

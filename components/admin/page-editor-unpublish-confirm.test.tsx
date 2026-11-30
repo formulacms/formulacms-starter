@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -12,6 +25,7 @@ import type { Page } from "./page-editor/lib/types"
 
 const mocks = vi.hoisted(() => ({
   homePageId: undefined as string | undefined,
+  push: vi.fn(),
   mutations: {} as Record<string, ReturnType<typeof vi.fn>>,
   publishCommand: null as { run(): unknown } | null,
 }))
@@ -20,7 +34,9 @@ vi.mock("convex/react", () => ({
   useAction: () => vi.fn(),
   useConvex: () => ({
     query: vi.fn(async (reference: unknown) =>
-      getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
+      getFunctionName(reference as never) === "cms/menuMembership:isPageInLiveMenu"
+        ? false
+        : getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
         ? { canPublish: true, blockers: [], warnings: [] }
         : []
     ),
@@ -57,7 +73,7 @@ vi.mock("convex/react", () => ({
 
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(),
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mocks.push, refresh: vi.fn(), replace: vi.fn() }),
 }))
 
 vi.mock("sonner", () => ({
@@ -89,9 +105,6 @@ vi.mock("./content-type-fields-panel", () => ({
   ContentTypeFieldsPanel: () => null,
 }))
 vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => null }))
-vi.mock("./page-editor/components/settings-panel", () => ({
-  SettingsPanel: () => null,
-}))
 vi.mock("./page-editor/components/blocks-panel", () => ({
   BlocksPanel: () => null,
 }))
@@ -116,8 +129,8 @@ function page(
     createdAt: 100,
     updatedAt: 100,
     content: {
-      en: { title: "About", blocks: [] },
-      fr: { title: "À propos", blocks: [] },
+      en: { title: "About", heading: headingDoc("About"), blocks: [] },
+      fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] },
     },
     tags: [],
     createdBy: "owner-1",
@@ -159,11 +172,13 @@ function mount(
     hasStaging = false,
     contentLocale,
     pageType = "page",
+    initialPanel,
   }: {
     locale?: "en" | "fr"
     hasStaging?: boolean
     contentLocale?: "en" | "fr"
     pageType?: "page" | "landing-page"
+    initialPanel?: "blocks" | "settings"
   } = {}
 ) {
   return render(
@@ -171,6 +186,7 @@ function mount(
       <PageEditor
         page={page(status, pageType)}
         requestedLocale={contentLocale}
+        initialPanel={initialPanel}
         hasStaging={hasStaging}
         stagingUpdatedAt={hasStaging ? 100 : undefined}
         publication={publication(entries)}
@@ -201,6 +217,19 @@ describe("PageEditor Archive and Unarchive match the Content list", () => {
     for (const key of Object.keys(mocks.mutations)) delete mocks.mutations[key]
     window.localStorage.clear()
     window.sessionStorage.clear()
+  })
+
+  it.each(["en", "fr"] as const)("Trash in %s asks only its question, and Cancel writes nothing", async (locale) => {
+    const messages = locale === "fr" ? fr : en
+    mount([{ locale: "en", state: "published", path: "/about" }], "published", { locale })
+    fireEvent.keyDown(screen.getByRole("button", { name: messages.editor.page.moreActions }), { key: "Enter" })
+    fireEvent.click(await screen.findByRole("menuitem", { name: messages.pages.list.actions.moveToTrash }))
+    const title = locale === "fr" ? "Mettre « À propos » à la corbeille ?" : "Move “About” to trash?"
+    const dialog = await screen.findByRole("dialog", { name: title })
+    expect(within(dialog).getAllByRole("button")).toHaveLength(2)
+    expect(dialog.querySelector('[data-slot="dialog-description"]')).toBeNull()
+    fireEvent.click(within(dialog).getByRole("button", { name: locale === "fr" ? "Annuler" : "Cancel" }))
+    expect(mocks.mutations["cms/publication:softDeletePage"]).not.toHaveBeenCalled()
   })
 
   it.each(["en", "fr"] as const)(
@@ -278,7 +307,7 @@ describe("PageEditor Archive and Unarchive match the Content list", () => {
   )
 
   it.each(["menu", "direct button"] as const)(
-    "offers only Unarchive in the archived menu and restores as draft via the %s",
+    "offers Unarchive then Trash in the archived menu and restores as draft via the %s",
     async (entryPoint) => {
       mount([{ locale: "en", state: "draft", path: "/about" }], "archived", {
         hasStaging: true,
@@ -289,8 +318,12 @@ describe("PageEditor Archive and Unarchive match the Content list", () => {
       expect(direct).toBeEnabled()
       openMenu()
       const menu = await screen.findByRole("menu")
-      const items = within(menu).getAllByRole("menuitem")
-      expect(items).toHaveLength(1)
+      // Phone-only Copy opener (B190) comes first; sm and up show 2 items.
+      const [phoneCopy, ...items] = within(menu).getAllByRole("menuitem")
+      expect(phoneCopy).toHaveAccessibleName(copy.copyBetweenLocales)
+      expect(phoneCopy).toHaveClass("sm:hidden")
+      expect(items).toHaveLength(2)
+      expect(items[1]).toHaveAccessibleName(en.pages.list.actions.moveToTrash)
       expect(items[0]).toHaveAccessibleName(copy.unarchive)
       expect(restore).not.toHaveBeenCalled()
       if (entryPoint === "menu") {
@@ -443,13 +476,98 @@ describe("PageEditor Unpublish asks first", () => {
     expect(withdraw()).not.toHaveBeenCalled()
   })
 
-  it("offers no Duplicate in the menu", () => {
-    mount([{ locale: "en", state: "published", path: "/about" }])
+  it.each(["page", "landing-page"] as const)("offers Duplicate for a published %s", (pageType) => {
+    mount([{ locale: "en", state: "published", path: "/about" }], "published", { pageType })
     openMenu()
     expect(screen.getByRole("menuitem", { name: copy.unpublish })).toBeTruthy()
-    expect(screen.queryByRole("menuitem", { name: /duplicate/i })).toBeNull()
-    // No stray separator between the "Page" label and Unpublish.
+    expect(screen.getByRole("menuitem", { name: /duplicate/i })).toBeInTheDocument()
+    const actions = screen.getAllByRole("menuitem")
+    expect(actions.indexOf(screen.getByRole("menuitem", { name: "Duplicate" }))).toBeLessThan(
+      actions.indexOf(screen.getByRole("menuitem", { name: copy.unpublish }))
+    )
+    // No stray separator between the "Page" label and Duplicate.
     expect(screen.queryByRole("separator")).toBeNull()
+  })
+
+  it.each(["en", "fr"] as const)("opens a copy's Page settings with its real Title field focused (%s)", async (locale) => {
+    mount([{ locale, state: "draft", path: "/about-copy-01" }], "draft", {
+      locale, contentLocale: locale, initialPanel: "settings",
+    })
+    const title = screen.getByRole("textbox", { name: locale === "en" ? "Heading (EN)" : "Titre principal (FR)" })
+    await waitFor(() => expect(title).toHaveFocus())
+    expect(title).toHaveValue(locale === "en" ? "About" : "À propos")
+    expect(screen.getByRole("button", { name: (locale === "en" ? en : fr).editor.page.tabs.settings })).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("keeps Duplicate locked across closing and reopening More until completion", async () => {
+    mount([{ locale: "en", state: "published", path: "/about" }])
+    openMenu()
+    const duplicate = mocks.mutations["cms/publication:duplicatePage"]!
+    let finish!: (result: { pageId: string; locale: string }) => void
+    duplicate.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(duplicate).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    openMenu()
+    const item = screen.getByRole("menuitem", { name: "Duplicate" })
+    expect(item).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(item)
+    expect(duplicate).toHaveBeenCalledTimes(1)
+    act(() => finish({ pageId: "copy", locale: "fr" }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/admin/pages/copy?locale=fr&panel=settings"))
+    await waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"))
+  })
+
+  it("duplicates from saved English when the current French locale is absent", async () => {
+    mount([
+      { locale: "en", state: "published", path: "/about" },
+      { locale: "fr", state: "not_translated", path: null },
+    ], "published", { contentLocale: "fr" })
+    openMenu()
+    const duplicate = mocks.mutations["cms/publication:duplicatePage"]!
+    duplicate.mockResolvedValue({ pageId: "english-copy", locale: "en" })
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(duplicate).toHaveBeenCalledExactlyOnceWith({ pageId, locale: "en" }))
+    expect(mocks.push).toHaveBeenCalledWith("/admin/pages/english-copy?locale=en&panel=settings")
+  })
+
+  it.each(["refusal", "error"] as const)("releases the Duplicate lock after a save %s", async (outcome) => {
+    mount([{ locale: "en", state: "published", path: "/about" }])
+    const title = screen.getByRole("textbox", { name: copy.pageTitle })
+    fireEvent.change(title, { target: { value: outcome === "refusal" ? "" : "Changed" } })
+    const save = mocks.mutations["cms/publication:saveEditorDraft"]!
+    save.mockRejectedValue(new Error("Save failed"))
+    openMenu()
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    openMenu()
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Duplicate" })).not.toHaveAttribute("aria-disabled", "true"))
+    expect(mocks.mutations["cms/publication:duplicatePage"]).not.toHaveBeenCalled()
+    if (outcome === "error") expect(save).toHaveBeenCalledOnce()
+    else expect(save).not.toHaveBeenCalled()
+  })
+
+  it("releases the Duplicate lock after the mutation throws so it can retry", async () => {
+    mount([{ locale: "en", state: "published", path: "/about" }])
+    const duplicate = mocks.mutations["cms/publication:duplicatePage"]!
+    duplicate.mockRejectedValueOnce(new Error("Duplicate failed"))
+    openMenu()
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    openMenu()
+    const item = screen.getByRole("menuitem", { name: "Duplicate" })
+    await waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"))
+    duplicate.mockResolvedValueOnce({ pageId: "copy", locale: "en" })
+    fireEvent.click(item)
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/admin/pages/copy?locale=en&panel=settings"))
+    expect(duplicate).toHaveBeenCalledTimes(2)
+  })
+
+  it("offers no Duplicate for an archived page", () => {
+    mount([{ locale: "en", state: "draft", path: "/about" }], "archived")
+    openMenu()
+    expect(screen.getByRole("menuitem", { name: copy.unarchive })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: /duplicate/i })).toBeNull()
   })
 })
 
@@ -463,7 +581,7 @@ describe("PageEditor Publish right after an Unpublish", () => {
 
   function publishButton() {
     const header = within(document.querySelector("header")!)
-    const buttons = header.getAllByRole("button", { name: copy.publish })
+    const buttons = header.getAllByRole("button", { name: copy.publishChanges })
     expect(buttons).toHaveLength(1)
     return buttons[0]!
   }

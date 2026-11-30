@@ -20,10 +20,13 @@ export const ADMIN_AI_WRITING_SERVER_BINDING: AdminAiWritingServerBinding | null
   {
     loadRouteData: async () => {
       if (!isLocalDevelopment())
-        return { editorialCopy: null, structuredOutlineMeta: null }
+        return { pageCreation: null, editorialCopy: null, structuredOutlineMeta: null }
       const { loadLocalToolEngine } =
         await import("@/app/(core)/admin/(authenticated)/pages/local-ai-routing")
-      const engine = await loadLocalToolEngine("writing")
-      return { editorialCopy: engine, structuredOutlineMeta: engine }
+      const [engine, pageCreation] = await Promise.all([
+        loadLocalToolEngine("writing"),
+        loadLocalToolEngine("pageCreator"),
+      ])
+      return { pageCreation, editorialCopy: engine, structuredOutlineMeta: engine }
     },
   }

@@ -3,6 +3,7 @@ import type { ContentTypeDescriptor, DescriptorFieldMap } from "./types"
 import { isPrimitiveValueEmpty } from "../blocks/primitives"
 
 type InitialLocalizedInput = {
+  heading?: string
   title: string
   metaTitle?: string
   metaDescription?: string
@@ -53,7 +54,7 @@ export function buildInitialLocalizedContent(
       const localized = descriptorDefaults(descriptor.localizedFields, {
         includeOptional: false,
       })
-      for (const key of ["title", "metaTitle", "metaDescription"] as const) {
+      for (const key of ["title", "heading", "metaTitle", "metaDescription"] as const) {
         if (
           Object.prototype.hasOwnProperty.call(
             descriptor.localizedFields,

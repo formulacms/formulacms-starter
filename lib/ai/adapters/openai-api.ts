@@ -1,3 +1,5 @@
+import { providerFetch } from "../provider-fetch"
+import { providerBaseUrl } from "../provider-url"
 import { providerReceipt } from "../provider-receipt"
 import {
   createOpenAI,
@@ -12,13 +14,14 @@ import {
 } from "../execution-contract"
 
 export interface OpenAIAdapterOptions {
+  readonly baseURL?: string
   readonly apiKey: string
 }
 
 export function createOpenAIGenerationAdapter(
   options: OpenAIAdapterOptions
 ): ApiGenerationAdapter {
-  const openai = createOpenAI({ apiKey: options.apiKey })
+  const openai = createOpenAI({ apiKey: options.apiKey, fetch: providerFetch, baseURL: options.baseURL ?? providerBaseUrl("openai") })
 
   return {
     provider: "openai",

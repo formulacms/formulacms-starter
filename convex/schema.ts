@@ -40,6 +40,7 @@ import {
   aiAccountingProfileValidator,
   aiRuntimeSettingsValidator,
   providerHealthValidator,
+  providerIssueValidator,
   executionLaneValidator,
   generationEngineValidator,
   generationIdentityEvidenceValidator,
@@ -59,12 +60,18 @@ import {
 import { emailProviderMigrationReceiptFields } from "./lib/email/providerMigration"
 import { emailDeliveryEventFields } from "./lib/email/delivery"
 
+export const aiJobRepairValidator = v.object({
+  gaps: v.array(v.object({ code: v.union(v.literal("required_empty"), v.literal("parse_gap"), v.literal("list_overflow")), field: v.string() })),
+  attempt: v.number(),
+})
+
 export const aiPageJobContentValidator = v.object({
   // Translation jobs: the complete typed draft of one generation. On
   // `sourcePage` it is the source language's draft pinned at Start; on
   // `suggestion` it is that draft with the translation applied, which is
   // what Accept saves. Absent on jobs made before it existed.
   draft: v.optional(contentDraftInputValidator),
+  heading: v.optional(v.string()),
   title: v.string(),
   metaTitle: v.optional(v.string()),
   metaDescription: v.optional(v.string()),
@@ -1769,6 +1776,7 @@ export default defineSchema({
   // payload retention.
   emailDeliveryEvents: defineTable(emailDeliveryEventFields)
     .index("by_idempotencyKey", ["idempotencyKey"])
+    .index("by_consumer_kind_and_consumer_submissionId", ["consumer.kind", "consumer.submissionId"])
     .index("by_runId", ["runId"])
     .index("by_expiresAt", ["expiresAt"]),
 
@@ -1782,6 +1790,8 @@ export default defineSchema({
     // Derived from `contactPayloadSchema` (ADR-0040) so the authored form
     // schema is the only enumeration of the stored fields.
     payload: contactPayloadValidator,
+    senderEmail: v.optional(v.string()),
+    senderName: v.optional(v.string()),
     sourcePath: v.optional(v.string()),
     sourceLocale: v.optional(v.string()),
     ipHash: v.optional(v.string()),
@@ -1799,11 +1809,14 @@ export default defineSchema({
     // retrier's onComplete callback (which only receives `{ runId, result }`)
     // can correlate back to the submission row.
     notifyRunId: v.optional(v.string()),
+    // Manual send generation, independent of transport attempts. Old rows start at zero.
+    notifyResendCount: v.optional(v.number()),
     readAt: v.optional(v.number()),
     schemaVersion: v.number(),
     createdAt: v.number(),
   })
     .index("by_form", ["form"])
+    .index("by_senderEmail", ["senderEmail"])
     .index("by_createdAt", ["createdAt"])
     .index("by_notifyStatus", ["notifyStatus"])
     .index("by_readAt", ["readAt"])
@@ -1820,6 +1833,7 @@ export default defineSchema({
     agent: v.union(
       v.literal("translation"),
       v.literal("content"),
+      v.literal("page-creator"),
       v.literal("block-author"),
       v.literal("block-renderer"),
       v.literal("help-assistant")
@@ -1872,6 +1886,8 @@ export default defineSchema({
     vendorEfforts: v.optional(v.array(reasoningEffortValidator)),
     defaultEffort: v.optional(reasoningEffortValidator),
     reasoningMandatory: v.optional(v.boolean()),
+    textOutput: v.optional(v.boolean()),
+    aliasOrBatch: v.optional(v.boolean()),
     hasReasoning: v.optional(v.boolean()),
     contextLength: v.optional(v.number()),
     maxOutputTokens: v.optional(v.number()),
@@ -1946,6 +1962,9 @@ export default defineSchema({
     // hashOwnerClaim of the last key the vendor refused (401/403), until a
     // list is published again.
     refusedKeyFingerprint: v.optional(v.string()),
+    attemptKeyFingerprint: v.optional(v.string()),
+    issue: v.optional(providerIssueValidator),
+    statusCode: v.optional(v.number()),
   }).index("by_key", ["key"]),
 
   // ==========================================
@@ -1958,6 +1977,7 @@ export default defineSchema({
   // identity.subject, which is the session id. Erasure-by-user targets it.
   // ==========================================
   aiJobs: defineTable({
+    outputContract: v.optional(v.literal("page-creator")),
     authId: v.string(),
     kind: v.union(v.literal("write"), v.literal("translation")),
     title: v.string(),
@@ -2024,6 +2044,8 @@ export default defineSchema({
     segmentKind: v.optional(v.union(v.literal("text"), v.literal("richText"))),
     input: v.optional(v.string()),
     output: v.optional(v.union(installedBlockValidator, v.string())),
+    // Persisted retry budget; optional so pre-change units remain valid.
+    repair: v.optional(aiJobRepairValidator),
     state: v.union(
       v.literal("waiting"),
       v.literal("inProgress"),
@@ -2331,6 +2353,7 @@ export default defineSchema({
       v.object({
         moduleId: v.string(),
         configVersion: v.number(),
+        enabledAt: v.optional(v.number()),
       })
     ),
   }).index("by_key", ["key"]),

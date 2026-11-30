@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
+import { fireEvent, render as testingRender, screen, within } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 const mock = vi.hoisted(() => ({
   contract: "title",
@@ -84,6 +86,7 @@ test("titles expose semantic marks and a real heading badge, without body or lin
   fireEvent(more, down)
   expect(down.defaultPrevented).toBe(true)
   fireEvent.click(more)
+  expect(screen.getByRole("dialog", { name: "Text formatting" })).toBeVisible()
   expect(document.activeElement).toBe(input)
   for (const [label, command] of [
     ["Strikethrough", "strike"],
@@ -186,3 +189,13 @@ test("formatting disclosures preserve independent choices across field contracts
   )
   expect(screen.getByRole("button", { name: "Strong" })).toBeVisible()
 })
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

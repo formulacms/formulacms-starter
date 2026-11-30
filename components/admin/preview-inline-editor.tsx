@@ -7,11 +7,12 @@ import type {
 import { useLayoutEffect, useRef, useState } from "react"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { CharacterCount } from "@tiptap/extensions/character-count"
-import { Editor, type JSONContent } from "@tiptap/core"
-import { extensionsForContract } from "@/lib/rich-text/extensions"
+import { Editor, Extension, type JSONContent } from "@tiptap/core"
+import { extensionsForContract, toEditorContent } from "@/lib/rich-text/extensions"
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { cn } from "@/lib/utils"
+import type { PreviewToolbarInfo } from "./rich-text-editor"
 
 import {
   mergeRemovedLinks,
@@ -33,6 +34,8 @@ import {
   type HeadingResult,
 } from "./preview-inline-headings"
 
+const PREVIEW_EDITING_OUTLINE = "outline outline-1 outline-ring"
+
 /** Capture diagnostics while parsing, before the editor's link-free title schema. */
 function prepareInlineValue(
   value: string,
@@ -45,10 +48,12 @@ function prepareInlineValue(
       ? parseLegacyTitle(value)
       : null
   if (parsed) removedLinks = parsed.removedLinks
+  const profile = contract === "title" ? "inline" : contract
+  // Authoring must mount the same JSON as the form. Public rendering resolves
+  // links and fills null attributes, which changes an undo's stored value.
+  const content = parsed ? JSON.parse(parsed.value) : toEditorContent(value, profile)
   const document = normalizePreviewInlineDocument(
-    parsed
-      ? JSON.parse(parsed.value)
-      : richTextToDocument(value, contract === "title" ? "inline" : contract),
+    typeof content === "string" ? richTextToDocument(content, profile) : content,
     contract,
     (links) => {
       removedLinks = mergeRemovedLinks(removedLinks, links)
@@ -115,6 +120,8 @@ export function PreviewInlineEditor({
   onCommit,
   onCompositionChange,
   onFlushHandleChange,
+  onActiveEditorChange,
+  onFocusToolbar,
   simulator,
   headingFloor = 2,
   plainText = false,
@@ -141,6 +148,8 @@ export function PreviewInlineEditor({
   onCommit(): void
   onCompositionChange(composing: boolean): void
   onFlushHandleChange?(flush: (() => void) | null): void
+  onActiveEditorChange?(editor: Editor | null, info: PreviewToolbarInfo): void
+  onFocusToolbar?(): void
 }) {
   const host = useRef<HTMLElement | null>(null)
   const [sim] = useState(() => simulator)
@@ -153,9 +162,11 @@ export function PreviewInlineEditor({
     onCancel,
     onCommit,
     onCompositionChange,
+    onActiveEditorChange,
+    onFocusToolbar,
   })
   useLayoutEffect(() => {
-    callbacks.current = { onChange, onCancel, onCommit, onCompositionChange }
+    callbacks.current = { onChange, onCancel, onCommit, onCompositionChange, onActiveEditorChange, onFocusToolbar }
   })
   const editorRef = useRef<Editor | null>(null)
   const [initialAttributes] = useState(() => ({
@@ -184,7 +195,7 @@ export function PreviewInlineEditor({
         }
       : block
         ? {
-            document: richTextToDocument(
+            document: toEditorContent(
               value,
               contract === "title" ? "inline" : contract
             ),
@@ -203,13 +214,13 @@ export function PreviewInlineEditor({
         ...editor.options.editorProps,
         attributes: {
           role: "textbox",
-          "aria-multiline": plainLine ? "false" : "true",
+          "aria-multiline": plainLine || contract === "title" ? "false" : "true",
           "aria-label": label,
           "data-preview-inline-editor": "",
           class: cn(
             className,
             contract === "basic" && BASIC_PARAGRAPH_GAP,
-            "outline outline-1 outline-primary/60"
+            PREVIEW_EDITING_OUTLINE
           ),
         },
       },
@@ -286,6 +297,7 @@ export function PreviewInlineEditor({
           (!plain || extension.type !== "mark") &&
           (!plainLine || extension.name !== "hardBreak") &&
           (!block ||
+            contract === "full" ||
             ![
               "image",
               "table",
@@ -306,10 +318,21 @@ export function PreviewInlineEditor({
       })
     // React owns the host and Tiptap owns its descendants. Inline/title fields
     // keep a phrasing host; descriptor-owned bodies use a block host.
+    let documentChanged = false
     const editor = new Editor({
       element: { mount: host.current },
       extensions: [
         ...extensions,
+        ...(!sim && !plain ? [Extension.create({
+          name: "previewToolbarFocus",
+          addKeyboardShortcuts() {
+            return { "Alt-F10": () => {
+              if (!callbacks.current.onFocusToolbar) return false
+              callbacks.current.onFocusToolbar()
+              return true
+            } }
+          },
+        })] : []),
         ...(contract === "basic" ? [BasicTextPaste] : []),
         ...(oneLine ? [TitleInput] : []),
         ...(sim ? [] : [UndoRedo]),
@@ -324,16 +347,15 @@ export function PreviewInlineEditor({
           : []),
       ],
       content: seed.document,
-      injectCSS: false,
       editorProps: {
         attributes: {
           role: "textbox",
-          "aria-multiline": plainLine ? "false" : "true",
+          "aria-multiline": plainLine || contract === "title" ? "false" : "true",
           "aria-label": initialAttributes.label,
           class: cn(
             initialAttributes.className,
             contract === "basic" && BASIC_PARAGRAPH_GAP,
-            "outline outline-1 outline-primary/60 outline-none"
+            PREVIEW_EDITING_OUTLINE
           ),
           "data-preview-inline-editor": "",
         },
@@ -412,6 +434,10 @@ export function PreviewInlineEditor({
           return true
         },
       },
+      onTransaction({ transaction, appendedTransactions }) {
+        if (transaction.docChanged || appendedTransactions.some((item) => item.docChanged))
+          documentChanged = true
+      },
       onUpdate({ editor }) {
         sim?.onSelection?.(
           {
@@ -438,7 +464,7 @@ export function PreviewInlineEditor({
         if (
           event.relatedTarget instanceof Element &&
           event.relatedTarget.closest(
-            "[data-preview-inline-editor], [data-preview-save-control]"
+            "[data-preview-inline-editor], [data-preview-inline-toolbar], [data-preview-save-control]"
           )
         )
           return
@@ -446,15 +472,14 @@ export function PreviewInlineEditor({
       },
     })
     editorRef.current = editor
-    const mountedDocument = editor.state.doc
+    const toolbarInfo = { contract, resolvedContract: initialAttributes.resolvedContract, headingFloor: floor }
+    if (!sim && !plain) callbacks.current.onActiveEditorChange?.(editor, toolbarInfo)
     const flush = () => {
       const { from, to } = editor.state.selection
       const result = {
-        // Mounting may add default link/mark attributes. An unchanged island
-        // must keep the exact original field, rather than write that encoding.
-        value: editor.state.doc.eq(mountedDocument)
-          ? initialAttributes.value
-          : documentValue(),
+        // Keep raw bytes only until the first document change. Undoing back
+        // to the seed still emits TipTap's encoding, just like the form.
+        value: documentChanged ? documentValue() : initialAttributes.value,
         from,
         to,
         composing: editor.view.composing,
@@ -480,7 +505,7 @@ export function PreviewInlineEditor({
               ],
             }
           : block
-            ? richTextToDocument(
+            ? toEditorContent(
                 value,
                 contract === "title" ? "inline" : contract
               )
@@ -530,6 +555,7 @@ export function PreviewInlineEditor({
     // must preserve the active selection.
     applyPreviewClickToEditor(editor, initialAttributes.initialPoint)
     return () => {
+      if (!sim && !plain) callbacks.current.onActiveEditorChange?.(null, toolbarInfo)
       editorRef.current = null
       onFlushHandleChange?.(null)
       sim?.onController(null)
@@ -558,7 +584,7 @@ export function PreviewInlineEditor({
       className={cn(
         className,
         contract === "basic" && BASIC_PARAGRAPH_GAP,
-        "outline outline-1 outline-primary/60"
+        PREVIEW_EDITING_OUTLINE
       )}
     />
   )

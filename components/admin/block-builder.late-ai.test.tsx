@@ -318,3 +318,8 @@ describe("late field Write inside a block, language switch (phase B)", () => {
     expect(JSON.stringify(seenRef.current.blocks)).not.toContain("English AI answer")
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

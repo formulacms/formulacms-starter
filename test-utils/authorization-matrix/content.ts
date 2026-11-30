@@ -1,3 +1,4 @@
+import { pageMenuMembership } from "../../lib/admin/menu-membership"
 import { isActiveContentType } from "../../convex/lib/contentTypes"
 import { expect, vi } from "vitest"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
@@ -28,6 +29,9 @@ import {
  */
 const optional = {
   formSubmissions: {
+    isAvailable: makeFunctionReference<"query">(
+      "cms/formSubmissions:isAvailable"
+    ),
     submitContact: makeFunctionReference<"mutation">(
       "cms/formSubmissions:submitContact"
     ),
@@ -40,8 +44,11 @@ const optional = {
     getForAdmin: makeFunctionReference<"query">(
       "cms/formSubmissions:getForAdmin"
     ),
+    remove: makeFunctionReference<"mutation">("cms/formSubmissions:remove"),
+    sendAgain: makeFunctionReference<"mutation">("cms/formSubmissions:sendAgain"),
     markRead: makeFunctionReference<"mutation">("cms/formSubmissions:markRead"),
     getCounts: makeFunctionReference<"query">("cms/formSubmissions:getCounts"),
+    getContactSetupForAdmin: makeFunctionReference<"query">("cms/formSubmissions:getContactSetupForAdmin"),
   },
   search: {
     searchPages: makeFunctionReference<"query">("cms/search:searchPages"),
@@ -94,7 +101,7 @@ async function setupContent(
 
 /** One published Page and, when active, one published Author, created and published by the
  * owner commands, so every reader sees the rows a real site holds. */
-async function seedPublishedContentPages(
+export async function seedPublishedContentPages(
   t: Site,
   locales: readonly ("en" | "fr")[]
 ): Promise<{ pageId: Id<"pages">; authorId: Id<"pages"> | null }> {
@@ -456,6 +463,52 @@ const allActors = (
     })),
   })
 
+/** Preserve every owner/capability refusal with Inbox both enabled and off. */
+const inboxOwnerOnly = (
+  name: string,
+  kind: FunctionKind,
+  call: (actor: CallTarget, fixture: ContentFixture) => Promise<unknown>,
+  owner: Outcome
+): AuthorizationRow =>
+  defineRow({
+    name,
+    kind,
+    scenarios: MATRIX_STATES.flatMap((state) =>
+      [true, false].map((enabled) => ({
+        label: enabled ? stateLabel(state) : `${stateLabel(state)}/inbox-off`,
+        setup: async (t: Site) => {
+          const fixture = await setupContent(t, state)
+          if (enabled) {
+            await t.run(async (ctx) => {
+              const moduleState = await ctx.db.query("cmsModuleState").unique()
+              const inbox = { moduleId: "inbox", configVersion: 1 }
+              const email = { moduleId: "email", configVersion: 1, enabledAt: 1 }
+              if (moduleState) {
+                await ctx.db.patch(moduleState._id, {
+                  enabledModules: [...moduleState.enabledModules, email, inbox],
+                })
+              } else {
+                await ctx.db.insert("cmsModuleState", {
+                  key: "owner",
+                  configurationVersion: 1,
+                  enabledModules: [email, inbox],
+                })
+              }
+            })
+          }
+          return fixture
+        },
+        call,
+        outcomes: {
+          owner: enabled ? owner : { error: "CMS_MODULE_DISABLED" },
+          signedOut: { error: "UNAUTHENTICATED" },
+          unrelated: { error: "CMS_OWNER_REQUIRED" },
+          former: { error: "CMS_OWNER_REQUIRED" },
+        },
+      }))
+    ),
+  })
+
 const publicByState = (
   name: string,
   call: (actor: CallTarget, fixture: ContentFixture) => Promise<unknown>,
@@ -503,6 +556,12 @@ const maskedRead = (
   })
 
 export const contentRows: AuthorizationRow[] = [
+  ownerOnly(
+    "cms/menuMembership:isPageInLiveMenu",
+    "query",
+    (actor, fixture) => actor.query(pageMenuMembership, { pageId: fixture.pageId }),
+    { value: false }
+  ),
   ownerOnly(
     "cms/blockLibrary:getBlockPresentationUsageSummary",
     "query",
@@ -713,6 +772,19 @@ export const contentRows: AuthorizationRow[] = [
         }),
     },
     setupSuccessorPage
+  ),
+  successorOnly(
+    "cms/publication:duplicatePage",
+    "mutation",
+    (actor, fixture) =>
+      actor.mutation(api.cms.publication.duplicatePage, {
+        pageId: fixture.pageId,
+        locale: "en",
+      }),
+    {
+      check: (value) =>
+        expect(value).toMatchObject({ pageId: expect.any(String), locale: "en" }),
+    }
   ),
   successorOnly(
     "cms/publication:saveSharedDraft",
@@ -1251,16 +1323,23 @@ export const contentRows: AuthorizationRow[] = [
     { value: null }
   ),
   allActors(
+    "cms/formSubmissions:isAvailable",
+    "query",
+    (actor) => actor.query(optional.formSubmissions.isAvailable, {}),
+    { value: false }
+  ),
+  allActors(
     "cms/formSubmissions:submitContact",
     "mutation",
     (actor) =>
       actor.mutation(optional.formSubmissions.submitContact, {
+        form: "contact",
         name: "Matrix",
         email: "matrix@example.test",
         message: "Matrix message",
-        company_url: "filled-honeypot",
+        x_f7k2: "",
       }),
-    { value: { ok: true, throttled: false } }
+    { value: { ok: false, throttled: false, kind: "unavailable" } }
   ),
   allActors(
     "cms/pages:getPublicPageById",
@@ -1949,6 +2028,12 @@ export const contentRows: AuthorizationRow[] = [
     }
   ),
   ownerOnly(
+    "cms/menus:getConfiguredSiteUrl",
+    "query",
+    (actor) => actor.query(api.cms.menus.getConfiguredSiteUrl, {}),
+    { value: "https://example.test" }
+  ),
+  ownerOnly(
     "cms/menus:getCanonical",
     "query",
     (actor) => actor.query(api.cms.menus.getCanonical, { slug: "main" }),
@@ -2005,7 +2090,13 @@ export const contentRows: AuthorizationRow[] = [
       actor.mutation(api.cms.menus.remove, { id: fixture.menuId }),
     { value: null }
   ),
-  ownerOnly(
+  inboxOwnerOnly(
+    "cms/formSubmissions:getContactSetupForAdmin",
+    "query",
+    (actor) => actor.query(optional.formSubmissions.getContactSetupForAdmin, {}),
+    { check: (value) => expect(value).toEqual({ secretMissing: expect.any(Boolean) }) }
+  ),
+  inboxOwnerOnly(
     "cms/formSubmissions:listForAdmin",
     "query",
     (actor) => actor.query(optional.formSubmissions.listForAdmin, {}),
@@ -2020,7 +2111,7 @@ export const contentRows: AuthorizationRow[] = [
         ),
     }
   ),
-  ownerOnly(
+  inboxOwnerOnly(
     "cms/formSubmissions:listForAdminPaginated",
     "query",
     (actor) =>
@@ -2038,7 +2129,7 @@ export const contentRows: AuthorizationRow[] = [
         }),
     }
   ),
-  ownerOnly(
+  inboxOwnerOnly(
     "cms/formSubmissions:getForAdmin",
     "query",
     (actor, fixture) =>
@@ -2050,7 +2141,7 @@ export const contentRows: AuthorizationRow[] = [
         expect(value).toMatchObject({ payload: { name: "Matrix" } }),
     }
   ),
-  ownerOnly(
+  inboxOwnerOnly(
     "cms/formSubmissions:markRead",
     "mutation",
     (actor, fixture) =>
@@ -2060,7 +2151,21 @@ export const contentRows: AuthorizationRow[] = [
       }),
     { value: null }
   ),
-  ownerOnly(
+  inboxOwnerOnly(
+    "cms/formSubmissions:sendAgain",
+    "mutation",
+    (actor, fixture) => actor.mutation(optional.formSubmissions.sendAgain, {
+      id: fixture.submissionId, expectedResendCount: 0,
+    }),
+    { value: { status: "blocked", reason: "pending" } }
+  ),
+  inboxOwnerOnly(
+    "cms/formSubmissions:remove",
+    "mutation",
+    (actor, fixture) => actor.mutation(optional.formSubmissions.remove, { id: fixture.submissionId }),
+    { value: null }
+  ),
+  inboxOwnerOnly(
     "cms/formSubmissions:getCounts",
     "query",
     (actor) => actor.query(optional.formSubmissions.getCounts, {}),

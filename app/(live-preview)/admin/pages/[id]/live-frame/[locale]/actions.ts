@@ -43,7 +43,7 @@ export async function resolveLiveFrameContext(input: LiveFrameInput) {
       languageVersion: config.languageVersion,
     }),
     // Every image resolves: the reads go in groups the batch read accepts.
-    readInIdGroups([...storageIds], (group) =>
+    readInIdGroups([...storageIds], (group): Promise<Record<string, string | null>> =>
       fetchAuthQuery(api.cms.media.getStorageUrls, { storageIds: group })
     ),
     fetchQuery(api.cms.pages.getLocalizedPathsByIds, {

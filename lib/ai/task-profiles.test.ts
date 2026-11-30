@@ -32,12 +32,15 @@ import {
   tupleSupportsTaskProfile,
   assistantForProfile,
   ASSISTANT_PROFILES,
+  acceptsTextAndImage,
+  assistantModelChoices,
   validateTupleForProfiles,
   validateApiModelTuple,
+  isApiTupleOffered,
 } from "./task-profiles"
 
 test("one profile-to-assistant map covers all runtime profiles and excludes block authoring", () => {
-  expect(ASSISTANT_PROFILES).toEqual({ writing: ["editorial-copy", "structured-outline-meta"], translation: ["mechanical-translation", "brand-translation"], help: ["grounded-help"] })
+  expect(ASSISTANT_PROFILES).toEqual({ pageCreator: ["page-creation"], writing: ["editorial-copy", "structured-outline-meta"], translation: ["mechanical-translation", "brand-translation"], help: ["grounded-help"] })
   expect(assistantForProfile("structured-outline-meta")).toBe("writing")
   expect(assistantForProfile("mechanical-translation")).toBe("translation")
   expect(assistantForProfile("grounded-help")).toBe("help")
@@ -520,6 +523,15 @@ describe("task-profile tuple goldens", () => {
               "kind": "effort",
             },
           },
+          "page-creation": {
+            "mode": "catalog",
+            "model": "claude-sonnet-5-5",
+            "provider": "anthropic",
+            "reasoning": {
+              "effort": "medium",
+              "kind": "effort",
+            },
+          },
           "renderer-jsx": {
             "mode": "catalog",
             "model": "claude-sonnet-5-5",
@@ -603,6 +615,15 @@ describe("task-profile tuple goldens", () => {
               "kind": "effort",
             },
           },
+          "page-creation": {
+            "mode": "catalog",
+            "model": "gpt-6.1-terra",
+            "provider": "openai",
+            "reasoning": {
+              "effort": "low",
+              "kind": "effort",
+            },
+          },
           "renderer-jsx": {
             "mode": "catalog",
             "model": "gpt-6.1-sol",
@@ -683,6 +704,15 @@ describe("task-profile tuple goldens", () => {
             "provider": "openrouter",
             "reasoning": {
               "effort": "high",
+              "kind": "effort",
+            },
+          },
+          "page-creation": {
+            "mode": "catalog",
+            "model": "google/gemini-3-flash-preview",
+            "provider": "openrouter",
+            "reasoning": {
+              "effort": "medium",
               "kind": "effort",
             },
           },
@@ -852,6 +882,12 @@ describe("D3 persisted selection policy", () => {
         model: "google/gemini-3-flash-preview",
         reasoning: { kind: "effort", effort: "medium" },
       },
+      "page-creation": {
+        mode: "catalog",
+        provider: "openrouter",
+        model: "google/gemini-3-flash-preview",
+        reasoning: { kind: "effort", effort: "medium" },
+      },
       "structured-outline-meta": {
         mode: "catalog",
         provider: "openrouter",
@@ -875,6 +911,7 @@ describe("D3 persisted selection policy", () => {
       "mechanical-translation",
       "brand-translation",
       "editorial-copy",
+      "page-creation",
       "structured-outline-meta",
       "grounded-help",
     ])
@@ -884,7 +921,7 @@ describe("D3 persisted selection policy", () => {
     expect(RUNTIME_TASK_PROFILES).not.toContain("explicit-agentic-rescue")
   })
 
-  test("keeps mechanical effort exactly high and visual effort minimum-high", () => {
+  test("keeps structural requirements while accepting every declared effort", () => {
     const tuple = (effort: "low" | "high" | "xhigh" | "max") =>
       validateApiModelTuple({
         mode: "catalog",
@@ -897,8 +934,8 @@ describe("D3 persisted selection policy", () => {
     ).toBe(true)
     expect(
       tupleSupportsTaskProfile(tuple("xhigh"), "mechanical-translation", BUNDLED_MODEL_CATALOG)
-    ).toBe(false)
-    expect(tupleSupportsTaskProfile(tuple("low"), "vision-spec", BUNDLED_MODEL_CATALOG)).toBe(false)
+    ).toBe(true)
+    expect(tupleSupportsTaskProfile(tuple("low"), "vision-spec", BUNDLED_MODEL_CATALOG)).toBe(true)
     expect(tupleSupportsTaskProfile(tuple("xhigh"), "vision-spec", BUNDLED_MODEL_CATALOG)).toBe(true)
     expect(tupleSupportsTaskProfile(tuple("max"), "renderer-jsx", BUNDLED_MODEL_CATALOG)).toBe(true)
   })
@@ -924,7 +961,7 @@ describe("D3 persisted selection policy", () => {
         },
         RUNTIME_TASK_PROFILES
       , BUNDLED_MODEL_CATALOG)
-    ).toThrow(/every required task profile/)
+    ).not.toThrow()
   })
 })
 
@@ -1008,4 +1045,35 @@ test("a direct model id outside the committed lists is refused at run time (no c
     expect(tupleSupportsTaskProfile({ mode: "catalog", provider, model,
       reasoning: { kind: "effort", effort: "high" } }, "editorial-copy", BUNDLED_MODEL_CATALOG)).toBe(false)
   }
+})
+
+// Owner, 2026-11-26: "yes filter by text +image only". The flag crosses the
+// query boundary; the menus filter on it, runs and saved choices do not.
+test("every offered choice says whether its catalog accepts text and image input", () => {
+  expect(acceptsTextAndImage({ capability: { inputModalities: ["text", "image"] } })).toBe(true)
+  expect(acceptsTextAndImage({ capability: { inputModalities: ["text"] } })).toBe(false)
+  expect(acceptsTextAndImage({ capability: { inputModalities: ["image"] } })).toBe(false)
+  expect(acceptsTextAndImage({})).toBe(false)
+  const now = Date.UTC(2026, 10, 26)
+  for (const provider of API_PROVIDERS) for (const choice of assistantModelChoices(ASSISTANT_PROFILES.help, BUNDLED_MODEL_CATALOG, now)[provider]) {
+    const entry = BUNDLED_MODEL_CATALOG.get(provider, choice.model)!
+    expect(choice.textAndImage, `${provider}:${choice.model}`).toBe(entry.capability!.inputModalities.includes("image"))
+  }
+})
+
+// A current model name does not admit every previously saved effort.
+test.each([
+  { saved: "high", offered: ["low"], ready: false },
+  { saved: "low", offered: ["low"], ready: true },
+  { saved: undefined, offered: ["low"], ready: false },
+  { saved: "high", offered: [], ready: false },
+  { saved: undefined, offered: [], ready: true },
+  { saved: "none", offered: ["none"], ready: true },
+  { saved: undefined, offered: ["none"], ready: false },
+] as const)("eligible choices admit saved effort $saved against $offered: $ready", ({ saved, offered, ready }) => {
+  const tuple = { mode: "catalog", provider: "openrouter", model: "saved/model",
+    ...(saved === undefined ? {} : { reasoning: { kind: "effort", effort: saved } as const }),
+  } as const
+  expect(isApiTupleOffered(tuple, [{ model: tuple.model, name: "Saved model", efforts: [...offered], providerDefault: null }])).toBe(ready)
+  expect(isApiTupleOffered(tuple, [])).toBe(false)
 })

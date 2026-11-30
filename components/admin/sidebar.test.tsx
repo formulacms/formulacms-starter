@@ -71,17 +71,32 @@ describe("AdminSidebar submission authorization", () => {
     })
   })
 
-  test("without a Forms participant there is no inbox link or unread count (OD-4)", () => {
+  test.each(["loading", "off", "error"])("Inbox %s hides its entry and never queries counts", (gate) => {
+    moduleTestGate.state = gate
     renderSidebar()
 
-    expect(screen.queryByText("Submissions")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Inbox" })).not.toBeInTheDocument()
     expect(
       mocks.useQuery.mock.calls.some(
-        ([reference]) =>
-          getFunctionName(reference) === "cms/formSubmissions:getCounts"
+        ([reference, args]) =>
+          getFunctionName(reference) === "cms/formSubmissions:getCounts" && args !== "skip"
       )
     ).toBe(false)
-    expect(screen.queryByLabelText("2 unread")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("2 unread messages")).not.toBeInTheDocument()
+  })
+
+  test.each([
+    ["en", "Inbox", "2 unread messages"],
+    ["fr", "Boîte de réception", "2 messages non lus"],
+  ] as const)("Inbox on shows its entry and owner unread count (%s)", (locale, label, unread) => {
+    renderSidebar(locale)
+
+    expect(screen.getByRole("link", { name: new RegExp(label) })).toBeInTheDocument()
+    expect(screen.getByLabelText(unread)).toBeInTheDocument()
+    expect(mocks.useQuery.mock.calls.some(
+      ([reference, args]) =>
+        getFunctionName(reference) === "cms/formSubmissions:getCounts" && args !== "skip"
+    )).toBe(true)
   })
 
   test("the owner sees the core navigation", () => {

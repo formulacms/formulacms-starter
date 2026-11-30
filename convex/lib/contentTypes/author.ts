@@ -63,6 +63,8 @@ export const authorContentType: ContentTypeDescriptor<
   routing: { pathPrefix: "authors" },
   seo: { schemaOrgType: "Person", ogType: "profile" },
   capabilities: {
+    aiPageCreation: false,
+    pageHeading: false,
     blockBody: true,
     revisions: true,
     scheduling: true,

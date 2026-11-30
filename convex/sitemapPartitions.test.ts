@@ -20,6 +20,7 @@ import {
   type SitemapPartitionReaders,
 } from "./cms/publication"
 import { insertLanguageLifecycleIntent } from "./lib/language/lifecycle"
+import { buildPMDocForContract } from "./lib/richtext/build"
 
 import {
   digestLocalePublicationCandidate,
@@ -88,11 +89,20 @@ async function publishArgs(t: T, pageId: Id<"pages">, locale: string) {
 function bulkBlocks(kib: number) {
   if (kib === 0) return []
   const faq = createInstalledDefaultBlock("faq-simple") as {
+    primary: { heading: string }
     items: Array<Record<string, unknown>>
   }
+  faq.primary.heading = JSON.stringify(
+    buildPMDocForContract("Questions and answers", {
+      contract: "title", heading: { role: "blockTitle" },
+    })
+  )
   faq.items = Array.from({ length: 12 }, (_, index) => ({
     question: `Q${index} ${"x".repeat(Math.floor((kib * 1024) / 12))}`,
-    answer: JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }),
+    answer: JSON.stringify({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "See the details above." }] }],
+    }),
   }))
   return [faq]
 }

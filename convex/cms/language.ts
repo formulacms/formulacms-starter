@@ -58,6 +58,7 @@ import {
   extendCarryDecisionDigest,
 } from "../lib/language/carryDecisionDigest"
 import { crossedReserve } from "../lib/language/impactPreview"
+import { configuredSiteAddress } from "../lib/language/lifecycle"
 import {
   mergedSeoForProjection,
   recordLegacyLocalePatch,
@@ -2652,9 +2653,11 @@ async function assertMenusReady(
   ctx: MutationCtx,
   transition: Transition
 ): Promise<void> {
+  const settings = await ctx.db.query("siteSettings").first()
+  const siteUrl = configuredSiteAddress(settings?.siteUrl)
   for (const menu of await liveMenus(ctx)) {
     try {
-      validateCanonicalMenuForLocale(menu.nav, transition.targetLocale)
+      validateCanonicalMenuForLocale(menu.nav, transition.targetLocale, siteUrl)
     } catch {
       fail("LANGUAGE_TRANSITION_MENU_TEXT_MISSING")
     }

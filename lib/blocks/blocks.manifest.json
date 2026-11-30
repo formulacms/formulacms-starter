@@ -1,5 +1,13 @@
 [
   {
+    "type": "contact-form",
+    "label": "Contact Form",
+    "description": "Contact details and a form for visitor messages.",
+    "icon": "Mail",
+    "group": "forms",
+    "origin": "user"
+  },
+  {
     "type": "faq-simple",
     "label": "FAQ Simple",
     "description": "Section heading with an expandable accordion of FAQ items.",

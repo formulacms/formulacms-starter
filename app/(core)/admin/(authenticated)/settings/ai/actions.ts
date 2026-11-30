@@ -1,6 +1,7 @@
 "use server"
 
 import { refresh } from "next/cache"
+import { JOB_ASSISTANT } from "@/lib/ai/task-profiles"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthMutation } from "@/lib/auth/server"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
@@ -61,7 +62,7 @@ async function requireLocalToolRequest(): Promise<void> {
 }
 
 /** The assistants whose local tool choice Convex also knows (its marker). */
-const MARKED_ASSISTANTS = ["writing", "translation"] as const
+const MARKED_ASSISTANTS = [JOB_ASSISTANT.write, JOB_ASSISTANT.translation, "writing"] as const
 
 const SAVE_LOCK = Symbol.for("formulacms.localToolChoiceSave")
 /**

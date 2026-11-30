@@ -21,6 +21,7 @@ export type CoverageFixture = {
   id: string
   block: CoverageBlock
   expectedPaths: string[]
+  pageHeading?: string
 }
 const canonical = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
 function put(
@@ -294,6 +295,10 @@ export function createCoverageFixtures(
       )
     inspect(descriptor.primary, block.primary, "primary")
     if (descriptor.items) inspect(descriptor.items, block.items, "items")
-    return { id, block, expectedPaths }
+    const pageHeading = descriptor.opensPage
+      ? descriptor.preview?.pageHeading?.en
+      : undefined
+    if (pageHeading) expectedPaths.push("page.heading")
+    return { id, block, expectedPaths, ...(pageHeading ? { pageHeading } : {}) }
   })
 }

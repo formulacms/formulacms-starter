@@ -95,6 +95,10 @@ const SAFE_ERROR_COPY: Partial<
     message: "The selected local AI subscription has no available quota.",
     nextAction: "check-provider-quota",
   },
+  MODEL_UNAVAILABLE: {
+    message: "This model is no longer available.",
+    nextAction: "choose-supported-input",
+  },
   UNSUPPORTED_CAPABILITY: {
     message: "The selected local AI CLI does not support the requested capability.",
     nextAction: "choose-supported-input",

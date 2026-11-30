@@ -49,8 +49,13 @@ export async function BlockSimDevPage({
 
   const outline = resolvePageOutline({
     blocks: [block],
+    pageHeading: (
+      blockDefs[type as BlockType] as {
+        preview?: { pageHeading?: Record<string, string> }
+      }
+    ).preview?.pageHeading?.[ctx.locale],
     locale: ctx.locale,
-    mode: bare !== "thumb" && opening === "1" ? "lead-or-fallback" : "section",
+    mode: bare !== "thumb" && opening === "1" ? "page" : "section",
   })
   if (bare === "thumb") {
     const presentationCatalog = await readBlockPresentationCatalog()
@@ -60,7 +65,7 @@ export async function BlockSimDevPage({
         className="flex min-h-screen flex-col items-center justify-center bg-background"
       >
         <div className="mx-auto w-full max-w-[960px]">
-          {!outline.leadBlockId && <h1 className="sr-only">{type}</h1>}
+          {!outline.openerBlockId && <h1 className="sr-only">{type}</h1>}
           <BlockList
             blocks={[block]}
             ctx={{ ...ctx, presentationCatalog }}
@@ -98,7 +103,7 @@ export async function BlockSimDevPage({
             layer could only derive the root as the leaves' lowest common
             ancestor, which lands on the inner content div and leaves the
             renderer root unselectable. */}
-        {!outline.leadBlockId && <h1 className="sr-only">{type}</h1>}
+        {!outline.openerBlockId && <h1 className="sr-only">{type}</h1>}
         <SimSampleFrame
           seed={block}
           context={ctx}

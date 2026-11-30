@@ -70,9 +70,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => vi.fn(async () => true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock()
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -148,7 +151,7 @@ function mount(options: {
         sharedDraftGeneration: 4,
         locales: options.entries.map((entry) => ({
           draftGeneration: 2,
-          publicGeneration: 1,
+          publicGeneration: entry.state === "published" ? 1 : 0,
           releaseGeneration: 1,
           ...entry,
         })),

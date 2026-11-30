@@ -298,3 +298,8 @@ test("committed off state withholds Languages optional controls", () => {
   expect(screen.queryByRole("button", { name: "Language to add" })).not.toBeInTheDocument()
   expect(screen.getByRole("heading", { name: "Languages" })).toBeInTheDocument()
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

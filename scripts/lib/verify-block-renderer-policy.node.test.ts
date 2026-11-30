@@ -10,9 +10,22 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { expect, test } from "vitest"
+import { afterAll, expect, test } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { readRegisteredVerificationCatalog } from "@/lib/blocks/authoring/verification-catalog"
+import { rmSync as removeTempDirectory } from "node:fs"
+
+// Own every fixture created in this file, including assertion/setup failures.
+const tempDirectories: string[] = []
+function trackTempDirectory(directory: string): string {
+  tempDirectories.push(directory)
+  return directory
+}
+afterAll(() => {
+  for (const directory of tempDirectories.splice(0).reverse()) {
+    removeTempDirectory(directory, { recursive: true, force: true })
+  }
+})
 
 const fields: Record<string, string> = {
   "contact-form": "primary.body",
@@ -61,7 +74,7 @@ function mutate(source: string, field: string, family: Family): string {
 }
 
 async function sourceCli(type: string, relative: string, family?: Family) {
-  const root = mkdtempSync(join(tmpdir(), "rf4d-source-policy-"))
+  const root = trackTempDirectory(mkdtempSync(join(tmpdir(), "rf4d-source-policy-")))
   const defaultSource = `components/blocks/${type}.tsx`
   const catalog = await readRegisteredVerificationCatalog()
   const sources = new Set([
@@ -121,7 +134,6 @@ for (const profileRow of INSTALLED_BLOCK_TYPES.flatMap((type) =>
 
 test.each(
   [
-    "components/blocks/presentations/hero-with-image-centered.tsx",
     "scripts/starter/overlay/components/blocks/hero-with-image.tsx",
   ].filter((relative) => existsSync(resolve(relative)))
 )(

@@ -3,6 +3,7 @@
 import { usePageAddressMessages } from "@/lib/admin/page-address-messages"
 
 import {
+  useId,
   useEffect,
   useRef,
   useState,
@@ -22,7 +23,7 @@ import { useRouter } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import { RotateCcw, Trash2 } from "lucide-react"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 import { api } from "@/convex/_generated/api"
 import type { Doc } from "@/convex/_generated/dataModel"
@@ -164,6 +165,7 @@ type Row = {
   meta: ReactNode
   preview?: string
   pending: boolean
+  deleteDisabledReason?: string
 }
 
 function TrashRows({
@@ -217,6 +219,7 @@ function TrashRows({
       : picked.length === selectable.length
         ? true
         : "indeterminate"
+  const deleteDisabledReason = rows.find((row) => picked.includes(row.id) && row.deleteDisabledReason)?.deleteDisabledReason
   const toggleRow = (id: string) =>
     setSelected(
       picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id]
@@ -253,7 +256,8 @@ function TrashRows({
               onClick={() => onRestore(picked)}
             />
             <DeleteButton
-              disabled={picked.length === 0}
+              disabled={picked.length === 0 || !!deleteDisabledReason}
+              reason={deleteDisabledReason}
               label={t("deleteSelected", { count: picked.length })}
               onClick={() => onBarDelete(picked)}
             />
@@ -318,7 +322,8 @@ function TrashRows({
                     onClick={() => onRestore([row.id])}
                   />
                   <DeleteButton
-                    disabled={row.pending}
+                    disabled={row.pending || !!row.deleteDisabledReason}
+                    reason={row.deleteDisabledReason}
                     onClick={() => onDelete(row.id)}
                   />
                 </div>
@@ -361,23 +366,31 @@ function DeleteButton({
   onClick,
   disabled,
   label,
+  reason,
 }: {
   onClick: () => void
   disabled?: boolean
+  reason?: string
   label?: string
 }) {
+  const reasonId = useId()
   const t = useTranslations("inventory.trash")
   return (
+    <>
     <Button
       type="button"
       variant="destructive"
       size="sm"
       disabled={disabled}
+      title={reason}
+      aria-describedby={reason ? reasonId : undefined}
       onClick={onClick}
     >
       <Trash2 data-icon="inline-start" />
       {label ?? t("delete")}
     </Button>
+    {reason && <span id={reasonId} className="sr-only">{reason}</span>}
+    </>
   )
 }
 
@@ -450,7 +463,9 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
   const convex = useConvex()
   const confirm = useConfirm()
   const names = useNames()
-  const defaultLocale = useQuery(api.cms.settings.getSiteConfig)?.defaultLocale
+  const homeDeleteReasonId = useId()
+  const siteConfig = useQuery(api.cms.settings.getSiteConfig)
+  const defaultLocale = siteConfig?.defaultLocale
   const addressMessages = usePageAddressMessages(defaultLocale ?? "en")
   const authority = useQuery(api.cms.publication.getAdminAuthority)
   const snapshotItems = usePaginatedQuery(
@@ -811,6 +826,7 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
         title: row.title,
         titleLocale: row.titleLocale,
         pending: pendingIds.includes(page._id),
+        deleteDisabledReason: page._id === siteConfig?.homePageId ? t("homeNoDelete") : undefined,
         meta: (
           <>
             <RowUrlName value={row.slug} locale={row.slugLocale} />
@@ -827,6 +843,9 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
 
   return (
     <div className="space-y-3">
+      {stalled.some((page) => page._id === siteConfig?.homePageId) && (
+        <span id={homeDeleteReasonId} className="sr-only">{t("homeNoDelete")}</span>
+      )}
       {stalled.map((page) => (
         <AmberNotice key={page._id} testId={`stalled-${page._id}`}>
           {t("deleteStopped", { title: titleOf(page) })}{" "}
@@ -835,7 +854,9 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
             variant="outline"
             size="sm"
             className="ml-1"
-            disabled={pendingIds.includes(page._id)}
+            disabled={pendingIds.includes(page._id) || page._id === siteConfig?.homePageId}
+            title={page._id === siteConfig?.homePageId ? t("homeNoDelete") : undefined}
+            aria-describedby={page._id === siteConfig?.homePageId ? homeDeleteReasonId : undefined}
             onClick={() => void deletePages([page])}
           >
             {t("retryDelete")}

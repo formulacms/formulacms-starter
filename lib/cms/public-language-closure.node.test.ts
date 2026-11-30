@@ -138,7 +138,6 @@ describe("M05 M20 public copy for every supported locale", () => {
     for (const path of [
       "app/(public)/[locale]/not-found.tsx",
       "app/(public)/[locale]/error.tsx",
-      "app/(public)/[locale]/loading.tsx",
     ]) {
       const source = read(path)
       expect(source, path).toContain("usePresentationLocale()")

@@ -8,6 +8,7 @@
     "emailDelivery": "unconfigured"
   },
   "blocks": [
+    "contact-form",
     "faq-simple",
     "features-icon-grid",
     "hero-agency",

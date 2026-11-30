@@ -5,6 +5,7 @@
  */
 
 export type DefinitionRule =
+  | "module-requirement"
   | "key-mismatch"
   | "duplicate-type"
   | "reserved-field"

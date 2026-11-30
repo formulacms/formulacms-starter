@@ -6,11 +6,14 @@ import { AGENTS, languageName } from "@/convex/lib/agents/registry"
 import {
   assembleOutline,
   buildPageOutlineGenerationInput,
+  pageCreatorBlockTypes,
   type PageOutline,
 } from "@/convex/lib/agents/contentWriterContract"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { fetchAuthAction } from "@/lib/auth/server"
-import { prependAssistantInstructions } from "@/lib/ai/task-profiles"
+import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { ConvexError } from "convex/values"
+import { prependAssistantInstructions, assistantInstructionsForProfile } from "@/lib/ai/task-profiles"
 import { createLocalAccounting } from "@/lib/ai/local-accounting"
 import type {
   GenerationErrorCategory,
@@ -290,6 +293,7 @@ export async function runSelectedLocalEngine<T>(
 const MAX_OUTLINE_BRIEF_CHARS = 2_000
 
 export interface PageOutlineArgs {
+  readonly pageType: ContentType
   readonly brief: string
   readonly locale: string
 }
@@ -303,6 +307,9 @@ export function validatePageOutlineArgs(
     throw new Error("Page-outline input must be an object.")
   }
   const raw = input as Record<string, unknown>
+  if (typeof raw.pageType !== "string" || !Object.hasOwn(contentTypeDefs, raw.pageType)) throw new Error("Unknown content type.")
+  if (!contentTypeDefs[raw.pageType as ContentType].capabilities.aiPageCreation)
+    throw new ConvexError({ code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: raw.pageType })
   if (typeof raw.brief !== "string") {
     throw new Error("brief must be a string")
   }
@@ -332,6 +339,7 @@ export async function runPageOutlineLocally(
     readonly effort?: ReasoningEffort
   }
 ): Promise<PageOutline> {
+  validatePageOutlineArgs(args)
   assertLocalDevelopment("Development-lane page outline")
   const preflight = await fetchAuthAction(
     api.agents.localGeneration.preflight,
@@ -340,12 +348,15 @@ export async function runPageOutlineLocally(
   if (!preflight.userPromptTemplate) {
     throw new Error("Content generation prompt configuration is unavailable.")
   }
+  const blockTypes = pageCreatorBlockTypes(preflight.archivedBlockTypes ?? [])
   const generationInput = buildPageOutlineGenerationInput({
-    systemTemplate: AGENTS.content.defaultSystemPrompt,
+    systemTemplate: AGENTS["page-creator"].defaultSystemPrompt,
     userTemplate: preflight.userPromptTemplate,
     language: languageName(args.locale),
     brief: args.brief,
     brandVoice: preflight.brandVoice ?? undefined,
+    blockTypes,
+    contentTypeLabel: contentTypeDefs[args.pageType].label.singular,
   })
   const briefHash = createHash("sha256").update(args.brief).digest("hex")
   return runSelectedLocalEngine(
@@ -354,7 +365,8 @@ export async function runPageOutlineLocally(
     async (engine, validateGeneration) => {
       const generation = await engine.generate({
         ...generationInput,
-        instructions: prependAssistantInstructions(
+        instructions: assistantInstructionsForProfile(
+          "page-creation",
           preflight.assistantInstructions,
           generationInput.instructions
         ),
@@ -365,7 +377,7 @@ export async function runPageOutlineLocally(
       validateGeneration(generation)
       let value: PageOutline
       try {
-        value = assembleOutline(generation.text)
+        value = assembleOutline(generation.text, blockTypes)
       } catch (error) {
         throw generationResultFailure(error, generation, "INVALID_OUTPUT")
       }

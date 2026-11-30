@@ -36,7 +36,6 @@ vi.mock("@/components/ui/select", async () => {
       React.createElement(
         "select",
         {
-          "aria-label": "Admin language",
           value,
           disabled,
           onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
@@ -75,14 +74,14 @@ describe("account admin language picker", () => {
         .map((option) => option.getAttribute("value"))
     ).toEqual(["en", "fr"])
     expect(
-      screen.getByRole("combobox", { name: "Admin language" })
+      screen.getByRole("combobox")
     ).toHaveValue("en")
     expect(mocks.setAdminLocale).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByRole("combobox", { name: "Admin language" }), {
+    fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "fr" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: en.settings.account.ok })
+      screen.getByRole("button", { name: en.settings.common.save })
     )
     await waitFor(() =>
       expect(mocks.setAdminLocale).toHaveBeenCalledWith({ locale: "fr" })
@@ -90,3 +89,8 @@ describe("account admin language picker", () => {
     expect(mocks.refresh).toHaveBeenCalled()
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

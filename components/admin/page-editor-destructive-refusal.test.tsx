@@ -10,9 +10,9 @@ import fr from "@/messages/admin/fr.json"
 import type { Page } from "./page-editor/lib/types"
 
 const mocks = vi.hoisted(() => ({
-  confirm: vi.fn(async () => true),
-  convex: { query: vi.fn(async () => []) },
-  refusalCode: "PAGE_SOFT_DELETE_MENU_REFERENCE",
+  confirm: vi.fn<(_options: unknown) => Promise<boolean>>(async () => true),
+  convex: { query: vi.fn<(_reference?: unknown) => Promise<unknown>>(async () => []) },
+  refusalCode: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
   routerPush: vi.fn(),
   toastError: vi.fn(),
   archive: vi.fn(),
@@ -83,9 +83,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: vi.fn(),
@@ -165,21 +168,30 @@ describe("PageEditor destructive refusals", () => {
     expect(mocks.archive).not.toHaveBeenCalled()
   })
 
+  it("offers an inert, described Trash action for the home page", async () => {
+    render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} routeHomePageId={pageId} />)
+    fireEvent.pointerDown(screen.getByRole("button", { name: en.editor.page.moreActions }), { button: 0, ctrlKey: false })
+    const trash = await screen.findByRole("menuitem", { name: en.pages.list.actions.moveToTrash })
+    expect(trash).toHaveAttribute("aria-disabled", "true")
+    expect(trash).toHaveAccessibleDescription(en.pages.list.actions.homeNoTrash)
+    fireEvent.click(trash)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])("Archive describes navigation only with live membership (%s)", async (inLiveMenu) => {
+    mocks.convex.query.mockImplementation(async (reference) => getFunctionName(reference as never) === "cms/menuMembership:isPageInLiveMenu" ? inLiveMenu : [])
+    render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} />)
+    fireEvent.pointerDown(screen.getByRole("button", { name: en.editor.page.moreActions }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole("menuitem", { name: en.editor.page.archive }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    const options = mocks.confirm.mock.calls[0]![0] as { description: string }
+    expect(options.description.split("\n")).toEqual([
+      en.pages.list.archiveDialog.description,
+      ...(inLiveMenu ? [en.pages.list.archiveDialog.menuLink] : []),
+    ])
+  })
+
   it.each([
-    {
-      locale: "en" as const,
-      code: "PAGE_SOFT_DELETE_MENU_REFERENCE",
-      pageType: "page" as const,
-      expected:
-        "This page is still used in a live menu. Remove the menu link, then try again.",
-    },
-    {
-      locale: "fr" as const,
-      code: "PAGE_SOFT_DELETE_MENU_REFERENCE",
-      pageType: "page" as const,
-      expected:
-        "Cette page est encore utilisée dans un menu actif. Retirez le lien du menu, puis réessayez.",
-    },
     {
       locale: "en" as const,
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",

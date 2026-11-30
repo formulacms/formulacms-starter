@@ -72,8 +72,8 @@ importers:
         specifier: 2.4.0
         version: 2.4.0
       '@opencoredev/email-sdk':
-        specifier: 3.0.1
-        version: 3.0.1(ai@7.0.177(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 3.1.0
+        version: 3.1.0(ai@7.0.177(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@openrouter/ai-sdk-provider':
         specifier: ^3.1.0
         version: 3.1.0(ai@7.0.177(zod@4.6.7))(zod@4.6.7)
@@ -1499,8 +1499,8 @@ packages:
     resolution: {integrity: sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==}
     engines: {node: '>=12.4.0'}
 
-  '@opencoredev/email-sdk@3.0.1':
-    resolution: {integrity: sha512-GkMqq0QX3qhyPE1Mqgw3VxBMXJAte8qtXhkVhoNuBB/CfhwsKR9nRZ5TMfWdeXjtP3w3KURWd5G9q9fI0QM3Hw==}
+  '@opencoredev/email-sdk@3.1.0':
+    resolution: {integrity: sha512-trIxstDPYaWoy7TpNp1PHB2nwKydQimQ5T67Fo6nz+5uZs4Ebvl2Yd9xWk6HFpqAl0Bi1ivq1a5twUao69VAHw==}
     engines: {bun: '>=1.1.0', node: '>=20.0.0'}
     hasBin: true
     peerDependencies:
@@ -7695,7 +7695,7 @@ snapshots:
 
   '@nolyfill/is-core-module@1.0.39': {}
 
-  '@opencoredev/email-sdk@3.0.1(ai@7.0.177(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@opencoredev/email-sdk@3.1.0(ai@7.0.177(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       nodemailer: 10.6.0
     optionalDependencies:

@@ -1,9 +1,9 @@
 import { blockProfile } from "@/test-utils/block-profile"
-import { beforeAll, describe, expect, test } from "vitest"
+import { beforeAll, describe, expect, test, vi } from "vitest"
 import { blockAuthoringContractState } from "./authoringState"
+import * as authoringState from "./authoringState"
 import { digestLocalePublicationCandidate } from "../publishing/localeCandidate"
 import {
-  HERO_PRESENTATION_CONTRACT_SHA256,
   readBlockPresentationCatalog,
   resolveBlockPresentation,
   blockPresentationCatalogRevision,
@@ -35,8 +35,11 @@ function changedEntry(
     >
   >
 ) {
+  const entries = catalog.entries.some((entry) => entry.type === hero && entry.id === id)
+    ? catalog.entries
+    : [...catalog.entries, { ...catalog.entries.find((entry) => entry.type === hero && entry.id === "default")!, id, label: "Test style" }]
   return changedCatalog({
-    entries: catalog.entries.map((entry) =>
+    entries: entries.map((entry) =>
       entry.type === hero && entry.id === id ? { ...entry, ...changes } : entry
     ),
   })
@@ -58,21 +61,15 @@ function request(
 }
 
 describe("owned source presentation catalog", () => {
-  test("pins the exact existing Hero serialization without React or renderer values", blockProfile([]), async () => {
+  test("every installed Default carries its live descriptor digest", blockProfile([]), async () => {
     const descriptors = JSON.parse(blockAuthoringContractState().contracts)
-    expect(
-      await digestLocalePublicationCandidate(JSON.stringify(descriptors[hero]))
-    ).toBe(HERO_PRESENTATION_CONTRACT_SHA256)
-    expect(catalog.contractDigests[hero]).toBe(
-      HERO_PRESENTATION_CONTRACT_SHA256
-    )
-    expect(
-      catalog.entries
-        .filter((entry) => entry.type === hero)
-        .map((entry) => entry.id)
-    ).toEqual(["default", "centered"])
-    for (const entry of catalog.entries.filter((entry) => entry.type === hero))
-      expect(entry.contractSha256).toBe(catalog.contractDigests[hero])
+    for (const type of catalog.installedTypes) {
+      const digest = await digestLocalePublicationCandidate(JSON.stringify(descriptors[type]))
+      expect(catalog.contractDigests[type]).toBe(digest)
+      expect(catalog.entries.filter((entry) => entry.type === type)).toEqual([
+        expect.objectContaining({ id: "default", contractSha256: digest }),
+      ])
+    }
     expect(JSON.parse(JSON.stringify(catalog))).toEqual(catalog)
     expect(Object.isFrozen(catalog)).toBe(true)
     expect(Object.isFrozen(catalog.entries[0])).toBe(true)
@@ -94,7 +91,7 @@ describe("owned source presentation catalog", () => {
     expect(relabeled.revision).not.toBe(catalog.revision)
     expect(
       relabeled.entries.find((entry) => entry.id === "centered")?.contractSha256
-    ).toBe(HERO_PRESENTATION_CONTRACT_SHA256)
+    ).toBe(catalog.contractDigests[hero])
     expect(
       resolveBlockPresentation(
         relabeled,
@@ -106,7 +103,7 @@ describe("owned source presentation catalog", () => {
     })
   })
 
-  test.each(["default", "centered"])(
+  test.each(["default"])(
     "accepts an active installed compatible Hero %s at the current revision", blockProfile(["hero-with-image"]),
     (id) => {
       for (const intent of [
@@ -128,7 +125,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("RF5 repinned Hero keeps omitted identity for new, existing and historical use", blockProfile(["hero-with-image"]), () => {
+  test("live Default keeps omitted identity for new, existing and historical use", blockProfile(["hero-with-image"]), () => {
     for (const intent of ["new-assignment", "existing", "historical"] as const)
       expect(resolveBlockPresentation(catalog, request(intent))).toMatchObject({
         status: "resolved",
@@ -311,44 +308,55 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test.each(["field-label", "default", "preview", "hint"])(
-    "conservatively invalidates the pair after exact descriptor %s drift", blockProfile(["hero-with-image"]),
+  test.each(["field-label", "default", "preview", "hint", "placeholder"])(
+    "Default follows live descriptor %s edits without a pin",
+    blockProfile(["hero-with-image"]),
     async (kind) => {
-      const descriptors = JSON.parse(blockAuthoringContractState().contracts)
+      const state = blockAuthoringContractState()
+      const descriptors = JSON.parse(state.contracts)
       const descriptor = descriptors[hero]
       if (kind === "field-label")
-        descriptor.primary.config.fields.title.config.label = "Changed label"
+        descriptor.primary.config.fields.description.config.label = "Changed label"
       if (kind === "default")
-        descriptor.primary.default.title = "Changed default"
+        descriptor.primary.default.description = "Changed default"
       if (kind === "preview")
-        descriptor.preview.primary.title = "Changed preview"
+        descriptor.preview.primary.description = "Changed preview"
       if (kind === "hint") descriptor.aiHint.purpose = "Changed purpose"
-      const nextDigest = await digestLocalePublicationCandidate(
-        JSON.stringify(descriptor)
-      )
-      expect(nextDigest).not.toBe(HERO_PRESENTATION_CONTRACT_SHA256)
-      const changed = await changedCatalog({
-        contractDigests: { ...catalog.contractDigests, [hero]: nextDigest },
-      })
-      expect(
-        resolveBlockPresentation(
-          changed,
-          request("new-assignment", changed, "centered")
+      if (kind === "placeholder")
+        descriptor.primary.config.fields.description.config.placeholder =
+          "Owner placeholder"
+      const spy = vi
+        .spyOn(authoringState, "blockAuthoringContractState")
+        .mockReturnValue({ ...state, contracts: JSON.stringify(descriptors) })
+      try {
+        const changed = await readBlockPresentationCatalog()
+        expect(changed.contractDigests[hero]).not.toBe(
+          catalog.contractDigests[hero]
         )
-      ).toMatchObject({
-        status: "refused",
-        reason: "contract-incompatible",
-      })
-      expect(
-        resolveBlockPresentation(
-          changed,
-          request("existing", changed, "centered")
-        )
-      ).toMatchObject({
-        status: "refused",
-        reason: "fallback-unavailable",
-        requestedReason: "contract-incompatible",
-      })
+        expect(
+          changed.entries.find(
+            (entry) => entry.type === hero && entry.id === "default"
+          )?.contractSha256
+        ).toBe(changed.contractDigests[hero])
+        expect(
+          resolveBlockPresentation(
+            changed,
+            request("existing", changed, "default")
+          )
+        ).toMatchObject({ status: "resolved", resolvedId: "default" })
+        expect(
+          resolveBlockPresentation(
+            changed,
+            request("existing", changed, "centered")
+          )
+        ).toMatchObject({
+          status: "fallback",
+          resolvedId: "default",
+          reason: "presentation-missing",
+        })
+      } finally {
+        spy.mockRestore()
+      }
     }
   )
 

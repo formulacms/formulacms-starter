@@ -9,7 +9,7 @@ import { useState } from "react"
 import { validate } from "convex-helpers/validators"
 import { button, list } from "@/convex/lib/blocks"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import {
   Copy,
   Loader2,

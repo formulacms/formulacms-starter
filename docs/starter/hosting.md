@@ -4,7 +4,7 @@ Vercel serves the Next.js app and Convex runs the backend. Start from the folder
 
 ## What you need
 
-- A Vercel account and the Vercel CLI: `pnpm i -g vercel`.
+- A Vercel account and the Vercel CLI 64.6.0 or later: `pnpm i -g vercel`.
 - A Convex account.
 - A project name for both services, for example `my-site`. Use lowercase letters, digits and hyphens. This page uses `my-site`; replace it everywhere.
 
@@ -95,16 +95,33 @@ The pages and media you made on your computer stay there. The hosted site starts
 
     These two are public addresses, so they are not secret, and the Vercel warning that visitors can see them is expected.
 
-11. Create the two secrets. This block makes a new value for each secret, sets it on both sides and prints nothing. The hosted site uses new values, not the ones in `.env.local`.
+11. Create the two secrets once for this fresh hosted site. Each value goes to both services over stdin. CLI output is captured so values cannot appear in terminal output, even on failure. Run from the linked site folder; `--prod` must select this site's Convex production deployment.
 
     ```bash
-    for NAME in CONTACT_IP_PROOF_SECRET REVALIDATE_SECRET; do
-      V="$(openssl rand -hex 32)"
-      printf '%s' "$V" | pnpm exec convex env set "$NAME" --prod
-      printf '%s' "$V" | vercel env add "$NAME" production --sensitive --force --yes
-      unset V
-    done
+    node --input-type=module <<'NODE'
+    import { randomBytes } from "node:crypto"
+    import { spawnSync } from "node:child_process"
+
+    for (const name of ["CONTACT_IP_PROOF_SECRET", "REVALIDATE_SECRET"]) {
+      const value = randomBytes(32).toString("hex")
+      const commands = [
+        ["pnpm", ["exec", "convex", "env", "set", name, "--prod"]],
+        ["vercel", ["env", "add", name, "--environment", "production", "--type", "secret", "--force", "--yes"]],
+      ]
+      for (const [command, args] of commands) {
+        const result = spawnSync(command, args, {
+          input: value,
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+        if (result.error || result.status !== 0) {
+          throw new Error(`${command} failed setting ${name}; fix CLI access and rerun this whole block before deploying.`)
+        }
+      }
+    }
+    NODE
     ```
+
+    This replaces both production secrets. If it fails, fix CLI access and rerun the whole block before deploying. Keep existing values on an established site unless deliberately rotating them. This uses the same pairing as local setup; see [operations](operations.md#required-environment) and the [Vercel](https://vercel.com/docs/cli/env) and [Convex](https://docs.convex.dev/cli/overview#read-and-write-environment-variables) command references.
 
 12. Set the owner setup code on production. Copy the printed code.
 

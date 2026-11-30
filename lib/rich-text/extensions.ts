@@ -21,13 +21,15 @@ import Subscript from "@tiptap/extension-subscript"
 import Superscript from "@tiptap/extension-superscript"
 import Code from "@tiptap/extension-code"
 import Link from "@tiptap/extension-link"
-import type { Extensions } from "@tiptap/core"
+import type { Extensions, JSONContent } from "@tiptap/core"
+import { toFieldShape } from "@/convex/lib/richtext/shape"
 import {
   PROFILE_SPECS,
   type RichTextProfile,
 } from "@/convex/lib/richtext/profiles"
 import {
   contractSpec,
+  resolveFieldContract,
   type FieldContract,
 } from "@/convex/lib/richtext/contracts"
 
@@ -138,4 +140,37 @@ function extensionsForSpec(
   if (marks.has("link")) exts.push(ConfiguredLink)
 
   return exts
+}
+
+/**
+ * Shared authoring seed: a PM doc object or legacy HTML. Keep stored nodes and
+ * attributes; rendering normalization and public link resolution are read-only.
+ */
+export function toEditorContent(
+  value: string,
+  profile: RichTextProfile,
+  contract?: FieldContract
+): JSONContent | string {
+  if (!value) return ""
+  try {
+    const parsed = JSON.parse(value)
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      (parsed as { type?: unknown }).type === "doc"
+    ) {
+      // A title is shaped by its own contract first (links removed, blocks
+      // joined by breaks), so the editor and the parent agree on its bytes.
+      const shaped =
+        contract === "title"
+          ? toFieldShape(resolveFieldContract("title"), value).value
+          : value
+      return JSON.parse(
+        toFieldShape(resolveFieldContract(profile), shaped).value
+      )
+    }
+  } catch {
+    // not JSON — fall through and treat as legacy HTML
+  }
+  return value
 }

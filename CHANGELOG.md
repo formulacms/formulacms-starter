@@ -7,6 +7,192 @@ Fixed. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.3
+
+0.5.3 supports fresh installs only; there is no upgrade path from 0.5.2.
+Start a new site and a new Convex deployment from v0.5.3. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.2 to 0.5.3 hop as
+unsupported and exits 1.
+
+### Added
+
+- Optional Form and Inbox modules for contact messages. Form and Inbox may
+  change before version 1.0. <!-- #241 -->
+- A Contact Form block. Visitors can send it in English and French, with or
+  without JavaScript, and the messages appear in the Inbox. Refused,
+  throttled and spam-trap sends store nothing. <!-- #241 -->
+- Optional SMTP and Resend modules send email. Each one needs the Email
+  module. <!-- #242 -->
+- In the Inbox, Send again resends a notification that failed or was not
+  sent. Delete removes one message. <!-- #243 -->
+- Duplicate, in the Content list row menu and the page editor's More menu,
+  creates an unpublished copy of a page with all its languages. <!-- #228 #229 -->
+- Every page has a Heading and a Title. The Heading is the page's main
+  heading; you edit it in the page header, the Settings panel or the
+  preview. The Title is the browser tab title; when it is empty, the tab
+  shows the Heading and the site name. <!-- #234 -->
+- You can write every block text field in the preview, including long rich
+  text. A toolbar row above the preview adds Bold and
+  Strikethrough. With the keyboard, Tab reaches an Edit button for each
+  block. <!-- #237 -->
+- When Publish is off, a line under it names the first missing field, and
+  "Go to field" opens that field. <!-- #244 -->
+- An external menu link can have its own address in French. When it is
+  empty, the English address is used. <!-- #226 -->
+- On a phone, the page editor's More menu has "Copy content between
+  languages". <!-- #239 -->
+- Page creator: "Create with Page creator" on New page and New landing page,
+  with its own card in Settings > AI. Accept refuses a section that still
+  misses required text. <!-- #246 -->
+
+### Changed
+
+- Contact forms trust client IPs only on Vercel or behind explicitly configured
+  self-hosted proxies (`FORMULACMS_TRUSTED_PROXY_HOPS` in the Next.js server
+  environment). Otherwise only the site-wide rate limit applies. <!-- #241 -->
+- Email is now an optional module. Form and Inbox need it. Turning Email off
+  first asks you to turn off the modules that need it. <!-- #242 -->
+- On a new site, the Email, SMTP, Resend, Inbox and Form modules start
+  switched off. Turn them on in Settings > Modules. <!-- #241 #242 -->
+- Settings > Email chooses one provider, SMTP or Resend. With none active,
+  the Console fallback sends nothing and the Inbox says so. "Test passed"
+  shows after a passing test. <!-- #242 -->
+- A reply to a contact notification goes to the visitor. The notification
+  uses the site's default language, with English as the fallback.
+  <!-- #243 -->
+- The server refuses Publish when a page has an empty Heading, no address,
+  an empty required field, a placeholder image, or a link to a page that is
+  missing, unpublished or archived. <!-- #245 -->
+- Move to Trash is offered on every page except the home page. Trash
+  removes the page's links from every menu in every language, and Restore
+  does not bring them back. <!-- #222 -->
+- The home page cannot be unpublished, archived, trashed or deleted. Each
+  control is greyed out and shows why. <!-- #222 -->
+- An unpublished language version answers 404 in that language, also when
+  it shares the English address. Your own redirects still apply.
+  <!-- #226 -->
+- A link in page text to a page that is not public in the reader's language
+  shows as plain text. It becomes a link again when that page is public.
+  <!-- #222 -->
+- An address on your own site pasted into a menu item becomes an internal
+  link that follows the page when its address changes. <!-- #226 -->
+- Menu fields refuse unsafe addresses, such as `javascript:` links, while
+  you type or paste. The server refuses them too. <!-- #226 -->
+- Redirects lead only to your own published pages. A redirect cannot start
+  at a published address or at the home page. <!-- #226 -->
+- AI controls stay visible but disabled, with the reason, when the AI module
+  is off or the assistant is not ready. <!-- #227 -->
+- The AI model list is shorter and searchable. "Check for new models" shows
+  its result, also for Claude Code and Codex. <!-- #227 -->
+- Keyboard focus is clearly visible. Text fields, placeholder text and
+  status colours meet contrast targets. Error messages stay until you close
+  them; success messages close after 5 seconds. <!-- #236 -->
+- Settings > General keeps its title and Save at the top while you scroll.
+  <!-- #235 -->
+- The page readiness button shows a short label, such as "2 warnings".
+  <!-- #235 -->
+- The switches in Settings > Modules keep one "Enabled" label. <!-- #231 -->
+- The Account language button says "Save". <!-- #239 -->
+- The Remove language dialog says what happens to each list and shows
+  readable menu paths. <!-- #229 -->
+
+### Fixed
+
+- Import as draft saves the imported text with the page. <!-- #232 -->
+- A save that the server accepted is kept when you switch language during
+  the save. <!-- #232 -->
+- Public pages show their full content without JavaScript. <!-- #241 -->
+- After a visitor switches to the default language, the browser no longer
+  reloads linked pages without end. <!-- #241 -->
+- The public footer shows its featured section image. <!-- #231 -->
+- A new site icon or logo reaches public pages. Changes to the site name,
+  contact details, social links and time zone refresh public pages too.
+  <!-- #233 -->
+- A page or menu cannot use an image that is in the Trash, and public pages
+  never show one. <!-- #233 -->
+- Moving a page under a new parent is refused when its new address is
+  already taken in any language. <!-- #233 -->
+- Deleting a page permanently removes its redirects at once. <!-- #222 -->
+- Private preview links stop working after Archive, Trash or removal of
+  their language. <!-- #222 -->
+- The editor of a trashed or deleted page shows "Page not found", with links
+  to Content and Trash. <!-- #222 -->
+- A language version that was never published shows no "Unpublished
+  changes" badge, and its button says "Publish". <!-- #222 -->
+- The language removal preview counts only live pages. <!-- #228 -->
+- The text editor's link picker uses the text's language. Command search
+  finds pages by their title in every language. <!-- #228 -->
+- The site address field refuses a page path, query or login part, with a
+  message that names the fix. <!-- #230 -->
+- Dialogs stay within the screen and keep their buttons in view.
+  <!-- #230 -->
+- Settings > Email names the step still missing before you can send a test
+  email. <!-- #231 #242 -->
+- 404 pages have a title in the visitor's language. <!-- #232 -->
+- The Help button no longer covers the last control of the page editor or
+  the media library. <!-- #235 -->
+- After Copy or Push from another language, the editor waits until the copy
+  lands. <!-- #235 -->
+- Public quotes show the quote marks you typed. <!-- #237 -->
+- The Hero with Image eyebrow and its link wrap on narrow screens instead of
+  being cut off. <!-- #240 -->
+- An image field that still holds the placeholder image looks empty and is
+  marked "Placeholder: replace this image". <!-- #244 -->
+- Publish from the Content list on a page that is not ready shows one
+  message per page, with "Go to field". <!-- #244 -->
+- The editor's unsaved state follows undo. <!-- #234 -->
+- Translation through Claude Code or Codex is refused while the Multilingual
+  module is off. <!-- #227 -->
+- The test email has a plain subject and body. Contact form field labels are
+  translated in the admin. <!-- #247 -->
+
+### Known limits
+
+- When you copy a page from English, the Contact form's text and error
+  messages stay in English until you translate them in the block's fields.
+- The contact form does not yet show a linked list of errors. Without
+  JavaScript, screen readers are not told about errors after the page
+  reloads, because the error count is not yet in the page title and heading.
+  <!-- #241 -->
+- After you change the default language, public pages can show the old
+  language for up to about 3 minutes. <!-- #241 -->
+- The Inbox can show "Sending" without end when a notification outlives its
+  24-hour limit. <!-- #243 -->
+- A contact form sent without JavaScript can lose its result when
+  Multilingual is turned off, or the page address changes, while the visitor
+  has the page open. <!-- #241 -->
+- On an archived page, the editor allows edits, but Save then fails with
+  "This page changed elsewhere". No data is lost. <!-- #237 -->
+- Typing a space at the end of a wrapped line can join two words in the
+  saved text. <!-- #237 -->
+- Save needs a page Heading. The editor does not yet mark required block
+  fields; Publish names the missing field. <!-- #244 -->
+- A block added from the French tab is filled with English sample text.
+  <!-- #244 -->
+- When you move a published page under a new parent, another page can take
+  its new address before you publish again. <!-- #233 -->
+- Make default in Settings > Languages switches the default language at
+  once, without a confirmation. <!-- #245 -->
+- An AI attempt admitted just before a stop can still run once.
+  <!-- #218 -->
+- A page unpublished in every language answers 404.
+- Behind a reverse proxy, do not start the app with `next start -H
+  127.0.0.1`: English pages without a language prefix redirect to
+  themselves. <!-- #230 -->
+- Not in this release: AI placeholders for facts the AI cannot know, and an
+  admin control for changing a single-language site's public language.
+
+### Not tested in this release
+
+- AI with a paid API key, and real email delivery to a mailbox, were not
+  tested for this release.
+- Browsers: tested in Google Chrome only.
+- The starter ships six example blocks. Hero with Image, Rich Text Body and
+  Contact Form were tested in depth; FAQ Simple, Features Icon Grid and Hero
+  Agency got a short check (add, fill, save, publish, read the public page in
+  English and French).
+
 ## 0.5.2
 
 0.5.2 supports fresh installs only; there is no upgrade path from 0.5.1.
@@ -31,7 +217,7 @@ unsupported and exits 1.
 - AI page work stops when its page is archived, trashed or deleted, or its
   target language is removed. <!-- #218 -->
 - The page editor works in production builds. <!-- #221 -->
-- An invalid site address is refused. <!-- C01; merges before release -->
+- An invalid site address is refused. <!-- #223 -->
 - Settings > AI describes the controls that are available, without promising
   editor write, refine or translate controls that are not there. <!-- #219 B06 -->
 - Settings pages have one main landmark for assistive technology.

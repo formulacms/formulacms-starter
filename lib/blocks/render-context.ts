@@ -1,6 +1,8 @@
+import { readBlock } from "@/convex/lib/blocks/identity"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import type { Block } from "@/convex/lib/blocks"
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { collectRelationIds } from "@/convex/lib/blocks/resolve"
 import { cachedCmsRead, CMS_TAGS } from "@/lib/cms/cache"
 import { readInIdGroups } from "@/lib/cms/batched-read"
@@ -18,17 +20,24 @@ import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
  * `isPreview` switches relation-card resolution to include drafts and bypass the
  * Data Cache. Preview link paths also use fresh authenticated reads, including
  * readable draft targets. Public reads retain their version-pinned cache.
+ * Public renders require the stable locale-prefixed publicPath; only previews may omit it.
  */
 export async function buildBlockRenderContext(opts: {
   blocks: Block[]
   renderLocale: string
   presentationLocale?: string
   defaultLocale: string
-  isPreview: boolean
   languageVersion: number
-}): Promise<BlockRenderContext> {
+} & (
+  | { isPreview: true; publicPath?: string }
+  // The public route can also enter Draft Mode; it always knows the address.
+  | { isPreview: boolean; publicPath: string }
+)): Promise<BlockRenderContext> {
   const { blocks, renderLocale, defaultLocale, isPreview, languageVersion } =
     opts
+
+  if (!isPreview && !opts.publicPath)
+    throw new Error("publicPath is required for a public block render.")
 
   // Batch-resolve internal-link targets to full localized paths so the block
   // renderers emit canonical hrefs directly (no 308 hop).
@@ -99,11 +108,22 @@ export async function buildBlockRenderContext(opts: {
       : {}
 
   return {
+    isPreview,
+    ...(blocks.some((block) => readBlockDefinition(readBlock(block).type)?.requiresModule)
+      ? { moduleAvailability: isPreview
+        ? await fetchQuery(api.cms.modules.publicBlockAvailability, {})
+        : await cachedCmsRead(
+          () => fetchQuery(api.cms.modules.publicBlockAvailability, {}),
+          ["cms-block-module-availability"], {} as Record<string, boolean>, [CMS_TAGS.pages]
+        ) }
+      : {}),
     locale: renderLocale,
     presentationLocale: opts.presentationLocale ?? renderLocale,
     defaultLocale,
     languageVersion,
     pagePaths,
+    publicLinksOnly: !isPreview,
+    ...(opts.publicPath !== undefined ? { publicPath: opts.publicPath } : {}),
     relationCards,
     presentationCatalog: await readBlockPresentationCatalog(),
   }

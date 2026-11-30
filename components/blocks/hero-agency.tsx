@@ -1,4 +1,5 @@
 import {
+  PageHeading,
   bindBlockFields,
   RichText,
   Text,
@@ -23,11 +24,9 @@ export function HeroAgency({
   const headingId = `${block.id}-heading`
   const content = (
     <section
-      aria-label={
-        isOutlineFieldVisible(primary.title) ? ctx.regionLabel : undefined
-      }
+      aria-label={ctx.regionLabel}
       aria-labelledby={
-        isOutlineFieldVisible(primary.title) && !ctx.regionLabel
+        isOutlineFieldVisible(ctx.outline?.pageHeading) && !ctx.regionLabel
           ? headingId
           : undefined
       }
@@ -46,10 +45,8 @@ export function HeroAgency({
             }
           </p>
         )}
-        {isOutlineFieldVisible(primary.title) && (
-          <RichText
-            fields={fields}
-            fieldPath="primary.title"
+        {isOutlineFieldVisible(ctx.outline?.pageHeading) && (
+          <PageHeading
             id={headingId}
             className="max-w-4xl font-public-heading text-display font-black tracking-tight text-on-surface"
             ctx={ctx}

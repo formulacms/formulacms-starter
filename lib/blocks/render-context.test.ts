@@ -65,6 +65,26 @@ beforeEach(() => {
   reads.previewQuery.mockReset().mockImplementation(cappedPathRead)
 })
 
+it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (%s)", async (locale) => {
+  reads.publicQuery.mockResolvedValue({ form: false })
+  const result = await buildBlockRenderContext({
+    blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" }, items: [] }],
+    renderLocale: locale, defaultLocale: "en", isPreview: false, languageVersion: 1, publicPath: "/contact",
+  })
+  expect(result.moduleAvailability).toEqual({ form: false })
+  expect(getFunctionName(reads.publicQuery.mock.calls[0]![0])).toBe("cms/modules:publicBlockAvailability")
+  expect(reads.cacheEntries).toContainEqual({ key: ["cms-block-module-availability"], tags: ["pages"] })
+})
+
+it("private draft preview carries the non-submitting signal and fresh module visibility", async () => {
+  reads.publicQuery.mockResolvedValue({ form: false })
+  const result = await buildBlockRenderContext({ blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" }, items: [] }], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })
+  expect(result.isPreview).toBe(true)
+  expect(result.moduleAvailability).toEqual({ form: false })
+  expect(getFunctionName(reads.publicQuery.mock.calls[0]![0])).toBe("cms/modules:publicBlockAvailability")
+  expect(reads.cacheEntries).toEqual([])
+})
+
 /** Answers like the relation-card batch reads, refusing more than 50 ids. */
 async function cappedCardRead(_reference: unknown, args: { ids: string[] }) {
   if (args.ids.length > 50) throw new Error("TOO_MANY_IDS")
@@ -86,6 +106,7 @@ describe("buildBlockRenderContext relation cards (VISITOR-LIMITS)", () => {
         renderLocale: "fr",
         defaultLocale: "en",
         languageVersion: 4,
+        publicPath: "/fr/contact",
         isPreview,
       })
       const query = isPreview ? reads.previewQuery : reads.publicQuery
@@ -120,6 +141,7 @@ describe("buildBlockRenderContext link paths (VISITOR-LIMITS)", () => {
     renderLocale: "en",
     defaultLocale: "en",
     languageVersion: 3,
+    publicPath: "/contact",
   }
 
   it.each([false, true])(
@@ -156,4 +178,38 @@ describe("buildBlockRenderContext link paths (VISITOR-LIMITS)", () => {
       }
     }
   )
+})
+
+it.each([false, true])("sets public-only link resolution exactly outside preview (%s)", async (isPreview) => {
+  const ctx = await buildBlockRenderContext({ blocks: [], renderLocale: "fr", defaultLocale: "en", isPreview, languageVersion: 1, publicPath: "/fr/contact" })
+  expect(ctx.publicLinksOnly).toBe(!isPreview)
+})
+
+describe("public render address contract", () => {
+  const options = { blocks: [], renderLocale: "fr", defaultLocale: "en", languageVersion: 1 }
+
+  it("carries the route's public address, including in Draft Mode", async () => {
+    for (const isPreview of [false, true]) {
+      const ctx = await buildBlockRenderContext({ ...options, isPreview, publicPath: "/fr/a-propos" })
+      expect(ctx.publicPath).toBe("/fr/a-propos")
+    }
+  })
+
+  it("rejects a public context without publicPath before reading anything", async () => {
+    // @ts-expect-error A non-preview caller must supply publicPath.
+    await expect(buildBlockRenderContext({ ...options, blocks: [linkedBlock(0)], isPreview: false })).rejects.toThrow("publicPath")
+    expect(reads.publicQuery).not.toHaveBeenCalled()
+    expect(reads.previewQuery).not.toHaveBeenCalled()
+    expect(reads.cacheEntries).toEqual([])
+  })
+
+  it("rejects an empty publicPath", async () => {
+    await expect(buildBlockRenderContext({ ...options, isPreview: false, publicPath: "" })).rejects.toThrow("publicPath")
+    expect(reads.publicQuery).not.toHaveBeenCalled()
+    expect(reads.cacheEntries).toEqual([])
+  })
+
+  it("allows previews to omit the public address", async () => {
+    expect(await buildBlockRenderContext({ ...options, isPreview: true })).not.toHaveProperty("publicPath")
+  })
 })

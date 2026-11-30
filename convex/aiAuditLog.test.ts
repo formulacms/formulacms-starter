@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // Tests for ADR-0015 — `aiAuditLog` retention purge + per-user erasure.
+import { taskProfileTuple } from "../lib/ai/task-profiles"
 import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
@@ -8,7 +9,35 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test"
 
 afterEach(() => vi.unstubAllEnvs())
 
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import type { MutationCtx } from "./_generated/server"
+import { beginProviderCheck, finishProviderCheck } from "./lib/providerConnection"
+/** A configured fixture records the owner's choices; a checked key alone is insufficient. */
+const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
+  writing: { tuple: taskProfileTuple(provider, "editorial-copy") },
+  translation: { tuple: taskProfileTuple(provider, "mechanical-translation") },
+  help: { tuple: taskProfileTuple(provider, "grounded-help") },
+})
+
 const modules = import.meta.glob("./**/*.ts")
+/** Explicit API fixture; local subscription-tool tests never call it. */
+async function seedConnectedOpenAiCatalog(t: ReturnType<typeof convexTest>) {
+  await t.run(async (context) => {
+    const ctx: MutationCtx = context
+    await ctx.db.insert("siteSettings", { siteName: "Audit", siteUrl: "", defaultLocale: "en", enabledLocales: ["en"], updatedAt: 1, aiRuntime: { assistants: savedFixtureAssistants("openai") } })
+    const provider = "openai" as const
+    const check = await beginProviderCheck(ctx, provider)
+    if (!check?.keyFingerprint) throw new Error("Missing fixture OpenAI key")
+    await finishProviderCheck(ctx, { provider, ...check, check: { state: "authenticated", method: "api-key" } })
+    const now = Date.now()
+    await ctx.db.insert("openRouterCatalogSync", {
+      key: provider, status: "success", lastAttemptAt: now, lastSuccessAt: now, keyFingerprint: check.keyFingerprint,
+    })
+    for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+      await ctx.db.insert("aiVendorModels", { provider, modelId: entry.model, name: entry.name, lifecycle: "active", syncedAt: now })
+    }
+  })
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -82,6 +111,7 @@ describe("aiAuditLog — translation actions write audit rows (AI-03)", () => {
     const t = convexTest(schema, modules)
     rateLimiterTest.register(t)
     vi.stubEnv("OPENAI_API_KEY", "fake-audit-key")
+    await seedConnectedOpenAiCatalog(t)
     await t.run((ctx) =>
       ctx.db.insert("cmsModuleState", {
         key: "owner",
@@ -125,6 +155,7 @@ describe("aiAuditLog — translation actions write audit rows (AI-03)", () => {
     const t = convexTest(schema, modules)
     rateLimiterTest.register(t)
     vi.stubEnv("OPENAI_API_KEY", "fake-audit-key")
+    await seedConnectedOpenAiCatalog(t)
     await t.run((ctx) =>
       ctx.db.insert("cmsModuleState", {
         key: "owner",

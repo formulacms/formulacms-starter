@@ -1,10 +1,11 @@
-import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
-import type { Block } from "@/convex/lib/blocks"
+import { isBlockModuleRendered, readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
+import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import {
   isOutlineFieldVisible,
+  resolvePageOutline,
   visibleOutlineBlocks,
   type PageOutline,
 } from "@/lib/blocks/page-outline"
@@ -48,9 +49,6 @@ function FallbackBlock({ block }: { block: Block }) {
 }
 
 const REGION_HEADING_FIELDS: Record<string, "title" | "heading"> = {
-  "hero-with-image": "title",
-  "hero-agency": "title",
-  "hero-with-testimonial-overlay": "title",
   "faq-simple": "heading",
   "faq-accordion-two-column": "title",
   "features-icon-grid": "heading",
@@ -65,10 +63,19 @@ function regionNameKey(name: string): string {
 }
 
 /** Match the shipped renderers, including retained starter-only block types. */
-function renderedRegionNames(block: BlockStructure) {
+function renderedRegionNames(block: BlockStructure, outline: PageOutline) {
   const names: string[] = []
   const field = REGION_HEADING_FIELDS[block.type]
-  const heading = field ? block.primary[field] : undefined
+  const hero = [
+    "hero-with-image",
+    "hero-agency",
+    "hero-with-testimonial-overlay",
+  ].includes(block.type)
+  const heading = hero
+    ? outline.fieldsByBlockId[block.id]?.pageHeading
+    : field
+      ? block.primary[field]
+      : undefined
   if (typeof heading === "string" && isOutlineFieldVisible(heading)) {
     // Kit titles and legacy HeadingSlot content both use this tolerant reader.
     // Project its document, never the stored HTML (inline joins and entities).
@@ -97,7 +104,6 @@ function renderedRegionNames(block: BlockStructure) {
       }
     }
   }
-  const hero = block.type === "hero-with-image" || block.type === "hero-agency"
   return names.map((name) => ({
     id: block.id,
     name,
@@ -107,8 +113,11 @@ function renderedRegionNames(block: BlockStructure) {
 }
 
 /** One inventory owns collision counts and reservations; only Heroes rename. */
-function collisionRegionLabels(blocks: Block[]): Map<string, string> {
-  const regions = blocks.flatMap(renderedRegionNames)
+function collisionRegionLabels(
+  blocks: Block[],
+  outline: PageOutline
+): Map<string, string> {
+  const regions = blocks.flatMap((block) => renderedRegionNames(block, outline))
   const counts = new Map<string, number>()
   for (const { key } of regions) counts.set(key, (counts.get(key) ?? 0) + 1)
   const reserved = new Set(
@@ -130,6 +139,29 @@ function collisionRegionLabels(blocks: Block[]): Map<string, string> {
   return labels
 }
 
+function isModuleVisible(block: BlockStructure, ctx: BlockRenderContext): boolean {
+  const descriptor = readBlockDefinition(block.type)
+  return descriptor?.renderWithoutModule === true || isBlockModuleRendered(descriptor, ctx)
+}
+
+/** The host and block zone must agree on which occurrences can own the Heading. */
+export function blocksForOutline(
+  blocks: Block[],
+  ctx: BlockRenderContext,
+  registry: BlockRendererRegistry = BLOCK_COMPONENTS
+): Block[] {
+  return visibleOutlineBlocks(blocks).filter((block) => {
+    const { type } = readBlock(block)
+    return (
+      isModuleVisible(block, ctx) &&
+      Object.hasOwn(registry, type) &&
+      typeof registry[type as keyof typeof registry] === "function" &&
+      (!ctx.presentationCatalog ||
+        ctx.presentationCatalog.installedTypes.includes(type))
+    )
+  })
+}
+
 export function BlockList({
   blocks,
   ctx,
@@ -147,74 +179,67 @@ export function BlockList({
     >
   > = registry
   const visible = visibleOutlineBlocks(blocks)
-  const regionLabels = collisionRegionLabels(visible)
-  // Resolve the complete visible set before producing output. A legacy custom
-  // registry retains ownership of its default; recorded choices require the
-  // owned presentation registry until a caller explicitly qualifies an adapter.
-  const renderers = new Map<
-    string,
-    (context: BlockRenderContext) => React.ReactNode
-  >()
-  for (const block of visible) {
-    if (
-      ctx.presentationCatalog &&
-      !ctx.presentationCatalog.installedTypes.includes(readBlock(block).type)
-    )
-      throw new Error("Block presentation rendering refused: type-unavailable.")
-    const usesSiteDefault =
-      registry === BLOCK_COMPONENTS &&
-      Object.hasOwn(SITE_PRESENTATION_DEFAULTS, readBlock(block).type)
-    if (readBlock(block).presentationIdV1 === undefined && !usesSiteDefault)
-      continue
-    if (registry !== BLOCK_COMPONENTS || !ctx.presentationCatalog)
-      throw new Error(
-        "Block presentation rendering requires a qualified source catalog and registry."
-      )
-    const resolution = resolveRenderedBlockPresentation(
-      ctx.presentationCatalog,
-      {
-        type: readBlock(block).type,
-        presentationId: readBlock(block).presentationIdV1,
-      }
-    )
-    if (resolution.status === "refused")
-      throw new Error(
-        `Block presentation rendering refused: ${resolution.reason}.`
-      )
-    // Validate dispatch before invoking an admin preview interceptor.
-    const checked = renderBlockPresentation(block, ctx, resolution)
-    if (checked.status === "refused")
-      throw new Error(
-        `Block presentation rendering refused: ${checked.reason}.`
-      )
-    renderers.set(readBlock(block).id, (context) => {
-      const result = renderBlockPresentation(block, context, resolution)
-      if (result.status === "refused")
-        throw new Error("Block presentation renderer is unavailable.")
-      return result.node
-    })
-  }
+  const installed = blocksForOutline(blocks, ctx, registry)
+  // Unavailable occurrences cannot claim headings or reserve region names.
+  const renderedOutline =
+    installed.length === visible.length
+      ? outline
+      : resolvePageOutline({
+          blocks: installed,
+          locale: outline.locale,
+          mode: outline.mode,
+          pageHeading: outline.pageHeading,
+        })
+  const regionLabels = collisionRegionLabels(installed, renderedOutline)
+  const installedIds = new Set(installed.map((block) => readBlock(block).id))
   return (
     <>
       {visible.map((block) => {
-        const render = registryReads[readBlock(block).type]
+        const { id, type, presentationIdV1 } = readBlock(block)
+        if (!isModuleVisible(block, ctx)) return null
+        if (!installedIds.has(id)) {
+          if (!ctx.previewBlock) return null
+          return (
+            <div key={id}>
+              {ctx.previewBlock(block, () => (
+                <FallbackBlock block={block} />
+              ))}
+            </div>
+          )
+        }
+        const renderDefault = registryReads[type]!
+        const usesSiteDefault =
+          registry === BLOCK_COMPONENTS &&
+          Object.hasOwn(SITE_PRESENTATION_DEFAULTS, type)
+        const resolution =
+          ctx.presentationCatalog &&
+          (presentationIdV1 !== undefined || usesSiteDefault)
+            ? resolveRenderedBlockPresentation(ctx.presentationCatalog, {
+                type,
+                presentationId: presentationIdV1,
+              })
+            : null
         const renderOccurrence = (context: BlockRenderContext) => {
           context = {
             ...context,
-            outline: outline.fieldsByBlockId[readBlock(block).id],
-            regionLabel: regionLabels.get(readBlock(block).id),
+            outline: renderedOutline.fieldsByBlockId[id],
+            regionLabel: regionLabels.get(id),
           }
-          const presentation = renderers.get(readBlock(block).id)
-          return presentation ? (
-            presentation(context)
-          ) : render ? (
-            render(block as never, context)
-          ) : (
-            <FallbackBlock block={block} />
-          )
+          // A supplied registry always owns its Default. Resolve a recorded
+          // choice once, and dispatch only a qualified non-default choice.
+          if (
+            registry === BLOCK_COMPONENTS &&
+            resolution &&
+            resolution.status !== "refused" &&
+            resolution.resolvedId !== "default"
+          ) {
+            const result = renderBlockPresentation(block, context, resolution)
+            if (result.status === "rendered") return result.node
+          }
+          return renderDefault(block as never, context)
         }
         return (
-          <div key={readBlock(block).id}>
+          <div key={id}>
             {ctx.previewBlock
               ? ctx.previewBlock(block, renderOccurrence)
               : renderOccurrence(ctx)}

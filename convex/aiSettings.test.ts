@@ -9,13 +9,14 @@ import { api, internal } from "./_generated/api"
 import type { Doc } from "./_generated/dataModel"
 import type { MutationCtx } from "./_generated/server"
 import type { RuntimeSelectedProvider } from "./lib/aiConfig"
+import { startCatalogRefresh, readSyncState } from "./lib/catalogRefresh"
 import { API_PROVIDERS } from "../lib/ai/execution-contract"
 import {
-  API_TASK_PROFILES,
   ASSISTANT_PROFILES,
   RUNTIME_TASK_PROFILES,
   BLOCK_CREATOR_PROFILES,
   taskProfileTuple,
+  defaultTupleFor,
   validateApiModelTuple,
   validateTupleForProfiles,
 } from "../lib/ai/task-profiles"
@@ -26,11 +27,75 @@ import { OPENROUTER_PORTABLE_EFFORTS } from "../lib/ai/openrouter-catalog"
 import * as aiRuntime from "./lib/ai"
 import type { ApiModelCapability, ApiModelTuple } from "../lib/ai/execution-contract"
 import schema from "./schema"
+import * as settingsQueries from "./cms/aiSettings"
 import { loadProviderCatalog } from "./lib/aiCatalog"
 import { resolveLocalApiTuple } from "../scripts/lib/ai-api-engine"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import { beginProviderCheck, finishProviderCheck, runtimeProviderKey } from "./lib/providerConnection"
 const modules = import.meta.glob("./**/*.ts")
+
+/** A normally configured fixture: a checked key and its successful live list.
+ * This is opt-in setup, never a substitute for unchecked/refused-key cases. */
+async function seedConnectedCatalogs(
+  t: ReturnType<typeof convexTest>,
+  providers: readonly ("openrouter" | "anthropic" | "openai")[]
+) {
+  await t.run(async (context) => {
+    const ctx: MutationCtx = context
+    for (const provider of providers) {
+      const started = await beginProviderCheck(ctx, provider)
+      if (!started?.keyFingerprint) throw new Error(`Missing fixture key: ${provider}`)
+      await finishProviderCheck(ctx, { provider, ...started, check: { state: "authenticated", method: "api-key" } })
+      const now = Date.now()
+      const previousSync = await ctx.db.query("openRouterCatalogSync").withIndex("by_key", (q) => q.eq("key", provider)).unique()
+      if (previousSync) await ctx.db.delete("openRouterCatalogSync", previousSync._id)
+      if (provider === "openrouter") {
+        for (const row of await ctx.db.query("openRouterCatalogModels").take(1000)) await ctx.db.delete("openRouterCatalogModels", row._id)
+      } else {
+        for (const row of await ctx.db.query("aiVendorModels").withIndex("by_provider_and_modelId", (q) => q.eq("provider", provider)).take(1000)) await ctx.db.delete("aiVendorModels", row._id)
+      }
+      await ctx.db.insert("openRouterCatalogSync", {
+        key: provider, status: "success", runId: "fixture-connected", lastAttemptAt: now, lastSuccessAt: now,
+        keyFingerprint: started.keyFingerprint,
+      })
+      for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+        const cap = entry.capability!
+        const reasoning = provider === "openrouter" ? OPENROUTER_API_CATALOG[entry.model].reasoning : cap.reasoning
+        if (provider === "openrouter") {
+          await ctx.db.insert("openRouterCatalogModels", {
+            modelId: entry.model, name: entry.name, inputModalities: [...cap.inputModalities],
+            structuredOutput: cap.structuredOutput,
+            reasoningEfforts: reasoning.kind === "effort" ? [...reasoning.supportedEfforts] : [],
+            ...(reasoning.kind === "effort" ? { vendorEfforts: [...reasoning.supportedEfforts], defaultEffort: reasoning.providerDefault, hasReasoning: true } : {}),
+            ...(entry.price ? { inputPerM: entry.price.inputPerM / 1_000_000, outputPerM: entry.price.outputPerM / 1_000_000,
+              ceilingInputPerM: entry.price.inputPerM / 1_000_000, ceilingOutputPerM: entry.price.outputPerM / 1_000_000 } : {}),
+            syncedAt: now,
+          })
+        } else {
+          await ctx.db.insert("aiVendorModels", {
+            provider, modelId: entry.model, name: entry.name, lifecycle: "active",
+            inputModalities: [...cap.inputModalities], structuredOutput: cap.structuredOutput,
+            effortControl: reasoning.kind === "effort" ? "effort" : "none",
+            ...(reasoning.kind === "effort" ? { efforts: [...reasoning.supportedEfforts] } : {}),
+            syncedAt: now,
+          })
+        }
+      }
+    }
+  })
+}
+
+/** Initial defaults follow the model declaration in these live fixtures.
+ * Saved tuples are asserted verbatim; this helper is only for unsaved defaults. */
+function fixtureDefault(provider: (typeof API_PROVIDERS)[number], profile: (typeof RUNTIME_TASK_PROFILES)[number] | (typeof BLOCK_CREATOR_PROFILES)[number]) {
+  const primary = taskProfileTuple(provider, profile)
+  const capability = provider === "openrouter" ? OPENROUTER_API_CATALOG[primary.model] : BUNDLED_MODEL_CATALOG.get(provider, primary.model)!.capability!
+  return { mode: "catalog", provider, model: primary.model,
+    ...(capability.reasoning.kind === "effort" ? { reasoning: { kind: "effort", effort: capability.reasoning.providerDefault } } : {}),
+  }
+}
 
 /** The shared catalog the Settings query reads, for direct resolver checks. */
 async function liveCatalog(t: ReturnType<typeof convexTest>) {
@@ -45,14 +110,19 @@ async function insertSyncedOpenRouterRow(
   ctx: MutationCtx,
   row: Omit<Doc<"openRouterCatalogModels">, "_id" | "_creationTime">
 ) {
-  await ctx.db.insert("openRouterCatalogModels", { ceilingInputPerM: 1, ceilingOutputPerM: 2, ...row })
   const sync = await ctx.db.query("openRouterCatalogSync")
     .withIndex("by_key", (q) => q.eq("key", "openrouter")).unique()
-  if (!sync) {
-    await ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter", status: "success", lastAttemptAt: 1, lastSuccessAt: 1,
-    })
+  if (sync?.runId === "fixture-connected") {
+    for (const previous of await ctx.db.query("openRouterCatalogModels").take(1000)) await ctx.db.delete("openRouterCatalogModels", previous._id)
+    await ctx.db.patch("openRouterCatalogSync", sync._id, { runId: "fixture-snapshot" })
   }
+  await ctx.db.insert("openRouterCatalogModels", {
+    ceilingInputPerM: 1, ceilingOutputPerM: 2,
+    vendorEfforts: row.reasoningEfforts, hasReasoning: row.reasoningEfforts.length > 0,
+    ...(row.reasoningEfforts.length ? { defaultEffort: row.reasoningEfforts.includes("medium") ? "medium" as const : row.reasoningEfforts[0] } : {}),
+    ...row,
+  })
+  if (!sync) throw new Error("A synchronized fixture needs its checked provider snapshot")
 }
 
 const SECRET_VALUES = {
@@ -105,6 +175,7 @@ async function seed(
   t: ReturnType<typeof convexTest>,
   selectedProvider?: RuntimeSelectedProvider
 ) {
+  await seedConnectedCatalogs(t, API_PROVIDERS.filter((provider) => runtimeProviderKey(provider) !== undefined))
   await t.run(async (ctx) => {
     await ctx.db.insert("cmsModuleState", {
       key: "owner",
@@ -193,7 +264,7 @@ describe("cms.ai Production AI status", () => {
     )
     await expect(
       identity(t, "admin-1").query(api.cms.ai.isConfigured, {})
-    ).resolves.toBe(true)
+    ).resolves.toBe(false)
     await expect(
       identity(t, "editor-1").query(api.cms.ai.isConfigured, {})
     ).rejects.toThrow(/CMS_OWNER_REQUIRED/)
@@ -227,7 +298,7 @@ describe("cms.ai Production AI status", () => {
       expect(result.runtime).toEqual({ ...expected, availability })
       await expect(
         identity(t, "admin-1").query(api.cms.ai.isConfigured, {})
-      ).resolves.toBe(Object.values(availability).some(Boolean))
+      ).resolves.toBe(false)
       expect(result.providers.map((provider) => provider.id)).toEqual(
         API_PROVIDERS
       )
@@ -236,7 +307,7 @@ describe("cms.ai Production AI status", () => {
         expect(provider.profiles.map((profile) => profile.profile)).toEqual(
           RUNTIME_TASK_PROFILES
         )
-        expect(provider.selections.length).toBeGreaterThan(0)
+        expect(provider.selections.length > 0).toBe(availability[provider.id])
       }
       expect(result.providerDefaults).toEqual({})
       expect(result.taskDefaults).toEqual({})
@@ -272,7 +343,14 @@ describe("cms.ai Production AI status", () => {
     setAvailability({ openrouter: true, anthropic: false, openai: false })
     const t = convexTest(schema, modules)
     await seed(t, "openrouter")
+    rateLimiterTest.register(t)
+    const lease = await t.run(async (ctx) => {
+      await startCatalogRefresh(ctx, "openrouter", async () => "fixture-refresh", { force: true })
+      const state = await readSyncState(ctx, "openrouter")
+      return { attemptAt: state!.lastAttemptAt, keyFingerprint: state!.attemptKeyFingerprint! }
+    })
     await t.mutation(internal.cms.openRouterCatalog.publishCatalog, {
+      ...lease,
       syncedAt: 1_752_560_000_000,
       models: [
         {
@@ -280,7 +358,7 @@ describe("cms.ai Production AI status", () => {
           name: "Example New Model",
           inputModalities: ["text", "image"],
           structuredOutput: true,
-          reasoningEfforts: ["high", "medium", "low"],
+          reasoningEfforts: ["high", "medium", "low"], vendorEfforts: ["high", "medium", "low"], hasReasoning: true, defaultEffort: "medium",
           inputPerM: 0.25,
           outputPerM: 1.5,
           ceilingInputPerM: 0.25,
@@ -326,7 +404,7 @@ describe("cms.aiConnections validation", () => {
     setAvailability({ openrouter: false, anthropic: false, openai: false })
     const t = convexTest(schema, modules)
     // `validateProductionConnection` charges the rate limiter after its
-    // permission gate (each call hits a paid vendor endpoint).
+    // permission gate; the connection check itself uses a free endpoint.
     rateLimiterTest.register(t)
     await seed(t)
 
@@ -379,7 +457,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
     await expect(
       identity(fresh, "admin-1").mutation(
         api.cms.aiSettings.setProductionAiConfiguration,
-        { selectedProvider: "anthropic", providerDefaults: PROVIDER_DEFAULTS }
+        { selectedProvider: "anthropic", providerDefaults: {} }
       )
     ).rejects.toThrow(/PROVIDER_UNAVAILABLE/)
 
@@ -388,15 +466,14 @@ describe("aiSettings.setProductionAiConfiguration", () => {
     await expect(
       identity(active, "admin-1").mutation(
         api.cms.aiSettings.setProductionAiConfiguration,
-        { selectedProvider: "anthropic", providerDefaults: PROVIDER_DEFAULTS }
+        { selectedProvider: "anthropic", providerDefaults: {} }
       )
     ).resolves.toBeNull()
     const row = await active.run((ctx) => ctx.db.query("siteSettings").first())
     expect(row?.aiRuntime).toEqual({
       selectedProvider: "anthropic",
-      providerDefaults: PROVIDER_DEFAULTS,
     })
-    expect(row?.updatedAt).toBeGreaterThan(1)
+    expect(row?.updatedAt).toBe(1)
   })
 
   test("persists only the selected provider and never rewrites legacy fields", async () => {
@@ -413,14 +490,15 @@ describe("aiSettings.setProductionAiConfiguration", () => {
       })
       const t = convexTest(schema, modules)
       await seed(t)
+      const providerDefaults = selectedProvider === "off" ? {} : { [selectedProvider]: PROVIDER_DEFAULTS[selectedProvider] }
       await identity(t, "admin-1").mutation(
         api.cms.aiSettings.setProductionAiConfiguration,
-        { selectedProvider, providerDefaults: PROVIDER_DEFAULTS }
+        { selectedProvider, providerDefaults }
       )
       const row = await t.run((ctx) => ctx.db.query("siteSettings").first())
       expect(row?.aiRuntime).toEqual({
         selectedProvider,
-        providerDefaults: PROVIDER_DEFAULTS,
+        providerDefaults,
       })
       expect(row?.aiProvider).toBe("legacy-provider")
       expect(row?.aiDefaultModel).toBe("legacy-model")
@@ -477,8 +555,8 @@ describe("aiSettings.setProductionAiConfiguration", () => {
             openai: {
               mode: "catalog",
               provider: "openai",
-              model: "gpt-5.6-luna",
-              reasoning: { kind: "effort", effort: "low" },
+              model: "gpt-6.1-sol",
+              reasoning: { kind: "effort", effort: "minimal" },
             },
           },
         }
@@ -493,10 +571,9 @@ describe("aiSettings.setProductionAiConfiguration", () => {
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
-    // A per-profile tuple that meets that profile alone (low effort would fail
-    // the site-default universal gate, but per-task it needs no floor).
+    // A per-profile tuple retains its exact declared low effort.
     const taskDefaults = {
-      "editorial-copy": {
+      "page-creation": {
         mode: "catalog",
         provider: "openai",
         model: "gpt-5.6-terra",
@@ -528,7 +605,14 @@ describe("aiSettings.setProductionAiConfiguration", () => {
     setAvailability({ openrouter: true, anthropic: false, openai: false })
     const t = convexTest(schema, modules)
     await seed(t)
+    rateLimiterTest.register(t)
+    const lease = await t.run(async (ctx) => {
+      await startCatalogRefresh(ctx, "openrouter", async () => "fixture-refresh", { force: true })
+      const state = await readSyncState(ctx, "openrouter")
+      return { attemptAt: state!.lastAttemptAt, keyFingerprint: state!.attemptKeyFingerprint! }
+    })
     await t.mutation(internal.cms.openRouterCatalog.publishCatalog, {
+      ...lease,
       syncedAt: 1_752_560_000_000,
       models: [
         {
@@ -536,7 +620,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
           name: "Universal Model",
           inputModalities: ["text", "image"],
           structuredOutput: true,
-          reasoningEfforts: ["high", "medium", "low"],
+          reasoningEfforts: ["high", "medium", "low"], vendorEfforts: ["high", "medium", "low"], hasReasoning: true, defaultEffort: "medium",
           inputPerM: 0.25,
           outputPerM: 1.5,
           ceilingInputPerM: 0.25,
@@ -547,7 +631,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
           name: "Image-only Model",
           inputModalities: ["image"],
           structuredOutput: false,
-          reasoningEfforts: ["high"],
+          reasoningEfforts: ["high"], vendorEfforts: ["high"], hasReasoning: true, defaultEffort: "high",
         },
       ],
     })
@@ -575,7 +659,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
           selectedProvider: "openrouter",
           providerDefaults: { openrouter: universal },
           taskDefaults: {
-            "editorial-copy": {
+            "page-creation": {
               mode: "catalog",
               provider: "openrouter",
               model: "example/image-only-model",
@@ -598,7 +682,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
           selectedProvider: "openai",
           providerDefaults: PROVIDER_DEFAULTS,
           taskDefaults: {
-            "editorial-copy": {
+            "page-creation": {
               mode: "catalog",
               provider: "anthropic",
               model: "claude-sonnet-5",
@@ -621,7 +705,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
           selectedProvider: "off",
           providerDefaults: {},
           taskDefaults: {
-            "editorial-copy": {
+            "page-creation": {
               mode: "catalog",
               provider: "openai",
               model: "gpt-5.6-terra",
@@ -637,10 +721,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
-    // mechanical-translation is contractually explicit `high` — a `low`
-    // tuple must be rejected at save time (mirror of the resolver's runtime
-    // fall-through). Uses this profile rather than the retired vision-spec /
-    // renderer-jsx build-lane profiles that used to carry the floor test.
+    // A genuinely undeclared model effort is refused; translation has no floor.
     await expect(
       identity(t, "admin-1").mutation(
         api.cms.aiSettings.setProductionAiConfiguration,
@@ -651,8 +732,8 @@ describe("aiSettings.setProductionAiConfiguration", () => {
             "mechanical-translation": {
               mode: "catalog",
               provider: "openai",
-              model: "gpt-5.6-luna",
-              reasoning: { kind: "effort", effort: "low" },
+              model: "gpt-6.1-sol",
+              reasoning: { kind: "effort", effort: "minimal" },
             },
           },
         }
@@ -715,7 +796,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
         selectedProvider: "openai",
         providerDefaults: PROVIDER_DEFAULTS,
         taskDefaults: {
-          "editorial-copy": {
+          "page-creation": {
             mode: "catalog",
             provider: "openai",
             model: "gpt-5.6-terra",
@@ -730,18 +811,17 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 })
 
-
 test("every direct catalog model persists through assistant settings and status", async () => {
   setAvailability({ openrouter: true, anthropic: true, openai: true })
   const t = convexTest(schema, modules)
   await seed(t)
   const owner = identity(t, "admin-1")
-  const initial = (await owner.query(api.cms.aiSettings.status, {}))!
+  const initial = (await settingsView(owner))!
   for (const assistant of initial.assistants) {
     for (const provider of API_PROVIDERS) {
       const tuple = assistant.defaults[provider]
       expect(tuple).not.toBeNull()
-      expect(tuple).toEqual(taskProfileTuple(provider, ASSISTANT_PROFILES[assistant.id][0]))
+      expect(tuple).toEqual(fixtureDefault(provider, ASSISTANT_PROFILES[assistant.id][0]))
       if (!tuple) throw new Error("Expected a bundled default")
       const choice = assistant.choices[provider].find((choice) => choice.model === tuple.model)!
       expect(choice).toBeDefined()
@@ -753,7 +833,7 @@ test("every direct catalog model persists through assistant settings and status"
       for (const profile of ASSISTANT_PROFILES[assistant.id]) {
         expect(aiRuntime.resolveAssistantRuntimeTuple({
           provider, tuple: stored!.aiRuntime!.assistants![assistant.id]!.tuple!, legacy: false, instructions: "",
-        }, { catalog: BUNDLED_MODEL_CATALOG, profile, phase: "content-generation" })).toEqual(tuple)
+        }, { catalog: await liveCatalog(t), profile, phase: "content-generation" })).toEqual(tuple)
       }
     }
   }
@@ -770,16 +850,16 @@ test("every direct catalog model persists through assistant settings and status"
       // shows when already saved). A model whose price ends saves only until
       // that date, so it is left to the clock-free price tests.
       if (isNotOffered(provider, model)) {
-        await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple }))
+        await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple }))
           .rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
         continue
       }
       if (DIRECT_PRICES[`${provider}:${model}`]?.endsAt != null) continue
-      await owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })
+      await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })
       const stored = await t.run((ctx) => ctx.db.query("siteSettings").first())
-      expect(stored?.aiRuntime?.assistants?.writing?.tuple).toEqual(tuple)
-      const status = (await owner.query(api.cms.aiSettings.status, {}))!
-      expect(status.assistants.find((a) => a.id === "writing")?.tuple).toEqual(tuple)
+      expect(stored?.aiRuntime?.assistants?.pageCreator?.tuple).toEqual(tuple)
+      const status = (await settingsView(owner))!
+      expect(status.assistants.find((a) => a.id === "pageCreator")?.tuple).toEqual(tuple)
     }
   }
 })
@@ -789,8 +869,8 @@ test("a direct model whose price ends is no longer offered; OpenRouter keeps its
   const t = convexTest(schema, modules)
   await seed(t)
   const owner = identity(t, "admin-1")
-  const status = (await owner.query(api.cms.aiSettings.status, {}))!
-  const creator = await owner.query(api.cms.aiSettings.blockCreator, {})
+  const status = (await settingsView(owner))!
+  const creator = await creatorView(owner)
   for (const choices of [...status.assistants.map((a) => a.choices), creator.choices]) {
     expect(choices.openai.length).toBeGreaterThan(0)
     expect(choices.openai.map((choice) => choice.model)).not.toContain("gpt-5.6-sol")
@@ -801,10 +881,22 @@ test("a direct model whose price ends is no longer offered; OpenRouter keeps its
 test.each(["bootstrap", "synchronized", "reasoning-lost", "reasoning-gained", "non-portable"] as const)(
   "S3 seam c: every offered %s choice and effort passes setAssistant and runtime profiles",
   async (catalog) => {
-    setAvailability({ anthropic: false, openrouter: false, openai: false })
+    setAvailability({ anthropic: false, openrouter: true, openai: false })
     const t = convexTest(schema, modules)
+    if (catalog === "bootstrap") {
+      await t.run(async (ctx) => {
+        await ctx.db.insert("cmsOwner", { key: "owner", authId: "admin-1", tokenIdentifier: "admin-1", establishedAt: 1, updatedAt: 1 })
+        await ctx.db.insert("cmsModuleState", { key: "owner", configurationVersion: 1, enabledModules: [{ moduleId: "ai", configVersion: 1 }] })
+      })
+      const status = (await settingsView(identity(t, "admin-1")))!
+      for (const assistant of status.assistants) {
+        expect(assistant.ready).toBe(false)
+        for (const provider of API_PROVIDERS) expect(assistant.choices[provider]).toEqual([])
+      }
+      return
+    }
     await seed(t, "off")
-    if (catalog !== "bootstrap") {
+    {
       expect(OPENROUTER_API_CATALOG["google/gemini-3-flash-preview"].reasoning.kind).toBe("effort")
       expect(OPENROUTER_API_CATALOG["cohere/command-a"].reasoning.kind).toBe("unsupported")
       expect(OPENROUTER_API_CATALOG["new/non-portable"]).toBeUndefined()
@@ -830,32 +922,33 @@ test.each(["bootstrap", "synchronized", "reasoning-lost", "reasoning-gained", "n
       })
     }
     const owner = identity(t, "admin-1")
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
+    const status = (await settingsView(owner))!
     const live = await liveCatalog(t)
     let offeredTuples = 0
     for (const assistant of status.assistants) {
       // Missing credentials and unavailable Multilingual do not suppress the projection.
       expect(assistant.ready).toBe(false)
+      expect(assistant.providerRequired).toBe(true)
       expect(assistant.effective).toBeDefined()
       // One shared catalog (AI-MODELS-1b): a synchronized row is the whole
       // truth for its model; the bundled capability no longer narrows it.
       if (catalog === "reasoning-lost") {
         expect(assistant.choices.openrouter.map((choice) => choice.model)).toEqual(
-          assistant.id === "translation" ? ["new/reasoning"] : ["new/reasoning", "google/gemini-3-flash-preview"]
+          ["new/reasoning", "google/gemini-3-flash-preview"]
         )
       } else if (catalog === "reasoning-gained") {
         expect(assistant.choices.openrouter.map((choice) => choice.model)).toEqual(["new/reasoning", "cohere/command-a"])
       } else if (catalog === "non-portable") {
         const choice = assistant.choices.openrouter.find((choice) => choice.model === "new/non-portable")!
-        expect(choice.efforts).not.toContain("xhigh")
-        expect(choice.efforts).toEqual(assistant.id === "translation" ? ["high"] : ["low", "high"])
+        expect(choice.efforts).toContain("xhigh")
+        expect(choice.efforts).toEqual(["xhigh", "low", "high"])
       }
       for (const provider of API_PROVIDERS) {
         const choices = assistant.choices[provider]
-        expect(choices.length).toBeGreaterThan(0)
+        expect(choices.length > 0).toBe(provider === "openrouter")
         for (const choice of choices) {
           expect(choice.name).not.toBe("")
-          if (assistant.id === "translation") expect(choice.efforts).toEqual(["high"])
+          if (assistant.id === "translation") { const reasoning = live.get(provider, choice.model)?.capability?.reasoning; expect(choice.efforts).toEqual(reasoning?.kind === "effort" ? reasoning.supportedEfforts : []) }
           for (const effort of choice.efforts.length ? choice.efforts : [null]) {
             const tuple = { mode: "catalog", provider, model: choice.model,
               ...(effort === null ? {} : { reasoning: { kind: "effort", effort } }),
@@ -875,16 +968,14 @@ test.each(["bootstrap", "synchronized", "reasoning-lost", "reasoning-gained", "n
       }
       if (catalog === "synchronized") {
         expect(assistant.choices.openrouter.map((choice) => choice.model)).toEqual(
-          assistant.id === "writing" ? ["new/reasoning", "new/effortless", "amazon/nova-2-lite-v1"]
-            : assistant.id === "translation" ? ["new/reasoning", "google/gemini-3-flash-preview", "amazon/nova-2-lite-v1"]
+          assistant.id === "pageCreator" ? ["new/reasoning", "new/effortless", "amazon/nova-2-lite-v1"]
             : ["new/reasoning", "new/effortless", "google/gemini-3-flash-preview", "amazon/nova-2-lite-v1"]
         )
         const noEffort = assistant.choices.openrouter.find((choice) => choice.model === "new/effortless")
-        if (noEffort) expect(noEffort).toEqual({ model: "new/effortless", name: "New effortless model", efforts: [], providerDefault: null, family: "New effortless model", priceSource: "openrouter" })
+        // costPerM: the fixture ceilings, 1 + 2 USD per million tokens, in micro-USD.
+        if (noEffort) expect(noEffort).toEqual({ model: "new/effortless", name: "New effortless model", efforts: [], providerDefault: null, family: "New effortless model", priceSource: "openrouter", costPerM: 3_000_000, textAndImage: false })
         const reasoning = assistant.choices.openrouter.find((choice) => choice.model === "new/reasoning")!
-        expect(reasoning.providerDefault).toBe("medium")
-      } else if (catalog === "bootstrap") {
-        expect(assistant.choices.openrouter.length).toBeGreaterThan(100)
+        expect(reasoning.providerDefault).toBe("low")
       }
     }
     expect(offeredTuples).toBeGreaterThan(0)
@@ -907,37 +998,36 @@ test("S3 r2 status retains a saved invalid reasoning shape while the real prepar
     modelId: tuple.model, name: "Lost synchronized reasoning", inputModalities: ["text"],
     structuredOutput: true, reasoningEfforts: [], syncedAt: 1,
   }))
-  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })).resolves.toBeNull()
+  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })).resolves.toBeNull()
   const stored = await t.run((ctx) => ctx.db.query("siteSettings").first())
-  expect(stored!.aiRuntime!.assistants!.writing!.tuple).toEqual(tuple)
+  expect(stored!.aiRuntime!.assistants!.pageCreator!.tuple).toEqual(tuple)
   // The next list gives the model effort control: the saved effortless shape
   // is now invalid against the shared catalog, and is never rewritten.
   await t.run(async (ctx) => {
     const row = (await ctx.db.query("openRouterCatalogModels")
       .withIndex("by_modelId", (q) => q.eq("modelId", tuple.model)).unique())!
-    await ctx.db.patch("openRouterCatalogModels", row._id, { reasoningEfforts: ["high", "medium", "low"] })
+    await ctx.db.patch("openRouterCatalogModels", row._id, { reasoningEfforts: ["high", "medium", "low"], vendorEfforts: ["high", "medium", "low"], hasReasoning: true })
   })
   const live = await liveCatalog(t)
   expect(() => validateApiModelTuple(tuple, live)).toThrow()
   const resolver = vi.spyOn(aiRuntime, "resolveAssistantRuntimeTuple")
   try {
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
-    expect(status.assistants.find((assistant) => assistant.id === "writing")!.effective).toEqual(tuple)
+    const status = (await settingsView(owner))!
+    expect(status.assistants.find((assistant) => assistant.id === "pageCreator")!.effective).toEqual(tuple)
     expect(resolver.mock.calls.some(([assistant]) => assistant.tuple?.model === tuple.model)).toBe(false)
   } finally {
     resolver.mockRestore()
   }
-  const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+  const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
   expect(prepared.assistant.tuple).toEqual(tuple)
   expect(() => aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, { catalog: catalogFromEntries(prepared.catalog),
-    profile: "editorial-copy", phase: "content-generation",
+    profile: "page-creation", phase: "content-generation",
     legacyModelId: prepared.modelId ?? undefined,
     providerDefaults: prepared.providerDefaults ?? undefined,
     taskDefaults: prepared.taskDefaults ?? undefined,
     modelOverrides: prepared.modelOverrides ?? undefined,
   })).toThrow(/UNSUPPORTED_CAPABILITY/)
 })
-
 
 // AI-MODELS-1b: the synchronized row is the one source, so a model whose live
 // row adds structured output is offered to Writing too (the bundled flag no
@@ -950,9 +1040,9 @@ test("S3 r1 drift: the synchronized capability decides every assistant's choices
   expect(OPENROUTER_API_CATALOG[model].structuredOutput).toBe(false)
   await t.run((ctx) => insertSyncedOpenRouterRow(ctx, {
     modelId: model, name: "Drifted structured capability", inputModalities: ["text"],
-    structuredOutput: true, reasoningEfforts: ["high", "medium", "low"], syncedAt: 1,
+    structuredOutput: true, reasoningEfforts: ["high", "medium", "low"], vendorEfforts: ["high", "medium", "low"], hasReasoning: true, defaultEffort: "medium", syncedAt: 1,
   }))
-  const status = (await identity(t, "admin-1").query(api.cms.aiSettings.status, {}))!
+  const status = (await settingsView(identity(t, "admin-1")))!
   for (const assistant of status.assistants) {
     const offered = assistant.choices.openrouter.map((choice) => choice.model)
     expect(offered).toContain(model)
@@ -970,22 +1060,22 @@ test("S3 r1 status retains the saved tuple on a capability refusal and prepare s
   } as const
   await t.run((ctx) => insertSyncedOpenRouterRow(ctx, {
     modelId: tuple.model, name: "Drifted structured capability", inputModalities: ["text"],
-    structuredOutput: true, reasoningEfforts: ["high", "medium", "low"], syncedAt: 1,
+    structuredOutput: true, reasoningEfforts: ["high", "medium", "low"], vendorEfforts: ["high", "medium", "low"], hasReasoning: true, defaultEffort: "medium", syncedAt: 1,
   }))
-  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })).resolves.toBeNull()
+  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })).resolves.toBeNull()
   // The next list drops structured output: the saved choice stays as saved.
   await t.run(async (ctx) => {
     const row = (await ctx.db.query("openRouterCatalogModels")
       .withIndex("by_modelId", (q) => q.eq("modelId", tuple.model)).unique())!
     await ctx.db.patch("openRouterCatalogModels", row._id, { structuredOutput: false })
   })
-  const status = (await owner.query(api.cms.aiSettings.status, {}))!
-  expect(status.assistants.find((assistant) => assistant.id === "writing")!.effective).toEqual(tuple)
-  const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+  const status = (await settingsView(owner))!
+  expect(status.assistants.find((assistant) => assistant.id === "pageCreator")!.effective).toEqual(tuple)
+  const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
   let refusal: unknown
   try {
     aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, { catalog: catalogFromEntries(prepared.catalog),
-      profile: "structured-outline-meta", phase: "page-meta",
+      profile: "page-creation", phase: "page-fill",
       legacyModelId: prepared.modelId ?? undefined,
       providerDefaults: prepared.providerDefaults ?? undefined,
       taskDefaults: prepared.taskDefaults ?? undefined,
@@ -995,19 +1085,24 @@ test("S3 r1 status retains the saved tuple on a capability refusal and prepare s
     refusal = error
   }
   expect(refusal).toMatchObject({ data: { category: "UNSUPPORTED_CAPABILITY" } })
-  // Writing's primary profile needs no structured output today. Replay the real
-  // secondary-profile refusal at status's resolver seam to exercise its catch.
+  // Page creator requires structured output on its own profile. Restore that
+  // capability to exercise the resolver catch and arbitrary-error propagation.
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.query("openRouterCatalogModels")
+      .withIndex("by_modelId", (q) => q.eq("modelId", tuple.model)).unique())!
+    await ctx.db.patch("openRouterCatalogModels", row._id, { structuredOutput: true })
+  })
   const resolver = vi.spyOn(aiRuntime, "resolveAssistantRuntimeTuple")
     .mockImplementationOnce(() => { throw refusal })
   try {
-    const refusedStatus = (await owner.query(api.cms.aiSettings.status, {}))!
-    expect(refusedStatus.assistants.find((assistant) => assistant.id === "writing")!.effective).toEqual(tuple)
+    const refusedStatus = (await settingsView(owner))!
+    expect(refusedStatus.assistants.find((assistant) => assistant.id === "pageCreator")!.effective).toEqual(tuple)
     for (const other of [
       new Error("Persisted AI model selection is incompatible with this task profile. Unexpected failure."),
       new ConvexError({ category: "CONFIG_MISSING" }),
     ]) {
       resolver.mockImplementationOnce(() => { throw other })
-      await expect(owner.query(api.cms.aiSettings.status, {})).rejects.toThrow(other.message)
+      await expect(settingsView(owner)).rejects.toThrow(other.message)
     }
   } finally {
     resolver.mockRestore()
@@ -1015,46 +1110,41 @@ test("S3 r1 status retains the saved tuple on a capability refusal and prepare s
 })
 
 // Review 1b finding 2: Settings shows the saved selection a run would use,
-// even when that run refuses it (here, medium effort where Translation's
-// primary profile needs high); it never shows the committed default instead.
-test("S3 r1 status shows a refused inherited provider default as saved until an assistant is saved", async () => {
+// even when a catalog rejects its stored effort; no default replaces it.
+test("owner A ignores an inherited provider default until the assistant has its own choice", async () => {
   setAvailability({ anthropic: false, openrouter: true, openai: false })
   const t = convexTest(schema, modules)
   await seed(t, "openrouter")
-  // Legacy D3 can contain medium effort; Translation's primary profile needs high.
+  // Legacy D3 can retain an effort a later model declaration no longer accepts.
   await t.run(async (ctx) => {
     const settings = (await ctx.db.query("siteSettings").first())!
     await ctx.db.patch("siteSettings", settings._id, {
       aiRuntime: { selectedProvider: "openrouter", providerDefaults: {
-        openrouter: { mode: "catalog", provider: "openrouter", model: "amazon/nova-2-lite-v1",
+        openrouter: { mode: "catalog", provider: "openrouter", model: "openai/gpt-4.1",
           reasoning: { kind: "effort", effort: "medium" } },
       } },
     })
   })
   const owner = identity(t, "admin-1")
-  const status = (await owner.query(api.cms.aiSettings.status, {}))!
-  const primary = taskProfileTuple("openrouter", ASSISTANT_PROFILES.translation[0])
+  const status = (await settingsView(owner))!
   const translation = status.assistants.find((assistant) => assistant.id === "translation")!
   const stored = await t.run((ctx) => ctx.db.query("siteSettings").first())
   expect(stored!.aiRuntime!.assistants?.translation?.tuple).toBeUndefined()
-  expect(translation.effective).toEqual({ mode: "catalog", provider: "openrouter", model: "amazon/nova-2-lite-v1",
-    reasoning: { kind: "effort", effort: "medium" } })
-  expect(translation.effective).not.toEqual(primary)
+  expect(translation).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
   expect(() => aiRuntime.resolveAssistantRuntimeTuple({
     provider: "openrouter", tuple: null, legacy: false, instructions: "",
   }, { catalog: BUNDLED_MODEL_CATALOG, profile: ASSISTANT_PROFILES.translation[0], phase: "translation",
-    providerDefaults: { openrouter: { mode: "catalog", provider: "openrouter", model: "amazon/nova-2-lite-v1",
+    providerDefaults: { openrouter: { mode: "catalog", provider: "openrouter", model: "openai/gpt-4.1",
       reasoning: { kind: "effort", effort: "medium" } } },
-  })).toThrow("Persisted AI model selection is incompatible with this task profile.")
+  })).toThrow(/does not accept a reasoning effort/)
   const saved = taskProfileTuple("openrouter", "mechanical-translation")
   await owner.mutation(api.cms.aiSettings.setAssistant, { id: "translation", tuple: saved })
-  const updated = (await owner.query(api.cms.aiSettings.status, {}))!
+  const updated = (await settingsView(owner))!
   expect(updated.assistants.find((assistant) => assistant.id === "translation")!.effective).toEqual(saved)
   expect(aiRuntime.resolveAssistantRuntimeTuple({
     provider: "openrouter", tuple: saved, legacy: false, instructions: "",
-  }, { catalog: BUNDLED_MODEL_CATALOG, profile: "mechanical-translation", phase: "translation" })).toEqual(saved)
+  }, { catalog: await liveCatalog(t), profile: "mechanical-translation", phase: "translation" })).toEqual(saved)
 })
-
 
 test.each(["reasoning-lost", "primary-removed"] as const)(
   "S3 defaults drift: %s uses the first offered OpenRouter tuple through Save and every Writing profile",
@@ -1075,23 +1165,23 @@ test.each(["reasoning-lost", "primary-removed"] as const)(
       })
     })
     const owner = identity(t, "admin-1")
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
-    const writing = status.assistants.find((assistant) => assistant.id === "writing")!
+    const status = (await settingsView(owner))!
+    const pageCreator = status.assistants.find((assistant) => assistant.id === "pageCreator")!
     // reasoning-lost: the live row offers the primary model without effort
     // control, so the primary tuple (with effort) is not offered.
     const first = drift === "reasoning-lost"
       ? { mode: "catalog", provider: "openrouter", model: "google/gemini-3-flash-preview" }
       : { mode: "catalog", provider: "openrouter", model: "new/default", reasoning: { kind: "effort", effort: "low" } }
-    expect(writing.choices.openrouter.map((choice) => choice.model)).toEqual(
+    expect(pageCreator.choices.openrouter.map((choice) => choice.model)).toEqual(
       drift === "reasoning-lost" ? ["google/gemini-3-flash-preview", "new/default"] : ["new/default"]
     )
-    expect(writing.defaults.openrouter).toEqual(first)
-    const tuple = writing.defaults.openrouter!
-    await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple })).resolves.toBeNull()
+    expect(pageCreator.defaults.openrouter).toEqual(first)
+    const tuple = pageCreator.defaults.openrouter!
+    await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })).resolves.toBeNull()
     const stored = await t.run((ctx) => ctx.db.query("siteSettings").first())
-    expect(stored!.aiRuntime!.assistants!.writing!.tuple).toEqual(tuple)
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    for (const profile of ASSISTANT_PROFILES.writing) {
+    expect(stored!.aiRuntime!.assistants!.pageCreator!.tuple).toEqual(tuple)
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+    for (const profile of ASSISTANT_PROFILES.pageCreator) {
       expect(aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, { catalog: catalogFromEntries(prepared.catalog),
         profile, phase: "content-generation", legacyModelId: prepared.modelId ?? undefined,
         providerDefaults: prepared.providerDefaults ?? undefined, taskDefaults: prepared.taskDefaults ?? undefined,
@@ -1101,7 +1191,15 @@ test.each(["reasoning-lost", "primary-removed"] as const)(
   }
 )
 
-describe("one default rule for Settings and runs (nothing saved)", () => {
+async function chooseSuggestedModel(owner: ReturnType<typeof identity>, id: keyof typeof ASSISTANT_PROFILES) {
+  const entry = (await settingsView(owner))!.assistants.find(entry => entry.id === id)!
+  expect(entry).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
+  const tuple = entry.defaults.openrouter
+  if (!tuple) throw new Error("Fixture has no suggested model")
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id, tuple })
+}
+
+describe("an owner-selected suggested model agrees between Settings and runs", () => {
   async function app(withReplacement: boolean) {
     setAvailability({ anthropic: false, openrouter: true, openai: false })
     const t = convexTest(schema, modules)
@@ -1119,15 +1217,16 @@ describe("one default rule for Settings and runs (nothing saved)", () => {
 
   test("committed default missing from the live list: a run uses the tuple Settings shows", async () => {
     const { owner } = await app(true)
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
-    const writing = status.assistants.find((assistant) => assistant.id === "writing")!
-    const shown = writing.defaults.openrouter!
+    await chooseSuggestedModel(owner, "pageCreator")
+    const status = (await settingsView(owner))!
+    const pageCreator = status.assistants.find((assistant) => assistant.id === "pageCreator")!
+    const shown = pageCreator.defaults.openrouter!
     expect(shown).toMatchObject({ provider: "openrouter", model: "new/default" })
-    expect(writing.effective).toEqual(shown)
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    expect(prepared.assistant.tuple).toBeNull()
+    expect(pageCreator.effective).toEqual(shown)
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+    expect(prepared.assistant.tuple).toEqual(shown)
     const catalog = catalogFromEntries(prepared.catalog)
-    for (const profile of ASSISTANT_PROFILES.writing) {
+    for (const profile of ASSISTANT_PROFILES.pageCreator) {
       const tuple = aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, {
         catalog, profile, phase: "content-generation", legacyModelId: prepared.modelId ?? undefined,
         providerDefaults: prepared.providerDefaults ?? undefined, taskDefaults: prepared.taskDefaults ?? undefined,
@@ -1141,20 +1240,21 @@ describe("one default rule for Settings and runs (nothing saved)", () => {
 
   test("committed default offered: unchanged, Settings and runs both use it", async () => {
     const { owner } = await app(false)
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
-    const writing = status.assistants.find((assistant) => assistant.id === "writing")!
-    expect(writing.defaults.openrouter).toEqual(taskProfileTuple("openrouter", "editorial-copy"))
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+    await chooseSuggestedModel(owner, "pageCreator")
+    const status = (await settingsView(owner))!
+    const pageCreator = status.assistants.find((assistant) => assistant.id === "pageCreator")!
+    expect(pageCreator.defaults.openrouter).toEqual(fixtureDefault("openrouter", "page-creation"))
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
     expect(aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, {
-      catalog: catalogFromEntries(prepared.catalog), profile: "editorial-copy", phase: "content-generation",
-    })).toEqual(taskProfileTuple("openrouter", "editorial-copy"))
+      catalog: catalogFromEntries(prepared.catalog), profile: "page-creation", phase: "content-generation",
+    })).toEqual(fixtureDefault("openrouter", "page-creation"))
   })
 })
 
 // Review 1b round 2: with nothing saved and the committed tuple not offered,
 // a prepared run decides from the same whole, ordered list Settings shows.
-describe("review 1b round 2: prepared runs use the default Settings shows", () => {
-  const writingRun = (prepared: {
+describe("review 1b round 2: explicit choices use the model Settings shows", () => {
+  const pageCreatorRun = (prepared: {
     assistant: Parameters<typeof aiRuntime.resolveAssistantRuntimeTuple>[0]
     catalog: Parameters<typeof catalogFromEntries>[0]
     modelId: string | null
@@ -1173,7 +1273,7 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
     modelId, name: modelId, inputModalities: ["text" as const], structuredOutput: true,
     reasoningEfforts: ["low" as const, "medium" as const, "high" as const], syncedAt: 1, ...extra,
   })
-  async function writingApp(rows: ReturnType<typeof row>[]) {
+  async function pageCreatorApp(rows: ReturnType<typeof row>[]) {
     setAvailability({ anthropic: false, openrouter: true, openai: false })
     const t = convexTest(schema, modules)
     await seed(t, "openrouter")
@@ -1182,21 +1282,22 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
     })
     return { t, owner: identity(t, "admin-1") }
   }
-  const writingStatus = async (owner: ReturnType<typeof identity>) =>
-    ((await owner.query(api.cms.aiSettings.status, {}))!).assistants.find((a) => a.id === "writing")!
+  const pageCreatorStatus = async (owner: ReturnType<typeof identity>) =>
+    ((await settingsView(owner))!).assistants.find((a) => a.id === "pageCreator")!
 
   test("counterexample (a): the committed model lost effort control and a newer dated model is offered", async () => {
-    const { owner } = await writingApp([
+    const { owner } = await pageCreatorApp([
       row("google/gemini-3-flash-preview", { reasoningEfforts: [], releasedAt: 1_700_000_000_000 }),
       row("new/dated", { releasedAt: 1_790_000_000_000 }),
     ])
-    const writing = await writingStatus(owner)
-    const shown = writing.defaults.openrouter!
-    expect(shown).toMatchObject({ provider: "openrouter", model: "new/dated", reasoning: { kind: "effort" } })
-    expect(writing.effective).toEqual(shown)
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    for (const profile of ASSISTANT_PROFILES.writing) {
-      const tuple = writingRun(prepared, profile, "content-generation")
+    await chooseSuggestedModel(owner, "pageCreator")
+    const pageCreator = await pageCreatorStatus(owner)
+    const shown = pageCreator.defaults.openrouter!
+    expect(shown).toEqual({ mode: "catalog", provider: "openrouter", model: "google/gemini-3-flash-preview" })
+    expect(pageCreator.effective).toEqual(shown)
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+    for (const profile of ASSISTANT_PROFILES.pageCreator) {
+      const tuple = pageCreatorRun(prepared, profile, "content-generation")
       expect(tuple).toEqual(shown)
       expect(() => validateTupleForProfiles(tuple, [profile], catalogFromEntries(prepared.catalog))).not.toThrow()
     }
@@ -1216,33 +1317,35 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
       await insertSyncedOpenRouterRow(ctx, row("google/gemini-3-flash-preview"))
     })
     const owner = identity(t, "admin-1")
-    const translation = ((await owner.query(api.cms.aiSettings.status, {}))!).assistants.find((a) => a.id === "translation")!
+    await chooseSuggestedModel(owner, "translation")
+    const translation = ((await settingsView(owner))!).assistants.find((a) => a.id === "translation")!
     const shown = translation.defaults.openrouter!
-    expect(shown).toEqual({ mode: "catalog", provider: "openrouter", model: "aion-labs/aion-2.0", reasoning: { kind: "effort", effort: "high" } })
+    expect(shown).toEqual({ mode: "catalog", provider: "openrouter", model: "aion-labs/aion-2.0", reasoning: { kind: "effort", effort: "medium" } })
     const prepared = await owner.query(internal.agents.localizer.prepareTranslation, {})
     for (const profile of ASSISTANT_PROFILES.translation) {
-      expect(writingRun(prepared, profile, "translation")).toEqual(shown)
+      expect(pageCreatorRun(prepared, profile, "translation")).toEqual(shown)
     }
   })
 
   test("committed tuple offered: unchanged, and the whole list is not read", async () => {
-    const { owner } = await writingApp([
+    const { owner } = await pageCreatorApp([
       row("google/gemini-3-flash-preview"),
       ...Array.from({ length: 30 }, (_, i) => row(`other/model-${i}`)),
     ])
-    const writing = await writingStatus(owner)
-    expect(writing.defaults.openrouter).toEqual(taskProfileTuple("openrouter", "editorial-copy"))
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+    const pageCreator = await pageCreatorStatus(owner)
+    expect(pageCreator.defaults.openrouter).toEqual(fixtureDefault("openrouter", "page-creation"))
+    await chooseSuggestedModel(owner, "pageCreator")
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
     expect(prepared.catalog.length).toBeLessThan(10)
-    for (const profile of ASSISTANT_PROFILES.writing) {
-      expect(writingRun(prepared, profile, "content-generation")).toEqual(taskProfileTuple("openrouter", profile))
+    for (const profile of ASSISTANT_PROFILES.pageCreator) {
+      expect(pageCreatorRun(prepared, profile, "content-generation")).toEqual(fixtureDefault("openrouter", "page-creation"))
     }
   })
 
   test.each(["offered", "removed"] as const)(
-    "a saved site default (%s) keeps precedence while the default falls back",
+    "a saved assistant choice (%s) keeps precedence while suggestions change",
     async (state) => {
-      const { t, owner } = await writingApp([
+      const { t, owner } = await pageCreatorApp([
         row("google/gemini-3-flash-preview", { reasoningEfforts: [], releasedAt: 1_700_000_000_000 }),
         row("new/dated", { releasedAt: 1_790_000_000_000 }),
         row("saved/choice", { releasedAt: 1_600_000_000_000 }),
@@ -1251,7 +1354,7 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
       await t.run(async (ctx) => {
         const settings = (await ctx.db.query("siteSettings").first())!
         await ctx.db.patch("siteSettings", settings._id, {
-          aiRuntime: { selectedProvider: "openrouter", providerDefaults: { openrouter: saved } },
+          aiRuntime: { selectedProvider: "openrouter", providerDefaults: { openrouter: saved }, assistants: { pageCreator: { tuple: saved } } },
         })
         if (state === "removed") {
           const stored = await ctx.db.query("openRouterCatalogModels")
@@ -1259,28 +1362,26 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
           await ctx.db.delete("openRouterCatalogModels", stored!._id)
         }
       })
-      const writing = await writingStatus(owner)
-      expect(writing.defaults.openrouter).toMatchObject({ model: "new/dated" })
-      expect(writing.effective).toEqual(saved)
-      const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-      for (const profile of ASSISTANT_PROFILES.writing) {
-        if (state === "offered") expect(writingRun(prepared, profile, "content-generation")).toEqual(saved)
-        else expect(() => writingRun(prepared, profile, "content-generation")).toThrow()
+      const pageCreator = await pageCreatorStatus(owner)
+      expect(pageCreator.defaults.openrouter).toEqual({ mode: "catalog", provider: "openrouter", model: "google/gemini-3-flash-preview" })
+      expect(pageCreator.effective).toEqual(saved)
+      const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+      for (const profile of ASSISTANT_PROFILES.pageCreator) {
+        if (state === "offered") expect(pageCreatorRun(prepared, profile, "content-generation")).toEqual(saved)
+        else expect(() => pageCreatorRun(prepared, profile, "content-generation")).toThrow()
       }
     }
   )
 
   test("no offered choice: Settings shows no default and every run refuses", async () => {
     // The only row lacks structured output, which Writing's second profile needs.
-    const { owner } = await writingApp([row("text/only", { structuredOutput: false, reasoningEfforts: [] })])
-    const writing = await writingStatus(owner)
-    expect(writing.choices.openrouter).toEqual([])
-    expect(writing.defaults.openrouter).toBeNull()
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    expect(prepared.catalog.map((entry) => entry.model)).toContain("text/only")
-    for (const profile of ASSISTANT_PROFILES.writing) {
-      expect(() => writingRun(prepared, profile, "content-generation")).toThrow()
-    }
+    const { owner } = await pageCreatorApp([row("text/only", { structuredOutput: false, reasoningEfforts: [] })])
+    const pageCreator = await pageCreatorStatus(owner)
+    expect(pageCreator.choices.openrouter).toEqual([])
+    expect(pageCreator.defaults.openrouter).toBeNull()
+    expect(pageCreator).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
+    await expect(owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })).rejects.toThrow(/CMS_MODULE_NOT_READY/)
+
   })
 
   test("Block creator: every provider's prepared catalog gives the default Settings shows", async () => {
@@ -1288,7 +1389,7 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
     const t = convexTest(schema, modules)
     await seed(t)
     // OpenRouter is live without its committed tuple offered; the direct
-    // providers keep their bundled committed defaults.
+    // providers have successful live lists enriched with committed facts.
     await t.run(async (ctx) => {
       for (const id of ["vision/a", "vision/b"])
         await insertSyncedOpenRouterRow(ctx, row(id, { inputModalities: ["text", "image"] }))
@@ -1303,9 +1404,9 @@ describe("review 1b round 2: prepared runs use the default Settings shows", () =
       })
     })
     const owner = identity(t, "admin-1")
-    const creator = await owner.query(api.cms.aiSettings.blockCreator, {})
-    expect(creator.defaults.openrouter).toEqual({ mode: "catalog", provider: "openrouter", model: "vision/a", reasoning: { kind: "effort", effort: "high" } })
-    expect(creator.defaults.anthropic).toEqual(taskProfileTuple("anthropic", "vision-spec"))
+    const creator = await creatorView(owner)
+    expect(creator.defaults.openrouter).toEqual({ mode: "catalog", provider: "openrouter", model: "vision/a", reasoning: { kind: "effort", effort: "medium" } })
+    expect(creator.defaults.anthropic).toEqual(fixtureDefault("anthropic", "vision-spec"))
     const catalog = catalogFromEntries(creator.catalog)
     for (const provider of API_PROVIDERS) {
       const shown = creator.defaults[provider]
@@ -1340,12 +1441,12 @@ describe("status while the AI module is off", () => {
     const t = convexTest(schema, modules)
     await seed(t)
     const owner = identity(t, "admin-1")
-    expect(await owner.query(api.cms.aiSettings.status, {})).not.toBeNull()
+    expect(await settingsView(owner)).not.toBeNull()
     await t.run(async (ctx) => {
       const state = await ctx.db.query("cmsModuleState").first()
       await ctx.db.patch("cmsModuleState", state!._id, { enabledModules: [] })
     })
-    expect(await owner.query(api.cms.aiSettings.status, {})).toBeNull()
+    expect(await settingsView(owner)).toBeNull()
     await expect(t.query(api.cms.aiSettings.status, {})).rejects.toThrow(/UNAUTHENTICATED/)
     await expect(identity(t, "viewer-1").query(api.cms.aiSettings.status, {}))
       .rejects.toThrow(/CMS_OWNER_REQUIRED/)
@@ -1354,7 +1455,7 @@ describe("status while the AI module is off", () => {
 
 describe("Block creator settings (fourth assistant, local-only)", () => {
   async function blockApp() {
-    setAvailability({ anthropic: false, openrouter: false, openai: false })
+    setAvailability({ anthropic: true, openrouter: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
     return { t, owner: identity(t, "admin-1") }
@@ -1370,48 +1471,48 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
       await expect(identity(t, subject).query(api.cms.aiSettings.blockCreator, {}))
         .rejects.toThrow(/CMS_OWNER_REQUIRED/)
     }
-    const empty = await owner.query(api.cms.aiSettings.blockCreator, {})
+    const empty = await creatorView(owner)
     expect(empty).not.toHaveProperty("tuple")
     expect(empty).not.toHaveProperty("instructions")
     await owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid, instructions: "Plain words." })
-    const saved = await owner.query(api.cms.aiSettings.blockCreator, {})
+    const saved = await creatorView(owner)
     expect(saved).toMatchObject({ tuple: valid, instructions: "Plain words." })
     assertNoRuntimeSecretsOrLocalState(saved)
-    expect(Object.keys(saved).sort()).toEqual(["catalog", "choices", "defaults", "instructions", "newerModels", "tuple"])
+    expect(Object.keys(saved).sort()).toEqual(["catalog", "choices", "defaults", "instructions", "newerModels", "saved", "tuple"])
 
     await t.run(async (ctx) => {
       const state = await ctx.db.query("cmsModuleState").first()
       await ctx.db.patch("cmsModuleState", state!._id, { enabledModules: [] })
     })
-    await expect(owner.query(api.cms.aiSettings.blockCreator, {})).rejects.toThrow(/CMS_MODULE_DISABLED/)
+    await expect(creatorView(owner)).rejects.toThrow(/CMS_MODULE_DISABLED/)
   })
 
   test("every offered choice and effort passes both Block creator profiles; defaults hold a tuple or null", async () => {
-    const { owner } = await blockApp()
-    const { choices, defaults } = await owner.query(api.cms.aiSettings.blockCreator, {})
+    const { t, owner } = await blockApp()
+    const live = await liveCatalog(t)
+    const { choices, defaults } = await creatorView(owner)
     let offered = 0
     for (const provider of API_PROVIDERS) {
       for (const choice of choices[provider]) {
-        expect(choice.efforts.length).toBeGreaterThan(0)
-        for (const effort of choice.efforts) {
-          const tuple = { mode: "catalog", provider, model: choice.model, reasoning: { kind: "effort", effort } }
+        for (const effort of choice.efforts.length ? choice.efforts : [null]) {
+          const tuple = { mode: "catalog", provider, model: choice.model, ...(effort === null ? {} : { reasoning: { kind: "effort", effort } }) }
           for (const profile of BLOCK_CREATOR_PROFILES) {
-            expect(() => validateTupleForProfiles(tuple, [profile], BUNDLED_MODEL_CATALOG), `${provider}/${choice.model}/${effort}/${profile}`).not.toThrow()
+            expect(() => validateTupleForProfiles(tuple, [profile], live), `${provider}/${choice.model}/${effort}/${profile}`).not.toThrow()
           }
           offered += 1
         }
       }
       const tuple = defaults[provider]
       if (tuple !== null) {
-        expect(() => validateTupleForProfiles(tuple, ["vision-spec"], BUNDLED_MODEL_CATALOG)).not.toThrow()
-        expect(() => validateTupleForProfiles(tuple, ["renderer-jsx"], BUNDLED_MODEL_CATALOG)).not.toThrow()
+        expect(() => validateTupleForProfiles(tuple, ["vision-spec"], live)).not.toThrow()
+        expect(() => validateTupleForProfiles(tuple, ["renderer-jsx"], live)).not.toThrow()
       }
     }
     expect(offered).toBeGreaterThan(0)
-    expect(defaults.anthropic).toEqual(taskProfileTuple("anthropic", "vision-spec"))
+    expect(defaults.anthropic).toEqual(fixtureDefault("anthropic", "vision-spec"))
   })
 
-  test("save: owner-only, module-gated, bounded, validated, replace semantics", async () => {
+  test("save: owner-only, module-gated, bounded, validated, partial saves keep the chosen model", async () => {
     const { t, owner } = await blockApp()
     await expect(t.mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid })).rejects.toThrow(/UNAUTHENTICATED/)
     await expect(identity(t, "editor-1").mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid }))
@@ -1420,8 +1521,8 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
 
     await expect(owner.mutation(api.cms.aiSettings.setBlockCreator, { instructions: "x".repeat(4_001) }))
       .rejects.toThrow("AI_ASSISTANT_INSTRUCTIONS_TOO_LONG")
-    const low = { ...valid, reasoning: { kind: "effort", effort: "low" } } as Exclude<ApiModelTuple, { mode: "legacy" }>
-    await expect(owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: low }))
+    const unsupported = { ...valid, reasoning: { kind: "effort", effort: "minimal" } } as Exclude<ApiModelTuple, { mode: "legacy" }>
+    await expect(owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: unsupported }))
       .rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
     const unknown = { mode: "catalog", provider: "anthropic", model: "no-such-model",
       reasoning: { kind: "effort", effort: "high" } } as unknown as Exclude<ApiModelTuple, { mode: "legacy" }>
@@ -1432,8 +1533,8 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
     await owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid, instructions: "x".repeat(4_000) })
     expect((await storedAssistants(t))?.blockCreator).toEqual({ tuple: valid, instructions: "x".repeat(4_000) })
     await owner.mutation(api.cms.aiSettings.setBlockCreator, { instructions: "Only words." })
-    expect((await storedAssistants(t))?.blockCreator).toEqual({ instructions: "Only words." })
-    expect(await owner.query(api.cms.aiSettings.blockCreator, {})).not.toHaveProperty("tuple")
+    expect((await storedAssistants(t))?.blockCreator).toEqual({ tuple: valid, instructions: "Only words." })
+    expect(await creatorView(owner)).toHaveProperty("tuple", valid)
 
     await t.run(async (ctx) => {
       const state = await ctx.db.query("cmsModuleState").first()
@@ -1447,14 +1548,14 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
     const { t, owner } = await blockApp()
     await owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid, instructions: "Keep me." })
     await owner.mutation(api.cms.aiSettings.setAssistant, {
-      id: "writing", tuple: taskProfileTuple("anthropic", "editorial-copy"),
+      id: "pageCreator", tuple: taskProfileTuple("anthropic", "page-creation"),
     })
     await owner.mutation(api.cms.aiSettings.setProductionAiConfiguration, {
       selectedProvider: "off", providerDefaults: {},
     })
     const afterNeighbours = await storedAssistants(t)
     expect(afterNeighbours?.blockCreator).toEqual({ tuple: valid, instructions: "Keep me." })
-    expect(afterNeighbours?.writing?.tuple).toEqual(taskProfileTuple("anthropic", "editorial-copy"))
+    expect(afterNeighbours?.pageCreator?.tuple).toEqual(taskProfileTuple("anthropic", "page-creation"))
 
     await owner.mutation(api.cms.aiSettings.setAssistant, { id: "help", instructions: "Be brief." })
     const three = { ...(await storedAssistants(t))! }
@@ -1466,6 +1567,61 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
   })
 })
 
+describe("saved assistant routes survive connection and catalog changes", () => {
+  test.each(["pageCreator", "translation", "help"] as const)("%s keeps the exact saved route through refused, removed, unloaded, missing and restored catalogs", async (id) => {
+    setAvailability({ anthropic: false, openrouter: true, openai: false })
+    const t = convexTest(schema, modules)
+    await seed(t, "openrouter")
+    await t.run(async (ctx) => {
+      const moduleState = (await ctx.db.query("cmsModuleState").first())!
+      await ctx.db.patch("cmsModuleState", moduleState._id, { enabledModules: [{ moduleId: "ai", configVersion: 1 }, { moduleId: "multilingual", configVersion: 1 }] })
+    })
+    const owner = identity(t, "admin-1")
+    const tuple = { mode: "catalog", provider: "openrouter", model: "google/gemini-3-flash-preview", reasoning: { kind: "effort", effort: "medium" } } as const
+    await owner.mutation(api.cms.aiSettings.setAssistant, { id, tuple, instructions: "Keep the route" })
+    const stored = () => t.run(async (ctx) => (await ctx.db.query("siteSettings").first())!.aiRuntime!.assistants![id])
+    for (const state of ["refused", "removed", "unloaded", "absent", "restored"] as const) {
+      if (state === "refused") {
+        const started = await t.run((ctx) => beginProviderCheck(ctx, "openrouter"))
+        await t.run((ctx) => finishProviderCheck(ctx, { provider: "openrouter", ...started!, check: { state: "invalid", issue: "credentials-rejected", statusCode: 401 } }))
+      } else if (state === "removed") {
+        setAvailability({ anthropic: false, openrouter: false, openai: false })
+      } else {
+        setAvailability({ anthropic: false, openrouter: true, openai: false })
+        vi.stubEnv("OPENROUTER_API_KEY", "batch3m-replacement-fixture")
+        await seedConnectedCatalogs(t, ["openrouter"])
+        await t.run(async (ctx) => {
+          if (state === "unloaded") {
+            const sync = (await ctx.db.query("openRouterCatalogSync").withIndex("by_key", (q) => q.eq("key", "openrouter")).unique())!
+            await ctx.db.delete("openRouterCatalogSync", sync._id)
+          } else if (state === "absent") {
+            const model = (await ctx.db.query("openRouterCatalogModels").withIndex("by_modelId", (q) => q.eq("modelId", tuple.model)).unique())!
+            await ctx.db.delete("openRouterCatalogModels", model._id)
+          }
+        })
+      }
+      const shown = (await settingsView(owner))!.assistants.find((a) => a.id === id)!
+      expect(shown.effective).toEqual(tuple)
+      expect(shown.tuple).toEqual(tuple)
+      expect((await stored())?.tuple).toEqual(tuple)
+      expect(shown.choices.openrouter.some((model) => model.model === tuple.model)).toBe(state === "restored")
+      // A partial save is not permission to remove the owner's chosen route.
+      await owner.mutation(api.cms.aiSettings.setAssistant, { id, instructions: `Edited while ${state}` })
+      expect((await stored())?.tuple).toEqual(tuple)
+    }
+    // Resetting only Instructions also leaves the owner's route unchanged.
+    await owner.mutation(api.cms.aiSettings.setAssistant, { id })
+    expect(await stored()).toEqual({ tuple })
+    const prepared = id === "pageCreator" ? await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+      : id === "translation" ? await owner.query(internal.agents.localizer.prepareTranslation, {})
+      : await owner.query(internal.agents.helpAssistant.prepareHelp, {})
+    expect(prepared.assistant.tuple).toEqual(tuple)
+    const selected = aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, {
+      profile: ASSISTANT_PROFILES[id][0], phase: id === "translation" ? "translation" : id === "help" ? "help-answer" : "content-generation", catalog: catalogFromEntries(prepared.catalog),
+    })
+    expect(selected).toEqual(tuple)
+  })
+})
 
 describe("widened direct tuple storage (AI-MODELS-1 step A)", () => {
   // Every shape stored today, a direct id the committed lists do not know, and
@@ -1507,8 +1663,8 @@ describe("widened direct tuple storage (AI-MODELS-1 step A)", () => {
       expect(validate(aiRuntime, {
         selectedProvider: provider,
         providerDefaults: { [provider]: tuple },
-        taskDefaults: { "editorial-copy": tuple },
-        assistants: { writing: { tuple }, translation: { tuple }, help: { tuple }, blockCreator: { tuple } },
+        taskDefaults: { "page-creation": tuple },
+        assistants: { pageCreator: { tuple }, translation: { tuple }, help: { tuple }, blockCreator: { tuple } },
       }), JSON.stringify(tuple)).toBe(true)
       expect(validate(modelOverrides, { [provider]: tuple }), JSON.stringify(tuple)).toBe(true)
       expect(validate(jobTuple, tuple), JSON.stringify(tuple)).toBe(true)
@@ -1516,7 +1672,7 @@ describe("widened direct tuple storage (AI-MODELS-1 step A)", () => {
     expect(validate(jobTuple, { mode: "legacy", provider: "openrouter", model: "google/gemini-2.5-flash" })).toBe(true)
     for (const tuple of invalid) {
       expect(validate(jobTuple, tuple), JSON.stringify(tuple)).toBe(false)
-      expect(validate(aiRuntime, { assistants: { writing: { tuple } } }), JSON.stringify(tuple)).toBe(false)
+      expect(validate(aiRuntime, { assistants: { pageCreator: { tuple } } }), JSON.stringify(tuple)).toBe(false)
     }
     // A provider key holding another provider's tuple stays refused.
     expect(validate(modelOverrides, { openai: newShapes[0] })).toBe(false)
@@ -1530,11 +1686,11 @@ describe("widened direct tuple storage (AI-MODELS-1 step A)", () => {
     await t.run(async (ctx) => {
       const settings = await ctx.db.query("siteSettings").first()
       await ctx.db.patch("siteSettings", settings!._id, {
-        aiRuntime: { ...settings!.aiRuntime, assistants: { writing: { tuple: unknown } } },
+        aiRuntime: { ...settings!.aiRuntime, assistants: { pageCreator: { tuple: unknown } } },
       })
     })
     const owner = identity(t, "admin-1")
-    await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "writing", tuple: unknown }))
+    await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple: unknown }))
       .rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
     for (const tuple of [unknown, { mode: "catalog", provider: "openai", model: "gpt-9-sol",
       reasoning: { kind: "effort", effort: "high" } } as const]) {
@@ -1542,16 +1698,15 @@ describe("widened direct tuple storage (AI-MODELS-1 step A)", () => {
         selectedProvider: tuple.provider, providerDefaults: { [tuple.provider]: tuple },
       })).rejects.toThrow(/INVALID_AI_SELECTION: A site default/)
     }
-    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+    const prepared = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
     expect(prepared.assistant.tuple).toEqual(unknown)
     expect(() => aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, { catalog: catalogFromEntries(prepared.catalog),
-      profile: "editorial-copy", phase: "content-generation",
-    })).toThrow(/UNSUPPORTED_CAPABILITY/)
+      profile: "page-creation", phase: "content-generation",
+    })).toThrow(/MODEL_UNAVAILABLE/)
   })
 })
 
 describe("an OpenRouter key alone no longer selects the legacy model", () => {
-  const LEGACY = { mode: "legacy", provider: "openrouter" } as const
   async function freshInstall(
     setup: { siteModel?: boolean; agentModel?: boolean; savedWriting?: boolean } = {}
   ) {
@@ -1562,25 +1717,25 @@ describe("an OpenRouter key alone no longer selects the legacy model", () => {
       await ctx.db.patch("siteSettings", settings._id, {
         aiDefaultModel: setup.siteModel ? "site/model" : undefined,
         ...(setup.savedWriting
-          ? { aiRuntime: { assistants: { writing: { tuple: PROVIDER_DEFAULTS.openai } } } }
+          ? { aiRuntime: { assistants: { pageCreator: { tuple: PROVIDER_DEFAULTS.openai } } } }
           : {}),
       })
       if (setup.agentModel) {
         await ctx.db.insert("agentConfigs", {
-          agent: "content", model: "agent/model", updatedAt: 1,
+          agent: "page-creator", model: "agent/model", updatedAt: 1,
         } as never)
       }
     })
     return { t, owner: identity(t, "admin-1") }
   }
   async function effectiveAndPrepared(owner: ReturnType<typeof identity>) {
-    const status = (await owner.query(api.cms.aiSettings.status, {}))!
-    const writing = status.assistants.find((a) => a.id === "writing")!
+    const status = (await settingsView(owner))!
+    const pageCreator = status.assistants.find((a) => a.id === "pageCreator")!
     const help = status.assistants.find((a) => a.id === "help")!
-    const writer = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    const helper = await owner.query(internal.agents.helpAssistant.prepareHelp, {})
+    const writer = pageCreator.ready ? await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true }) : undefined
+    const helper = help.ready ? await owner.query(internal.agents.helpAssistant.prepareHelp, {}) : undefined
     const resolve = (
-      prepared: typeof writer, profile: "editorial-copy" | "grounded-help"
+      prepared: NonNullable<typeof writer>, profile: "page-creation" | "grounded-help"
     ) => aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, { catalog: catalogFromEntries(prepared.catalog),
       profile,
       phase: profile === "grounded-help" ? "help-answer" : "content-generation",
@@ -1590,47 +1745,44 @@ describe("an OpenRouter key alone no longer selects the legacy model", () => {
       modelOverrides: prepared.modelOverrides ?? undefined,
     })
     return {
-      writing, help,
-      writingRun: resolve(writer, "editorial-copy"),
-      helpRun: resolve(helper as unknown as typeof writer, "grounded-help"),
+      pageCreator, help,
+      pageCreatorRun: writer ? resolve(writer, "page-creation") : undefined,
+      helpRun: helper ? resolve(helper as unknown as NonNullable<typeof writer>, "grounded-help") : undefined,
     }
   }
 
-  test("only an OpenRouter key: committed defaults with their effort", async () => {
+  test("only an OpenRouter key: no assistant choice or admission", async () => {
     setAvailability({ openrouter: true, anthropic: false, openai: false })
     const { owner } = await freshInstall()
     const r = await effectiveAndPrepared(owner)
-    const writingDefault = API_TASK_PROFILES.openrouter["editorial-copy"]
-    const helpDefault = API_TASK_PROFILES.openrouter["grounded-help"]
-    expect(r.writing.effective).toEqual(writingDefault)
-    expect(r.help.effective).toEqual(helpDefault)
-    expect(r.writingRun).toEqual(writingDefault)
-    expect(r.helpRun).toEqual(helpDefault)
-    expect(r.writingRun.mode).not.toBe("legacy")
-    expect("reasoning" in r.writingRun && r.writingRun.reasoning).toBeTruthy()
+    expect(r.pageCreator).toMatchObject({ ready: false, providerRequired: true, effective: { model: "" } })
+    expect(r.help).toMatchObject({ ready: false, providerRequired: true, effective: { model: "" } })
+    expect(r.pageCreatorRun).toBeUndefined()
+    expect(r.helpRun).toBeUndefined()
   })
 
-  test("Anthropic and OpenRouter keys: Writing uses the Anthropic default", async () => {
+  test("Anthropic and OpenRouter keys: no automatic Writing choice", async () => {
     setAvailability({ openrouter: true, anthropic: true, openai: false })
     const { owner } = await freshInstall()
     const r = await effectiveAndPrepared(owner)
-    expect(r.writing.effective).toEqual(API_TASK_PROFILES.anthropic["editorial-copy"])
-    expect(r.writingRun).toEqual(API_TASK_PROFILES.anthropic["editorial-copy"])
+    expect(r.pageCreator.effective.model).toBe("")
+    expect(r.pageCreatorRun).toBeUndefined()
   })
 
   test.each([
     ["CMS_AI_MODEL", "env", "env/model"],
     ["site default model", "site", "site/model"],
     ["agent model", "agent", "agent/model"],
-  ])("%s set: the legacy tuple as before", async (_label, kind, model) => {
+  ])("%s set: no implicit assistant selection", async (_label, kind, model) => {
     setAvailability({ openrouter: true, anthropic: false, openai: false })
     if (kind === "env") vi.stubEnv("CMS_AI_MODEL", model)
     const { owner } = await freshInstall({
       siteModel: kind === "site", agentModel: kind === "agent",
     })
     const r = await effectiveAndPrepared(owner)
-    expect(r.writing.effective).toEqual({ ...LEGACY, model })
-    expect(r.writingRun).toEqual({ ...LEGACY, model })
+    expect(r.pageCreator.effective.model).toBe("")
+    expect(r.pageCreator.providerRequired).toBe(true)
+    expect(r.pageCreatorRun).toBeUndefined()
   })
 
   test("a saved assistant tuple wins whether or not a legacy model is set", async () => {
@@ -1639,8 +1791,245 @@ describe("an OpenRouter key alone no longer selects the legacy model", () => {
       vi.stubEnv("CMS_AI_MODEL", legacy ? "env/model" : "")
       const { owner } = await freshInstall({ savedWriting: true })
       const r = await effectiveAndPrepared(owner)
-      expect(r.writing.effective).toEqual(PROVIDER_DEFAULTS.openai)
-      expect(r.writingRun).toEqual(PROVIDER_DEFAULTS.openai)
+      expect(r.pageCreator.effective).toEqual(PROVIDER_DEFAULTS.openai)
+      expect(r.pageCreatorRun).toEqual(PROVIDER_DEFAULTS.openai)
     }
   })
+})
+
+/** Settings consumes compact facts plus the visible providers' shared menu query. */
+async function settingsView(owner: ReturnType<typeof identity>) {
+  const facts = await owner.query(api.cms.aiSettings.status, {})
+  if (!facts) return facts
+  const menus = await Promise.all(API_PROVIDERS.map((provider) => owner.query(api.cms.aiSettings.providerModels, { provider })))
+  return { ...facts, assistants: facts.assistants.map((assistant) => {
+    const choices = Object.fromEntries(API_PROVIDERS.map((provider, i) => [provider, menus[i].flatMap((row) => row.assistantChoices[assistant.id] ? [row.assistantChoices[assistant.id]!] : [])])) as typeof assistant.choices
+    const defaults = Object.fromEntries(API_PROVIDERS.map((provider) => [provider, defaultTupleFor(provider, ASSISTANT_PROFILES[assistant.id][0], choices[provider])])) as typeof assistant.defaults
+    return { ...assistant, choices, defaults, effective: assistant.usesDefault ? defaults[assistant.provider] ?? assistant.effective : assistant.effective }
+  }) }
+}
+async function creatorView(owner: ReturnType<typeof identity>) {
+  const facts = await owner.query(api.cms.aiSettings.blockCreator, { runtime: true })
+  const menus = await Promise.all(API_PROVIDERS.map((provider) => owner.query(api.cms.aiSettings.providerModels, { provider })))
+  const choices = Object.fromEntries(API_PROVIDERS.map((provider, i) => [provider, menus[i].flatMap((row) => row.assistantChoices.blockCreator ? [row.assistantChoices.blockCreator] : [])])) as typeof facts.choices
+  const defaults = Object.fromEntries(API_PROVIDERS.map((provider) => [provider, defaultTupleFor(provider, BLOCK_CREATOR_PROFILES[0], choices[provider])])) as typeof facts.defaults
+  return { ...facts, choices, defaults }
+}
+
+// A DB boundary probe, not elapsed-time speculation: count catalog rows returned
+// and every collection read. This fails on the pre-3n status implementation.
+test("700-row status never enumerates a provider catalog; menus preserve capabilities, saved facts and exact efforts", async () => {
+  setAvailability({ openrouter: true, anthropic: false, openai: false })
+  const t = convexTest(schema, modules)
+  await seed(t)
+  const owner = identity(t, "admin-1")
+  await t.run(async (ctx) => {
+    const existing = await ctx.db.query("openRouterCatalogModels").collect()
+    for (let i = 0; i < 700 - existing.length; i++) await ctx.db.insert("openRouterCatalogModels", {
+      modelId: `fixture/model-${i}`, name: `Fixture ${i}`, inputModalities: i === 0 ? ["image"] : ["text", "image"],
+      structuredOutput: i !== 1, reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
+      vendorEfforts: ["none", "low", "medium", "high", "xhigh", "max"], hasReasoning: true, defaultEffort: "medium",
+      inputPerM: 0.000001, outputPerM: 0.000002, ceilingInputPerM: 0.000001, ceilingOutputPerM: 0.000002, syncedAt: 1,
+    })
+    const lunaRow = (await ctx.db.query("openRouterCatalogModels").withIndex("by_modelId", (q) => q.eq("modelId", "openai/gpt-6-luna")).unique())!
+    await ctx.db.patch("openRouterCatalogModels", lunaRow._id, { reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"], vendorEfforts: ["none", "low", "medium", "high", "xhigh", "max"] })
+    const settings = (await ctx.db.query("siteSettings").first())!
+    await ctx.db.patch("siteSettings", settings._id, { aiDefaultModel: undefined, aiRuntime: { assistants: {
+      pageCreator: { tuple: { mode: "catalog", provider: "openrouter", model: "fixture/model-2", reasoning: { kind: "effort", effort: "max" } } },
+      translation: { tuple: { mode: "catalog", provider: "openrouter", model: "gone/model", reasoning: { kind: "effort", effort: "minimal" } } },
+    } } })
+  })
+  const probe = async (registered: object) => owner.run(async (ctx) => {
+    let rows = 0, enumerations = 0
+    const query = ctx.db.query.bind(ctx.db)
+    const wrap = (chain: object): object => new Proxy(chain, { get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      if (typeof value !== "function") return value
+      return (...args: unknown[]) => {
+        const result = Reflect.apply(value, target, args)
+        if (["take", "collect", "first", "unique"].includes(String(key))) {
+          if (key === "take" || key === "collect") enumerations++
+          return Promise.resolve(result).then((data: unknown) => { rows += Array.isArray(data) ? data.length : data ? 1 : 0; return data })
+        }
+        if (result && typeof result === "object") return wrap(result)
+        return result
+      }
+    } })
+    const db = new Proxy(ctx.db, { get(target, key) {
+      if (key === "query") return (table: Parameters<typeof query>[0]) => {
+        const chain = query(table)
+        return table === "openRouterCatalogModels" || table === "aiVendorModels" ? wrap(chain) : chain
+      }
+      const value = Reflect.get(target, key)
+      return typeof value === "function" ? value.bind(target) : value
+    } })
+    const handler = (registered as { _handler: (context: import("./_generated/server").QueryCtx, args: { now?: number }) => Promise<unknown> })._handler
+    const result = await handler({ ...ctx, db }, {})
+    return { rows, enumerations, result }
+  })
+  const work = await probe(settingsQueries.status)
+  console.info("BATCH3N_STATUS_WORK", JSON.stringify({ rows: work.rows, enumerations: work.enumerations }))
+  expect(work.enumerations).toBe(0)
+  expect(work.rows).toBeLessThan(50)
+  const facts = work.result as NonNullable<import("convex/server").FunctionReturnType<typeof api.cms.aiSettings.status>>
+  expect(facts.assistants.find((a) => a.id === "pageCreator")?.effective).toMatchObject({ model: "fixture/model-2", reasoning: { effort: "max" } })
+  expect(facts.assistants.find((a) => a.id === "translation")?.effective).toMatchObject({ model: "gone/model", reasoning: { effort: "minimal" } })
+  expect(facts.assistants.every((a) => a.choices.openrouter.length < 20)).toBe(true)
+  expect((await probe(settingsQueries.blockCreator)).enumerations).toBe(0)
+  const menu = await owner.query(api.cms.aiSettings.providerModels, { provider: "openrouter" })
+  expect(menu).toHaveLength(700)
+  const fixture = menu.find((row) => row.model === "fixture/model-2")!
+  expect(fixture.efforts).toEqual(["none", "low", "medium", "high", "xhigh", "max"])
+  expect(fixture.assistantChoices.pageCreator?.efforts).toEqual(fixture.efforts)
+  expect(menu.find((row) => row.model === "fixture/model-0")?.assistantChoices.pageCreator).toBeUndefined()
+  expect(menu.find((row) => row.model === "fixture/model-1")?.assistantChoices.pageCreator).toBeUndefined()
+  const luna = menu.find((row) => row.model === "openai/gpt-6-luna")!
+  expect(luna.efforts).toEqual(["none", "low", "medium", "high", "xhigh", "max"])
+  expect(luna.efforts).not.toContain("minimal")
+})
+
+test.each(["site", "task", "agent"] as const)("provider-only selection requires its own model despite an inherited %s default", async (source) => {
+  setAvailability({ openrouter: false, anthropic: true, openai: false })
+  const t = convexTest(schema, modules)
+  await seed(t)
+  const tuple = taskProfileTuple("openai", ASSISTANT_PROFILES.pageCreator[0]) as Extract<ApiModelTuple, { provider: "openai" }>
+  await t.run(async (ctx) => {
+    const settings = (await ctx.db.query("siteSettings").first())!
+    await ctx.db.patch("siteSettings", settings._id, { aiRuntime: {
+      selectedProvider: "openai",
+      ...(source === "site" ? { providerDefaults: { openai: tuple } } : {}),
+      ...(source === "task" ? { taskDefaults: { [ASSISTANT_PROFILES.pageCreator[0]]: tuple } } : {}),
+    } })
+    if (source === "agent") await ctx.db.insert("agentConfigs", { agent: "page-creator", modelOverrides: { openai: tuple }, updatedAt: 1 })
+  })
+  const owner = identity(t, "admin-1")
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", provider: "openai" })
+  const read = async () => (await owner.query(api.cms.aiSettings.status, {}))!.assistants.find((a) => a.id === "pageCreator")!
+  expect(await read()).toMatchObject({ ready: false, modelRequired: true, effective: { provider: "openai", model: "" } })
+  setAvailability({ openrouter: false, anthropic: true, openai: true })
+  await seedConnectedCatalogs(t, ["openai"])
+  expect(await read()).toMatchObject({ ready: false, modelRequired: true, effective: { provider: "openai", model: "" } })
+  await expect(owner.run(ctx => aiRuntime.resolveRuntimeAssistant(ctx, "page-creation", "content-generation"))).rejects.toMatchObject({ data: {
+    category: "CONFIG_MISSING", attempts: 0, recovery: { action: "chooseModel", provider: "openai", href: "/admin/settings/ai?tab=assistants" },
+  } })
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })
+  expect(await read()).toMatchObject({ ready: true, modelRequired: false, effective: tuple })
+})
+
+test("an explicit not-ready provider persists without admitting an invalid model, until the owner changes it", async () => {
+  setAvailability({ openrouter: false, anthropic: true, openai: false })
+  const t = convexTest(schema, modules)
+  await seed(t)
+  const owner = identity(t, "admin-1")
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", provider: "openrouter" })
+  const read = async () => (await owner.query(api.cms.aiSettings.status, {}))!.assistants.find((a) => a.id === "pageCreator")!
+  expect(await read()).toMatchObject({ provider: "openrouter", ready: false, saved: true })
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", instructions: "Keep this choice" })
+  expect(await read()).toMatchObject({ provider: "openrouter", ready: false })
+  await expect(owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple: { mode: "catalog", provider: "openrouter", model: "made-up" } })).rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
+  setAvailability({ openrouter: true, anthropic: true, openai: false })
+  await seedConnectedCatalogs(t, ["openrouter"])
+  expect(await read()).toMatchObject({ provider: "openrouter", ready: false })
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple: fixtureDefault("openrouter", ASSISTANT_PROFILES.pageCreator[0]) as Exclude<ApiModelTuple, {mode:"legacy"}> })
+  expect(await read()).toMatchObject({ provider: "openrouter", ready: true })
+})
+
+// No generation: use each real prepare query and its authoritative catalog.
+test.each(["pageCreator", "translation", "help"] as const)("removed saved %s model is refused without rewriting the selection", async (id) => {
+  setAvailability({ openrouter: true, anthropic: false, openai: false })
+  const t = convexTest(schema, modules)
+  await seed(t)
+  await t.run(async (ctx) => {
+    const state = (await ctx.db.query("cmsModuleState").first())!
+    await ctx.db.patch("cmsModuleState", state._id, { enabledModules: [{ moduleId: "ai", configVersion: 1 }, { moduleId: "multilingual", configVersion: 1 }] })
+  })
+  const owner = identity(t, "admin-1")
+  const tuple = fixtureDefault("openrouter", ASSISTANT_PROFILES[id][0]) as Exclude<ApiModelTuple, { mode: "legacy" }>
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id, tuple })
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.query("openRouterCatalogModels").withIndex("by_modelId", q => q.eq("modelId", tuple.model)).unique())!
+    await ctx.db.delete("openRouterCatalogModels", row._id)
+  })
+  const prepared = id === "pageCreator" ? await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
+    : id === "translation" ? await owner.query(internal.agents.localizer.prepareTranslation, {})
+    : await owner.query(internal.agents.helpAssistant.prepareHelp, {})
+  expect(() => aiRuntime.resolveAssistantRuntimeTuple(prepared.assistant, {
+    profile: ASSISTANT_PROFILES[id][0], phase: id === "translation" ? "translation" : id === "help" ? "help-answer" : "content-generation", catalog: catalogFromEntries(prepared.catalog),
+  })).toThrow(/MODEL_UNAVAILABLE/)
+  const settings = await t.run(ctx => ctx.db.query("siteSettings").first())
+  expect(settings?.aiRuntime?.assistants?.[id]?.tuple).toEqual(tuple)
+})
+
+test("owner A: first-run status has no preset or runtime admission, even with connected catalogs", async () => {
+  setAvailability({ anthropic: true, openrouter: true, openai: true })
+  const t = convexTest(schema, modules)
+  rateLimiterTest.register(t)
+  await prepareAuthSessions(t)
+  await seed(t)
+  await t.run(async ctx => {
+    const settings = (await ctx.db.query("siteSettings").first())!
+    await ctx.db.patch("siteSettings", settings._id, { aiDefaultModel: undefined, aiRuntime: undefined })
+  })
+  const owner = identity(t, "admin-1")
+  const view = (await owner.query(api.cms.aiSettings.status, {}))!
+  for (const entry of view.assistants) {
+    expect(entry).toMatchObject({ ready: false, saved: false, providerRequired: true, effective: { model: "" } })
+    expect(entry.effective).not.toHaveProperty("reasoning")
+    expect(entry.tuple).toBeUndefined()
+  }
+  await expect(owner.run(ctx => aiRuntime.resolveRuntimeAssistant(ctx, "page-creation", "content-generation"))).rejects.toMatchObject({ data: { category: "CONFIG_MISSING", attempts: 0 } })
+})
+
+test("Page creator choices and shown status leave stored Writing choices untouched", async () => {
+  setAvailability({ openai: true, anthropic: false, openrouter: false })
+  const t = convexTest(schema, modules)
+  await seed(t, "openai")
+  const owner = identity(t, "admin-1")
+  const writing = { tuple: taskProfileTuple("openai", "editorial-copy"), instructions: "Existing Writing voice.", localTool: true as const }
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.query("siteSettings").first())!
+    await ctx.db.patch("siteSettings", row._id, { aiRuntime: { ...row.aiRuntime, assistants: { writing } } })
+  })
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple: taskProfileTuple("openai", "page-creation"), instructions: "Page tone." })
+  await owner.mutation(api.cms.aiSettings.setAssistantLocalTool, { assistant: "pageCreator", on: true })
+  const stored = await t.run((ctx) => ctx.db.query("siteSettings").first())
+  expect(stored!.aiRuntime!.assistants!.writing).toEqual(writing)
+  const view = (await settingsView(owner))!
+  expect(view.assistants.map((assistant) => assistant.id)).toEqual(["pageCreator", "translation", "help"])
+  const { validate } = await import("convex-helpers/validators")
+  expect(validate(schema.tables.siteSettings.validator.fields.aiRuntime, { assistants: { writing } })).toBe(true)
+})
+
+// Move the existing browser tuple check across the status seam, without changing
+// readiness or any saved selection. These are the real producer and validator.
+test.each(["removed", "unsupported-saved-effort"] as const)("Page creator status reports a saved tuple no longer offered: %s", async (drift) => {
+  setAvailability({ openai: true, anthropic: false, openrouter: false })
+  const t = convexTest(schema, modules)
+  await seed(t, "openai")
+  const owner = identity(t, "admin-1")
+  const tuple = fixtureDefault("openai", "page-creation") as Exclude<ApiModelTuple, { mode: "legacy" }>
+  await owner.mutation(api.cms.aiSettings.setAssistant, { id: "pageCreator", tuple })
+  const read = async () => (await owner.query(api.cms.aiSettings.status, {}))!
+  const before = await read()
+  expect(before.assistants.find(({ id }) => id === "pageCreator")).toMatchObject({ ready: true, apiTupleOffered: true, effective: tuple })
+  expect(before.assistants.find(({ id }) => id === "translation")).not.toHaveProperty("apiTupleOffered")
+  const savedTuple = drift === "removed" ? tuple : { ...tuple, reasoning: { kind: "effort" as const, effort: "minimal" as const } }
+  await t.run(async (ctx) => {
+    if (drift === "removed") {
+      const row = (await ctx.db.query("aiVendorModels").withIndex("by_provider_and_modelId", q => q.eq("provider", "openai").eq("modelId", tuple.model)).unique())!
+      await ctx.db.delete("aiVendorModels", row._id)
+    } else {
+      // A stale persisted tuple, as after a capability change. Direct vendors'
+      // effort support comes from the committed table, not synced row metadata.
+      const settings = (await ctx.db.query("siteSettings").first())!
+      const runtime = settings.aiRuntime!
+      await ctx.db.patch("siteSettings", settings._id, { aiRuntime: {
+        ...runtime, assistants: { ...runtime.assistants, pageCreator: { ...runtime.assistants?.pageCreator, tuple: savedTuple } },
+      } })
+    }
+  })
+  const after = await read()
+  expect(after.assistants.find(({ id }) => id === "pageCreator")).toMatchObject({ ready: true, apiTupleOffered: false, effective: savedTuple })
+  const settings = await t.run(ctx => ctx.db.query("siteSettings").first())
+  expect(settings?.aiRuntime?.assistants?.pageCreator?.tuple).toEqual(savedTuple)
 })

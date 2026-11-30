@@ -13,7 +13,7 @@ import {
   taskProfileTuple,
 } from "../../lib/ai/task-profiles"
 import { catalogFromEntries, modelRefusal } from "../../lib/ai/model-catalog"
-import { loadCatalogModels, loadProviderCatalog } from "../lib/aiCatalog"
+import { hasEligibleProviderCatalog, loadCatalogModels, loadProviderCatalog } from "../lib/aiCatalog"
 import { requireOwnerAndOptionalModule, readModuleState, resolveOptionalModuleGuardState } from "../lib/modules/state"
 import {
   resolveRuntimeSelection,
@@ -57,6 +57,7 @@ import type {
 import type { Doc, Id } from "../_generated/dataModel"
 import { runtimeProviderKey, readLegacyModelAssistants, resolveAiSettingsStatus, requireAiTranslationModule, readRuntimeProviderConnection } from "../lib/ai"
 import { assertPageJobEligible } from "../lib/ai/pageJobEligibility"
+import { SHOWN_ASSISTANT_IDS } from "../../lib/ai/task-profiles"
 import { hashOwnerClaim } from "../lib/ownerClaim"
 
 function availability(): RuntimeProviderAvailability {
@@ -74,7 +75,7 @@ export const isConfigured = query({
   handler: async (ctx) => {
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
     const { enabledModuleIds } = await readModuleState(ctx)
-    return (await resolveAiSettingsStatus(ctx, enabledModuleIds)).assistants.some((assistant) => assistant.ready)
+    return (await resolveAiSettingsStatus(ctx, enabledModuleIds)).assistants.some((assistant) => (SHOWN_ASSISTANT_IDS as readonly string[]).includes(assistant.id) && assistant.ready)
   },
 })
 
@@ -326,10 +327,21 @@ export async function recordProviderObservation(
   const previous = await ctx.db.query("aiProviderHealth")
     .withIndex("by_provider", (q) => q.eq("provider", observation.provider)).unique()
   if (previous?.sourceAttemptKey === sourceAttemptKey) return
+  const sameKey = previous?.keyFingerprint === observation.keyFingerprint
+  // Older rows may still carry an explicit check token without the new field.
+  // Runtime timestamps cannot reconstruct a past check boundary.
+  const connectionCheckAt = sameKey ? previous.connectionCheckAt ??
+    (previous.sourceAttemptKey.startsWith("check:") ? previous.observedAt : undefined) : undefined
+  if (observation.startedAt !== undefined && connectionCheckAt !== undefined &&
+      connectionCheckAt > observation.startedAt) return
+  if (sameKey && previous.state === "checking") return
   if (previous?.keyFingerprint === observation.keyFingerprint) {
     if (previous.state === "refused" || previous.observedAt >= observation.observedAt) return
   }
-  const next = { ...observation, sourceAttemptKey }
+  const next = { ...observation, sourceAttemptKey,
+    ...(connectionCheckAt === undefined ? {} : { connectionCheckAt }),
+    everConnected: previous?.everConnected === true || previous?.state === "ok" || observation.state === "ok",
+  }
   if (previous) await ctx.db.replace("aiProviderHealth", previous._id, next)
   else await ctx.db.insert("aiProviderHealth", next)
 }
@@ -381,6 +393,7 @@ export async function pricing(
   args: AdmissionArgs,
   now: number
 ) {
+  if (args.lane === "runtime" && !(await hasEligibleProviderCatalog(ctx, args.provider))) throw new Error("The provider model list is not ready.")
   // The same entry Settings and preflight read: retired, not listed or not
   // offered models are refused here too, then the entry's price is quoted.
   const [entry] = await loadCatalogModels(ctx, [
@@ -736,7 +749,7 @@ export const admitRuntimeAttempt = internalMutation({
     if (!guard.effective) throw new ConvexError("CMS_MODULE_DISABLED")
     // Use this request's frozen provider; another assistant can keep AI ready.
     const connection = await readRuntimeProviderConnection(ctx, args.request.provider)
-    if (connection.state === "missing" || connection.state === "refused") {
+    if (connection.state !== "connected") {
       const refused = connection.state === "refused"
       const error: SafeGenerationError = {
         category: refused ? "AUTH_REQUIRED" : "CONFIG_MISSING",
@@ -763,6 +776,8 @@ export const admitLocalAttempt = mutation({
     const owner = await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
     if (request.lane !== "local-build")
       throw new Error("Invalid local accounting lane.")
+    if (request.profile === "mechanical-translation" || request.profile === "brand-translation")
+      await requireAiTranslationModule(ctx)
     return admitAttempt(ctx, owner.authId, request)
   },
 })

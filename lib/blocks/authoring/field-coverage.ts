@@ -2,7 +2,16 @@ import type { Block } from "@/convex/lib/blocks"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { walkDef } from "@/convex/lib/blocks/walk"
 
-export type CoverageDescriptor = { primary: Primitive; items?: Primitive }
+export type CoverageDescriptor = {
+  primary: Primitive
+  items?: Primitive
+  opensPage?: boolean
+  preview?: {
+    primary?: unknown
+    items?: unknown
+    pageHeading?: Record<string, string>
+  }
+}
 export type FieldCoverage = {
   type: string
   presentation: string
@@ -69,28 +78,15 @@ export const COVERAGE_EXCLUSIONS = [
       "Contact value link destination; its visible value is bound separately.",
   },
   ...[
-    "formTitle",
-    "formDescription",
-    "successTitle",
-    "successDescription",
-    "nameLabel",
-    "namePlaceholder",
-    "emailLabel",
-    "emailPlaceholder",
-    "messageLabel",
-    "messagePlaceholder",
-    "submitLabel",
-    "submittingLabel",
-    "nameError",
-    "emailError",
-    "messageError",
-    "formError",
+    "successTitle", "successDescription", "submittingLabel",
+    "nameError", "emailError", "messageError", "formError",
+    "unavailableError", "throttledError", "networkError",
   ].map((name) => ({
     type: "contact-form",
     path: `primary.${name}`,
     status: "unsupported" as const,
     reason:
-      "ContactFormCopy prop in the unshipped ContactFormClient island; select block and use form fallback.",
+      "Conditional outcome copy: edit in the form panel; preview outcome row remains open in CF-1.",
   })),
 ] as const
 

@@ -1,25 +1,10 @@
-import {
-  ActionRetrier,
-  runIdValidator,
-  runResultValidator,
-} from "@convex-dev/action-retrier"
-import type { RunId } from "@convex-dev/action-retrier"
+import { runIdValidator, runResultValidator } from "@convex-dev/action-retrier"
 import { v } from "convex/values"
-import { components, internal } from "../_generated/api"
-import {
-  internalAction,
-  internalMutation,
-  type MutationCtx,
-} from "../_generated/server"
-import {
-  OPENROUTER_CATALOG_MAX_MODELS,
-  OPENROUTER_MODELS_URL,
-  parseOpenRouterRows,
-} from "../../lib/ai/openrouter-catalog"
-import { readSyncState, startCatalogRefresh } from "../lib/catalogRefresh"
+import { internal } from "../_generated/api"
+import { internalAction, internalMutation, type MutationCtx } from "../_generated/server"
+import { OPENROUTER_CATALOG_MAX_MODELS } from "../../lib/ai/openrouter-catalog"
+import { currentCatalogAttempt, markCatalogFailure, markCatalogSuccess, readSyncState, startCatalogRefresh } from "../lib/catalogRefresh"
 import { reasoningEffortValidator } from "../lib/aiValidators"
-
-const FETCH_TIMEOUT_MS = 15_000
 
 const inputModalityValidator = v.union(
   v.literal("text"),
@@ -47,73 +32,34 @@ export const catalogModelValidator = v.object({
   hasReasoning: v.optional(v.boolean()),
   contextLength: v.optional(v.number()),
   maxOutputTokens: v.optional(v.number()),
+  textOutput: v.optional(v.boolean()),
+  aliasOrBatch: v.optional(v.boolean()),
 })
 
-export const openRouterCatalogRetrier = new ActionRetrier(
-  components.actionRetrier,
-  {
-    initialBackoffMs: 5_000,
-    base: 2,
-    maxFailures: 4,
-  }
-)
-
-/** Starts one refresh unless a run is still inside the one-hour lock window. */
-export async function startOpenRouterRefresh(ctx: MutationCtx): Promise<null> {
-  return startCatalogRefresh(ctx, "openrouter", async () => {
-    const runId: RunId = await openRouterCatalogRetrier.run(
-      ctx,
-      internal.cms.openRouterCatalog.fetchAndPublish,
-      {},
-      { onComplete: internal.cms.openRouterCatalog.recordRefreshResult }
-    )
-    return runId as string
-  })
+/** The same keyed lease and action as direct-provider refreshes. */
+export async function startOpenRouterRefresh(ctx: MutationCtx, force = false): Promise<null> {
+  await startCatalogRefresh(ctx, "openrouter", async (attemptAt) =>
+    String(await ctx.scheduler.runAfter(0, internal.cms.vendorModelCatalog.fetchAndPublish, {
+      provider: "openrouter", attemptAt,
+    })), { force })
+  return null
 }
 
-/** Daily cron target (the name predates the daily schedule). Starts at most
- * one refresh within the lock window. */
 export const enqueueWeeklyRefresh = internalMutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx): Promise<null> => startOpenRouterRefresh(ctx),
+  args: {}, returns: v.null(),
+  handler: async (): Promise<null> => null,
 })
 
-/**
- * Hourly cron target. Starts the same refresh only while no refresh ever
- * succeeded, so a new site gets its price list without waiting for Sunday.
- */
+/** Compatibility no-op: initial lists require an explicit connection check. */
 export const ensureFirstRefresh = internalMutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx): Promise<null> => {
-    const state = await readSyncState(ctx, "openrouter")
-    if (state?.lastSuccessAt !== undefined) return null
-    return startOpenRouterRefresh(ctx)
-  },
+  args: {}, returns: v.null(),
+  handler: async (): Promise<null> => null,
 })
 
-/** Retried external read. Publication happens only after full validation. */
+/** Compatibility no-op for previously queued automatic fetches. */
 export const fetchAndPublish = internalAction({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    const response = await fetch(OPENROUTER_MODELS_URL, {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      throw new Error(`OpenRouter model catalog responded ${response.status}.`)
-    }
-    // Rolling aliases and `:batch` rows are dropped; the new facts are stored.
-    const models = parseOpenRouterRows(await response.json())
-    const syncedAt = Date.now()
-    await ctx.runMutation(internal.cms.openRouterCatalog.publishCatalog, {
-      models,
-      syncedAt,
-    })
-    return models.length
-  },
+  args: {}, returns: v.number(),
+  handler: async (): Promise<number> => 0,
 })
 
 const MODEL_FIELDS = Object.keys(catalogModelValidator.fields) as Array<
@@ -135,10 +81,14 @@ export const publishCatalog = internalMutation({
   args: {
     models: v.array(catalogModelValidator),
     syncedAt: v.number(),
+    keyFingerprint: v.string(),
+    attemptAt: v.number(),
   },
-  returns: v.number(),
-  handler: async (ctx, { models, syncedAt }) => {
-    if (models.length === 0 || models.length > OPENROUTER_CATALOG_MAX_MODELS) {
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, { models, syncedAt, keyFingerprint, attemptAt }) => {
+    const state = await currentCatalogAttempt(ctx, "openrouter", attemptAt, keyFingerprint)
+    if (!state) return null
+    if (models.length > OPENROUTER_CATALOG_MAX_MODELS) {
       throw new Error("Refusing to publish an invalid OpenRouter catalog size.")
     }
     const current = await ctx.db
@@ -174,23 +124,7 @@ export const publishCatalog = internalMutation({
       )
     )
 
-    const state = await readSyncState(ctx, "openrouter")
-    const update = {
-      key: "openrouter" as const,
-      status: "success" as const,
-      lastAttemptAt: state?.lastAttemptAt ?? syncedAt,
-      lastSuccessAt: syncedAt,
-      modelCount: models.length,
-      ...(state?.runId === undefined ? {} : { runId: state.runId }),
-      ...(state?.lastFailureAt === undefined
-        ? {}
-        : { lastFailureAt: state.lastFailureAt }),
-    }
-    if (state) {
-      await ctx.db.replace("openRouterCatalogSync", state._id, update)
-    } else {
-      await ctx.db.insert("openRouterCatalogSync", update)
-    }
+    await markCatalogSuccess(ctx, state, keyFingerprint, models.length, syncedAt)
     return models.length
   },
 })
@@ -201,17 +135,10 @@ export const recordRefreshResult = internalMutation({
   returns: v.null(),
   handler: async (ctx, { runId, result }) => {
     const state = await readSyncState(ctx, "openrouter")
-    if (!state || state.runId !== runId) return null
+    if (!state || state.status !== "running" || state.runId !== runId) return null
     if (result.type === "success") return null
 
-    await ctx.db.patch("openRouterCatalogSync", state._id, {
-      status: "failed",
-      lastFailureAt: Date.now(),
-      error:
-        result.type === "failed"
-          ? result.error.slice(0, 400)
-          : "Catalog refresh canceled.",
-    })
+    await markCatalogFailure(ctx, state, { state: "unreachable", issue: "service-error" })
     return null
   },
 })

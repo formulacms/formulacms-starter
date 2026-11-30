@@ -13,6 +13,7 @@ import { render } from "@/test-utils/admin-i18n"
 import {
   readBlockPresentationCatalog,
   blockPresentationCatalogWithArchives,
+  blockPresentationCatalogRevision,
 } from "@/convex/lib/blocks/presentations"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { BlockPresentationPanel } from "./block-presentation-panel"
@@ -35,7 +36,10 @@ let archivedCatalog: BlockPresentationCatalog
 let sourceRevision: string
 let archivedRevision: string
 beforeAll(async () => {
-  sourceCatalog = await readBlockPresentationCatalog()
+  const live = await readBlockPresentationCatalog()
+  const entry = live.entries.find((entry) => entry.type === "hero-with-image" && entry.id === "default")!
+  const synthetic = { ...live, entries: [...live.entries, { ...entry, id: "centered", label: "Test style" }] }
+  sourceCatalog = { ...synthetic, revision: await blockPresentationCatalogRevision(synthetic) }
   archivedCatalog = await blockPresentationCatalogWithArchives(sourceCatalog, [
     { type: "hero-with-image", presentationId: "centered" },
   ])
@@ -85,17 +89,24 @@ beforeEach(() => {
   mocks.action.mockResolvedValue(makeCatalog(true))
 })
 
+it("does not render for a Type with just Default, including today's Hero", blockProfile(["hero-with-image"]), async () => {
+  catalog = await readBlockPresentationCatalog()
+  render(panel)
+  expect(screen.queryByRole("region")).not.toBeInTheDocument()
+  expect(screen.queryByRole("button")).not.toBeInTheDocument()
+})
+
 describe("presentation curation", () => {
   it("protects Default and shows truthful loading in the Active description slot", blockProfile(["hero-with-image"]), () => {
     render(panel)
     const locked = screen.getByRole("button", {
-      name: "Default cannot be archived: required fallback",
+      name: "The Default style can’t be archived.",
     })
     expect(locked).toBeDisabled()
     fireEvent.click(locked)
     expect(mocks.action).not.toHaveBeenCalled()
     const centeredCard = screen
-      .getByText("Centered")
+      .getByText("Test style")
       .closest('[data-slot="card"]')!
     expect(
       centeredCard.querySelector('[data-slot="card-description"]')
@@ -109,9 +120,9 @@ describe("presentation curation", () => {
   })
   it("opens inline consent and cancel performs no action", blockProfile(["hero-with-image"]), () => {
     render(panel)
-    fireEvent.click(screen.getByRole("button", { name: "Archive Centered" }))
+    fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     expect(
-      screen.getByRole("heading", { name: "Archive Centered?" })
+      screen.getByRole("heading", { name: "Archive Test style?" })
     ).toBeInTheDocument()
     expect(
       screen.getByText("No Page content or Published Snapshot changes.")
@@ -119,16 +130,16 @@ describe("presentation curation", () => {
     expect(mocks.action).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
     expect(
-      screen.queryByRole("button", { name: "Confirm archive Centered" })
+      screen.queryByRole("button", { name: "Confirm archive Test style" })
     ).not.toBeInTheDocument()
     expect(mocks.action).not.toHaveBeenCalled()
     expect(mocks.refresh).not.toHaveBeenCalled()
   })
   it("confirms exact identity and trusted revision, without synthesizing catalog state", blockProfile(["hero-with-image"]), async () => {
     render(panel)
-    fireEvent.click(screen.getByRole("button", { name: "Archive Centered" }))
+    fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     fireEvent.click(
-      screen.getByRole("button", { name: "Confirm archive Centered" })
+      screen.getByRole("button", { name: "Confirm archive Test style" })
     )
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
     expect(mocks.action).toHaveBeenCalledExactlyOnceWith({
@@ -149,8 +160,8 @@ describe("presentation curation", () => {
         screen.getByRole("button", {
           name:
             locale === "fr"
-              ? "Restaurer Centrée pour les nouveaux choix"
-              : "Restore Centered for new choices",
+              ? "Restaurer Test style pour les nouveaux choix"
+              : "Restore Test style for new choices",
         })
       )
       expect(mocks.action).not.toHaveBeenCalled()
@@ -176,14 +187,14 @@ describe("presentation curation", () => {
       fireEvent.click(
         screen.getByRole("button", {
           name: french
-            ? "Restaurer Centrée pour les nouveaux choix"
-            : "Restore Centered for new choices",
+            ? "Restaurer Test style pour les nouveaux choix"
+            : "Restore Test style for new choices",
         })
       )
       expect(mocks.action).not.toHaveBeenCalled()
       expect(
         screen.getByRole("heading", {
-          name: french ? "Restaurer Centrée ?" : "Restore Centered?",
+          name: french ? "Restaurer Test style ?" : "Restore Test style?",
         })
       ).toBeInTheDocument()
       expect(
@@ -203,8 +214,8 @@ describe("presentation curation", () => {
       fireEvent.click(
         screen.getByRole("button", {
           name: french
-            ? "Confirmer la restauration de Centrée"
-            : "Confirm restore Centered",
+            ? "Confirmer la restauration de Test style"
+            : "Confirm restore Test style",
         })
       )
       await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
@@ -230,18 +241,14 @@ describe("presentation curation", () => {
             getFunctionName(reference) === "cms/blocks:getPresentationCatalog"
         )?.[1]
       ).toBe("skip")
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "could not be verified"
-      )
+      expect(screen.queryByRole("region")).not.toBeInTheDocument()
       expect(screen.queryByRole("button")).not.toBeInTheDocument()
     }
   )
   it("discloses catalog loading and unavailable renderer without controls", blockProfile([]), () => {
     catalog = undefined
     const view = render(panel)
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "could not be verified"
-    )
+    expect(screen.queryByRole("region")).not.toBeInTheDocument()
     catalog = {
       ...makeCatalog(),
       entries: makeCatalog().entries.map((entry) => ({
@@ -260,8 +267,8 @@ describe("presentation curation", () => {
       fireEvent.click(
         screen.getByRole("button", {
           name: archived
-            ? "Restore Centered for new choices"
-            : "Archive Centered",
+            ? "Restore Test style for new choices"
+            : "Archive Test style",
         })
       )
       expect(mocks.action).not.toHaveBeenCalled()
@@ -270,8 +277,8 @@ describe("presentation curation", () => {
       expect(
         screen.queryByRole("button", {
           name: archived
-            ? "Confirm restore Centered"
-            : "Confirm archive Centered",
+            ? "Confirm restore Test style"
+            : "Confirm archive Test style",
         })
       ).not.toBeInTheDocument()
       expect(mocks.action).not.toHaveBeenCalled()
@@ -288,15 +295,15 @@ describe("presentation curation", () => {
       fireEvent.click(
         screen.getByRole("button", {
           name: archived
-            ? "Restore Centered for new choices"
-            : "Archive Centered",
+            ? "Restore Test style for new choices"
+            : "Archive Test style",
         })
       )
       fireEvent.click(
         screen.getByRole("button", {
           name: archived
-            ? "Confirm restore Centered"
-            : "Confirm archive Centered",
+            ? "Confirm restore Test style"
+            : "Confirm archive Test style",
         })
       )
       await waitFor(() =>
@@ -332,22 +339,22 @@ describe("presentation curation", () => {
         screen.getByRole("button", {
           name: archived
             ? french
-              ? "Restaurer Centrée pour les nouveaux choix"
-              : "Restore Centered for new choices"
+              ? "Restaurer Test style pour les nouveaux choix"
+              : "Restore Test style for new choices"
             : french
-              ? "Archiver Centrée"
-              : "Archive Centered",
+              ? "Archiver Test style"
+              : "Archive Test style",
         })
       )
       fireEvent.click(
         screen.getByRole("button", {
           name: archived
             ? french
-              ? "Confirmer la restauration de Centrée"
-              : "Confirm restore Centered"
+              ? "Confirmer la restauration de Test style"
+              : "Confirm restore Test style"
             : french
-              ? "Confirmer l’archivage de Centrée"
-              : "Confirm archive Centered",
+              ? "Confirmer l’archivage de Test style"
+              : "Confirm archive Test style",
         })
       )
       await waitFor(() => expect(actionFailureStatus()).toBeInTheDocument())
@@ -383,17 +390,17 @@ describe("presentation curation", () => {
         })
     )
     const view = render(panel)
-    fireEvent.click(screen.getByRole("button", { name: "Archive Centered" }))
+    fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     fireEvent.click(
-      screen.getByRole("button", { name: "Confirm archive Centered" })
+      screen.getByRole("button", { name: "Confirm archive Test style" })
     )
     expect(
-      screen.getByRole("button", { name: "Archive Centered" })
+      screen.getByRole("button", { name: "Archive Test style" })
     ).toBeDisabled()
     catalog = makeCatalog(true)
     view.rerender(<BlockPresentationPanel type="hero-with-image" />)
     expect(
-      screen.getByRole("button", { name: "Restore Centered for new choices" })
+      screen.getByRole("button", { name: "Restore Test style for new choices" })
     ).toBeDisabled()
     await act(async () => finish(makeCatalog(true)))
   })
@@ -406,9 +413,9 @@ describe("presentation curation", () => {
         })
     )
     const view = render(panel)
-    fireEvent.click(screen.getByRole("button", { name: "Archive Centered" }))
+    fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     fireEvent.click(
-      screen.getByRole("button", { name: "Confirm archive Centered" })
+      screen.getByRole("button", { name: "Confirm archive Test style" })
     )
     view.rerender(<BlockPresentationPanel type="feature-grid" />)
     await act(async () => finish(makeCatalog(true)))
@@ -420,17 +427,16 @@ describe("presentation curation", () => {
     expect(
       screen.getByRole("region", { name: "Présentations" })
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Archiver Centrée" }))
+    fireEvent.click(screen.getByRole("button", { name: "Archiver Test style" }))
     expect(
-      screen.getByRole("heading", { name: "Archiver Centrée ?" })
+      screen.getByRole("heading", { name: "Archiver Test style ?" })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Confirmer l’archivage de Centrée" })
+      screen.getByRole("button", { name: "Confirmer l’archivage de Test style" })
     ).toBeInTheDocument()
   })
-  it("does not query or render a different Type", blockProfile([]), () => {
+  it("does not render a Type with no catalog entries", blockProfile([]), () => {
     render(<BlockPresentationPanel type="feature-grid" />)
-    expect(mocks.query).not.toHaveBeenCalled()
     expect(screen.queryByRole("region")).not.toBeInTheDocument()
   })
 })
@@ -454,7 +460,7 @@ describe("occurrence counts on every Active non-Default card", () => {
       twoActiveChoices()
       const french = locale === "fr"
       const view = render(panel, { locale })
-      const centeredName = french ? "Centrée" : "Centered"
+      const centeredName = "Test style"
       const cards = () =>
         [centeredName, "Split"].map(
           (name) =>
@@ -556,4 +562,13 @@ describe("occurrence counts on every Active non-Default card", () => {
       )
     ).toBe(false)
   })
+})
+
+it.each(["en", "fr"] as const)("shows the Default archive reason without hovering in %s", blockProfile(["hero-with-image"]), (locale) => {
+  render(<BlockPresentationPanel type="hero-with-image" />, { locale })
+  const reason = locale === "en"
+    ? "The Default style can’t be archived."
+    : "Le style par défaut ne peut pas être archivé."
+  expect(screen.getByRole("button", { name: reason })).toBeDisabled()
+  expect(screen.getByText(reason)).toBeVisible()
 })

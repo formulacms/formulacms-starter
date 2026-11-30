@@ -260,3 +260,15 @@ test("Tags field shows on blog posts only", () => {
   })
   expect(screen.getByLabelText(en.editor.settings.tags)).toBeInTheDocument()
 })
+
+test.each(["en", "fr"] as const)("%s Settings offers Trash below Archive and explains both home refusals", (locale) => {
+  const messages = locale === "fr" ? fr : en
+  show({ isHome: true, onArchive: vi.fn(), onDelete: vi.fn() }, locale)
+  const archive = screen.getByRole("button", { name: messages.editor.settings.archive })
+  const trash = screen.getByRole("button", { name: messages.editor.settings.moveToTrash })
+  expect(archive).toBeDisabled()
+  expect(trash).toBeDisabled()
+  expect(archive).toHaveAccessibleDescription(messages.pages.list.actions.homeNoArchive)
+  expect(trash).toHaveAccessibleDescription(messages.pages.list.actions.homeNoTrash)
+  expect(archive.nextElementSibling).toBe(trash)
+})

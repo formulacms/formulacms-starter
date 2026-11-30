@@ -1,6 +1,8 @@
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, useLayoutEffect } from "react"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen, within } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -221,3 +223,13 @@ test.each([true, false])(
     expect(current().typography).toEqual({})
   }
 )
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

@@ -35,6 +35,8 @@ export const DISCLOSURE_FIELD_MAX_BYTES = {
   title: 1 * KIB,
   menuName: 1 * KIB,
   nodePath: 1 * KIB,
+  // Total across breadcrumb segments; retains the existing 21-node menu batch.
+  label: KIB / 2,
 } as const
 
 export const DISCLOSURE_PAGE_MAX_ITEMS = 50
@@ -127,6 +129,8 @@ export const disclosureItemValidator = v.union(
     menuId: v.id("menus"),
     menuName: v.string(),
     nodePath: v.string(),
+    // Optional for already-stored disclosure pages and their reviewed receipts.
+    label: v.optional(v.array(v.union(v.string(), v.null()))),
     ...truncatedField,
   }),
   v.object({
@@ -242,7 +246,23 @@ export function truncateDisclosureItem(item: DisclosureItem): DisclosureItem {
       }
       break
     }
-    case "menu_node":
+    case "menu_node": {
+      let remaining = DISCLOSURE_FIELD_MAX_BYTES.label
+      const label = item.label?.map((segment) => {
+        if (segment === null) return null
+        const result = truncateUtf8(segment, remaining)
+        remaining -= encoder.encode(result.value).byteLength
+        cut ||= result.truncated
+        return result.value
+      })
+      next = {
+        ...item,
+        menuName: clip("menuName", item.menuName),
+        nodePath: clip("nodePath", item.nodePath),
+        ...(label === undefined ? {} : { label }),
+      }
+      break
+    }
     case "menu_blocker":
       next = {
         ...item,
@@ -300,6 +320,11 @@ function itemFields(item: DisclosureItem): Encoded[] {
         item.menuName,
         item.nodePath,
         item.truncated,
+        // Preserve frozen frames for older pages; labelled frames bind each
+        // nullable segment (A) without conflating it with an empty string.
+        ...(item.label === undefined
+          ? []
+          : [item.label.map((segment) => segment ?? undefined)]),
       ]
     case "menu_blocker":
       return [

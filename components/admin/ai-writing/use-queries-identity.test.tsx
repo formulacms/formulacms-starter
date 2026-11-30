@@ -52,7 +52,7 @@ const status = (ready: boolean) => ({
     },
   ],
   assistants: [
-    { id: "writing", provider: "anthropic", ready, available: true },
+    { id: "pageCreator", apiTupleOffered: true, provider: "anthropic", ready, available: true, effective: { mode: "catalog", provider: "anthropic", model: "claude-sonnet-5-5", reasoning: { kind: "effort", effort: "high" } }, choices: { anthropic: [{ model: "claude-sonnet-5-5", name: "Sonnet", efforts: ["high"], providerDefault: "high" }] } },
   ],
   card: { state: ready ? "active" : "missing" },
 })
@@ -109,7 +109,7 @@ function slot(isCreating = false) {
   return (
     <NextIntlClientProvider locale="en" messages={en}>
       <NewPageWritingSlot
-        routeData={{ editorialCopy: null, structuredOutlineMeta: null }}
+        routeData={{ pageCreation: null, editorialCopy: null, structuredOutlineMeta: null }}
         title=""
         locale="en"
         pageType="page"
@@ -167,7 +167,7 @@ describe("useQueries requests keep their identity across renders", () => {
 
   test("Writing ready: the status, job and preset requests", () => {
     render(slot())
-    fireEvent.click(screen.getByRole("button", { name: "Write page with AI" }))
+    fireEvent.click(screen.getByRole("button", { name: "Create with Page creator" }))
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "A" } })
     fireEvent.change(screen.getByLabelText("Brief"), {
       target: { value: "AB" },
@@ -189,3 +189,8 @@ describe("useQueries requests keep their identity across renders", () => {
     expectOneIdentity("result")
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

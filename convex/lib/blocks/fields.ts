@@ -23,7 +23,7 @@ export type CMSLinkField = Infer<typeof cmsLinkField>
 export const button = group({
   id: text({ editorial: false }).optional(),
   label: text(),
-  link: link(),
+  link: link({ pairsWith: "label" }),
   variant: select({
     options: ["primary", "secondary", "outline", "ghost", "link"],
     default: "primary",

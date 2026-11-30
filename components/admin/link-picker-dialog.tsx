@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import type { Id } from "@/convex/_generated/dataModel"
 import { MediaPicker } from "./media-picker"
+import { titleFor } from "@/lib/admin/page-picker-title"
 
 /**
  * Tabbed link picker — used by the rich-text editor (and reusable elsewhere) to
@@ -61,6 +62,7 @@ const EMPTY: LinkPickerValue = {
 }
 
 export function LinkPickerDialog({
+  locale,
   open,
   onOpenChange,
   initial,
@@ -68,6 +70,7 @@ export function LinkPickerDialog({
   onApply,
   onRemove,
 }: {
+  locale?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Current link attrs when editing an existing link; null when adding new. */
@@ -78,9 +81,10 @@ export function LinkPickerDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-lg">
         {open && (
           <PickerBody
+            locale={locale}
             initial={initial ?? EMPTY}
             hasExisting={hasExisting}
             onApply={onApply}
@@ -94,12 +98,14 @@ export function LinkPickerDialog({
 }
 
 function PickerBody({
+  locale,
   initial,
   hasExisting,
   onApply,
   onRemove,
   onClose,
 }: {
+  locale?: string
   initial: LinkPickerValue
   hasExisting: boolean
   onApply: (result: LinkPickerResult) => void
@@ -110,23 +116,16 @@ function PickerBody({
   const [state, setState] = useState<LinkPickerValue>(initial)
   const [search, setSearch] = useState("")
   const [mediaOpen, setMediaOpen] = useState(false)
-  const pagesList = useQuery(api.cms.pages.listLinkablePages, {
-    limit: 50,
-  })
-
-  const list = pagesList ?? []
-  const q = search.trim().toLowerCase()
-  const filteredPages = !q
-    ? list.slice(0, 50)
-    : list
-        .filter((p) => {
-          if (p.slug.toLowerCase().includes(q)) return true
-          const titles = Object.values(p.localizedTitles)
-            .join(" ")
-            .toLowerCase()
-          return titles.includes(q)
-        })
-        .slice(0, 50)
+  const siteConfig = useQuery(
+    api.cms.settings.getSiteConfig,
+    locale ? "skip" : {}
+  )
+  const contentLocale = locale ?? siteConfig?.defaultLocale
+  const pagesList = useQuery(
+    api.cms.pages.listLinkablePages,
+    contentLocale ? { locale: contentLocale, search, limit: 50 } : "skip"
+  )
+  const filteredPages = pagesList ?? []
 
   function patch(p: Partial<LinkPickerValue>) {
     setState((s) => ({ ...s, ...p }))
@@ -152,139 +151,142 @@ function PickerBody({
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{hasExisting ? t("editTitle") : t("addTitle")}</DialogTitle>
+      <DialogHeader className="shrink-0">
+        <DialogTitle>
+          {hasExisting ? t("editTitle") : t("addTitle")}
+        </DialogTitle>
       </DialogHeader>
 
-      <div className="flex gap-1 rounded-md border p-1 text-sm">
-        <TabButton
-          active={state.mode === "page"}
-          onClick={() => patch({ mode: "page" })}
-        >
-          {t("pageTab")}
-        </TabButton>
-        <TabButton
-          active={state.mode === "url"}
-          onClick={() => patch({ mode: "url" })}
-        >
-          {t("urlTab")}
-        </TabButton>
-        <TabButton
-          active={state.mode === "media"}
-          onClick={() => patch({ mode: "media", pageId: null })}
-        >
-          {t("mediaTab")}
-        </TabButton>
-      </div>
-
-      {state.mode === "page" ? (
-        <div className="space-y-2">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            aria-label={t("searchLabel")}
-            className="w-full rounded-md border bg-background px-3 py-1.5 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
-          />
-          <div className="max-h-64 overflow-y-auto rounded-md border">
-            {filteredPages.length === 0 ? (
-              <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                {t("noPages")}
-              </p>
-            ) : (
-              <ul>
-                {filteredPages.map((p) => {
-                  const title =
-                    p.localizedTitles.fr ?? p.localizedTitles.en ?? p.slug
-                  const selected = state.pageId === p._id
-                  return (
-                    <li key={p._id}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patch({ pageId: p._id, url: `/${p.slug}` })
-                        }
-                        className={`block w-full px-3 py-2 text-left text-sm hover:bg-accent/50 ${
-                          selected ? "bg-accent text-accent-foreground" : ""
-                        }`}
-                      >
-                        <div className="font-medium">{title}</div>
-                        <div className="text-xs text-muted-foreground">
-                          /{p.slug}
-                        </div>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
-      ) : state.mode === "url" ? (
-        <div>
-          <input
-            type="text"
-            value={state.url}
-            onChange={(e) => patch({ url: e.target.value })}
-            placeholder={t("urlPlaceholder")}
-            aria-label={t("urlLabel")}
-            className="w-full rounded-md border bg-background px-3 py-1.5 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
-          />
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => setMediaOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-sm hover:bg-accent/50"
+      <div className="grid min-h-0 flex-1 gap-6 overflow-y-auto">
+        <div className="flex gap-1 rounded-md border p-1 text-sm">
+          <TabButton
+            active={state.mode === "page"}
+            onClick={() => patch({ mode: "page" })}
           >
-            <FileDown className="size-4" />
-            {state.url ? t("changeMedia") : t("chooseMedia")}
-          </button>
-          {state.url && (
-            <p className="truncate text-xs text-muted-foreground">
-              {state.url}
-            </p>
-          )}
-          <MediaPicker
-            open={mediaOpen}
-            onOpenChange={setMediaOpen}
-            onSelect={(image) =>
-              patch({ mode: "media", pageId: null, url: image.url ?? "" })
-            }
+            {t("pageTab")}
+          </TabButton>
+          <TabButton
+            active={state.mode === "url"}
+            onClick={() => patch({ mode: "url" })}
+          >
+            {t("urlTab")}
+          </TabButton>
+          <TabButton
+            active={state.mode === "media"}
+            onClick={() => patch({ mode: "media", pageId: null })}
+          >
+            {t("mediaTab")}
+          </TabButton>
+        </div>
+
+        {state.mode === "page" ? (
+          <div className="space-y-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("searchPlaceholder")}
+              aria-label={t("searchLabel")}
+              className="w-full rounded-md border bg-background px-3 py-1.5 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+            />
+            <div className="rounded-md border">
+              {filteredPages.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                  {t("noPages")}
+                </p>
+              ) : (
+                <ul>
+                  {filteredPages.map((p) => {
+                    const title = titleFor(p, contentLocale)
+                    const selected = state.pageId === p._id
+                    return (
+                      <li key={p._id}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patch({ pageId: p._id, url: p.path ?? "" })
+                          }
+                          className={`block w-full px-3 py-2 text-left text-sm hover:bg-accent/50 ${
+                            selected ? "bg-accent text-accent-foreground" : ""
+                          }`}
+                        >
+                          <div className="font-medium">{title}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {p.path}
+                          </div>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : state.mode === "url" ? (
+          <div>
+            <input
+              type="text"
+              value={state.url}
+              onChange={(e) => patch({ url: e.target.value })}
+              placeholder={t("urlPlaceholder")}
+              aria-label={t("urlLabel")}
+              className="w-full rounded-md border bg-background px-3 py-1.5 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+            />
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setMediaOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-sm hover:bg-accent/50"
+            >
+              <FileDown className="size-4" />
+              {state.url ? t("changeMedia") : t("chooseMedia")}
+            </button>
+            {state.url && (
+              <p className="truncate text-xs text-muted-foreground">
+                {state.url}
+              </p>
+            )}
+            <MediaPicker
+              open={mediaOpen}
+              onOpenChange={setMediaOpen}
+              onSelect={(image) =>
+                patch({ mode: "media", pageId: null, url: image.url ?? "" })
+              }
+            />
+          </div>
+        )}
+
+        <div className="space-y-2 border-t pt-3 text-sm">
+          <Toggle
+            label={t("newTab")}
+            description={t("newTabDescription")}
+            checked={state.openInNewTab}
+            onChange={(v) => patch({ openInNewTab: v })}
+          />
+          <Toggle
+            label={t("noFollow")}
+            description={t("noFollowDescription")}
+            checked={state.noFollow}
+            onChange={(v) => patch({ noFollow: v })}
+          />
+          <Toggle
+            label={t("sponsored")}
+            description={t("sponsoredDescription")}
+            checked={state.sponsored}
+            onChange={(v) => patch({ sponsored: v })}
+          />
+          <Toggle
+            label={t("ugc")}
+            description={t("ugcDescription")}
+            checked={state.ugc}
+            onChange={(v) => patch({ ugc: v })}
           />
         </div>
-      )}
-
-      <div className="space-y-2 border-t pt-3 text-sm">
-        <Toggle
-          label={t("newTab")}
-          description={t("newTabDescription")}
-          checked={state.openInNewTab}
-          onChange={(v) => patch({ openInNewTab: v })}
-        />
-        <Toggle
-          label={t("noFollow")}
-          description={t("noFollowDescription")}
-          checked={state.noFollow}
-          onChange={(v) => patch({ noFollow: v })}
-        />
-        <Toggle
-          label={t("sponsored")}
-          description={t("sponsoredDescription")}
-          checked={state.sponsored}
-          onChange={(v) => patch({ sponsored: v })}
-        />
-        <Toggle
-          label={t("ugc")}
-          description={t("ugcDescription")}
-          checked={state.ugc}
-          onChange={(v) => patch({ ugc: v })}
-        />
       </div>
 
-      <DialogFooter>
+      <DialogFooter className="shrink-0">
         {hasExisting && (
           <Button
             type="button"

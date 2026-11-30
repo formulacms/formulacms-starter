@@ -1,9 +1,8 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useId, type ReactNode } from "react"
 import { useConfirm } from "@/components/providers/confirm-provider"
-import { useErrorExpansion } from "./menu-validation"
-import { Badge } from "@/components/ui/badge"
+import { MenuReorderReason, useErrorExpansion } from "./menu-validation"
 import type { LocaleNavItem } from "@/convex/lib/menu"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -51,6 +50,8 @@ export function CanonicalNavItemEditor({
     (error) => error.itemId === item.id
   )
   const confirm = useConfirm()
+  const labelId = useId()
+  const reorderReasonId = useId()
 
   return (
     <div
@@ -64,6 +65,7 @@ export function CanonicalNavItemEditor({
               type="button"
               onClick={onMoveUp}
               disabled={isFirst}
+              aria-describedby={isFirst ? reorderReasonId : undefined}
               aria-label={t("moveUp")}
               className="text-muted-foreground hover:text-foreground disabled:opacity-30"
             >
@@ -73,6 +75,7 @@ export function CanonicalNavItemEditor({
               type="button"
               onClick={onMoveDown}
               disabled={isLast}
+              aria-describedby={isLast ? reorderReasonId : undefined}
               aria-label={t("moveDown")}
               className="text-muted-foreground hover:text-foreground disabled:opacity-30"
             >
@@ -80,14 +83,19 @@ export function CanonicalNavItemEditor({
             </button>
           </div>
         )}
-        <Input
-          value={item.label}
-          onChange={(event) => onChange({ ...item, label: event.target.value })}
-          placeholder={t("labelPlaceholder")}
-          className="h-8 flex-1 font-medium"
-          aria-label={t("labelPlaceholder")}
-        />
-        {item.isDisabled && <Badge variant="secondary">{t("disabled")}</Badge>}
+        <div className="min-w-0 flex-1">
+          <label htmlFor={labelId} className="text-sm font-medium">
+            {t("labelPlaceholder")}
+          </label>
+          <Input
+            id={labelId}
+            value={item.label}
+            onChange={(event) => onChange({ ...item, label: event.target.value })}
+            placeholder={t("labelPlaceholder")}
+            className="h-8 font-medium"
+            aria-label={t("labelPlaceholder")}
+          />
+        </div>
         {item.panel && (
           <LayoutGrid className="size-4 shrink-0 text-muted-foreground" />
         )}
@@ -130,6 +138,9 @@ export function CanonicalNavItemEditor({
         </Button>
       </div>
 
+      {canEditStructure && (
+        <MenuReorderReason id={reorderReasonId} isFirst={isFirst} isLast={isLast} />
+      )}
       {expanded && (
         <div className="space-y-5 border-t p-3">
           <MenuTargetField

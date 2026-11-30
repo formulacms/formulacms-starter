@@ -55,7 +55,7 @@ describe("F03a owner operation access", () => {
       catalog.entries
         .filter((entry) => entry.type === "hero-with-image")
         .map((entry) => entry.id)
-    ).toEqual(["default", "centered"])
+    ).toEqual(["default"])
   })
   test("inventory routes the F03a private boundary through operation access", async () => {
     for (const file of [

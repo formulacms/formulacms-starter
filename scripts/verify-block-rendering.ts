@@ -13,6 +13,17 @@ import {
 } from "@/convex/lib/blocks"
 import { loadBlockSimBaseUrl } from "./lib/block-sim-base"
 import { waitForBlockSimReady } from "./lib/block-sim-readiness"
+import {
+  blockElementFailures,
+  blockIsStill,
+  fieldBoxChanged,
+  fieldWordFailures,
+  installFieldBox,
+  selfTestFieldBox,
+  type FieldBoxWindow,
+  type BlockSample,
+  type FieldBox,
+} from "./lib/block-sim-measure"
 import { describeTextFields, sampleTextPaths } from "./lib/block-text-fields"
 
 type AxeViolation = {
@@ -40,7 +51,6 @@ const failures: string[] = []
 const notes: string[] = []
 /** Fields the check could not click; not failures, but never silent. */
 const warnings: string[] = []
-
 
 /** The first line of a thrown error, for a failure line. */
 function reason(error: unknown) {
@@ -280,18 +290,31 @@ type ClickProbe = {
   word: string
   paragraph: string
 }
-type MountSample = { height: number; width: number; next: number | null }
+type MountSample = {
+  height: number
+  width: number
+  root: FieldBox
+  next: number | null
+}
 
 /**
  * The block factory's click guarantee, for every text field of the block in
  * the simulator: one click puts the caret on the clicked letter, a double
  * click selects the word, a triple click the paragraph under the pointer
  * (a title: the whole field). Opening the
- * editor never changes the field's box, never moves the content below it
+ * editor never moves a word, never changes the field's box or content below it
  * and never scrolls. jsdom covers the click mapping; only a browser has the
  * real layout, double click and triple click.
  */
 async function checkClickEditing(page: Page, label: string) {
+  await page.evaluate(installFieldBox)
+  const rootSelector = "[data-block-preview-root]"
+  if ((await page.locator(rootSelector).count()) !== 1)
+    throw new Error("expected exactly one simulator block root.")
+  if (!(await blockIsStill(page, rootSelector))) {
+    failures.push(`${label}: the block was still moving before the click.`)
+    return
+  }
   const paths = await page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("[data-sim-field]"))
       .filter((host) => /\S/.test(host.textContent ?? ""))
@@ -346,8 +369,19 @@ async function checkClickEditing(page: Page, label: string) {
 
   const open = async (path: string, probe: ClickProbe, clickCount: number) => {
     const where = `${label} ${path}`
+    // Hover and resource settling precede the baseline, then refresh click coordinates.
+    await page.mouse.move(probe.x, probe.y)
+    if (!(await blockIsStill(page, rootSelector)))
+      throw new Error("the block was still moving before the click.")
+    probe = (await readProbe(path)) ?? probe
     const start = await page.evaluate((selector) => {
+      // Inline width uses words; height keeps the real host box (block-sim-measure.ts).
+      const measure = (window as unknown as FieldBoxWindow).__fcgFieldBox
+      const measureBlock = (window as unknown as FieldBoxWindow).__fcgBlock
       const host = document.querySelector<HTMLElement>(selector)!
+      const root = document.querySelector("[data-block-preview-root]")!
+      if (!root.contains(host))
+        throw new Error("field is outside simulator block root")
       const after = Array.from(document.body.querySelectorAll("*")).find(
         (element) =>
           host.compareDocumentPosition(element) &
@@ -355,63 +389,73 @@ async function checkClickEditing(page: Page, label: string) {
           !host.contains(element) &&
           element.getBoundingClientRect().height > 0
       )
-      const box = host.getBoundingClientRect()
+      const box = measure(host)
+      const block = measureBlock(root, host)
       const samples: MountSample[] = []
       Object.assign(window, { __fcgSamples: samples })
       // One sample per frame until the editor has been up for three frames.
       // No named inner functions: tsx would wrap them in a helper the page
       // does not have.
-      void (async () => {
-        let ready = 0
-        for (let frame = 0; frame < 300 && ready < 3; frame++) {
-          await new Promise((resolve) => requestAnimationFrame(resolve))
-          const now = host.getBoundingClientRect()
-          samples.push({
-            height: now.height,
-            width: now.width,
-            next: after ? after.getBoundingClientRect().top : null,
-          })
-          if (host.querySelector("[data-preview-inline-editor]")) ready++
-        }
-      })()
+      Object.assign(window, {
+        __fcgMountWords: (async () => {
+          let ready = 0
+          for (let frame = 0; frame < 300 && ready < 3; frame++) {
+            await new Promise((resolve) => requestAnimationFrame(resolve))
+            const now = measure(host)
+            samples.push({
+              height: now.height,
+              width: now.width,
+              root: {
+                width: root.getBoundingClientRect().width,
+                height: root.getBoundingClientRect().height,
+              },
+              next: after ? after.getBoundingClientRect().top : null,
+            })
+            if (host.querySelector("[data-preview-inline-editor]")) ready++
+          }
+          return measureBlock(root, host)
+        })(),
+      })
       return {
         height: box.height,
         width: box.width,
+        block,
         next: after ? after.getBoundingClientRect().top : null,
         scrollY: window.scrollY,
       }
     }, at(path))
     // Paced like a person (about 80 ms apart), not back to back.
-    await page.mouse.move(probe.x, probe.y)
     for (let click = 1; click <= clickCount; click++) {
       if (click > 1) await page.waitForTimeout(80)
       await page.mouse.down({ clickCount: click })
       await page.mouse.up({ clickCount: click })
     }
-    await page
-      .waitForSelector(editorIn(path), { timeout: 5_000 })
-      .catch(() => {
-        throw new Error(
-          "the click did not open the field's editor within 5 seconds (does something cover the field, or is it outside its marker?)."
-        )
-      })
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve))
-        )
-    )
-    const end = await page.evaluate(() => ({
+    await page.waitForSelector(editorIn(path), { timeout: 5_000 }).catch(() => {
+      throw new Error(
+        "the click did not open the field's editor within 5 seconds (does something cover the field, or is it outside its marker?)."
+      )
+    })
+    const end = await page.evaluate(async () => ({
+      block: await (
+        window as unknown as { __fcgMountWords: Promise<BlockSample> }
+      ).__fcgMountWords,
       samples: (window as unknown as { __fcgSamples: MountSample[] })
         .__fcgSamples,
       scrollY: window.scrollY,
       selection: window.getSelection()?.toString() ?? "",
     }))
+    failures.push(
+      ...fieldWordFailures(start.block.words, end.block.words, where, path)
+    )
+    failures.push(
+      ...blockElementFailures(start.block.elements, end.block.elements, where)
+    )
     for (const sample of end.samples) {
-      if (
-        Math.abs(sample.height - start.height) > 1 ||
-        Math.abs(sample.width - start.width) > 1
-      )
+      if (fieldBoxChanged(start.block.box, sample.root))
+        failures.push(
+          `${where}: opening the editor changed the block root from ${start.block.box.width}x${start.block.box.height} to ${sample.root.width}x${sample.root.height}.`
+        )
+      if (fieldBoxChanged(start, sample))
         failures.push(
           `${where}: opening the editor changed the field box from ${start.width}x${start.height} to ${sample.width}x${sample.height}.`
         )
@@ -628,25 +672,35 @@ async function createContext(browser: Browser, viewport: ViewportName) {
 }
 
 async function main() {
-  // A cold dev server compiles the simulator on its first request, and it
-  // answers 503 until the backend is up: wait for a real answer first.
-  await waitForBlockSimReady({
-    baseUrl,
-    type: INSTALLED_BLOCK_TYPES[0]!,
-    log: (message) => console.log(message),
-  })
-  const textPaths = new Map<InstalledBlockType, string[]>(
-    INSTALLED_BLOCK_TYPES.map((type) => [type, sampleTextPaths(type)])
-  )
-  for (const [type, paths] of textPaths) {
-    const { note, warning } = describeTextFields(type, paths)
-    if (note) notes.push(note)
-    if (warning) warnings.push(warning)
-  }
-  const axePath = findAxeBundle()
   const browser = await chromium.launch({ headless: true })
 
   try {
+    // The click check trusts this measurement: prove it first, in this
+    // browser and under tsx, before waiting for the simulator.
+    const checker = await selfTestFieldBox(browser)
+    if (checker.length > 0)
+      throw new Error(
+        `The click check's field measurement misbehaves:\n${checker.map((problem) => `- ${problem}`).join("\n")}`
+      )
+    console.log(
+      "✓ Block measurement self-test: whole-block words, outside-field boxes, root dimensions, trailing breaks and no-click controls passed."
+    )
+    // A cold dev server compiles the simulator on its first request, and it
+    // answers 503 until the backend is up: wait for a real answer first.
+    await waitForBlockSimReady({
+      baseUrl,
+      type: INSTALLED_BLOCK_TYPES[0]!,
+      log: (message) => console.log(message),
+    })
+    const textPaths = new Map<InstalledBlockType, string[]>(
+      INSTALLED_BLOCK_TYPES.map((type) => [type, sampleTextPaths(type)])
+    )
+    for (const [type, paths] of textPaths) {
+      const { note, warning } = describeTextFields(type, paths)
+      if (note) notes.push(note)
+      if (warning) warnings.push(warning)
+    }
+    const axePath = findAxeBundle()
     for (const viewport of Object.keys(VIEWPORTS) as ViewportName[]) {
       const context = await createContext(browser, viewport)
       try {

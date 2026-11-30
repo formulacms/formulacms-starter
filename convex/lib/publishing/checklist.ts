@@ -1,21 +1,26 @@
-import { readBlockDefinition } from "@/convex/lib/blocks"
+import { blockDefs, readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import { ConvexError, v, type Infer } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { contentTypeDefs, type ContentType } from "../contentTypes"
+import { collectPublicationPageLinks } from "../documentReferences"
+import { readPageHeading } from "../contentTypes/pageHeading"
 import { hasBlockBody } from "../pages/blockBodyContent"
 import { type Block } from "../blocks"
 import { walkFieldMap, walkValue } from "../blocks/walk"
+import { visitPageLeaves } from "../mediaReferences"
+import { richTextImageSources } from "../media/richTextImages"
 import {
   isPrimitiveValueEmpty,
-  PLACEHOLDER_IMAGE_URL,
+  isPlaceholderImage,
   type Primitive,
 } from "../blocks/primitives"
-import { isRichTextEmpty } from "../richtext/emptiness"
+import { blockFieldGaps, fieldPath, isOptionalField } from "../blocks/requiredFields"
 import {
   createPublicSnapshotProjectionReader,
   isPageHiddenInLocaleOrAncestry,
+  readAdminLocaleSource,
   readLegacySharedFieldsLocale,
   readPublicationAuthority,
 } from "./snapshots"
@@ -35,7 +40,8 @@ import {
 export const prePublishChecklistCodeValidator = v.union(
   v.literal("missing_default_locale_title"),
   v.literal("missing_default_locale_content"),
-  v.literal("missing_seo_title"),
+  v.literal("missing_heading"),
+  v.literal("opener_not_first"),
   v.literal("missing_seo_description"),
   v.literal("missing_enabled_locale_translation"),
   v.literal("missing_required_block_field"),
@@ -54,12 +60,14 @@ export const prePublishChecklistParamsValidator = v.object({
       v.literal("body"),
       v.literal("image"),
       v.literal("relation"),
+      v.literal("link_pair"),
       v.literal("missing_link_target"),
       v.literal("disallowed_type")
     )
   ),
   contentType: v.optional(v.string()),
   blockType: v.optional(v.string()),
+  blockId: v.optional(v.string()),
   fieldName: v.optional(v.string()),
   targetTitle: v.optional(v.string()),
   localeSpecific: v.optional(v.boolean()),
@@ -93,7 +101,8 @@ export type PrePublishChecklistItem = {
   code:
     | "missing_default_locale_title"
     | "missing_default_locale_content"
-    | "missing_seo_title"
+    | "missing_heading"
+    | "opener_not_first"
     | "missing_seo_description"
     | "missing_enabled_locale_translation"
     | "missing_required_block_field"
@@ -146,13 +155,9 @@ export type ChecklistLocaleConfig = {
   enabledLocales: string[]
 }
 
-function isOptionalField(def: Primitive): boolean {
-  return def.validator.isOptional === "optional"
-}
-
 /**
  * Localized descriptor fields already covered by the core checklist
- * (`missing_default_locale_title`, `missing_seo_title`/`_description`).
+ * (`missing_default_locale_title`, `missing_heading`, `missing_seo_description`).
  * The descriptor walk skips them so an empty required title doesn't
  * emit two blockers for one field — and so non-default-locale title/meta
  * missing stays a `missing_enabled_locale_translation` warning instead
@@ -167,6 +172,7 @@ function isOptionalField(def: Primitive): boolean {
  */
 const CORE_CHECKED_LOCALIZED_FIELDS: ReadonlySet<string> = new Set([
   "title",
+  "heading",
   "metaTitle",
   "metaDescription",
 ])
@@ -214,6 +220,7 @@ function walkDescriptorFieldMapForChecklist(
     skipLocalizedCoreChecked?: boolean
   },
   out: PrePublishChecklistItem[],
+  warnings: PrePublishChecklistItem[],
   descriptorRelations: DescriptorRelationSpec[]
 ): void {
   const scopeLabel =
@@ -254,13 +261,10 @@ function walkDescriptorFieldMapForChecklist(
         url?: string
         alt?: string
       }
-      const hasRealImage =
-        image.storageId !== undefined ||
-        (!!image.url && image.url !== PLACEHOLDER_IMAGE_URL)
-      if (hasRealImage && !image.alt?.trim()) {
-        out.push({
+      if (!isPlaceholderImage(image) && !image.alt?.trim()) {
+        warnings.push({
           code: "missing_image_alt_text",
-          severity: opts.severity,
+          severity: "warning",
           message: `${scopeLabel}${opts.typeLabel} image is missing alt text.`,
           params: { contentType: opts.contentType },
           field,
@@ -295,13 +299,35 @@ function walkDescriptorFieldMapForChecklist(
 }
 
 function formatBlockField(locale: string, block: Block, path: string): string {
-  return `content.${locale}.blocks.${readBlock(block).type}.${path}`
+  return fieldPath(locale, readBlock(block), path)
+}
+
+/** The field name relative to its root (`image`, `[0].image`), read from the
+ * emitted bracket address so every block blocker names a field the same way. */
+function blockFieldName(locale: string, block: Block, path: string): string {
+  const root = path.startsWith("items") ? "items" : "primary"
+  const field = formatBlockField(locale, block, path)
+  return field.slice(formatBlockField(locale, block, root).length).replace(/^\./, "") || root
+}
+
+function missingBlockImage(block: Block, locale: string, path: string): PrePublishChecklistItem {
+  const { type: blockType, id: blockId } = readBlock(block)
+  const fieldName = blockFieldName(locale, block, path)
+  return {
+    code: "missing_required_block_field",
+    severity: "blocker",
+    message: `${locale.toUpperCase()} ${blockType} is missing a required image in ${fieldName}.`,
+    params: { variant: "image", blockType, blockId, fieldName },
+    field: formatBlockField(locale, block, path),
+    locales: [locale],
+  }
 }
 
 function inspectBlockForChecklist(
   block: Block,
   locale: string,
   blockers: PrePublishChecklistItem[],
+  warnings: PrePublishChecklistItem[],
   referencedPageLocales: Map<Id<"pages">, Set<string>>
 ): void {
   const addReference = (pageId: Id<"pages">) => {
@@ -311,6 +337,36 @@ function inspectBlockForChecklist(
   }
   const def = readBlockDefinition(readBlock(block).type)
   if (!def) return
+  const firstBlocker = blockers.length
+  // Completeness (blockFieldGaps) and emitted addresses (fieldPath) each have
+  // one shared owner. Compact relative field names keep the checklist params.
+  for (const gap of blockFieldGaps(def, readBlock(block))) {
+    if (gap.kind === "image") {
+      blockers.push(missingBlockImage(block, locale, gap.path))
+      continue
+    }
+    const fieldName = blockFieldName(locale, block, gap.path)
+    const variant = gap.code === "link_pair" ? "link_pair"
+      : gap.kind === "relation" ? "relation" : undefined
+    const type = readBlock(block).type
+    blockers.push({
+      code: "missing_required_block_field",
+      severity: "blocker",
+      message: variant === "relation"
+        ? `${locale.toUpperCase()} ${type} is missing a required related page.`
+        : variant === "link_pair"
+          ? `${locale.toUpperCase()} ${type} button or link needs both a label and a destination.`
+          : `${locale.toUpperCase()} ${type} is missing required ${fieldName}.`,
+      params: {
+        ...(variant ? { variant } : {}),
+        blockType: type,
+        blockId: readBlock(block).id,
+        fieldName,
+      },
+      field: formatBlockField(locale, block, gap.path),
+      locales: [locale],
+    })
+  }
   const inspectValue = (
     root: Primitive | undefined,
     value: unknown,
@@ -321,59 +377,18 @@ function inspectBlockForChecklist(
       const field = formatBlockField(
         locale,
         block,
-        path ? `${rootPath}.${path}` : rootPath
+        path.startsWith("[") ? `${rootPath}${path}` : path ? `${rootPath}.${path}` : rootPath
       )
-      const required = !isOptionalField(def)
-
-      if (required) {
-        if (
-          (def.kind === "text" && typeof value === "string" && !value.trim()) ||
-          (def.kind === "richText" && isRichTextEmpty(value))
-        ) {
-          blockers.push({
-            code: "missing_required_block_field",
-            severity: "blocker",
-            message: `${locale.toUpperCase()} ${readBlock(block).type} is missing required ${path || rootPath}.`,
-            params: {
-              blockType: readBlock(block).type,
-              fieldName: path || rootPath,
-            },
-            field,
-            locales: [locale],
-          })
-        }
-        if (
-          def.kind === "image" &&
-          (!value ||
-            typeof value !== "object" ||
-            (!("storageId" in value) &&
-              (!(value as { url?: string }).url ||
-                (value as { url?: string }).url === PLACEHOLDER_IMAGE_URL)))
-        ) {
-          blockers.push({
-            code: "missing_required_block_field",
-            severity: "blocker",
-            message: `${locale.toUpperCase()} ${readBlock(block).type} is missing a required image.`,
-            params: { variant: "image", blockType: readBlock(block).type },
-            field,
-            locales: [locale],
-          })
-        }
-      }
-
       if (def.kind === "image" && value && typeof value === "object") {
         const image = value as {
           storageId?: string
           url?: string
           alt?: string
         }
-        const hasRealImage =
-          image.storageId !== undefined ||
-          (!!image.url && image.url !== PLACEHOLDER_IMAGE_URL)
-        if (hasRealImage && !image.alt?.trim()) {
-          blockers.push({
+        if (!isPlaceholderImage(image) && !image.alt?.trim()) {
+          warnings.push({
             code: "missing_image_alt_text",
-            severity: "blocker",
+            severity: "warning",
             message: `${locale.toUpperCase()} ${readBlock(block).type} image is missing alt text.`,
             params: { blockType: readBlock(block).type },
             field,
@@ -384,39 +399,24 @@ function inspectBlockForChecklist(
 
       if (def.kind === "link" && value && typeof value === "object") {
         const link = value as { type?: string; pageId?: Id<"pages"> }
-        if (link.type === "internal") {
-          if (link.pageId) {
-            addReference(link.pageId)
-          } else {
-            blockers.push({
-              code: "broken_internal_link",
-              severity: "blocker",
-              message: `${locale.toUpperCase()} ${readBlock(block).type} has an internal link without a target page.`,
-              params: {
-                variant: "missing_link_target",
-                blockType: readBlock(block).type,
-              },
-              field,
-              locales: [locale],
-            })
-          }
+        if (link.type === "internal" && !link.pageId) {
+          blockers.push({
+            code: "broken_internal_link",
+            severity: "blocker",
+            message: `${locale.toUpperCase()} ${readBlock(block).type} has an internal link without a target page.`,
+            params: {
+              variant: "missing_link_target",
+              blockType: readBlock(block).type,
+            },
+            field,
+            locales: [locale],
+          })
         }
       }
 
       if (def.kind === "relation" && value && typeof value === "object") {
         const relation = value as { pageId?: Id<"pages"> }
-        if (relation.pageId) {
-          addReference(relation.pageId)
-        } else if (required) {
-          blockers.push({
-            code: "missing_required_block_field",
-            severity: "blocker",
-            message: `${locale.toUpperCase()} ${readBlock(block).type} is missing a required related page.`,
-            params: { variant: "relation", blockType: readBlock(block).type },
-            field,
-            locales: [locale],
-          })
-        }
+        if (relation.pageId) addReference(relation.pageId)
       }
     })
   }
@@ -425,20 +425,53 @@ function inspectBlockForChecklist(
   if (def.items !== undefined && "items" in block) {
     inspectValue(def.items, (block as Record<string, unknown>).items, "items")
   }
+  // Prefer the existing target-specific problem over a generic completeness
+  // message for this occurrence. Required-field decisions stay in the shared rule.
+  const brokenLinkFields = new Set(
+    blockers.slice(firstBlocker)
+      .filter((item) => item.code === "broken_internal_link")
+      .map((item) => item.field)
+  )
+  for (let index = blockers.length - 1; index >= firstBlocker; index--) {
+    if (blockers[index].code === "missing_required_block_field" &&
+        brokenLinkFields.has(blockers[index].field)) blockers.splice(index, 1)
+  }
 }
 
-function pickPageTitle(page: Doc<"pages">): string {
-  const first = Object.values(page.content ?? {})[0]
-  return first?.title || "Untitled"
-}
-
-function checklistTargetTitleParams(
-  page: Doc<"pages">
-): Pick<PrePublishChecklistParams, "targetTitle"> {
-  const title = Object.values(page.content ?? {})[0]?.title
-  // Leave untitled copy to the client dictionary; the archived message keeps
-  // its original English fallback via pickPageTitle.
-  return title ? { targetTitle: title } : {}
+/**
+ * A linked page's name in a refusal, read the way the Content list reads it
+ * (readAdminLocaleSource): the refused language first, then the site's
+ * default language, then a title kept on the page row. With no title the
+ * params leave the untitled copy to the client dictionary and the English
+ * message says "Untitled".
+ */
+async function readTargetTitle(
+  ctx: QueryCtx | MutationCtx,
+  target: Doc<"pages">,
+  locales: readonly string[]
+): Promise<{
+  quoted: string
+  params: Pick<PrePublishChecklistParams, "targetTitle">
+}> {
+  const settings = await ctx.db.query("siteSettings").take(2)
+  const defaultLocale = settings.length === 1 ? settings[0]!.defaultLocale : undefined
+  let title: string | undefined
+  for (const locale of new Set([locales[0], defaultLocale])) {
+    if (!locale) continue
+    const state = await ctx.db
+      .query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", (q) =>
+        q.eq("pageId", target._id).eq("locale", locale)
+      )
+      .first()
+    const read = state ? await readAdminLocaleSource(ctx, target._id, state) : null
+    if ((read?.kind === "draft" || read?.kind === "snapshot") && read.title) {
+      title = read.title
+      break
+    }
+  }
+  title ||= Object.values(target.content ?? {})[0]?.title || undefined
+  return { quoted: title ?? "Untitled", params: title ? { targetTitle: title } : {} }
 }
 
 /**
@@ -504,7 +537,23 @@ export function buildPrePublishChecklist(
   const warnings: PrePublishChecklistItem[] = []
   const defaultContent = page.content?.[cfg.defaultLocale]
 
-  if (!defaultContent?.title.trim()) {
+  const pageHeading =
+    contentTypeDefs[page.pageType]?.capabilities.pageHeading === true
+  if (pageHeading) {
+    for (const locale of new Set([cfg.defaultLocale, ...cfg.enabledLocales])) {
+      const localized = page.content?.[locale]
+      // Missing secondary translations stay optional until that language is published.
+      if (!localized && locale !== cfg.defaultLocale) continue
+      if (!readPageHeading(localized ?? {}).trim())
+        blockers.push({
+          code: "missing_heading",
+          severity: "blocker",
+          message: `Add a heading for ${locale.toUpperCase()} before publishing.`,
+          field: "content.heading",
+          locales: [locale],
+        })
+    }
+  } else if (!defaultContent?.title.trim()) {
     blockers.push({
       code: "missing_default_locale_title",
       severity: "blocker",
@@ -514,11 +563,30 @@ export function buildPrePublishChecklist(
     })
   }
 
-  // Block-body-specific checks — an empty block canvas / missing SEO title
-  // /description block only makes sense for a block-bodied, routable arm.
+  // Block-body-specific checks — an empty block canvas / missing SEO
+  // description block only makes sense for a block-bodied, routable arm.
   // Pure-form types (testimonial) have no block canvas and no public URL —
   // per ADR-0038 §7 those checks are n/a for `blockBody: false` arms.
   if (hasBlockBody(page)) {
+    for (const locale of new Set([cfg.defaultLocale, ...cfg.enabledLocales])) {
+      const localized = page.content?.[locale]
+      const visible = (localized?.blocks ?? []).filter(
+        (block) => readBlock(block).enabled !== false
+      )
+      if (
+        visible.some((block, index) => {
+          const def = blockDefs[readBlock(block).type as keyof typeof blockDefs]
+          return def && "opensPage" in def && def.opensPage && index !== 0
+        })
+      )
+        warnings.push({
+          code: "opener_not_first",
+          severity: "warning",
+          message: `The opening block is out of order for ${locale.toUpperCase()}.`,
+          field: "content.blocks",
+          locales: [locale],
+        })
+    }
     const blockBodyContent = page.content?.[cfg.defaultLocale]
     // "Meaningful" = at least one enabled block. A canvas full of disabled
     // blocks renders nothing and is functionally identical to an empty
@@ -555,16 +623,6 @@ export function buildPrePublishChecklist(
           locales: [cfg.defaultLocale],
         })
       }
-    }
-
-    if (!blockBodyContent?.metaTitle?.trim() && !page.seo?.metaTitle?.trim()) {
-      warnings.push({
-        code: "missing_seo_title",
-        severity: "warning",
-        message: `Add an SEO title for ${cfg.defaultLocale.toUpperCase()} before publishing.`,
-        field: "content.metaTitle",
-        locales: [cfg.defaultLocale],
-      })
     }
 
     if (
@@ -610,7 +668,7 @@ export function buildPrePublishChecklist(
  * AND at worker-fire time, so `page.status === "published"` was always
  * false on those paths and descriptor targets went unchecked.
  */
-export type PrePublishIntent = "edit" | "readiness" | "publish"
+export type PrePublishIntent = "edit" | "readiness" | "publish" | "prepare"
 
 export async function buildPrePublishChecklistWithReferences(
   ctx: QueryCtx | MutationCtx,
@@ -623,7 +681,10 @@ export async function buildPrePublishChecklistWithReferences(
   const descriptorRelations: DescriptorRelationSpec[] = []
   const descriptor = contentTypeDefs[page.pageType as ContentType]
   const typeLabel = descriptor?.label.singular ?? page.pageType
-  const requiresPublicTargets = intent !== "edit"
+  // Prepare validates target visibility and availability using the hidden
+  // projection and deferral rules in the publication reference writer.
+  const checksLinkTargets = intent !== "prepare"
+  const requiresPublicTargets = intent === "readiness" || intent === "publish"
   const publicationAuthority = requiresPublicTargets
     ? await readPublicationAuthority(ctx)
     : null
@@ -645,6 +706,7 @@ export async function buildPrePublishChecklistWithReferences(
         contentType: page.pageType,
       },
       checklist.blockers,
+      checklist.warnings,
       descriptorRelations
     )
   }
@@ -682,6 +744,7 @@ export async function buildPrePublishChecklistWithReferences(
           skipLocalizedCoreChecked: true,
         },
         locale === cfg.defaultLocale ? checklist.blockers : checklist.warnings,
+        checklist.warnings,
         descriptorRelations
       )
     }
@@ -696,19 +759,55 @@ export async function buildPrePublishChecklistWithReferences(
           block,
           locale,
           checklist.blockers,
+          checklist.warnings,
           referencedPageLocales
         )
       }
     }
   }
 
+  visitPageLeaves(page, (entry) => {
+    const { leaf, locale } = entry
+    if (leaf.def.kind !== "richText" || (locale && !cfg.enabledLocales.includes(locale))) return
+    if (!richTextImageSources(leaf.value).some((url) => isPlaceholderImage({ url }))) return
+    if (entry.area === "block") {
+      checklist.blockers.push(missingBlockImage(entry.block, entry.locale, entry.fieldPath))
+      return
+    }
+    const fieldName = leaf.path
+    const scope = locale ? `${locale.toUpperCase()} ` : ""
+    checklist.blockers.push({
+      code: "missing_required_field",
+      severity: "blocker",
+      message: `${scope}${typeLabel} is missing a required image in ${fieldName}.`,
+      params: { variant: "image", contentType: page.pageType, fieldName },
+      field: entry.path,
+      ...(locale ? { locales: [locale] } : {}),
+    })
+  }, { enabledBlocksOnly: true })
+
+  if (checksLinkTargets) {
+    for (const ref of collectPublicationPageLinks(page)) {
+      const locales = referencedPageLocales.get(ref.targetId) ?? new Set<string>()
+      for (const locale of cfg.enabledLocales) {
+        if (!ref.sourceLocale || ref.sourceLocale === locale) locales.add(locale)
+      }
+      if (locales.size) referencedPageLocales.set(ref.targetId, locales)
+    }
+  }
+
   // Fetch every referenced target once — both the block-reference map and
   // the descriptor relations may point at overlapping ids. Dedupe
   // via a single Map that both loops read.
-  const allTargetIds = new Set<Id<"pages">>(referencedPageLocales.keys())
+  const allTargetIds = new Set<Id<"pages">>(checksLinkTargets ? referencedPageLocales.keys() : [])
   for (const rel of descriptorRelations) allTargetIds.add(rel.targetId)
   const targetsList = await Promise.all(
-    [...allTargetIds].map(async (id) => [id, await ctx.db.get("pages", id)] as const)
+    [...allTargetIds].map(
+      async (id) => {
+        const pageId = ctx.db.normalizeId("pages", id)
+        return [id, pageId ? await ctx.db.get("pages", pageId) : null] as const
+      }
+    )
   )
   const targetsById = new Map(targetsList)
 
@@ -746,8 +845,9 @@ export async function buildPrePublishChecklistWithReferences(
   }
 
   const blockRelationBlockers = await Promise.all(
-    [...referencedPageLocales].map(
+    (checksLinkTargets ? [...referencedPageLocales] : []).map(
       async ([id, locales]): Promise<PrePublishChecklistItem | null> => {
+        if (id === page._id) return null
         const target = targetsById.get(id)
         if (!target || target.deletedAt !== undefined) {
           return {
@@ -759,15 +859,16 @@ export async function buildPrePublishChecklistWithReferences(
         }
         const missingLocales = await unavailableLocales(target, locales)
         if (missingLocales.length === 0) return null
+        const title = await readTargetTitle(ctx, target, missingLocales)
         return {
           code: "archived_relation_target",
           severity: "blocker",
           message:
             publicationAuthority === "snapshot_active"
-              ? `"${pickPageTitle(target)}" isn't published in ${localeLabel(missingLocales)}. Publish it first or replace the reference before publishing.`
-              : `"${pickPageTitle(target)}" isn't published. Publish it first or replace the reference before publishing.`,
+              ? `"${title.quoted}" isn't published in ${localeLabel(missingLocales)}. Publish it first or replace the reference before publishing.`
+              : `"${title.quoted}" isn't published. Publish it first or replace the reference before publishing.`,
           params: {
-            ...checklistTargetTitleParams(target),
+            ...title.params,
             localeSpecific: publicationAuthority === "snapshot_active",
           },
           locales: missingLocales,
@@ -791,6 +892,7 @@ export async function buildPrePublishChecklistWithReferences(
       async (rel): Promise<PrePublishChecklistItem | null> => {
         const target = targetsById.get(rel.targetId)
         if (!target || target.deletedAt !== undefined) {
+          if (!checksLinkTargets) return null
           return {
             code: "broken_internal_link",
             severity: "blocker",
@@ -804,14 +906,15 @@ export async function buildPrePublishChecklistWithReferences(
           rel.allowedTypes.length > 0 &&
           !rel.allowedTypes.includes(target.pageType)
         ) {
+          const title = await readTargetTitle(ctx, target, rel.locales ?? cfg.enabledLocales)
           return {
             code: "broken_internal_link",
             severity: "blocker",
-            message: `This ${typeLabel} refers to "${pickPageTitle(target)}", which is not an allowed content type here. Choose a different page.`,
+            message: `This ${typeLabel} refers to "${title.quoted}", which is not an allowed content type here. Choose a different page.`,
             params: {
               variant: "disallowed_type",
               contentType: page.pageType,
-              ...checklistTargetTitleParams(target),
+              ...title.params,
             },
             field: rel.field,
             locales: rel.locales,
@@ -821,16 +924,17 @@ export async function buildPrePublishChecklistWithReferences(
           ? await unavailableLocales(target, rel.locales ?? cfg.enabledLocales)
           : []
         if (missingLocales.length === 0) return null
+        const title = await readTargetTitle(ctx, target, missingLocales)
         return {
           code: "archived_relation_target",
           severity: "blocker",
           message:
             publicationAuthority === "snapshot_active"
-              ? `"${pickPageTitle(target)}" isn't published in ${localeLabel(missingLocales)}. Publish it first or choose another page before publishing this ${typeLabel}.`
-              : `"${pickPageTitle(target)}" isn't published. Publish it first or choose another page before publishing this ${typeLabel}.`,
+              ? `"${title.quoted}" isn't published in ${localeLabel(missingLocales)}. Publish it first or choose another page before publishing this ${typeLabel}.`
+              : `"${title.quoted}" isn't published. Publish it first or choose another page before publishing this ${typeLabel}.`,
           params: {
             contentType: page.pageType,
-            ...checklistTargetTitleParams(target),
+            ...title.params,
             localeSpecific: publicationAuthority === "snapshot_active",
           },
           field: rel.field,

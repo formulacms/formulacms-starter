@@ -7,6 +7,9 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import type { Editor } from "@tiptap/core"
+import { Toolbar, type PreviewToolbarInfo } from "./rich-text-editor"
+import { usePhoneViewport } from "./use-phone-viewport"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
 import { useTheme } from "next-themes"
 import { useTranslations } from "next-intl"
@@ -32,6 +35,9 @@ import {
   supportsLivePreviewFrame,
   type LivePreviewPageType,
 } from "./live-preview-page-type"
+
+/** CSS variable the preview scroller reads for its top scroll padding. */
+export const PREVIEW_BAR_HEIGHT = "--preview-bar-height"
 
 export type PageLivePreviewProps = {
   title: string
@@ -152,8 +158,11 @@ function BoundLivePreviewFrame(
   const t = useTranslations("editor.livePreview")
   const { resolvedTheme } = useTheme()
   const [sessionId] = useState(() => crypto.randomUUID())
-  const [viewport, setViewport] = useState<keyof typeof VIEWPORTS>("desktop")
+  const [pickedViewport, setViewport] = useState<keyof typeof VIEWPORTS | null>(null)
+  const isMobileViewport = usePhoneViewport()
   const [zoom, setZoom] = useState("fit")
+  const [activeEditor, setActiveEditor] = useState<{ editor: Editor; info: PreviewToolbarInfo } | null>(null)
+  const toolbar = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   const [status, setStatus] = useState<
     "loading" | "ready" | "unavailable" | "conflict" | "updated"
@@ -162,10 +171,21 @@ function BoundLivePreviewFrame(
   const [loadingAttempt, setLoadingAttempt] = useState(0)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const measure = useRef<HTMLDivElement | null>(null)
+  const bar = useRef<HTMLDivElement | null>(null)
   const callbacks = useRef(props)
   const inputRevision = useRef(0)
   const lastPushed = useRef<LiveFrameInput | null>(null)
   const contextReady = useRef(false)
+  const viewport =
+    pickedViewport ??
+    (isMobileViewport ? "mobile" : "desktop")
+  const config = VIEWPORTS[viewport]
+  const scale =
+    zoom === "100"
+      ? 1
+      : zoom === "75"
+        ? 0.75
+        : Math.min(1, (width || config.width) / config.width)
   const input: LiveFrameInput = {
     sessionId,
     buildId: PREVIEW_BUILD_ID,
@@ -176,6 +196,10 @@ function BoundLivePreviewFrame(
     languageVersion: props.languageVersion,
     pageType: props.pageType,
     title: props.title,
+    heading:
+      typeof props.localizedFieldValues?.heading === "string"
+        ? props.localizedFieldValues.heading
+        : undefined,
     blocks: props.blocks,
     sharedFields: props.sharedFieldValues,
     localizedFields: props.localizedFieldValues,
@@ -204,6 +228,12 @@ function BoundLivePreviewFrame(
     )
     callbacks.current = props
     controller.replaceCallbacks({
+      activeEditor: (editor, info) => setActiveEditor(editor ? { editor, info } : null),
+      focusToolbar: () => {
+        const root = toolbar.current
+        const button = root?.querySelector<HTMLButtonElement>('button[tabindex="0"]') ?? root?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+        button?.focus({ preventScroll: true })
+      },
       selectBlock: props.onSelectBlock,
       selectBlockFallback: props.onSelectBlockFallback,
       selectField: props.onSelectField,
@@ -274,6 +304,24 @@ function BoundLivePreviewFrame(
     }
   }, [controller])
   useLayoutEffect(() => {
+    // The sticky bar covers the top of the preview scroller. Its measured
+    // height becomes the scroller's top scroll padding, so a focused or
+    // scrolled-to field stops below the bar, never under it (WCAG 2.4.11).
+    // The height follows wrapping controls and is 0 while the preview hides.
+    const node = bar.current
+    const scroller = node?.closest<HTMLElement>("[data-preview-scroller]")
+    if (!node || !scroller) return
+    const publish = () =>
+      scroller.style.setProperty(PREVIEW_BAR_HEIGHT, `${node.offsetHeight}px`)
+    const observer = new ResizeObserver(publish)
+    observer.observe(node)
+    publish()
+    return () => {
+      observer.disconnect()
+      scroller.style.removeProperty(PREVIEW_BAR_HEIGHT)
+    }
+  }, [])
+  useLayoutEffect(() => {
     const observer = new ResizeObserver(() =>
       setWidth(measure.current?.clientWidth ?? 0)
     )
@@ -328,7 +376,10 @@ function BoundLivePreviewFrame(
         return
       }
       if (controller.generation() === bridge.generation) return
-      if (controller.connect(bridge)) setStatus("loading")
+      // A frame that refuses the editor's data never becomes ready. Say so
+      // at once and offer Retry, instead of "loading" for good (OF-1,
+      // 2026-11-29). The next render's hello lets the frame try again.
+      setStatus(controller.connect(bridge) ? "loading" : "unavailable")
     }
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
@@ -340,17 +391,11 @@ function BoundLivePreviewFrame(
     }, 15_000)
     return () => window.clearTimeout(timeout)
   }, [status, loadingAttempt])
-  const config = VIEWPORTS[viewport]
-  const scale =
-    zoom === "100"
-      ? 1
-      : zoom === "75"
-        ? 0.75
-        : Math.min(1, (width || config.width) / config.width)
   const src = `/admin/pages/${encodeURIComponent(props.pageId)}/live-frame/${encodeURIComponent(props.locale)}?session=${encodeURIComponent(sessionId)}`
   return (
     <div className="space-y-3">
-      {/* The toolbar's own controls wrap; the end slot stays on the first row. */}
+      <div ref={bar} className="sticky top-0 z-10 space-y-3 bg-background">
+      {/* Controls and the reserved row stay in view within the preview scroller. */}
       <div className="@container flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           {(Object.keys(VIEWPORTS) as (keyof typeof VIEWPORTS)[]).map((key) => {
@@ -383,6 +428,17 @@ function BoundLivePreviewFrame(
         </div>
         {props.toolbarEnd}
       </div>
+      {input.inlineEditingEnabled && (
+        <div
+          data-preview-toolbar-row=""
+          className="flex h-10 shrink-0 items-center overflow-x-auto overflow-y-hidden max-md:h-[66px] max-md:items-start max-md:overflow-visible"
+        >
+          {activeEditor && !activeEditor.editor.isDestroyed && (
+            <Toolbar key={activeEditor.editor.instanceId} editor={activeEditor.editor} preview={{ ...activeEditor.info, toolbarRef: toolbar }} />
+          )}
+        </div>
+      )}
+      </div>
       {status !== "ready" && (
         <p role="status">
           {t(
@@ -406,6 +462,8 @@ function BoundLivePreviewFrame(
           onClick={() => {
             setSlowLoading(false)
             setLoadingAttempt((attempt) => attempt + 1)
+            // Send the editor's current data again, not only a new frame.
+            lastPushed.current = null
             // Use the existing iframe load lifecycle to capture/retire its bridge.
             // Waiting alone never disconnects a slow child or drops pending text.
             if (frame.current) frame.current.src = src

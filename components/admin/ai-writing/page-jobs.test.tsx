@@ -7,8 +7,11 @@ import {
   within,
 } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, test, vi } from "vitest"
+import { blockProfile } from "@/test-utils/block-profile"
+import reviewImageFixture from "@/convex/lib/blocks/__fixtures__/pre-change-hero-sample.json"
 
 // The local job server actions are fakes: the screens decide the route.
 vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions", () => ({
@@ -301,6 +304,30 @@ describe("Review list", () => {
     ).toBe(true)
   })
 
+  test("without the wizard's footer the review's buttons stay inside the review list", () => {
+    renderCard(makeJob({ state: "done" }))
+    fireEvent.click(screen.getByRole("button", { name: "Review blocks" }))
+    const list = screen.getByTestId("review-list")
+    expect(list).toContainElement(screen.getByTestId("accept-chosen"))
+    expect(list).toContainElement(screen.getByTestId("dismiss-all"))
+  })
+
+  // The editor's first tab falls back to the admin language without ?locale=.
+  test.each([
+    ["en", "fr"],
+    ["fr", "en"],
+    ["fr", "fr"],
+  ] as const)("Accept opens the editor on the job language (job %s, admin %s; the job carries no content type, so Page and Landing page share this path)", async (jobLocale, adminLocale) => {
+    mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale: jobLocale }
+    mutation("cms/aiJobs:acceptPageJob").mockResolvedValue({ pageId: "page-9", saved: 2 })
+    renderCard(makeJob({ state: "done", locale: jobLocale }), { locale: adminLocale })
+    fireEvent.click(screen.getByRole("button", { name: adminLocale === "fr" ? "Relire les blocs" : "Review blocks" }))
+    fireEvent.click(screen.getByRole("button", { name: adminLocale === "fr" ? /^Accepter/ : /^Accept chosen/ }))
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-9?locale=${jobLocale}`)
+    )
+  })
+
   test("Accept sends the ticked section indexes, toasts and opens the editor", async () => {
     const onFinish = vi.fn()
     mutation("cms/aiJobs:acceptPageJob").mockResolvedValue({
@@ -316,7 +343,7 @@ describe("Review list", () => {
     fireEvent.click(boxes[0]!)
     fireEvent.click(screen.getByRole("button", { name: "Accept chosen (2)" }))
     await waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-9")
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-9?locale=en")
     )
     expect(mutation("cms/aiJobs:acceptPageJob")).toHaveBeenCalledWith({
       jobId: "job-1",
@@ -335,6 +362,28 @@ describe("Review list", () => {
     expect(
       screen.getByRole("button", { name: "Accept chosen (0)" })
     ).toBeDisabled()
+  })
+
+  // fix10: two rows of one block type get distinct checkbox names (accessibility).
+  test.each([
+    ["en", "Review blocks", "Section {n}: "],
+    ["fr", "Relire les blocs", "Section {n} : "],
+  ] as const)("%s names each review checkbox by its section and block", (locale, review, prefix) => {
+    const type = RESULT.sections[0]!.blockType
+    mocks.data["cms/aiJobs:pageJobResult"] = {
+      ...RESULT,
+      sections: [RESULT.sections[0], { ...RESULT.sections[1], blockType: type }],
+    }
+    renderCard(makeJob({ state: "done" }), { locale })
+    fireEvent.click(screen.getByRole("button", { name: review }))
+    const rows = screen.getAllByTestId("review-row")
+    // The row title is the translated block name; both rows show the same one.
+    const titles = rows.map((row) => row.querySelector("label")!.textContent!)
+    expect(titles[0]).toBe(titles[1])
+    const names = [`${prefix.replace("{n}", "1")}${titles[0]}`, `${prefix.replace("{n}", "3")}${titles[1]}`]
+    expect(new Set(names).size).toBe(2)
+    names.forEach((name, position) =>
+      expect(screen.getByRole("checkbox", { name })).toBe(within(rows[position]!).getByRole("checkbox")))
   })
 
   test("a failed save keeps the ticks and the list; a second press retries", async () => {
@@ -360,7 +409,7 @@ describe("Review list", () => {
     expect(mocks.push).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Accept chosen (2)" }))
     await waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-9")
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-9?locale=en")
     )
     expect(accept).toHaveBeenNthCalledWith(2, {
       jobId: "job-1",
@@ -526,7 +575,7 @@ describe("RunningJobNotice", () => {
     )
     expect(
       screen.getByRole("link", { name: "Open the running job" })
-    ).toHaveAttribute("href", "/admin/pages/page-7#ai-page-job-job-1")
+    ).toHaveAttribute("href", "/admin/pages/page-7?locale=en#ai-page-job-job-1")
     expect(onFollow).not.toHaveBeenCalled()
   })
 })
@@ -541,7 +590,7 @@ describe("a job on a local tool", () => {
   function renderLocal(job: PageJob, here: boolean, locale: "en" | "fr" = "en") {
     return render(
       <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
-        <LocalRouteProvider assistant="writing" routeData={here ? { engine: "claude" } : null}>
+        <LocalRouteProvider assistant="pageCreator" routeData={here ? { engine: "claude", ready: true } : null}>
           <PageJobCard job={job} otherJobActive={false} />
         </LocalRouteProvider>
       </NextIntlClientProvider>
@@ -628,8 +677,8 @@ describe("a job on a local tool", () => {
 // Round 2, finding 2: AI off (a null status) wins over a local tool (S3).
 describe("usePageJobState with AI off", () => {
   test.each([
-    ["writing", "claude"],
-    ["writing", "codex"],
+    ["pageCreator", "claude"],
+    ["pageCreator", "codex"],
     ["translation", "claude"],
     ["translation", "codex"],
   ] as const)("%s on %s: not ready, no local tool, not loaded; jobs still read", (assistant, engine) => {
@@ -654,4 +703,230 @@ describe("usePageJobState with AI off", () => {
     })
     expect(result.current.writeJobs).toEqual(jobs)
   })
+})
+
+
+test("silver walk: an already mounted Writing review hides a closed result from another tab", () => {
+  const job = makeJob({ state: "done" })
+  const view = renderCard(job)
+  fireEvent.click(screen.getByRole("button", { name: "Review blocks" }))
+  expect(screen.getByTestId("review-list")).toBeInTheDocument()
+  mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, sections: [], closed: true }
+  view.rerender(<NextIntlClientProvider locale="en" messages={en}><PageJobCard job={job} otherJobActive={false} /></NextIntlClientProvider>)
+  expect(screen.queryByTestId("review-list")).not.toBeInTheDocument()
+  expect(mutation("cms/aiJobs:acceptPageJob")).not.toHaveBeenCalled()
+})
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))
+
+test.each(["pageCreator", "translation"] as const)("r227 %s requires affirmative local readiness", assistant => {
+  mocks.data["cms/aiSettings:status"] = { assistants: [], connections: [] }
+  const { result } = renderHook(() => usePageJobState(assistant), { wrapper: ({ children }) => <LocalRouteProvider assistant={assistant} routeData={{ engine: "claude" }}>{children}</LocalRouteProvider> })
+  expect(result.current.ready).toBe(false)
+})
+
+
+test("Page creator follows the live offered-tuple readiness fact", () => {
+  const assistant = "pageCreator"
+  const status = (apiTupleOffered?: boolean) => ({ assistants: [{ id: assistant, provider: "openai", ready: true, apiTupleOffered }], connections: [] })
+  mocks.data["cms/aiSettings:status"] = status(true)
+  const { result, rerender } = renderHook(() => usePageJobState(assistant))
+  expect(result.current.ready).toBe(true)
+  mocks.data["cms/aiSettings:status"] = status(false)
+  rerender()
+  expect(result.current.ready).toBe(false)
+  mocks.data["cms/aiSettings:status"] = status()
+  rerender()
+  expect(result.current.ready).toBe(false)
+  mocks.data["cms/aiSettings:status"] = status(true)
+  rerender()
+  expect(result.current.ready).toBe(true)
+})
+
+// Page creator readiness must not expand the existing Translation contract.
+test("the Page creator tuple check leaves Translation readiness unchanged", () => {
+  mocks.data["cms/aiSettings:status"] = { assistants: [{ id: "translation", provider: "openai", ready: true }], connections: [] }
+  const { result } = renderHook(() => usePageJobState("translation"))
+  expect(result.current.ready).toBe(true)
+})
+
+
+describe("R3 overflow refusal copy", () => {
+  test.each(["en", "fr"] as const)("%s names the block and recovery without server codes or paths", async (locale) => {
+    mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({
+      code: "AI_JOB_REQUIRED_FIELDS_MISSING",
+      gaps: [{ code: "list_overflow", blockType: "features-icon-grid", path: "items", field: "content.en.blocks.features-icon-grid.items" }],
+    }))
+    renderCard(makeJob({ state: "done" }), { locale })
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
+    fireEvent.click(screen.getByTestId("accept-chosen"))
+    const error = await screen.findByTestId("save-error")
+    expect(error).toHaveTextContent(locale === "en"
+      ? "The AI wrote more items than Features Icon Grid allows. Untick this block or run Page creator again."
+      : "L’IA a écrit plus d’éléments que Grille de fonctionnalités avec icônes n’en permet. Décochez ce bloc ou relancez le Créateur de pages.")
+    expect(error).toHaveAttribute("role", "alert")
+    for (const raw of ["AI_JOB_REQUIRED_FIELDS_MISSING", "list_overflow", "content.en.blocks", "features-icon-grid"]) expect(error.textContent).not.toContain(raw)
+    expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "true")).toBe(true)
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+  test.each(["en", "fr"] as const)("%s preserves the existing required-field fallback for old or unknown gap details", async (locale) => {
+    mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({
+      code: "AI_JOB_REQUIRED_FIELDS_MISSING",
+      gaps: [{ code: "list_overflow", blockType: "provider-private-diagnostic", field: "private.field.path" }],
+    }))
+    renderCard(makeJob({ state: "done" }), { locale })
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
+    fireEvent.click(screen.getByTestId("accept-chosen"))
+    const error = await screen.findByTestId("save-error")
+    expect(error).toHaveTextContent(locale === "en" ? "Some sections are missing required text. Untick them or try again." : "Certaines sections ne contiennent pas le texte requis. Décochez-les ou réessayez.")
+    expect(error.textContent).not.toContain("provider-private-diagnostic")
+    expect(error.textContent).not.toContain("private.field.path")
+  })
+})
+
+// The stored specimen carries its real prerequisite; generic review cases
+// remain runnable when this presentation is absent from a narrowed catalog.
+describe("P5 review gaps use the editor checklist", () => {
+  test.each(["en", "fr"] as const)("%s renders one shared, human-readable line per saved-block gap", blockProfile([reviewImageFixture.type]), async (locale) => {
+    const { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } = await import("@/convex/lib/blocks/primitives")
+    const { PrePublishChecklistContent } = await import("../page-editor/components/pre-publish-checklist")
+    const sample = structuredClone(reviewImageFixture)
+    const eyebrow = "A studio for good ideas"
+    const block = { ...sample, primary: { ...sample.primary, eyebrow, eyebrowLinkLabel: "", eyebrowLink: { type: "none" as const }, description: EMPTY_PM_DOC, image: { url: PLACEHOLDER_IMAGE_URL } }, items: [] }
+    mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale, sections: [{ ...RESULT.sections[0], blockType: block.type, block, fields: [{ label: "Eyebrow", text: eyebrow }] }] }
+    mutation("cms/aiJobs:acceptPageJob").mockResolvedValue({ pageId: "page-9" })
+    renderCard(makeJob({ state: "done" }), { locale })
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
+    const lines = screen.getAllByTestId("review-gap")
+    expect(lines).toHaveLength(2)
+    const blockLabel = locale === "en" ? "Hero with Image" : "Bannière avec image"
+    expect(within(screen.getByTestId("review-row")).getByRole("checkbox")).toHaveAccessibleName(`${locale === "en" ? "Section 1: " : "Section 1 : "}${blockLabel}`)
+    for (const line of lines) expect(line.textContent?.startsWith(`${blockLabel} › `)).toBe(true)
+    expect(lines.every((line) => line.classList.contains("text-muted-foreground"))).toBe(true)
+    expect(lines[0].parentElement).toHaveClass("min-w-0")
+    const messages = locale === "en" ? en : fr
+    const editor = render(<NextIntlClientProvider locale={locale} messages={messages}><PrePublishChecklistContent warningsAcknowledged={false} checklist={{
+      canPublish: false, warnings: [],
+      blockers: [
+        { code: "missing_required_block_field", severity: "blocker", message: "", params: { blockType: block.type, blockId: block.id, fieldName: "description" }, field: `content.${locale}.blocks.${block.type}.primary.description`, locales: [locale] },
+        { code: "missing_required_block_field", severity: "blocker", message: "", params: { blockType: block.type, blockId: block.id, fieldName: "image", variant: "image" }, field: `content.${locale}.blocks.${block.type}.primary.image`, locales: [locale] },
+      ],
+    }} /></NextIntlClientProvider>)
+    for (const line of lines) {
+      expect(within(editor.container).getByText(line.textContent!)).toBeInTheDocument()
+      expect(line.textContent).not.toMatch(/content\.|primary\.|placeholder_image|required_empty/)
+      expect(line.textContent).not.toContain(block.type)
+    }
+    // A required image is a Publish gap, while Accept remains available.
+    fireEvent.click(screen.getByTestId("accept-chosen"))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-9?locale=${locale}`))
+    expect(mutation("cms/aiJobs:acceptPageJob")).toHaveBeenCalledWith({ jobId: "job-1", chosen: [0] })
+  })
+
+  test("an Accept refusal marks only the named review row without clearing choices", async () => {
+    const { createSampleBlock } = await import("@/convex/lib/blocks/sample")
+    const block = createSampleBlock("features-icon-grid")
+    mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, sections: [{ ...RESULT.sections[0], block }, ...RESULT.sections.slice(1)] }
+    mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [{ blockId: block.id, blockType: block.type, field: "private.path" }] }))
+    renderCard(makeJob({ state: "done" }))
+    fireEvent.click(screen.getByRole("button", { name: "Review blocks" }))
+    fireEvent.click(screen.getByTestId("accept-chosen"))
+    await screen.findByTestId("save-error")
+    const rows = screen.getAllByTestId("review-row")
+    expect(rows[0]).toHaveAttribute("data-invalid", "true")
+    expect(within(rows[0]).getByRole("checkbox")).toHaveAttribute("aria-invalid", "true")
+    for (const row of rows.slice(1)) expect(row).not.toHaveAttribute("data-invalid")
+    expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "true")).toBe(true)
+    expect(screen.getByTestId("save-error").textContent).not.toContain("private.path")
+  })
+})
+
+type RefusalSelection = {
+  locale: "en" | "fr"
+  chosen: number[]
+  position: number
+  idMode: "stable" | "missing" | "empty" | "unknown"
+  overflow: boolean
+  order?: number[]
+  local?: boolean
+}
+
+async function expectSelectedRefusal({ locale, chosen, position, idMode, overflow, order = [0, 1, 2], local = false }: RefusalSelection) {
+  const { createSampleBlock } = await import("@/convex/lib/blocks/sample")
+  const type = RESULT.sections[0].blockType as Parameters<typeof createSampleBlock>[0]
+  const sections = order.map((index) => ({ ...RESULT.sections[0], index, blockType: type, purpose: `Selection ${index}`, block: { ...createSampleBlock(type), id: `selection-${index}` } }))
+  const target = sections.find((section) => section.index === chosen[position])!
+  const gap = {
+    locale, blockIndex: position, blockType: type, field: `content.${locale}.blocks.${type}.primary.heading`,
+    ...(overflow ? { code: "list_overflow", path: "items" } : {}),
+    ...(idMode === "missing" ? {} : { blockId: idMode === "empty" ? "" : idMode === "unknown" ? "unmatched-id" : target.block.id }),
+  }
+  mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale, sections }
+  mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [gap] }))
+  const reviewJob = makeJob({ state: "done", locale, units: [unit(0, "saved"), unit(1, "saved"), unit(2, "saved")] })
+  if (local) {
+    render(<NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}><LocalRouteProvider assistant="pageCreator" routeData={{ engine: "claude" }}><PageJobCard job={reviewJob} otherJobActive={false} /></LocalRouteProvider></NextIntlClientProvider>)
+  } else renderCard(reviewJob, { locale })
+  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
+  const rows = screen.getAllByTestId("review-row")
+  for (const [position, section] of sections.entries()) {
+    if (!chosen.includes(section.index)) fireEvent.click(within(rows[position]).getByRole("checkbox"))
+  }
+  fireEvent.click(screen.getByTestId("accept-chosen"))
+  await screen.findByTestId("save-error")
+  expect(mutation("cms/aiJobs:acceptPageJob")).toHaveBeenCalledWith({ jobId: "job-1", chosen: [...chosen].sort((a, b) => a - b) })
+  for (const [position, section] of sections.entries()) {
+    const invalid = idMode !== "unknown" && section.index === target.index
+    expect(rows[position].getAttribute("data-invalid")).toBe(invalid ? "true" : null)
+    const checkbox = within(rows[position]).getByRole("checkbox")
+    expect(checkbox.getAttribute("aria-invalid")).toBe(invalid ? "true" : null)
+    expect(checkbox).toHaveAttribute("aria-checked", String(chosen.includes(section.index)))
+  }
+  expect(mocks.push).not.toHaveBeenCalled()
+}
+
+const selectedRefusals: RefusalSelection[] = (["en", "fr"] as const).flatMap((locale) =>
+  [[1], [2], [0, 2], [1, 2]].flatMap((chosen) => chosen.flatMap((_, position) =>
+    (["stable", "missing"] as const).flatMap((idMode) => [false, true].map((overflow) => ({ locale, chosen, position, idMode, overflow }))))))
+
+test.each(selectedRefusals)("Fix4 selected refusal $locale chosen=$chosen position=$position id=$idMode overflow=$overflow", expectSelectedRefusal)
+
+test.each((["en", "fr"] as const).flatMap((locale) => (["empty", "unknown"] as const).map((idMode) => ({ locale, idMode }))))(
+  "Fix4 exclusive identity $locale id=$idMode", async ({ locale, idMode }) => expectSelectedRefusal({ locale, idMode, chosen: [2], position: 0, overflow: false })
+)
+
+test("Fix4 local-route positional refusal uses the submitted numeric subset despite display order", async () => {
+  await expectSelectedRefusal({ locale: "fr", chosen: [0, 2], position: 1, idMode: "missing", overflow: true, order: [2, 0, 1], local: true })
+})
+
+test.each(["en", "fr"] as const)("Fix4 review emits exact canonical addresses %s", blockProfile([reviewImageFixture.type]), async (locale) => {
+  const blocks = await import("@/convex/lib/blocks")
+  const { group, list, text, image, PLACEHOLDER_IMAGE_URL } = await import("@/convex/lib/blocks/primitives")
+  const { validate } = await import("convex-helpers/validators")
+  const targets = await import("../page-editor/lib/checklist-target-label")
+  const resolve = vi.spyOn(targets, "resolveChecklistTarget")
+  const type = reviewImageFixture.type
+  const original = blocks.readBlockDefinition(type)!
+  const row = group({ body: text() })
+  const primary = group({ title: text(), buttons: list(group({ label: text() })), cards: list(group({ rows: list(row) })), photo: image() })
+  const items = list(group({ caption: text(), rows: list(row) }))
+  const block = { ...reviewImageFixture, primary: { title: "", buttons: [{ label: "" }], cards: [{ rows: [{ body: "Live" }, { body: "" }] }], photo: { url: PLACEHOLDER_IMAGE_URL } }, items: [{ caption: "", rows: [{ body: "Live" }, { body: "" }] }] }
+  expect(validate(primary.validator, block.primary, { throw: true })).toBe(true)
+  expect(validate(items.validator, block.items, { throw: true })).toBe(true)
+  Reflect.set(blocks.blockDefs, type, { ...original, primary, items })
+  try {
+    mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale, sections: [{ ...RESULT.sections[0], blockType: type, block, fields: [] }] }
+    renderCard(makeJob({ state: "done" }), { locale })
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
+    expect(screen.getAllByTestId("review-gap")).toHaveLength(6)
+    const fields = [...new Set(resolve.mock.calls.map(([item]) => item.field).filter((field): field is string => typeof field === "string"))].sort()
+    expect(fields).toEqual([
+      "primary.title", "primary.buttons[0].label", "primary.cards[0].rows[1].body", "primary.photo", "items[0].caption", "items[0].rows[1].body",
+    ].map((path) => `content.${locale}.blocks.${type}.${path}`).sort())
+  } finally {
+    Reflect.set(blocks.blockDefs, type, original)
+    resolve.mockRestore()
+  }
 })

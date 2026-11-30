@@ -165,8 +165,8 @@ describe("executeCodexCliGeneration", () => {
       { readCatalog: async () => CATALOG, stageRun, runProcess }
     ).catch((value: unknown) => value)
     expect(error).toMatchObject({
-      category: "UNSUPPORTED_CAPABILITY",
-      message: "The selected local AI CLI does not support the requested capability.",
+      category: "MODEL_UNAVAILABLE",
+      message: "This model is no longer available.",
       attempts: 0,
       selected: { engine: "codex-cli", model: "gpt-6-astra", effort: "high" },
     })
@@ -265,4 +265,13 @@ describe("executeCodexCliGeneration", () => {
     // And the diagnostic never reaches the returned error, which is a value.
     expect(JSON.stringify(error)).not.toContain("command_execution")
   })
+})
+
+test("a saved Codex model missing from the observed list never stages or runs", async () => {
+  const stageRun = vi.fn(), runProcess = vi.fn()
+  await expect(executeCodexCliGeneration({ systemPrompt: "fixture", prompt: "fixture", images: [], profile: "grounded-help", phase: "help-answer", override: { model: "gpt-6.1-sol", effort: "high" } }, {
+    readCatalog: async () => ({ data: [] }), stageRun, runProcess,
+  })).rejects.toMatchObject({ category: "MODEL_UNAVAILABLE", attempts: 0 })
+  expect(stageRun).not.toHaveBeenCalled()
+  expect(runProcess).not.toHaveBeenCalled()
 })

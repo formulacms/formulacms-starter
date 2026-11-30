@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useReducer, type MouseEvent } from "react"
+import { useEffect, useId, useReducer, type MouseEvent } from "react"
 import { useTranslations } from "next-intl"
 import Image from "next/image"
 import ReactCrop, { type PercentCrop } from "react-image-crop"
@@ -481,6 +481,7 @@ export function ImageTransformEditorDialog({
 }) {
   const t = useTranslations("editor.imageTransform")
   const [state, dispatch] = useReducer(editorReducer, emptyState)
+  const aspectLabelId = useId()
   const aspectLabels: Record<AspectKey, string> = {
     original: t("aspects.original"),
     square: t("aspects.square"),
@@ -602,144 +603,152 @@ export function ImageTransformEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-5xl data-open:zoom-in-100 data-closed:zoom-out-100">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-5xl data-open:zoom-in-100 data-closed:zoom-out-100">
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t("title")}</DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_18rem]">
-          <div className="overflow-hidden rounded-md border bg-zinc-950">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-white">
-              <div className="inline-flex items-center gap-2 text-sm font-medium">
-                <Crop className="size-4" />
-                {t("cropTool")}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-300">
-                <span className="rounded bg-white/10 px-2 py-1">
-                  {t("selection", { size: sizeLabel(selectionSize) })}
-                </span>
-                <span className="rounded bg-white/10 px-2 py-1">
-                  {t("output", { size: sizeLabel(outputSize) })}
-                </span>
-              </div>
-            </div>
-            <div className="flex h-[420px] items-center justify-center overflow-hidden bg-black p-3">
-              <ReactCrop
-                crop={state.crop}
-                aspect={activeAspect}
-                minWidth={24}
-                minHeight={24}
-                keepSelection
-                ruleOfThirds
-                className="media-image-cropper"
-                onChange={(_, percentCrop) => handleCropChange(percentCrop)}
-                ariaLabels={{
-                  cropArea: t("cropArea"),
-                  nwDragHandle: t("handles.topLeft"),
-                  nDragHandle: t("handles.top"),
-                  neDragHandle: t("handles.topRight"),
-                  eDragHandle: t("handles.right"),
-                  seDragHandle: t("handles.bottomRight"),
-                  sDragHandle: t("handles.bottom"),
-                  swDragHandle: t("handles.bottomLeft"),
-                  wDragHandle: t("handles.left"),
-                }}
-              >
-                {/* react-doctor-disable-next-line react-doctor/nextjs-no-img-element */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={imageUrl}
-                  alt=""
-                  className="max-h-[396px] max-w-full object-contain select-none"
-                  draggable={false}
-                />
-              </ReactCrop>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>{t("aspect")}</Label>
-              <Select
-                value={state.aspect}
-                onValueChange={(value) =>
-                  handleAspectChange(value as AspectKey)
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ASPECT_KEYS.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {aspectLabels[value]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {showCustomDimensions ? (
-              <div className="space-y-2">
-                <Label>{t("customDimensions")}</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    inputMode="numeric"
-                    value={state.customWidth}
-                    onChange={(event) => handleWidthChange(event.target.value)}
-                    placeholder={t("width")}
-                    aria-label={t("customWidth")}
-                  />
-                  <Input
-                    inputMode="numeric"
-                    value={state.customHeight}
-                    onChange={(event) => handleHeightChange(event.target.value)}
-                    placeholder={t("height")}
-                    aria-label={t("customHeight")}
-                    disabled={state.autoHeight}
-                    className={
-                      state.autoHeight
-                        ? "bg-muted text-muted-foreground"
-                        : undefined
-                    }
-                  />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_18rem]">
+            <div className="overflow-hidden rounded-md border bg-zinc-950">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-white">
+                <div className="inline-flex items-center gap-2 text-sm font-medium">
+                  <Crop className="size-4" />
+                  {t("cropTool")}
                 </div>
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={state.autoHeight}
-                    onChange={(event) =>
-                      handleAutoHeightChange(event.target.checked)
-                    }
-                    className="size-3.5 rounded border"
-                  />
-                  {t("autoHeight")}
-                </label>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-300">
+                  <span className="rounded bg-white/10 px-2 py-1">
+                    {t("selection", { size: sizeLabel(selectionSize) })}
+                  </span>
+                  <span className="rounded bg-white/10 px-2 py-1">
+                    {t("output", { size: sizeLabel(outputSize) })}
+                  </span>
+                </div>
               </div>
-            ) : null}
+              <div className="flex h-[clamp(200px,calc(100dvh-14rem),420px)] items-center justify-center overflow-hidden bg-black p-3">
+                <ReactCrop
+                  crop={state.crop}
+                  aspect={activeAspect}
+                  minWidth={24}
+                  minHeight={24}
+                  keepSelection
+                  ruleOfThirds
+                  className="media-image-cropper"
+                  onChange={(_, percentCrop) => handleCropChange(percentCrop)}
+                  ariaLabels={{
+                    cropArea: t("cropArea"),
+                    nwDragHandle: t("handles.topLeft"),
+                    nDragHandle: t("handles.top"),
+                    neDragHandle: t("handles.topRight"),
+                    eDragHandle: t("handles.right"),
+                    seDragHandle: t("handles.bottomRight"),
+                    sDragHandle: t("handles.bottom"),
+                    swDragHandle: t("handles.bottomLeft"),
+                    wDragHandle: t("handles.left"),
+                  }}
+                >
+                  {/* react-doctor-disable-next-line react-doctor/nextjs-no-img-element */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={imageUrl}
+                    alt=""
+                    className="max-h-full max-w-full object-contain select-none"
+                    draggable={false}
+                  />
+                </ReactCrop>
+              </div>
+            </div>
 
-            <FocalPointPicker
-              imageUrl={imageUrl}
-              focal={state.focal}
-              onChange={(value) => dispatch({ type: "setFocal", value })}
-              mediaWidth={currentImage.width}
-              mediaHeight={currentImage.height}
-            />
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label id={aspectLabelId}>{t("aspect")}</Label>
+                <Select
+                  value={state.aspect}
+                  onValueChange={(value) =>
+                    handleAspectChange(value as AspectKey)
+                  }
+                >
+                  <SelectTrigger
+                    className="w-full"
+                    aria-labelledby={aspectLabelId}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent aria-labelledby={aspectLabelId}>
+                    {ASPECT_KEYS.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {aspectLabels[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => dispatch({ type: "reset", image: currentImage })}
-              >
-                <RotateCcw className="size-4" />
-                {t("reset")}
-              </Button>
-              <Button type="button" onClick={applyChanges}>
-                <Save className="size-4" />
-                {t("apply")}
-              </Button>
+              {showCustomDimensions ? (
+                <div className="space-y-2">
+                  <Label>{t("customDimensions")}</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      inputMode="numeric"
+                      value={state.customWidth}
+                      onChange={(event) =>
+                        handleWidthChange(event.target.value)
+                      }
+                      placeholder={t("width")}
+                      aria-label={t("customWidth")}
+                    />
+                    <Input
+                      inputMode="numeric"
+                      value={state.customHeight}
+                      onChange={(event) =>
+                        handleHeightChange(event.target.value)
+                      }
+                      placeholder={t("height")}
+                      aria-label={t("customHeight")}
+                      disabled={state.autoHeight}
+                      className={
+                        state.autoHeight
+                          ? "bg-muted text-muted-foreground"
+                          : undefined
+                      }
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={state.autoHeight}
+                      onChange={(event) =>
+                        handleAutoHeightChange(event.target.checked)
+                      }
+                      className="size-3.5 rounded border"
+                    />
+                    {t("autoHeight")}
+                  </label>
+                </div>
+              ) : null}
+
+              <FocalPointPicker
+                imageUrl={imageUrl}
+                focal={state.focal}
+                onChange={(value) => dispatch({ type: "setFocal", value })}
+                mediaWidth={currentImage.width}
+                mediaHeight={currentImage.height}
+              />
             </div>
           </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 pt-2 md:ml-auto md:w-72">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => dispatch({ type: "reset", image: currentImage })}
+          >
+            <RotateCcw className="size-4" />
+            {t("reset")}
+          </Button>
+          <Button type="button" onClick={applyChanges}>
+            <Save className="size-4" />
+            {t("apply")}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

@@ -2,6 +2,13 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* Runtime state is not class source. Explicit exclusions also keep PostCSS
+ * from registering broad watch dependencies for either Next dev bundler.
+ * https://tailwindcss.com/docs/detecting-classes-in-source-files#ignoring-specific-paths */
+@source not "../.formulacms";
+@source not "../.nextcms";
+@source not "../.convex";
+
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
@@ -12,6 +19,17 @@
  * (sidebar, etc.); `public-tokens` holds the ADR-0020 design system; client
  * forks override public tokens by appending to `public-tokens-overrides`. */
 @layer base-tokens, admin-tokens, admin-base, public-tokens, public-base, public-tokens-overrides, components, utilities;
+
+/* rich-text-quotes:start */
+/* Typography's prose defaults add English quotes. Keep owner punctuation in
+ * every prose surface (public content, form editor, and preview frame). */
+@layer utilities {
+  .prose :where(blockquote p:first-of-type):not(:where(.not-prose, .not-prose *))::before,
+  .prose :where(blockquote p:last-of-type):not(:where(.not-prose, .not-prose *))::after {
+    content: none;
+  }
+}
+/* rich-text-quotes:end */
 
 @theme inline {
   --font-heading: var(--font-inter);
@@ -33,6 +51,9 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
+  --color-input-background: var(--input-background);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
@@ -132,10 +153,15 @@
     --muted-foreground: oklch(0.545 0 0);
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
+    /* Darker, in-gamut red: 12px badge text on its /10 tint stays WCAG-AA. */
+    --destructive: oklch(0.545 0.221 27.325);
     --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --input: oklch(0.556 0 0);
+    --input-background: oklch(0.922 0 0);
+    /* Tailwind emerald-700 / amber-700; WCAG-AA status text. */
+    --success: oklch(0.485 0.118 165.612);
+    --warning: oklch(0.52 0.163 48.998);
+    --ring: oklch(0.556 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -162,8 +188,12 @@
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --input: oklch(0.708 0 0);
+    --input-background: oklch(1 0 0 / 15%);
+    /* Tailwind emerald-400 / amber-600; WCAG-AA status text. */
+    --success: oklch(0.765 0.177 163.223);
+    --warning: oklch(0.7 0.179 58.318);
+    --ring: oklch(0.708 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -183,7 +213,7 @@
     --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-ring: oklch(0.556 0 0);
   }
 
   .dark {
@@ -194,7 +224,7 @@
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
   }
 }
 
@@ -252,12 +282,13 @@
 
 @layer public-base {
   /* Public shadcn controls consume the site's brand. Owner-approved parity
-   * exceptions (2026-10-17): retain existing focus rings and neutral simulator
-   * primary controls. No new palette or layout is introduced.
+   * exceptions (2026-10-17): retain neutral simulator primary controls.
+   * Shared focus rings strengthened for WCAG 1.4.11 on 2026-11-26. No new palette or layout is introduced.
    * CTA-only amendment (owner 2026-10-29, C1): rendered block CTAs use
-   * --public-cta-focus; all other focus rings are retained. */
+   * --public-cta-focus; shared rings follow the strengthened kit tokens. */
   [data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *),
-  [data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *) .dark {
+  [data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *)
+    .dark {
     --primary: var(--brand);
     --primary-foreground: var(--brand-foreground);
   }
@@ -274,7 +305,7 @@
  * outline and background utility (for example a checked checkbox border). */
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -289,7 +320,7 @@
   [data-preview-block-control] + [aria-hidden="true"] {
     --primary: oklch(0.205 0 0);
     --primary-foreground: oklch(0.985 0 0);
-    --ring: oklch(0.708 0 0);
+    --ring: oklch(0.556 0 0);
   }
 
   .dark [data-preview-block-control],
@@ -297,7 +328,7 @@
   .dark [data-preview-block-control] + [aria-hidden="true"] {
     --primary: oklch(0.922 0 0);
     --primary-foreground: oklch(0.205 0 0);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.708 0 0);
   }
 
   /* Tailwind v4 buttons use the default cursor. Restore the hand for enabled
@@ -312,9 +343,15 @@
   [role="menuitemcheckbox"]:not([aria-disabled="true"]):not([data-disabled]),
   [role="menuitemradio"]:not([aria-disabled="true"]):not([data-disabled]),
   [role="option"]:not([aria-disabled="true"]):not([data-disabled]),
-  [role="checkbox"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
-  [role="switch"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
-  [role="radio"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
+  [role="checkbox"]:not(:disabled):not([aria-disabled="true"]):not(
+      [data-disabled]
+    ),
+  [role="switch"]:not(:disabled):not([aria-disabled="true"]):not(
+      [data-disabled]
+    ),
+  [role="radio"]:not(:disabled):not([aria-disabled="true"]):not(
+      [data-disabled]
+    ),
   [role="tab"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
   select:not(:disabled),
   summary,
@@ -398,7 +435,31 @@
 body:has([data-help-launcher]) main[data-admin-main]:not(:has(.h-screen)) {
   padding-bottom: 6rem;
 }
+body:has([data-help-launcher]) [data-help-clearance] {
+  padding-bottom: 6rem;
+}
 /* admin-help-launcher:end */
+
+/* development-badge-clearance:start */
+/* The fixed development badge renders only in local development; clear it
+   from the pinned header actions only when it is present. */
+body:has([data-development-badge]) [data-pinned-page-header] {
+  padding-top: 3rem;
+}
+/* development-badge-clearance:end */
+
+/* pinned-header-focus-clearance:start */
+/* The document scrolls admin screens. While a sticky pinned header is on the
+   page, keep a field that receives focus (Tab or Shift+Tab) below it
+   (WCAG 2.4.11). Tallest header: 129px (390px wide, French, unsaved note),
+   plus 8px; the development badge adds the header's 3rem top padding. */
+:root:has([data-pinned-page-header]) {
+  scroll-padding-top: 8.5625rem;
+}
+:root:has([data-pinned-page-header]):has([data-development-badge]) {
+  scroll-padding-top: 11.5625rem;
+}
+/* pinned-header-focus-clearance:end */
 
 /* Hero background-mode: dark overlay + white text are CSS concerns, not
  * stored on the block (presentation layer = CSS only). The renderer emits
@@ -489,3 +550,40 @@ body:has([data-help-launcher]) main[data-admin-main]:not(:has(.h-screen)) {
   border-radius: 9999px;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
 }
+
+/* sonner-rich-text-contrast:start */
+/* Sonner 2.0.8 light rich-colour text is below 4.5:1 on its own toast
+ * backgrounds. Sonner injects unlayered CSS, so this rule stays unlayered and
+ * adds :root for higher specificity. Backgrounds, borders and the dark theme
+ * keep Sonner's values; the close button reads the same text variables.
+ * The text colours are fixed literals (the light --success, --warning and
+ * --destructive values), deliberately independent of the root theme: a light
+ * toaster can render under a `.dark` root, where the tokens would resolve to
+ * the pale dark-theme colours and fail contrast on Sonner's light backgrounds. */
+:root [data-sonner-toaster][data-sonner-theme="light"] {
+  --success-text: oklch(0.485 0.118 165.612);
+  /* Sonner's hsl(210 92% 45%), darkened to hsl(210 92% 43%). */
+  --info-text: #096ed3;
+  --warning-text: oklch(0.52 0.163 48.998);
+  --error-text: oklch(0.545 0.221 27.325);
+}
+/* sonner-rich-text-contrast:end */
+
+/* admin-preview-editor-white-space:start */
+/* Unlayered, like TipTap's injected style (injectCSS stays on: it holds styles
+ * TipTap needs). That style sets `white-space: break-spaces`, so a wrap space takes
+ * width and words jump to another line when the preview editor opens. The preview
+ * must keep the published line breaks, so it uses pre-wrap: a space typed at a line
+ * end hangs until the next character, as in a textarea. Measured 2026-11-27 in a real
+ * app (EN/FR, 1440/390, preview and form): every typed space is stored exactly in both
+ * modes; words moved in 5 of 8 cases with break-spaces and in none with pre-wrap.
+ * Do not switch it back without re-reading:
+ * Docs: https://tiptap.dev/docs/editor/api/editor#injectcss ; @tiptap/core src/style.ts ;
+ *   prosemirror-view CHANGELOG ("break-spaces ... so that whitespace at the end of a
+ *   line properly moves the cursor to the next line").
+ * GitHub: https://github.com/ueberdosis/tiptap/issues/5587 (not reproduced, Chromium 158),
+ *   https://github.com/ProseMirror/prosemirror/issues/1099, /issues/857, /issues/981. */
+.ProseMirror[data-preview-inline-editor] {
+  white-space: pre-wrap;
+}
+/* admin-preview-editor-white-space:end */

@@ -61,6 +61,13 @@ export function useModuleGate(id: string): ModuleGate {
   return { state: entry.outcome }
 }
 
+/** Reuse the committed snapshot for descriptor-driven picker/preview visibility. */
+export function useBlockModuleAvailability(): Readonly<Record<string, boolean>> {
+  const { snapshot, failed } = useContext(ModuleStateContext)
+  if (failed || !snapshot) return {}
+  return Object.fromEntries(snapshot.modules.map((entry) => [entry.id, entry.outcome === "on"]))
+}
+
 /** The later rendering host supplies localized global S5 copy. */
 export function useModuleStateFailure(): boolean {
   return useContext(ModuleStateContext).failed

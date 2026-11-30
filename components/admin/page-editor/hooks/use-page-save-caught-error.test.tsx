@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { act, renderHook } from "@testing-library/react"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { beforeEach, expect, it, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
@@ -232,3 +232,8 @@ it.each(["en", "fr"] as const)(
     expect(toast.success).not.toHaveBeenCalled()
   }
 )
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

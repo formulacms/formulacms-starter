@@ -52,7 +52,7 @@ vi.mock("@/components/public/footer", () => ({
   ),
 }))
 
-import PublicLayout from "./layout"
+import PublicLayout, { generateMetadata } from "./layout"
 import NotFound from "./not-found"
 
 const dynamicSection = {
@@ -95,9 +95,43 @@ beforeEach(() => {
     if (name === "cms/pages:listRecentPublicRelationCards") {
       return [{ pageId: "post-1", pageType: "post", title: "Latest", excerpt: "Published excerpt", href: "/fr/latest" }]
     }
-    if (name === "cms/settings:getBrandingUrls") return { logo: null }
+    if (name === "cms/settings:getBrandingUrls") {
+      return { logo: null, favicon: null, og: null }
+    }
     if (name === "cms/settings:getPublicChrome") return { siteName: "Test" }
     throw new Error(`Unexpected query ${name}`)
+  })
+})
+
+describe("public site icon metadata", () => {
+  test("uses the saved favicon through the settings-tagged branding reader", async () => {
+    const base = mocks.fetchQuery.getMockImplementation()!
+    mocks.fetchQuery.mockImplementation(async (reference, args) =>
+      getFunctionName(reference) === "cms/settings:getBrandingUrls"
+        ? { logo: null, favicon: "https://files.example/icon.png", og: null }
+        : base(reference, args)
+    )
+
+    expect(await generateMetadata()).toEqual({
+      icons: { icon: "https://files.example/icon.png" },
+    })
+    expect(mocks.cacheReads).toContainEqual({
+      key: ["cms-branding"],
+      tags: ["cms:settings"],
+    })
+  })
+
+  test("uses the default icon when no favicon is set", async () => {
+    expect(await generateMetadata()).toEqual({
+      icons: { icon: "/favicon.ico" },
+    })
+  })
+
+  test("uses the default icon when the branding read fails", async () => {
+    mocks.fetchQuery.mockRejectedValue(new Error("Branding unavailable"))
+    await expect(generateMetadata()).resolves.toEqual({
+      icons: { icon: "/favicon.ico" },
+    })
   })
 })
 
@@ -243,3 +277,8 @@ describe("M05 P21 404 presentation", () => {
     expectPresentation("Page introuvable", "/", "Retour à l'accueil")
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

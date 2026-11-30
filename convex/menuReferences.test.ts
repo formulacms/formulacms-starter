@@ -4,7 +4,7 @@ import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtur
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
-import { DEFAULT_MENU_SLUGS, walkCanonicalMenuTargets, type NavItem } from "./lib/menu"
+import { DEFAULT_MENU_SLUGS, mapCanonicalMenuTargets, walkCanonicalMenuTargets, type NavItem } from "./lib/menu"
 import { refreshMenuReferences } from "./lib/menu/references"
 import schema from "./schema"
 import { seedCommunityOwner } from "../convexTestWithExplicitAdmin"
@@ -30,6 +30,38 @@ function canonicalNavItem(id: string, targetId?: Id<"pages">): NavItem {
 }
 
 describe("Plan 035 C3 canonical target references", () => {
+  test.each(["legacy", "columns"])("identity mapping preserves exact %s stored shape and target order", (layout) => {
+    const sections = [{
+      id: "body", kind: "linkGroup" as const,
+      links: [{ id: "external", label: { en: "External" }, target: { type: "external" as const, url: "https://example.com" } }],
+    }]
+    const panel = layout === "legacy"
+      ? { columns: 1 as const, sections }
+      : { layout: "columns" as const, columns: [{ id: "column", sections }] }
+    const nav: NavItem[] = [{ id: "root", label: { en: "Root" }, target: { type: "internal", pageId: pageId("root") }, panel }]
+    const before = structuredClone(nav)
+    const visited: string[] = []
+    const mapped = mapCanonicalMenuTargets(nav, (target, _path, nodeId) => {
+      visited.push(nodeId)
+      return target
+    })
+    expect(visited).toEqual(["root", "external"])
+    expect(mapped).toStrictEqual(before)
+    expect(nav).toStrictEqual(before)
+    expect(mapped[0]!.panel).not.toHaveProperty("footer")
+    nav[0]!.panel!.footer = { sections: [{
+      id: "footer", kind: "linkGroup", links: [{
+        id: "footer-link", label: { en: "Footer" }, target: { type: "internal", pageId: pageId("footer") },
+      }],
+    }] }
+    visited.length = 0
+    expect(mapCanonicalMenuTargets(nav, (target, _path, nodeId) => {
+      visited.push(nodeId)
+      return target
+    })).toStrictEqual(nav)
+    expect(visited).toEqual(["root", "external", "footer-link"])
+  })
+
   test("walks panel and footer targets with stable canonical paths", () => {
     const nav: NavItem[] = [
       {
@@ -373,40 +405,29 @@ describe("canonical menu mutation reference integration", () => {
     const t = convexTest(schema, modules)
     await seedCommunityOwner(t, OWNER)
     const asOwner = t.withIdentity(OWNER)
-    await asOwner.mutation(
-      api.cms.publication.initializeEmptySnapshotAuthority,
-      {}
-    )
-    const { targetId, changedTargetId } = await t.run(async (ctx) => ({
-      targetId: await ctx.db.insert("pages", {
-        slug: "target",
-        pageType: "page",
-        status: "draft",
-        content: {},
-        localizedSlugs: { en: "target" },
-        createdAt: 1,
-        updatedAt: 1,
-      }),
-      changedTargetId: await ctx.db.insert("pages", {
-        slug: "changed-target",
-        pageType: "page",
-        status: "draft",
-        content: {},
-        localizedSlugs: { en: "changed-target" },
-        createdAt: 1,
-        updatedAt: 1,
-      }),
-    }))
-    // M05 C6: `saveCanonical` accepts only an enabled language, so the site
-    // needs its settings row (a fresh install always has one).
-    await t.run((ctx) =>
-      ctx.db.insert("siteSettings", {
-        siteName: "Site",
-        siteUrl: "",
-        defaultLocale: "en",
-        enabledLocales: ["en"],
-        updatedAt: 1,
+    await asOwner.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Site", timezone: "UTC", defaultLocale: "en",
+    })
+    async function publishedTarget(slug: string) {
+      const pageId = await asOwner.mutation(api.cms.pages.create, {
+        slug, pageType: "page", status: "draft", title: slug,
+        content: { en: { title: slug, blocks: [] } },
       })
+      await asOwner.mutation(api.cms.publication.publishLocale, {
+        pageId, locale: "en", expectedDraftGeneration: 1,
+        expectedSharedDraftGeneration: 1, expectedPublicGeneration: 0,
+        expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+      })
+      return pageId
+    }
+    // B24: restore prunes targets that disappeared while the menu was deleted.
+    const targetId = await publishedTarget("target")
+    const changedTargetId = await publishedTarget("changed-target")
+    const linkable = await asOwner.query(api.cms.pages.listLinkablePages, {
+      locale: "en", includeDrafts: false,
+    })
+    expect(linkable.map((page) => page._id)).toEqual(
+      expect.arrayContaining([targetId, changedTargetId])
     )
     const menuId = await asOwner.mutation(api.cms.menus.createCanonical, {
       slug: "primary",
@@ -450,25 +471,14 @@ describe("canonical menu mutation reference integration", () => {
 
     await t.run((ctx) => ctx.db.delete("pages", changedTargetId))
     await asOwner.mutation(api.cms.menus.restore, { id: menuId })
-    expect(await referencesForMenu()).toMatchObject([
-      { menuId, targetId: changedTargetId },
-    ])
-    const adminMenu = await asOwner.query(api.cms.menus.getCanonical, {
-      slug: "primary",
-    })
-    expect(adminMenu?.nav[0]?.target).toMatchObject({
-      type: "internal",
-      pageId: changedTargetId,
-    })
+    expect(await referencesForMenu()).toEqual([])
+    const adminMenu = await asOwner.query(api.cms.menus.getCanonical, { slug: "primary" })
+    expect(adminMenu?.nav).toEqual([])
     const publicMenu = await t.query(api.cms.menus.getWithResolvedLinks, {
-      languageVersion: 0,
-      slug: "primary",
-      locale: "en",
+      languageVersion: (await t.query(api.cms.settings.getSiteConfig, {})).languageVersion,
+      slug: "primary", locale: "en",
     })
-    expect(publicMenu?.nav[0]?.target).toMatchObject({
-      type: "internal",
-    })
-    expect(publicMenu?.nav[0]?.target).not.toHaveProperty("url")
+    expect(publicMenu?.nav).toEqual([])
 
     await asOwner.mutation(api.cms.menus.remove, { id: menuId })
     expect(await referencesForMenu()).toEqual([])
@@ -675,12 +685,19 @@ describe("default menu first save", () => {
         ctx.db.insert("pages", {
           slug: "target",
           pageType: "landing-page",
-          status: "draft",
-          content: {},
+          status: "published",
+          content: { en: { title: "Target", blocks: [] } },
           createdAt: 1,
           updatedAt: 1,
         })
       )
+      // This fixture exercises the explicit legacy authority's published picker.
+      await t.run((ctx) => ctx.db.insert("pagePublicationCutover", {
+        key: "published-snapshot-v1", phase: "legacy", revision: 1, updatedAt: 1,
+      }))
+      expect(await owner.query(api.cms.pages.listLinkablePages, {
+        locale: "en", includeDrafts: false,
+      })).toEqual(expect.arrayContaining([expect.objectContaining({ _id: targetId })]))
       const nav = navWithPanel(targetId)
       expect(await owner.query(api.cms.menus.getCanonical, { slug })).toBeNull()
       const { id } = await owner.mutation(api.cms.menus.saveCanonical, {

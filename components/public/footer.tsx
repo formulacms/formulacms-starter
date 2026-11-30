@@ -3,6 +3,7 @@ import {
   type ShownPanelSection,
   type ShownTarget,
 } from "@/lib/admin/menu/public-visibility"
+import { safeHref, safeMenuHref } from "@/lib/navigation/safe-href"
 import { opensInNewTab } from "@/lib/menu/link-target"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import Image from "next/image"
@@ -42,10 +43,11 @@ function FooterTargetLink({
   className?: string
   children: React.ReactNode
 }) {
-  // Only destinations admitted by decideMenu reach this link renderer.
+  const href = safeMenuHref(target)
+  if (href === null) return <span className={className}>{children}</span>
   return target.type === "external" ? (
     <a
-      href={target.url}
+      href={href}
       className={className}
       {...(opensInNewTab(target)
         ? { target: "_blank", rel: "noopener noreferrer" }
@@ -54,7 +56,7 @@ function FooterTargetLink({
       {children}
     </a>
   ) : (
-    <Link href={target.url} className={className}>
+    <Link href={href} className={className}>
       {children}
     </Link>
   )
@@ -82,6 +84,17 @@ function FooterSection({
       )
     const content = (
       <>
+        {section.image?.url && (
+          <span className="relative mb-2 block aspect-video w-full overflow-hidden rounded-md">
+            <Image
+              src={section.image.url}
+              alt={section.image.alt}
+              fill
+              sizes="(max-width: 768px) 100vw, 320px"
+              className="object-cover"
+            />
+          </span>
+        )}
         {section.heading}
         {section.description && (
           <span className="mt-1 block text-caption">{section.description}</span>
@@ -111,7 +124,7 @@ function FooterSection({
         <ul className="space-y-stack">
           {cards.map((card) => (
             <li key={card.pageId}>
-              {card.href ? (
+              {card.href && safeHref(card.href) ? (
                 <Link
                   href={card.href}
                   className="text-body text-on-surface-muted hover:text-on-surface"

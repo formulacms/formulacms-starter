@@ -1,4 +1,5 @@
 import ts from "typescript"
+import { CONTACT_VISIBLE_COPY_KEYS } from "@/lib/forms/contact"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import {
   COVERAGE_MIGRATION_PENDING,
@@ -84,6 +85,7 @@ export function validateRendererBindings(
     // Syntax references only: never infer field provenance from these.
     initializer?: ts.Expression
     component?: string
+    engine?: "contact-presentation"
   }
   type Environment = { parent?: Environment; bindings: Map<string, Binding> }
   const root: Environment = { bindings: new Map() }
@@ -178,6 +180,10 @@ export function validateRendererBindings(
     if (bindings && ts.isNamedImports(bindings))
       for (const entry of bindings.elements) {
         const imported = entry.propertyName?.text ?? entry.name.text
+        if (type === "contact-form" && from === "@/lib/forms/contact-presentation" && imported === "contactFormPresentation") {
+          root.bindings.set(entry.name.text, { engine: "contact-presentation" })
+          importedNames.add(entry.name.text)
+        }
         if (from === "@/components/block-kit") {
           root.bindings.set(entry.name.text, { kit: imported })
           importedNames.add(entry.name.text)
@@ -251,6 +257,7 @@ export function validateRendererBindings(
     if (ts.isIdentifier(node)) return lookup(node.text, node)?.origin
     if (ts.isPropertyAccessExpression(node)) {
       const base = origin(node.expression)
+      if (base === "@contact-presentation") return `${base}.${node.name.text}`
       if (base !== undefined && !base.startsWith("@"))
         return base ? `${base}.${node.name.text}` : node.name.text
     }
@@ -270,6 +277,14 @@ export function validateRendererBindings(
             return `${base}[]`
         }
       }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      lookup(node.expression.text, node)?.engine === "contact-presentation"
+    ) {
+      return node.arguments.length === 2 && origin(node.arguments[0]) === "" && origin(node.arguments[1]) === "@context"
+        ? "@contact-presentation" : "@wrong-contact-presentation"
     }
     if (
       ts.isCallExpression(node) &&
@@ -625,6 +640,7 @@ export function validateRendererBindings(
   const structural =
     /^(?:key|id|className|role|tabIndex|hidden|dir|lang|href|download|target|rel|aria-[\w-]+|data-[\w-]+)$/
   const props: Record<string, readonly string[]> = {
+    PageHeading: ["ctx"],
     Text: ["fields", "fieldPath", "ctx", "as"],
     RichText: ["fields", "fieldPath", "ctx", "as", "host"],
     KitImage: [
@@ -658,7 +674,7 @@ export function validateRendererBindings(
       "sizes",
     ],
     BlockButtons: ["items", "fieldPath", "ctx", "onBrand"],
-    ContactFormClient: ["locale"],
+    ContactFormClient: ["locale", "copy", "slots", "privacyNote", "preview", "headingLevel", "labelledBy", "publicPath", "blockKey", "statusOnly"],
     SiteSearchClient: ["locale", "languageVersion"],
   }
   const literal = literalExpression
@@ -739,6 +755,28 @@ export function validateRendererBindings(
           : undefined)
       if (!native && (!component || !props[component]))
         fail(`unsupported renderer output component <${tag}>`)
+      if (component === "ContactFormClient") {
+        // The disabled public receiver is a static mode of the same engine;
+        // it still receives every unchanged presentation input below.
+        if (attribute(node, "statusOnly")?.initializer)
+          fail("ContactFormClient statusOnly must be a static receiver marker")
+        const delegated = ["copy", "slots", "privacyNote", "preview", "headingLevel", "labelledBy", "publicPath", "blockKey"]
+        const valid = delegated.every((name) =>
+          origin(attrExpression(attribute(node, name))) === `@contact-presentation.${name}`
+        )
+        if (!valid) fail("ContactFormClient must receive the unchanged contactFormPresentation(block, ctx) result")
+        else {
+          for (const key of CONTACT_VISIBLE_COPY_KEYS) {
+            const path = `primary.${key}`
+            if (inventory.find((field) => field.path === path)?.kind !== "text")
+              fail(`${path}: contact engine requires a text descriptor`)
+            else bound.add(path)
+          }
+          if (inventory.find((field) => field.path === "primary.privacyNote")?.kind !== "richText")
+            fail("primary.privacyNote: contact engine requires a rich-text descriptor")
+          else bound.add("primary.privacyNote")
+        }
+      }
       for (const attr of node.attributes.properties) {
         if (ts.isJsxSpreadAttribute(attr)) {
           fail(`unsupported renderer output JSX props spread on <${tag}>`)
@@ -798,8 +836,10 @@ export function validateRendererBindings(
           name === "frame" &&
           (component === "KitImage" || component === "BlockImage") &&
           (!frameValue ||
-            !(ts.isStringLiteral(frameValue) ||
-              ts.isNoSubstitutionTemplateLiteral(frameValue)) ||
+            !(
+              ts.isStringLiteral(frameValue) ||
+              ts.isNoSubstitutionTemplateLiteral(frameValue)
+            ) ||
             !["aspect", "cover"].includes(frameValue.text))
         if (
           native

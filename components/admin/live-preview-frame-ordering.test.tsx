@@ -95,7 +95,7 @@ const turn = (action: () => void) =>
     )
   })
 const titleField = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>('[data-preview-field="primary.title"]')
+  container.querySelector<HTMLElement>('[data-preview-field="primary.heading"]')
 
 // No synthetic reconciliation: transport only delays the real runtime bridge.
 async function setup() {
@@ -111,15 +111,16 @@ async function setup() {
     defaultLocale: "en",
     languageVersion: 3,
     title: "Preview",
+    heading: titleDoc("Page Heading"),
     blocks: [
       {
         id: "hero",
-        type: "hero-agency",
+        type: "features-icon-grid",
         enabled: true,
         primary: {
           eyebrow: "Agency",
-          title: titleDoc("First"),
-          description: pm("Copy"),
+          heading: titleDoc("First"),
+          body: pm("Copy"),
         },
         items: [],
       },
@@ -236,7 +237,7 @@ async function setup() {
   }
   async function begin() {
     fireEvent.click(
-      view.container.querySelector('[data-preview-field="primary.title"]')!
+      view.container.querySelector('[data-preview-field="primary.heading"]')!
     )
     const host = await view.findByRole("textbox")
     return { host, editor: (host as HTMLElement & { editor: Editor }).editor }
@@ -261,15 +262,15 @@ async function setup() {
   }
 }
 
-it("renders the lead Hero title as the frame's single h1", blockProfile(["hero-agency"]), async () => {
+it("renders the block title below the page Heading", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
-  expect([...frame.view.container.querySelectorAll("h1")]).toEqual([
-    titleField(frame.view.container)?.closest("h1"),
-  ])
+  expect(titleField(frame.view.container)?.closest("h2")).not.toBeNull()
+  expect(frame.view.container.querySelectorAll("h1")).toHaveLength(1)
+  expect(frame.view.container.querySelector("h1")).toHaveTextContent("Page Heading")
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile(["hero-agency"]),
+  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile(["features-icon-grid"]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -290,12 +291,12 @@ it.each(["child", "parent"] as const)(
     expect(frame.accepted).toHaveBeenCalledTimes(4)
     expect(frame.conflict).not.toHaveBeenCalled()
     expect(frame.parent().blocks[0].primary).toMatchObject({
-      title: titleDoc("Firstabcd"),
+      heading: titleDoc("Firstabcd"),
     })
   }
 )
 
-it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile(["hero-agency"]), async () => {
+it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -311,7 +312,7 @@ it("NEW R1 acknowledgment rejects the earliest queued echo before any own input 
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile(["hero-agency"]),
+  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile(["features-icon-grid"]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -339,7 +340,7 @@ it.each(["child", "parent"] as const)(
         frame.external({
           blocks: blocks.map((block) => ({
             ...block,
-            primary: { ...block.primary, title: titleDoc(text) },
+            primary: { ...block.primary, heading: titleDoc(text) },
           })) as Block[],
         })
       )
@@ -355,7 +356,7 @@ it.each(["child", "parent"] as const)(
 )
 
 it.each(["epoch", "disabled", "removed"] as const)(
-  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile(["hero-agency"]),
+  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile(["features-icon-grid"]),
   async (kind) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -371,7 +372,7 @@ it.each(["epoch", "disabled", "removed"] as const)(
             : (frame.parent().blocks.map((block) => ({
                 ...block,
                 ...(kind === "disabled" ? { enabled: false } : {}),
-                primary: { ...block.primary, title: titleDoc("External") },
+                primary: { ...block.primary, heading: titleDoc("External") },
               })) as Block[]),
       })
     )
@@ -386,7 +387,7 @@ it.each(["epoch", "disabled", "removed"] as const)(
   }
 )
 
-it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile(["hero-agency"]), async () => {
+it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -400,7 +401,7 @@ it("NEW R1 same-draft context inputs advance transport ordering without rolling 
   await frame.deliver(-1)
   expect(frame.heading()).toBe("Firstabc")
   fireEvent.click(
-    frame.view.container.querySelector('[data-preview-field="primary.title"]')!
+    frame.view.container.querySelector('[data-preview-field="primary.heading"]')!
   )
   expect(frame.view.queryByRole("textbox")).toBeNull()
   await frame.deliver(0)
@@ -416,7 +417,7 @@ it("NEW R1 same-draft context inputs advance transport ordering without rolling 
   expect(frame.conflict).not.toHaveBeenCalled()
 })
 
-it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile(["hero-agency"]), async () => {
+it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -442,7 +443,7 @@ it("NEW R1 authorized new generation admits lower ordering while old-generation 
     ...frame.parent(),
     blocks: frame.parent().blocks.map((block) => ({
       ...block,
-      primary: { ...block.primary, title: titleDoc("New generation") },
+      primary: { ...block.primary, heading: titleDoc("New generation") },
     })) as Block[],
     ordering: {
       draftRevision: 0,
@@ -470,7 +471,7 @@ it("NEW R1 authorized new generation admits lower ordering while old-generation 
   expect(titleField(fresh.container)?.textContent).toBe("New generation")
 })
 
-it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile(["hero-agency"]), async () => {
+it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -505,7 +506,7 @@ it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered in
   expect(callbacks.commit).not.toHaveBeenCalled()
 })
 
-it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile(["hero-agency"]), async () => {
+it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -521,21 +522,22 @@ it("NEW R1 a new authoritative historical array remains an external conflict whi
   await frame.deliver(2)
   expect(editor.getText()).toBe("Firstabcd")
   expect(frame.parent().blocks[0].primary).toMatchObject({
-    title: titleDoc("Firsta"),
+    heading: titleDoc("Firsta"),
   })
   fireEvent.keyDown(host, { key: "Escape" })
   expect(frame.heading()).toBe("Firsta")
   expect(frame.actual.hasActiveSession()).toBe(false)
+  expect(frame.accepted).toHaveBeenCalledTimes(3)
 })
 
 const W64 = "z".repeat(64)
 const withTitle = (frame: Awaited<ReturnType<typeof setup>>, text: string) =>
   frame.parent().blocks.map((block) => ({
     ...block,
-    primary: { ...block.primary, title: titleDoc(text) },
+    primary: { ...block.primary, heading: titleDoc(text) },
   })) as Block[]
 
-it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile(["hero-agency"]), async () => {
+it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile(["features-icon-grid"]), async () => {
   const frame = await setup()
   await frame.echo(frame.external({ blocks: withTitle(frame, W64) }))
   await frame.deliver(-1)

@@ -166,7 +166,7 @@ describe("Claude CLI invocation", () => {
       "--setting-sources",
       "",
       "--settings",
-      '{"switchModelsOnFlag":false}',
+      '{"switchModelsOnFlag":false,"permissions":{"blockReadsOutsideWorkingDirectories":true}}',
       "--mcp-config",
       '{"mcpServers":{}}',
       "--strict-mcp-config",
@@ -259,6 +259,88 @@ describe("Claude CLI stream-json parsing", () => {
       JSON.stringify({ type: "assistant", message: { model, content: [] } }),
       JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "OK" }),
     ].join("\n")
+
+  const stagedImages = {
+    cwd: "/tmp/formulacms-claude-run",
+    imageFilenames: ["snapshot-1.png", "snapshot-2.jpg", "snapshot-3.webp", "snapshot-4.png"],
+  }
+  const read = (file_path: unknown) => ({
+    type: "tool_use", id: "read-1", name: "Read", input: { file_path },
+  })
+  const toolStream = (...contents: unknown[]) => [
+    JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-5-5" }),
+    ...contents.map((content) => JSON.stringify({
+      type: "assistant", message: { model: "claude-sonnet-5-5", content },
+    })),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "OK" }),
+  ].join("\n")
+
+  test.each(["Read", "Bash", "Edit", "Write", "Grep", "Glob", "Agent", "mcp__server__tool"])(
+    "rejects %s in the page lane without staged images", (name) => {
+      const stdout = toolStream([{ ...read("snapshot-1.png"), name }])
+      for (const scope of [undefined, { ...stagedImages, imageFilenames: [] }]) {
+        expect(() => parseClaudeCliOutput(stdout, "sonnet", scope)).toThrow(/invalid output/)
+      }
+    }
+  )
+
+  test.each(["snapshot-1.png", "./snapshot-2.jpg", `${stagedImages.cwd}/snapshot-3.webp`])(
+    "accepts a staged image Read at %s", (filePath) => {
+      expect(parseClaudeCliOutput(toolStream([read(filePath)]), "sonnet", stagedImages).text).toBe("OK")
+    }
+  )
+
+  test("allows repeated Reads of all four staged images alongside text and thinking", () => {
+    const stdout = toolStream(
+      [{ type: "thinking", thinking: "inspect images" }, ...stagedImages.imageFilenames.map(read)],
+      [read("./snapshot-1.png"), { type: "text", text: "done" }]
+    )
+    expect(parseClaudeCliOutput(stdout, "sonnet", stagedImages).text).toBe("OK")
+    expect(parseClaudeCliOutput(transcript("claude-sonnet-5-5"), "sonnet", stagedImages).text).toBe("OK")
+  })
+
+  test.each(["Bash", "Edit", "Write", "Grep", "Glob", "Agent", "mcp__server__tool", "read"])(
+    "rejects %s even when images are staged", (name) => {
+      expect(() => parseClaudeCliOutput(
+        toolStream([{ ...read("snapshot-1.png"), name }]), "sonnet", stagedImages
+      )).toThrow(/invalid output/)
+    }
+  )
+
+  test.each([
+    "system-prompt.txt", "./system-prompt.txt", "unstaged.png",
+    "../snapshot-1.png", "./../formulacms-claude-run/snapshot-1.png",
+    "subdir/../snapshot-1.png", "subdir/snapshot-1.png",
+    "/tmp/other-run/snapshot-1.png", `${stagedImages.cwd}-other/snapshot-1.png`,
+    `${stagedImages.cwd}/nested/snapshot-1.png`,
+    `${stagedImages.cwd}/../formulacms-claude-run/snapshot-1.png`,
+    `${stagedImages.cwd}/system-prompt.txt`, `${stagedImages.cwd}//snapshot-1.png`,
+    "././snapshot-1.png", "snapshot-1.png/", ".\\snapshot-1.png",
+    `file://${stagedImages.cwd}/snapshot-1.png`, "snapshot-1.png\u0000",
+  ])("rejects a Read outside the exact staged-image paths: %s", (filePath) => {
+    expect(() => parseClaudeCliOutput(toolStream([read(filePath)]), "sonnet", stagedImages)).toThrow(/invalid output/)
+  })
+
+  test.each([undefined, null, [], {}, { file_path: null }, { file_path: 7 }, { filePath: "snapshot-1.png" }].map((input) => [input]))(
+    "rejects malformed Read input %j", (input) => {
+      expect(() => parseClaudeCliOutput(
+        toolStream([{ ...read("snapshot-1.png"), input }]), "sonnet", stagedImages
+      )).toThrow(/invalid output/)
+    }
+  )
+
+  test.each([false, true])("checks forbidden calls after allowed Reads (later message: %s)", (laterMessage) => {
+    const allowed = read("snapshot-1.png")
+    const forbidden = { type: "tool_use", name: "Bash", input: { command: "PRIVATE COMMAND" } }
+    const stdout = laterMessage
+      ? toolStream([allowed], [{ type: "text", text: "intermediate" }, forbidden], [{ type: "text", text: "done" }])
+      : toolStream([allowed, forbidden])
+    expect(() => parseClaudeCliOutput(stdout, "sonnet", stagedImages)).toThrow(/invalid output/)
+  })
+
+  test.each([null, read("snapshot-1.png"), [null]].map((content) => [content]))("rejects malformed assistant content %j", (content) => {
+    expect(() => parseClaudeCliOutput(toolStream(content), "sonnet", stagedImages)).toThrow(/invalid output/)
+  })
 
   // A versioned id must come back exactly; a saved alias, any model of its family.
   test("a versioned id is proved by an exact init model", () => {

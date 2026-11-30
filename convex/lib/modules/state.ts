@@ -9,7 +9,6 @@ import type { ModuleDescriptorV1 } from "../../../lib/modules/types"
 import { requireOperationAccess } from "../access/policy"
 import type { OwnerPrincipal } from "../access/owner"
 import { resolveAiModuleReadiness } from "../ai"
-import { resolveEmailModuleReadiness } from "../email/readiness"
 import { resolveMultilingualModuleReadiness } from "../language/multilingual"
 import { reportContainedModuleFailure } from "../../../lib/modules/containment"
 
@@ -41,6 +40,7 @@ export type EffectiveModuleStateSnapshot = Readonly<{
 export type ValidatedModuleState = Readonly<{
   configurationVersion: number
   enabledModuleIds: ReadonlySet<string>
+  enabledAt: ReadonlyMap<string, number>
 }>
 
 // Validate and index the immutable static catalog once at module load rather
@@ -83,6 +83,7 @@ function validatePersistedModuleState(
   if (!isNonNegativeSafeInteger(state.configurationVersion)) failClosed()
 
   const enabledModuleIds = new Set<string>()
+  const enabledAt = new Map<string, number>()
   for (const entry of state.enabledModules) {
     const descriptor = catalogById.get(entry.moduleId)
     if (
@@ -94,12 +95,17 @@ function validatePersistedModuleState(
     ) {
       failClosed()
     }
+    if (entry.enabledAt !== undefined) {
+      if (!isNonNegativeSafeInteger(entry.enabledAt)) failClosed()
+      enabledAt.set(entry.moduleId, entry.enabledAt)
+    }
     enabledModuleIds.add(entry.moduleId)
   }
 
   return {
     configurationVersion: state.configurationVersion,
     enabledModuleIds,
+    enabledAt,
   }
 }
 
@@ -126,7 +132,7 @@ export function moduleStateFromRows(
   catalogById?: ReadonlyMap<string, ModuleDescriptorV1>
 ): ValidatedModuleState {
   if (rows.length === 0) {
-    return { configurationVersion: 0, enabledModuleIds: new Set() }
+    return { configurationVersion: 0, enabledModuleIds: new Set(), enabledAt: new Map() }
   }
   if (rows.length !== 1) failClosed()
 
@@ -164,10 +170,9 @@ export type ModuleReadinessProvider = (
   enabledModuleIds: ReadonlySet<string>
 ) => Promise<ModuleReadinessState>
 
-/** Email, Multilingual and AI readiness providers serve resolution and the optional-module gate. */
+/** Multilingual and AI readiness providers serve resolution and the optional-module gate. */
 const READINESS_PROVIDERS: ReadonlyMap<string, ModuleReadinessProvider> =
   new Map<string, ModuleReadinessProvider>([
-    ["email", resolveEmailModuleReadiness],
     ["multilingual", resolveMultilingualModuleReadiness],
     ["ai", resolveAiModuleReadiness],
   ])

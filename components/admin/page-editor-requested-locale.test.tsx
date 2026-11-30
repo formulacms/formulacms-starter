@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { act, fireEvent, screen } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -114,9 +127,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (
@@ -184,7 +200,7 @@ import { resolveRequestedEditorLocale } from "./page-editor/lib/requested-locale
 const source = {
   _id: "locale-page" as Id<"pages">, _creationTime: 1, pageType: "page",
   slug: "about", status: "draft", updatedAt: 100, createdAt: 100,
-  content: { en: { title: "About", blocks: [] }, fr: { title: "À propos", blocks: [] } },
+  content: { en: { title: "About", heading: headingDoc("About"), blocks: [] }, fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } },
   tags: [], localizedSlugs: {}, createdBy: "owner-1",
 } as Page
 const publication = {
@@ -215,7 +231,7 @@ describe("requested editor locale", () => {
     const { targetDraftLocale, replacementTargetLocale } = scenario
     mocks.siteConfig!.enabledLocales.push("es")
     render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} requestedLocale={requestedLocale} targetDraftLocale={targetDraftLocale} replacementTargetLocale={replacementTargetLocale} />)
-    expect(screen.getByLabelText("Page title")).toHaveValue(expected)
+    expect(screen.getByLabelText("Heading")).toHaveValue(expected)
   })
 
   test.each([
@@ -230,7 +246,7 @@ describe("requested editor locale", () => {
     const requestedLocale = resolveRequestedEditorLocale(raw, ["en", "fr"])
     render(<PageEditor page={{ ...source, content: { fr: source.content!.fr, en: source.content!.en } } as Page}
       hasStaging={false} stagingUpdatedAt={undefined} publication={publication} requestedLocale={requestedLocale} />)
-    expect(screen.getByLabelText("Page title")).toHaveValue(expected)
+    expect(screen.getByLabelText("Heading")).toHaveValue(expected)
   })
 
   test.each([
@@ -240,40 +256,40 @@ describe("requested editor locale", () => {
   ])("opens on the interface language or else the site default: $name", ({ admin, config, expected }) => {
     mocks.siteConfig = config
     render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} />, { locale: admin })
-    expect(screen.getByLabelText(admin === "fr" ? "Titre de la page" : "Page title")).toHaveValue(expected)
+    expect(screen.getByLabelText(admin === "fr" ? "Titre principal" : "Heading")).toHaveValue(expected)
   })
 
   test("the first render already knows the site languages from the route, before the query answers", () => {
     mocks.siteConfig = undefined
     render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} routeDefaultLocale="en" routeEnabledLocales={["en", "fr"]} />, { locale: "fr" })
-    expect(screen.getByLabelText("Titre de la page")).toHaveValue("À propos")
+    expect(screen.getByLabelText("Titre principal")).toHaveValue("À propos")
   })
 
-  test("a Not translated language shows the real Page title placeholder in the empty title input", () => {
+  test("a Not translated language shows the real Heading placeholder in the empty title input", () => {
     mocks.siteConfig!.enabledLocales.push("es")
     render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} requestedLocale="es" />)
-    const header = screen.getByLabelText("Page title")
+    const header = screen.getByLabelText("Heading")
     expect(header).toHaveValue("")
-    expect(header).toHaveAttribute("placeholder", "Page title")
+    expect(header).toHaveAccessibleName("Heading")
   })
 
   test("a later history restore keeps the explicitly selected editor locale after remount", () => {
     const view = render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} requestedLocale="fr" publication={publication} />)
-    expect(screen.getByLabelText("Page title")).toHaveValue("À propos")
+    expect(screen.getByLabelText("Heading")).toHaveValue("À propos")
     fireEvent.click(screen.getByRole("tab", { name: /^EN/ }))
     fireEvent.click(screen.getByTitle("History"))
     act(() => mocks.history!.onSnapshotRestored!({ locale: "en", draftGeneration: 3, sharedDraftGeneration: 5 }))
-    view.rerender(<PageEditor page={{ ...source, content: { fr: source.content!.fr, en: { title: "Restored English", blocks: [] } } } as Page}
+    view.rerender(<PageEditor page={{ ...source, content: { fr: source.content!.fr, en: { title: "Restored English", heading: headingDoc("Restored English"), blocks: [] } } } as Page}
       hasStaging stagingUpdatedAt={undefined} requestedLocale="fr" publication={{ ...publication, sharedDraftGeneration: 5, locales: publication.locales.map((entry) => ({ ...entry, draftGeneration: 3 })) }} />)
-    expect(screen.getByLabelText("Page title")).toHaveValue("Restored English")
+    expect(screen.getByLabelText("Heading")).toHaveValue("Restored English")
     expect(screen.getByRole("tab", { name: /^EN/ })).toHaveAttribute("aria-selected", "true")
   })
 
   test("a requested locale prop update preserves an unsaved mounted session", () => {
     const view = render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} requestedLocale="en" />)
-    fireEvent.change(screen.getByLabelText("Page title"), { target: { value: "Unsaved title" } })
+    fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "Unsaved title" } })
     view.rerender(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} requestedLocale="fr" />)
-    expect(screen.getByLabelText("Page title")).toHaveValue("Unsaved title")
+    expect(screen.getByLabelText("Heading")).toHaveValue("Unsaved title")
   })
 
   test.each([
@@ -285,12 +301,12 @@ describe("requested editor locale", () => {
       ...publication,
       locales: ["en", "de"].map((locale) => ({ locale, draftGeneration: 2, publicGeneration: 1, releaseGeneration: 1 })),
     }
-    render(<PageEditor page={{ ...source, slug: "deutscher-name", content: { en: source.content!.en, de: { title: "Über uns", blocks: [] } } } as Page}
+    render(<PageEditor page={{ ...source, slug: "deutscher-name", content: { en: source.content!.en, de: { title: "Über uns", heading: headingDoc("Über uns"), blocks: [] } } } as Page}
       hasStaging={false} stagingUpdatedAt={undefined} publication={germanPublication} requestedLocale={requestedLocale} routeDefaultLocale="de" />)
-    expect(screen.getByLabelText("Page title")).toHaveValue(expectedTitle)
+    expect(screen.getByLabelText("Heading")).toHaveValue(expectedTitle)
     fireEvent.click(screen.getByTitle("Settings"))
     expect(screen.getByTestId("address")).toHaveTextContent(expectedSlug)
-    fireEvent.change(screen.getByLabelText("Page title"), { target: { value: "Revised" } })
+    fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "Revised" } })
     expect(screen.getByTestId("address")).toHaveTextContent(afterSlug)
   })
 })

@@ -10,7 +10,7 @@ import type { Doc } from "@/convex/_generated/dataModel"
 import { useMediaUpload } from "@/lib/media/use-media-upload"
 import { usePrompt } from "@/components/providers/confirm-provider"
 import { Button } from "@/components/ui/button"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import {
   ADMIN_LIST_SEARCH_BROWSER_BINDING,
   type AdminListSearchResult,

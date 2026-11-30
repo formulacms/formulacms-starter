@@ -63,7 +63,7 @@ from v0.3.0. Release 0.3.1 declares no path from 0.3.0: it supports fresh
 installs only, and `starter.transitions.json` declares the 0.3.0 to 0.3.1 hop
 `unsupported`; start a new site from v0.3.1. Owner split, 2026-11-22:
 each 0.5.x hop also supports fresh installs only; the breaking window closes
-with the release that ships STORED-DATA-INVENTORY (0.5.4). Release 0.4.0 declares no path from 0.3.1:
+with the last 0.5 release (strict SemVer from 1.0). Release 0.4.0 declares no path from 0.3.1:
 it supports fresh installs only, and `starter.transitions.json` declares the
 0.3.1 to 0.4.0 hop `unsupported`; start a new site and a new Convex deployment
 from v0.4.0. Release 0.5.1 declares the v0.4.0 to v0.5.1 hop
@@ -72,10 +72,14 @@ Release 0.5.2 also supports fresh installs only: the v0.5.1 to v0.5.2 hop is
 `unsupported`, and the checker refuses it
 with exit 1. Start a new site and a new Convex deployment from v0.5.2; do not
 merge or pull it into a 0.5.1 site or reuse that site’s backend.
+Release 0.5.3 also supports fresh installs only: the v0.5.2 to v0.5.3 hop is
+`unsupported`, and the checker refuses it
+with exit 1. Start a new site and a new Convex deployment from v0.5.3; do not
+merge or pull it into a 0.5.2 site or reuse that site’s backend.
 From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1 and 0.5.2) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2 and 0.5.3) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for exact tagged source-to-target paths. Validate a
 named hop before merging it:
@@ -354,7 +358,7 @@ Required public-request proof pairing:
 | `CONTACT_IP_PROOF_SECRET` | Next env and Convex env | Proves trusted client keys for contact messages and local AI audit events. |
 
 Without an exact pairing, contact messages still arrive, but every sender
-shares one rate-limit bucket (`convex/lib/contactIpProof.ts`,
+uses only the site-wide rate limit (`convex/lib/contactIpProof.ts`,
 `convex/cms/formSubmissions.ts`). The generated starter preflight compares
 `.env.local` with the active Convex deployment without printing either value.
 
@@ -393,6 +397,45 @@ Production AI reads these Convex values:
 Next.js environment and in Convex, and the two values must be equal. If you set one by hand, send the same value to Convex over stdin, never
 as a command argument. `pnpm check:preflight` fails when either side is
 missing or the values differ.
+
+For a fresh hosted site, first sign in to both CLIs and link the owner application's
+folder to its Vercel project. Use Vercel CLI 64.6.0 or later. After checking that
+Convex `--prod` selects that application's production deployment, run this block
+once from that folder in Bash or Zsh. It creates each secret once and sends the
+same value to the Next.js host and Convex over stdin. Values never become command
+arguments, files or terminal output; provider output is captured, including on
+failure. This follows the local setup's paired-secret convention.
+
+```bash
+node --input-type=module <<'NODE'
+import { randomBytes } from "node:crypto"
+import { spawnSync } from "node:child_process"
+
+for (const name of ["CONTACT_IP_PROOF_SECRET", "REVALIDATE_SECRET"]) {
+  const value = randomBytes(32).toString("hex")
+  const commands = [
+    ["pnpm", ["exec", "convex", "env", "set", name, "--prod"]],
+    ["vercel", ["env", "add", name, "--environment", "production", "--type", "secret", "--force", "--yes"]],
+  ]
+  for (const [command, args] of commands) {
+    const result = spawnSync(command, args, {
+      input: value,
+      stdio: ["pipe", "pipe", "pipe"],
+    })
+    if (result.error || result.status !== 0) {
+      throw new Error(`${command} failed setting ${name}; fix CLI access and rerun this whole block before deploying.`)
+    }
+  }
+}
+NODE
+```
+
+Use this only for initial hosted setup: rerunning replaces both production secrets.
+If a write fails, stop before deploying and rerun the whole block after fixing CLI
+access. Build/deploy the Next.js app after both writes succeed so its environment
+matches Convex. Keep an existing site's values unless deliberately rotating them.
+See [Vercel environment commands](https://vercel.com/docs/cli/env) and
+[Convex environment commands](https://docs.convex.dev/cli/overview#read-and-write-environment-variables).
 
 The owner setup code (`FORMULACMS_OWNER_CLAIM`) lives in Convex only. Never put
 it in a URL, a file or a command argument. Until the site has an owner,
@@ -807,6 +850,14 @@ pnpm check:public:routing
 The optional `--hostname 127.0.0.1` mode is a version-scoped diagnostic for
 the loopback-origin behavior of the installed Next version; it is not a
 permanent assertion that every future Next version must fail that bind.
+See [Next.js #94745](https://github.com/vercel/next.js/issues/94745).
+
+The local image allowlist is built from `NEXT_PUBLIC_CONVEX_URL` at build time, so rebuild after changing the local Convex port.
+
+For browser checks, leave out `-H` or use `-H localhost`, and point a reverse
+proxy at `localhost:PORT`; do not bind `next start` or `next dev` to
+`127.0.0.1`, another `127.x` address or `[::1]`. Remove this note once a Next.js
+release includes [#95917](https://github.com/vercel/next.js/pull/95917).
 
 `convex dev --once` is enough to initialize a disposable deployment,
 but browser verification needs the local Convex HTTP endpoints to stay alive.
@@ -862,3 +913,120 @@ explicit owner decision about the supported environment first.
 AI is off by default. Switch it on in Settings › Modules, then configure the
 assistants in Settings › AI. Set `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` or
 `OPENAI_API_KEY` in the Convex environment for the provider you use.
+
+## Form and Inbox
+
+Form and Inbox may change before version 1.0. Enable Inbox and Form in Settings > Modules, then add and publish a contact form. Form depends on Inbox and Email; Email stays required.
+
+### Trusted contact-form client addresses
+
+On Vercel, the contact form uses the platform-controlled `x-vercel-forwarded-for`
+header when `VERCEL=1`; no proxy setting is needed.
+
+For a self-hosted site behind exactly one reverse proxy, set
+`FORMULACMS_TRUSTED_PROXY_HOPS=1` in the **Next.js server process environment**
+(the service manager or container environment, not the Convex environment), then
+restart that process. The proxy must overwrite or append the real connecting
+address to `x-forwarded-for`, and visitors must not be able to bypass the proxy
+and reach the Next.js origin directly. For multiple trusted proxies, set the
+actual hop count: the form takes that entry from the right of the header.
+Leave the variable unset if these conditions do not apply. Without a trusted
+proxy setting, all contact submissions share 20 per hour; set
+`FORMULACMS_TRUSTED_PROXY_HOPS` for per-visitor limits. Invalid settings or a
+missing verified address also use this shared budget, alongside the site-wide
+200-per-hour limit. A bot posting through the public form can exhaust that
+shared budget and prevent other visitors from sending until it resets.
+The form refuses messages when `CONTACT_IP_PROOF_SECRET` is missing. For local
+development, run `pnpm dev` in the project folder to set the paired secret in
+the site and Convex. For hosted setup, follow [Repair a missing contact-form secret](#repair-a-missing-contact-form-secret).
+
+### Repair a missing contact-form secret
+
+Replace only `CONTACT_IP_PROOF_SECRET`; keep every other secret, including
+`REVALIDATE_SECRET`. The existing value cannot be read back, so set one **new**
+value on both sides: Next.js and Convex.
+
+Run the block for your host from the owner application's folder in Bash or Zsh.
+First sign in to Convex and check that `--prod` selects that application's
+production deployment. Values go to Convex over stdin, never as command arguments;
+CLI output is captured, including on failure.
+
+**Vercel:** sign in with Vercel CLI 64.6.0 or later and link the folder to the
+application's Vercel project, then run:
+
+```bash
+node --input-type=module <<'NODE'
+import { randomBytes } from "node:crypto"
+import { spawnSync } from "node:child_process"
+
+const name = "CONTACT_IP_PROOF_SECRET"
+const value = randomBytes(32).toString("hex")
+const commands = [
+  ["pnpm", ["exec", "convex", "env", "set", name, "--prod"]],
+  ["vercel", ["env", "add", name, "--environment", "production", "--type", "secret", "--force", "--yes"]],
+]
+for (const [command, args] of commands) {
+  const result = spawnSync(command, args, {
+    input: value,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+  if (result.error || result.status !== 0) {
+    throw new Error(`${command} failed setting ${name}; fix CLI access and rerun this whole block before deploying.`)
+  }
+}
+NODE
+```
+
+If either write fails, stop before deploying; fix CLI access and rerun the whole
+block. After both writes succeed, build and deploy the Next.js app.
+
+**Self-hosted:** set the same value in the **Next.js server process environment**
+(the service manager or container environment, not the Convex environment).
+For example, for a systemd-managed Next.js service, run this as the service's user
+in the persistent application folder. It creates a dedicated `.env.contact-form`
+file readable only by that user, leaving existing environment files untouched.
+This file must never be committed, copied to another host, printed, or included in backups or diagnostics. The block
+refuses to overwrite an existing file; if retrying this repair, remove only this
+dedicated file before rerunning the whole block.
+
+```bash
+node --input-type=module <<'NODE'
+import { randomBytes } from "node:crypto"
+import { spawnSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
+
+const value = randomBytes(32).toString("hex")
+writeFileSync(".env.contact-form", `CONTACT_IP_PROOF_SECRET=${value}\n`, {
+  mode: 0o600,
+  flag: "wx",
+})
+const result = spawnSync("pnpm", ["exec", "convex", "env", "set", "CONTACT_IP_PROOF_SECRET", "--prod"], {
+  input: value,
+  stdio: ["pipe", "pipe", "pipe"],
+})
+if (result.error || result.status !== 0) {
+  throw new Error("Convex failed setting CONTACT_IP_PROOF_SECRET; fix CLI access and rerun this whole block before restarting.")
+}
+NODE
+```
+
+If the block fails, stop before restarting. After it succeeds, use
+`sudo systemctl edit nextjs.service` (replace `nextjs.service` with your service
+name) to add the following, replacing `/absolute/path/to/app` with the persistent
+application folder. Keep other service settings; put this `EnvironmentFile` last
+among existing environment files so this value takes precedence. If the service
+has an `UnsetEnvironment` list, remove only `CONTACT_IP_PROOF_SECRET` from that
+list so it reaches the process; keep all other entries.
+
+```ini
+[Service]
+EnvironmentFile=/absolute/path/to/app/.env.contact-form
+```
+
+Run `sudo systemctl daemon-reload`, then restart the Next.js process with
+`sudo systemctl restart nextjs.service` using your service name. Other service
+managers or containers must load this same file into the Next.js process
+environment before restarting; setting it only in Convex does not repair Next.js.
+
+After the paired value is loaded on both sides, the Inbox line disappears and a
+test message is accepted.

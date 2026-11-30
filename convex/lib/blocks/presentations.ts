@@ -1,8 +1,5 @@
 import { REGISTERED_BLOCK_TYPES } from "./index"
 import { blockAuthoringContractState } from "./authoringState"
-// @starter-projection:hero-presentations:start
-import { HERO_PRESENTATION_DEFINITIONS } from "./heroPresentationDefinitions"
-// @starter-projection:hero-presentations:end
 import { ConvexError } from "convex/values"
 import type { QueryCtx, MutationCtx } from "../../_generated/server"
 import {
@@ -56,12 +53,7 @@ export function blockPresentationCatalogRevision(
   )
 }
 
-/**
- * Owned source catalog. This prerequisite creates no stored choice, lifecycle
- * writer, qualification verdict or publication authority. All non-pilot Types
- * keep their existing default. Hero definitions and static dispatch are owned
- * source; acceptance must gate their complete write set before registration.
- */
+/** Owned source catalog. Every Type's Default follows its live contract. */
 export async function readBlockPresentationCatalog(): Promise<BlockPresentationCatalog> {
   const state = blockAuthoringContractState()
   const serializedDefs = JSON.parse(state.contracts) as Record<string, unknown>
@@ -73,17 +65,6 @@ export async function readBlockPresentationCatalog(): Promise<BlockPresentationC
       ])
     )
   )
-  // @starter-projection:hero-presentations:start
-  const heroEntries = HERO_PRESENTATION_DEFINITIONS.map((definition) => ({
-    type: "hero-with-image",
-    id: definition.id,
-    label: definition.label,
-    state: definition.state,
-    installed: definition.installed,
-    contractSha256: definition.contractSha256,
-    rendererSource: definition.rendererSource,
-  }))
-  // @starter-projection:hero-presentations:end
   const entries: BlockPresentationEntry[] = REGISTERED_BLOCK_TYPES.map(
     (type) => ({
       label: "Default",
@@ -91,22 +72,10 @@ export async function readBlockPresentationCatalog(): Promise<BlockPresentationC
       installed: true,
       contractSha256: contractDigests[type],
       rendererSource: `components/blocks/${type}.tsx`,
-      // @starter-projection:hero-presentations:start
-      ...(String(type) === "hero-with-image" ? heroEntries[0] : {}),
-      // @starter-projection:hero-presentations:end
       type,
       id: "default" as const,
     })
   )
-  // @starter-projection:hero-presentations:start
-  const registeredTypes: readonly string[] = REGISTERED_BLOCK_TYPES
-  if (registeredTypes.includes("hero-with-image")) {
-    for (const { id, ...entry } of heroEntries) {
-      if (id !== "default")
-        entries.push({ ...entry, type: "hero-with-image", id })
-    }
-  }
-  // @starter-projection:hero-presentations:end
   const catalog: Omit<BlockPresentationCatalog, "revision"> = {
     version: BLOCK_PRESENTATION_CATALOG_VERSION,
     installedTypes: Object.freeze([...state.installedTypes]),

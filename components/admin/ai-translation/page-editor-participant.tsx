@@ -4,6 +4,8 @@ import { useEffect, useState } from "react"
 import { useMutation } from "convex/react"
 import { ConvexError } from "convex/values"
 import { useTranslations } from "next-intl"
+import Link from "next/link"
+import { isUnavailableModelError } from "@/lib/i18n/caught-error"
 import { Languages, Loader2 } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { startLocalPageJob } from "@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions"
@@ -35,6 +37,7 @@ import { TranslationReview, useLanguageName } from "./translation-review"
 const NO_PARTICIPATION: AdminAiTranslationHostResult = {
   fieldTranslate: undefined,
   busy: false,
+  translateReady: false,
   command: null,
   control: null,
   panel: null,
@@ -101,6 +104,7 @@ export function PageEditorTranslationSlot({
     multilingual.state === "on" &&
     fieldSource !== undefined
   const [busy, setBusy] = useState(false)
+  const [translateReady, setTranslateReady] = useState(false)
   const [startOpen, setStartOpen] = useState(false)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   // A new tab starts without the Start box or an old refusal.
@@ -119,12 +123,13 @@ export function PageEditorTranslationSlot({
       : undefined
   return (
     <LocalRouteProvider assistant="translation" routeData={routeData.brandTranslation}>
-      {shared && <BusyWatch pageId={page._id} onBusy={setBusy} />}
+      {shared && <BusyWatch {...shared} onBusy={setBusy} onReady={setTranslateReady} />}
       {children(
         shared
           ? {
               ...NO_PARTICIPATION,
               busy,
+              translateReady,
               control: (
                 <TranslateControl
                   {...shared}
@@ -163,17 +168,23 @@ export function PageEditorTranslationSlot({
   )
 }
 
-/** Lifts "this page has a running translation job" to the host's `busy`. */
+/**
+ * Lifts "this page has a running translation job" to the host's `busy`, and
+ * "Translate from … can run on this tab" to its `translateReady`.
+ */
 function BusyWatch({
-  pageId,
   onBusy,
-}: {
-  pageId: string
+  onReady,
+  ...shared
+}: Shared & {
   onBusy: (busy: boolean) => void
+  onReady: (ready: boolean) => void
 }) {
-  const { status, jobs, ready, runsLocally, running } = usePageTranslation(pageId)
+  const { status, jobs, loaded, ready, runsLocally, running } = usePageTranslation(shared.page._id)
   // A running job holds the editor whatever Translation's current setup.
   const busy = running !== undefined
+  // The translate control's own conditions (`TranslateControl`).
+  const canTranslate = loaded && ready && notTranslated(shared)
   // Without a ready service the jobs read may refuse (an API job needs its
   // connection); that is not a failure to report, the cards just stay hidden.
   const jobsFailed = jobs instanceof Error && (ready || runsLocally)
@@ -181,6 +192,10 @@ function BusyWatch({
     onBusy(busy)
     return () => onBusy(false)
   }, [busy, onBusy])
+  useEffect(() => {
+    onReady(canTranslate)
+    return () => onReady(false)
+  }, [canTranslate, onReady])
   useEffect(() => {
     if (status instanceof Error)
       reportContainedModuleFailure("ai", "admin.contribution", status)
@@ -196,14 +211,14 @@ function TranslateControl({
   ...shared
 }: Shared & { onPress: (active: boolean) => void }) {
   const t = useTranslations("pages.aiTranslate")
-  const { loaded, ready, elsewhere, connection, active, pageJobs, running } =
+  const { loaded, ready, elsewhere, noProvider, noModel, localTool, localStatus, localModelsReady, connection, active, pageJobs, running } =
     usePageTranslation(shared.page._id)
   if (!loaded) return null
   const empty = notTranslated(shared)
   // Every state (not ready, running, idle) shows only on an eligible language.
   if (!empty) return null
   if (elsewhere) return <LocalToolElsewhereNotice messages="pages.aiTranslate" />
-  if (!ready) return <ApiKeyNotice connection={connection} />
+  if (!ready) return <ApiKeyNotice assistant="translation" connection={connection} providerRequired={noProvider} modelRequired={noModel} localTool={localTool} localStatus={localStatus} localModelsReady={localModelsReady} />
   if (running)
     return (
       <button
@@ -251,6 +266,7 @@ function TranslatePanel({
 }) {
   const t = useTranslations("pages.aiTranslate")
   const tWrite = useTranslations("pages.aiWrite")
+  const recovery = useTranslations("settings.aiScreen.recovery")
   const tShell = useTranslations("shell")
   const languageName = useLanguageName()
   const displayError = useCaughtError()
@@ -289,7 +305,7 @@ function TranslatePanel({
     // API service (which Convex refuses while it runs with a local tool).
     const run = localTool
       ? startLocalPageJob(input).then((result) => {
-          if (!result.ok) throw new ConvexError(result.refusal)
+          if (!result.ok) throw new ConvexError(result.recovery ? { code: result.refusal, recovery: result.recovery } : result.refusal)
           return result.value
         })
       : startApiJob({ input })
@@ -350,7 +366,7 @@ function TranslatePanel({
           data-testid="start-error"
           className="text-sm text-destructive"
         >
-          {refusalLine}
+          {refusalLine}{typeof refusal === "object" && refusal !== null && isUnavailableModelError(refusal.error) && <> · <Link href="/admin/settings/ai?tab=assistants" className="underline underline-offset-4">{recovery("chooseModelShort")}</Link></>}
         </p>
       )}
       {showStart && (

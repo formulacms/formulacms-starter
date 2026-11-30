@@ -311,7 +311,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
     })
   })
 
-  test("non-home page, default version unpublished, French published: /about is NOT healed (no candidate, so not found); the French path heals", async () => {
+  test("non-home page, default version unpublished, French published: neither path heals to French", async () => {
     const s = await site()
     const aboutId = await aboutPage(s)
     await withdraw(s, aboutId, "en")
@@ -321,20 +321,169 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
       authority: "snapshot_active",
       disposition: "unclaimed",
     })
-    // Only the French path itself reaches the French page.
-    expect(await resolve(s.t, "en", "/a-propos")).toMatchObject({
-      selfHeal: { pageId: aboutId, locale: "fr", destinationPath: "/a-propos" },
+    // Owner decision 2026-11-25 (D03): a withdrawn language answers 404,
+    // including a path that matches the still-published other language.
+    expect(await resolve(s.t, "en", "/a-propos")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
     })
   })
 
-  test("non-home page with the same slug in both languages: default unpublished heals to French", async () => {
+  test("non-home page with the same slug in both languages: default unpublished stays unclaimed", async () => {
     const s = await site()
     const pageId = await createEnglishPage(s.owner, "contact")
     await publish(s, pageId, "en")
     await publishTranslated(s, pageId, "fr", "contact")
     await withdraw(s, pageId, "en")
+    // Owner decision 2026-11-25 (D03): Unpublish means 404, not fallback.
+    expect(await resolve(s.t, "en", "/contact")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
+    })
+  })
+
+  test.each(["services-2", "nous-trouver"])(
+    "D03: withdrawing only French at /%s leaves no self-heal to published English",
+    async (slug) => {
+      const s = await site()
+      const pageId = await createEnglishPage(s.owner, "services-2")
+      await publish(s, pageId, "en")
+      await publishTranslated(s, pageId, "fr", slug)
+      await withdraw(s, pageId, "fr")
+
+      const fr = await localeState(s.t, pageId, "fr")
+      expect(fr.hasCurrentSnapshot).toBe(false)
+      expect(fr.currentSnapshotId).toBeUndefined()
+      expect(fr.draftBaseSnapshotId).toBeDefined()
+      expect(await resolve(s.t, "en", "/services-2")).toMatchObject({
+        disposition: "current",
+        pageId,
+        locale: "en",
+      })
+      // Owner decision 2026-11-25: same-slug and translated French URLs
+      // both reach the French not-found view, with no deferred redirect.
+      expect(await resolve(s.t, "fr", `/${slug}`)).toEqual({
+        authority: "snapshot_active",
+        disposition: "unclaimed",
+      })
+    }
+  )
+
+  test("D03: a withdrawn French address cannot self-heal to another page's English address", async () => {
+    const s = await site()
+    const aId = await createEnglishPage(s.owner, "about-us")
+    await publish(s, aId, "en")
+    await publishTranslated(s, aId, "fr", "contact")
+    const bId = await createEnglishPage(s.owner, "contact")
+    await publish(s, bId, "en")
+
+    expect(await resolve(s.t, "fr", "/contact")).toMatchObject({
+      disposition: "current", pageId: aId, locale: "fr",
+    })
+    await withdraw(s, aId, "fr")
+
+    expect(await resolve(s.t, "fr", "/contact")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
+    })
     expect(await resolve(s.t, "en", "/contact")).toMatchObject({
-      selfHeal: { pageId, locale: "fr", destinationPath: "/contact" },
+      disposition: "current", pageId: bId, locale: "en",
+    })
+  })
+
+  test.each(["trashed", "archived"] as const)(
+    "D03: a %s owner releases its withdrawn French veto only in Trash",
+    async (lifecycle) => {
+      const s = await site()
+      const aId = await createEnglishPage(s.owner, "about-us")
+      await publish(s, aId, "en")
+      await publishTranslated(s, aId, "fr", "contact")
+      const bId = await createEnglishPage(s.owner, "contact")
+      await publish(s, bId, "en")
+      await withdraw(s, aId, "fr")
+      const { page } = await generations(s.t, aId, "fr")
+      await s.owner.mutation(
+        lifecycle === "trashed"
+          ? api.cms.publication.softDeletePage
+          : api.cms.publication.archivePage,
+        { pageId: aId, expectedLifecycleGeneration: page!.lifecycleGeneration }
+      )
+      await drain(s.t)
+
+      const en = await localeState(s.t, bId, "en")
+      expect(await resolve(s.t, "fr", "/contact")).toEqual({
+        authority: "snapshot_active",
+        disposition: "unclaimed",
+        ...(lifecycle === "trashed" && {
+          selfHeal: {
+            pageId: bId,
+            locale: "en",
+            destinationPath: "/contact",
+            snapshotId: en.currentSnapshotId,
+            publicGeneration: en.publicGeneration,
+          },
+        }),
+      })
+    }
+  )
+
+  test("D03: a page never published in French still self-heals when no withdrawn address owns the path", async () => {
+    const s = await site()
+    const bId = await createEnglishPage(s.owner, "contact")
+    await publish(s, bId, "en")
+    const en = await localeState(s.t, bId, "en")
+
+    expect(await resolve(s.t, "fr", "/contact")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
+      selfHeal: {
+        pageId: bId,
+        locale: "en",
+        destinationPath: "/contact",
+        snapshotId: en.currentSnapshotId,
+        publicGeneration: en.publicGeneration,
+      },
+    })
+  })
+
+  test("D03: an unrelated withdrawn French address leaves never-published fallback intact", async () => {
+    const s = await site()
+    const aId = await createEnglishPage(s.owner, "about-us")
+    await publish(s, aId, "en")
+    await publishTranslated(s, aId, "fr", "a-propos")
+    await withdraw(s, aId, "fr")
+    const bId = await createEnglishPage(s.owner, "contact")
+    await publish(s, bId, "en")
+
+    expect(await resolve(s.t, "fr", "/contact")).toMatchObject({
+      disposition: "unclaimed",
+      selfHeal: { pageId: bId, locale: "en", destinationPath: "/contact" },
+    })
+  })
+
+  test("D03: renamed and published French still self-heals to its new French path", async () => {
+    const s = await site()
+    const pageId = await createEnglishPage(s.owner, "services-2")
+    await publish(s, pageId, "en")
+    await publishTranslated(s, pageId, "fr", "prestations")
+    await publishTranslated(s, pageId, "fr", "prestations-2")
+    const fr = await localeState(s.t, pageId, "fr")
+
+    expect(await resolve(s.t, "fr", "/services-2")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
+      selfHeal: {
+        pageId,
+        locale: "fr",
+        destinationPath: "/prestations-2",
+        snapshotId: fr.currentSnapshotId,
+        publicGeneration: fr.publicGeneration,
+      },
+    })
+    expect(await resolve(s.t, "fr", "/prestations")).toMatchObject({
+      disposition: "historical_redirect",
+      locale: "fr",
+      destinationPath: "/prestations-2",
     })
   })
 

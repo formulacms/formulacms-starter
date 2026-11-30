@@ -124,12 +124,16 @@ function resolveBaselineLinkMarks(
       if (ctx && pageId) {
         const path = ctx.pagePaths[pageId]
         if (path) href = path
+        else if (ctx.publicLinksOnly) {
+          changed = true
+          return null
+        }
       }
       const rel = composeRel({ openInNewTab: target, noFollow, sponsored, ugc })
       changed = true
       return { ...mark, attrs: { ...attrs, href, rel: rel ?? null } }
     })
-    if (changed) output = { ...output, marks }
+    if (changed) output = { ...output, marks: marks.filter((mark) => mark !== null) }
   }
 
   if (Array.isArray(current.content)) {
@@ -198,9 +202,6 @@ function renderMarks(
             {...(rel ? { rel } : {})}
             {...(stringAttr(attrs.title)
               ? { title: stringAttr(attrs.title) }
-              : {})}
-            {...(stringAttr(attrs.pageId)
-              ? { "data-page-id": stringAttr(attrs.pageId) }
               : {})}
           >
             {content}

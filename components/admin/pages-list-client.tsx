@@ -5,9 +5,9 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react"
+import { useQuery, useMutation, usePaginatedQuery, useConvex } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import {
@@ -20,6 +20,7 @@ import {
   type AdminListSearchPage,
   type AdminListSearchResult,
 } from "@/components/admin/contributions/list-search"
+import { pageMenuMembership } from "@/lib/admin/menu-membership"
 import { api } from "@/convex/_generated/api"
 import {
   adminContentTypeSingularMessageKey,
@@ -184,6 +185,7 @@ function PagesListSurface({
   search: AdminListSearchResult<AdminListSearchPage>
 }) {
   const displayError = useCaughtError()
+  const convex = useConvex()
   const adminLocale = useLocale()
   const tList = useTranslations("pages.list")
   const tPages = useTranslations("pages")
@@ -239,9 +241,25 @@ function PagesListSurface({
   )
 
   async function handleArchive(page: SnapshotListPage) {
+    let inLiveMenu: boolean
+    try {
+      inLiveMenu = await convex.query(pageMenuMembership, { pageId: page._id })
+    } catch (err) {
+      toast.error(
+        destructiveRefusalMessage(
+          err,
+          displayError(err, tList("toast.archiveFailed")),
+          { PAGE_HOME_LIFECYCLE_REFUSED: tList("actions.homeNoArchive") }
+        )
+      )
+      return
+    }
     const ok = await confirm({
       title: tList("archiveDialog.title"),
-      description: tList("archiveDialog.description"),
+      description: [
+        tList("archiveDialog.description"),
+        inLiveMenu ? tList("archiveDialog.menuLink") : "",
+      ].filter(Boolean).join("\n"),
       confirmText: tList("actions.archive"),
     })
     if (!ok) return
@@ -278,10 +296,9 @@ function PagesListSurface({
     }
   }
 
-  async function handleMoveToTrash(page: SnapshotListPage) {
+  async function handleMoveToTrash(page: SnapshotListPage, title: string) {
     const ok = await confirm({
-      title: tList("trashDialog.title"),
-      description: tList("trashDialog.description"),
+      title: tList("trashDialog.title", { title }),
       confirmText: tList("trashDialog.confirm"),
       destructive: true,
     })
@@ -296,7 +313,7 @@ function PagesListSurface({
     } catch (err) {
       toast.error(
         destructiveRefusalMessage(err, tList("toast.deleteFailed"), {
-          PAGE_HOME_LIFECYCLE_REFUSED: tList("actions.homeNoArchive"),
+          PAGE_HOME_LIFECYCLE_REFUSED: tList("actions.homeNoTrash"),
           PAGE_SOFT_DELETE_MENU_REFERENCE: tList("toast.menuReference"),
           PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE: tList(
             "toast.publishedPostReference"
@@ -494,7 +511,7 @@ function PagesListSurface({
             homePageId={siteConfig?.homePageId}
             onArchive={(page) => void handleArchive(page)}
             onUnarchive={(page, title) => void handleUnarchive(page, title)}
-            onTrash={(page) => void handleMoveToTrash(page)}
+            onTrash={(page, title) => void handleMoveToTrash(page, title)}
           />
         )}
       </div>

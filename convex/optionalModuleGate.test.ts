@@ -295,10 +295,10 @@ describe("requireOwnerAndOptionalModule (installed catalog and providers)", () =
     expect(await installed(t, "multilingual")).toBe("CMS_MODULE_DISABLED")
   })
 
-  test("required installed modules (email, language) are not gateable", async () => {
+  test("required installed modules (language, system) are not gateable", async () => {
     const t = app()
     await seedCommunityOwner(t, OWNER)
-    for (const moduleId of ["email", "language", "system"]) {
+    for (const moduleId of ["language", "system"]) {
       expect(await installed(t, moduleId), moduleId).toBe(
         "CMS_MODULE_STATE_INVALID"
       )

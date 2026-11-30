@@ -1,3 +1,4 @@
+import { useChecklistTarget } from "../lib/checklist-target"
 import { AlertTriangle, CheckCircle2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import type { PrePublishChecklist, PrePublishChecklistItem } from "../lib/types"
@@ -18,8 +19,11 @@ export function PrePublishChecklistContent({
   const t = useTranslations("editor.prePublish")
   const tContentType = useTranslations("sidebar.contentType")
   const tField = useTranslations("inventory.contentTypes.fieldLabels")
+  const resolveTarget = useChecklistTarget()
   const itemMessage = (item: PrePublishChecklistItem) =>
     translateChecklistItem(item, (key, values) => t(`items.${key}`, values), {
+      block: (item) => resolveTarget(item).fieldLabel,
+      blockType: (type) => resolveTarget({ code: "", severity: "blocker", message: "", params: { blockType: type } }, undefined, t("items.blockType")).label,
       contentType: (type) => {
         const key = adminContentTypeSingularMessageKey(type)
         return key ? tContentType(key) : type

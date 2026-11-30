@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import type { Metadata } from "next"
-import { Toaster } from "sonner"
+import { Toaster } from "@/components/ui/sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 import { fontClassName } from "@/lib/fonts"
 import { HydrationExtensionAttributeCleanup } from "@/components/hydration-extension-attribute-cleanup"
@@ -35,8 +35,16 @@ export default function SimLayout({ children }: { children: ReactNode }) {
           >
             {children}
           </SimIntlProvider>
+          <Toaster
+            richColors
+            closeButton
+            duration={5000}
+            containerAriaLabel={englishMessages.accessibility.notifications}
+            toastOptions={{
+              closeButtonAriaLabel: englishMessages.accessibility.closeToast,
+            }}
+          />
         </ThemeProvider>
-        <Toaster richColors closeButton duration={5000} />
       </body>
     </html>
   )

@@ -31,6 +31,7 @@ registerHooks({
 // (diffs land in a fidelity run folder inside it).
 markLocalStateInUse(process.cwd())
 
+// verifyBlock enforces opener descriptors without title fields and context-bound <PageHeading>.
 const [
   { INSTALLED_BLOCK_TYPES },
   { verifyBlock },

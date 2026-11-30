@@ -4,7 +4,7 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants"
 import { fileURLToPath } from "node:url"
 import {
   allowsLocalIpImageOptimization,
-  convexStorageRemotePatterns,
+  getConvexStorageRemotePatterns,
 } from "./lib/media/next-image-config"
 import {
   getPortableSecurityHeaders,
@@ -40,6 +40,17 @@ const nextConfig: NextConfig = {
   // other loopback names that scripts/lib/dev-server-origin.ts and
   // convex/auth.ts already accept. Development only; `next build` ignores it.
   allowedDevOrigins: ["127.0.0.1", "[::1]"],
+  // `next dev --webpack` drops a compiled page after 60 s without a visit and
+  // keeps 5 pages (Next 16.4 defaults), so an owner moving between admin
+  // screens waits for the same pages to compile again (B210, 2026-11-26: most
+  // of the measured slowness). Keep them for 30 minutes, up to 25 pages.
+  // Development only (docs: next-config-js/onDemandEntries; used by Next's
+  // webpack on-demand entry handler); `next build` and Turbopack ignore it.
+  // webpack dev only; Turbopack uses its own cache.
+  onDemandEntries: {
+    maxInactiveAge: 30 * 60 * 1000,
+    pagesBufferLength: 25,
+  },
   async headers() {
     return [
       {
@@ -49,6 +60,10 @@ const nextConfig: NextConfig = {
     ]
   },
   experimental: {
+    // As-needed proxy rewrites make optimistic route predictions loop prefetches
+    // (vercel/next.js#100431). Remove once #100464 or its successor ships in our
+    // pinned Next and the walk's FR→EN prefetch check passes without this opt-out.
+    optimisticRouting: false,
     // Next only enables the webpack build worker by default when no custom
     // `webpack` callback exists (next/dist/build/index.js: `useBuildWorker =
     // experimental.webpackBuildWorker || (experimental.webpackBuildWorker ===
@@ -97,7 +112,7 @@ const nextConfig: NextConfig = {
     return config
   },
   images: {
-    remotePatterns: convexStorageRemotePatterns,
+    remotePatterns: getConvexStorageRemotePatterns(),
     dangerouslyAllowLocalIP: allowLocalIpImageOptimization,
     // react-doctor-disable-next-line react-doctor/active-static-asset
     dangerouslyAllowSVG: true,

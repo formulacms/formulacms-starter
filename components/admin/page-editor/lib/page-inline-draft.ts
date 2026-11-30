@@ -2,7 +2,10 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { TitleWriteReport } from "@/convex/lib/richtext/write"
 import { toFieldShape, mergeRemovedLinks } from "@/convex/lib/richtext/shape"
-import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
+import {
+  resolveFieldContract,
+  type FieldContract,
+} from "@/convex/lib/richtext/contracts"
 import { validate } from "convex-helpers/validators"
 import { type Primitive, type Block } from "@/convex/lib/blocks"
 import { isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
@@ -130,6 +133,18 @@ export function isInPlacePlainText(descriptor: Primitive | undefined) {
   )
 }
 
+/** Contracts handled by the shared preview editor and its guarded write path. */
+export function isPreviewEditableContract(
+  contract: FieldContract | undefined
+): contract is FieldContract {
+  return (
+    contract === "title" ||
+    contract === "inline" ||
+    contract === "basic" ||
+    contract === "full"
+  )
+}
+
 /**
  * A plain line a preview edit may write: one line, within its max length. A
  * stored value already over the limit may still shrink, as in the editor.
@@ -214,8 +229,7 @@ export function capturePageField(
   if (
     !descriptor ||
     (!plain && descriptor.kind !== "richText") ||
-    (!plain &&
-      !["inline", "title", "basic"].includes(contract?.contract ?? "")) ||
+    (!plain && !isPreviewEditableContract(contract?.contract)) ||
     typeof value !== "string"
   )
     return refuse(
@@ -223,8 +237,7 @@ export function capturePageField(
         ? "field descriptor is missing"
         : !plain && descriptor.kind !== "richText"
           ? "field descriptor is neither rich text nor one-line plain text"
-          : !plain &&
-              !["inline", "title", "basic"].includes(contract?.contract ?? "")
+          : !plain && !isPreviewEditableContract(contract?.contract)
             ? "field descriptor does not support preview editing"
             : "field value is not a string"
     )

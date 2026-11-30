@@ -1,6 +1,7 @@
 import { blockProfileAny, blockProfile } from "@/test-utils/block-profile"
 import { createTranslator } from "next-intl"
 import { expect, test } from "vitest"
+import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import {
   adminFieldMetadata,
@@ -11,9 +12,11 @@ import {
 import {
   INSTALLED_BLOCK_TYPES,
   blockDefs,
+  button,
   text,
   type Primitive,
 } from "@/convex/lib/blocks"
+import { walkDef } from "@/convex/lib/blocks/walk"
 import { authorContentType } from "@/convex/lib/contentTypes/author"
 import { postContentType } from "@/convex/lib/contentTypes/post"
 import { BLOCK_METADATA } from "@/lib/blocks/builder"
@@ -178,7 +181,73 @@ test("development caption localization keeps synthetic host/deployment identitie
   ).toBeNull()
 })
 
-test.each(["contact-form", "site-search", "cta-band"])(
+test.each(["site-search", "cta-band"])(
   "parked %s has no authoring metadata",
   (type) => expect(adminBlockMetadata(type, t)).toBeUndefined()
 )
+
+const KEPT_BLOCKS = ["hero-with-image", "rich-text-body", "contact-form"] as const
+const frFields: Record<string, string> = fr.metadata.fields
+test.each(KEPT_BLOCKS)(
+  "every %s field the editor labels has a French label in the French admin",
+  blockProfile(KEPT_BLOCKS),
+  (type) => {
+    const def: { primary: Primitive; items?: Primitive } = blockDefs[type]
+    const fields: { name: string; def: Primitive }[] = []
+    const collect = (root: Primitive, path?: string) =>
+      walkDef(root, ({ def, path, key }) => {
+        if (path) fields.push({ name: key, def })
+      }, { path })
+    collect(def.primary)
+    // Button rows render through ButtonsEditor, which carries its own copy.
+    if (def.items && (def.items.config.item as Primitive) !== button)
+      collect(def.items, "items")
+    expect(fields.length).toBeGreaterThan(0)
+    const untranslated = fields
+      .filter(({ name }) => !frFields[name])
+      .map(({ name }) => name)
+    expect(untranslated).toEqual([])
+    for (const { name, def } of fields)
+      expect(adminFieldMetadata(def, name, t).label).toBe(frFields[name])
+  }
+)
+test("every English field label has a French label", () => {
+  expect(
+    Object.keys(en.metadata.fields).filter((key) => !(key in frFields))
+  ).toEqual([])
+})
+const frBlocks: Record<string, { label: string; description: string }> =
+  fr.metadata.blocks
+const SHIPPED_BLOCKS = [
+  "contact-form",
+  "faq-simple",
+  "features-icon-grid",
+  "hero-agency",
+  "hero-with-image",
+  "rich-text-body",
+] as const
+test.each(
+  SHIPPED_BLOCKS.flatMap((type) =>
+    (["system", "user"] as const).map((origin) => [type, origin] as const)
+  )
+)(
+  "unchanged %s copy translates for %s origin",
+  blockProfile(SHIPPED_BLOCKS),
+  (type, origin) => {
+    const localized = adminBlockMetadata(type, t, {
+      ...BLOCK_METADATA[type]!,
+      origin,
+    })!
+    expect(localized.label).toBe(frBlocks[type]!.label)
+    expect(localized.description).toBe(frBlocks[type]!.description)
+  }
+)
+test("a renamed user-origin block keeps the owner label and translates its untouched description", blockProfile(["contact-form"]), () => {
+  const localized = adminBlockMetadata("contact-form", t, {
+    ...BLOCK_METADATA["contact-form"]!,
+    origin: "user",
+    label: "Write to us",
+  })!
+  expect(localized.label).toBe("Write to us")
+  expect(localized.description).toBe(frBlocks["contact-form"]!.description)
+})

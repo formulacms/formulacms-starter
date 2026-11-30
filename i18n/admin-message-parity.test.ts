@@ -10,8 +10,8 @@ const SHIPPED_NAMESPACES = [
   ["common"],
   ["editor", "page", "tabs"],
   ["editor", "prePublish"],
-  ["editor", "designSystem", "publicFont"],
   ["editor", "pageSave"],
+  ["editor", "richText", "toolbar"],
   ["blocks"],
 ] as const
 
@@ -44,6 +44,11 @@ function placeholders(text: string): string[] {
 }
 
 describe("shipped admin messages", () => {
+  test("omits the removed public font picker messages in both locales", () => {
+    expect(en).not.toHaveProperty("editor.designSystem.publicFont")
+    expect(fr).not.toHaveProperty("editor.designSystem.publicFont")
+  })
+
   for (const path of SHIPPED_NAMESPACES) {
     test(`French carries every ${path.join(".")} key with the same placeholders`, () => {
       const english = leaves(namespace(en, path))

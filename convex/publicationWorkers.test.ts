@@ -547,7 +547,7 @@ describe("F08c required revalidation worker", () => {
     )
     expect(sitemapStart).toBeGreaterThan(0)
     // PERMANENT-DELETE keeps its own self-rescheduling worker section; its
-    // only target is the purge step.
+    // targets are the purge step and the bounded redirect-only continuation.
     const purgeStart = publicationSource.indexOf(
       "// ─── PERMANENT-DELETE: purge of trashed Pages"
     )
@@ -563,15 +563,19 @@ describe("F08c required revalidation worker", () => {
       ),
     ].map((match) => match[1])
     expect(new Set(purgeTargets)).toEqual(
-      new Set(["internal.cms.publication.runPagePurgeStep"])
+      new Set(["internal.cms.publication.runPagePurgeStep", "internal.cms.publication.drainQueuedPageRedirects"])
     )
     const publication =
       publicationSource.slice(0, purgeStart) +
       publicationSource.slice(purgeEnd, sitemapStart)
     const sitemap = publicationSource.slice(sitemapStart)
     const schedulerCalls = publication.match(/scheduler\.run(?:After|At)\(/g)
-    // The one revalidation-intent helper schedules the immediate drain.
-    expect(schedulerCalls).toHaveLength(1)
+    // Publication intents and structural menu changes schedule their existing revalidation workers.
+    expect(schedulerCalls).toHaveLength(2)
+    expect(new Set([...publication.matchAll(/scheduler\.run(?:After|At)\(\s*0,\s*(internal\.[\w.]+)/g)].map((match) => match[1]))).toEqual(new Set([
+      "internal.cms.revalidate.drainPublicationRevalidationIntents",
+      "internal.cms.revalidate.revalidateMenus",
+    ]))
     expect(publication).toContain(
       "internal.cms.revalidate.drainPublicationRevalidationIntents"
     )

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { useQuery } from "convex/react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import {
   setContentTypeArchivedAction,
@@ -133,7 +133,7 @@ export function ContentTypeLifecyclePanel({
           onClick={() => void toggleArchived()}
           disabled={!ready || !canArchive || pending}
           title={
-            !canArchive
+            owner === null
               ? t("permissionTitle")
               : !ready
                 ? t("loadingTitle")
@@ -155,7 +155,7 @@ export function ContentTypeLifecyclePanel({
               ? t("restore")
               : t("archive")}
         </Button>
-        {!canArchive && (
+        {owner === null && (
           <p className="text-xs text-muted-foreground">
             {t("permissionDescription")}
           </p>

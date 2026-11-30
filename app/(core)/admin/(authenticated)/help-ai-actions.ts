@@ -6,6 +6,7 @@ import "server-only"
 import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
 import { AGENTS } from "@/convex/lib/agents/registry"
+import { setupRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
 import {
   buildHelpGenerationInput,
   parseHelpGenerationOutput,
@@ -65,6 +66,7 @@ export type HelpChatAnswer =
       category: GenerationErrorCategory | "OTHER"
       /** A local tool was chosen for this question (its own notices apply). */
       localTool: boolean
+      recovery?: AssistantRecovery
     }
 
 export type HelpQuestionArgs = {
@@ -409,10 +411,12 @@ export async function askHelp(args: HelpQuestionArgs): Promise<HelpChatAnswer> {
     return { ok: true, answer: await answerHelp(args, seen) }
   } catch (error) {
     const category = helpFailureCategory(error)
+    const recovery = setupRecovery(error)
     return {
       ok: false,
-      category,
-      localTool: seen.localTool || error instanceof LocalToolRefusedError,
+      category: recovery ? "CONFIG_MISSING" : category,
+      localTool: seen.localTool || error instanceof LocalToolRefusedError || recovery?.provider === "claude" || recovery?.provider === "codex",
+      ...(recovery ? { recovery } : {}),
     }
   }
 }

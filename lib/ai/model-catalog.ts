@@ -19,7 +19,6 @@ import {
 } from "./execution-contract"
 import {
   isOpenRouterAliasOrBatch,
-  OPENROUTER_PORTABLE_EFFORTS,
   type OpenRouterFeedModel,
 } from "./openrouter-catalog"
 import {
@@ -241,12 +240,12 @@ export function isOpenAiTextModel(id: string, ownedBy: unknown): boolean {
 }
 
 /** OpenAI `GET /v1/models`: only `id`, `created`, `owned_by`, `shutdown_date`. */
-export function parseOpenAiModels(value: unknown): VendorModel[] {
+export function parseOpenAiModels(value: unknown, options: { includeAll?: boolean } = {}): VendorModel[] {
   const models = new Map<string, VendorModel>()
   for (const raw of rowsOf(value, "OpenAI")) {
     if (!isRecord(raw)) continue
     const modelId = text(raw.id)
-    if (!modelId || models.has(modelId) || !isOpenAiTextModel(modelId, raw.owned_by))
+    if (!modelId || models.has(modelId) || (!options.includeAll && !isOpenAiTextModel(modelId, raw.owned_by)))
       continue
     const created = positiveInteger(raw.created)
     // Documented as a date; a Unix-seconds number is accepted defensively.
@@ -354,7 +353,8 @@ function vendorCapability(
   if (!row?.inputModalities || row.structuredOutput === undefined) return undefined
   if (row.effortControl === "none")
     return effortCapability(row.inputModalities, row.structuredOutput, null, undefined)
-  if (row.effortControl !== "effort" || !row.efforts?.length) return undefined
+  if (row.effortControl !== "effort" || !row.efforts?.length)
+    return effortCapability(row.inputModalities, row.structuredOutput, null, undefined)
   return effortCapability(row.inputModalities, row.structuredOutput, row.efforts, defaultEffort)
 }
 
@@ -364,7 +364,7 @@ function openRouterFill(row: OpenRouterRow | undefined): ApiModelCapability | un
   if (!row || row.hasReasoning === undefined) return undefined
   if (!row.hasReasoning)
     return effortCapability(row.inputModalities, row.structuredOutput, null, undefined)
-  if (!row.vendorEfforts?.length) return undefined
+  if (!row.vendorEfforts?.length) return effortCapability(row.inputModalities, row.structuredOutput, null, undefined)
   return effortCapability(row.inputModalities, row.structuredOutput, row.vendorEfforts, row.defaultEffort)
 }
 
@@ -419,14 +419,16 @@ export function buildCatalogModel(input: BuildCatalogModelInput): CatalogModel {
     capability = openRouterFill(row)
     if (capability) capabilitySource = "openrouter"
   }
-  const efforts =
-    capability?.reasoning.kind === "effort" ? capability.reasoning.supportedEfforts : []
-  const defaultEffort =
-    committed?.reasoning.kind === "effort"
-      ? committed.reasoning.providerDefault
-      : row?.defaultEffort && efforts.includes(row.defaultEffort)
-        ? row.defaultEffort
-        : null
+  if (capability && vendorRow && provider === "anthropic") {
+    const declared = vendorRow.effortControl === "effort" ? vendorRow.efforts ?? [] : []
+    const directDefault = committed?.reasoning.kind === "effort" ? committed.reasoning.providerDefault : row?.defaultEffort
+    capability = {
+      ...capability,
+      reasoning: declared.length ? effortCapability(capability.inputModalities, capability.structuredOutput, declared, directDefault).reasoning
+        : { kind: "unsupported" },
+    }
+  }
+  const defaultEffort = capability?.reasoning.kind === "effort" ? capability.reasoning.providerDefault : null
 
   const committedPrice = DIRECT_PRICES[key(provider, model)]
   const filledPrice =
@@ -492,13 +494,10 @@ function openRouterEntry(
       listed: "absent",
     }
   }
-  // Portable efforts only (the parser stores no others), so the OpenRouter
-  // menus and checks never offer an effort a model may not accept.
-  const efforts = row.reasoningEfforts.filter((effort) =>
-    (OPENROUTER_PORTABLE_EFFORTS as readonly ReasoningEffort[]).includes(effort)
-  )
-  const defaultEffort =
-    row.defaultEffort && efforts.includes(row.defaultEffort) ? row.defaultEffort : "medium"
+  // The provider declaration is authoritative, including the empty list.
+  const efforts = (row.vendorEfforts ?? []).filter((effort) => !(row.reasoningMandatory && effort === "none"))
+  const defaultEffort = row.defaultEffort && efforts.includes(row.defaultEffort)
+    ? row.defaultEffort : efforts.includes("medium") ? "medium" : efforts[0]
   const price =
     row.syncedAt === undefined ? undefined : openRouterPriceQuote({ ...row, syncedAt: row.syncedAt })
   const family = familyFromName(row.name)
@@ -508,15 +507,14 @@ function openRouterEntry(
     name: row.name,
     ...(family ? { family } : {}),
     ...(row.releasedAt === undefined ? {} : { releasedAt: row.releasedAt }),
-    // Portable efforts, as today, so the OpenRouter menus do not change.
-    capability: effortCapability(
+    ...(row.textOutput === false || row.aliasOrBatch ? {} : { capability: effortCapability(
       row.inputModalities,
       row.structuredOutput,
       efforts.length > 0 ? efforts : null,
       defaultEffort
-    ),
+    ) }),
     capabilitySource: "vendor",
-    defaultEffort: efforts.length > 0 ? defaultEffort : null,
+    defaultEffort: defaultEffort ?? null,
     lifecycle: row.expiresAt === undefined ? "active" : "deprecated",
     ...(row.expiresAt === undefined ? {} : { retiresAt: row.expiresAt }),
     listed: hasLiveList ? "live" : "bundled",
@@ -649,6 +647,12 @@ export const BUNDLED_CATALOG_ENTRIES: readonly CatalogModel[] = [
           structuredOutput: entry.structuredOutput,
           reasoningEfforts:
             entry.reasoning.kind === "effort" ? [...entry.reasoning.supportedEfforts] : [],
+          // Preserve explicit committed declarations at this internal adapter.
+          // Live rows still require the provider's own declaration.
+          ...(entry.reasoning.kind === "effort" ? {
+            vendorEfforts: [...entry.reasoning.supportedEfforts],
+            defaultEffort: entry.reasoning.providerDefault,
+          } : {}),
           // Release and expiration dates from the feed, so the fallback orders
           // newest first and retires a model on its announced date.
           ...(entry.releasedAt === undefined ? {} : { releasedAt: entry.releasedAt }),

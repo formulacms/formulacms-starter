@@ -102,8 +102,11 @@ export function BlockImage({
   sizes,
   fieldPath,
   ctx,
+  placeholder = false,
 }: {
   image: ImageField | undefined
+  /** Admin preview of an unreplaced placeholder image (kit only). */
+  placeholder?: boolean
   className?: string
   /** Meaningful fallback for content images when the stored alt is blank. */
   altFallback?: string
@@ -156,6 +159,7 @@ export function BlockImage({
     <img
       {...imageProps}
       alt={alt}
+      data-placeholder-image={placeholder ? "true" : undefined}
       className={cn(
         !optimized && !presentation.wrapped && "h-auto max-w-full",
         presentation.optimizedFill && "absolute inset-0 size-full",

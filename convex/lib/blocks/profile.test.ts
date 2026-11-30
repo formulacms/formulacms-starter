@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest"
 import { assertBlockProfileContent } from "./profile"
 
 describe("installed block profile blockers", () => {
-  test.each(["contact-form", "site-search", "cta-band"])(
+  test.each(["site-search", "cta-band"])(
     "the current profile refuses both stored and incoming %s content",
     (type) => {
       const content = {

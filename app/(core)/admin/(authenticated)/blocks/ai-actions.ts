@@ -35,6 +35,7 @@ import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import { resolveBlockCreatorSelection } from "@/lib/blocks/authoring/creator-selection"
+import { assistantProviderName, assistantRecovery, setupRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
 import { readBlockModelSourceRevision } from "@/lib/blocks/authoring/model-source-revision"
 import {
   extractAuthorResult,
@@ -102,7 +103,7 @@ async function assertProposedContentModel(specJson: string): Promise<void> {
 // The Block creator's saved settings (Convex, owner-only, AI module on).
 async function readBlockCreatorSettings() {
   try {
-    return await fetchAuthQuery(api.cms.aiSettings.blockCreator, {})
+    return await fetchAuthQuery(api.cms.aiSettings.blockCreator, { runtime: true })
   } catch (error) {
     if (moduleFailureState(error) === "off") {
       throw new Error("AI is not enabled. You can enable it here.")
@@ -132,13 +133,25 @@ const STEP_PHASES = {
 // default is no longer offered: `resolveLocalApiTuple`). It fails closed when the AI module is off or the
 // chosen provider has no key; it never switches to another provider on its
 // own. The saved Instructions apply to both.
+// A setup refusal crosses the Server Action boundary as its message only (a
+// structured error loses its data there), so it leaves as the exact recovery
+// text in the owner's admin language.
+async function setupRefusal(recovery: AssistantRecovery): Promise<Error> {
+  const { getTranslations } = await import("next-intl/server")
+  const t = await getTranslations("settings.aiScreen")
+  return new Error(t(`recovery.${recovery.action}`, { provider: t(`names.${assistantProviderName(recovery.provider)}`) }))
+}
+
 async function prepareBlockCreatorRun(
   profile: BlockCreatorProfile
 ): Promise<BlockCreatorRun> {
   assertLocalDevelopment("Block authoring in the admin")
   const phase = STEP_PHASES[profile]
   const { resolveLocalAiRoute } = await import("../pages/local-ai-routing")
-  const route = await resolveLocalAiRoute(profile)
+  const route = await resolveLocalAiRoute(profile).catch(async (error: unknown) => {
+    const recovery = setupRecovery(error)
+    throw recovery ? await setupRefusal(recovery) : error
+  })
   const saved = await readBlockCreatorSettings()
   const request = (step: Parameters<BlockCreatorRun>[0]) => ({
     instructions: prependAssistantInstructions(
@@ -151,15 +164,18 @@ async function prepareBlockCreatorRun(
     phase,
   })
   if (route.engine === "claude" || route.engine === "codex") {
+    const { resolveLocalBlockCreatorReadiness } = await import(
+      "@/lib/ai/local-block-creator-readiness.server"
+    )
+    const readiness = await resolveLocalBlockCreatorReadiness({
+      engine: route.engine, model: route.model, effort: route.effort,
+    })
+    if (!readiness.ready) throw await setupRefusal(readiness.recovery)
     const { runBlockCreatorStepOnLocalTool } = await import("./ai-local-tool")
-    const tool = {
-      engine: route.engine,
-      ...(route.model !== undefined ? { model: route.model } : {}),
-      ...(route.effort !== undefined ? { effort: route.effort } : {}),
-    }
-    return (step) => runBlockCreatorStepOnLocalTool(tool, request(step))
+    return (step) => runBlockCreatorStepOnLocalTool(readiness.choice, request(step))
   }
 
+  if (saved.provider && !saved.tuple) throw await setupRefusal(assistantRecovery({ provider: saved.provider, word: "ready", modelRequired: true }))
   const selection = resolveBlockCreatorSelection(
     saved.tuple,
     localProviderKeyPresenceNow()

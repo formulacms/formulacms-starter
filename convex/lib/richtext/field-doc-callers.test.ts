@@ -76,11 +76,10 @@ describe("field document callers", () => {
     }
   })
 
-  test("the installed Hero sample title is strict for its descriptor role", blockProfile([]), () => {
-    const sample = createSampleBlock("hero-with-image")
-    const titleField = (blockDefs["hero-with-image"].primary.config.fields as Record<string, { config: RichTextContractConfig }>).title
-    expect(titleField).toBeDefined()
-    expect(validateStrict(resolveFieldContract(titleField!.config), sample.primary.title)).toEqual({ ok: true })
+  test("the installed section sample heading is strict for its descriptor role", blockProfile([]), () => {
+    const sample = createSampleBlock("features-icon-grid")
+    const titleField = blockDefs["features-icon-grid"].primary.config.fields.heading
+    expect(validateStrict(resolveFieldContract(titleField.config), sample.primary.heading)).toEqual({ ok: true })
   })
 
   test("synthesizes no-preview nested rich text and accepts its canonical write", blockProfile([]), () => {

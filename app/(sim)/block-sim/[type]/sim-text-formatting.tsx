@@ -1,4 +1,5 @@
 "use client"
+import { useTranslations } from "next-intl"
 import {
   Bold,
   Strikethrough,
@@ -69,6 +70,7 @@ export function SimTypographyBadge() {
 }
 
 export function SimTextFormatting() {
+  const t = useTranslations("accessibility")
   const { activeText, mode, formatSample } = useVisualTweak()
   if (!activeText || activeText.field.contract === "plain" || mode !== "edit")
     return null
@@ -121,6 +123,7 @@ export function SimTextFormatting() {
               </Button>
             </PopoverTrigger>
             <PopoverContent
+              aria-label={t("textFormatting")}
               align="start"
               className="w-auto max-w-[calc(100vw-2rem)] p-2"
               onMouseDownCapture={preventFocus}

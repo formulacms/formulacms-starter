@@ -55,14 +55,11 @@ export function MenuTargetField({
   const validation = useMenuValidation()
   const key = validationKey ?? fieldId
   const [localType, setLocalType] = useState<TargetType>(value?.type ?? "none")
-  const [blurred, setBlurred] = useState(false)
   const activeType = panelSelected
     ? "panel"
     : (validation.intents[key] ?? localType)
-  const code =
-    activeType === "panel" ? undefined : targetError(value, activeType)
-  const showError =
-    code && (validation.attempt > 0 || (code === "url" && blurred))
+  const code = activeType === "panel" ? undefined : targetError(value, activeType, validation.siteUrl)
+  const showError = code && (code === "url" || validation.attempt > 0)
   const errorId = `${fieldId}-error`
   // New tab does nothing for phone and email links, even while typed.
   const isContactLink =
@@ -87,7 +84,6 @@ export function MenuTargetField({
       return
     }
     setLocalType(type)
-    setBlurred(false)
     validation.setIntent(key, type)
     if (type === "none") onChange(undefined)
     else if (type === "external")
@@ -97,6 +93,10 @@ export function MenuTargetField({
           : { type: "external", url: "", openInNewTab: true }
       )
     else onChange(value?.type === "internal" ? value : undefined)
+  }
+
+  if (!canEditTarget && value?.type === "internal") {
+    return <LinkPagePicker value={value.pageId} onChange={() => {}} locale={locale} readOnly publishedOnly />
   }
 
   return (
@@ -144,12 +144,13 @@ export function MenuTargetField({
         )}
       </TabsList>
       {onSelectPanel && (
-        <TabsContent value="panel" className="mt-4">
+        <TabsContent value="panel" className="mt-4" tabIndex={-1}>
           {panelContent}
         </TabsContent>
       )}
 
       <TabsContent
+        tabIndex={-1}
         value="internal"
         className="mt-4 space-y-1"
         data-menu-field={key}
@@ -200,36 +201,19 @@ export function MenuTargetField({
       </TabsContent>
 
       <TabsContent
+        tabIndex={-1}
         value="external"
-        className="mt-4 space-y-2"
+        className="mt-4 flex flex-col gap-2"
+        data-invalid={Boolean(showError)}
         data-menu-field={key}
       >
-        <label htmlFor={`${fieldId}-url`} className="text-sm font-medium">
-          {t("externalUrl")}
-        </label>
-        <Input
-          id={`${fieldId}-url`}
-          onBlur={() => setBlurred(true)}
-          aria-invalid={Boolean(showError)}
-          aria-describedby={showError ? errorId : undefined}
-          className={showError ? "border-destructive" : undefined}
-          value={value?.type === "external" ? value.url : ""}
-          onChange={(event) =>
-            onChange({
-              type: "external",
-              url: event.target.value,
-              openInNewTab:
-                value?.type === "external" ? value.openInNewTab : true,
-            })
-          }
-          placeholder={t("externalUrlPlaceholder")}
+        <MenuAddressField
+          value={value?.type === "external"
+            ? value
+            : { type: "external", url: "", openInNewTab: true }}
+          onChange={onChange}
           disabled={!canEditTarget}
         />
-        {showError && (
-          <p id={errorId} role="alert" className="text-xs text-destructive">
-            {t("urlError")}
-          </p>
-        )}
         {!isContactLink && (
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -239,8 +223,9 @@ export function MenuTargetField({
               }
               onChange={(event) =>
                 onChange({
-                  type: "external",
-                  url: value?.type === "external" ? value.url : "",
+                  ...(value?.type === "external"
+                    ? value
+                    : { type: "external", url: "" }),
                   openInNewTab: event.target.checked,
                 })
               }
@@ -253,12 +238,59 @@ export function MenuTargetField({
       </TabsContent>
 
       {allowEmpty && (
-        <TabsContent value="none" className="mt-4">
+        <TabsContent value="none" className="mt-4" tabIndex={-1}>
           <p className="text-sm text-muted-foreground">
             {t("noTargetConfigured")}
           </p>
         </TabsContent>
       )}
     </Tabs>
+  )
+}
+
+/** Shared address control for the structure editor and translated text editors. */
+export function MenuAddressField({
+  value,
+  onChange,
+  locale,
+  disabled = false,
+}: {
+  value: Extract<Target, { type: "external" }>
+  onChange: (value: Extract<Target, { type: "external" }>) => void
+  // Present only for a non-default language. Empty means inherit shared url.
+  locale?: string
+  disabled?: boolean
+}) {
+  const t = useTranslations("menus.link")
+  const id = useId()
+  const validation = useMenuValidation()
+  const address = locale ? value.localizedUrls?.[locale] ?? "" : value.url
+  const invalid =
+    !(locale && address.trim() === "") &&
+    Boolean(targetError({ ...value, url: address, localizedUrls: undefined }, undefined, validation.siteUrl))
+  const errorId = `${id}-error`
+  return (
+    <div className="flex flex-col gap-2" data-invalid={invalid}>
+      <label htmlFor={id} className="text-sm font-medium">{t("externalUrl")}</label>
+      <Input
+        id={id}
+        value={address}
+        onChange={(event) => onChange(locale
+          ? {
+              ...value,
+              localizedUrls: { ...value.localizedUrls, [locale]: event.target.value },
+            }
+          : { ...value, url: event.target.value })}
+        placeholder={locale ? value.url : t("externalUrlPlaceholder")}
+        disabled={disabled}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? errorId : undefined}
+        spellCheck={false}
+        autoComplete="off"
+      />
+      {invalid && (
+        <p id={errorId} role="alert" className="text-xs text-destructive">{t("urlError")}</p>
+      )}
+    </div>
   )
 }

@@ -1,5 +1,8 @@
 import { ConvexError } from "convex/values"
-import { hasValidBlockOccurrencePresentation } from "./occurrencePresentation"
+import {
+  hasValidBlockOccurrencePresentation,
+  isStableBlockPresentationId,
+} from "./occurrencePresentation"
 import {
   resolveBlockPresentation,
   type BlockPresentationCatalog,
@@ -40,6 +43,26 @@ export function hasExplicitBlockPresentations(
       ({ value }) => value.presentationIdV1 !== undefined
     )
   )
+}
+
+/**
+ * New copies cannot assign a retired catalog ID. Drop only well-formed missing
+ * choices from the copy; malformed and archived choices still reach admission.
+ * Never mutate the source occurrence or its content.
+ */
+export function copyBlockWithAvailablePresentation<
+  T extends { type: string; presentationIdV1?: unknown },
+>(block: T, catalog: BlockPresentationCatalog): T {
+  if (
+    !isStableBlockPresentationId(block.presentationIdV1) ||
+    catalog.entries.some(
+      (entry) => entry.type === block.type && entry.id === block.presentationIdV1
+    )
+  )
+    return { ...block }
+  const copy = { ...block }
+  delete copy.presentationIdV1
+  return copy
 }
 
 export type BlockPresentationMutationOptions = {

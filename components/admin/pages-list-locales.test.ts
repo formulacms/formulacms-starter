@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest"
 import { ConvexError } from "convex/values"
 import {
   firstTitle,
+  duplicateOpeningLocale,
   openingLanguage,
   pageMatchesStatus,
   rowAddress,
   rowStatus,
   siteLocaleOrder,
+  titledRowLanguage,
 } from "./pages-list-locales"
 import { hasErrorCode, rowErrorKind } from "./pages-list-errors"
 
@@ -47,6 +49,34 @@ describe("per-language list logic", () => {
     expect(rowStatus(page, "fr")).toBe("notTranslated")
     expect(rowStatus(page, "de")).toBe("notTranslated")
     expect(rowStatus({}, "en")).toBe("notTranslated")
+  })
+
+  it("chooses one titled row language: admin, default, then the first available", () => {
+    const page = {
+      locales: [
+        locale("es", "draft", { title: "Otro" }),
+        locale("en", "published", { title: "About us" }),
+        locale("fr", "draft", { title: "À propos" }),
+      ],
+    }
+    expect(titledRowLanguage(page, "fr", "en")).toBe("fr")
+    expect(titledRowLanguage(page, "de", "en")).toBe("en")
+    expect(titledRowLanguage(page, "de", "it")).toBe("es")
+    expect(
+      titledRowLanguage(
+        {
+          locales: [
+            locale("fr", "draft", { title: "  " }),
+            ...page.locales.slice(0, 2),
+          ],
+        },
+        "fr",
+        "en"
+      )
+    ).toBe("en")
+    expect(
+      titledRowLanguage({ locales: [locale("en", "draft")] }, "fr", "en")
+    ).toBe("en")
   })
 
   it("a Not translated row borrows the first translated site language's title", () => {
@@ -139,5 +169,24 @@ describe("row refusal codes", () => {
     expect(rowErrorKind(new Error("boom"))).toBeNull()
     expect(rowErrorKind("PAGE_ANCESTRY_IN_USE")).toBeNull()
     expect(hasErrorCode(new Error("x"), "PAGE_ANCESTRY_IN_USE")).toBe(false)
+  })
+})
+
+describe("Duplicate opening language", () => {
+  const saved = { locales: [
+    { locale: "de", state: "draft" },
+    { locale: "en", state: "published" },
+    { locale: "fr", state: "not_translated", draftGeneration: 2 },
+  ] }
+  it("keeps a saved requested language, otherwise prefers the saved default", () => {
+    expect(duplicateOpeningLocale(saved, "de", "en")).toBe("de")
+    expect(duplicateOpeningLocale(saved, "fr", "en")).toBe("en")
+  })
+  it("falls back to the first saved language when the default is absent", () => {
+    expect(duplicateOpeningLocale(saved, "fr", "fr")).toBe("de")
+    expect(duplicateOpeningLocale({ locales: [{ locale: "en", draftGeneration: 1 }] }, "fr", "en")).toBe("en")
+  })
+  it("leaves an empty page to the server’s explicit saved-content refusal", () => {
+    expect(duplicateOpeningLocale({ locales: [] }, "fr", "en")).toBe("fr")
   })
 })

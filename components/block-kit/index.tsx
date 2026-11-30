@@ -2,8 +2,11 @@ import type { ReactElement, ReactNode } from "react"
 import { createElement } from "react"
 import type { GenericValidator, Infer } from "convex/values"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
-import { isPrimitiveValueEmpty } from "@/convex/lib/blocks/primitives"
-import type { ButtonField, ImageField } from "@/convex/lib/blocks"
+import {
+  isPrimitiveValueEmpty,
+  PLACEHOLDER_IMAGE_URL,
+} from "@/convex/lib/blocks/primitives"
+import type { Block, ButtonField, ImageField } from "@/convex/lib/blocks"
 import type { ImageFrame } from "@/lib/media/image-presentation"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 import {
@@ -28,6 +31,7 @@ import {
   type BlockFieldOutline,
   type OutlineField,
 } from "@/lib/blocks/page-outline"
+import { HeadingSlot } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
 export { Accordion, type AccordionRow } from "./accordion"
 
@@ -39,6 +43,7 @@ type StampProps = {
 
 export type BlockDescriptor = {
   type?: string
+  opensPage?: boolean
   primary: Primitive<
     GenericValidator,
     "group",
@@ -310,12 +315,13 @@ function kitFieldOutline<D extends BlockDescriptor>(
   if (fields.descriptor.items) walk(fields.descriptor.items, "items")
   if (!ctx?.outline && !Object.keys(declared).length) return undefined
   const errors = validateOutlineDescriptor({
-    canOpenPage: false,
+    opensPage: fields.descriptor.opensPage === true,
     fields: { ...ctx?.outline?.fields, ...declared },
   })
   if (errors.length) throw new Error(errors.join("; "))
   return {
     base: ctx?.outline?.base ?? 2,
+    pageHeading: ctx?.outline?.pageHeading,
     block: fields.block,
     fields: { ...ctx?.outline?.fields, ...declared },
   }
@@ -368,6 +374,64 @@ function previewField(
         kind: field.descriptor.kind,
         rendered,
       })
+    : rendered
+}
+
+/** The occurrence a host-rendered page Heading hands to the admin preview. */
+export const PAGE_HEADING_HOST_OCCURRENCE = {
+  id: "page",
+  type: "page",
+  enabled: true,
+  primary: {},
+} as unknown as Block
+
+/** Page-owned title, projected only into the opening occurrence (or a section sample). */
+export function PageHeading({
+  ctx,
+  outline = ctx.outline,
+  className,
+  id,
+}: {
+  ctx: BlockRenderContext
+  outline?: Pick<BlockFieldOutline, "base" | "pageHeading">
+  className?: string
+  id?: string
+}): ReactElement | null {
+  const value = outline?.pageHeading
+  if (!value || !isOutlineFieldVisible(value)) return null
+  // Outside any block (no opener), the admin preview still edits it in place
+  // through the same occurrence interception the blocks use.
+  if (ctx.previewBlock && !ctx.previewRichText)
+    return ctx.previewBlock(PAGE_HEADING_HOST_OCCURRENCE, (inner) => (
+      <PageHeading ctx={inner} outline={outline} className={className} id={id} />
+    )) as ReactElement
+  const resolved = resolveFieldContract({ contract: "title" })
+  const rendered = HeadingSlot({
+    level: outline!.base,
+    className,
+    id,
+    ...(ctx.previewBlock || ctx.previewRichText
+      ? {
+          "data-preview-field": "page.heading",
+          "data-preview-inline-contract": "title",
+        }
+      : {}),
+    children: (
+      <RichTextContent
+        value={toFieldShape(resolved, value).value}
+        profile="inline"
+      />
+    ),
+  })
+  return ctx.previewRichText
+    ? (ctx.previewRichText({
+        fieldPath: "page.heading",
+        value,
+        profile: "inline",
+        contract: "title",
+        className: className ?? "",
+        rendered,
+      }) as ReactElement)
     : rendered
 }
 
@@ -549,10 +613,24 @@ export function KitImage<D extends BlockDescriptor>({
 }): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
-  if (!field || fields.isEmpty(path)) return null
+  if (!field) return null
+  // A placeholder counts as empty (Publish refuses it), so public renders show
+  // nothing. Admin previews show the placeholder image itself, so the owner
+  // sees an image to replace instead of a blank area.
+  const placeholder =
+    fields.isEmpty(path) &&
+    Boolean(ctx?.isPreview || ctx?.previewKitBlock) &&
+    typeof field.value === "object" &&
+    field.value !== null
+  if (fields.isEmpty(path) && !placeholder) return null
   return (
     <BlockImage
-      image={field.value as ImageField}
+      image={
+        placeholder
+          ? { ...(field.value as ImageField), url: PLACEHOLDER_IMAGE_URL }
+          : (field.value as ImageField)
+      }
+      placeholder={placeholder}
       className={className}
       altFallback={altFallback}
       decorative={decorative}

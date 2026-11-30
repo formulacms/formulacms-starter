@@ -254,3 +254,8 @@ test("shared query failure shows local Retry without mounting optional content",
   expect(mocks.reader).not.toHaveBeenCalled()
   signal.mockRestore()
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

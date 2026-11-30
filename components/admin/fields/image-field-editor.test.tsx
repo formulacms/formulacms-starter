@@ -146,3 +146,28 @@ test.each([
     expect(screen.queryByRole("button", { name: "Reset framing" })).toBeNull()
   }
 )
+
+test.each([
+  ["en", "Choose image", "Placeholder image: choose a real one"],
+  ["fr", "Choisir une image", "Image provisoire : choisissez une vraie image"],
+] as const)("placeholder stays unchanged and never offers crop controls (%s)", (locale, choose, description) => {
+  const changed = vi.fn()
+  const value: ImageField = { url: "/block-placeholders/placeholder.png", crop: { x: 0, y: 0, width: 100, height: 100 } }
+  const { container } = render(<ImageFieldEditor label="Image" value={value} onChange={changed} />, { locale })
+  const button = screen.getByRole("button", { name: choose })
+  expect(button).toHaveAccessibleDescription(description)
+  // The placeholder shows as a decorative thumbnail with a warning line (owner, 2026-11-29).
+  const thumbnail = container.querySelector("img")
+  expect(thumbnail).toHaveAttribute("src", "/block-placeholders/placeholder.png")
+  expect(thumbnail).toHaveAttribute("alt", "")
+  expect(screen.getByText(description)).toHaveClass("text-amber-700")
+  expect(seams.transform).not.toHaveBeenCalled()
+  expect(screen.getAllByRole("button")).toHaveLength(1)
+  expect(changed).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  const picker = seams.picker.mock.lastCall![0]
+  expect(picker.open).toBe(true)
+  act(() => picker.onSelect({ url: "/chosen.jpg", alt: "Chosen" }))
+  expect(changed).toHaveBeenCalledOnce()
+  expect(value.url).toBe("/block-placeholders/placeholder.png")
+})

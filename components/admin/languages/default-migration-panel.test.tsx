@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import en from "@/messages/admin/en.json"
@@ -218,3 +218,8 @@ test.each([undefined, null])(
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
   }
 )
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

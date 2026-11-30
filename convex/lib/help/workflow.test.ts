@@ -41,7 +41,7 @@ describe("buildHelpGenerationInput", () => {
     expect(withDefaultRoute).toEqual({
       system: `  Screen=[admin]\nIntents:\n${intentEnumForPrompt()}\nKeep {unknown} intact.  `,
       prompt: `  Question=[How do I create?]\nScreen=[admin]\nContext:\n${currentContext()}\nKeep {unknown} intact.  `,
-      sources: ["Create and edit a page"],
+      sources: ["Create and edit a page", "Create a page with Page creator"],
     })
     expect(withDefaultRoute.prompt).toContain(
       "Turn the AI module on in Settings › Modules"

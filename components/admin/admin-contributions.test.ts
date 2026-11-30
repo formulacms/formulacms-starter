@@ -34,7 +34,7 @@ const optionalSearch: ModuleDescriptorV1 = {
 const fixtureCatalog = [...MODULE_CATALOG, optionalSearch]
 
 describe("installed admin contribution profile (F08d)", () => {
-  it("installs only the Settings AI, Writing, Translation and Help participants", () => {
+  it("installs Inbox plus the Settings AI, Writing, Translation and Help participants", () => {
     expect(Object.keys(INSTALLED_ADMIN_CONTRIBUTIONS).sort()).toEqual(
       [...ADMIN_CONTRIBUTION_SLOTS].sort()
     )
@@ -46,6 +46,9 @@ describe("installed admin contribution profile (F08d)", () => {
         slot === "admin.ai-help"
       ) {
         expect(INSTALLED_ADMIN_CONTRIBUTIONS[slot]).toEqual({ moduleId: "ai", contribution: slot })
+        expect(isAdminContributionInstalled(slot)).toBe(true)
+      } else if (slot === "admin.sidebar-status") {
+        expect(INSTALLED_ADMIN_CONTRIBUTIONS[slot]).toEqual({ moduleId: "inbox", contribution: slot })
         expect(isAdminContributionInstalled(slot)).toBe(true)
       } else {
         expect(INSTALLED_ADMIN_CONTRIBUTIONS[slot]).toBeNull()
@@ -130,12 +133,14 @@ describe("installed admin contribution profile (F08d)", () => {
       "authoring-tools.server.ts",
       "authoring-tools.types.ts",
     ])
+    // Dedicated Server Action modules are callable endpoints, not slot bindings.
+    const actionFiles = new Set(["ai-settings.actions.ts"])
     const files = Object.keys(import.meta.glob("./contributions/*.ts"))
       .map((path) => path.split("/").at(-1)!)
-      .filter((file) => file !== "types.ts" && !overlaySeams.has(file))
+      .filter((file) => file !== "types.ts" && !overlaySeams.has(file) && !actionFiles.has(file))
     const bindingModules = Object.entries(
       import.meta.glob(
-        ["./contributions/*.ts", "!./contributions/authoring-tools*.ts"],
+        ["./contributions/*.ts", "!./contributions/authoring-tools*.ts", "!./contributions/ai-settings.actions.ts"],
         { eager: true }
       ) as Record<string, Record<string, unknown>>
     )

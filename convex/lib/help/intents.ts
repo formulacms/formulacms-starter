@@ -56,7 +56,7 @@ export const HELP_INTENTS: Record<HelpIntentId, HelpIntent> = {
     id: "create-page",
     label: "Create a new page",
     href: "/admin/pages/new",
-    hint: "Owner wants to start a new page (empty page, imported .md file, or Write page with AI).",
+    hint: "Owner wants to start a new Page or Landing page from the New … screen (empty page, imported .md file, or Create with Page creator when the AI module and its provider are ready).",
   },
   "open-pages": {
     id: "open-pages",

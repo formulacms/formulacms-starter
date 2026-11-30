@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import { text } from "../blocks/primitives"
 import type { ContentTypeDescriptor } from "./types"
+import { pageHeadingFields } from "./perLanguageFields"
 
 /**
  * Landing page — same row shape as `page` today; the discriminator is what
@@ -12,6 +13,7 @@ import type { ContentTypeDescriptor } from "./types"
 
 const sharedFields = {} as const
 const localizedFields = {
+  ...pageHeadingFields,
   title: text({ placeholder: "Untitled landing page" }).public(),
   metaTitle: text().optional().public(),
   metaDescription: text({ multiline: true }).optional().public(),
@@ -24,12 +26,15 @@ export const landingPageContentType: ContentTypeDescriptor<typeof sharedFields, 
   localizedFields,
   sharedValidator: v.object({}),
   localizedValidator: v.object({
+    heading: localizedFields.heading.validator,
     title: localizedFields.title.validator,
     metaTitle: localizedFields.metaTitle.validator,
     metaDescription: localizedFields.metaDescription.validator,
   }),
   routing: { pathPrefix: "" },
   capabilities: {
+    aiPageCreation: true,
+    pageHeading: true,
     blockBody: true,
     revisions: true,
     scheduling: true,

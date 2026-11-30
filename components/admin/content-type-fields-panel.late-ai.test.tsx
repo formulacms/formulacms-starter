@@ -11,7 +11,7 @@ import type { DescriptorFieldMap } from "@/convex/lib/contentTypes"
 import type { AdminContentType } from "@/lib/admin/content-types"
 import type { FieldGenerate } from "./fields/field-editor"
 import { ContentTypeFieldsPanel } from "./content-type-fields-panel"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 const FIELD_CHANGED = "This field changed, so the AI answer was not applied."
 
@@ -429,3 +429,8 @@ describe("late AI answer, guards (phase B)", () => {
     }
   )
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  wasLocalePublished,
   adoptLocaleBase,
   buildSessionBase,
   cloneBase,
@@ -124,4 +125,12 @@ describe("session generation base", () => {
       expectedPublicGeneration: 0,
     })
   })
+})
+
+it("publication history is per language, including a withdrawn version", () => {
+  const base = payload({ en: 2, fr: 1 })
+  expect(wasLocalePublished(base.locales[0])).toBe(true)
+  expect(wasLocalePublished(base.locales[1])).toBe(false)
+  expect(wasLocalePublished({ publicGeneration: 2 })).toBe(true)
+  expect(wasLocalePublished(undefined)).toBe(false)
 })

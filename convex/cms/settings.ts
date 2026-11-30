@@ -1,3 +1,4 @@
+import { publicMediaUrl } from "../lib/mediaReferences"
 import {
   checkPageAddress,
   refusePageAddress,
@@ -39,7 +40,7 @@ import {
   readSiteDescription,
 } from "../../lib/i18n/site-description"
 import { insertInitialSiteLanguageAuthority } from "./language"
-import { hasSiteAddressScheme } from "../../lib/site-address"
+import { parseSiteAddress } from "../../lib/site-address"
 
 const FALLBACK_LOCALE = "en"
 
@@ -69,27 +70,14 @@ function validateLocales(defaultLocale: string, enabledLocales: string[]) {
   }
 }
 
-/**
- * An empty string means no address. Other input must parse as an http(s) URL
- * with a host; whitespace alone is an invalid address.
- */
+/** Empty clears the address; otherwise store only a validated origin. */
 function normalizeSiteUrl(value: string): string {
   if (value === "") return ""
-  const siteUrl = value.trim()
-  if (!hasSiteAddressScheme(siteUrl)) {
+  const origin = parseSiteAddress(value)
+  if (origin === null) {
     throw new ConvexError({ code: "SITE_URL_INVALID" })
   }
-  let parsed: URL
-  try {
-    parsed = new URL(siteUrl)
-  } catch {
-    throw new ConvexError({ code: "SITE_URL_INVALID" })
-  }
-  const isWeb = parsed.protocol === "http:" || parsed.protocol === "https:"
-  if (!isWeb || !parsed.host) {
-    throw new ConvexError({ code: "SITE_URL_INVALID" })
-  }
-  return siteUrl.replace(/\/$/, "")
+  return origin
 }
 
 /** Exact setup retry: accept the finished selection, or publish the old draft once. */
@@ -491,16 +479,31 @@ export const updateSettings = mutation({
     })
     await recordPublicChange(ctx, { scopes: [] })
 
-    // Only locale/homepage/URL settings change public URLs. Purge the CMS cache
-    // exclusively when one of those routing-relevant fields actually changed —
-    // identity/contact/social/AI edits don't warrant a full revalidate.
-    // The description is public metadata now (M05 A5), so it purges too.
+    // Refresh routing, metadata and the public header/footer when their values
+    // change. AI preferences and unchanged public values need no cache purge.
     const routingChanged =
-      args.siteUrl !== undefined ||
-      args.defaultLocale !== undefined ||
-      args.enabledLocales !== undefined ||
-      descriptionChanged
-    if (routingChanged) {
+      (siteUrl !== undefined && siteUrl !== existing.siteUrl) ||
+      nextDefault !== existing.defaultLocale ||
+      nextEnabled.length !== existing.enabledLocales.length ||
+      nextEnabled.some((locale, index) => locale !== existing.enabledLocales[index])
+    const publicChromeChanged = (
+      [
+        "siteName",
+        "contactEmail",
+        "contactPhone",
+        "contactAddress",
+        "socialFacebook",
+        "socialInstagram",
+        "socialX",
+        "socialLinkedin",
+        "timezone",
+      ] as const
+    ).some((field) => args[field] !== undefined && args[field] !== existing[field])
+    const publicDescriptionChanged = Object.entries(descriptionEdits).some(
+      ([locale, description]) =>
+        (readSiteDescription(existing, locale) ?? "") !== description.trim()
+    )
+    if (routingChanged || publicChromeChanged || publicDescriptionChanged) {
       await ctx.scheduler.runAfter(
         0,
         internal.cms.revalidate.revalidateSettings,
@@ -553,6 +556,11 @@ export const setBrandingImage = mutation({
       updatedAt: nextUpdatedAt(existing.updatedAt, Date.now()),
     })
     await recordPublicChange(ctx, { scopes: [] })
+    await ctx.scheduler.runAfter(
+      0,
+      internal.cms.revalidate.revalidateSettings,
+      {}
+    )
     return null
   },
 })
@@ -570,21 +578,9 @@ export const getBrandingUrls = query({
       ctx
     )) as SiteSettingsWithBrandingMedia | null
     return {
-      logo:
-        (await getMediaUrl(ctx, settings?.logoMediaId)) ??
-        (settings?.logoStorageId
-          ? await ctx.storage.getUrl(settings.logoStorageId)
-          : null),
-      favicon:
-        (await getMediaUrl(ctx, settings?.faviconMediaId)) ??
-        (settings?.faviconStorageId
-          ? await ctx.storage.getUrl(settings.faviconStorageId)
-          : null),
-      og:
-        (await getMediaUrl(ctx, settings?.defaultOgImageMediaId)) ??
-        (settings?.defaultOgImageStorageId
-          ? await ctx.storage.getUrl(settings.defaultOgImageStorageId)
-          : null),
+      logo: await getMediaUrl(ctx, settings?.logoMediaId, settings?.logoStorageId),
+      favicon: await getMediaUrl(ctx, settings?.faviconMediaId, settings?.faviconStorageId),
+      og: await getMediaUrl(ctx, settings?.defaultOgImageMediaId, settings?.defaultOgImageStorageId),
     }
   },
 })
@@ -642,10 +638,8 @@ export const getPublicChrome = query({
 
 async function getMediaUrl(
   ctx: QueryCtx,
-  mediaId: Id<"media"> | undefined
+  mediaId: Id<"media"> | undefined,
+  storageId?: Id<"_storage">
 ): Promise<string | null> {
-  if (!mediaId) return null
-  const media = await ctx.db.get("media", mediaId)
-  if (!media || media.deletedAt !== undefined) return null
-  return media.url
+  return publicMediaUrl(ctx, { mediaId, storageId })
 }

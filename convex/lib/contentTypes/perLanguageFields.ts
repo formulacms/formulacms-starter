@@ -1,4 +1,17 @@
-import { v } from "convex/values"
+import { v, type ObjectType } from "convex/values"
+import { richText } from "../blocks/primitives"
+
+/** Page Heading is stored optionally; publication requires meaningful text. */
+export const pageHeadingFields = {
+  heading: richText({ contract: "title", heading: { role: "blockTitle" } })
+    .optional()
+    .public(),
+} as const
+
+/** Client draft shapes share the descriptor's optional Heading contract. */
+export type PageHeadingContent = ObjectType<{
+  [K in keyof typeof pageHeadingFields]: (typeof pageHeadingFields)[K]["validator"]
+}>
 
 /**
  * Per-language search and social fields (ADR-0037 amendment, 2026-11-17).

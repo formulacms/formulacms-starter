@@ -8,6 +8,7 @@ import type { Metadata } from "next"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Block } from "@/convex/lib/blocks"
 import { refreshBlockImageUrls } from "@/lib/blocks/media-urls"
+import { loadPublicBranding as loadBrandingUrls } from "@/lib/blocks/public-site-shell.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
 import { toPublicPath } from "@/lib/pages/url"
@@ -140,27 +141,22 @@ const loadLocaleAlternates = cache(
       : requiredCmsRead(run, key, [CMS_TAGS.pages])
   }
 )
-const loadBrandingUrls = cache(() =>
-  cachedCmsRead(
-    () => fetchQuery(api.cms.settings.getBrandingUrls, {}),
-    ["cms-branding-urls"],
-    { logo: null, favicon: null, og: null },
-    [CMS_TAGS.settings]
-  )
-)
 // Site description in the visitor's language (M05 A5): the fallback for a Page
 // without its own description. The read is pinned to the config's language
 // version and answers for this one language only. A version change is
 // rethrown to the pinned retry; any other failure just means no fallback.
-const loadSiteDescription = cache((locale: string, languageVersion: number) =>
+const loadSiteMetadata = cache((locale: string, languageVersion: number) =>
   cachedCmsRead(
     () =>
       fetchQuery(api.cms.settings.getPublicChrome, {
         locale,
         languageVersion,
-      }).then((chrome) => chrome.siteDescription ?? null),
-    ["cms-site-description", locale, String(languageVersion)],
-    null as string | null,
+      }).then((chrome) => ({
+        siteName: chrome.siteName ?? "",
+        siteDescription: chrome.siteDescription ?? null,
+      })),
+    ["cms-site-metadata", locale, String(languageVersion)],
+    { siteName: "", siteDescription: null } as { siteName: string; siteDescription: string | null },
     [CMS_TAGS.settings]
   )
 )
@@ -180,7 +176,7 @@ const loadByline = cache(
 )
 const loadStorageUrls = cache((storageIds: Id<"_storage">[]) =>
   storageIds.length === 0
-    ? Promise.resolve({} as Record<string, string>)
+    ? Promise.resolve({} as Record<string, string | null>)
     : cachedCmsRead(
         // One cache entry for the page; the reads go in groups of at most
         // ID_BATCH_MAX ids, the most one batch read accepts.
@@ -189,7 +185,7 @@ const loadStorageUrls = cache((storageIds: Id<"_storage">[]) =>
             fetchQuery(api.cms.media.getStorageUrls, { storageIds: group })
           ),
         ["cms-storage-urls", ...storageIds.map(String).toSorted()],
-        {} as Record<string, string>,
+        {} as Record<string, string | null>,
         [CMS_TAGS.media]
       )
 )
@@ -249,7 +245,6 @@ async function generateMetadataForConfig(
   if (!config.enabledLocales.includes(locale)) return {}
 
   const routePath = normalizeRoutePath(path, locale, config.defaultLocale)
-  const slug = routePath?.[routePath.length - 1] ?? ""
   const fullPath =
     routePath && routePath.length > 0 ? `/${routePath.join("/")}` : "/"
 
@@ -283,13 +278,14 @@ async function generateMetadataForConfig(
   // the legacy/default-locale selection helper for a public request.
   const localeContent = page.content[locale]
   if (!localeContent) return {}
-  const title = localeContent?.metaTitle ?? localeContent?.title ?? slug
+  const siteMetadata = await loadSiteMetadata(locale, config.languageVersion)
+  const title = localeContent.metaTitle?.trim() || `${localeContent.title} | ${siteMetadata.siteName}`
   // The Page's own description wins; without one, the site description in the
   // visitor's language; without that, none (never another language's).
   const description =
     localeContent?.metaDescription ??
     page.seo?.metaDescription ??
-    (await loadSiteDescription(locale, config.languageVersion)) ??
+    siteMetadata.siteDescription ??
     undefined
 
   // Canonical is the rendered locale's own URL. hreflang lists only SEO
@@ -315,7 +311,7 @@ async function generateMetadataForConfig(
   const siteUrl = resolveSiteUrl(config.siteUrl)
   const ogImage = resolveOpenGraphImage({
     pageImage: page.seo?.ogImage,
-    siteDefaultImage: brandingUrls.og,
+    siteDefaultImage: brandingUrls?.og,
     siteUrl,
     alt: page.seo?.ogTitle ?? title,
   })
@@ -379,6 +375,13 @@ async function renderCmsPage(
   const routePath = normalizeRoutePath(path, locale, config.defaultLocale)
   const fullPath =
     routePath && routePath.length > 0 ? `/${routePath.join("/")}` : "/"
+  // The address the visitor sees, from route params and settings only (never
+  // headers), so the page stays prerendered. A build-time render has the
+  // internal /en/contact route, where usePathname() would say /en/contact.
+  const requestedPublic = toPublicPath(fullPath, locale, config.defaultLocale)
+  // A form keeps its locale even when the default language changes. Both the
+  // old copy and the answering page must ask React for the same permalink key.
+  const formPath = `/${locale}${fullPath === "/" ? "" : fullPath}`
 
   // Authenticated editors can preview drafts via /api/preview (Draft Mode).
   // Everyone else only ever sees published pages. Read it first so the page
@@ -473,11 +476,8 @@ async function renderCmsPage(
     // has no public canonical target to redirect to; render the private
     // preview in place instead. Public requests remain strict above.
     if (!isPreview) notFound()
-  } else {
-    const requestedPublic = toPublicPath(fullPath, locale, config.defaultLocale)
-    if (canonicalPublic !== requestedPublic) {
-      redirect(canonicalPublic)
-    }
+  } else if (canonicalPublic !== requestedPublic) {
+    redirect(canonicalPublic)
   }
 
   const blocks = await refreshBlockImageUrls<Block[]>(
@@ -519,16 +519,21 @@ async function renderCmsPage(
     defaultLocale: config.defaultLocale,
     isPreview,
     languageVersion: config.languageVersion,
+    publicPath: formPath,
   })
 
   // Structured data for indexable pages (skipped in preview / when noindex).
   const showJsonLd = !isPreview && !(page.seo?.noIndex ?? false)
+  const siteMetadata = showJsonLd
+    ? await loadSiteMetadata(locale, config.languageVersion)
+    : undefined
+  const metadataTitle = content.metaTitle?.trim() || `${content.title} | ${siteMetadata?.siteName ?? ""}`
   // Same description rule as the meta tag: the Page's own, else the site
   // description in the visitor's language, else none.
   const jsonLdDescription = showJsonLd
     ? (content.metaDescription ??
       page.seo?.metaDescription ??
-      (await loadSiteDescription(locale, config.languageVersion)) ??
+      siteMetadata?.siteDescription ??
       undefined)
     : undefined
   const breadcrumb = showJsonLd
@@ -555,7 +560,7 @@ async function renderCmsPage(
         pageImage: page.seo?.ogImage,
         siteDefaultImage: brandingUrls?.og,
         siteUrl: config.siteUrl,
-        alt: content.metaTitle ?? content.title,
+        alt: metadataTitle,
       }).url
     : undefined
   // Plan 029 C10 task 12: descriptor-driven renderer registry. The catch-all
@@ -571,7 +576,7 @@ async function renderCmsPage(
         <PageJsonLd
           siteUrl={resolveSiteUrl(config.siteUrl)}
           canonicalPath={canonicalPublic}
-          title={content.metaTitle ?? content.title}
+          title={metadataTitle}
           description={jsonLdDescription}
           pageType={page.pageType}
           publishedAt={page.publishedAt}

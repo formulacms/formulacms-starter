@@ -145,11 +145,13 @@ describe("registered media errors preserve stable codes through translated consu
 })
 
 describe("registered redirect owner validation", () => {
+  // B77, owner-approved prototype v3 (2026-11-25): non-pages refuse before same-path/loop checks.
   it("translates missing destination", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
     await assertTranslated(
       caller.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/old",
         statusCode: 301,
       }),
@@ -157,22 +159,26 @@ describe("registered redirect owner validation", () => {
       "redirectDestinationRequired"
     )
   })
-  it("translates same source and destination", async () => {
+  it("translates refusal of an unpublished same-path destination", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
     await assertTranslated(
       caller.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/same",
         toPath: "/same",
         statusCode: 301,
       }),
-      "REDIRECT_SAME_PATH",
-      "redirectSamePath"
+      "REDIRECT_TARGET_UNAVAILABLE",
+      "redirectTargetUnavailable"
     )
   })
-  it.each(["en", "fr"])("translates same source and destination with %s", async (locale) => {
+  it.each(["en", "fr"])("translates refusal of an unpublished same-path destination with %s", async (locale) => {
     const caller = app()
     await enableRedirectsForTest(caller)
+    await caller.run((ctx) => ctx.db.insert("siteSettings", {
+      siteName: "Redirects", siteUrl: "", defaultLocale: "en", enabledLocales: ["en", "fr"], updatedAt: 1,
+    }))
     await assertTranslated(
       caller.mutation(api.cms.redirects.create, {
         fromPath: "/same/",
@@ -180,19 +186,18 @@ describe("registered redirect owner validation", () => {
         locale,
         statusCode: 301,
       }),
-      "REDIRECT_SAME_PATH",
-      "redirectSamePath"
+      "REDIRECT_TARGET_UNAVAILABLE",
+      "redirectTargetUnavailable"
     )
   })
-  it("translates a loop refusal", async () => {
+  it("translates admission refusal before walking a legacy loop", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
-    await caller.mutation(api.cms.redirects.create, {
-      fromPath: "/loop-a",
-      toPath: "/loop-b",
-      locale: "en",
-      statusCode: 301,
-    })
+    // Direct insert represents a legacy chain that current admission cannot create.
+    await caller.run((ctx) => ctx.db.insert("redirects", {
+      fromPath: "/loop-a", toPath: "/loop-b", locale: "en", statusCode: 301,
+      createdAt: 1, updatedAt: 1,
+    }))
     await assertTranslated(
       caller.mutation(api.cms.redirects.create, {
         fromPath: "/loop-b",
@@ -200,22 +205,43 @@ describe("registered redirect owner validation", () => {
         locale: "en",
         statusCode: 301,
       }),
-      "REDIRECT_LOOP",
-      "redirectLoop"
+      "REDIRECT_TARGET_UNAVAILABLE",
+      "redirectTargetUnavailable"
     )
   })
   it("translates duplicate refusal without overwriting a redirect", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
+    const settings = await caller.run((ctx) => ctx.db.query("siteSettings").first())
+    if (!settings?.homePageId) {
+      const homePageId = await caller.mutation(api.cms.pages.create, {
+        pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+        content: { en: { title: "Home", blocks: [] } },
+      })
+      await caller.run(async (ctx) => {
+        if (settings) await ctx.db.patch("siteSettings", settings._id, { homePageId })
+        else await ctx.db.insert("siteSettings", {
+          siteName: "Redirect fixture", siteUrl: "", defaultLocale: "en",
+          enabledLocales: ["en"], homePageId, updatedAt: 1,
+        })
+      })
+    }
+    const pageId = await caller.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "new", title: "New",
+      content: { en: { title: "New", blocks: [] } },
+    })
+    await caller.mutation(api.cms.publication.publishLocale, {
+      pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+      expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+    })
     await caller.mutation(api.cms.redirects.create, {
-      fromPath: "/old",
-      toPath: "/new",
-      statusCode: 301,
+      locale: "en", fromPath: "/old", toPageId: pageId, statusCode: 301,
     })
     await assertTranslated(
       caller.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: "/old",
-        toPath: "/other",
+        toPageId: pageId,
         statusCode: 301,
       }),
       "REDIRECT_EXISTS",
@@ -266,5 +292,86 @@ describe("registered site description validation", () => {
       ctx.db.query("siteSettings").first()
     )
     expect(saved?.siteUrl).toBe("https://example.test")
+  })
+})
+
+describe("address admission errors reach translated toasts", () => {
+  it("translates B77 external redirect refusal", async () => {
+    const caller = app()
+    await enableRedirectsForTest(caller)
+    await assertTranslated(caller.mutation(api.cms.redirects.create, {
+      fromPath: "/old", toPath: "https://example.com/", locale: "en", statusCode: 301,
+    }), "REDIRECT_DESTINATION_EXTERNAL", "redirectDestinationExternal")
+    expect(en.caughtErrors.redirectDestinationExternal).toBe("Choose a page on this site.")
+    expect(fr.caughtErrors.redirectDestinationExternal).toBe("Choisissez une page de ce site.")
+  })
+
+  it.each([
+    ["published", "REDIRECT_SOURCE_PUBLISHED", "redirectSourcePublished"],
+    ["historical", "REDIRECT_SOURCE_RESERVED", "redirectSourceReserved"],
+  ] as const)("translates a %s redirect source", async (kind, code, key) => {
+    const t = convexTest({ schema, modules, ownerIdentity: owner })
+    rateLimiterTest.register(t)
+    const caller = t.withIdentity(owner)
+    await caller.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Addresses", timezone: "UTC", defaultLocale: "en",
+    })
+    await enableRedirectsForTest(caller)
+    const pageId = await caller.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "our-story", title: "Our story",
+      content: { en: { title: "Our story", blocks: [] } },
+    })
+    await caller.mutation(api.cms.publication.publishLocale, {
+      pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+      expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+    })
+    if (kind === "historical") await t.run(async (ctx) => {
+      const state = (await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en")).unique())!
+      await ctx.db.insert("pageHistoricalLocaleRoutes", { pageId, locale: "en", fromPath: "/former", createdFromSnapshotId: state.currentSnapshotId!, createdAt: 1 })
+    })
+    await assertTranslated(caller.mutation(api.cms.redirects.create, {
+      fromPath: kind === "published" ? "/our-story" : "/former", toPath: "/free", locale: "en", statusCode: 301,
+    }), code, key)
+  })
+
+  it.each([
+    ["", "REDIRECT_LOCALE_REQUIRED", "redirectLocaleRequired"],
+    ["fr", "REDIRECT_LOCALE_DISABLED", "redirectLocaleDisabled"],
+  ] as const)("translates redirect language admission: %s", async (locale, code, key) => {
+    const caller = app()
+    await enableRedirectsForTest(caller)
+    await assertTranslated(caller.mutation(api.cms.redirects.create, {
+      fromPath: "/old", toPath: "/new", locale, statusCode: 301,
+    }), code, key)
+  })
+
+  it("translates an unpublished redirect destination", async () => {
+    const caller = app()
+    await caller.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Addresses", timezone: "UTC", defaultLocale: "en",
+    })
+    await enableRedirectsForTest(caller)
+    const pageId = await caller.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      content: { en: { title: "About", blocks: [] } },
+    })
+    await assertTranslated(caller.mutation(api.cms.redirects.create, {
+      fromPath: "/old", toPageId: pageId, locale: "en", statusCode: 301,
+    }), "REDIRECT_TARGET_UNAVAILABLE", "redirectTargetUnavailable")
+  })
+
+  it("translates an unavailable new menu target", async () => {
+    const caller = app()
+    await caller.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Menus", timezone: "UTC", defaultLocale: "en",
+    })
+    const pageId = await caller.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      content: { en: { title: "About", blocks: [] } },
+    })
+    await caller.mutation(api.cms.publication.softDeletePage, { pageId, expectedLifecycleGeneration: 1 })
+    await assertTranslated(caller.mutation(api.cms.menus.saveCanonical, {
+      slug: "primary", locale: "en", nav: [{ id: "about", label: { en: "About" }, target: { type: "internal", pageId } }],
+    }), "MENU_TARGET_UNAVAILABLE", "menuTargetUnavailable")
   })
 })

@@ -9,12 +9,13 @@ import {
   type ReactNode,
 } from "react"
 import Link from "next/link"
+import { createPortal } from "react-dom"
 import { useMutation, useQueries } from "convex/react"
 import { ConvexError } from "convex/values"
 import type { FunctionReturnType } from "convex/server"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { Check, CircleAlert, Clock, Loader2, RotateCcw, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { resumeLocalPageJob } from "@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions"
@@ -26,7 +27,13 @@ import { Label } from "@/components/ui/label"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { getLocaleLabel } from "@/lib/i18n/config"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { readBlockMetadata } from "@/lib/blocks/builder"
+import { isUnavailableModelError } from "@/lib/i18n/caught-error"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
+import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
+import { blockFieldGaps, fieldPath } from "@/convex/lib/blocks/requiredFields"
+import { resolveChecklistTarget } from "../page-editor/lib/checklist-target-label"
+import { translateChecklistItem } from "../page-editor/lib/checklist"
+import type { PrePublishChecklistItem } from "../page-editor/lib/types"
 import { cn } from "@/lib/utils"
 
 // `status` is null while the AI module is off: treated as not loaded.
@@ -65,9 +72,9 @@ export function focusPageJobCard(jobId: string): boolean {
 
 /** Where the running-job link leads for a job not shown on this screen. */
 const pageJobHref = (job: PageJob) =>
-  `${job.kind === "write" ? "/admin/pages/new" : `/admin/pages/${job.pageId}`}#${pageJobCardId(job.jobId)}`
+  `${job.kind === "write" ? "/admin/pages/new" : `/admin/pages/${job.pageId}?locale=${encodeURIComponent(job.locale)}`}#${pageJobCardId(job.jobId)}`
 
-type PageAssistant = "writing" | "translation"
+type PageAssistant = Extract<AiStatus["assistants"][number]["id"], "pageCreator" | "translation">
 type LocalEngine = "claude" | "codex"
 /**
  * Where an assistant's local tool route stands for this browser, from the
@@ -75,7 +82,7 @@ type LocalEngine = "claude" | "codex"
  * formulacms, and `engine` the local tool chosen there (null: its API service).
  * Not `here`: another device, or the live site.
  */
-type LocalRoute = { readonly here: boolean; readonly engine: LocalEngine | null }
+type LocalRoute = { readonly here: boolean; readonly engine: LocalEngine | null; readonly ready?: boolean; readonly status?: string; readonly modelsReady?: boolean; readonly modelRequired?: boolean }
 const ELSEWHERE: LocalRoute = { here: false, engine: null }
 const LocalRouteContext = createContext<Partial<Record<PageAssistant, LocalRoute>>>({})
 
@@ -83,7 +90,7 @@ const LocalRouteContext = createContext<Partial<Record<PageAssistant, LocalRoute
 export function localRouteOf(routeData: AdminContributionRouteData | undefined): LocalRoute {
   if (!routeData || typeof routeData !== "object" || !("engine" in routeData)) return ELSEWHERE
   const engine = routeData.engine
-  return { here: true, engine: engine === "claude" || engine === "codex" ? engine : null }
+  return { here: true, engine: engine === "claude" || engine === "codex" ? engine : null, ...(typeof routeData.ready === "boolean" ? { ready: routeData.ready } : {}), ...(typeof routeData.status === "string" ? { status: routeData.status } : {}), ...(typeof routeData.modelsReady === "boolean" ? { modelsReady: routeData.modelsReady } : {}), ...(typeof routeData.modelRequired === "boolean" ? { modelRequired: routeData.modelRequired } : {}) }
 }
 
 /** Gives the page job parts below the assistant's local route. */
@@ -135,7 +142,9 @@ export function usePageJobState(assistant: PageAssistant) {
     !(settings instanceof Error) &&
     settings?.aiRuntime?.assistants?.[assistant]?.localTool === true
   const localTool = route.here && !off ? (route.engine ?? undefined) : undefined
-  const ready = localTool !== undefined || (writing?.ready === true && !marked)
+  const catalogReady = writing && loaded?.catalogSync?.[writing.provider]?.ready
+  const apiOffered = assistant !== "pageCreator" || writing?.apiTupleOffered === true
+  const ready = (localTool !== undefined && route.ready === true && !route.modelRequired) || (writing?.ready === true && apiOffered && catalogReady !== false && !marked && localTool === undefined)
   const { jobs } = useQueries(JOBS_REQUEST) as {
     jobs?: PageJob[] | Error
   }
@@ -146,6 +155,10 @@ export function usePageJobState(assistant: PageAssistant) {
     ready,
     /** The local tool that runs this assistant for this browser. */
     localTool,
+    localStatus: route.status,
+    localModelsReady: localTool ? route.modelsReady : catalogReady,
+    noModel: localTool ? route.modelRequired === true : writing?.modelRequired === true,
+    noProvider: !localTool && !marked && writing?.providerRequired === true,
     /** It runs with a local tool, here or on the computer that runs formulacms. */
     runsLocally: localTool !== undefined || marked,
     /** It runs with a local tool, and this browser is not where it runs. */
@@ -196,7 +209,7 @@ export function LocalToolElsewhereNotice({
 
 /** Writing readiness and the owner's unreviewed page jobs (see `usePageJobState`). */
 export function useWritingState() {
-  return usePageJobState("writing")
+  return usePageJobState("pageCreator")
 }
 
 /** The bar of the prototype (`SpendBar`, job tone). */
@@ -280,7 +293,9 @@ function useDismiss(job: PageJob, onFinish?: () => void) {
  * A page job card, shared by New Page, the wizard's running view and the page
  * editor. `onFinish` closes the wizard after Accept or a confirmed Dismiss;
  * `anchored` marks the copy that the running-job link scrolls to. A
- * translation job's review list comes from `renderReview`.
+ * translation job's review list comes from `renderReview`. `reviewActions`
+ * is the wizard's fixed footer: the Write review's buttons and save error
+ * render there, so they stay in view while the blocks scroll.
  */
 export function PageJobCard({
   job,
@@ -288,28 +303,31 @@ export function PageJobCard({
   onFinish,
   anchored = false,
   renderReview,
+  reviewActions,
 }: {
   job: PageJob
   otherJobActive: boolean
   onFinish?: () => void
   anchored?: boolean
   renderReview?: (job: PageJob, dismiss: () => Promise<void>) => ReactNode
+  reviewActions?: HTMLElement | null
 }) {
   const t = useTranslations("pages.aiWrite.job")
   const tTranslate = useTranslations("pages.aiTranslate.job")
   const tTools = useTranslations("settings.aiScreen.local.tools")
+  const recovery = useTranslations("settings.aiScreen.recovery")
   const translation = job.kind === "translation"
   const displayError = useCaughtError()
   const cancel = useMutation(api.cms.aiJobs.cancelPageJob)
   const resumeApiJob = useMutation(api.cms.aiJobs.resumePageJob)
   // A local job resumes only on the computer that runs formulacms.
-  const here = useLocalRoute(translation ? "translation" : "writing").here
+  const here = useLocalRoute(translation ? "translation" : "pageCreator").here
   const resume = async () => {
     if (!job.localTool) return resumeApiJob({ jobId: job.jobId })
     const outcome = await resumeLocalPageJob(job.jobId, job.kind)
     // Another device: the notice under the buttons already says why.
     if (!outcome.ok && outcome.refusal !== "LOCAL_TOOL_OTHER_DEVICE")
-      throw new Error(outcome.refusal)
+      throw new ConvexError(outcome.recovery ? { code: outcome.refusal, recovery: outcome.recovery } : outcome.refusal)
   }
   const dismiss = useDismiss(job, onFinish)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -342,7 +360,7 @@ export function PageJobCard({
     try {
       await work()
     } catch (error) {
-      toast.error(displayError(error, t("actionFailed")))
+      toast.error(isUnavailableModelError(error) ? <>{displayError(error, t("actionFailed"))} · <Link href="/admin/settings/ai?tab=assistants" className="underline underline-offset-4">{recovery("chooseModelShort")}</Link></> : displayError(error, t("actionFailed")))
     }
   }
 
@@ -495,22 +513,48 @@ export function PageJobCard({
             job={job}
             dismiss={dismiss}
             onFinish={onFinish}
+            actionsContainer={reviewActions}
           />
         ))}
     </>
   )
 }
 
+function reviewGapItems(block: Block | undefined, locale: string): PrePublishChecklistItem[] {
+  const definition = block && readBlockDefinition(block.type)
+  if (!block || !definition) return []
+  return blockFieldGaps(definition, block).map((gap) => ({
+    code: "missing_required_block_field",
+    severity: "blocker",
+    message: "",
+    params: {
+      blockType: block.type,
+      blockId: block.id,
+      ...(gap.code === "link_pair" ? { variant: "link_pair" as const }
+        : gap.kind === "image" ? { variant: "image" as const }
+        : gap.kind === "relation" ? { variant: "relation" as const } : {}),
+    },
+    field: fieldPath(locale, block, gap.path),
+    locales: [locale],
+  }))
+}
+
 function ReviewList({
   job,
   dismiss,
   onFinish,
+  actionsContainer,
 }: {
   job: PageJob
   dismiss: () => Promise<void>
   onFinish?: () => void
+  actionsContainer?: HTMLElement | null
 }) {
   const t = useTranslations("pages.aiWrite.review")
+  const caught = useTranslations("caughtErrors")
+  const metadata = useTranslations("metadata")
+  const checklistText = useTranslations("editor.prePublish.items")
+  const displayError = useCaughtError()
   const router = useRouter()
   const id = useId()
   const headingId = useId()
@@ -526,11 +570,15 @@ function ReviewList({
   // Every section starts ticked; only the owner's unticks are kept.
   const [unticked, setUnticked] = useState<ReadonlySet<number>>(new Set())
   const [saving, setSaving] = useState(false)
-  const [saveFailed, setSaveFailed] = useState(false)
-  if (result === undefined || result instanceof Error) return null
-  const chosen = result.sections
+  const [refusedSections, setRefusedSections] = useState<ReadonlySet<number>>(new Set())
+  const [saveError, setSaveError] = useState<string | null>(null)
+  if (result === undefined || result instanceof Error || result.closed) return null
+  const sections = result.sections
+  const jobLocale = result.locale
+  const chosen = sections
     .filter((section) => !unticked.has(section.index))
     .map((section) => section.index)
+    .sort((a, b) => a - b)
 
   function tick(index: number, checked: boolean) {
     setUnticked((current) => {
@@ -543,18 +591,72 @@ function ReviewList({
 
   async function acceptChosen() {
     setSaving(true)
-    setSaveFailed(false)
+    setSaveError(null)
+    setRefusedSections(new Set())
     // .catch, not try: the React Compiler skips a try holding `?.` or `? :`.
-    const saved = await accept({ jobId: job.jobId, chosen }).catch(() => null)
+    const saved = await accept({ jobId: job.jobId, chosen }).catch((error: unknown) => {
+      const data: unknown = error instanceof ConvexError ? error.data : undefined
+      if (data && typeof data === "object" && "code" in data &&
+          data.code === "AI_JOB_REQUIRED_FIELDS_MISSING" && "gaps" in data && Array.isArray(data.gaps)) {
+        setRefusedSections(new Set(sections.filter((section) =>
+          (data.gaps as unknown[]).some((gap) => {
+            if (gap === null || typeof gap !== "object") return false
+            if ("blockId" in gap && typeof gap.blockId === "string" && gap.blockId.length > 0)
+              return "block" in section && gap.blockId === section.block.id
+            return "blockIndex" in gap && typeof gap.blockIndex === "number" &&
+              Number.isInteger(gap.blockIndex) && gap.blockIndex >= 0 &&
+              chosen[gap.blockIndex] === section.index
+          })).map((section) => section.index)))
+        const overflow = (data.gaps as unknown[]).find((gap): gap is { code: "list_overflow"; blockType: string } =>
+          gap !== null && typeof gap === "object" && "code" in gap && gap.code === "list_overflow" &&
+          "blockType" in gap && typeof gap.blockType === "string" && adminBlockMetadata(gap.blockType, metadata) !== undefined)
+        // The translated name, from the same source as the review rows.
+        const label = overflow && adminBlockMetadata(overflow.blockType, metadata)?.label
+        if (label) {
+          setSaveError(caught("aiJobRequiredFieldsMissing", { code: "list_overflow", block: label }))
+          return null
+        }
+      }
+      setSaveError(displayError(error, t("saveFailed")))
+      return null
+    })
     setSaving(false)
     if (!saved) {
-      setSaveFailed(true)
+      setSaveError((message) => message ?? t("saveFailed"))
       return
     }
     onFinish?.()
     toast.success(t("saved"))
-    router.push(`/admin/pages/${saved.pageId}`)
+    router.push(`/admin/pages/${saved.pageId}?locale=${encodeURIComponent(jobLocale)}`)
   }
+
+  const actions = (
+    <>
+      {saveError && (
+        <p
+          role="alert"
+          data-testid="save-error"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive"
+        >
+          {saveError}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          data-testid="accept-chosen"
+          disabled={chosen.length === 0 || saving}
+          onClick={acceptChosen}
+        >
+          <Check />
+          {t("acceptChosen", { count: chosen.length })}
+        </Button>
+        <Button variant="outline" data-testid="dismiss-all" onClick={dismiss}>
+          <X />
+          {t("dismissAll")}
+        </Button>
+      </div>
+    </>
+  )
 
   return (
     <section
@@ -574,10 +676,13 @@ function ReviewList({
         </p>
       </div>
       <ul className="divide-y border-y">
-        {result.sections.map((section) => (
+        {sections.map((section) => {
+          const blockLabel = adminBlockMetadata(section.blockType, metadata)?.label ?? section.blockType
+          return (
           <li
             key={section.index}
             data-testid="review-row"
+            data-invalid={refusedSections.has(section.index) || undefined}
             className="flex items-start gap-3 py-3"
           >
             <Checkbox
@@ -585,13 +690,26 @@ function ReviewList({
               checked={!unticked.has(section.index)}
               onCheckedChange={(value) => tick(section.index, value === true)}
               className="mt-0.5"
+              aria-invalid={refusedSections.has(section.index) || undefined}
+              // Two rows of one block type need distinct names (accessibility).
+              aria-label={t("sectionChoice", { number: section.index + 1, block: blockLabel })}
             />
-            <div className="flex flex-col gap-1">
-              <Label htmlFor={`${id}-${section.index}`}>
-                {readBlockMetadata(section.blockType)?.label ??
-                  section.blockType}
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <Label htmlFor={`${id}-${section.index}`} className={cn(refusedSections.has(section.index) && "text-destructive")}>
+                {blockLabel}
               </Label>
               <p className="text-muted-foreground">{section.purpose}</p>
+              {reviewGapItems("block" in section ? section.block : undefined, result.locale).map((item) => {
+                const target = resolveChecklistTarget(item, metadata, result.locale, checklistText("field"))
+                const text = translateChecklistItem(item, checklistText, {
+                  block: () => target.fieldLabel,
+                  blockType: (type) => resolveChecklistTarget(
+                    { ...item, field: undefined, params: { blockType: type } },
+                    metadata, result.locale, checklistText("blockType")
+                  ).label,
+                })
+                return <p key={item.field} data-testid="review-gap" className="break-words text-muted-foreground">{text}</p>
+              })}
               {section.fields.map((field, index) => (
                 <p key={index} data-testid="review-text">
                   {field.text}
@@ -599,31 +717,11 @@ function ReviewList({
               ))}
             </div>
           </li>
-        ))}
+          )
+        })}
       </ul>
-      {saveFailed && (
-        <p
-          role="alert"
-          data-testid="save-error"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive"
-        >
-          {t("saveFailed")}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          data-testid="accept-chosen"
-          disabled={chosen.length === 0 || saving}
-          onClick={acceptChosen}
-        >
-          <Check />
-          {t("acceptChosen", { count: chosen.length })}
-        </Button>
-        <Button variant="outline" data-testid="dismiss-all" onClick={dismiss}>
-          <X />
-          {t("dismissAll")}
-        </Button>
-      </div>
+      {/* Without a container they stay inline, as on every other screen. */}
+      {actionsContainer ? createPortal(actions, actionsContainer) : actions}
     </section>
   )
 }

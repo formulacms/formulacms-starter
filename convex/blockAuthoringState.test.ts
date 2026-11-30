@@ -68,8 +68,10 @@ describe("app-local Block authoring state", () => {
     ])
     const contracts = JSON.parse(state.contracts)
     expect(
-      contracts["hero-with-image"].primary.config.fields.title.config.contract
-    ).toBe("title")
+      contracts["hero-with-image"].primary.config.fields.description.config.contract
+    ).toBe("basic")
+    expect(contracts["hero-with-image"].primary.config.fields).not.toHaveProperty("title")
+    expect(contracts["hero-with-image"].opensPage).toBe(true)
     expect(contracts["hero-with-image"].items.config.max).toBe(2)
     expect(contracts["hero-with-image"].validator.fields.type.value).toBe(
       "hero-with-image"

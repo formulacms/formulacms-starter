@@ -25,48 +25,51 @@ const title = JSON.stringify({
 })
 
 describe("HeroAgency title", () => {
-  it("renders inline rich-text emphasis inside its semantic heading", blockProfile([]), () => {
-    const block: HeroAgencyBlock = {
-      id: "hero",
-      type: "hero-agency",
-      enabled: true,
-      primary: {
-        eyebrow: "Services",
-        title,
-        description: '{"type":"doc","content":[]}',
-      },
-      items: [],
+  it(
+    "renders inline rich-text emphasis inside its semantic heading",
+    blockProfile([]),
+    () => {
+      const block: HeroAgencyBlock = {
+        id: "hero",
+        type: "hero-agency",
+        enabled: true,
+        primary: {
+          eyebrow: "Services",
+          description: '{"type":"doc","content":[]}',
+        },
+        items: [],
+      }
+
+      const html = renderToStaticMarkup(
+        <HeroAgency
+          block={block}
+          ctx={{
+            outline: { base: 2, pageHeading: title, fields: {}, block },
+            locale: "en",
+            defaultLocale: "en",
+            pagePaths: {},
+            relationCards: {},
+          }}
+        />
+      )
+
+      const host = document.createElement("div")
+      host.innerHTML = html
+      expect(host.querySelector("#hero-heading")?.tagName).toBe("H2")
+      expect(html).toContain("<strong>Bold</strong>")
+      expect(html).toContain("<em> italic</em>")
+      expect(html).toContain("<s> retired</s>")
+      expect(html).toContain("<mark> highlighted</mark>")
     }
+  )
 
-    const html = renderToStaticMarkup(
-      <HeroAgency
-        block={block}
-        ctx={{
-          locale: "en",
-          defaultLocale: "en",
-          pagePaths: {},
-          relationCards: {},
-        }}
-      />
-    )
-
-    const host = document.createElement("div")
-    host.innerHTML = html
-    expect(host.querySelector("#hero-heading")?.tagName).toBe("H2")
-    expect(html).toContain("<strong>Bold</strong>")
-    expect(html).toContain("<em> italic</em>")
-    expect(html).toContain("<s> retired</s>")
-    expect(html).toContain("<mark> highlighted</mark>")
-  })
-
-  it("keeps legacy plain-text titles visible", blockProfile([]), () => {
+  it("renders no title outside its opening slot", blockProfile([]), () => {
     const block: HeroAgencyBlock = {
       id: "legacy-hero",
       type: "hero-agency",
       enabled: true,
       primary: {
         eyebrow: "Services",
-        title: "Existing plain title",
         description: '{"type":"doc","content":[]}',
       },
       items: [],
@@ -84,6 +87,6 @@ describe("HeroAgency title", () => {
       />
     )
 
-    expect(html).toContain("Existing plain title")
+    expect(html).not.toContain("<h")
   })
 })

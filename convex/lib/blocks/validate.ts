@@ -251,3 +251,13 @@ export function validateFieldMapRichText(
 ): void {
   walkFieldMap(fields, values, (leaf) => checkLeafRichText(leaf, tier))
 }
+
+/** Openers occupy the one page-owned Heading slot, including disabled blocks. */
+export function validateOpenerPlacement(blocks: readonly Block[]): void {
+  let opener = false
+  for (const block of blocks) {
+    if (!readBlockDefinition(readBlock(block).type)?.opensPage) continue
+    if (opener) throw new Error("PAGE_OPENER_DUPLICATE")
+    opener = true
+  }
+}

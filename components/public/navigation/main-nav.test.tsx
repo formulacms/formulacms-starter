@@ -369,3 +369,15 @@ test("ED3 menu panel uses equivalent logical end/start placement", () => {
   expect(mainNavSource).toContain("end-0 start-auto z-50")
   expect(mainNavSource).not.toContain("right-0 left-auto z-50")
 })
+
+test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
+  "B77 renders an unsafe desktop menu href as plain text: %s", (url) => {
+    const { container } = render(<MainNav items={[
+      { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
+    ]} />)
+    expect(screen.getByText("Unsafe destination")).toBeVisible()
+    expect(screen.getByText("Unsafe destination").tagName).toBe("SPAN")
+    expect(screen.getByText("Unsafe destination")).not.toHaveAttribute("href")
+    expect(container.querySelector("a")).toBeNull()
+  }
+)

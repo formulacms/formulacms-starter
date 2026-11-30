@@ -34,6 +34,8 @@ function stubDescriptor(overrides: {
     routing: overrides.routing,
     seo: overrides.seo,
     capabilities: {
+    aiPageCreation: false,
+    pageHeading: false,
       blockBody: false,
       revisions: false,
       scheduling: false,

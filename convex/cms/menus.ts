@@ -8,6 +8,8 @@ import { requireOperationAccess } from "../lib/access/policy"
 import {
   DEFAULT_MENU_SLUGS,
   mapPanelSections,
+  mapCanonicalMenuTargets,
+  walkCanonicalMenuTargets,
   panelSections,
   type LocalePanelSection,
   type ResolvedPanelSection,
@@ -27,7 +29,12 @@ import {
   clearMenuReferences,
   refreshMenuReferences,
 } from "../lib/menu/references"
-import { validateCanonicalWrite } from "../lib/menu/canonicalWrite"
+import {
+  retainMenuAddressTranslations,
+  validateCanonicalWrite,
+} from "../lib/menu/canonicalWrite"
+import { publicMediaUrl } from "../lib/mediaReferences"
+import { assertNewMenuImagesAvailable, assertNewMenuTargetsAvailable } from "../lib/menu/targetCheck"
 import { validateCanonicalMenu } from "../lib/menu/validate"
 import { getMenuBySlug } from "../lib/menu/key"
 import { resolveEffectiveHomePageId } from "../lib/pages/home"
@@ -44,10 +51,26 @@ import {
 } from "../lib/language/state"
 import { recordPublicChange } from "../lib/language/freshness"
 import { assertNavNotLinkingPurgingPage } from "../lib/publishing/pagePurge"
+import { removePageLinks } from "../lib/menu/targetRemoval"
+import { convertTypedMenuAddresses } from "../lib/addresses/typedAddress"
+import { configuredSiteAddress } from "../lib/language/lifecycle"
 
-async function getDefaultLocale(ctx: QueryCtx | MutationCtx): Promise<string> {
-  const settings = await ctx.db.query("siteSettings").first()
-  return settings?.defaultLocale ?? "en"
+/** Trim accepted addresses; drop blank and stale default-language overrides. */
+function normalizeMenuTargetUrls(
+  nav: readonly NavItem[],
+  defaultLocale?: string
+): NavItem[] {
+  return mapCanonicalMenuTargets(nav, (target) => {
+    if (target.type !== "external") return target
+    const { localizedUrls, ...shared } = target
+    shared.url = shared.url.trim()
+    const entries = Object.entries(localizedUrls ?? {})
+      .map(([locale, value]) => [locale, value.trim()] as const)
+      .filter(([locale, value]) => locale !== defaultLocale && value.length > 0)
+    return entries.length
+      ? { ...shared, localizedUrls: Object.fromEntries(entries) }
+      : shared
+  })
 }
 
 async function scheduleMenuRevalidation(ctx: MutationCtx): Promise<void> {
@@ -68,6 +91,17 @@ async function insertCanonicalMenu(
     updatedBy,
   })
 }
+
+/** The menu editor uses the same configured origin as address conversion. */
+export const getConfiguredSiteUrl = query({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => {
+    await requireOperationAccess(ctx)
+    const settings = await ctx.db.query("siteSettings").first()
+    return configuredSiteAddress(settings?.siteUrl) ?? ""
+  },
+})
 
 export const getCanonical = query({
   args: { slug: v.string() },
@@ -103,10 +137,12 @@ export const saveCanonical = mutation({
     // M05 C6: only an enabled language, or the F09 target while its
     // transition can still be prepared, may carry menu text.
     await resolveDraftLocaleEligibility(ctx, locale)
-    const [defaultLocale, menu] = await Promise.all([
-      getDefaultLocale(ctx),
+    const [settings, menu] = await Promise.all([
+      ctx.db.query("siteSettings").first(),
       getMenuBySlug(ctx, slug),
     ])
+    const defaultLocale = settings?.defaultLocale ?? "en"
+    const siteUrl = configuredSiteAddress(settings?.siteUrl)
     if (menu?.deletedAt !== undefined) {
       throw new ConvexError(`Menu "${slug}" was deleted; restore it first`)
     }
@@ -122,11 +158,24 @@ export const saveCanonical = mutation({
     ) {
       throw new Error("Menu changed since editing started")
     }
-    const nav = normalizeOptionalMenuText(submittedNav)
-    validateCanonicalMenu(nav)
+    let nav = normalizeOptionalMenuText(submittedNav)
+    validateCanonicalMenu(normalizeMenuTargetUrls(nav), siteUrl)
     validateCanonicalWrite(menu?.nav ?? [], nav, locale, defaultLocale)
+    if (locale === defaultLocale) {
+      nav = normalizeMenuTargetUrls(
+        retainMenuAddressTranslations(menu?.nav ?? [], nav),
+        defaultLocale
+      )
+    }
+    nav = await convertTypedMenuAddresses(ctx, menu?.nav ?? [], nav, locale, {
+      defaultLocale,
+    })
+    nav = normalizeMenuTargetUrls(nav)
+    validateCanonicalMenu(nav, siteUrl)
     // A Page being permanently deleted must not gain a new menu link.
     await assertNavNotLinkingPurgingPage(ctx, nav)
+    await assertNewMenuTargetsAvailable(ctx, menu?.nav ?? [], nav)
+    await assertNewMenuImagesAvailable(ctx, menu?.nav ?? [], nav)
     let id: Id<"menus">
     if (menu) {
       id = menu._id
@@ -248,9 +297,30 @@ export const restore = mutation({
     await requireOperationAccess(ctx)
     const menu = await ctx.db.get("menus", id)
     if (!menu) throw new ConvexError("Menu not found")
-    const nav = normalizeOptionalMenuText(menu.nav)
-    validateCanonicalMenu(nav)
-    await assertNavNotLinkingPurgingPage(ctx, nav)
+    // Purging targets must refuse before B24 strips unavailable page links.
+    await assertNavNotLinkingPurgingPage(ctx, menu.nav)
+    const deadIds = new Set<Id<"pages">>()
+    const linkedIds = new Set(
+      walkCanonicalMenuTargets(menu.nav).map(({ targetId }) => targetId)
+    )
+    for (const pageId of linkedIds) {
+      const [page, state] = await Promise.all([
+        ctx.db.get("pages", pageId),
+        ctx.db.query("pagePublicationPageStates")
+          .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
+          .first(),
+      ])
+      if (!page || page.deletedAt !== undefined || state?.lifecycleState === "trashed") {
+        deadIds.add(pageId)
+      }
+    }
+    // Supported limit: Trash then restore while this menu is deleted can bring its link back (rare).
+    // Archived pages retain their links.
+    const nav = normalizeMenuTargetUrls(
+      normalizeOptionalMenuText(removePageLinks(menu.nav, deadIds).nav)
+    )
+    const settings = await ctx.db.query("siteSettings").first()
+    validateCanonicalMenu(nav, configuredSiteAddress(settings?.siteUrl))
     const existing = await getMenuBySlug(ctx, menu.slug)
     if (existing && existing._id !== id && existing.deletedAt === undefined) {
       throw new ConvexError(
@@ -364,6 +434,7 @@ async function resolveCanonicalNav(
     panelSections(item.panel).map((entry) => entry.section)
   const internalIds = new Set<Id<"pages">>()
   const storageIds = new Set<Id<"_storage">>()
+  const imageUrls = new Set<string>()
   const visitTarget = (value: Target | undefined) => {
     if (value?.type === "internal") internalIds.add(value.pageId)
   }
@@ -378,6 +449,7 @@ async function resolveCanonicalNav(
         visitTarget(section.target)
         visitTarget(section.link?.target)
         if (section.image?.storageId) storageIds.add(section.image.storageId)
+        else if (section.image?.url) imageUrls.add(section.image.url)
       }
     }
   }
@@ -398,8 +470,21 @@ async function resolveCanonicalNav(
   const urlByStorageId = new Map<Id<"_storage">, string>()
   await Promise.all(
     [...storageIds].map(async (id) => {
-      const url = await ctx.storage.getUrl(id)
+      const url = await publicMediaUrl(ctx, { storageId: id })
       if (url) urlByStorageId.set(id, url)
+    })
+  )
+  const publicUrlByImageUrl = new Map<string, string>()
+  await Promise.all(
+    [...imageUrls].map(async (storedUrl) => {
+      const aliases = await ctx.db.query("media")
+        .withIndex("by_url", (q) => q.eq("url", storedUrl))
+        .take(10)
+      const media = aliases.find((row) => row.deletedAt === undefined) ?? aliases[0]
+      const url = media
+        ? await publicMediaUrl(ctx, { mediaId: media._id })
+        : storedUrl
+      if (url) publicUrlByImageUrl.set(storedUrl, url)
     })
   )
 
@@ -410,7 +495,7 @@ async function resolveCanonicalNav(
     if (value.type === "external") {
       return {
         type: "external" as const,
-        url: value.url,
+        url: (locale !== defaultLocale && value.localizedUrls?.[locale]) || value.url,
         ...(value.openInNewTab !== undefined
           ? { openInNewTab: value.openInNewTab }
           : {}),
@@ -447,10 +532,11 @@ async function resolveCanonicalNav(
         image: section.image
           ? {
               url:
-                section.image.url ??
-                (section.image.storageId
+                section.image.storageId
                   ? urlByStorageId.get(section.image.storageId)
-                  : undefined),
+                  : section.image.url
+                    ? publicUrlByImageUrl.get(section.image.url)
+                    : undefined,
               alt: section.image.alt,
             }
           : undefined,

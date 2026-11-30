@@ -33,6 +33,7 @@ function record(reference: unknown, args: unknown) {
 }
 
 vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: vi.fn(async () => false) }),
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useQuery: (reference: unknown, args: unknown) => {
     record(reference, args)

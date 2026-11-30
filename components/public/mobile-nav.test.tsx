@@ -393,3 +393,16 @@ test.each([
     }
   }
 )
+
+test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
+  "B77 renders an unsafe mobile menu href as plain text: %s", async (url) => {
+    render(<MobileNav items={[
+      { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
+    ]} />)
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }))
+    expect(await screen.findByText("Unsafe destination")).toBeVisible()
+    expect(screen.getByText("Unsafe destination").tagName).toBe("SPAN")
+    expect(screen.getByText("Unsafe destination")).not.toHaveAttribute("href")
+    expect(screen.queryByRole("link", { name: "Unsafe destination" })).toBeNull()
+  }
+)

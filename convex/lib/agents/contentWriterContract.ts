@@ -4,6 +4,8 @@ import { withSlugFallback } from "../contentTypes/routing"
 import { writeBlockFields } from "../richtext/write"
 import { validate } from "convex-helpers/validators"
 import { ConvexError } from "convex/values"
+import { blockFieldGaps, blockOutputShape, isOptionalField } from "../blocks/requiredFields"
+import { walkDef } from "../blocks/walk"
 import { buildContextSection, type PageContext } from "./pageContext"
 import { renderTemplate } from "./registry"
 import { buildFieldDoc } from "../richtext/build"
@@ -15,6 +17,7 @@ import {
   replaceTextSegments,
 } from "../richtext/pmText"
 import {
+  activeBlockTypes,
   createDefaultBlock,
   installedBlockValidator,
   INSTALLED_BLOCK_TYPES,
@@ -141,6 +144,8 @@ export function buildBlockGenerationInput(
 export type PageFillGenerationInput = Omit<BlockGenerationInput, "brief"> & {
   pageBrief: string
   purpose: string
+  missingFields?: readonly string[]
+  outputContract?: "page-creator"
 }
 
 export function buildPageFillGenerationInput(
@@ -150,8 +155,9 @@ export function buildPageFillGenerationInput(
     `Page-level brief: ${input.pageBrief.trim()}`,
     "",
     `This "${input.blockType}" block's purpose on the page: ${input.purpose.trim()}`,
+    ...(input.outputContract === "page-creator" && input.missingFields?.length ? ["", `Repair the previous response. Missing or invalid fields: ${input.missingFields.join(", ")}. Return the complete section with these fields filled.`] : []),
   ].join("\n")
-  return buildBlockGenerationInput({
+  const generation = buildBlockGenerationInput({
     systemTemplate: input.systemTemplate,
     userTemplate: input.userTemplate,
     language: input.language,
@@ -160,6 +166,10 @@ export function buildPageFillGenerationInput(
     context: input.context,
     brandVoice: input.brandVoice,
   })
+  if (input.outputContract === "page-creator") {
+    generation.prompt = `${renderTemplate(input.userTemplate, { brief })}\n\n${buildPageCreatorFieldInstructions(input.blockType)}`
+  }
+  return generation
 }
 
 export const META_TITLE_MAX = 60
@@ -214,18 +224,27 @@ export function assembleMeta(raw: string): PageMeta {
 }
 
 export type PageOutline = PageMeta & {
+  heading?: string
   title: string
   slug: string
   outline: { type: InstalledBlockType; purpose: string }[]
 }
 
-export function buildOutlineInstructions(): string {
+/**
+ * `blockTypes` is the Page creator's list (`pageCreatorBlockTypes` below):
+ * the planner is offered, and keeps, only active blocks whose fullest
+ * permitted answer the production assembler and Accept take.
+ */
+export function buildOutlineInstructions(
+  blockTypes: readonly InstalledBlockType[],
+  contentTypeLabel = "Page"
+): string {
   return [
-    "Plan a single page for the brief above. Output ONLY the tagged fields below.",
+    `Plan one ${contentTypeLabel} for the brief above. Output ONLY the tagged fields below.`,
     "Do not add explanation, Markdown, or quotes around values.",
     "",
     "Available block types (pick from these exact slugs — no others):",
-    renderBlockCatalog(),
+    renderBlockCatalog(blockTypes),
     "",
     "[title]",
     "Page title in ≤ 8 words, plain text.",
@@ -244,9 +263,9 @@ export function buildOutlineInstructions(): string {
     `[/metaDescription]`,
     "",
     "[outline]",
-    `Between 2 and ${OUTLINE_MAX_BLOCKS} sections, one per line, in this exact format:`,
+    `Between 1 and ${OUTLINE_MAX_BLOCKS} sections, one per line, in this exact format:`,
     "- <block-type> | <one short sentence describing this block's purpose on the page>",
-    "Pick the block mix that best fits the brief. Each block type may repeat if useful.",
+    "Pick the block mix that best fits the brief. An opener (opensPage) may appear only as the first section and only once. Other types may repeat if useful.",
     "[/outline]",
   ].join("\n")
 }
@@ -257,6 +276,8 @@ export type PageOutlineGenerationInput = Omit<
 > & {
   userTemplate: string
   brief: string
+  blockTypes: readonly InstalledBlockType[]
+  contentTypeLabel?: string
 }
 
 export function buildPageOutlineGenerationInput(
@@ -266,14 +287,17 @@ export function buildPageOutlineGenerationInput(
     instructions: buildContentSystemInstructions({
       systemTemplate: input.systemTemplate,
       language: input.language,
-      blockType: "page",
+      blockType: input.contentTypeLabel ?? "Page",
       brandVoice: input.brandVoice,
     }),
-    prompt: `${renderTemplate(input.userTemplate, { brief: input.brief })}\n\n${buildOutlineInstructions()}`,
+    prompt: `${renderTemplate(input.userTemplate, { brief: input.brief })}\n\n${buildOutlineInstructions(input.blockTypes, input.contentTypeLabel)}`,
   }
 }
 
-export function assembleOutline(raw: string): PageOutline {
+export function assembleOutline(
+  raw: string,
+  blockTypes: readonly InstalledBlockType[]
+): PageOutline {
   const fieldsByLabel = parseLabeled(raw, [
     "title",
     "slug",
@@ -309,8 +333,11 @@ export function assembleOutline(raw: string): PageOutline {
       const rawType = match[1]!.toLowerCase()
       const purpose = stripWrappingQuotes(match[2]!.trim())
       if (!purpose) continue
-      if ((INSTALLED_BLOCK_TYPES as readonly string[]).includes(rawType)) {
-        outline.push({ type: rawType as InstalledBlockType, purpose })
+      // Archived and invented types are dropped; the valid rows stay.
+      if ((blockTypes as readonly string[]).includes(rawType)) {
+        const type = rawType as InstalledBlockType
+        if (readInstalledBlockDefinition(type).opensPage && outline.length !== 0) continue
+        outline.push({ type, purpose })
       }
       if (outline.length >= OUTLINE_MAX_BLOCKS) break
     }
@@ -325,14 +352,207 @@ export function assembleOutline(raw: string): PageOutline {
   return { title, slug, metaTitle, metaDescription, outline }
 }
 
-export function buildBlockFieldInstructions(
-  blockType: InstalledBlockType
-): string {
+/** Writing retains its authored hints and existing primary-list protocol. */
+export function buildBlockFieldInstructions(blockType: InstalledBlockType): string {
   const definition = readInstalledBlockDefinition(blockType)
   const listInstructions = primaryListInstructions(definition.primary)
   return listInstructions
     ? `${definition.aiHint.fields}\n\n${listInstructions}`
     : definition.aiHint.fields
+}
+
+/** Page creator uses the definition rather than Writing's authored hints. */
+export function buildPageCreatorFieldInstructions(blockType: InstalledBlockType): string {
+  const definition = readInstalledBlockDefinition(blockType)
+  const bounds: string[] = []
+  for (const [path, root] of Object.entries({ primary: definition.primary, ...(definition.items ? { items: definition.items } : {}) })) {
+    walkDef(root, ({ def, path }) => {
+      if (def.kind !== "list") return
+      const max = Math.min((def.config.max as number | undefined) ?? 24, 24)
+      bounds.push(`${path}: ${def.config.min ?? 0}–${max} rows (maximum ${max}). Use aligned leaf-tag arrays${path.includes("[]") ? " for each parent row" : ""}; nested lists use nested arrays.`)
+    }, { path })
+  }
+  return [
+    `Section purpose (guidance only): ${definition.aiHint.purpose}`,
+    "Return only these matching tagged fields, with each opening tag at the start of a line.",
+    "Use plain text for text fields; light Markdown emphasis and paragraphs for rich text. No links or images.",
+    "For a path containing [], supply a JSON array of text values in row order; nested lists use nested arrays. Align all arrays for the same list. At most 24 rows and 2 list levels, subject to the definition's lower maximum.",
+    "A required field is required only when its optional container is used. Omit optional containers that are not useful.",
+    ...bounds,
+    ...blockOutputShape(definition).filter((field) => field.writable).map((field) =>
+      `[${field.path}]\n${field.required ? "required" : "optional, omit if not useful"}; ${field.kind}${field.path.includes("[]") ? "; JSON array of values" : ""}\n[/${field.path}]`
+    ),
+  ].join("\n\n")
+}
+
+export type PageCreatorParseGap = { code: "parse_gap" | "list_overflow"; field: string }
+export type PageCreatorParseResult = { block: InstalledBlock; parseGaps: PageCreatorParseGap[] }
+
+/** Strict Page creator admission. Unknown fields never reach the stored block. */
+export function assemblePageCreatorBlock(
+  blockType: InstalledBlockType,
+  raw: string
+): PageCreatorParseResult {
+  const def = readInstalledBlockDefinition(blockType)
+  const shape = blockOutputShape(def).filter((field) => field.writable)
+  const allowed = new Map(shape.map((field) => [field.path, field]))
+  const values = new Map<string, unknown>()
+  const gaps = new Set<string>()
+  const overflow = new Set<string>()
+  const parseGaps = (): PageCreatorParseGap[] => [
+    ...[...gaps].map((field) => ({ code: "parse_gap" as const, field })),
+    ...[...overflow].map((field) => ({ code: "list_overflow" as const, field })),
+  ]
+  // Brackets within ordinary rich text are not a field delimiter.
+  const tags = /^[ \t]*\[([A-Za-z][\w.\[\]-]*)\]([\s\S]*?)\[\/\1\]/gm
+  for (const match of raw.matchAll(tags)) {
+    const path = match[1]!
+    if (!allowed.has(path) || values.has(path)) { gaps.add(allowed.has(path) ? path : "output"); continue }
+    const text = match[2]!.trim()
+    if (!path.includes("[]")) { values.set(path, text); continue }
+    try {
+      const rows: unknown = JSON.parse(text)
+      if (!Array.isArray(rows)) throw new Error("Expected rows")
+      values.set(path, rows)
+    } catch { gaps.add(path) }
+  }
+
+  function build(field: Primitive, path: string, indices: number[] = []): unknown {
+    if (field.kind === "group") {
+      // An omitted optional group stays absent. Its structural defaults (false,
+      // zero, selected enum) must not activate required editorial siblings.
+      if (isOptionalField(field) && ![...values].some(([key, supplied]) => {
+        if (!key.startsWith(`${path}.`)) return false
+        let value = supplied
+        for (const index of indices) value = Array.isArray(value) ? value[index] : undefined
+        return value !== undefined
+      })) return undefined
+      const value = structuredClone(field.default) as Record<string, unknown>
+      for (const [key, child] of Object.entries(field.config.fields as Record<string, Primitive>)) {
+        const built = build(child, `${path}.${key}`, indices)
+        if (built === undefined) delete value[key]
+        else value[key] = built
+      }
+      return value
+    }
+    if (field.kind === "list") {
+      const prefix = `${path}[]`
+      const lengths: number[] = []
+      for (const [key, supplied] of values) {
+        if (!(key === prefix || key.startsWith(`${prefix}.`) || key.startsWith(`${prefix}[]`))) continue
+        let rows = supplied
+        for (const index of indices) rows = Array.isArray(rows) ? rows[index] : undefined
+        if (Array.isArray(rows)) lengths.push(rows.length)
+        else gaps.add(key)
+      }
+      if (!lengths.length) return structuredClone(field.default)
+      if (new Set(lengths).size > 1) gaps.add(path)
+      const max = Math.min((field.config.max as number | undefined) ?? 24, 24)
+      const count = Math.max(...lengths)
+      if (count > max) {
+        let depth = 0
+        overflow.add(path.replace(/\[\]/g, () => `.${indices[depth++]}`))
+      }
+      // Only a bounded temporary result reaches the single repair. Persist the
+      // overflow separately so a later Accept cannot admit this shortened copy.
+      return Array.from({ length: Math.min(count, max) }, (_, index) => {
+        return build(field.config.item as Primitive, prefix, [...indices, index])
+      })
+    }
+    if (!allowed.has(path) || !values.has(path)) return structuredClone(field.default)
+    let text = values.get(path)
+    for (const index of indices) text = Array.isArray(text) ? text[index] : undefined
+    if (typeof text !== "string") { gaps.add(path); return structuredClone(field.default) }
+    if (field.kind === "text") return text.trim()
+    return JSON.stringify(buildFieldDoc(text, field.config, resolveFieldContract(field.config).headingRole, { emphasis: true, markdown: true }))
+  }
+  const block = {
+    ...createDefaultBlock(blockType),
+    primary: build(def.primary, "primary"),
+    ...(def.items ? { items: build(def.items, "items") } : {}),
+  } as InstalledBlock
+  const normalized = writeBlockFields(block).value
+  if (!validate(installedBlockValidator, normalized)) {
+    // A parse failure still yields a reviewable typed default and a named repair.
+    gaps.add("output")
+    return { block: createDefaultBlock(blockType), parseGaps: parseGaps() }
+  }
+  // Missing tags follow the validator's ancestor activation. Container minima
+  // stay with that same validator, rather than a second parser admission rule.
+  for (const gap of blockFieldGaps(def, normalized)) {
+    const path = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
+    if (gap.code === "required_empty" && allowed.has(path) && !values.has(path)) gaps.add(path)
+  }
+  return { block: normalized, parseGaps: parseGaps() }
+}
+
+/** One-shot callers have no repair/evidence channel: never return unusable copy. */
+export function assembleCompletePageCreatorBlock(
+  blockType: InstalledBlockType,
+  raw: string
+): InstalledBlock {
+  const result = assemblePageCreatorBlock(blockType, raw)
+  const def = readInstalledBlockDefinition(blockType)
+  const writable = blockOutputShape(def).filter((field) => field.writable)
+  const missing = blockFieldGaps(def, result.block).some((gap) => {
+    if (gap.code !== "required_empty") return false
+    const schemaPath = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
+    return writable.some((field) => field.path === schemaPath || field.path.startsWith(`${schemaPath}[]`))
+  })
+  if (result.parseGaps.length || missing) throw new ConvexError("INVALID_OUTPUT")
+  return result.block
+}
+
+/** One Page creator output tag, in the format `assemblePageCreatorBlock` reads. */
+export function creatorTag(path: string, value: unknown): string {
+  return `[${path}]${typeof value === "string" ? value : JSON.stringify(value)}[/${path}]`
+}
+
+/**
+ * The fullest answer the Page creator prompt permits: every writable field
+ * tagged with "x", each list at max(min, 1) rows capped by min(max, 24) (the
+ * assembler's own cap), `[]` paths as aligned JSON arrays.
+ */
+export function fullSentinelOutput(blockType: InstalledBlockType): string {
+  const def = readInstalledBlockDefinition(blockType)
+  const lists = new Map<string, Primitive>()
+  for (const [path, root] of Object.entries({ primary: def.primary, ...(def.items ? { items: def.items } : {}) })) {
+    walkDef(root, ({ def: node, path: at }) => { if (node.kind === "list") lists.set(at, node) }, { path })
+  }
+  const rows = (list: Primitive) => Math.min(
+    Math.max((list.config.min as number | undefined) ?? 0, 1),
+    Math.min((list.config.max as number | undefined) ?? 24, 24)
+  )
+  return blockOutputShape(def).filter((field) => field.writable).map((field) => {
+    const parents = [...field.path.matchAll(/\[\]/g)].map((match) => lists.get(field.path.slice(0, match.index))!)
+    const value = parents.reduceRight<string | unknown[]>((inner, list) => Array.from({ length: rows(list) }, () => inner), "x")
+    return creatorTag(field.path, value)
+  }).join("\n")
+}
+
+/**
+ * The Page creator's block list, the one rule behind the planner prompt,
+ * `assembleOutline`, the wizard's menu and Start's admission. Every answer
+ * the prompt permits must be acceptable; this is checked on the fullest
+ * answer, run through the production `assemblePageCreatorBlock`: a type is
+ * offered iff that answer has no parse gap (including `list_overflow` and a
+ * failed validator) and no field gap Accept refuses (only `placeholder_image`
+ * may stay). Why fill-all: a block with an optional part the AI may fill but
+ * cannot complete (optional cards whose rows need a relation) stays hidden,
+ * because if offered the model can fill those rows, their required relation
+ * stays empty, and Accept refuses a paid job. Read at call time, so an
+ * owner-made block follows its current definition. The hand editor's list
+ * (`activeBlockTypes`) is unchanged.
+ */
+export function pageCreatorBlockTypes(
+  archived: readonly string[]
+): InstalledBlockType[] {
+  return activeBlockTypes(archived).filter((type) => {
+    const parsed = assemblePageCreatorBlock(type, fullSentinelOutput(type))
+    return parsed.parseGaps.length === 0 &&
+      blockFieldGaps(readInstalledBlockDefinition(type), parsed.block)
+        .every((gap) => gap.code === "placeholder_image")
+  })
 }
 
 export function assertBlockType(value: string): InstalledBlockType {
@@ -567,7 +787,11 @@ function assembleGeneratedItems(
   if (item.kind !== "group") return structuredClone(def.items.default) as unknown[]
   const fields = item.config.fields as Record<string, Primitive>
   const max = (def.items.config.max as number | undefined) ?? 24
-  const hasButtonShape = "label" in fields && "link" in fields
+  // The plain-label fallback writes a text label and an id. Contact detail
+  // groups also have label/link, but their title label is rich text and they
+  // do not declare an id. Keep those on the keyed-row path.
+  const hasButtonShape = fields.label?.kind === "text" &&
+    fields.id?.kind === "text" && fields.link?.kind === "link"
   const fieldsByLabel = parseLabeled(raw, ["items", "buttons"])
   const rows: Array<Record<string, unknown>> = []
   for (const line of parseList(fieldsByLabel.items ?? fieldsByLabel.buttons ?? "")) {
@@ -684,9 +908,9 @@ function parseList(fieldText: string): string[] {
     .filter((line) => line.length > 0)
 }
 
-function renderBlockCatalog(): string {
-  return INSTALLED_BLOCK_TYPES.map(
-    (type) => `- ${type} — ${readInstalledBlockDefinition(type).aiHint.purpose}`
+function renderBlockCatalog(blockTypes: readonly InstalledBlockType[]): string {
+  return blockTypes.map(
+    (type) => `- ${type} — ${readInstalledBlockDefinition(type).aiHint.purpose}${readInstalledBlockDefinition(type).opensPage ? " (opensPage: first section only)" : ""}`
   ).join("\n")
 }
 

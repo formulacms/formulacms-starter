@@ -106,6 +106,11 @@ export function RelationPicker({
                   {selectedCard.titleFallback === "untitled"
                     ? t("untitled")
                     : selectedCard.title}
+                  {selectedCard.address && (
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      /{selectedCard.address}
+                    </span>
+                  )}
                 </p>
                 {selectedCard.subtitle && (
                   <p className="truncate text-xs text-muted-foreground">
@@ -185,6 +190,11 @@ export function RelationPicker({
                       {card.titleFallback === "untitled"
                         ? t("untitled")
                         : card.title}
+                      {card.address && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          /{card.address}
+                        </span>
+                      )}
                     </span>
                     {card.subtitle && (
                       <span className="truncate text-xs text-muted-foreground">
@@ -339,6 +349,11 @@ export function MultiRelationPicker({
                     {card.titleFallback === "untitled"
                       ? t("untitled")
                       : card.title}
+                    {card.address && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        /{card.address}
+                      </span>
+                    )}
                   </span>
                   {card.subtitle && (
                     <span className="truncate text-xs text-muted-foreground">
@@ -403,6 +418,11 @@ function MultiRelationSelectedRow({
                 </span>
               )}
               {card.titleFallback === "untitled" ? t("untitled") : card.title}
+              {card.address && (
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  /{card.address}
+                </span>
+              )}
             </p>
             {card.subtitle && (
               <p className="truncate text-xs text-muted-foreground">

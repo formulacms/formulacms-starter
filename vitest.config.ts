@@ -24,6 +24,7 @@ const revalidationEnv = {
 
 export default defineConfig({
   test: {
+    globalSetup: ["./scripts/test-support/temp-root.global-setup.ts"],
     // `environmentMatchGlobs` was removed in Vitest 4; the supported way to run
     // different files under different environments is `projects`. We split by
     // file extension: `.test.ts` (pure logic + Convex) stays on edge-runtime,

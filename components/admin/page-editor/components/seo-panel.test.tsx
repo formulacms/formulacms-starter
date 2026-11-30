@@ -76,3 +76,11 @@ test.each([
     expect(screen.getAllByText(hint)).toHaveLength(1)
   }
 )
+
+test.each([["en", "Title", "Uses the heading"], ["fr", "Titre de l’onglet", "Utilise le titre principal"]] as const)(
+  "labels the optional Title and previews Heading in %s", (locale, label, placeholder) => {
+    renderPanel(false, locale)
+    expect(screen.getByRole("textbox", {name:label})).toHaveAttribute("placeholder", placeholder)
+    expect(screen.getAllByPlaceholderText("Family dentistry")).toHaveLength(1)
+  }
+)

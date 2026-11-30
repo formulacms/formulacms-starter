@@ -14,6 +14,7 @@ import {
   tupleSupportsTaskProfile,
   validateApiModelTuple,
   ASSISTANT_IDS,
+  SHOWN_ASSISTANT_IDS,
   ASSISTANT_PROFILES,
   type AssistantId,
 } from "../../lib/ai/task-profiles"
@@ -38,7 +39,7 @@ export function resolveAssistantConfiguration(
 ): AiSettingsConfiguration {
   const usable = (provider: ApiProvider) => connections.some(
     (connection) => connection.provider === provider &&
-      (connection.state === "connected" || connection.state === "unreachable")
+      connection.state === "connected"
   )
   const refused = (provider: ApiProvider) => connections.some(
     (connection) => connection.provider === provider && connection.state === "refused"
@@ -57,21 +58,22 @@ export function resolveAssistantConfiguration(
       availability,
       legacyModelAssistants.has(id)
     ).effectiveProvider
-    let provider: ApiProvider = settings?.tuple?.provider ?? legacy ??
+    let provider: ApiProvider = settings?.provider ?? settings?.tuple?.provider ?? legacy ??
       (id === "translation" ? "openrouter" : "anthropic")
-    if (!settings?.tuple && !usable(provider) && !refused(provider)) {
+    if (!settings?.provider && !settings?.tuple && !usable(provider) && !refused(provider)) {
       provider = AI_CONNECTION_ORDER.find(usable) ?? provider
     }
+    const providerRequired = !settings?.provider && !settings?.tuple
     const available = id !== "translation" || enabledModuleIds.has("multilingual")
     return {
-      id, available, provider,
-      ready: available && usable(provider),
-      tuple: settings?.tuple ?? taskProfileTuple(provider, ASSISTANT_PROFILES[id][0]),
+      id, available, provider, providerRequired,
+      ready: available && !providerRequired && usable(provider) && Boolean(settings?.tuple),
+      ...(settings?.tuple ? { tuple: settings.tuple } : {}),
       ...(settings?.instructions !== undefined ? { instructions: settings.instructions } : {}),
     }
   })
   const rejected = AI_CONNECTION_ORDER.find(refused)
-  const card: AiSettingsStatus["card"] = assistants.some((a) => a.ready)
+  const card: AiSettingsStatus["card"] = assistants.some((a) => (SHOWN_ASSISTANT_IDS as readonly string[]).includes(a.id) && a.ready)
     ? { state: "active" }
     : rejected ? { state: "refused", provider: rejected } : { state: "missing" }
   return { connections, assistants, card }

@@ -1,3 +1,11 @@
+import type { Editor } from "@tiptap/core"
+import type { PreviewToolbarInfo } from "./rich-text-editor"
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
+import {
+  applyPageHeadingCommit,
+  isPageHeadingTarget,
+} from "./preview-inline-session"
+import { readPageHeading } from "@/convex/lib/contentTypes/pageHeading"
 import { validate } from "convex-helpers/validators"
 import { blockValidator, type Block } from "@/convex/lib/blocks"
 import { hasValidBlockOccurrencePresentation } from "@/convex/lib/blocks/occurrencePresentation"
@@ -32,7 +40,7 @@ export type LiveFrameIdentity = {
   pageId: string
   locale: string
 }
-export type LiveFrameInput = LiveFrameIdentity & {
+export type LiveFrameInput = LiveFrameIdentity & PageHeadingContent & {
   pageType: LivePreviewPageType
   defaultLocale: string
   languageVersion: number
@@ -60,6 +68,8 @@ export type LiveFrameInput = LiveFrameIdentity & {
   mode: "light" | "dark"
 }
 export type LiveFrameCallbacks = {
+  activeEditor?(editor: Editor | null, info: PreviewToolbarInfo): void
+  focusToolbar?(): void
   selectBlock(id: string): void
   /** Authenticated exact occurrence fallback: focus its first form control. */
   selectBlockFallback?(id: string): void
@@ -117,6 +127,7 @@ export function validLiveFrameInput(value: unknown): value is LiveFrameInput {
     typeof input.buildId !== "string" ||
     !input.buildId ||
     typeof input.title !== "string" ||
+    (input.heading !== undefined && typeof input.heading !== "string") ||
     !optionalPlainObject(input.sharedFields) ||
     !optionalPlainObject(input.localizedFields) ||
     (input.authorIds !== undefined &&
@@ -246,6 +257,7 @@ export function createLiveFrameController(
   }
   function forget() {
     clearBridge()
+    callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
     callbacks.change(null)
   }
   function retire() {
@@ -265,6 +277,7 @@ export function createLiveFrameController(
         }
       }
     }
+    callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
     callbacks.change(null)
   }
   const handle: PreviewActiveEditHandle = {
@@ -274,6 +287,7 @@ export function createLiveFrameController(
       active = null
       composing = false
       echoesInvalidated = false
+      callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
       callbacks.change(null)
     },
     capture: () => active,
@@ -325,6 +339,38 @@ export function createLiveFrameController(
             next.ordering.generation !== bridge?.generation))
       )
         return false
+      if (active && isPageHeadingTarget(active)) {
+        const own =
+          contentTypeDefs[next.pageType].capabilities.pageHeading &&
+          applyPageHeadingCommit(
+            next.heading,
+            next.locale,
+            {
+              ...active,
+              value: active.fieldBinding?.lastApplied ?? active.value,
+            },
+            next.contentEpoch ?? 0,
+            next.catalogRevision ?? ""
+          ) !== null
+        if (!own) echoesInvalidated = true
+        input = {
+          ...next,
+          ...(next.ordering && bridge
+            ? { ordering: { ...next.ordering, generation: bridge.generation } }
+            : {}),
+          // The frame may render this Heading after newer accepted characters;
+          // only this controller's receipt marks it as the session's own echo.
+          inlineEditEcho:
+            own && !echoesInvalidated
+              ? { ...active, value: next.heading! }
+              : undefined,
+        }
+        if (next.ordering) {
+          draftRevision = next.ordering.draftRevision
+          inputRevision = next.ordering.inputRevision
+        }
+        return bridge?.replaceInput(input) ?? false
+      }
       // A parent React render may acknowledge an older accepted character.
       // Only exact parent helper outputs carry provenance; old matching text
       // from an external update must continue to fail the ordinary field guard.
@@ -410,6 +456,12 @@ export function createLiveFrameController(
         }
       const current = () => bridge === next
       const connected = next.connect(input, {
+        activeEditor(editor, info) {
+          if (current()) callbacks.activeEditor?.(editor, info)
+        },
+        focusToolbar() {
+          if (current()) callbacks.focusToolbar?.()
+        },
         selectBlock(id) {
           if (current()) callbacks.selectBlock(id)
         },
@@ -438,6 +490,54 @@ export function createLiveFrameController(
             callbacks.change(commit)
             callbacks.conflict()
             return false
+          }
+          if (isPageHeadingTarget(commit)) {
+            if (
+              !isPageHeadingTarget(active) ||
+              !contentTypeDefs[input.pageType].capabilities.pageHeading ||
+              active.fieldBinding?.lastApplied !==
+                commit.fieldBinding?.lastApplied
+            )
+              return false
+            const heading = applyPageHeadingCommit(
+              input.heading,
+              input.locale,
+              commit,
+              input.contentEpoch ?? 0,
+              input.catalogRevision ?? ""
+            )
+            if (heading === null || callbacks.commit(commit) === false) {
+              echoesInvalidated = true
+              callbacks.change(commit)
+              callbacks.conflict()
+              return false
+            }
+            input = {
+              ...input,
+              heading,
+              title: readPageHeading({ heading }),
+              localizedFields: { ...input.localizedFields, heading },
+            }
+            if (input.ordering) {
+              const revision = callbacks.draftRevision?.()
+              if (
+                revision !== undefined &&
+                Number.isSafeInteger(revision) &&
+                revision > draftRevision
+              ) {
+                draftRevision = revision
+                input = {
+                  ...input,
+                  ordering: { ...input.ordering, draftRevision },
+                }
+                next.acknowledgeDraftRevision?.(draftRevision)
+              }
+            }
+            active = {
+              ...commit,
+              fieldBinding: { ...commit.fieldBinding!, lastApplied: heading },
+            }
+            return true
           }
           const rebased = rebasePageField(
             input.blocks,
@@ -498,20 +598,34 @@ export function createLiveFrameController(
           if (
             commit &&
             !active &&
-            !applyPageField(
-              input.blocks,
-              input.locale,
-              commit,
-              input.contentEpoch ?? 0,
-              input.catalogRevision ?? ""
-            )
+            (isPageHeadingTarget(commit)
+              ? !contentTypeDefs[input.pageType].capabilities.pageHeading ||
+                applyPageHeadingCommit(
+                  input.heading,
+                  input.locale,
+                  commit,
+                  input.contentEpoch ?? 0,
+                  input.catalogRevision ?? ""
+                ) === null
+              : !applyPageField(
+                  input.blocks,
+                  input.locale,
+                  commit,
+                  input.contentEpoch ?? 0,
+                  input.catalogRevision ?? ""
+                ))
           ) {
             callbacks.change(commit)
             callbacks.conflict()
             return
           }
           active = commit
-          if (!commit) echoesInvalidated = false
+          if (!commit) {
+            echoesInvalidated = false
+            // Session ownership ends before React unmounts its editor. Clear
+            // parent chrome here too; a destroyed Editor is not reactive state.
+            callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+          }
           composing = commit?.composing ?? false
           callbacks.change(commit)
         },

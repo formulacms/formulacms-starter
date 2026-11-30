@@ -9,8 +9,6 @@ import {
   type PanelTree,
 } from "@/convex/lib/menu"
 
-import { targetError } from "@/lib/admin/menu/validation"
-
 type Reason =
   | "Switched off"
   | "No address"
@@ -66,9 +64,9 @@ export function decideMenu(
     dead ? "parent hidden" : own
   const addressReason = (target?: ResolvedTarget): Reason => {
     if (!target?.url?.trim()) return "No address"
-    return target.type === "external" && targetError(target)
-      ? "No address"
-      : null
+    // Keep authored labels visible. Renderers guard hrefs and show unsafe
+    // destinations as plain text, while missing addresses remain omitted.
+    return null
   }
   const admitTarget = (
     target: ResolvedTarget | undefined,

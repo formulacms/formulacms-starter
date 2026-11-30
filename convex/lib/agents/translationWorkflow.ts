@@ -1,5 +1,7 @@
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
+import { readPageHeading } from "../contentTypes/pageHeading"
+import { pageHeadingFields } from "../contentTypes/perLanguageFields"
 import { walkValue } from "../blocks/walk"
 import { isLegacyTitleHtml } from "../richtext/write"
 /**
@@ -51,6 +53,7 @@ export interface TranslatableLeaf {
 }
 
 export interface PageTranslationContent {
+  heading?: string
   title: string
   metaTitle?: string
   metaDescription?: string
@@ -324,6 +327,7 @@ export async function translatePageContent(
   page: PageTranslationContent,
   traversal: TranslationTraversal
 ): Promise<{
+  heading?: string
   title: string
   metaTitle?: string
   metaDescription?: string
@@ -355,6 +359,7 @@ export async function translatePageContent(
   }
   const [
     title,
+    heading,
     metaTitle,
     metaDescription,
     ogTitle,
@@ -363,7 +368,12 @@ export async function translatePageContent(
     blocks,
     translatables,
   ] = await Promise.all([
-    translatePlainText(page.title, { ...traversal, path: "title" }),
+    page.heading === undefined
+      ? translatePlainText(page.title, { ...traversal, path: "title" })
+      : page.title,
+    page.heading !== undefined
+      ? translatePrimitiveValue(pageHeadingFields.heading, page.heading, { ...traversal, path: "heading" })
+      : undefined,
     page.metaTitle !== undefined
       ? translatePlainText(page.metaTitle, {
           ...traversal,
@@ -394,7 +404,8 @@ export async function translatePageContent(
     ),
   ])
   return {
-    title,
+    title: typeof heading === "string" ? readPageHeading({ heading }) : title,
+    ...(typeof heading === "string" ? { heading } : {}),
     ...(page.metaTitle !== undefined ? { metaTitle } : {}),
     ...(page.metaDescription !== undefined ? { metaDescription } : {}),
     ...(page.ogTitle !== undefined ? { ogTitle } : {}),

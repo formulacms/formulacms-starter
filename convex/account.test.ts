@@ -133,6 +133,8 @@ describe("own password change", () => {
 describe("owner notification email (ADR-0056 rule 5)", () => {
   test("the owner saves, reads, changes and clears it; invalid values are refused", async () => {
     const t = await siteWithOwner()
+    await t.run((ctx) => ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1,
+      enabledModules: [{moduleId: "email", configVersion: 1, enabledAt: 1}]}))
     const asOwner = t.withIdentity(sessionIdentity(await signIn(t, "ada", PASSWORD)))
     await expect(
       asOwner.query(api.cms.owner.getNotificationEmail, {})

@@ -1,7 +1,7 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { writeFile } from "node:fs/promises"
 import { getConvexSize } from "convex/values"
 import migrationsTest from "@convex-dev/migrations/test"
@@ -40,6 +40,13 @@ function registeredHandler<
     }
   )._handler
 }
+// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
+  const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
+  return testPresentationReaders(actual, "hero-with-image")
+})
+
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
   subject: "occurrence-budget-owner",

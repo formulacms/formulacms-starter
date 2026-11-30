@@ -1,8 +1,10 @@
 "use client"
 
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
+
 import { usePageAddressMessages } from "@/lib/admin/page-address-messages"
 
-import { adoptHeroTitles } from "@/lib/rich-text/adopt-hero-titles"
+import { prepareBlockTitles } from "@/lib/rich-text/title-write"
 import { writeFieldMap } from "@/convex/lib/richtext/write"
 import type { TitleWriteReport } from "@/convex/lib/richtext/write"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
@@ -37,7 +39,11 @@ import { revalidatePagePaths } from "@/app/(core)/admin/(authenticated)/pages/ac
 import type { Buffered, RecoveryBase } from "../lib/publication-base"
 import {
   clearRecoveryDraft,
+  isRecoveryBaseCurrent,
   readRecoveryDraft,
+  readPendingRecoveryDraft,
+  sameDraftSnapshot,
+  snapshotForDraft,
   writeRecoveryDraft,
 } from "../lib/recovery"
 import {
@@ -114,6 +120,8 @@ const PUBLICATION_ERROR_MESSAGES = {
   // An identity mismatch is not a deletion, so it keeps the generic message.
   PUBLICATION_MEDIA_REFERENCE_MISSING: IMAGE_MISSING_MESSAGE,
   PUBLICATION_MEDIA_STORAGE_MISSING: IMAGE_MISSING_MESSAGE,
+  MEDIA_TRASHED:
+    "This image is in the Trash. Restore it from the Trash, or choose another image. (MEDIA_TRASHED)",
   // ADR-0037 amendment (2026-11-17): publish and AI translation refuse a
   // language that the content type's translation switch hides.
   CONTENT_TYPE_TRANSLATION_OFF:
@@ -174,7 +182,7 @@ export function pageSaveErrorMessage(
   return (code && messages[code]) ?? fallback
 }
 
-export type PageSaveDraft = {
+export type PageSaveDraft = PageHeadingContent & {
   removedTitleLinks?: TitleWriteReport[]
   inlineConflicts?: PageEditorRecoveryDraft["inlineConflicts"]
   title: string
@@ -220,11 +228,17 @@ type UsePageSaveOptions = {
   page: Page
   defaultLocale: Locale
   currentLocale: Locale
+  /** A tab return already has live text; storage remains a reload backup. */
+  hasLiveLocaleBuffer?(locale: Locale): boolean
   initialPageDraftHandoff: PageDraftHandoff | null
   draft: PageSaveDraft
   retainedSaveBase?: RetainedPageSaveBase
   retainedSharedDraft?: RetainedSharedPageSaveDraft
   recoveryDraftForFlush?(draft: PageSaveDraft): PageSaveDraft
+  /** Held base when the editor mounted (state, safe to read in render). */
+  initialSavedRecoveryBase?: RecoveryBase | null
+  /** Current held base; call only outside render (effects, handlers). */
+  getSavedRecoveryBase?(): RecoveryBase | null
   /** Provided by the editor, whose held base owns snapshot save expectations. */
   getRecoveryBase?(locale: Locale): RecoveryBase | null
   getSharedRefusalBase?(): RecoveryBase | undefined
@@ -280,36 +294,10 @@ type UsePageSaveOptions = {
     update: (previous: Record<string, string>) => Record<string, string>
   ): void
   confirmPrePublishReadiness(): Promise<boolean>
+  publishRefusalMessage?(error: unknown): string | undefined
   confirmDiscard(kind: "published" | "never-published"): Promise<boolean>
   onSaveConflict(): Promise<void>
   router: RouterRefresh
-}
-
-function snapshotForDraft(draft: PageSaveDraft): string {
-  return JSON.stringify({
-    title: draft.title,
-    slug: draft.slug,
-    pageType: draft.pageType,
-    parentId: draft.parentId,
-    // Include authorIds so a byline swap flips hasUnsaved / enables Save
-    // (plan 028 C5 wired the RelationPicker; plan 029 C10 task 14 made it
-    // an ordered list — order changes count as unsaved too).
-    authorIds: draft.authorIds,
-    tags: draft.tags,
-    metaTitle: draft.metaTitle,
-    metaDescription: draft.metaDescription,
-    blocks: draft.blocks,
-    seoNoIndex: draft.seoNoIndex,
-    seoNoFollow: draft.seoNoFollow,
-    seoOgTitle: draft.seoOgTitle,
-    seoOgDescription: draft.seoOgDescription,
-    seoOgImage: draft.seoOgImage,
-    // Plan 029 C8: descriptor-generic bags participate in unsaved-change
-    // detection so editing author roleTitle/bio flips the Save button.
-    sharedFieldValues: draft.sharedFieldValues,
-    localizedFieldValues: draft.localizedFieldValues,
-    copiedLanguageValues: draft.copiedLanguageValues,
-  })
 }
 
 // The social image is the one shared search and social value; the others
@@ -472,6 +460,7 @@ export function usePageSave({
   page,
   defaultLocale,
   currentLocale,
+  hasLiveLocaleBuffer,
   draft,
   captureDraft,
   refuseDraft,
@@ -489,10 +478,13 @@ export function usePageSave({
   refreshEditorLock,
   setSavedSlugByLocale,
   confirmPrePublishReadiness,
+  publishRefusalMessage,
   confirmDiscard,
   onSaveConflict,
   router,
   recoveryDraftForFlush,
+  initialSavedRecoveryBase = null,
+  getSavedRecoveryBase,
   getRecoveryBase,
   getSharedRefusalBase,
   getDraftWriteCount,
@@ -515,6 +507,7 @@ export function usePageSave({
     PAGE_HOME_LIFECYCLE_REFUSED: t("homeArchiveRefused"),
     PUBLICATION_MEDIA_REFERENCE_MISSING: t("publication.imageMissing"),
     PUBLICATION_MEDIA_STORAGE_MISSING: t("publication.imageMissing"),
+    MEDIA_TRASHED: t("publication.imageInTrash", { code: "MEDIA_TRASHED" }),
     CONTENT_TYPE_TRANSLATION_OFF: translationOffMessage(page.pageType),
   }
   const currentSnapshot = snapshotForDraft(draft)
@@ -525,7 +518,10 @@ export function usePageSave({
       retainedSaveBase?.locale === currentLocale
         ? retainedSaveBase.snapshot
         : savedBaselineSnapshot(
-            page, defaultLocale, currentLocale, currentLocaleOwnsBaseSlug
+            page,
+            defaultLocale,
+            currentLocale,
+            currentLocaleOwnsBaseSlug
           )
     return retainedSharedDraft
       ? snapshotForDraft({
@@ -580,10 +576,24 @@ export function usePageSave({
   const persistedBaseSlugRef = useRef(page.slug ?? "")
   const persistedLocalizedSlugsRef = useRef({ ...page.localizedSlugs })
   const saveInFlightRef = useRef<Promise<boolean> | null>(null)
+  const publishInFlightRef = useRef<Promise<void> | null>(null)
   const [hasUnsaved, setHasUnsaved] = useState(
-    savedBaseline !== currentSnapshot
+    !sameDraftSnapshot(savedBaseline, currentSnapshot)
   )
+  // The committed dirty flag, read by the dirty-state effect below. A setState
+  // with an unchanged value can still render once more; on every fast preview
+  // keystroke that second render chained into React's nested-update warning.
+  const hasUnsavedRef = useRef(hasUnsaved)
+  useLayoutEffect(() => {
+    hasUnsavedRef.current = hasUnsaved
+  })
   const [isSaving, setIsSaving] = useState(false)
+  const [isPublishing, setIsPublishing] = useState(false)
+  function isSaveOrPublishPending() {
+    return (
+      saveInFlightRef.current !== null || publishInFlightRef.current !== null
+    )
+  }
   const [savedAt, setSavedAt] = useState<Date | null>(null)
   // ADR-0041 §4 — two OCC tokens:
   //   * `knownStagingUpdatedAtRef` guards `updateDraft` against a
@@ -620,11 +630,17 @@ export function usePageSave({
         retainedSharedDraft?.saveBase.locale === currentLocale
       )
         return null
-      const recovered = readRecoveryDraft(page._id, currentLocale)
-      return recovered && recovered.savedAt > page.updatedAt ? recovered : null
+      return readPendingRecoveryDraft(
+        page._id,
+        currentLocale,
+        savedBaseline,
+        page.updatedAt,
+        initialSavedRecoveryBase
+      )
     })
 
   const unresolvedRecoveryRef = useRef(recoveryDraft)
+  const unresolvedRecoveryScopes = useRef(new Set<string>())
   // An action refused because the recovered draft waits for Restore or
   // Discard; the editor shows the refusal inside the recovery bar until then.
   const [recoveryRefused, setRecoveryRefused] = useState(false)
@@ -653,9 +669,14 @@ export function usePageSave({
     return (
       savedSnapshotsRef.current.get(`${page._id}:${locale}`) ??
       snapshotForDraft({
-        ...JSON.parse(savedBaselineSnapshot(
-          page, defaultLocale, locale, localeOwnsBaseSlug?.(locale)
-        )),
+        ...JSON.parse(
+          savedBaselineSnapshot(
+            page,
+            defaultLocale,
+            locale,
+            localeOwnsBaseSlug?.(locale)
+          )
+        ),
         ...sharedBaselineRef.current,
       })
     )
@@ -665,8 +686,8 @@ export function usePageSave({
     locale: Locale,
     localizedDraft: Partial<PageSaveDraft>
   ) {
-    return (
-      snapshotForDraft({ ...draftRef.current, ...localizedDraft }) !==
+    return !sameDraftSnapshot(
+      snapshotForDraft({ ...draftRef.current, ...localizedDraft }),
       savedSnapshotForLocale(locale)
     )
   }
@@ -684,8 +705,8 @@ export function usePageSave({
   // Shared edits have one baseline across locale switches. Retain the same
   // values projection and its saved authority; a refreshed route is not a Save.
   function hasUnsavedSharedDraft(values: SharedDraftValues): boolean {
-    return (
-      JSON.stringify(sharedDraftValues(values)) !==
+    return !sameDraftSnapshot(
+      JSON.stringify(sharedDraftValues(values)),
       JSON.stringify(sharedBaselineRef.current)
     )
   }
@@ -694,7 +715,12 @@ export function usePageSave({
     saveBase: RetainedPageSaveBase
   ): RetainedSharedPageSaveDraft | undefined {
     const values = sharedDraftValues(draftRef.current)
-    if (JSON.stringify(values) === JSON.stringify(sharedBaselineRef.current))
+    if (
+      sameDraftSnapshot(
+        JSON.stringify(values),
+        JSON.stringify(sharedBaselineRef.current)
+      )
+    )
       return undefined
     return {
       values,
@@ -718,6 +744,13 @@ export function usePageSave({
     if (scopeRef.current.key === UNMOUNTED_SCOPE)
       scopeRef.current = { ...scopeRef.current, key: currentScope }
     if (scopeRef.current.key !== currentScope) {
+      // A held buffer must not hide a recovery choice the owner left unanswered.
+      const previousScope = scopeRef.current.key
+      if (typeof previousScope === "string") {
+        if (unresolvedRecoveryRef.current)
+          unresolvedRecoveryScopes.current.add(previousScope)
+        else unresolvedRecoveryScopes.current.delete(previousScope)
+      }
       scopeRef.current = {
         key: currentScope,
         generation: scopeRef.current.generation + 1,
@@ -727,34 +760,58 @@ export function usePageSave({
         snapshotForDraft({
           ...JSON.parse(
             savedBaselineSnapshot(
-              page, defaultLocale, currentLocale, currentLocaleOwnsBaseSlug
+              page,
+              defaultLocale,
+              currentLocale,
+              currentLocaleOwnsBaseSlug
             )
           ),
           ...sharedBaselineRef.current,
         })
       savedSnapshotsRef.current.set(currentScope, baseline)
       lastSavedRef.current = baseline
-      const recovered = readRecoveryDraft(page._id, currentLocale)
+      const savedBase = getSavedRecoveryBase?.() ?? null
+      const stored = readPendingRecoveryDraft(
+        page._id, currentLocale, baseline, page.updatedAt, savedBase
+      )
+      // Only an ordinary backup of the live, current-base draft is redundant.
+      // Refused/stale copies and unanswered recovery choices still need action.
+      const recovered = stored &&
+        hasLiveLocaleBuffer?.(currentLocale) &&
+        !unresolvedRecoveryScopes.current.has(currentScope) &&
+        !stored.inlineConflicts?.length &&
+        stored.base?.lifecycleGeneration !== -1 &&
+        isRecoveryBaseCurrent(stored.base, savedBase)
+        ? null
+        : stored
       setRecoveryDraft(
         retainedSaveBase?.locale !== currentLocale &&
           retainedSharedDraft?.saveBase.locale !== currentLocale &&
-          recovered &&
-          recovered.savedAt > page.updatedAt
+          recovered
           ? recovered
           : null
       )
       setSavedAt(null)
     }
-    setHasUnsaved(currentSnapshot !== lastSavedRef.current)
+    // Equal bytes short-circuit before the semantic comparison.
+    const dirty =
+      currentSnapshot !== lastSavedRef.current &&
+      !sameDraftSnapshot(currentSnapshot, lastSavedRef.current)
+    if (dirty !== hasUnsavedRef.current) {
+      hasUnsavedRef.current = dirty
+      setHasUnsaved(dirty)
+    }
   }, [
     currentScope,
     currentSnapshot,
     currentLocale,
+    hasLiveLocaleBuffer,
     currentLocaleOwnsBaseSlug,
     defaultLocale,
     initialHasStaging,
     initialStagingUpdatedAt,
     page,
+    getSavedRecoveryBase,
     retainedSaveBase,
     retainedSharedDraft,
   ])
@@ -782,6 +839,8 @@ export function usePageSave({
     blocked: boolean
   } | null>(null)
   const flushRecoveryRef = useRef(() => {})
+  // The scope whose recovery copy the flush below last wrote.
+  const flushedScopeRef = useRef<string | null>(null)
   // The parent passes a new callback every render; read the newest through a
   // ref so the recovery effect below does not re-run (and re-validate the
   // whole page) on every keystroke.
@@ -795,13 +854,21 @@ export function usePageSave({
     flushRecoveryRef.current = () => {
       const latest =
         recoveryDraftForFlushRef.current?.(draftRef.current) ?? draftRef.current
-      if (
-        scopeRef.current.key !== currentScope ||
-        unresolvedRecoveryRef.current ||
-        (snapshotForDraft(latest) === lastSavedRef.current &&
-          !latest.inlineConflicts?.length)
-      )
+      if (scopeRef.current.key !== currentScope || unresolvedRecoveryRef.current)
         return
+      if (
+        sameDraftSnapshot(snapshotForDraft(latest), lastSavedRef.current) &&
+        !latest.inlineConflicts?.length
+      ) {
+        // Back to the saved draft (an undo): the copy this flush wrote for
+        // the edit is stale. A copy from anywhere else is left alone.
+        if (flushedScopeRef.current === currentScope) {
+          flushedScopeRef.current = null
+          clearRecoveryDraft(page._id, currentLocale)
+        }
+        return
+      }
+      flushedScopeRef.current = currentScope
       writeRecoveryDraft(page._id, {
         savedAt: Date.now(),
         locale: currentLocale,
@@ -826,7 +893,7 @@ export function usePageSave({
       draft:
         recoveryDraftForFlushRef.current?.(draftRef.current) ??
         draftRef.current,
-      dirty: currentSnapshot !== lastSavedRef.current,
+      dirty: !sameDraftSnapshot(currentSnapshot, lastSavedRef.current),
       base: recoveryBase(currentLocale),
       blocked: Boolean(unresolvedRecoveryRef.current),
     }
@@ -1177,9 +1244,9 @@ export function usePageSave({
                 }
               : {}),
           })
-          if (!isCurrentScope(submittedScope)) return false
           if (addressResult.slug && addressResult.slug !== desired) {
             if (
+              isCurrentScope(submittedScope) &&
               draftRef.current.slug === desired &&
               getDraftWriteCount?.() === addressWriteCount
             ) {
@@ -1193,47 +1260,86 @@ export function usePageSave({
             draft = { ...draft, slug: desired }
             savedSnapshot = snapshotForDraft(draft)
           }
-          setHasStaging(true)
+          if (isCurrentScope(submittedScope)) setHasStaging(true)
         }
 
-        if (stagedSlug !== undefined) persistedBaseSlugRef.current = stagedSlug
-        if (stagedLocalizedSlugs !== undefined)
-          persistedLocalizedSlugsRef.current = stagedLocalizedSlugs
-        setSavedSlugByLocale((prev) => {
-          const next = { ...prev }
-          const base = next[defaultLocale] ?? page.slug ?? ""
-          if (currentLocale === defaultLocale) {
-            if (desired) next[defaultLocale] = desired
-          } else if (!desired || desired === base) {
-            delete next[currentLocale]
-          } else {
-            next[currentLocale] = desired
+        if (isEditorPageMounted()) {
+          if (stagedSlug !== undefined)
+            persistedBaseSlugRef.current = stagedSlug
+          if (stagedLocalizedSlugs !== undefined)
+            persistedLocalizedSlugsRef.current = stagedLocalizedSlugs
+          setSavedSlugByLocale((prev) => {
+            const next = { ...prev }
+            const base = next[defaultLocale] ?? page.slug ?? ""
+            if (currentLocale === defaultLocale) {
+              if (desired) next[defaultLocale] = desired
+            } else if (!desired || desired === base) {
+              delete next[currentLocale]
+            } else {
+              next[currentLocale] = desired
+            }
+            return next
+          })
+
+          // Silence unused warning — the pieces are consumed in the
+          // deltas above; the flat booleans are also used to gate the
+          // downstream call.
+          void slugChanged
+          void sharedFieldsChanged
+
+          // Shared fields have one persistence scope, even while each locale
+          // retains its own saved content baseline.
+          sharedBaselineRef.current = sharedDraftValues(draft)
+          for (const [scope, baseline] of savedSnapshotsRef.current) {
+            if (!scope.startsWith(`${page._id}:`)) continue
+            savedSnapshotsRef.current.set(
+              scope,
+              snapshotForDraft({
+                ...JSON.parse(baseline),
+                ...sharedBaselineRef.current,
+              })
+            )
           }
-          return next
-        })
-
-        // Silence unused warning — the pieces are consumed in the
-        // deltas above; the flat booleans are also used to gate the
-        // downstream call.
-        void slugChanged
-        void sharedFieldsChanged
-
-        // Shared fields have one persistence scope, even while each locale
-        // retains its own saved content baseline.
-        sharedBaselineRef.current = sharedDraftValues(draft)
-        for (const [scope, baseline] of savedSnapshotsRef.current) {
-          savedSnapshotsRef.current.set(
-            scope,
-            snapshotForDraft({
-              ...JSON.parse(baseline),
-              ...sharedBaselineRef.current,
-            })
-          )
+        }
+        savedSnapshotsRef.current.set(submittedScope.key, savedSnapshot)
+        const recovered = readRecoveryDraft(page._id, currentLocale)
+        if (
+          recovered &&
+          !recovered.inlineConflicts?.length &&
+          sameDraftSnapshot(snapshotForDraft(recovered), savedSnapshot)
+        )
+          clearRecoveryDraft(page._id, currentLocale)
+        // The server accepted this scope's draft. Navigation only expires its
+        // feedback; it cannot turn the accepted write into a failed Save.
+        if (!isCurrentScope(submittedScope)) {
+          const activeScope = scopeRef.current.key
+          if (isEditorPageMounted() && typeof activeScope === "string") {
+            const activeBaseline = savedSnapshotsRef.current.get(activeScope)
+            if (activeBaseline) {
+              lastSavedRef.current = activeBaseline
+              setHasUnsaved(
+                !sameDraftSnapshot(
+                  snapshotForDraft(draftRef.current),
+                  activeBaseline
+                )
+              )
+            }
+            const activeRecovery = unresolvedRecoveryRef.current
+            if (
+              activeScope === submittedScope.key &&
+              activeRecovery &&
+              !activeRecovery.inlineConflicts?.length &&
+              sameDraftSnapshot(snapshotForDraft(activeRecovery), savedSnapshot)
+            )
+              setRecoveryDraft(null)
+          }
+          return true
         }
         lastSavedRef.current = savedSnapshot
-        savedSnapshotsRef.current.set(submittedScope.key, savedSnapshot)
-        const hasNewerEdit =
-          snapshotForDraft(draftRef.current) !== savedSnapshot
+        const hasNewerEdit = !sameDraftSnapshot(
+          snapshotForDraft(draftRef.current),
+          savedSnapshot
+        )
         setSavedAt(new Date())
         setHasUnsaved(hasNewerEdit)
         if (!unresolvedRecoveryRef.current && !hasNewerEdit)
@@ -1314,7 +1420,7 @@ export function usePageSave({
         (!isCurrent() || getDraftWriteCount?.() !== writesAtCapture)
       )
         return Promise.resolve(false)
-      const adopted = adoptHeroTitles(
+      const adopted = prepareBlockTitles(
         value.blocks,
         currentLocale,
         value.removedTitleLinks ?? adoptionReports.current,
@@ -1337,7 +1443,8 @@ export function usePageSave({
       onPreparedDraft?.(value)
       draftRef.current = value
       const snapshot = snapshotForDraft(value)
-      if (snapshot === lastSavedRef.current) return Promise.resolve(true)
+      if (sameDraftSnapshot(snapshot, lastSavedRef.current))
+        return Promise.resolve(true)
       return persistSave(
         value,
         snapshot,
@@ -1374,7 +1481,18 @@ export function usePageSave({
     return save()
   }
 
-  async function publish() {
+  function publish(): Promise<void> {
+    if (publishInFlightRef.current) return publishInFlightRef.current
+    setIsPublishing(true)
+    const pending = publishSavedDraft().finally(() => {
+      publishInFlightRef.current = null
+      setIsPublishing(false)
+    })
+    publishInFlightRef.current = pending
+    return pending
+  }
+
+  async function publishSavedDraft() {
     const submittedScope = {
       key: currentScope,
       generation: scopeRef.current.generation,
@@ -1382,11 +1500,17 @@ export function usePageSave({
     if (!(await ensureSaved())) return
     if (unresolvedRecoveryRef.current) return refuseForRecovery()
     if (!isCurrentScope(submittedScope)) return
-    if (snapshotForDraft(draftRef.current) !== lastSavedRef.current) return
+    if (!sameDraftSnapshot(snapshotForDraft(draftRef.current), lastSavedRef.current)) {
+      toast.error(t("saveBeforePublish"))
+      return
+    }
     if (!(await confirmPrePublishReadiness())) return
     if (unresolvedRecoveryRef.current) return refuseForRecovery()
     if (!isCurrentScope(submittedScope)) return
-    if (snapshotForDraft(draftRef.current) !== lastSavedRef.current) return
+    if (!sameDraftSnapshot(snapshotForDraft(draftRef.current), lastSavedRef.current)) {
+      toast.error(t("saveBeforePublish"))
+      return
+    }
     try {
       // ADR-0041 §3 — publish is the make-live verb. No `expectedUpdatedAt`
       // (reviewers may publish out from under an in-flight editor per §4).
@@ -1405,7 +1529,7 @@ export function usePageSave({
     } catch (err) {
       if (!isCurrentScope(submittedScope)) return
       toast.error(
-        pageSaveErrorMessage(
+        publishRefusalMessage?.(err) ?? pageSaveErrorMessage(
           err,
           addressMessages.publish(
             err,
@@ -1526,6 +1650,8 @@ export function usePageSave({
     titleAdoptionReports: adoptionReports,
     hasUnsaved,
     isSaving,
+    isPublishing,
+    isSaveOrPublishPending,
     savedAt,
     hasStaging,
     recoveryDraft,
@@ -1549,6 +1675,10 @@ export function usePageSave({
       updateStatus("draft", t("unpublished"), t("unpublishFailed")),
     archive: () => updateStatus("archived", t("archived"), t("archiveFailed")),
     unarchive: () =>
-      updateStatus("draft", t("restoredToDraft", { title: getTitle(page, currentLocale) }), t("restoreFailed")),
+      updateStatus(
+        "draft",
+        t("restoredToDraft", { title: getTitle(page, currentLocale) }),
+        t("restoreFailed")
+      ),
   }
 }

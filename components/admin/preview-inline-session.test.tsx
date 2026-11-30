@@ -1,9 +1,11 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { blockDefs, type Primitive } from "@/convex/lib/blocks"
+import { richText } from "@/convex/lib/blocks/primitives"
 import { blockProfile } from "@/test-utils/block-profile"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
-import { HeroAgency } from "@/components/blocks/hero-agency"
+import { FeaturesIconGrid as HeroAgency } from "@/components/blocks/features-icon-grid"
 import { captureBlockOccurrence } from "./page-editor/lib/block-occurrence"
 import {
   acceptPreviewCapture,
@@ -20,13 +22,13 @@ const pm = (text: string) =>
     ],
   })
 function fixture() {
-  const block = { ...createSampleBlock("hero-agency"), id: "hero" }
+  const block = { ...createSampleBlock("features-icon-grid"), id: "hero" }
   const session: PreviewInlineSession = {
     ...captureBlockOccurrence([block], "en", "hero")!,
-    fieldPath: "primary.description",
+    fieldPath: "primary.body",
     kind: "richText",
-    draft: block.primary.description,
-    cancellationValue: block.primary.description,
+    draft: block.primary.body ?? pm(""),
+    cancellationValue: block.primary.body ?? pm(""),
     label: "Title",
   }
   return { block, session }
@@ -54,7 +56,7 @@ describe("validated preview projection", () => {
         presentationIdV1
       )
       expect(projectPreviewSession([block], "en", null)[0]).toBe(block)
-      expect(block.primary.description).toBe(base.block.primary.description)
+      expect(block.primary.body).toBe(base.block.primary.body)
     }
   )
 
@@ -96,7 +98,7 @@ describe("validated preview projection", () => {
         ...session,
         draft: pm(text),
       })
-      if (projected.type !== "hero-agency") throw new Error("fixture type")
+      if (projected.type !== "features-icon-grid") throw new Error("fixture type")
       expect(
         renderToStaticMarkup(
           <HeroAgency
@@ -158,10 +160,10 @@ describe("validated preview projection", () => {
       expectedBlock: JSON.stringify(current),
       draft: pm("Inline buffer after rebase"),
     })
-    if (projected.type !== "hero-agency")
+    if (projected.type !== "features-icon-grid")
       throw new Error("Expected projected Hero Agency block")
     expect(projected.primary.eyebrow).toBe("External form edit")
-    expect(projected.primary.description).toBe(pm("Inline buffer after rebase"))
+    expect(projected.primary.body).toBe(pm("Inline buffer after rebase"))
   })
 
   it("rebases captured Save while preserving newer typing and cancellation baseline", blockProfile([]), () => {
@@ -224,6 +226,25 @@ describe("repeated runtime item guards", () => {
       block.items[2],
     ])
     expect(block.items[1].body).toBe(pm("Equal"))
+  })
+  it("accepts full repeated bodies without changing their equal siblings or stale guards", blockProfile([]), () => {
+    const fields = blockDefs["features-icon-grid"].items.config.item.config.fields as Record<string, Primitive>
+    const original = fields.body
+    fields.body = richText({ profile: "full" })
+    try {
+      const { block, session } = repeated()
+      session.draft = JSON.stringify({ type: "doc", content: [
+        { type: "blockquote", content: [{ type: "paragraph", content: [{ type: "text", text: "Full repeated body" }] }] },
+        { type: "image", attrs: { src: "https://example.com/image.png" } },
+      ] })
+      expect(validatedPreviewCommit([block], "en", session, 7)?.value).toBe(session.draft)
+      const [projected] = projectPreviewSession([block], "en", session, 7)
+      if (projected.type !== "features-icon-grid") throw new Error("fixture type")
+      expect(projected.items).toEqual([block.items[0], { ...block.items[1], body: session.draft }, block.items[2]])
+      expect(validatedPreviewCommit([block], "en", session, 8)).toBeNull()
+    } finally {
+      fields.body = original
+    }
   })
   it.each([
     "reorder",
@@ -306,7 +327,7 @@ describe("repeated runtime item guards", () => {
 
 describe("compiled renderer source pin", () => {
   const pin = {
-    rendererSource: "components/blocks/hero-agency.tsx",
+    rendererSource: "components/blocks/features-icon-grid.tsx",
     presentationId: "default",
     sourceHash: "a".repeat(64),
   }
@@ -347,17 +368,17 @@ describe("RF5 edited value and untouched sibling admission", () => {
   it.each(["", "<p>Legacy sibling</p>", pm("Canonical sibling")])(
     "validates title edits without changing sibling bytes %j", blockProfile([]),
     async (description) => {
-      const { adoptHeroTitles } =
-        await import("@/lib/rich-text/adopt-hero-titles")
+      const { prepareBlockTitles } =
+        await import("@/lib/rich-text/title-write")
       const base = fixture()
       const block = {
         ...base.block,
-        primary: { ...base.block.primary, description },
+        primary: { ...base.block.primary, body: description },
       }
       const session = {
         ...base.session,
         ...captureBlockOccurrence([block], "en", block.id)!,
-        fieldPath: "primary.title",
+        fieldPath: "primary.heading",
         draft: pm("Edited title"),
       }
       const before = JSON.stringify(block)
@@ -365,12 +386,12 @@ describe("RF5 edited value and untouched sibling admission", () => {
       expect(commit?.value).toContain("Edited title")
       expect(commit?.expectedBlock).toBe(before)
       const [projected] = projectPreviewSession([block], "en", session)
-      if (projected.type !== "hero-agency")
+      if (projected.type !== "features-icon-grid")
         throw new Error("Expected Hero Agency")
-      expect(projected.primary.description).toBe(description)
-      const prepared = adoptHeroTitles([projected], "en")
+      expect(projected.primary.body).toBe(description)
+      const prepared = prepareBlockTitles([projected], "en")
       expect(prepared.value[0].primary).toMatchObject({
-        description: expect.stringContaining('"type":"doc"'),
+        body: expect.stringContaining('"type":"doc"'),
       })
       expect(JSON.stringify(block)).toBe(before)
       expect(projectPreviewSession([block], "en", null)[0]).toBe(block)
@@ -380,12 +401,12 @@ describe("RF5 edited value and untouched sibling admission", () => {
     const base = fixture()
     const block = {
       ...base.block,
-      primary: { ...base.block.primary, description: '{"type":"doc"}' },
+      primary: { ...base.block.primary, body: '{"type":"doc"}' },
     }
     const session = {
       ...base.session,
       ...captureBlockOccurrence([block], "en", block.id)!,
-      fieldPath: "primary.title",
+      fieldPath: "primary.heading",
       draft: pm("Edited"),
     }
     expect(validatedPreviewCommit([block], "en", session)).toBeNull()

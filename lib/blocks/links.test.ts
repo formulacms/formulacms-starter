@@ -334,7 +334,7 @@ describe("presentation locale render context", () => {
           isPreview,
           languageVersion: 7,
         }
-        const result = await buildBlockRenderContext(options)
+        const result = await buildBlockRenderContext({ ...options, publicPath: "/contact" })
         expect(result.locale).toBe("en")
         expect(result.defaultLocale).toBe("en")
         expect(result.languageVersion).toBe(7)
@@ -391,6 +391,7 @@ describe("presentation locale render context", () => {
       renderLocale: "en",
       defaultLocale: "en",
       isPreview: false,
+      publicPath: "/contact",
       languageVersion: 7,
     })
     expect(result.locale).toBe("en")

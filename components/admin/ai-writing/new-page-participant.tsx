@@ -5,10 +5,13 @@ import Link from "next/link"
 import { useQuery } from "convex/react"
 import { useTranslations } from "next-intl"
 import { Sparkles } from "lucide-react"
+import { assistantProviderName, assistantTitleKey, localToolRecovery, type RecoveryAssistant } from "@/lib/assistant-readiness"
 import { api } from "@/convex/_generated/api"
 import type { ContentType } from "@/convex/lib/contentTypes"
+import { adminContentTypeCapabilities } from "@/lib/admin/content-types"
 import { Button } from "@/components/ui/button"
 import { reportContainedModuleFailure } from "@/lib/modules/containment"
+import { aiRecoveryAction, assistantRecovery, apiConnectionWord } from "../ai-connection-status"
 import { useModuleGate } from "../admin-module-state-provider"
 import type {
   AdminAiWritingNewPageHostProps,
@@ -42,6 +45,7 @@ const isWriteLocale = (code: string): code is WriteLocale =>
 export function NewPageWritingSlot({
   children,
   routeData,
+  title,
   pageType,
   locale,
   isCreating,
@@ -49,28 +53,29 @@ export function NewPageWritingSlot({
 }: AdminAiWritingNewPageHostProps) {
   const gate = useModuleGate("ai")
   const on = gate.state === "on" || gate.state === "needs_setup"
+  const canCreateWithAi = adminContentTypeCapabilities(pageType).aiPageCreation
   // Set when the button was pressed while another page job runs.
   const [blocked, setBlocked] = useState(false)
   return (
-    <LocalRouteProvider assistant="writing" routeData={routeData.editorialCopy}>
+    <LocalRouteProvider assistant="pageCreator" routeData={routeData.pageCreation}>
       {on && <WritingJobs />}
       {children(
         on
           ? {
               ...NO_PARTICIPATION,
-              pageWizardControl: (
+              pageWizardControl: canCreateWithAi ? (
                 <WritingControl
+                  title={title}
                   pageType={pageType}
                   locale={locale}
                   isCreating={isCreating}
                   canCreateSelected={canCreateSelected}
                   onBlocked={setBlocked}
                 />
-              ),
+              ) : null,
             }
-          : NO_PARTICIPATION
+          : { ...NO_PARTICIPATION, pageWizardControl: canCreateWithAi ? <WritingDisabledControl action="turnOn" href="/admin/settings/modules" /> : null }
       )}
-      {on && <WritingKeyNotice pageType={pageType} />}
       {on && blocked && (
         <WritingRunningNotice onFollowed={() => setBlocked(false)} />
       )}
@@ -106,59 +111,58 @@ function WritingJobs() {
 }
 
 export function ApiKeyNotice({
+  assistant,
   connection,
+  providerRequired = false,
+  modelRequired = false,
+  localTool,
+  localStatus,
+  localModelsReady,
 }: {
+  /** The assistant this notice is for; the text names it. */
+  assistant: RecoveryAssistant
+  providerRequired?: boolean
+  modelRequired?: boolean
+  localTool?: "claude" | "codex"
+  localStatus?: string
+  localModelsReady?: boolean
   connection: ReturnType<typeof useWritingState>["connection"]
 }) {
-  const t = useTranslations("pages.aiWrite")
-  const tSetup = useTranslations("settings.modules.aiSetup")
-  const tProviders = useTranslations("settings.aiScreen.providers")
-  return (
-    <div
-      data-testid="api-key-notice"
-      className="flex flex-wrap items-center gap-2 text-sm"
-    >
-      <p>
-        {connection?.state === "refused"
-          ? t("keyRefused", {
-              provider: tProviders(connection.provider),
-              envVar: connection.envVar,
-            })
-          : tSetup("missing")}
-      </p>
-      <Button variant="link" data-testid="ai-settings-link" asChild>
-        <Link href="/admin/settings/ai">{t("settingsLink")}</Link>
-      </Button>
-    </div>
-  )
+  const t = useTranslations("settings.aiScreen")
+  const provider = localTool ?? connection?.provider ?? "anthropic"
+  const recovery = localTool ? localToolRecovery(localTool, { status: localStatus ?? "unchecked", modelsReady: localModelsReady === true })
+    : assistantRecovery({ assistant, provider, word: apiConnectionWord(connection), providerRequired, modelRequired })
+  return <p data-testid="api-key-notice"><Link data-testid="ai-settings-link" className="text-sm font-medium text-amber-700 underline underline-offset-4 dark:text-amber-300" href={recovery.href}>{t(`recovery.${recovery.action}`, { provider: t(`names.${assistantProviderName(recovery.provider)}`), assistant: t(assistantTitleKey(assistant)) })}</Link></p>
 }
 
 const writeLanguages = (enabledLocales: readonly string[] | undefined) =>
   (enabledLocales ?? []).filter(isWriteLocale)
 
-/**
- * The missing or refused key notice, on its own line under the form (never in
- * its button row). When Writing runs with a local tool on another computer,
- * the notice says so instead. It shows only where the button would show once Writing is
- * ready: a Page, on a site with English or French.
- */
-function WritingKeyNotice({ pageType }: { pageType: ContentType }) {
-  const { loaded, ready, elsewhere, connection } = useWritingState()
-  const siteConfig = useQuery(api.cms.settings.getSiteConfig)
-  if (!loaded || ready || pageType !== "page") return null
-  if (writeLanguages(siteConfig?.enabledLocales).length === 0) return null
-  if (elsewhere) return <LocalToolElsewhereNotice messages="pages.aiWrite" />
-  return <ApiKeyNotice connection={connection} />
+/** Same disabled button + visible action pattern as AiAddBlockEntry. */
+function WritingDisabledControl({ action, href, provider = "" }: { action: ReturnType<typeof aiRecoveryAction> | "turnOn" | "localComputer" | "chooseProvider"; href: string; provider?: string }) {
+  const t = useTranslations("pages.aiWrite")
+  const tScreen = useTranslations("settings.aiScreen")
+  // This control is the Page creator's: its recovery names it. The button's
+  // name stays its visible text; the full reason is its description and the
+  // visible link beside it (F6: no reason squeezed into the button name).
+  const reason = tScreen(`recovery.${action}`, { provider, assistant: tScreen(assistantTitleKey("pageCreator")) })
+  const reasonId = "writing-disabled-reason"
+  return <span className="inline-flex flex-wrap items-center gap-3">
+    <button type="button" disabled aria-describedby={reasonId} className="inline-flex items-center gap-1.5 rounded-md border px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"><Sparkles aria-hidden className="size-4" />{t("button")}</button>
+    <Link id={reasonId} data-testid="writing-finish-setup" href={href} className="text-sm font-medium text-amber-700 underline underline-offset-4 dark:text-amber-300">{reason}</Link>
+  </span>
 }
 
-/** The "Write page with AI" button and its wizard, in the form's button row. */
+/** The Page creator button and its wizard, in the form's button row. */
 function WritingControl({
+  title,
   pageType,
   locale,
   isCreating,
   canCreateSelected,
   onBlocked,
 }: {
+  title: string
   pageType: ContentType
   locale: string
   isCreating: boolean
@@ -166,17 +170,23 @@ function WritingControl({
   onBlocked: (blocked: boolean) => void
 }) {
   const t = useTranslations("pages.aiWrite")
-  const { ready, active } = useWritingState()
+  const names = useTranslations("settings.aiScreen.names")
+  const { ready, active, connection, localTool, localStatus, localModelsReady, noModel, noProvider, elsewhere } = useWritingState()
   const siteConfig = useQuery(api.cms.settings.getSiteConfig)
   const [open, setOpen] = useState(false)
   const [session, setSession] = useState(0)
   // The wizard closes when Writing stops being ready.
   if (open && !ready) setOpen(false)
-  // Not ready: the key notice shows under the form instead.
-  if (!ready) return null
-  // The job writes only Pages, in English or French: no button where it cannot work.
+  // The descriptor owns type eligibility; jobs currently support English and French.
   const languages = writeLanguages(siteConfig?.enabledLocales)
-  if (pageType !== "page" || !siteConfig || languages.length === 0) return null
+  if (!siteConfig || languages.length === 0) return null
+  if (!ready) {
+    const toolWord = localStatus === "signed-out" ? "signedOut" : localStatus === "not-installed" ? "notInstalled" : localStatus === "identity-changed" ? "identityChanged" : localStatus === "check-failed" || localStatus === "unknown" ? "checkFailed" : localStatus === "plan" || localStatus === "api-key" ? undefined : "notChecked"
+    const word = localTool ? toolWord : apiConnectionWord(connection)
+    const recovery = assistantRecovery({ assistant: "pageCreator", word, provider: localTool ?? connection?.provider ?? "anthropic", providerRequired: noProvider, modelRequired: noModel, modelsPending: localModelsReady === false, elsewhere })
+    const provider = names(localTool === "claude" ? "claude-code" : localTool === "codex" ? "codex" : `${connection?.provider ?? "anthropic"}-api`)
+    return <WritingDisabledControl action={recovery.action} provider={provider} href={recovery.href} />
+  }
   const initialLocale =
     languages.find((code) => code === locale) ?? languages[0]!
   return (
@@ -207,6 +217,8 @@ function WritingControl({
         languages={languages}
         initialLocale={initialLocale}
         defaultLocale={siteConfig.defaultLocale}
+        initialTitle={title}
+        pageType={pageType}
       />
     </>
   )

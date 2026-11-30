@@ -123,6 +123,72 @@ describe("parseContentTypeSpecJson", () => {
     ).toThrow("referenceCard.title.field must reference a string-valued field")
   })
 
+  test("a routed spec's Title stays optional and public so it falls back to the Heading", () => {
+    const routed = (metaTitle: Record<string, unknown>) =>
+      JSON.stringify({
+        type: "event",
+        labels: { en: { singular: "Event", plural: "Events" } },
+        routing: { pathPrefix: "events" },
+        capabilities: {
+          blockBody: true,
+          revisions: true,
+          scheduling: false,
+          presence: true,
+          requiresBodyContent: false,
+        },
+        sharedFields: {},
+        localizedFields: { title: { kind: "text", public: true }, metaTitle },
+        referenceCard: { title: { scope: "localized", field: "title" } },
+      })
+    for (const metaTitle of [
+      { kind: "text", public: true },
+      { kind: "text", optional: true },
+    ])
+      expect(() => parseContentTypeSpecJson(routed(metaTitle))).toThrow(
+        "localizedFields.metaTitle must be optional and public"
+      )
+    expect(
+      parseContentTypeSpecJson(
+        routed({ kind: "text", optional: true, public: true })
+      ).localizedFields.metaTitle
+    ).toMatchObject({ kind: "text", optional: true, public: true })
+  })
+
+  test("a routed spec refuses each universal field declared against its contract", () => {
+    const routed = (localizedFields: Record<string, unknown>) =>
+      JSON.stringify({
+        type: "event",
+        labels: { en: { singular: "Event", plural: "Events" } },
+        routing: { pathPrefix: "events" },
+        capabilities: {
+          blockBody: true,
+          revisions: true,
+          scheduling: false,
+          presence: true,
+          requiresBodyContent: false,
+        },
+        sharedFields: {},
+        localizedFields,
+        referenceCard: { title: { scope: "localized", field: "title" } },
+      })
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ title: { kind: "text" } }, "localizedFields.title must be a public text field"],
+      [{ title: { kind: "text", public: true }, metaTitle: { kind: "text", optional: true } }, "localizedFields.metaTitle must be optional and public"],
+      [{ title: { kind: "text", public: true }, metaTitle: { kind: "text", public: true } }, "localizedFields.metaTitle must be optional and public"],
+      [{ title: { kind: "text", public: true }, metaDescription: { kind: "text", optional: true } }, "localizedFields.metaDescription must be optional and public"],
+      [{ title: { kind: "text", public: true }, metaDescription: { kind: "text", public: true } }, "localizedFields.metaDescription must be optional and public"],
+    ]
+    for (const [fields, message] of cases) {
+      expect(() => parseContentTypeSpecJson(routed(fields))).toThrow(message)
+    }
+    // The generated default keeps title public, so the public projection
+    // still carries the Heading fallback for the tab title.
+    const generated = parseContentTypeSpecJson(routed({})).localizedFields
+    expect(generated.title).toMatchObject({ kind: "text", public: true })
+    expect(generated.metaTitle).toMatchObject({ optional: true, public: true })
+    expect(generated.metaDescription).toMatchObject({ optional: true, public: true })
+  })
+
   describe("reserved storage names", () => {
     function specWith(
       sharedFields: Record<string, unknown>,

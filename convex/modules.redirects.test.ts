@@ -84,6 +84,32 @@ async function seedRule(
   })
 }
 
+async function publishTarget(owner: Caller, slug: string) {
+  const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
+  if (!settings?.homePageId) {
+    const homePageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      content: { en: { title: "Home", blocks: [] } },
+    })
+    await owner.run(async (ctx) => {
+      if (settings) await ctx.db.patch("siteSettings", settings._id, { homePageId })
+      else await ctx.db.insert("siteSettings", {
+        siteName: "Redirect fixture", siteUrl: "", defaultLocale: "en",
+        enabledLocales: ["en"], homePageId, updatedAt: 1,
+      })
+    })
+  }
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "landing-page", status: "draft", slug, title: slug,
+    content: { en: { title: slug, blocks: [] } },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale: "en", expectedDraftGeneration: 1,
+    expectedSharedDraftGeneration: 1, expectedPublicGeneration: 0,
+    expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+}
+
 function redirectRows(t: App) {
   return t.run((ctx) => ctx.db.query("redirects").collect())
 }
@@ -120,6 +146,8 @@ describe("M01d Redirects disable blocker", () => {
       { moduleId: "redirects", fromEnabled: true, toEnabled: false },
     ])
     expect(stale.blockers).toEqual([])
+
+    await publishTarget(owner, "p1-target")
 
     const ruleId = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p1-new",
@@ -268,6 +296,7 @@ describe("M01d Redirects disable blocker", () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
+    await publishTarget(owner, "p3-new")
     const ruleId = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p3-old",
       locale: "en",
@@ -315,6 +344,7 @@ describe("M01d Redirects disable blocker", () => {
       })
     ).resolves.toBeNull()
 
+    await publishTarget(owner, "p3-after-target")
     await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p3-after",
       locale: "en",
@@ -334,6 +364,7 @@ describe("M01d Redirects disable blocker", () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
+    await publishTarget(owner, "p6-new")
     const ruleId = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p6-old",
       locale: "en",
@@ -379,7 +410,7 @@ describe("M01d Redirects disable blocker", () => {
       await t.run(async (ctx) => [
         ...(await resolveModuleReadiness(ctx, new Set())).keys(),
       ])
-    ).toEqual(["email", "multilingual", "ai"])
+    ).toEqual(["multilingual", "ai"])
 
     for (const enabled of [false, true]) {
       if (enabled) await enableRedirectsForTest(owner)

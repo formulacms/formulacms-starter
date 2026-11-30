@@ -13,7 +13,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
+import { Loader2, Save } from "lucide-react";
+import { toast } from "@/lib/toast";
 
 interface Props {
   currentLocale: string;
@@ -23,6 +24,7 @@ interface Props {
 export function AccountLanguagePicker({ currentLocale, localeOptions }: Props) {
   const router = useRouter();
   const t = useTranslations("settings.account");
+  const tCommon = useTranslations("settings.common");
   const [selected, setSelected] = useState(currentLocale);
   const [isSaving, setIsSaving] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -45,10 +47,10 @@ export function AccountLanguagePicker({ currentLocale, localeOptions }: Props) {
   return (
     <div className="flex items-center gap-3">
       <Select value={selected} onValueChange={setSelected} disabled={isSaving || isPending}>
-        <SelectTrigger className="w-64">
+        <SelectTrigger className="w-64" aria-label={t("adminLanguage")}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent aria-label={t("adminLanguage")}>
           {localeOptions.map(({ code, label }) => (
             <SelectItem key={code} value={code}>
               {label}
@@ -60,7 +62,12 @@ export function AccountLanguagePicker({ currentLocale, localeOptions }: Props) {
         onClick={handleApply}
         disabled={isSaving || isPending || selected === currentLocale}
       >
-        {t("ok")}
+        {isSaving ? (
+          <Loader2 data-icon="inline-start" className="animate-spin" />
+        ) : (
+          <Save data-icon="inline-start" />
+        )}
+        {isSaving ? tCommon("saving") : tCommon("save")}
       </Button>
     </div>
   );

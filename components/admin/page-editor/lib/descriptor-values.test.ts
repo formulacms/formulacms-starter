@@ -206,3 +206,11 @@ describe("collectTranslatableLeaves → reapply round-trip (plan 029 C9a)", () =
     expect(collectTranslatableLeaves(translatableFields, values)).toEqual([])
   })
 })
+
+it("retains the dedicated Heading in locale drafts without admitting other owned fields", () => {
+  const heading = '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Rich","marks":[{"type":"strike"}]}]}]}'
+  const page = pageStub({ content: { en: { heading, title: "Rich" }, fr: { heading: "French" } } })
+  const fields = { heading: text().optional(), title: text() }
+  expect(extractLocalizedFieldValues(page, fields, "en")).toEqual({ heading })
+  expect(extractLocalizedFieldValues(page, fields, "fr")).toEqual({ heading: "French" })
+})

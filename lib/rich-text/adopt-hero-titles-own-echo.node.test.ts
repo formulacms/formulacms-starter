@@ -9,7 +9,7 @@ import {
   capturePageField,
   pageFieldEcho,
 } from "@/components/admin/page-editor/lib/page-inline-draft"
-import { adoptHeroTitles, prepareHeroTitleDraft } from "./adopt-hero-titles"
+import { prepareBlockTitles, prepareBlockTitleDraft } from "./title-write"
 
 const epoch = 7
 const catalog = "counterexample-catalog"
@@ -44,11 +44,11 @@ const body = () => ({
 })
 
 function hero(id = "hero") {
-  const sample = createSampleBlock("hero-with-image")
+  const sample = createSampleBlock("features-icon-grid")
   return {
     ...sample,
     id,
-    primary: { ...sample.primary, description: JSON.stringify(body()) },
+    primary: { ...sample.primary, body: JSON.stringify(body()) },
     items: sample.items.map((row, index) => ({
       ...row,
       itemId: `row-${index}`,
@@ -62,7 +62,7 @@ function applied(blocks: Block[], locale = "en") {
     blocks,
     locale,
     "hero",
-    "primary.title",
+    "primary.heading",
     epoch,
     catalog
   )
@@ -92,7 +92,8 @@ describe("own-echo adoption counterexamples", () => {
     ["fr", false],
     ["fr", true],
   ] as const)(
-    "%s no-op preparation retains exact bytes, array and receipt (forWrite=%s)", blockProfile([]),
+    "%s no-op preparation retains exact bytes, array and receipt (forWrite=%s)",
+    blockProfile([]),
     (locale, forWrite) => {
       const blocks = applied([hero()], locale)
       const bytes = JSON.stringify(blocks)
@@ -101,19 +102,19 @@ describe("own-echo adoption counterexamples", () => {
         {
           locale,
           blockId: "hero",
-          fieldPath: "primary.title",
+          fieldPath: "primary.heading",
           removedLinks: [{ href: "/removed" }],
         },
         {
           locale: locale === "fr" ? "en" : "fr",
           blockId: "other-locale",
-          fieldPath: "primary.title",
+          fieldPath: "primary.heading",
           removedLinks: [{ href: "/autre" }],
         },
       ]
       const reportBytes = JSON.stringify(reports)
-      const adopted = adoptHeroTitles(blocks, locale, reports, forWrite)
-      const prepared = prepareHeroTitleDraft(
+      const adopted = prepareBlockTitles(blocks, locale, reports, forWrite)
+      const prepared = prepareBlockTitleDraft(
         { blocks, removedTitleLinks: reports },
         locale
       )
@@ -129,14 +130,15 @@ describe("own-echo adoption counterexamples", () => {
   )
 
   test.each([false, true])(
-    "a real sibling conversion has fresh output and no borrowed receipt (forWrite=%s)", blockProfile([]),
+    "a real sibling conversion has fresh output and no borrowed receipt (forWrite=%s)",
+    blockProfile([]),
     (forWrite) => {
       const sibling = hero("legacy")
-      sibling.primary.title =
+      sibling.primary.heading =
         '<p><strong>Bonjour</strong> <a href="/fr">équipe</a></p>'
       const blocks = applied([hero(), sibling])
       const bytes = JSON.stringify(blocks)
-      const adopted = adoptHeroTitles(blocks, "en", [], forWrite)
+      const adopted = prepareBlockTitles(blocks, "en", [], forWrite)
       expect(adopted.value).not.toBe(blocks)
       expect(adopted.value[0]).toBe(blocks[0])
       expect(pageFieldEcho(adopted.value)).toBeUndefined()
@@ -146,52 +148,57 @@ describe("own-echo adoption counterexamples", () => {
         {
           locale: "en",
           blockId: "legacy",
-          fieldPath: "primary.title",
+          fieldPath: "primary.heading",
           removedLinks: [{ href: "/fr" }],
         },
       ])
       expect(() => validateBlocksRichText(adopted.value)).not.toThrow()
       expect(JSON.stringify(blocks)).toBe(bytes)
       const reloaded = JSON.parse(JSON.stringify(adopted.value)) as Block[]
-      expect(adoptHeroTitles(reloaded, "en", adopted.reports, true).value).toBe(
-        reloaded
-      )
+      expect(
+        prepareBlockTitles(reloaded, "en", adopted.reports, true).value
+      ).toBe(reloaded)
     }
   )
 
-  test("forWrite allocates missing row IDs without copying an authentic receipt", blockProfile([]), () => {
-    const source = hero()
-    source.items.forEach((row) => Reflect.deleteProperty(row, "itemId"))
-    const blocks = applied([source])
-    const bytes = JSON.stringify(blocks)
-    expect(adoptHeroTitles(blocks, "en").value).toBe(blocks)
-    const adopted = adoptHeroTitles(blocks, "en", [], true)
-    expect(adopted.value).not.toBe(blocks)
-    expect(pageFieldEcho(adopted.value)).toBeUndefined()
-    const saved = adopted.value[0]
-    if (saved.type !== "hero-with-image") throw new Error("Expected Hero")
-    expect(saved.items.map((row) => row.label)).toEqual(
-      source.items.map((row) => row.label)
-    )
-    expect(saved.items.every((row) => !!row.itemId)).toBe(true)
-    expect(new Set(saved.items.map((row) => row.itemId)).size).toBe(
-      saved.items.length
-    )
-    expect(adoptHeroTitles(adopted.value, "en", [], true).value).toBe(
-      adopted.value
-    )
-    expect(JSON.stringify(blocks)).toBe(bytes)
-  })
+  test(
+    "forWrite allocates missing row IDs without copying an authentic receipt",
+    blockProfile([]),
+    () => {
+      const source = hero()
+      source.items.forEach((row) => Reflect.deleteProperty(row, "itemId"))
+      const blocks = applied([source])
+      const bytes = JSON.stringify(blocks)
+      expect(prepareBlockTitles(blocks, "en").value).toBe(blocks)
+      const adopted = prepareBlockTitles(blocks, "en", [], true)
+      expect(adopted.value).not.toBe(blocks)
+      expect(pageFieldEcho(adopted.value)).toBeUndefined()
+      const saved = adopted.value[0]
+      if (saved.type !== "features-icon-grid") throw new Error("Expected Hero")
+      expect(saved.items.map((row) => row.title)).toEqual(
+        source.items.map((row) => row.title)
+      )
+      expect(saved.items.every((row) => !!row.itemId)).toBe(true)
+      expect(new Set(saved.items.map((row) => row.itemId)).size).toBe(
+        saved.items.length
+      )
+      expect(prepareBlockTitles(adopted.value, "en", [], true).value).toBe(
+        adopted.value
+      )
+      expect(JSON.stringify(blocks)).toBe(bytes)
+    }
+  )
 
   test.each(["href", "mark", "attribute", "first-empty", "last-empty"])(
-    "a canonical %s edit is preserved and cannot borrow earlier provenance", blockProfile([]),
+    "a canonical %s edit is preserved and cannot borrow earlier provenance",
+    blockProfile([]),
     (change) => {
       const blocks = applied([hero()])
       const stale = capturePageField(
         blocks,
         "en",
         "hero",
-        "primary.description",
+        "primary.body",
         epoch,
         catalog
       )!
@@ -208,10 +215,10 @@ describe("own-echo adoption counterexamples", () => {
       const external = [
         {
           ...source,
-          primary: { ...source.primary, description: JSON.stringify(updated) },
+          primary: { ...source.primary, body: JSON.stringify(updated) },
         },
       ] as Block[]
-      const adopted = adoptHeroTitles(external, "en")
+      const adopted = prepareBlockTitles(external, "en")
       expect(adopted.value).toBe(external)
       expect(pageFieldEcho(adopted.value)).toBeUndefined()
       expect(
@@ -219,7 +226,7 @@ describe("own-echo adoption counterexamples", () => {
           adopted.value,
           "en",
           "hero",
-          "primary.description",
+          "primary.body",
           epoch,
           catalog
         )?.value
@@ -237,27 +244,32 @@ describe("own-echo adoption counterexamples", () => {
   )
 
   test.each(['{"type":"doc"}', "<p>literal</p>", "# literal"])(
-    "registered plain text stays literal through receipt-preserving preparation: %s", blockProfile([]),
+    "registered plain text stays literal through receipt-preserving preparation: %s",
+    blockProfile([]),
     (literal) => {
       const source = hero()
       source.primary.eyebrow = literal
       const blocks = applied([source])
-      const prepared = prepareHeroTitleDraft({ blocks }, "en")
+      const prepared = prepareBlockTitleDraft({ blocks }, "en")
       expect(prepared.blocks).toBe(blocks)
       expect(prepared.blocks[0].primary).toMatchObject({ eyebrow: literal })
       expect(pageFieldEcho(prepared.blocks)).toBe(pageFieldEcho(blocks))
     }
   )
 
-  test("a later invalid sibling refuses preparation without mutating earlier conversions", blockProfile([]), () => {
-    const legacy = hero()
-    legacy.primary.title = "<p>Legacy headline</p>"
-    const invalid = hero("invalid")
-    invalid.primary.description = '{"type":'
-    const blocks = [legacy, invalid]
-    const bytes = JSON.stringify(blocks)
-    expect(() => adoptHeroTitles(blocks, "en", [], true)).toThrow()
-    expect(JSON.stringify(blocks)).toBe(bytes)
-    expect(pageFieldEcho(blocks)).toBeUndefined()
-  })
+  test(
+    "a later invalid sibling refuses preparation without mutating earlier conversions",
+    blockProfile([]),
+    () => {
+      const legacy = hero()
+      legacy.primary.heading = "<p>Legacy headline</p>"
+      const invalid = hero("invalid")
+      invalid.primary.body = '{"type":'
+      const blocks = [legacy, invalid]
+      const bytes = JSON.stringify(blocks)
+      expect(() => prepareBlockTitles(blocks, "en", [], true)).toThrow()
+      expect(JSON.stringify(blocks)).toBe(bytes)
+      expect(pageFieldEcho(blocks)).toBeUndefined()
+    }
+  )
 })

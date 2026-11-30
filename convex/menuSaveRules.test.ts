@@ -6,14 +6,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import schema from "./schema"
 import * as languageState from "./lib/language/state"
-import { seedCommunityOwner } from "../convexTestWithExplicitAdmin"
-import { isColumnPanel, legacyToColumns, menuConversionBaseline, panelSections, walkCanonicalMenuTargets, type PanelSection, type LegacyPanel, type LocaleNavItem, type NavItem } from "./lib/menu"
+import { seedCommunityOwner, convexTest as snapshotTest } from "../convexTestWithExplicitAdmin"
+import type { Id } from "./_generated/dataModel"
+import { isColumnPanel, legacyToColumns, mapCanonicalMenuTargets, menuConversionBaseline, panelSections, walkCanonicalMenuTargets, type PanelSection, type LegacyPanel, type LocaleNavItem, type NavItem } from "./lib/menu"
 import {
   validateCanonicalMenu,
   validateCanonicalMenuForLocale,
 } from "./lib/menu/validate"
 import { targetError } from "../lib/admin/menu/validation"
 import { validateCanonicalWrite } from "./lib/menu/canonicalWrite"
+import { assertNewMenuTargetsAvailable } from "./lib/menu/targetCheck"
+import { isActiveContentType } from "./lib/contentTypes"
 import { countMenuNodesMissingText, localizeCanonicalNav, menuTextKey, menuTextLeaves } from "./lib/menu/canonical"
 import { menuNodePathsMissingRequiredText } from "./lib/language/defaultMigration"
 import {
@@ -28,6 +31,21 @@ const OWNER = {
   tokenIdentifier: "menu-d1-owner",
 }
 const target = { type: "external" as const, url: "https://example.com/path" }
+
+const hostilePastedMenuAddresses = [
+  ["javascript:void(0)", "forbidden_scheme"],
+  ["JaVaScRiPt:console.log(1)", "forbidden_scheme"],
+  ["  javascript:console.log(1)", "forbidden_scheme"],
+  ["java\tscript:console.log(1)", "forbidden_scheme"],
+  ["javascript%3Aconsole.log(1)", "invalid_url"],
+  ["data:text/html,<b>x</b>", "forbidden_scheme"],
+  ["vbscript:x", "forbidden_scheme"],
+  ["<script>console.log(1)</script>", "invalid_url"],
+  ['"><img src=x onerror=console.log(1)>', "invalid_url"],
+  ["//evil.example", "invalid_url"],
+  [String.raw`/\evil.example`, "invalid_url"],
+  ["https://user:pass@evil.example", "credentials"],
+] as const
 
 function rows(): (Omit<NavItem, "panel"> & {
   panel: Extract<NonNullable<NavItem["panel"]>, { columns: number }>
@@ -102,10 +120,153 @@ async function fixture(nav: NavItem[] = rows(), defaultLocale = "fr") {
   return { t, owner, ids, load, effects, save }
 }
 
+// These tree/reference fixtures exercise legacy rows, without snapshot payloads.
+async function seedLegacyMenuTarget(t: ReturnType<typeof convexTest>, slug: string) {
+  return t.run(async (ctx) => {
+    if (!(await ctx.db.query("pagePublicationCutover").first())) {
+      await ctx.db.insert("pagePublicationCutover", {
+        key: "published-snapshot-v1", phase: "legacy", revision: 1, updatedAt: 1,
+      })
+    }
+    return ctx.db.insert("pages", {
+      slug, pageType: "page", status: "draft", content: {}, createdAt: 1, updatedAt: 1,
+    })
+  })
+}
+
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe("D1 real menu saves", () => {
+  test("new and changed trashed featured images refuse; unchanged images allow label edits", async () => {
+    const f = await fixture([])
+    const { storageId, mediaId } = await f.t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["featured"], { type: "image/png" }))
+      const mediaId = await ctx.db.insert("media", {
+        filename: "featured.png", storageId, url: "https://files.test/featured.png",
+        size: 8, mimeType: "image/png", uploadedAt: 1, deletedAt: 2,
+      })
+      return { storageId, mediaId }
+    })
+    const nav: NavItem[] = [{
+      id: "item", label: { fr: "Menu" }, panel: { columns: 1, sections: [{
+        id: "image", kind: "featured", heading: { fr: "Image" },
+        image: { storageId, url: "https://files.test/featured.png", alt: { fr: "Image" } },
+      }] },
+    }]
+    const before = await f.effects()
+    await expect(f.save(nav)).rejects.toThrow("MEDIA_TRASHED")
+    expect(await f.effects()).toEqual(before)
+    await f.t.run((ctx) => ctx.db.patch("media", mediaId, { deletedAt: undefined }))
+    await f.save(nav)
+    await f.t.run((ctx) => ctx.db.patch("media", mediaId, { deletedAt: 3 }))
+    const renamed = structuredClone(nav)
+    renamed[0]!.label.fr = "Nouveau titre"
+    await expect(f.save(renamed)).resolves.toBeTruthy()
+    const changed = structuredClone(renamed)
+    const section = panelSections(changed[0]!.panel)[0]!.section
+    if (section.kind !== "featured") throw new Error("Fixture featured section")
+    section.id = "new-image-node"
+    await expect(f.save(changed)).rejects.toThrow("MEDIA_TRASHED")
+    section.image = { url: "https://external.test/allowed.png", alt: { fr: "Externe" } }
+    await expect(f.save(changed)).resolves.toBeTruthy()
+  })
+
+  test.each(hostilePastedMenuAddresses)(
+    "pasted shared address %j refuses with %s and leaves menu effects unchanged",
+    async (url, code) => {
+      const f = await fixture([])
+      const before = await f.effects()
+      await expect(f.save([{
+        id: "pasted", label: { fr: "Pasted address" },
+        target: { type: "external", url },
+      }], "fr", 1)).rejects.toMatchObject({ data: { code } })
+      expect(await f.effects()).toEqual(before)
+    }
+  )
+
+  test.each(hostilePastedMenuAddresses)(
+    "pasted localized address %j refuses with %s and leaves menu effects unchanged",
+    async (url, code) => {
+      const nav: NavItem[] = [{
+        id: "pasted", label: { en: "Address", fr: "Adresse" }, target,
+      }]
+      const f = await fixture(nav, "en")
+      const before = await f.effects()
+      // Check the edited language, another language and the default override;
+      // none may bypass admission through ownership checks or normalization.
+      for (const locale of ["fr", "nl", "en"]) {
+        await expect(f.save([{
+          ...nav[0]!,
+          target: { ...target, localizedUrls: { [locale]: url } },
+        }], "fr", 1)).rejects.toMatchObject({ data: { code } })
+        expect(await f.effects()).toEqual(before)
+      }
+    }
+  )
+
+  test.each([
+    "https://partner.example.com/aide", "mailto:owner@example.com", "tel:+15149550226",
+    " https://partner.example.com/aide ", " mailto:owner@example.com ", " tel:+15149550226 ",
+  ])("trims valid pasted shared and localized addresses before saving: %s", async (url) => {
+    const nav: NavItem[] = [{
+      id: "pasted", label: { en: "Address", fr: "Adresse" }, target,
+    }]
+    const f = await fixture(nav, "en")
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    await f.save([{ ...nav[0]!, target: { ...target, url } }], "en", 1)
+    const shared = (await f.load())!
+    expect(shared.nav[0]!.target).toEqual({ ...target, url: url.trim() })
+    await f.save([{
+      ...shared.nav[0]!, target: { ...target, url: url.trim(), localizedUrls: { fr: url } },
+    }], "fr", shared.updatedAt)
+    expect((await f.load())!.nav[0]!.target).toEqual({
+      ...target, url: url.trim(), localizedUrls: { fr: url.trim() },
+    })
+  })
+
+  test.each(["save", "restore"] as const)(
+    "%s trims shared and translated addresses at every menu target location",
+    async (operation) => {
+      const expectedTarget = {
+        type: "external" as const,
+        url: "https://partner.example.com/aide",
+        localizedUrls: { en: "https://partner.example.com/help", nl: "mailto:owner@example.com" },
+      }
+      const nav = mapCanonicalMenuTargets(
+        [{ ...rows()[0]!, target }],
+        () => ({
+          ...expectedTarget,
+          url: ` ${expectedTarget.url} `,
+          localizedUrls: { en: ` ${expectedTarget.localizedUrls.en} `, nl: ` ${expectedTarget.localizedUrls.nl} ` },
+        })
+      )
+      // Retained translations already belong to their authors; a default save
+      // must normalize them without gaining permission to edit their meaning.
+      const f = await fixture(nav)
+      if (operation === "restore") {
+        await f.t.run((ctx) => ctx.db.patch("menus", f.ids.menu, { deletedAt: 2 }))
+        await f.owner.mutation(api.cms.menus.restore, { id: f.ids.menu })
+      } else {
+        await seedLegacyMenuTarget(f.t, "unrelated")
+        await f.save(nav, "fr", 1)
+      }
+      const saved = (await f.load())!.nav[0]!
+      expect(saved.target).toEqual(expectedTarget)
+      const sections = panelSections(saved.panel).map(({ section }) => section)
+      expect(sections).toHaveLength(6)
+      for (const section of sections) {
+        if (section.kind === "linkGroup") {
+          expect(section.links[0]!.target).toEqual(expectedTarget)
+        } else if (section.kind === "dynamicList") {
+          expect(section.seeAll!.target).toEqual(expectedTarget)
+        } else {
+          expect(section.target).toEqual(expectedTarget)
+        }
+      }
+    }
+  )
+
   test.each(["default-switch", "removed-language"])(
     "FR-only content remains saveable after %s",
     async (mode) => {
@@ -810,16 +971,7 @@ describe("R1a both stored panel shapes", () => {
 test("R1a column references include every target-bearing section kind and column IDs", async () => {
   const nav = columnRows(),
     f = await fixture(nav)
-  const pageId = await f.t.run((ctx) =>
-    ctx.db.insert("pages", {
-      slug: "target",
-      pageType: "page",
-      status: "draft",
-      content: {},
-      createdAt: 1,
-      updatedAt: 1,
-    })
-  )
+  const pageId = await seedLegacyMenuTarget(f.t, "target")
   const internalTarget = { type: "internal" as const, pageId }
   const panel = columnPanel(nav)
   for (const col of panel.columns)
@@ -1057,16 +1209,7 @@ test("R1a default conversion save rebuilds column references and preserves other
       leaf.bag.nl = `Nederlands ${leaf.path}`
     }
   const f = await fixture(nav)
-  const pageId = await f.t.run((ctx) =>
-    ctx.db.insert("pages", {
-      slug: "conversion-target",
-      pageType: "page",
-      status: "draft",
-      content: {},
-      createdAt: 1,
-      updatedAt: 1,
-    })
-  )
+  const pageId = await seedLegacyMenuTarget(f.t, "conversion-target")
   const panel = nav[0]!.panel
   for (const { section } of panelSections(panel)) {
     const internalTarget = { type: "internal" as const, pageId }
@@ -1182,16 +1325,7 @@ function identityBags(nav: readonly NavItem[]) {
 
 async function identityFixture(nav = identityRows()) {
   const f = await fixture(nav)
-  const pageId = await f.t.run((ctx) =>
-    ctx.db.insert("pages", {
-      slug: "identity-target",
-      pageType: "page",
-      status: "draft",
-      content: {},
-      createdAt: 1,
-      updatedAt: 1,
-    })
-  )
+  const pageId = await seedLegacyMenuTarget(f.t, "identity-target")
   for (const item of nav)
     for (const { section } of panelSections(item.panel)) {
       const internal = { type: "internal" as const, pageId }
@@ -1781,14 +1915,6 @@ describe("R4b menu-scoped translation identity", () => {
         ({ section }) => section.id === "column-feature"
       )
     ).toBe(true)
-    await f.t.run((ctx) =>
-      ctx.db.insert("pagePublicationCutover", {
-        key: "published-snapshot-v1",
-        phase: "legacy",
-        revision: 1,
-        updatedAt: 1,
-      })
-    )
     // Persist locale-owned omissions through the real secondary save before the public query.
     const latest = (await f.load())!
     const secondary = projectLocale(latest.nav, "en", "fr")
@@ -1890,6 +2016,78 @@ function expectedPublicProbe(locale: (typeof PUBLIC_PROBE_LOCALES)[number]) {
 }
 
 describe("public menu locale compatibility", () => {
+  test("URL-only featured images resolve live library aliases, suppress Trash and retain external URLs", async () => {
+    const { t, resolve } = await publicLanguageFixture(PUBLIC_LANGUAGE_CASES[2], "snapshot_active")
+    const storedUrl = "https://files.test/url-only.png"
+    const externalUrl = "https://external.test/image.png"
+    const { storageId, trashedId } = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["URL-only image"], { type: "image/png" }))
+      const trashedId = await ctx.db.insert("media", {
+        filename: "trashed-alias.png", storageId, url: storedUrl,
+        size: 14, mimeType: "image/png", uploadedAt: 1, deletedAt: 2,
+      })
+      const menu = (await ctx.db.query("menus").unique())!
+      await ctx.db.patch("menus", menu._id, { nav: [{
+        id: "item", label: { fr: "Menu" }, panel: { columns: 1,
+          sections: [storedUrl, externalUrl].map((url, index) => ({
+            id: `feature-${index}`, kind: "featured" as const, heading: { fr: "Image" },
+            image: { url, alt: { fr: "Image" } },
+          })),
+        },
+      }] })
+      return { storageId, trashedId }
+    })
+    const imageUrls = async () => {
+      const result = await resolve("fr")
+      return panelSections(result!.nav[0]!.panel).map(({ section }) => {
+        if (section.kind !== "featured") throw new Error("Fixture featured section")
+        return section.image?.url
+      })
+    }
+    expect(await imageUrls()).toEqual([undefined, externalUrl])
+    const liveId = await t.run((ctx) => ctx.db.insert("media", {
+      filename: "live-alias.png", storageId, url: storedUrl,
+      size: 14, mimeType: "image/png", uploadedAt: 3,
+    }))
+    const freshUrl = await t.run((ctx) => ctx.storage.getUrl(storageId))
+    expect(freshUrl).toEqual(expect.any(String))
+    expect(freshUrl).not.toBe(storedUrl)
+    expect(await imageUrls()).toEqual([freshUrl, externalUrl])
+    await t.run((ctx) => ctx.db.patch("media", liveId, { deletedAt: 4 }))
+    expect(await imageUrls()).toEqual([undefined, externalUrl])
+    await t.run((ctx) => ctx.db.patch("media", trashedId, { deletedAt: undefined }))
+    expect(await imageUrls()).toEqual([freshUrl, externalUrl])
+  })
+
+  test("a trashed featured image has no public URL even when its stored URL remains", async () => {
+    const { t, resolve } = await publicLanguageFixture(PUBLIC_LANGUAGE_CASES[2], "snapshot_active")
+    const mediaId = await t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["public featured"], { type: "image/png" }))
+      const mediaId = await ctx.db.insert("media", {
+        filename: "public.png", storageId, url: "https://files.test/stale.png",
+        size: 8, mimeType: "image/png", uploadedAt: 1,
+      })
+      const menu = (await ctx.db.query("menus").unique())!
+      await ctx.db.patch("menus", menu._id, { nav: [{
+        id: "item", label: { fr: "Menu" }, panel: { columns: 1, sections: [{
+          id: "feature", kind: "featured", heading: { fr: "Image" },
+          image: { storageId, url: "https://files.test/stale.png", alt: { fr: "Image" } },
+        }] },
+      }] })
+      return mediaId
+    })
+    const image = async () => {
+      const result = await resolve("fr")
+      const section = panelSections(result!.nav[0]!.panel)[0]!.section
+      if (section.kind !== "featured") throw new Error("Fixture featured section")
+      return section.image
+    }
+    expect((await image())?.url).toEqual(expect.any(String))
+    expect((await image())?.url).not.toBe("https://files.test/stale.png")
+    await t.run((ctx) => ctx.db.patch("media", mediaId, { deletedAt: 2 }))
+    expect((await image())?.url).toBeUndefined()
+  })
+
   test.each(PUBLIC_LANGUAGE_CASES.flatMap((spec) =>
     (["snapshot_active", "legacy"] as const).map((phase) => ({ ...spec, phase }))
   ))("$kind/$locales/$phase preserves the base result", async (spec) => {
@@ -1999,6 +2197,12 @@ test.each([
   ["mailto:hello@example.com", true],
   [" tel:+15149550226 ", true],
   [" mailto:hello@example.com ", true],
+  [" https://example.com/help ", true],
+  ["  javascript:console.log(1)", false],
+  ["https://exa\tmple.com", false],
+  ["https://example.com/a\nb", false],
+  ["https://example.com/a b", false],
+  ["https://example.com/a\u0000b", false],
   ["TEL:+15149550226", true],
   ["MAILTO:hello@example.com", true],
   ["https://example.com", true],
@@ -2031,10 +2235,10 @@ test.each([
     )
     if (accepted) {
       await f.save(nav, "fr", 1)
-      // Save stores the URL as typed, like web links; validation trims it.
+      // Save persists exactly the trimmed value accepted by validation.
       expect((await f.load())!.nav[0]!.target).toEqual({
         type: "external",
-        url,
+        url: url.trim(),
         openInNewTab: true,
       })
     } else {
@@ -2043,3 +2247,290 @@ test.each([
     }
   }
 )
+
+// B24: validate the resource only when a node gains or changes its target.
+describe("menu target admission", () => {
+  async function targetFixture() {
+    const t = snapshotTest({ schema, modules, ownerIdentity: OWNER })
+    const owner = t.withIdentity(OWNER)
+    await owner.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Menu admission", timezone: "UTC", defaultLocale: "en",
+    })
+    const pageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      content: { en: { title: "About", blocks: [] } },
+    })
+    const nav = (id: Id<"pages">, nodeId = "about"): NavItem[] => [{
+      id: nodeId, label: { en: "About" }, target: { type: "internal", pageId: id },
+    }]
+    const save = (next: NavItem[]) => owner.mutation(api.cms.menus.saveCanonical, {
+      slug: "primary", locale: "en", nav: next,
+    })
+    return { t, owner, pageId, nav, save }
+  }
+
+  test.each(["trashed", "archived", "purging"] as const)("restore handles a %s page according to its lifecycle", async (state) => {
+    const f = await targetFixture()
+    const saved = await f.save(f.nav(f.pageId))
+    await f.owner.mutation(api.cms.menus.softDelete, { id: saved.id })
+    if (state === "trashed") await f.owner.mutation(api.cms.publication.softDeletePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    else if (state === "purging") await f.t.run((ctx) => ctx.db.insert("pagePurges", {
+      pageId: f.pageId, requestedAt: 1, phase: "menus", updatedAt: 1,
+      attempts: 0, slug: "about", localizedTitles: { en: "About" },
+    }))
+    else await f.owner.mutation(api.cms.publication.archivePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    if (state === "purging") {
+      const readDeletedMenu = () => f.t.run(async (ctx) => ({
+        menu: await ctx.db.get("menus", saved.id),
+        refs: await ctx.db.query("menuReferences").withIndex("by_menu", (q) => q.eq("menuId", saved.id)).take(10),
+      }))
+      const before = await readDeletedMenu()
+      expect(before.menu!.deletedAt).toBeDefined()
+      await expect(f.owner.mutation(api.cms.menus.restore, { id: saved.id }))
+        .rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
+      expect(await readDeletedMenu()).toEqual(before)
+      return
+    }
+    await f.owner.mutation(api.cms.menus.restore, { id: saved.id })
+    const menu = await f.owner.query(api.cms.menus.getCanonical, { slug: "primary" })
+    const refs = await f.t.run((ctx) => ctx.db.query("menuReferences").withIndex("by_menu", (q) => q.eq("menuId", saved.id)).take(10))
+    if (state !== "archived") {
+      expect(menu!.nav).toEqual([])
+      expect(refs).toEqual([])
+    } else {
+      expect(menu!.nav).toEqual(f.nav(f.pageId))
+      expect(refs).toMatchObject([{ targetId: f.pageId }])
+    }
+  })
+
+  test.each(["missing", "trashed", "archived"] as const)("refuses a new link to a %s page", async (state) => {
+    const f = await targetFixture()
+    if (state === "missing") await f.t.run((ctx) => ctx.db.delete("pages", f.pageId))
+    else if (state === "trashed") await f.owner.mutation(api.cms.publication.softDeletePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    else await f.owner.mutation(api.cms.publication.archivePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    await expect(f.save(f.nav(f.pageId))).rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
+  })
+
+  test("accepts a valid target, retains it after Archive, and rejects a changed node", async () => {
+    const f = await targetFixture()
+    await expect(f.save(f.nav(f.pageId))).resolves.toBeDefined()
+    await f.owner.mutation(api.cms.publication.archivePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    const unchanged = f.nav(f.pageId)
+    unchanged[0]!.label.en = "Updated label"
+    await expect(f.save(unchanged)).resolves.toBeDefined()
+    await expect(f.save(f.nav(f.pageId, "new-node")))
+      .rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
+  })
+
+  test("retargeting an existing node checks its new page", async () => {
+    const f = await targetFixture()
+    const other = await f.owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "other", title: "Other",
+      content: { en: { title: "Other", blocks: [] } },
+    })
+    await f.save(f.nav(f.pageId))
+    await f.owner.mutation(api.cms.publication.archivePage, { pageId: other, expectedLifecycleGeneration: 1 })
+    await expect(f.save(f.nav(other))).rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
+  })
+
+  test("moved archived links are kept; new links are refused", async () => {
+    const f = await targetFixture()
+    const nav: NavItem[] = [{
+      id: "menu", label: { en: "Menu" }, panel: {
+        layout: "columns", columns: [
+          { id: "left", sections: [{
+            id: "group", kind: "linkGroup", links: [{
+              id: "about-link", label: { en: "About" },
+              target: { type: "internal", pageId: f.pageId },
+            }],
+          }] },
+          { id: "right", sections: [] },
+        ],
+      },
+    }]
+    await f.save(nav)
+    await f.owner.mutation(api.cms.publication.archivePage, {
+      pageId: f.pageId, expectedLifecycleGeneration: 1,
+    })
+    const moved = structuredClone(nav)
+    const panel = moved[0]!.panel
+    if (!panel || !isColumnPanel(panel)) throw new Error("Expected column panel")
+    panel.columns[1]!.sections = panel.columns[0]!.sections
+    panel.columns[0]!.sections = []
+    const saved = await f.save(moved)
+    const menu = await f.owner.query(api.cms.menus.getCanonical, { slug: "primary" })
+    expect(menu!.nav).toEqual(moved)
+    const refs = await f.t.run((ctx) => ctx.db.query("menuReferences")
+      .withIndex("by_menu", (q) => q.eq("menuId", saved.id)).take(10))
+    expect(refs).toMatchObject([{ targetId: f.pageId, path: walkCanonicalMenuTargets(moved)[0]!.path }])
+    expect(refs[0]!.path).not.toBe(walkCanonicalMenuTargets(nav)[0]!.path)
+    const group = panel.columns[1]!.sections[0]!
+    if (group.kind !== "linkGroup") throw new Error("Expected link group")
+    group.links.push({ ...group.links[0]!, id: "new-link" })
+    await expect(f.save(moved)).rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
+    expect((await f.owner.query(api.cms.menus.getCanonical, { slug: "primary" }))!.nav).toEqual(menu!.nav)
+  })
+
+  test("refuses a new link while a purge is queued", async () => {
+    const f = await targetFixture()
+    await f.t.run((ctx) => ctx.db.insert("pagePurges", {
+      pageId: f.pageId, requestedAt: 1, phase: "menus", updatedAt: 1,
+      attempts: 0, slug: "about", localizedTitles: { en: "About" },
+    }))
+    await expect(f.save(f.nav(f.pageId)))
+      .rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
+  })
+
+  test.runIf(isActiveContentType("testimonial"))("refuses a resource whose content type has no public address", async () => {
+    const f = await targetFixture()
+    const testimonialId = await f.owner.mutation(api.cms.pages.create, {
+      pageType: "testimonial", status: "draft", slug: "testimonial", title: "Testimonial",
+      content: { en: { title: "Testimonial", blocks: [] } },
+    })
+    await expect(f.save(f.nav(testimonialId)))
+      .rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
+  })
+
+  test("reads each new distinct page once and skips unchanged targets", async () => {
+    const f = await targetFixture()
+    const nav = [...f.nav(f.pageId, "one"), ...f.nav(f.pageId, "two")]
+    await f.t.run(async (ctx) => {
+      const get = vi.spyOn(ctx.db, "get")
+      try {
+        await assertNewMenuTargetsAvailable(ctx, [], nav)
+        expect(get).toHaveBeenCalledExactlyOnceWith("pages", f.pageId)
+        get.mockClear()
+        await assertNewMenuTargetsAvailable(ctx, nav, nav)
+        expect(get).not.toHaveBeenCalled()
+      } finally {
+        get.mockRestore()
+      }
+    })
+  })
+})
+
+// B30: shared targets, locale-owned outbound addresses.
+describe("per-language external menu addresses", () => {
+  const addressNav = (): NavItem[] => [{
+    id: "partner", label: { en: "Partner", fr: "Partenaire" },
+    target: { type: "external", url: "https://partner.example.com/help" },
+  }]
+
+  test.each([false, true])("FR default uses shared URL and strips stale override (keep Dutch: %s)", async (keepDutch) => {
+    const f = await fixture(addressNav(), "en")
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    const french = addressNav()
+    french[0]!.target = {
+      type: "external", url: "https://partner.example.com/help",
+      localizedUrls: { fr: "https://partner.example.com/aide" },
+    }
+    await f.save(french, "fr")
+    if (keepDutch) {
+      await f.t.run(async (ctx) => {
+        const menu = (await ctx.db.get("menus", f.ids.menu))!
+        const target = menu.nav[0]!.target
+        if (target?.type !== "external") throw new Error("Expected external target")
+        target.localizedUrls!.nl = "https://partner.example.com/hulp"
+        await ctx.db.patch("menus", menu._id, { nav: menu.nav })
+      })
+    }
+    await f.t.run((ctx) => ctx.db.patch("siteSettings", f.ids.settings, { defaultLocale: "fr" }))
+    const resolve = async () => {
+      const { languageVersion } = await f.t.query(api.cms.settings.getSiteConfig, {})
+      return f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale: "fr", languageVersion })
+    }
+    // Ignore the stale override even before the first default-language save.
+    expect((await resolve())!.nav[0]!.target).toMatchObject({ url: "https://partner.example.com/help" })
+    const saved = (await f.load())!.nav
+    const draft = projectLocale(saved, "fr", "fr")
+    draft[0]!.target = { type: "external", url: "https://partner.example.com/nouvelle-aide" }
+    const expected = {
+      type: "external", url: "https://partner.example.com/nouvelle-aide",
+      ...(keepDutch ? { localizedUrls: { nl: "https://partner.example.com/hulp" } } : {}),
+    }
+    expect(replaceDefaultLocale(saved, "fr", draft)[0]!.target).toEqual(expected)
+    // A stale direct client also cannot preserve the current default's override.
+    const direct = structuredClone(saved)
+    const directTarget = direct[0]!.target
+    if (directTarget?.type !== "external") throw new Error("Expected external target")
+    directTarget.url = "https://partner.example.com/nouvelle-aide"
+    await f.save(direct, "fr")
+    expect((await f.load())!.nav[0]!.target).toEqual(expected)
+    expect((await resolve())!.nav[0]!.target).toMatchObject({ url: "https://partner.example.com/nouvelle-aide" })
+  })
+
+  test("FR owns its override, EN retains it, clearing or omitting it restores inheritance", async () => {
+    const f = await fixture(addressNav(), "en")
+    const french = addressNav()
+    french[0]!.target = { type: "external", url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/aide" } }
+    await f.save(french, "fr")
+    let saved = (await f.load())!.nav
+    expect(saved[0]!.target).toEqual(french[0]!.target)
+    const draft = projectLocale(saved, "en", "en")
+    draft[0]!.target = { type: "external", url: "https://partner.example.com/support" }
+    await f.save(replaceDefaultLocale(saved, "en", draft), "en")
+    saved = (await f.load())!.nav
+    expect(saved[0]!.target).toEqual({ type: "external", url: "https://partner.example.com/support", localizedUrls: { fr: "https://partner.example.com/aide" } })
+    // Direct default-language clients may omit the translation bag, too.
+    await f.save([{ ...saved[0]!, target: { type: "external", url: "https://partner.example.com/support" } }], "en")
+    expect((await f.load())!.nav[0]!.target).toEqual(saved[0]!.target)
+    for (const localizedUrls of [{ fr: "" }, undefined]) {
+      const cleared = structuredClone(saved)
+      cleared[0]!.target = { type: "external", url: "https://partner.example.com/support", ...(localizedUrls ? { localizedUrls } : {}) }
+      await f.save(cleared, "fr")
+      expect((await f.load())!.nav[0]!.target).not.toHaveProperty("localizedUrls")
+    }
+  })
+
+  test.each(["url", "type", "other locale", "new tab"])("FR cannot change %s", async (change) => {
+    const f = await fixture(addressNav(), "en")
+    const next = addressNav()
+    if (change === "url") next[0]!.target = { type: "external", url: "https://different.example.com" }
+    if (change === "type") next[0]!.target = { type: "placeholder" }
+    if (change === "other locale") next[0]!.target = { type: "external", url: "https://partner.example.com/help", localizedUrls: { nl: "https://partner.example.com/nl" } }
+    if (change === "new tab") next[0]!.target = { type: "external", url: "https://partner.example.com/help", openInNewTab: true }
+    const before = await f.effects()
+    await expect(f.save(next, "fr")).rejects.toThrow()
+    expect(await f.effects()).toEqual(before)
+  })
+
+  test("EN cannot set or change a non-default address", async () => {
+    const f = await fixture(addressNav(), "en")
+    const next = addressNav()
+    next[0]!.target = { type: "external", url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/aide" } }
+    await expect(f.save(next, "en")).rejects.toThrow(/another locale's addresses/)
+    await f.save(next, "fr")
+    const target = next[0]!.target
+    if (target?.type !== "external") throw new Error("Expected external target")
+    target.localizedUrls!.fr = "https://partner.example.com/changed"
+    await expect(f.save(next, "en")).rejects.toThrow(/another locale's addresses/)
+  })
+
+  test.each(["http://127.0.0.1/private", "javascript:alert(1)", "not an address"])("guards every localized address including contact-link targets: %s", async (url) => {
+    const next = addressNav()
+    next[0]!.target = { type: "external", url: "mailto:owner@example.com", localizedUrls: { fr: "https://partner.example.com/aide", nl: url } }
+    expect(() => validateCanonicalMenu(next)).toThrow()
+  })
+
+  test("the public resolver selects the locale override and otherwise inherits the shared URL", async () => {
+    const next = addressNav()
+    next[0]!.target = { type: "external", url: "https://partner.example.com/help", localizedUrls: { fr: "https://partner.example.com/aide" } }
+    const f = await fixture(next, "en")
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    const { languageVersion } = await f.t.query(api.cms.settings.getSiteConfig, {})
+    for (const [locale, url] of [["fr", "https://partner.example.com/aide"], ["en", "https://partner.example.com/help"]]) {
+      const menu = await f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale, languageVersion })
+      expect(menu!.nav[0]!.target).toMatchObject({ type: "external", url })
+    }
+  })
+})

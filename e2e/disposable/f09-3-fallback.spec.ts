@@ -137,7 +137,7 @@ test("F09 uses only English and French while keeping admin language independent"
       .getByRole("option", { name: getLocaleDisplayName("fr"), exact: true })
       .click()
     await owner
-      .getByRole("button", { name: (await pageTranslator(owner))("settings.account.ok"), exact: true })
+      .getByRole("button", { name: (await pageTranslator(owner))("settings.common.save"), exact: true })
       .click()
     await expect(owner.locator("html")).toHaveAttribute("lang", "fr")
     await expect(owner.locator("html")).toHaveAttribute("dir", "ltr")

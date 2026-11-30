@@ -139,6 +139,14 @@ describe("site URL validation", () => {
     "http//127.0.0.1:3000",
     "127.0.0.1:3000",
     "ftp://x.test",
+    "https://example.com/about",
+    "https://example.com/about/..",
+    "https://example.com/./",
+    "https://example.com\\about",
+    "https://example.com?ref=x",
+    "https://example.com#top",
+    "https://user:pass@example.com",
+    "https://example.com///",
     "https://",
     " ",
   ]
@@ -146,7 +154,7 @@ describe("site URL validation", () => {
     { input: "https://example.com/", stored: "https://example.com" },
     { input: "http://127.0.0.1:3000", stored: "http://127.0.0.1:3000" },
     { input: "  https://example.com/  ", stored: "https://example.com" },
-    { input: "https://example.com///", stored: "https://example.com//" },
+    { input: "https://EXAMPLE.com:443/", stored: "https://example.com" },
     { input: "", stored: "" },
   ]
 

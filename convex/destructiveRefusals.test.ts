@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
-import { blockProfile } from "@/test-utils/block-profile"
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { blockProfile, createInstalledSampleBlock } from "@/test-utils/block-profile"
 import { ConvexError, type Value } from "convex/values"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
@@ -121,11 +122,11 @@ function imageBlock(storageId: Id<"_storage">): Block {
     enabled: true,
     primary: {
       eyebrow: "Media",
-      eyebrowLink: { type: "none" },
-      title: "Referenced image",
+      eyebrowLinkLabel: "About us",
+      eyebrowLink: { type: "external", url: "https://example.test/about" },
       description: JSON.stringify({
         type: "doc",
-        content: [{ type: "paragraph" }],
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Inside the studio." }] }],
       }),
       image: {
         storageId,
@@ -135,106 +136,31 @@ function imageBlock(storageId: Id<"_storage">): Block {
         alt: "Referenced image",
       },
     },
-    items: [],
+    items: createSampleBlock("hero-with-image").items,
   } as Block
 }
 
 describe("snapshot Page destructive refusals", () => {
-  test("live Menu references refuse before writes while archive and restore remain available", async () => {
+  test("Trash removes live menu links and Restore keeps them absent", async () => {
     const { t, owner } = await activeFixture()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "page",
-      status: "draft",
-      slug: "menu-target",
-      title: "Menu target",
+      pageType: "page", status: "draft", slug: "menu-target", title: "Menu target",
       content: { en: { title: "Menu target", blocks: [] } },
     })
     const menuId = await t.run(async (ctx) => {
       const id = await ctx.db.insert("menus", {
-        slug: "primary",
-        nav: [
-          {
-            id: "menu-target",
-            label: { en: "Menu target" },
-            target: { type: "internal", pageId },
-          },
-        ],
-        updatedAt: 1,
+        slug: "primary", nav: [{ id: "target", label: { en: "Target", fr: "Cible" }, target: { type: "internal", pageId } }], updatedAt: 1,
       })
-      const menu = await ctx.db.get("menus", id)
-      if (!menu) throw new Error("Menu fixture missing")
-      await refreshMenuReferences(ctx, menu)
+      await refreshMenuReferences(ctx, (await ctx.db.get("menus", id))!)
       return id
     })
-
-    const archived = await owner.mutation(api.cms.publication.archivePage, {
-      pageId,
-      expectedLifecycleGeneration: 1,
-    })
-    const restored = await owner.mutation(api.cms.publication.restorePage, {
-      pageId,
-      expectedLifecycleGeneration: archived.lifecycleGeneration,
-    })
-    const before = await t.run(async (ctx) => ({
-      pageState: await ctx.db
-        .query("pagePublicationPageStates")
-        .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
-        .unique(),
-      menu: await ctx.db.get("menus", menuId),
-      references: await ctx.db
-        .query("menuReferences")
-        .withIndex("by_target", (q) => q.eq("targetId", pageId))
-        .collect(),
-      intents: await ctx.db
-        .query("pagePublicationRevalidationIntents")
-        .withIndex("by_pageId_and_locale", (q) =>
-          q.eq("pageId", pageId)
-        )
-        .collect(),
-    }))
-
-    expect(
-      await rejectionData(
-        owner.mutation(api.cms.publication.softDeletePage, {
-          pageId,
-          expectedLifecycleGeneration: restored.lifecycleGeneration,
-        })
-      )
-    ).toEqual({
-      code: "PAGE_SOFT_DELETE_MENU_REFERENCE",
-      menus: [{ menuId, slug: "primary" }],
-      truncated: false,
-    })
-
-    const after = await t.run(async (ctx) => ({
-      pageState: await ctx.db
-        .query("pagePublicationPageStates")
-        .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
-        .unique(),
-      menu: await ctx.db.get("menus", menuId),
-      references: await ctx.db
-        .query("menuReferences")
-        .withIndex("by_target", (q) => q.eq("targetId", pageId))
-        .collect(),
-      intents: await ctx.db
-        .query("pagePublicationRevalidationIntents")
-        .withIndex("by_pageId_and_locale", (q) =>
-          q.eq("pageId", pageId)
-        )
-        .collect(),
-    }))
-    expect(after).toEqual(before)
-
-    await owner.mutation(api.cms.menus.softDelete, { id: menuId })
-    await expect(
-      owner.mutation(api.cms.publication.softDeletePage, {
-        pageId,
-        expectedLifecycleGeneration: restored.lifecycleGeneration,
-      })
-    ).resolves.toEqual({
-      pageId,
-      lifecycleGeneration: restored.lifecycleGeneration + 1,
-    })
+    const archived = await owner.mutation(api.cms.publication.archivePage, { pageId, expectedLifecycleGeneration: 1 })
+    expect((await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav).toHaveLength(1)
+    const trashed = await owner.mutation(api.cms.publication.softDeletePage, { pageId, expectedLifecycleGeneration: archived.lifecycleGeneration })
+    expect((await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav).toEqual([])
+    expect(await t.run((ctx) => ctx.db.query("menuReferences").withIndex("by_target", (q) => q.eq("targetId", pageId)).collect())).toEqual([])
+    await owner.mutation(api.cms.publication.restoreSoftDeletedPage, { pageId, expectedLifecycleGeneration: trashed.lifecycleGeneration })
+    expect((await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav).toEqual([])
   })
 
   test.runIf(isActiveContentType("post") && isActiveContentType("author"))("a current published Post byline refuses Author deletion without treating candidate history as current", async () => {
@@ -253,7 +179,7 @@ describe("snapshot Page destructive refusals", () => {
       slug: "proof",
       title: "Proof",
       authorIds: [authorId],
-      content: { en: { title: "Proof", blocks: [] } },
+      content: { en: { title: "Proof", blocks: [createInstalledSampleBlock("rich-text-body")] } },
     })
     await publishEn(owner, authorId)
     const postPublication = await publishEn(owner, postId)

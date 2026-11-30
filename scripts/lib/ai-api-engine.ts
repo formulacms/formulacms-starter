@@ -27,6 +27,7 @@ import {
   validateTupleForProfiles,
 } from "@/lib/ai/task-profiles"
 import { readLocalApiKeys } from "@/lib/local-api-keys-file"
+import { fetchLocalApiModelCatalog } from "./local-api-model-catalog"
 import type { ModelCatalog } from "@/lib/ai/model-catalog"
 
 export interface EngineImage {
@@ -160,27 +161,20 @@ export async function generateWithLocalApi(
     throw new Error(
       "Local BYOK generation requires owner-session accounting; session-less CLI generation is disabled."
     )
+  const localKey = credentialFor(request.provider)
+  if (!localKey) {
+    const missingTuple = resolveLocalApiTuple(request.provider, request.profile, { model: request.model, effort: request.effort }, request.catalog)
+    throw makeGenerationError("CONFIG_MISSING", { request: generationRequest([], request, missingTuple), attempts: 0 })
+  }
+  const liveCatalog = await fetchLocalApiModelCatalog(request.provider, localKey, request.catalog, { signal: request.signal })
+  request = { ...request, catalog: liveCatalog }
   const tuple = resolveLocalApiTuple(
     request.provider,
     request.profile,
     { model: request.model, effort: request.effort },
     request.catalog
   )
-  const baseMessages: GenerationMessage[] = [
-    {
-      role: "user",
-      content: [{ type: "text", text: request.prompt }],
-    },
-  ]
-  const baseRequest = generationRequest(baseMessages, request, tuple)
-  const apiKey = credentialFor(request.provider)
-  if (!apiKey) {
-    throw makeGenerationError("CONFIG_MISSING", {
-      request: baseRequest,
-      attempts: 0,
-    })
-  }
-
+  const baseRequest = generationRequest([], request, tuple)
   const imageParts = await Promise.all(
     request.images.map(async (image) => {
       const data = await loadImageDataUrl(image)
@@ -202,7 +196,7 @@ export async function generateWithLocalApi(
   const executionRequest = generationRequest(messages, request, tuple)
   return executeGeneration(
     executionRequest,
-    adapterFor(request.provider, apiKey),
+    adapterFor(request.provider, localKey),
     accounting
   )
 }

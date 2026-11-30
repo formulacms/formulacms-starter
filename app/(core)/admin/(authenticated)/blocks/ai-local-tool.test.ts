@@ -2,6 +2,10 @@
 // The Block creator on the local tool chosen in Settings › AI (ADR-0057).
 // The engine factory is replaced, so no `claude` or `codex` command runs.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import en from "@/messages/admin/en.json"
+import fr from "@/messages/admin/fr.json"
+import { builtInLocalToolModels, type LocalToolModels } from "@/scripts/lib/dev-ai-selection"
+import { ADMIN_AI_SETTINGS_SERVER_BINDING } from "@/components/admin/contributions/ai-settings.server"
 
 const mocks = vi.hoisted(() => ({
   createEngine: vi.fn(),
@@ -14,9 +18,24 @@ const mocks = vi.hoisted(() => ({
   readDevAiSelection: vi.fn(),
   keyPresence: vi.fn(),
   requireInstallationOwner: vi.fn(),
+  locale: "en" as "en" | "fr",
+  localChecks: undefined as object | undefined,
+  inspectLocalTools: vi.fn(),
+  loadLocalToolModels: vi.fn(),
 }))
 
 vi.mock("server-only", () => ({}))
+vi.mock("@/components/admin/ai-settings-screen", () => ({ AiSettingsRoute: () => null }))
+vi.mock("@/scripts/lib/dev-ai-connections", () => ({ inspectLocalTools: mocks.inspectLocalTools }))
+// The owner's admin language, with the real dictionaries.
+vi.mock("next-intl/server", async () => {
+  const { createTranslator } = await import("next-intl")
+  const messages = { en: (await import("@/messages/admin/en.json")).default, fr: (await import("@/messages/admin/fr.json")).default }
+  return {
+    getTranslations: async (namespace: string) =>
+      createTranslator({ locale: mocks.locale, messages: messages[mocks.locale], namespace: namespace as never }),
+  }
+})
 vi.mock("@/lib/assert-local-dev", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/assert-local-dev")>()),
   assertLocalDevelopment: vi.fn(),
@@ -40,6 +59,19 @@ vi.mock("@/scripts/lib/dev-ai-selection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/scripts/lib/dev-ai-selection")>()),
   readDevAiSelection: mocks.readDevAiSelection,
 }))
+// The same fixed model snapshots reach readiness and preparation. No status
+// command, discovery or private local mirror is used by these tests.
+vi.mock("@/scripts/lib/local-tool-models", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/scripts/lib/local-tool-models")>()
+  return {
+    ...original,
+    loadLocalToolModels: mocks.loadLocalToolModels,
+    peekLocalToolModels: () => {
+      const models = connectedModels()
+      return mocks.localChecks ? { ...models, codex: { ...models.codex, checks: mocks.localChecks } } : models
+    },
+  }
+})
 vi.mock("@/scripts/lib/ai-engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/scripts/lib/ai-engine")>()),
   createEngine: mocks.createEngine,
@@ -73,7 +105,7 @@ import {
 import { LOCAL_TOOL_REFUSED_MESSAGE } from "../pages/local-ai-routing"
 
 const CODEX = { engine: "codex", model: "gpt-6.1-sol", effort: "high" } as const
-const SAVED = { choices: [], defaults: {}, catalog: [], instructions: "Keep it short." }
+const SAVED = { choices: [], defaults: {}, catalog: [], instructions: "Keep it short.", tuple: { mode: "catalog", provider: "openai", model: "gpt-6.1-sol", reasoning: { kind: "effort", effort: "high" } } }
 
 function blockCreatorOn(choice: object | null) {
   mocks.readDevAiSelection.mockReturnValue({
@@ -88,11 +120,29 @@ const auditRows = () =>
     .filter(([ref]) => getFunctionName(ref) === "agents/localGeneration:recordAudit")
     .map(([, row]) => row)
 
+function connectedModels(): Record<"claude" | "codex", LocalToolModels["claude"]> {
+  const builtIn = builtInLocalToolModels()
+  const checks = {
+    genuine: true, connection: { status: "plan" as const, checkedAt: 1234, everConnected: true },
+    modelCheck: { result: "found" as const, attemptedAt: 2345, lastSuccessAt: 2345 },
+  }
+  return { claude: { ...builtIn.claude, checks }, codex: { ...builtIn.codex, checks } }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.locale = "en"
+  mocks.localChecks = undefined
+  mocks.inspectLocalTools.mockResolvedValue({ codex: "plan", claudeSignIn: { status: "plan", loggedIn: true, authMethod: "claude.ai", envKey: false } })
+  mocks.loadLocalToolModels.mockResolvedValue(connectedModels())
   mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner-auth" })
   mocks.isLocalToolRequest.mockResolvedValue(true)
-  mocks.fetchAuthQuery.mockResolvedValue(SAVED)
+  mocks.fetchAuthQuery.mockImplementation(async (reference: Parameters<typeof getFunctionName>[0]) => {
+    const name = getFunctionName(reference)
+    if (name === "cms/owner:getOwnerSession") return { authId: "owner-auth" }
+    if (name === "cms/modules:effective") return { modules: [{ id: "ai", outcome: "on" }] }
+    return SAVED
+  })
   mocks.keyPresence.mockReturnValue({ anthropic: false, openrouter: false, openai: false })
   blockCreatorOn(CODEX)
   mocks.generate.mockResolvedValue({
@@ -176,6 +226,33 @@ describe("Block creator on a local tool", () => {
     expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
     expect(mocks.createEngine).not.toHaveBeenCalled()
     expect(mocks.generateWithLocalApi).not.toHaveBeenCalled()
+  })
+
+  // Review 7 P3: a stale Create after the Block creator was saved with a
+  // local provider and no model showed the refusal's raw JSON.
+  test.each([
+    ["en", "Choose a model in Settings › AI › Assistants", "Check connection · Codex"],
+    ["fr", "Choisir un modèle dans Paramètres › IA › Assistants", "Vérifier la connexion · Codex"],
+  ] as const)("a provider-only Block creator refuses with the exact %s recovery text, before any run", async (locale, text, check) => {
+    mocks.locale = locale
+    blockCreatorOn({ engine: "codex" })
+    // Codex connected with a current list: the one action is choosing a model.
+    mocks.localChecks = { connection: { status: "plan", checkedAt: 1, everConnected: true }, genuine: true, listCurrent: true, modelCheck: { result: "found", attemptedAt: 1, lastSuccessAt: 1 } }
+    const refusal = createTextBlockProposalDev({ brief: "A hero" })
+    await expect(refusal).rejects.toThrow(text)
+    await expect(refusal).rejects.not.toThrow("AI_ASSISTANT_SETUP_REQUIRED")
+    // Codex never checked: the one action is checking its connection.
+    mocks.localChecks = {}
+    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow(check)
+    mocks.localChecks = undefined
+    // The API route of a provider saved without a model says the same.
+    blockCreatorOn(null)
+    mocks.fetchAuthQuery.mockResolvedValue({ ...SAVED, provider: "openai", tuple: undefined })
+    mocks.keyPresence.mockReturnValue({ anthropic: false, openrouter: false, openai: true })
+    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow(text)
+    expect(mocks.createEngine).not.toHaveBeenCalled()
+    expect(mocks.generateWithLocalApi).not.toHaveBeenCalled()
+    mocks.locale = "en"
   })
 
   test("anyone but the owner: no local read, no tool, no Convex AI call", async () => {
@@ -286,4 +363,85 @@ describe("audit after the session token expired during the run", () => {
     const [first, second] = auditRows() as { attemptId: string }[]
     expect(first!.attemptId).not.toBe(second!.attemptId)
   })
+})
+
+// Review 12b: readiness and preparation must admit the same snapshot. Exercise
+// the private prepareBlockCreatorRun through both public step profiles; keep the
+// real route resolver and shared admission logic, replacing only local I/O.
+const ADMISSION_CASES = [
+  { state: "connected and offered", ready: true, recovery: undefined },
+  { state: "signed out", ready: false, recovery: "signIn" },
+  { state: "not installed", ready: false, recovery: "install" },
+  { state: "failed model check with retained list", ready: false, recovery: "checkModels" },
+  { state: "model no longer offered", ready: false, recovery: "chooseModel" },
+  { state: "effort no longer offered", ready: false, recovery: "chooseModel" },
+] as const
+
+const admissionTable = (["claude", "codex"] as const).flatMap(engine =>
+  (["en", "fr"] as const).flatMap(locale =>
+    (["vision-spec", "renderer-jsx"] as const).flatMap(profile =>
+      ADMISSION_CASES.map(snapshot => ({ engine, locale, profile, ...snapshot }))
+    )
+  )
+)
+
+test.each(admissionTable)("readiness/run agreement: $engine $locale $profile — $state", async ({ engine, locale, profile, state, ready, recovery }) => {
+  mocks.locale = locale
+  const choice = { engine, model: engine === "claude" ? "claude-sonnet-5-5" : "gpt-6.1-sol", effort: "high" as const }
+  blockCreatorOn(choice)
+  const models = connectedModels()
+  const tool = models[engine]
+  const checks = tool.checks!
+  if (state === "signed out" || state === "not installed") {
+    const status = state === "signed out" ? "signed-out" : "not-installed"
+    models[engine] = { ...tool, checks: { ...checks, observed: { status, recheck: false } } }
+    mocks.inspectLocalTools.mockResolvedValue({
+      codex: engine === "codex" ? status : "plan",
+      claudeSignIn: { status: engine === "claude" ? status : "plan", loggedIn: engine !== "claude", envKey: false },
+    })
+  } else if (state === "failed model check with retained list") {
+    models[engine] = { ...tool, checks: { ...checks, modelCheck: { result: "failed", attemptedAt: 3000, lastSuccessAt: 2345 } } }
+    expect(models[engine].models.length).toBeGreaterThan(0)
+  } else if (state === "model no longer offered") {
+    models[engine] = { ...tool, models: tool.models.filter(row => row.model !== choice.model) }
+  } else if (state === "effort no longer offered") {
+    models[engine] = { ...tool, models: tool.models.map(row => row.model === choice.model ? { ...row, efforts: ["low"] } : row) }
+  }
+  mocks.loadLocalToolModels.mockResolvedValue(models)
+  mocks.generate.mockResolvedValue({
+    text: "The proposal", output: "", selected: { lane: "local-build", engine: engine === "claude" ? "claude-cli" : "codex-cli", model: choice.model, effort: choice.effort },
+    identityEvidence: "selected-only", attempts: 1, usage: {}, finishReason: "stop",
+  })
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    await expect(ADMIN_AI_SETTINGS_SERVER_BINDING!.resolveBlockCreatorReady()).resolves.toBe(ready)
+    expect(mocks.generate).not.toHaveBeenCalled()
+    const run = profile === "vision-spec"
+      ? createTextBlockProposalDev({ brief: "A pricing table" })
+      : createBlockRendererProposalDev({ specJson: '{"type":"x"}' })
+    if (ready) {
+      await expect(run).resolves.toMatchObject({ proposal: "The proposal", modelId: choice.model })
+      expect(mocks.createEngine).toHaveBeenCalledWith(engine, { engineModel: choice.model, engineEffort: choice.effort })
+      expect(mocks.generate).toHaveBeenCalledOnce()
+    } else {
+      const words = (locale === "fr" ? fr : en).settings.aiScreen
+      const provider = words.names[engine === "claude" ? "claude-code" : "codex"]
+      const expected = words.recovery[recovery!].replaceAll("{provider}", provider)
+      const error = await run.catch((failure: unknown) => failure)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toBe(expected)
+      expect(mocks.createEngine).not.toHaveBeenCalled()
+      expect(mocks.generate).not.toHaveBeenCalled()
+      expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+    }
+    expect(mocks.inspectLocalTools).toHaveBeenCalledTimes(2)
+    expect(mocks.loadLocalToolModels).toHaveBeenCalledTimes(2)
+    for (const call of mocks.loadLocalToolModels.mock.calls) expect(call[1]).toEqual({ observe: true })
+    expect(mocks.generateWithLocalApi).not.toHaveBeenCalled()
+    expect(mocks.createLocalAccounting).not.toHaveBeenCalled()
+    expect(mocks.keyPresence).not.toHaveBeenCalled()
+    expect(log).not.toHaveBeenCalled()
+  } finally {
+    log.mockRestore()
+  }
 })

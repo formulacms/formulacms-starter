@@ -4,6 +4,7 @@ import { isModuleConfigurationStale } from "../module-gate"
 import { useModuleGate, useModuleStateFailure } from "../admin-module-state-provider"
 import {
   Component,
+  Suspense,
   useEffect,
   useState,
   type ComponentType,
@@ -16,6 +17,7 @@ import { useTranslations } from "next-intl"
 import { ChevronRight, CircleCheck, RefreshCw } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { MODULE_CATALOG } from "@/lib/modules/catalog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -45,6 +47,10 @@ const MODULE_MESSAGE_IDS = [
   "media",
   "language",
   "email",
+  "smtp",
+  "resend",
+  "inbox",
+  "form",
   "redirects",
   "multilingual",
   "ai",
@@ -71,7 +77,17 @@ type ModuleSlots = Readonly<{
 }>
 type ModuleSlotMap = Readonly<Partial<Record<string, ModuleSlots>>>
 
-const MODULE_SLOTS: ModuleSlotMap = {}
+function SmtpOffNote() {
+  const t = useTranslations("settings.modules.items.smtp")
+  return <p>{t("offNote")}</p>
+}
+function ResendOffNote() {
+  const t = useTranslations("settings.modules.items.resend")
+  return <p>{t("offNote")}</p>
+}
+const MODULE_SLOTS: ModuleSlotMap = {
+  smtp: { offNote: SmtpOffNote }, resend: { offNote: ResendOffNote },
+}
 
 const OPTIONAL_MODULES = MODULE_CATALOG.filter((descriptor) => !descriptor.required)
 const ALWAYS_ON_MODULES = MODULE_CATALOG.filter((descriptor) => descriptor.required)
@@ -460,7 +476,7 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
           ? current
           : result.committed
             ? { ...current, phase: "settling", settleBy: Date.now() + SETTLE_MAX_MS }
-            : { ...current, phase: "noop", result: t("noChanges") }
+            : { ...current, phase: "noop", result: "" }
       )
     } catch (error) {
       const stale = isModuleConfigurationStale(error)
@@ -506,6 +522,22 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
         : null
   }
 
+  const blockers = reviewBlockers.length ? (
+    <div
+      role="alert"
+      className="rounded-md border border-destructive/40 bg-destructive/5 p-3"
+    >
+      <h3 className="text-sm font-medium text-destructive">{t("blockers")}</h3>
+      <ul className="mt-2 space-y-1 text-sm text-destructive">
+        {reviewBlockers.map((blocker, index) => (
+          <li key={`${blocker.code}:${blocker.moduleId}:${index}`}>
+            {renderBlocker(blocker)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null
+
   return (
     <div className="space-y-6">
       <div>
@@ -538,22 +570,24 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
             </div>
             <Progress value={percent} aria-label={run.title} />
             <div className="flex min-h-8 items-center justify-between gap-3">
-              <p
-                data-testid="apply-step"
-                className={cn(
-                  "flex items-center gap-2 text-sm text-muted-foreground",
-                  runStatus === "failed" && "text-destructive",
-                  runStatus === "done" && "text-foreground"
-                )}
-              >
-                {runStatus === "done" && (
-                  <CircleCheck
-                    aria-hidden={true}
-                    className="size-4 shrink-0 text-green-600"
-                  />
-                )}
-                {runStatus === "running" ? run.steps[run.shown] : run.result}
-              </p>
+              {runStatus !== "noop" && (
+                <p
+                  data-testid="apply-step"
+                  className={cn(
+                    "flex items-center gap-2 text-sm text-muted-foreground",
+                    runStatus === "failed" && "text-destructive",
+                    runStatus === "done" && "text-foreground"
+                  )}
+                >
+                  {runStatus === "done" && (
+                    <CircleCheck
+                      aria-hidden={true}
+                      className="size-4 shrink-0 text-green-600"
+                    />
+                  )}
+                  {runStatus === "running" ? run.steps[run.shown] : run.result}
+                </p>
+              )}
               {runStatus !== "running" && (
                 <Button
                   type="button"
@@ -610,6 +644,9 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                     <p className="text-sm text-muted-foreground">
                       {summaryFor(descriptor.id, descriptor.summary)}
                     </p>
+                    {(descriptor.id === "form" || descriptor.id === "inbox") && (
+                      <p className="text-sm text-muted-foreground">{t("preOneWarning")}</p>
+                    )}
                   </div>
                   <label className="flex shrink-0 items-center gap-2 text-sm">
                     <input
@@ -624,7 +661,15 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                       onChange={() => toggle(descriptor.id)}
                       className="size-4 accent-primary"
                     />
-                    <span>{enabled ? t("enabled") : t("disabled")}</span>
+                    <span
+                      className={
+                        enabled
+                          ? "font-semibold text-foreground"
+                          : "text-muted-foreground font-normal"
+                      }
+                    >
+                      {t("enabled")}
+                    </span>
                   </label>
                 </div>
                 <div className="flex flex-col gap-2 pb-4 empty:hidden">
@@ -653,78 +698,62 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("exactChanges")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {review === undefined && changes.length > 0 ? (
-            <p className="text-sm text-muted-foreground" aria-live="polite">
-              {t("reviewing")}
-            </p>
-          ) : review?.changes.length ? (
-            <ul className="space-y-2 text-sm" data-testid="module-changes">
-              {review.changes.map((change) => {
-                const OffNote = change.toEnabled
-                  ? undefined
-                  : slots[change.moduleId]?.offNote
-                return (
-                  <li key={change.moduleId} className="rounded-md border p-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <span>{labelFor(change.moduleId)}</span>
-                      <span className="text-muted-foreground">
-                        {change.fromEnabled ? t("enabled") : t("disabled")}{" "}
-                        {"→"}{" "}
-                        {change.toEnabled ? t("enabled") : t("disabled")}
-                      </span>
-                    </div>
-                    {OffNote && <OffNote />}
-                  </li>
-                )
-              })}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t("noChanges")}</p>
-          )}
-
-          {reviewBlockers.length ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/5 p-3"
-            >
-              <h3 className="text-sm font-medium text-destructive">
-                {t("blockers")}
-              </h3>
-              <ul className="mt-2 space-y-1 text-sm text-destructive">
-                {reviewBlockers.map((blocker, index) => (
-                  <li key={`${blocker.code}:${blocker.moduleId}:${index}`}>
-                    {renderBlocker(blocker)}
-                  </li>
-                ))}
+      {changes.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("exactChanges")}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {review === undefined && changes.length > 0 ? (
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {t("reviewing")}
+              </p>
+            ) : review?.changes.length ? (
+              <ul className="space-y-2 text-sm" data-testid="module-changes">
+                {review.changes.map((change) => {
+                  const OffNote = change.toEnabled
+                    ? undefined
+                    : slots[change.moduleId]?.offNote
+                  return (
+                    <li key={change.moduleId} className="rounded-md border p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span>{labelFor(change.moduleId)}</span>
+                        <span className="text-muted-foreground">
+                          {change.fromEnabled ? t("enabled") : t("disabled")}{" "}
+                          {"→"}{" "}
+                          {change.toEnabled ? t("enabled") : t("disabled")}
+                        </span>
+                      </div>
+                      {OffNote && <OffNote />}
+                    </li>
+                  )
+                })}
               </ul>
-            </div>
-          ) : null}
+            ) : null}
 
-          <div className="flex items-center justify-end gap-3 border-t pt-4">
-            <Button
-              type="button"
-              onClick={apply}
-              disabled={
-                changes.length === 0 ||
-                pendingPreview === undefined ||
-                pendingBlockers.length > 0 ||
-                isStale ||
-                busy
-              }
-            >
-              {busy ? (
-                <RefreshCw aria-hidden={true} className="animate-spin" />
-              ) : null}
-              {busy ? t("saving") : t("save")}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+            {blockers}
+
+            <div className="flex items-center justify-end gap-3 border-t pt-4">
+              <Button
+                type="button"
+                onClick={apply}
+                disabled={
+                  changes.length === 0 ||
+                  pendingPreview === undefined ||
+                  pendingBlockers.length > 0 ||
+                  isStale ||
+                  busy
+                }
+              >
+                {busy ? (
+                  <RefreshCw aria-hidden={true} className="animate-spin" />
+                ) : null}
+                {busy ? t("saving") : t("save")}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : blockers}
 
       <Card data-testid="always-on">
         <Collapsible open={alwaysOnOpen} onOpenChange={setAlwaysOnOpen}>
@@ -790,7 +819,7 @@ export function ModulesSettings({
   const t = useTranslations("settings.modules")
   return (
     <ModuleSettingsErrorBoundary message={t("error")}>
-      <ModulesSettingsContent slots={slots} />
+      <Suspense fallback={<Skeleton className="h-20 w-full" />}><ModulesSettingsContent slots={slots} /></Suspense>
     </ModuleSettingsErrorBoundary>
   )
 }

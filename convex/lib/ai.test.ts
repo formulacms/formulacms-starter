@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { providerFetch } from "../../lib/ai/provider-fetch"
 import { createTestAccounting } from "@/lib/ai/accounting.testFixtures"
-import { BUNDLED_MODEL_CATALOG } from "@/lib/ai/model-catalog"
+import { BUNDLED_MODEL_CATALOG, BUNDLED_CATALOG_ENTRIES, catalogFromEntries } from "@/lib/ai/model-catalog"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => {
@@ -80,8 +81,9 @@ describe("runtime OpenRouter adapter", () => {
     expect(createRuntimeOpenRouterAdapter()).toMatchObject({
       provider: "openrouter",
     })
-    expect(mocks.createOpenRouter).toHaveBeenCalledWith({
+    expect(mocks.createOpenRouter).toHaveBeenCalledWith({ fetch: providerFetch,
       apiKey: "unit-test-key",
+      baseURL: "https://openrouter.ai/api/v1",
       appName: "formulacms",
       appUrl: "https://github.com/formulacms",
     })
@@ -176,9 +178,14 @@ describe("runtime OpenRouter adapter", () => {
       model: "google/gemini-3.5-flash",
       reasoning: { kind: "effort", effort: "high" },
     } as const
+    const catalog = catalogFromEntries(BUNDLED_CATALOG_ENTRIES.map((entry) =>
+      entry.provider === "openrouter" && entry.model === agent.model
+        ? { ...entry, capability: { ...entry.capability!, reasoning: { kind: "effort", supportedEfforts: ["low", "high"], providerDefault: "low" } }, defaultEffort: "low" }
+        : entry
+    ))
     const result = await generateRuntimeText(
       "legacy/ignored",
-      { catalog: BUNDLED_MODEL_CATALOG,
+      { catalog,
         selectedProvider: "openrouter",
         providerDefaults: { openrouter: site },
         modelOverrides: { openrouter: agent },
@@ -269,8 +276,9 @@ describe("direct runtime provider composition", () => {
       usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
     })
 
-    expect(mocks.createAnthropic).toHaveBeenCalledWith({
+    expect(mocks.createAnthropic).toHaveBeenCalledWith({ fetch: providerFetch,
       apiKey: "anthropic-unit-test-key",
+      baseURL: "https://api.anthropic.com/v1",
     })
     expect(mocks.messages).toHaveBeenCalledWith("claude-sonnet-5-5")
     expect(mocks.createOpenAI).not.toHaveBeenCalled()
@@ -325,8 +333,9 @@ describe("direct runtime provider composition", () => {
       usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
     })
 
-    expect(mocks.createOpenAI).toHaveBeenCalledWith({
+    expect(mocks.createOpenAI).toHaveBeenCalledWith({ fetch: providerFetch,
       apiKey: "openai-unit-test-key",
+      baseURL: "https://api.openai.com/v1",
     })
     expect(mocks.responses).toHaveBeenCalledWith("gpt-6.1-terra")
     expect(mocks.createAnthropic).not.toHaveBeenCalled()
@@ -409,10 +418,13 @@ test("S2b explicit tuple never falls back when it cannot serve the requested pro
   mocks.generateText.mockResolvedValue(sdkResult())
   const accounting = createTestAccounting()
   const { taskProfileTuple } = await import("../../lib/ai/task-profiles")
+  const catalog = catalogFromEntries(BUNDLED_CATALOG_ENTRIES.map((entry) =>
+    entry.provider === "openai" && entry.model === "gpt-6.1-terra"
+      ? { ...entry, capability: { ...entry.capability!, structuredOutput: false } } : entry))
   await expect(
     generateRuntimeText(
       undefined,
-      { catalog: BUNDLED_MODEL_CATALOG,
+      { catalog,
         selectedProvider: "openai",
         assistant: {
           provider: "openai",
@@ -423,9 +435,9 @@ test("S2b explicit tuple never falls back when it cannot serve the requested pro
           legacy: false,
           instructions: "",
         },
-        profile: "mechanical-translation",
-        phase: "translation",
-        prompt: "Translate this.",
+        profile: "structured-outline-meta",
+        phase: "page-outline",
+        prompt: "Write a structured outline.",
       },
       accounting
     )
@@ -459,15 +471,42 @@ test.each(["anthropic", "openrouter", "openai"] as const)(
       await import("../../lib/ai/task-profiles")
     const { resolveAssistantRuntimeTuple } = await import("./ai")
     for (const profiles of Object.values(ASSISTANT_PROFILES)) {
-      const primary = taskProfileTuple(provider, profiles[0])
+      const recommendation = taskProfileTuple(provider, profiles[0])
+      const entry = BUNDLED_MODEL_CATALOG.get(provider, recommendation.model)!
+      const primary = {
+        mode: "catalog", provider, model: recommendation.model,
+        ...(entry.capability!.reasoning.kind === "effort" ? { reasoning: { kind: "effort", effort: entry.capability!.reasoning.providerDefault } } : {}),
+      }
       for (const profile of profiles) {
         const tuple = resolveAssistantRuntimeTuple(
           { provider, tuple: null, legacy: false, instructions: "" },
           { catalog: BUNDLED_MODEL_CATALOG, profile, phase: "content-generation" }
         )
         expect(tuple, `${provider}/${profile}`).toEqual(primary)
+        expect(Object.isFrozen(tuple)).toBe(true)
+        if ("reasoning" in tuple && tuple.reasoning) expect(Object.isFrozen(tuple.reasoning)).toBe(true)
         expect(() => validateTupleForProfiles(tuple, profiles, BUNDLED_MODEL_CATALOG)).not.toThrow()
       }
     }
   }
 )
+
+test("all runtime SDK factories receive the one validated provider URL override", () => {
+  vi.clearAllMocks()
+  vi.stubEnv("ANTHROPIC_API_KEY", "anthropic-test-key")
+  vi.stubEnv("OPENAI_API_KEY", "openai-test-key")
+  vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key")
+  vi.stubEnv("AI_PROVIDER_BASE_URL_OVERRIDE", JSON.stringify({
+    anthropic: "http://localhost:3912", openai: "http://localhost:3912", openrouter: "http://127.0.0.1:3912",
+  }))
+  try {
+    createRuntimeAnthropicAdapter()
+    createRuntimeOpenAIAdapter()
+    createRuntimeOpenRouterAdapter()
+    expect(mocks.createAnthropic).toHaveBeenCalledWith({ fetch: providerFetch, apiKey: "anthropic-test-key", baseURL: "http://localhost:3912/v1" })
+    expect(mocks.createOpenAI).toHaveBeenCalledWith({ fetch: providerFetch, apiKey: "openai-test-key", baseURL: "http://localhost:3912/v1" })
+    expect(mocks.createOpenRouter).toHaveBeenCalledWith(expect.objectContaining({ fetch: providerFetch, baseURL: "http://127.0.0.1:3912/api/v1" }))
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

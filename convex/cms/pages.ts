@@ -1,5 +1,6 @@
+import { publicMediaUrl } from "../lib/mediaReferences"
+import { readCurrentPublishedAddress } from "../lib/pages/addressMatch"
 import {
-  occurrenceUsageWrites,
   occurrenceUsageMutation as mutation,
 } from "../lib/publishing/staging"
 import type { Infer } from "convex/values"
@@ -57,9 +58,11 @@ import {
   projectSnapshotReferenceCard,
   type SnapshotPayload,
   readCurrentSnapshotProjection,
+  addressPageLifecycle,
   readLiveAddressRows,
   readHeldHistoricalRows,
   readFrozenSnapshotProjection,
+  PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT,
   isPageHiddenInLocaleOrAncestry,
   readPublicationAuthority,
   readPublicSnapshotLocaleAlternates,
@@ -69,6 +72,9 @@ import { assertPublicLanguageVersion } from "../lib/language/state"
 import { recordPublicChange } from "../lib/language/freshness"
 import {
   initializeSuccessorPage,
+  createPageIdentity,
+  validateContentRichText,
+  validateContentBlockIds,
   SITEMAP_PARTITION_CEILING,
   snapshotAdminPageRow,
   adminPageLocaleValidator,
@@ -126,15 +132,11 @@ const boundedPilotEnvelopeValidator = v.object({
 })
 import { resolveRelations } from "../lib/blocks/resolve"
 import {
-  validateBlocksRichText,
-  validateUniqueBlockIds,
-} from "../lib/blocks/validate"
-import {
   CONTENT_TYPES,
   contentTypeDefs,
   isActiveContentType,
 } from "../lib/domains/contentModel"
-import { blockValidator, type Block } from "../lib/blocks"
+import { blockValidator } from "../lib/blocks"
 import {
   buildInitialLocalizedContent,
   descriptorDefaults,
@@ -185,6 +187,7 @@ const linkablePageSelectionValidator = v.union(
 )
 
 const localizedContentInput = v.object({
+  heading: v.optional(v.string()),
   title: v.string(),
   metaTitle: v.optional(v.string()),
   metaDescription: v.optional(v.string()),
@@ -291,7 +294,8 @@ function pagePickerRow(
 async function snapshotPagePickerRow(
   ctx: QueryCtx,
   state: Doc<"pagePublicationPageStates">,
-  locale?: string
+  locale?: string,
+  config?: LocaleConfig
 ): Promise<PagePickerRow | null> {
   // Published paths are already projected. Draft ancestry below needs at most
   // one extra read for the requested language, never a parent-chain walk.
@@ -308,13 +312,12 @@ async function snapshotPagePickerRow(
   const textLocales = row.locales.filter(
     (locale) => locale.title?.trim() && locale.slug !== undefined
   )
-  const selected = textLocales.find((entry) => entry.locale === locale)
+  const cfg = config ?? await getLocaleConfig(ctx)
+  const pathLocale = locale ?? cfg.defaultLocale
+  const selected = textLocales.find((entry) => entry.locale === pathLocale)
   let path = selected?.path
-  if (selected && (path === "/" || selected.state === "draft")) {
-    // Keep the home's human slug words; the picker address is a locale-relative
-    // label, while actual link resolution continues to own the home alias.
+  if (selected && selected.state === "draft" && path !== "/") {
     if (
-      path === "/" ||
       !row.parentId ||
       pathPrefixForContentType(row.pageType) !== ""
     ) {
@@ -342,6 +345,10 @@ async function snapshotPagePickerRow(
         })
       }
     }
+  }
+  if (row._id === cfg.homePageId) path = "/"
+  if (typeof path === "string") {
+    path = prefixedSnapshotPath(path, pathLocale, cfg.defaultLocale) ?? undefined
   }
   return {
     _id: row._id,
@@ -435,26 +442,6 @@ function clampLimit(
   max: number
 ): number {
   return Math.min(Math.max(Math.floor(value ?? fallback), 1), max)
-}
-
-/** Run the rich-text write-path gate over every locale's blocks (ADR-0009). */
-function validateContentRichText(
-  content: Record<string, { blocks?: Block[] | undefined }> | undefined
-): void {
-  if (!content) return
-  for (const locale of Object.values(content)) {
-    if (locale?.blocks) validateBlocksRichText(locale.blocks)
-  }
-}
-
-/** Enforce Block identity independently within each Localized Content. */
-function validateContentBlockIds(
-  content: Record<string, { blocks?: readonly Block[] | undefined }> | undefined
-): void {
-  if (!content) return
-  for (const locale of Object.values(content)) {
-    if (locale?.blocks) validateUniqueBlockIds(locale.blocks)
-  }
 }
 
 /**
@@ -728,9 +715,9 @@ async function snapshotCardImageUrl(
   )
   if (cardRefs.length !== 1) return undefined
   const ref = cardRefs[0]!
-  const media = await ctx.db.get("media", ref.mediaId)
-  if (!media || media.storageId !== ref.storageId) return undefined
-  return (await ctx.storage.getUrl(ref.storageId)) ?? undefined
+  return (await publicMediaUrl(ctx, {
+    mediaId: ref.mediaId, storageId: ref.storageId,
+  })) ?? undefined
 }
 
 /** The index supplies order; eligibility is the full selected-snapshot check.
@@ -1371,6 +1358,7 @@ export const getPageEditorLock = query({
  */
 const pageSummaryRowValidator = v.object({
   _id: v.id("pages"),
+  path: v.optional(v.string()),
   parentId: v.optional(v.id("pages")),
   slug: v.string(),
   localizedSlugs: v.optional(v.record(v.string(), v.string())),
@@ -1404,6 +1392,7 @@ export const listSummaries = query({
       MAX_PAGE_LIST_LIMIT
     )
     const authority = await readPublicationAuthority(ctx)
+    const cfg = await getLocaleConfig(ctx)
     if (authority === "snapshot_active") {
       const states = await ctx.db.query("pagePublicationPageStates").take(limit)
       const rows = []
@@ -1411,8 +1400,21 @@ export const listSummaries = query({
         if (state.lifecycleState === "trashed") continue
         const row = await snapshotAdminPageRow(ctx, state)
         if (!row || !allowedTypes.has(row.pageType)) continue
+        const defaultAddress = row.locales.find(
+          (entry) => entry.locale === cfg.defaultLocale
+        )
+        // A published status must describe a published address, not a draft.
+        const address =
+          row.status === "published" && defaultAddress?.state !== "published"
+            ? row.locales.find((entry) => entry.state === "published") ?? defaultAddress
+            : defaultAddress
         rows.push({
           _id: row._id,
+          path: prefixedSnapshotPath(
+            row._id === cfg.homePageId ? "/" : address?.path ?? null,
+            address?.locale ?? cfg.defaultLocale,
+            cfg.defaultLocale
+          ) ?? undefined,
           ...(row.parentId ? { parentId: row.parentId } : {}),
           slug: row.slug,
           localizedSlugs: row.localizedSlugs,
@@ -1434,6 +1436,11 @@ export const listSummaries = query({
     const enriched = await enrichWithStagingOverlay(ctx, results)
     return enriched.map((page) => ({
       _id: page._id,
+      path: page._id === cfg.homePageId ? "/" : buildLocaleRelativePath({
+        pageType: page.pageType,
+        slug: page.localizedSlugs?.[cfg.defaultLocale] ?? page.slug,
+        ancestry: page.localizedAncestryPaths?.[cfg.defaultLocale] ?? page.ancestryPath,
+      }) ?? undefined,
       ...(page.parentId !== undefined ? { parentId: page.parentId } : {}),
       slug: page.slug,
       ...(page.localizedSlugs !== undefined
@@ -1472,7 +1479,8 @@ export const listLinkablePages = query({
     if (authority === "invalid") {
       throw new ConvexError("PUBLISHED_SNAPSHOT_CUTOVER_INVALID")
     }
-    const pathLocale = locale ?? (await getLocaleConfig(ctx)).defaultLocale
+    const cfg = await getLocaleConfig(ctx)
+    const pathLocale = locale ?? cfg.defaultLocale
     const rows: PagePickerRow[] = []
     if (authority === "snapshot_active") {
       const states: Doc<"pagePublicationPageStates">[] = []
@@ -1503,7 +1511,7 @@ export const listLinkablePages = query({
         )
       }
       for (const state of states) {
-        const row = await snapshotPagePickerRow(ctx, state, pathLocale)
+        const row = await snapshotPagePickerRow(ctx, state, pathLocale, cfg)
         if (row) rows.push(row)
       }
     } else {
@@ -1522,11 +1530,12 @@ export const listLinkablePages = query({
       )
       rows.push(
         ...(await enrichWithStagingOverlay(ctx, active)).map((page) => {
-          const path = buildLocaleRelativePath({
+          const body = page._id === cfg.homePageId ? "/" : buildLocaleRelativePath({
             pageType: page.pageType,
             slug: page.localizedSlugs?.[pathLocale] ?? page.slug,
             ancestry: page.localizedAncestryPaths?.[pathLocale] ?? page.ancestryPath,
           })
+          const path = prefixedSnapshotPath(body, pathLocale, cfg.defaultLocale)
           return { ...pagePickerRow(page), ...(path === null ? {} : { path }) }
         })
       )
@@ -2814,13 +2823,16 @@ async function isValidHistoricalRow(
  * U3 self-heal candidate for a path no page claims in the request locale.
  * The PAGE is chosen first: enabled locales in settings order, a validated
  * current path before F08 history within a locale. Only then its translation
- * (D3a): the request locale, else the matched locale. Translation availability never changes which page wins.
+ * (D3a): the request locale, else the matched locale unless the non-home
+ * request-locale publication was withdrawn. Translation availability never
+ * changes which page wins.
  */
 async function findSelfHealCandidate(
   ctx: QueryCtx,
   siteLocales: readonly string[],
   requestLocale: string,
-  path: string
+  path: string,
+  homePageId?: Id<"pages">
 ) {
   const addressCache = new Map<string, Promise<unknown>>()
   let match: { pageId: Id<"pages">; locale: string } | null = null
@@ -2871,6 +2883,53 @@ async function findSelfHealCandidate(
     }
   }
   if (!match) return undefined
+  // D03: the requested address may belong to a different page's withdrawn
+  // translation. Check retained bases before offering any cross-language heal.
+  // Reuse the bounded unpublished-locale index range used by address checking;
+  // Unpublish clears currentPath, so the live-address index cannot find it.
+  const withdrawnStates = await ctx.db
+    .query("pageLocalePublicationStates")
+    .withIndex("by_hasCurrentSnapshot_and_locale", (q) =>
+      q.eq("hasCurrentSnapshot", false).eq("locale", requestLocale)
+    )
+    .take(PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT)
+  // As in address checking, refuse to guess when the supported bound is hit.
+  if (withdrawnStates.length >= PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT)
+    return undefined
+  for (const state of withdrawnStates) {
+    if (state.pageId === homePageId || !state.draftBaseSnapshotId) continue
+    const base = await readFrozenSnapshotProjection(
+      ctx,
+      state.draftBaseSnapshotId,
+      state.pageId,
+      requestLocale
+    )
+    if (base?.path !== path) continue
+    // Trash releases addresses; Archive retains them. A purged owner cannot veto.
+    if (!(await ctx.db.get("pages", state.pageId))) continue
+    const lifecycle = await addressPageLifecycle(ctx, state.pageId, addressCache)
+    if (lifecycle.lifecycleState !== "trashed") return undefined
+  }
+  const matchedPageId = match.pageId
+  if (matchedPageId !== homePageId) {
+    const requestedStates = await ctx.db
+      .query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", (q) =>
+        q.eq("pageId", matchedPageId).eq("locale", requestLocale)
+      )
+      .take(2)
+    const requestedState =
+      requestedStates.length === 1 ? requestedStates[0] : null
+    // D03, owner decision 2026-11-25: Unpublish keeps the locale's draft
+    // base, but its address must reach not-found rather than another language.
+    // A never-published draft has no snapshot base and keeps existing self-heal.
+    if (
+      !requestedState?.hasCurrentSnapshot &&
+      requestedState?.draftBaseSnapshotId
+    ) {
+      return undefined
+    }
+  }
   const order = [requestLocale, match.locale]
   for (const locale of [...new Set(order)]) {
     const destination = await readPublishedDestination(
@@ -2928,50 +2987,18 @@ export const resolveHistoricalPublishedPath = query({
     }
     const addressCache = new Map<string, Promise<unknown>>()
     const normalizedPath = path.startsWith("/") ? path : `/${path}`
-    const currentRows = await readLiveAddressRows(
-      ctx,
-      locale,
-      normalizedPath,
-      addressCache
+    const current = await readCurrentPublishedAddress(
+      ctx, { locale, path: normalizedPath }, addressCache
     )
-    if (!currentRows)
-      return {
-        authority: "snapshot_active" as const,
-        disposition: "historical_unavailable" as const,
-      }
-    if (currentRows.length > 1) {
-      return {
-        authority: "snapshot_active" as const,
-        disposition: "historical_unavailable" as const,
-      }
+    if (current === null) return {
+      authority: "snapshot_active" as const,
+      disposition: "historical_unavailable" as const,
     }
-    if (currentRows.length === 1) {
-      const state = currentRows[0]!
-      const projection = await readCurrentSnapshotProjection(
-        ctx,
-        state.pageId,
-        locale,
-        addressCache
-      )
-      if (
-        !projection ||
-        projection.path !== normalizedPath ||
-        !state.hasCurrentSnapshot ||
-        !state.currentSnapshotId
-      ) {
-        return {
-          authority: "snapshot_active" as const,
-          disposition: "historical_unavailable" as const,
-        }
-      }
-      return {
-        authority: "snapshot_active" as const,
-        disposition: "current" as const,
-        pageId: state.pageId,
-        locale,
-        snapshotId: state.currentSnapshotId,
-        publicGeneration: state.publicGeneration,
-      }
+    if (current) return {
+      authority: "snapshot_active" as const,
+      disposition: "current" as const,
+      ...current,
+      locale,
     }
     const historicalRows = await readHeldHistoricalRows(
       ctx,
@@ -3152,7 +3179,8 @@ export const resolveHistoricalPublishedPath = query({
         ctx,
         siteLocales,
         locale,
-        normalizedPath
+        normalizedPath,
+        "settings" in languageState ? languageState.settings.homePageId : undefined
       )
       return {
         authority: "snapshot_active" as const,
@@ -3424,6 +3452,15 @@ export const create = mutation({
   handler: async (ctx, args) => {
     // Access first: a caller without it never reaches content validation.
     const auth = await requireOperationAccess(ctx)
+    // Refuse submitted data that the descriptor-shaped insert would discard.
+    if (
+      !contentTypeDefs[args.pageType].capabilities.blockBody &&
+      Object.values(args.content ?? {}).some(
+        (localized) => (localized.blocks?.length ?? 0) > 0
+      )
+    ) {
+      throw new ConvexError("PAGE_BLOCK_BODY_UNSUPPORTED")
+    }
     const writeOptions: WriteOptions = {}
     args = {
       ...args,
@@ -3650,14 +3687,13 @@ export const create = mutation({
       sharedInsertFields,
       writeFieldMap(descriptor.sharedFields, sharedInsertFields, writeOptions)
     )
-    const pageId = await occurrenceUsageWrites(ctx).insert("pages", {
+    const created = await createPageIdentity(ctx, {
       ...commonInsertFields,
       ...sharedInsertFields,
       pageType: args.pageType,
     } as Parameters<typeof ctx.db.insert<"pages">>[1])
     // The guard above refuses every phase but the snapshot one.
-    const created = await ctx.db.get("pages", pageId)
-    if (!created) throw new ConvexError("PAGE_NOT_FOUND")
+    const pageId = created._id
     await initializeSuccessorPage(
       ctx,
       created,

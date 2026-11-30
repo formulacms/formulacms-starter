@@ -9,12 +9,15 @@ import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { SUPPORTED_LOCALES } from "../../../lib/i18n/config"
 import type { L10n, NavItem } from "../menu"
+import { menuNodeLabels } from "../menuNodeLabels"
+import { isLivePageSelection } from "../livePageSelection"
 import type { OwnerPrincipal } from "../access/owner"
 import {
   readModuleState,
   resolveEffectiveModuleStateFromEnabled,
 } from "../modules/state"
 import {
+  type AddressReadCache,
   readPublicationAuthority,
   readSnapshotDisplayTitle,
 } from "../publishing/snapshots"
@@ -448,7 +451,11 @@ export async function stepImpactPreviewInTransaction(
     if (error instanceof ConvexError) return markStale(ctx, preview)
     throw error
   }
-  if (!live.tokens || !previewTokensEqual(live.tokens, preview.captured)) {
+  if (
+    live.state.kind !== "multilingual" ||
+    !live.tokens ||
+    !previewTokensEqual(live.tokens, preview.captured)
+  ) {
     return markStale(ctx, preview)
   }
   const cursor = decodeCursor(preview.cursor)
@@ -463,7 +470,7 @@ export async function stepImpactPreviewInTransaction(
       : sectionBatch(section))
   const batch =
     section === "menus" && cursor.menu
-      ? await resumeMenu(ctx, preview, cursor, size)
+      ? await resumeMenu(ctx, preview, cursor, size, live.state.locale)
       : cursor.done
         ? ({
             kind: "items",
@@ -471,7 +478,9 @@ export async function stepImpactPreviewInTransaction(
             delta: NO_DELTA,
             cursor: "section_done",
           } as const)
-        : await readSectionPage(ctx, preview, section, cursor, size, live)
+        : await readSectionPage(
+            ctx, preview, section, cursor, size, live, live.state.locale
+          )
 
   if (batch.kind === "stale") return markStale(ctx, preview)
   const now = Date.now()
@@ -557,12 +566,14 @@ async function readSectionPage(
   section: ImpactPreviewSection,
   cursor: PreviewCursor,
   size: number,
-  live: LivePreviewState
+  live: LivePreviewState,
+  defaultLocale: string
 ): Promise<Batch> {
   const locale = preview.locale
   const numItems = section === "menus" ? 1 : size
   const options = { numItems, cursor: cursor.page }
   const items: DisclosureItem[] = []
+  const lifecycleCache: AddressReadCache = new Map()
   const delta = { ...NO_DELTA }
   let menuCursor: PreviewCursor["menu"]
 
@@ -606,20 +617,20 @@ async function readSectionPage(
       )
       if ("kind" in result) return result
       for (const row of result.page) {
-        const title = row.currentSnapshotId
-          ? await readSnapshotDisplayTitle(ctx, row.currentSnapshotId)
-          : ""
-        items.push(
-          row.currentPath === undefined
-            ? { kind: "selection_non_routable", pageId: row.pageId, title }
-            : {
-                kind: "selection",
-                pageId: row.pageId,
-                path: row.currentPath,
-                title,
-              }
-        )
-        delta.publicPages += 1
+        if (await isLivePageSelection(ctx, row, lifecycleCache)) {
+          const title = await readSnapshotDisplayTitle(ctx, row.currentSnapshotId!)
+          items.push(
+            row.currentPath === undefined
+              ? { kind: "selection_non_routable", pageId: row.pageId, title }
+              : {
+                  kind: "selection",
+                  pageId: row.pageId,
+                  path: row.currentPath,
+                  title,
+                }
+          )
+          delta.publicPages += 1
+        }
         if (await afterItem()) return { kind: "halve" }
       }
       ;({ isDone, continueCursor } = result)
@@ -692,7 +703,9 @@ async function readSectionPage(
         const paths = menuNodePathsWithLocaleText(menu.nav, locale)
         if (paths.length === 0) continue
         delta.menus += 1
-        items.push(...menuItems(menu, paths.slice(0, size)))
+        items.push(
+          ...menuItems(menu, paths.slice(0, size), locale, defaultLocale)
+        )
         if (paths.length > size) menuCursor = { menuId: menu._id, next: size }
         if (await afterItem()) return { kind: "halve" }
       }
@@ -721,19 +734,18 @@ async function readSectionPage(
         if ("kind" in result) return result
         for (const row of result.page) {
           if (
-            !row.hasCurrentSnapshot ||
-            row.currentPath === undefined ||
-            !isLocalePrefixPath(row.currentPath, locale)
+            row.currentPath !== undefined &&
+            isLocalePrefixPath(row.currentPath, locale) &&
+            (await isLivePageSelection(ctx, row, lifecycleCache))
           ) {
-            continue
+            items.push({
+              kind: "locale_prefix_shadow",
+              pageId: row.pageId,
+              fromPath: row.currentPath,
+              origin: "current",
+            })
+            delta.publicPages += 1
           }
-          items.push({
-            kind: "locale_prefix_shadow",
-            pageId: row.pageId,
-            fromPath: row.currentPath,
-            origin: "current",
-          })
-          delta.publicPages += 1
           if (await afterItem()) return { kind: "halve" }
         }
         prefixCursor = result.isDone
@@ -1093,13 +1105,17 @@ export async function readLocalePrefixShadow(
 
 function menuItems(
   menu: Doc<"menus">,
-  paths: readonly string[]
+  paths: readonly string[],
+  locale: string,
+  defaultLocale: string
 ): DisclosureItem[] {
+  const labels = menuNodeLabels(menu.nav, menu.slug, locale, defaultLocale)
   return paths.map((nodePath) => ({
     kind: "menu_node",
     menuId: menu._id,
     menuName: menu.slug,
     nodePath,
+    label: labels.get(nodePath) ?? [menu.slug, null],
   }))
 }
 
@@ -1108,7 +1124,8 @@ async function resumeMenu(
   ctx: MutationCtx,
   preview: ImpactPreview,
   cursor: PreviewCursor,
-  size: number
+  size: number,
+  defaultLocale: string
 ): Promise<Batch> {
   const position = cursor.menu!
   const menu = await ctx.db.get("menus", position.menuId)
@@ -1121,7 +1138,9 @@ async function resumeMenu(
   if (crossedReserve(await impactPreviewSeam.metrics(ctx))) {
     return { kind: "halve" }
   }
-  const items = menuItems(menu, paths.slice(position.next, end))
+  const items = menuItems(
+    menu, paths.slice(position.next, end), preview.locale, defaultLocale
+  )
   const { size: _halved, menu: _menu, ...rest } = cursor
   void _halved
   void _menu

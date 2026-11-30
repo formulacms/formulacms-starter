@@ -18,7 +18,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 
 const FIELD_CHANGED = "This field changed, so the AI answer was not applied."
 
@@ -329,3 +329,8 @@ test("SEO meta title: an English answer does not land in French when both are em
   expect(toast.error).toHaveBeenCalledWith(FIELD_CHANGED)
   expect(document.getElementById("page-meta-title")).toHaveValue("")
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

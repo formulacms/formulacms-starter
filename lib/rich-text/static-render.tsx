@@ -165,9 +165,6 @@ function linkElement(mark: Mark, children: ReactNode): ReactNode {
       {...(target ? { target } : {})}
       {...(rel ? { rel } : {})}
       {...(stringAttr(attrs.title) ? { title: stringAttr(attrs.title) } : {})}
-      {...(stringAttr(attrs.pageId)
-        ? { "data-page-id": stringAttr(attrs.pageId) }
-        : {})}
     >
       {children}
     </a>

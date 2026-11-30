@@ -37,6 +37,15 @@ describe("E04 delivery envelope", () => {
     ).toThrow("CMS_EMAIL_DELIVERY_REQUEST_INVALID")
   })
 
+  test("includes Reply-To in the fingerprint and rejects header line breaks", async () => {
+    const original = await emailMessageFingerprint(message)
+    expect(await emailMessageFingerprint({ ...message, replyTo: "visitor@example.test" })).not.toBe(original)
+    expect(await emailMessageFingerprint({ ...message, replyTo: "other@example.test" })).not.toBe(
+      await emailMessageFingerprint({ ...message, replyTo: "visitor@example.test" })
+    )
+    expect(() => assertEmailDeliveryRequest({ idempotencyKey: "contact:reply", message: { ...message, replyTo: "visitor@example.test\r\nBcc: x@example.test" } })).toThrow("CMS_EMAIL_DELIVERY_REQUEST_INVALID")
+  })
+
   test("bounds retention by consumer link lifetime", () => {
     const now = 1_000
     expect(emailDeliveryExpiresAt("password_recovery", now)).toBe(
@@ -74,6 +83,10 @@ describe("E04 delivery envelope", () => {
       providerId: "smtp",
       reason: "provider_rejected",
     })
+  })
+
+  test.each(["provider_off", "email_off"] as const)("preserves terminal module stop reason %s", (reason) => {
+    expect(parseTerminalEmailDeliveryResult({state: "failed", reason})).toEqual({state: "failed", reason})
   })
 
   test("accepts only normalized terminal results", () => {

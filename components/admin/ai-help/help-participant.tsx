@@ -6,6 +6,8 @@ import type { FunctionReturnType } from "convex/server"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { CircleHelp } from "lucide-react"
+import { assistantProviderName, assistantRecovery, assistantTitleKey, setupRecovery } from "@/lib/assistant-readiness"
+import { apiConnectionWord } from "../ai-connection-status"
 import { api } from "@/convex/_generated/api"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
 import { reportContainedModuleFailure } from "@/lib/modules/containment"
@@ -69,6 +71,9 @@ export function HelpParticipant({
   const t = useTranslations("help")
   const tNav = useTranslations("settings.nav")
   const tSetup = useTranslations("settings.modules.aiSetup")
+  const recovery = useTranslations("settings.aiScreen.recovery")
+  const names = useTranslations("settings.aiScreen.names")
+  const tTitles = useTranslations("settings.aiScreen")
   useEffect(() => {
     if (status instanceof Error)
       reportContainedModuleFailure("ai", "admin.contribution", status)
@@ -85,24 +90,28 @@ export function HelpParticipant({
   const connection = localTool
     ? undefined
     : loaded?.connections.find((entry) => entry.provider === help?.provider)
+  const setup = setupRecovery(routeData) ?? (!localTool && (help?.modelRequired || help?.providerRequired)
+    ? assistantRecovery({ assistant: "help", provider: help.provider, word: apiConnectionWord(connection), modelRequired: help.modelRequired, providerRequired: help.providerRequired })
+    : undefined)
   const readiness: HelpReadiness = localTool
     ? localTool
     : !loaded
       ? "loading"
       : help?.ready === true
         ? "ready"
+        : help?.providerRequired ? "unselected"
         : connection?.state === "refused"
           ? "refused"
           : "missing"
-  const notReady = readiness === "missing" || readiness === "refused"
+  const notReady = readiness === "unselected" || readiness === "missing" || readiness === "refused"
   const command: AdminCommand = {
     id: "ai:help",
     label: t("command"),
     section: tNav("ai"),
     icon: CircleHelp,
-    ...(notReady ? { description: tSetup("finish") } : {}),
+    ...(notReady ? { description: setup ? recovery(setup.action, { provider: names(assistantProviderName(setup.provider)), assistant: tTitles(assistantTitleKey("help")) }) : tSetup("finish") } : {}),
     run: notReady
-      ? () => router.push("/admin/settings/ai")
+      ? () => router.push(setup?.href ?? "/admin/settings/ai")
       : () => setOpen(true),
   }
   return children({
@@ -113,6 +122,7 @@ export function HelpParticipant({
         onOpenChange={setOpen}
         readiness={readiness}
         connection={connection}
+        recovery={setup}
         route={route}
         localDevelopment={isLocalDevelopment()}
       />

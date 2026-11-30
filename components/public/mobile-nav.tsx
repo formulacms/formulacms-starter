@@ -5,6 +5,7 @@ import type {
   ShownNavItem,
   ShownTarget,
 } from "@/lib/admin/menu/public-visibility"
+import { safeHref, safeMenuHref } from "@/lib/navigation/safe-href"
 import { opensInNewTab } from "@/lib/menu/link-target"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { usePresentationLocale } from "@/components/public/presentation-locale"
@@ -63,8 +64,8 @@ function TargetLink({
   className?: string
   children: React.ReactNode
 }) {
-  // Only destinations admitted by decideMenu reach this link renderer.
-  const href = target.url
+  const href = safeMenuHref(target)
+  if (href === null) return <span className={className}>{children}</span>
   const current =
     Boolean(pathname) &&
     href.startsWith("/") &&
@@ -175,7 +176,7 @@ function MobileSection({
         <ul className="space-y-stack">
           {cards.map((card) => (
             <li key={card.pageId}>
-              {card.href ? (
+              {card.href && safeHref(card.href) ? (
                 <Link
                   href={card.href}
                   onClick={onNavigate}

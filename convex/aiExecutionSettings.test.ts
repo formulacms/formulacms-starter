@@ -1,7 +1,7 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { BUNDLED_MODEL_CATALOG, catalogFromEntries } from "../lib/ai/model-catalog"
+import { catalogFromEntries } from "../lib/ai/model-catalog"
 import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 import { api, internal } from "./_generated/api"
@@ -28,7 +28,69 @@ vi.mock("./lib/ai", async (original) => {
     },
   }
 })
+import { OPENROUTER_API_CATALOG } from "../lib/ai/capabilities/openrouter-api"
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import { beginProviderCheck, finishProviderCheck, runtimeProviderKey } from "./lib/providerConnection"
+/** A configured fixture records the owner's choices; a checked key alone is insufficient. */
+const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
+  writing: { tuple: taskProfileTuple(provider, "editorial-copy") },
+  pageCreator: { tuple: taskProfileTuple(provider, "page-creation") },
+  translation: { tuple: taskProfileTuple(provider, "mechanical-translation") },
+  help: { tuple: taskProfileTuple(provider, "grounded-help") },
+})
+
 const modules = import.meta.glob("./**/*.ts")
+
+/** A normally configured fixture: a checked key and its successful live list.
+ * This is opt-in setup, never a substitute for unchecked/refused-key cases. */
+async function seedConnectedCatalogs(
+  t: ReturnType<typeof convexTest>,
+  providers: readonly ("openrouter" | "anthropic" | "openai")[]
+) {
+  await t.run(async (ctx) => {
+    for (const provider of providers) {
+      const started = await beginProviderCheck(ctx, provider)
+      if (!started?.keyFingerprint) throw new Error(`Missing fixture key: ${provider}`)
+      await finishProviderCheck(ctx, { provider, ...started, check: { state: "authenticated", method: "api-key" } })
+      const now = Date.now()
+      const previousSync = await ctx.db.query("openRouterCatalogSync").withIndex("by_key", (q) => q.eq("key", provider)).unique()
+      if (previousSync) await ctx.db.delete("openRouterCatalogSync", previousSync._id)
+      if (provider === "openrouter") {
+        for (const row of await ctx.db.query("openRouterCatalogModels").take(1000)) await ctx.db.delete("openRouterCatalogModels", row._id)
+      } else {
+        for (const row of await ctx.db.query("aiVendorModels").withIndex("by_provider_and_modelId", (q) => q.eq("provider", provider)).take(1000)) await ctx.db.delete("aiVendorModels", row._id)
+      }
+      await ctx.db.insert("openRouterCatalogSync", {
+        key: provider, status: "success", runId: "fixture-connected", lastAttemptAt: now, lastSuccessAt: now,
+        keyFingerprint: started.keyFingerprint,
+      })
+      for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+        const cap = entry.capability!
+        const reasoning = provider === "openrouter" ? OPENROUTER_API_CATALOG[entry.model].reasoning : cap.reasoning
+        if (provider === "openrouter") {
+          await ctx.db.insert("openRouterCatalogModels", {
+            modelId: entry.model, name: entry.name, inputModalities: [...cap.inputModalities],
+            structuredOutput: cap.structuredOutput,
+            reasoningEfforts: reasoning.kind === "effort" ? [...reasoning.supportedEfforts] : [],
+            ...(reasoning.kind === "effort" ? { vendorEfforts: [...reasoning.supportedEfforts], defaultEffort: reasoning.providerDefault, hasReasoning: true } : {}),
+            ...(entry.price ? { inputPerM: entry.price.inputPerM / 1_000_000, outputPerM: entry.price.outputPerM / 1_000_000,
+              ceilingInputPerM: entry.price.inputPerM / 1_000_000, ceilingOutputPerM: entry.price.outputPerM / 1_000_000 } : {}),
+            syncedAt: now,
+          })
+        } else {
+          await ctx.db.insert("aiVendorModels", {
+            provider, modelId: entry.model, name: entry.name, lifecycle: "active",
+            inputModalities: [...cap.inputModalities], structuredOutput: cap.structuredOutput,
+            effortControl: reasoning.kind === "effort" ? "effort" : "none",
+            ...(reasoning.kind === "effort" ? { efforts: [...reasoning.supportedEfforts] } : {}),
+            syncedAt: now,
+          })
+        }
+      }
+    }
+  })
+}
+
 const identity = {
   subject: "execution-owner",
   tokenIdentifier: "execution-owner",
@@ -55,6 +117,7 @@ afterEach(() => {
 async function app(on = true) {
   const t = convexTest(schema, modules)
   rateLimiterTest.register(t)
+  await seedConnectedCatalogs(t, (["openai", "anthropic", "openrouter"] as const).filter((provider) => runtimeProviderKey(provider) !== undefined))
   await seedCommunityOwner(t, identity)
   const settingsId = await t.run(async (ctx) => {
     await ctx.db.insert("cmsModuleState", {
@@ -64,6 +127,7 @@ async function app(on = true) {
     })
     return ctx.db.insert("siteSettings", {
       siteName: "Execution",
+      aiRuntime: { assistants: { ...savedFixtureAssistants("openai"), help: savedFixtureAssistants("anthropic").help } },
       siteUrl: "https://example.test",
       defaultLocale: "en",
       enabledLocales: ["en"],
@@ -112,10 +176,12 @@ test("S2b module off refuses prepare and local admission before any provider wor
 test("S2b explicit missing key refuses before admission and health writes", async () => {
   vi.stubEnv("OPENAI_API_KEY", "")
   const { t, owner, settingsId } = await app()
+  const healthBefore = await t.run((ctx) => ctx.db.query("aiProviderHealth").collect())
   await t.run((ctx) =>
     ctx.db.patch("siteSettings", settingsId, {
       aiRuntime: {
         assistants: {
+          help: savedFixtureAssistants("anthropic").help,
           writing: { tuple: taskProfileTuple("openai", "editorial-copy") },
         },
       },
@@ -136,7 +202,7 @@ test("S2b explicit missing key refuses before admission and health writes", asyn
   ).toEqual([])
   expect(
     await t.run((ctx) => ctx.db.query("aiProviderHealth").collect())
-  ).toEqual([])
+  ).toEqual(healthBefore)
 })
 
 test("S2b refused key blocks its assistant only, before provider or admission", async () => {
@@ -145,11 +211,14 @@ test("S2b refused key blocks its assistant only, before provider or admission", 
     await ctx.db.patch("siteSettings", settingsId, {
       aiRuntime: {
         assistants: {
+          help: savedFixtureAssistants("anthropic").help,
           writing: { tuple: taskProfileTuple("openai", "editorial-copy") },
         },
       },
     })
-    await ctx.db.insert("aiProviderHealth", {
+    const previousHealth = await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "openai")).unique()
+          if (previousHealth) await ctx.db.delete("aiProviderHealth", previousHealth._id)
+          await ctx.db.insert("aiProviderHealth", {
       provider: "openai",
       keyFingerprint: await hashOwnerClaim("fake-openai"),
       state: "refused",
@@ -182,6 +251,7 @@ test("S2b explicit tuple overrides agent model and prepends stored instructions 
       aiRuntime: {
         selectedProvider: "anthropic",
         assistants: {
+          help: savedFixtureAssistants("anthropic").help,
           writing: {
             tuple: taskProfileTuple("openai", "editorial-copy"),
             instructions: "Use our exact voice.",
@@ -214,7 +284,7 @@ test("S2b explicit tuple overrides agent model and prepends stored instructions 
   )
 })
 
-test("S2b legacy off is no preference and uses the same provider as status", async () => {
+test("S2b legacy off without an assistant choice stays unready", async () => {
   const { t, owner, settingsId } = await app()
   await t.run((ctx) =>
     ctx.db.patch("siteSettings", settingsId, {
@@ -222,17 +292,9 @@ test("S2b legacy off is no preference and uses the same provider as status", asy
     })
   )
   const status = (await owner.query(api.cms.aiSettings.status, {}))!
-  const cfg = await owner.query(
-    internal.agents.contentWriter.prepareGeneration,
-    {}
-  )
-  expect(cfg).toMatchObject({
-    assistant: {
-      provider: status.assistants.find((a) => a.id === "writing")!.provider,
-    },
-  })
-  await owner.action(api.agents.contentWriter.generateField, field)
-  expect(fake.generate).toHaveBeenCalledOnce()
+  expect(status.assistants.find(entry => entry.id === "pageCreator")).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
+  await expect(owner.action(api.agents.contentWriter.generateField, field)).rejects.toThrow("CMS_MODULE_NOT_READY")
+  expect(fake.generate).not.toHaveBeenCalled()
 })
 
 test("S2b Translation refuses Multilingual off even when Writing is ready", async () => {
@@ -266,7 +328,7 @@ test.each([undefined, "", "  "])(
     await owner.action(api.agents.contentWriter.generateField, field)
     const prompt = fake.generate.mock.calls[0]![0].instructions
     const expected =
-      "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice in Settings › General. Never invent prices, dates or facts."
+      "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts."
     expect(
       prompt.startsWith(
         instructions === undefined
@@ -278,13 +340,14 @@ test.each([undefined, "", "  "])(
   }
 )
 
-test("S2b unreachable never blocks ready assistants, and Help prepends to system", async () => {
+test("S2b unreachable refuses; a successful recheck restores Help with stored instructions", async () => {
   const { t, owner, settingsId } = await app()
   await t.run(async (ctx) => {
     await ctx.db.patch("siteSettings", settingsId, {
       aiRuntime: {
         selectedProvider: "openai",
         assistants: {
+          writing: savedFixtureAssistants("anthropic").writing,
           help: {
             tuple: taskProfileTuple("openai", "grounded-help"),
             instructions: "Be brief.",
@@ -292,7 +355,9 @@ test("S2b unreachable never blocks ready assistants, and Help prepends to system
         },
       },
     })
-    await ctx.db.insert("aiProviderHealth", {
+    const previousHealth = await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "openai")).unique()
+          if (previousHealth) await ctx.db.delete("aiProviderHealth", previousHealth._id)
+          await ctx.db.insert("aiProviderHealth", {
       provider: "openai",
       keyFingerprint: await hashOwnerClaim("fake-openai"),
       state: "unreachable",
@@ -306,9 +371,13 @@ test("S2b unreachable never blocks ready assistants, and Help prepends to system
     usage: { raw: {}, inputTokens: 1, outputTokens: 1 },
     finalStep: { response: { modelId: "gpt-5.6-terra" } },
   })
-  await owner.action(api.agents.helpAssistant.answer, {
-    question: "Where are settings?",
+  await expect(owner.action(api.agents.helpAssistant.answer, { question: "Where are settings?" })).rejects.toMatchObject({ data: { category: "CONFIG_MISSING" } })
+  expect(fake.generate).not.toHaveBeenCalled()
+  await t.run(async (ctx) => {
+    const check = (await beginProviderCheck(ctx, "openai"))!
+    await finishProviderCheck(ctx, { provider: "openai", ...check, check: { state: "authenticated", method: "api-key" } })
   })
+  await owner.action(api.agents.helpAssistant.answer, { question: "Where are settings?" })
   expect(fake.generate.mock.calls[0]![0].system).toMatch(/^Be brief\.\n\n/)
   expect(fake.generate.mock.calls[0]![0].instructions).toBeUndefined()
 })
@@ -342,7 +411,7 @@ test("S2b disable after prepare refuses runtime admission atomically", async () 
   expect(fake.generate).not.toHaveBeenCalled()
 })
 
-test("S2b a missing legacy provider preference falls back to the resolver's usable connection", async () => {
+test("S2b a missing preference never invents an assistant choice", async () => {
   vi.stubEnv("OPENAI_API_KEY", "")
   const { t, owner, settingsId } = await app()
   await t.run((ctx) =>
@@ -350,11 +419,10 @@ test("S2b a missing legacy provider preference falls back to the resolver's usab
       aiRuntime: { selectedProvider: "openai" },
     })
   )
-  await owner.action(api.agents.contentWriter.generateField, field)
-  expect(fake.generate.mock.calls[0]![0].model.modelId).toBe(
-    taskProfileTuple("anthropic", "editorial-copy").model
-  )
-  expect(await owner.query(api.cms.ai.isConfigured, {})).toBe(true)
+  const status = (await owner.query(api.cms.aiSettings.status, {}))!
+  expect(status.assistants.find(entry => entry.id === "pageCreator")).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
+  await expect(owner.action(api.agents.contentWriter.generateField, field)).rejects.toThrow("CMS_MODULE_NOT_READY")
+  expect(fake.generate).not.toHaveBeenCalled()
 })
 
 const runtimeCallers = ["Writing", "Help", "Translation fan-out"] as const
@@ -382,6 +450,8 @@ for (const caller of runtimeCallers) {
         expect(request.provider).toBe("openai")
         expect(request.lane).toBe("runtime")
         await t.run(async (ctx) => {
+          const previousHealth = await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "openai")).unique()
+          if (previousHealth) await ctx.db.delete("aiProviderHealth", previousHealth._id)
           await ctx.db.insert("aiProviderHealth", {
             provider: "openai", keyFingerprint: await hashOwnerClaim("fake-openai"),
             state, observedAt: 1, sourceAttemptKey: "changed-after-prepare",
@@ -409,9 +479,10 @@ for (const caller of runtimeCallers) {
         expect(await t.run((ctx) => ctx.db.query("aiSpendingMonths").collect())).toEqual([])
         expect(await t.run((ctx) => ctx.db.query("aiProviderHealth").collect())).toEqual(healthBefore)
       } else {
-        await work
-        expect(fake.generate).toHaveBeenCalled()
-        expect((await t.run((ctx) => ctx.db.query("aiSpendingAttempts").collect())).length).toBeGreaterThan(0)
+        await expect(work).rejects.toMatchObject({ data: { category: "CONFIG_MISSING", attempts: 0 } })
+        expect(fake.generate).not.toHaveBeenCalled()
+        expect(await t.run((ctx) => ctx.db.query("aiSpendingAttempts").collect())).toEqual([])
+        expect(await t.run((ctx) => ctx.db.query("aiProviderHealth").collect())).toEqual(healthBefore)
       }
       expect(fake.beforeAdmission).toHaveBeenCalled()
     }
@@ -425,10 +496,14 @@ test("R2 red: refused admission stays structured when no other assistant is read
     help: { tuple: taskProfileTuple("openai", "grounded-help") },
   } } }))
   fake.beforeAdmission.mockImplementationOnce(async () => {
-    await t.run(async (ctx) => ctx.db.insert("aiProviderHealth", {
+    await t.run(async (ctx) => {
+    const previous = await ctx.db.query("aiProviderHealth").withIndex("by_provider", (q) => q.eq("provider", "openai")).unique()
+    if (previous) await ctx.db.delete("aiProviderHealth", previous._id)
+    return ctx.db.insert("aiProviderHealth", {
       provider: "openai", keyFingerprint: await hashOwnerClaim("fake-openai"),
       state: "refused", observedAt: 1, sourceAttemptKey: "after-prepare",
-    }))
+    })
+    })
   })
   await expect(owner.action(api.agents.contentWriter.generateField, field)).rejects.toMatchObject({
     data: expect.objectContaining({ category: "AUTH_REQUIRED", attempts: 0, retryable: false, nextAction: "authenticate-provider" }),
@@ -444,8 +519,9 @@ test.each(["anthropic", "openrouter", "openai"] as const)(
     vi.stubEnv("ANTHROPIC_API_KEY", provider === "anthropic" ? "fake-anthropic" : "")
     vi.stubEnv("OPENROUTER_API_KEY", provider === "openrouter" ? "fake-openrouter" : "")
     vi.stubEnv("OPENAI_API_KEY", provider === "openai" ? "fake-openai" : "")
+    await seedConnectedCatalogs(t, [provider])
     await t.run(async (ctx) => {
-      await ctx.db.patch("siteSettings", settingsId, { aiRuntime: { selectedProvider: provider } })
+      await ctx.db.patch("siteSettings", settingsId, { aiRuntime: { selectedProvider: provider, assistants: savedFixtureAssistants(provider) } })
       const state = (await ctx.db.query("cmsModuleState").first())!
       await ctx.db.patch("cmsModuleState", state._id, { enabledModules: [
         { moduleId: "ai", configVersion: 1 },
@@ -454,9 +530,11 @@ test.each(["anthropic", "openrouter", "openai"] as const)(
     })
     const status = (await owner.query(api.cms.aiSettings.status, {}))!
     const writing = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
+    const pageCreator = await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
     const translation = await owner.query(internal.agents.localizer.prepareTranslation, {})
     const help = await owner.query(internal.agents.helpAssistant.prepareHelp, {})
-    for (const [id, cfg] of [["writing", writing], ["translation", translation], ["help", help]] as const) {
+    expect(status.assistants.some((a) => a.id === "writing")).toBe(false)
+    for (const [id, cfg] of [["writing", writing], ["pageCreator", pageCreator], ["translation", translation], ["help", help]] as const) {
       for (const profile of ASSISTANT_PROFILES[id]) {
         expect(resolveAssistantRuntimeTuple(cfg.assistant, { catalog: catalogFromEntries(cfg.catalog),
           profile, phase: "content-generation",
@@ -464,7 +542,7 @@ test.each(["anthropic", "openrouter", "openai"] as const)(
           providerDefaults: cfg.providerDefaults ?? undefined,
           taskDefaults: cfg.taskDefaults ?? undefined,
           modelOverrides: cfg.modelOverrides ?? undefined,
-        })).toEqual(status.assistants.find((a) => a.id === id)!.effective)
+        })).toEqual(id === "writing" ? savedFixtureAssistants(provider).writing.tuple : status.assistants.find((a) => a.id === id)!.effective)
       }
     }
     expect(fake.generate).not.toHaveBeenCalled()
@@ -476,6 +554,7 @@ test.each(["explicit", "legacy-chain", "legacy-off", "legacy-overrides"] as cons
   async (mode) => {
     const { t, owner, settingsId } = await app()
     vi.stubEnv("OPENROUTER_API_KEY", "fake-openrouter")
+    await seedConnectedCatalogs(t, ["openrouter"])
     await t.run(async (ctx) => {
       await ctx.db.patch("siteSettings", settingsId, {
         aiDefaultModel: "openrouter:legacy/site-first",
@@ -492,12 +571,17 @@ test.each(["explicit", "legacy-chain", "legacy-off", "legacy-overrides"] as cons
       }
     })
     const status = (await owner.query(api.cms.aiSettings.status, {}))!
+    if (mode !== "explicit") {
+      expect(status.assistants.find(entry => entry.id === "pageCreator")).toMatchObject({ providerRequired: true, ready: false, effective: { model: "" } })
+      await expect(owner.query(internal.agents.contentWriter.prepareGeneration, {})).rejects.toThrow("CMS_MODULE_NOT_READY")
+      return
+    }
     const cfg = await owner.query(internal.agents.contentWriter.prepareGeneration, {})
-    const expected = mode === "legacy-chain" ? { mode: "legacy", provider: "openrouter", model: "legacy/agent-first" }
-      : mode === "legacy-off" ? taskProfileTuple("anthropic", "editorial-copy")
-      : mode === "explicit" ? taskProfileTuple("openai", "editorial-copy")
-      : { mode: "catalog", provider: "openai", model: "gpt-6.1-sol", reasoning: { kind: "effort", effort: "high" } }
-    expect(status.assistants.find((a) => a.id === "writing")!.effective).toEqual(expected)
+    const expected = taskProfileTuple("openai", "editorial-copy")
+    // Hidden Writing retains its own executable choice without activating an unset visible card.
+    await expect(owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })).rejects.toMatchObject({ data: { category: "CONFIG_MISSING" } })
+    expect(status.assistants.find((a) => a.id === "writing")).toBeUndefined()
+    expect(status.assistants.find((a) => a.id === "pageCreator")).toMatchObject({ ready: false, providerRequired: true })
     expect(resolveAssistantRuntimeTuple(cfg.assistant, { catalog: catalogFromEntries(cfg.catalog), profile: "editorial-copy", phase: "content-generation",
       legacyModelId: cfg.modelId ?? undefined, providerDefaults: cfg.providerDefaults ?? undefined,
       taskDefaults: cfg.taskDefaults ?? undefined, modelOverrides: cfg.modelOverrides ?? undefined,

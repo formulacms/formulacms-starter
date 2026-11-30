@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { convexStorageRemotePatterns } from "../lib/media/next-image-config"
+import { getConvexStorageRemotePatterns } from "../lib/media/next-image-config"
 
 type Pattern = {
   protocol?: string
@@ -7,6 +7,9 @@ type Pattern = {
   port?: string
   pathname?: string
 }
+
+// Check the documented fallback independently of this machine’s selected ports.
+const convexStorageRemotePatterns = getConvexStorageRemotePatterns({})
 
 const requiredPatterns: Pattern[] = [
   {
@@ -85,9 +88,9 @@ if (missing.length > 0) {
 
 const nextConfigSource = readFileSync("next.config.ts", "utf8")
 const imageConfigSource = readFileSync("lib/media/next-image-config.ts", "utf8")
-if (!nextConfigSource.includes("convexStorageRemotePatterns")) {
+if (!nextConfigSource.includes("getConvexStorageRemotePatterns()")) {
   console.error(
-    "next.config.ts must wire convexStorageRemotePatterns into images.remotePatterns."
+    "next.config.ts must wire getConvexStorageRemotePatterns() into images.remotePatterns."
   )
   process.exit(1)
 }

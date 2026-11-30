@@ -11,7 +11,7 @@ import Link from "next/link"
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react"
 import { ConvexError } from "convex/values"
 import { useFormatter, useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import {
@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { SUPPORTED_LOCALES, getLocaleDisplayName } from "@/lib/i18n/config"
+import { publishBlockerMessage } from "./page-editor/lib/checklist"
+import { usePrePublishReadinessCopy } from "./page-editor/lib/pre-publish-readiness"
 
 type WorkflowMode = "correct_label" | "replace_content"
 type LanguageMessages =
@@ -57,10 +59,17 @@ const ERROR_KEYS = {
   SITE_LANGUAGE_AUTHORITY_INVALID: "invalid",
   LANGUAGE_TRANSITION_STATE_INVALID: "invalid",
   LOCALE_NOT_ENABLED: "invalid",
+  SLUG_REQUIRED: "slugRequired",
 } satisfies Record<string, LanguageErrorKey>
 
 /** Plain-language message for a refused language command. */
-export function languageErrorMessage(t: Translate, error: unknown): string {
+export function languageErrorMessage(
+  t: Translate,
+  error: unknown,
+  itemMessage: ReturnType<typeof usePrePublishReadinessCopy>["itemMessage"]
+): string {
+  const publishReason = publishBlockerMessage(error, itemMessage)
+  if (publishReason) return publishReason
   const code =
     error instanceof ConvexError && typeof error.data === "string"
       ? error.data
@@ -75,6 +84,7 @@ export function languageErrorMessage(t: Translate, error: unknown): string {
 export function LanguageTransition() {
   const t = useTranslations("settings.languages")
   const tCommon = useTranslations("settings.common")
+  const { itemMessage } = usePrePublishReadinessCopy()
   const state = useQuery(api.cms.language.getLanguageState)
   const settings = useQuery(api.cms.settings.getSettings)
   const initialize = useMutation(
@@ -86,7 +96,7 @@ export function LanguageTransition() {
       await action()
       if (success) toast.success(success)
     } catch (error) {
-      toast.error(languageErrorMessage(t, error))
+      toast.error(languageErrorMessage(t, error, itemMessage))
     }
   }
 

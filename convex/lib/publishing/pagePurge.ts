@@ -733,8 +733,9 @@ async function drainRedirects(
       ctx.db
         .query("redirects")
         .withIndex("by_toPageId", (q) => q.eq("toPageId", pageId))
-        .take(take),
+        .take(Math.min(take, Math.max(1, budget.maxSources - budget.sources))),
     async (row) => {
+      budget.sources += 1
       locales.add(row.locale ?? "")
       await ctx.db.delete("redirects", row._id)
     }
@@ -749,6 +750,15 @@ async function drainRedirects(
       })),
     })
   return done
+}
+
+/** Share the indexed redirect drain with the immediate redirect-only worker. */
+export async function drainPageRedirectBatch(
+  ctx: MutationCtx,
+  pageId: Id<"pages">,
+  maxRows: number
+): Promise<boolean> {
+  return drainRedirects(ctx, pageId, makeBudget(ctx, maxRows))
 }
 
 /** Only complete rows go; pending and running block, failed stay for the drain. */

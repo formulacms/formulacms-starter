@@ -7,6 +7,7 @@ import {
   createSampleRelationCards,
   createSampleBlock,
 } from "@/lib/blocks/sample"
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import type { Block } from "@/convex/lib/blocks"
 
 // Keep this dependency in developer scripts: public rendering must never load
@@ -98,7 +99,7 @@ export async function verifyBlockAccessibility(
               "main",
               null,
               createElement(DefaultBlockBodyContent, {
-                content: { title, blocks },
+                content: { title, heading: JSON.stringify(buildPMDocForContract(title, { contract: "title" })), blocks },
                 blocks,
                 ctx: {
                   locale,

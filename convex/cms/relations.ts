@@ -64,6 +64,7 @@ const referenceCardValidator = v.object({
   id: v.id("pages"),
   type: v.string(),
   title: v.string(),
+  address: v.optional(v.string()),
   titleFallback: v.optional(v.literal("untitled")),
   subtitle: v.optional(v.string()),
   href: v.optional(v.string()),
@@ -101,7 +102,8 @@ function snapshotReferenceCard(
     slug: row.localizedSlugs?.[locale] ?? row.slug,
     content: title ? { [locale]: { title, blocks: [] } } : {},
   } as unknown as Doc<"pages">
-  const card = resolveReferenceCardForDoc(projected, locale)
+  const resolved = resolveReferenceCardForDoc(projected, locale)
+  const card = resolved ? { ...resolved, address: projected.slug } : null
   if (card && !title && card.title === "Untitled") {
     return { ...card, titleFallback: "untitled" }
   }
@@ -114,7 +116,10 @@ async function resolveCard(
   doc: Doc<"pages">,
   locale: string
 ): Promise<ResolvedCard | null> {
-  if (!snapshot) return resolveReferenceCardForDoc(doc, locale)
+  if (!snapshot) {
+    const card = resolveReferenceCardForDoc(doc, locale)
+    return card ? { ...card, address: doc.localizedSlugs?.[locale] ?? doc.slug } : null
+  }
   const row = await snapshotPickerRowForPage(ctx, doc._id, {
     includeArchived: true,
   })

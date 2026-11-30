@@ -1,12 +1,12 @@
 "use client"
 
-import { Component, useState, type ReactNode } from "react"
+import { Component, useId, useState, type ReactNode } from "react"
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { Loader2, RotateCcw, Trash2 } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Doc } from "@/convex/_generated/dataModel"
 import {
@@ -96,6 +96,9 @@ function ArchiveListContent() {
   const tContentType = useTranslations("sidebar.contentType")
   const router = useRouter()
   const confirm = useConfirm()
+  const homeReasonId = useId()
+  const siteConfig = useQuery(api.cms.settings.getSiteConfig)
+  const homePageId = siteConfig?.homePageId
   const authority = useQuery(api.cms.publication.getAdminAuthority)
   const restoreSnapshot = useMutation(api.cms.publication.restorePage)
   const trashSnapshot = useMutation(api.cms.publication.softDeletePage)
@@ -150,7 +153,7 @@ function ArchiveListContent() {
 
   function trashRefusal(error: unknown) {
     return destructiveRefusalMessage(error, tList("toast.deleteFailed"), {
-      PAGE_HOME_LIFECYCLE_REFUSED: tList("actions.homeNoArchive"),
+      PAGE_HOME_LIFECYCLE_REFUSED: tList("actions.homeNoTrash"),
       PAGE_SOFT_DELETE_MENU_REFERENCE: tList("toast.menuReference"),
       PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE: tList(
         "toast.publishedPostReference"
@@ -185,18 +188,16 @@ function ArchiveListContent() {
 
   async function handleTrash(ids: string[]) {
     const targets = byId(ids)
-    if (targets.length === 0) return
+    if (targets.length === 0 || targets.some((page) => page._id === homePageId)) return
     const ok = await confirm(
       targets.length === 1
         ? {
-            title: tList("trashDialog.title"),
-            description: tList("trashDialog.description"),
+            title: tList("trashDialog.title", { title: titleOf(targets[0]!) }),
             confirmText: tList("trashDialog.confirm"),
             destructive: true,
           }
         : {
             title: t("trashManyTitle", { count: targets.length }),
-            description: t("trashManyDescription"),
             confirmText: tList("trashDialog.confirm"),
             destructive: true,
           }
@@ -264,6 +265,7 @@ function ArchiveListContent() {
 
   const selectable = pages.map((page) => page._id as string)
   const picked = selected.filter((id) => selectable.includes(id))
+  const pickedHome = !!homePageId && picked.includes(homePageId)
   const allState =
     picked.length === 0
       ? false
@@ -277,6 +279,9 @@ function ArchiveListContent() {
 
   return (
     <div className="space-y-3">
+      {pages.some((page) => page._id === homePageId) && (
+        <span id={homeReasonId} className="sr-only">{tList("actions.homeNoTrash")}</span>
+      )}
       <div>
         <div
           data-testid="archive-bar"
@@ -314,7 +319,9 @@ function ArchiveListContent() {
               type="button"
               variant="destructive"
               size="sm"
-              disabled={picked.length === 0 || busy}
+              disabled={picked.length === 0 || busy || siteConfig === undefined || pickedHome}
+              title={pickedHome ? tList("actions.homeNoTrash") : undefined}
+              aria-describedby={pickedHome ? homeReasonId : undefined}
               onClick={() => void handleTrash(picked)}
             >
               <Trash2 data-icon="inline-start" />
@@ -396,7 +403,9 @@ function ArchiveListContent() {
                     variant="destructive"
                     size="sm"
                     onClick={() => void handleTrash([page._id])}
-                    disabled={action !== undefined}
+                    disabled={action !== undefined || siteConfig === undefined || page._id === homePageId}
+                    title={page._id === homePageId ? tList("actions.homeNoTrash") : undefined}
+                    aria-describedby={page._id === homePageId ? homeReasonId : undefined}
                   >
                     {action === "trash" ? (
                       <Loader2

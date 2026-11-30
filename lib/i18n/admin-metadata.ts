@@ -26,6 +26,12 @@ const bundledCopy: Partial<
     }
   >
 > = {
+  "contact-form": {
+    labelKey: "blocks.contact-form.label",
+    descriptionKey: "blocks.contact-form.description",
+    label: "Contact Form",
+    description: "Contact details and a form for visitor messages.",
+  },
   "cta-band": {
     labelKey: "blocks.cta-band.label",
     descriptionKey: "blocks.cta-band.description",
@@ -69,7 +75,10 @@ const bundledCopy: Partial<
   },
 }
 
-/** Translate only the current bundled copy, preserving custom metadata. */
+/**
+ * Translate shipped English copy that is still unchanged, whatever the origin
+ * (the starter marks bundled blocks "user"); owner-written copy stays intact.
+ */
 export function adminBlockMetadata(
   type: string,
   t: AdminMetadataTranslator,
@@ -78,15 +87,16 @@ export function adminBlockMetadata(
   )
 ): BlockMetadata | undefined {
   const expected = bundledCopy[type]
-  if (!metadata || metadata.origin !== "system" || !expected) return metadata
+  if (!metadata || !expected) return metadata
+  const sameLabel = metadata.label === expected.label
+  const sameDescription = metadata.description === expected.description
+  if (!sameLabel && !sameDescription) return metadata
   return {
     ...metadata,
-    label:
-      metadata.label === expected.label ? t(expected.labelKey) : metadata.label,
-    description:
-      metadata.description === expected.description
-        ? t(expected.descriptionKey)
-        : metadata.description,
+    label: sameLabel ? t(expected.labelKey) : metadata.label,
+    description: sameDescription
+      ? t(expected.descriptionKey)
+      : metadata.description,
   }
 }
 const groupKeys: Partial<Record<string, AdminMetadataMessageKey>> = {
@@ -149,6 +159,27 @@ const fieldKeys: Partial<Record<string, AdminMetadataMessageKey>> = {
   featured: "fields.featured",
   promoteToFront: "fields.promoteToFront",
   items: "fields.items",
+  privacyNote: "fields.privacyNote",
+  value: "fields.value",
+  successTitle: "fields.successTitle",
+  successDescription: "fields.successDescription",
+  formTitle: "fields.formTitle",
+  formDescription: "fields.formDescription",
+  nameLabel: "fields.nameLabel",
+  namePlaceholder: "fields.namePlaceholder",
+  nameError: "fields.nameError",
+  emailLabel: "fields.emailLabel",
+  emailPlaceholder: "fields.emailPlaceholder",
+  emailError: "fields.emailError",
+  messageLabel: "fields.messageLabel",
+  messagePlaceholder: "fields.messagePlaceholder",
+  messageError: "fields.messageError",
+  formError: "fields.formError",
+  unavailableError: "fields.unavailableError",
+  throttledError: "fields.throttledError",
+  networkError: "fields.networkError",
+  submitLabel: "fields.submitLabel",
+  submittingLabel: "fields.submittingLabel",
 }
 const hints: Partial<Record<string, AdminMetadataMessageKey>> = {
   "Full name": "hints.fullName",

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { act, cleanup, render, screen } from "@testing-library/react"
 import { createTranslator } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
@@ -17,6 +17,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   toast.dismiss()
+  vi.unstubAllGlobals()
 })
 
 vi.mock("next-intl/server", () => ({
@@ -58,6 +59,15 @@ describe("core document locale", () => {
   })
   test("French admin layout exposes localized notification and toast close names", async () => {
     request.locale = "fr"
+    // ThemeProvider is mocked, so the themed Toaster falls back to "system"
+    // and Sonner reads the colour-scheme media query, absent in jsdom.
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    }))
     const document = await CoreLayout({ children: <main>Owner content</main> })
     expect(document.props.lang).toBe("fr")
     // Render the actual layout children without nesting html/body inside the
@@ -110,5 +120,52 @@ describe("grey disabled controls are admin-only", () => {
     expect(block).toContain("var(--muted-foreground)")
     expect(block).toContain("cursor: not-allowed")
     expect(block).toContain("opacity: 1")
+  })
+})
+
+function toastDuration(id: string | number) {
+  const entry = toast.getHistory().find((item) => item.id === id)
+  expect(entry).toBeDefined()
+  return entry && "duration" in entry ? entry.duration : undefined
+}
+
+describe("shared toast lifetime policy", () => {
+  test.each(["error", "warning"] as const)("%s persists by default and caller duration wins", (kind) => {
+    const persistent = toast[kind]("Needs attention")
+    expect(toastDuration(persistent)).toBe(Infinity)
+    const explicit = toast[kind]("Timed by caller", { duration: 12000 })
+    expect(toastDuration(explicit)).toBe(12000)
+    const unspecified = toast[kind]("Unspecified duration", { duration: undefined })
+    expect(toastDuration(unspecified)).toBe(Infinity)
+  })
+
+  test("ordinary messages retain the Toaster duration rather than a wrapper override", () => {
+    const ids = [toast("Default"), toast.success("Success"), toast.info("Info"), toast.message("Message")]
+    for (const id of ids) expect(toastDuration(id)).toBeUndefined()
+  })
+})
+
+describe("shared toast forwarding seam", () => {
+  test.each([
+    "success", "info", "message", "loading", "dismiss", "custom", "promise",
+    "getHistory", "getToasts",
+  ] as const)("%s observes Sonner replacements after import and method capture", async (method) => {
+    const sonnerToast = (await vi.importActual<typeof import("sonner")>("sonner")).toast
+    const forward = toast[method] as (...args: unknown[]) => unknown
+    const args = method === "getHistory" || method === "getToasts" ? []
+      : method === "custom" ? [() => <span>Custom notification</span>]
+      : method === "promise" ? [Promise.resolve("Done"), { success: "Done" }]
+      : method === "dismiss" ? [123]
+      : ["Notification", { id: 123 }]
+    const result = method === "getHistory" || method === "getToasts" ? []
+      : method === "promise" ? { unwrap: () => Promise.resolve("Done") }
+      : 123
+    const spy = vi.spyOn(sonnerToast, method).mockReturnValue(result as never)
+    try {
+      expect(forward(...args)).toBe(result)
+      expect(spy).toHaveBeenCalledExactlyOnceWith(...args)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

@@ -8,6 +8,7 @@ import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
+import type { AdminPageLocale } from "@/convex/cms/publication"
 import { AdminCommandPaletteProvider } from "./command-palette"
 
 const mocks = vi.hoisted(() => ({
@@ -28,7 +29,10 @@ const mocks = vi.hoisted(() => ({
   pages: [] as Array<{
     _id: string
     localizedTitles: Record<string, string>
+    localizedSlugs?: Record<string, string>
+    locales: AdminPageLocale[]
     slug: string
+    path?: string
     status: "draft" | "published" | "archived"
     pageType: "page"
     updatedAt: number
@@ -72,6 +76,23 @@ function renderPalette(locale: "en" | "fr" = "en") {
   )
 }
 
+function pageLocale(
+  locale: string,
+  state: AdminPageLocale["state"],
+  title?: string,
+  path?: string | null
+): AdminPageLocale {
+  return {
+    locale,
+    state,
+    title,
+    path,
+    draftGeneration: 1,
+    publicGeneration: 1,
+    releaseGeneration: 1,
+  }
+}
+
 describe("AdminCommandPaletteProvider Content Type creation", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -94,7 +115,12 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
         if (mocks.archiveThrows) throw new Error("archive unavailable")
         return mocks.archive
       }
-      if (name === "cms/pages:listSummaries") return mocks.pages
+      if (name === "cms/publication:listAdminPages") {
+        return { page: mocks.pages, isDone: true, continueCursor: "" }
+      }
+      if (name === "cms/settings:getSiteConfig") {
+        return { defaultLocale: "en", enabledLocales: ["en", "fr"] }
+      }
       return undefined
     })
   })
@@ -116,6 +142,200 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
       screen.queryByRole("button", { name: /New page/i })
     ).not.toBeInTheDocument()
   })
+
+  test("shows the server-built home address as a single slash", async () => {
+    mocks.pages = [
+      {
+        _id: "home",
+        slug: "home",
+        path: "/",
+        localizedTitles: { en: "Home" },
+        locales: [pageLocale("en", "published", "Home", "/")],
+        status: "published",
+        pageType: "page",
+        updatedAt: 1,
+      },
+    ]
+    renderPalette()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open command palette" })
+    )
+    expect(await screen.findByText("/ · published")).toBeInTheDocument()
+    expect(screen.queryByText("/home · published")).not.toBeInTheDocument()
+  })
+
+  test.each(["About us", "À propos", "about-us", "a-propos"])(
+    "finds a page by its localized title or address: %s",
+    async (query) => {
+      mocks.pages = [
+        {
+          _id: "about",
+          slug: "shared",
+          path: "/about-us",
+          localizedTitles: { en: "About us", fr: "À propos" },
+          localizedSlugs: { en: "about-us", fr: "a-propos" },
+          locales: [
+            pageLocale("en", "published", "About us", "/about-us"),
+            pageLocale("fr", "draft", "À propos", "/a-propos"),
+          ],
+          status: "published",
+          pageType: "page",
+          updatedAt: 1,
+        },
+      ]
+      renderPalette("fr")
+      fireEvent.click(
+        screen.getByRole("button", { name: fr.commandPalette.open })
+      )
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: query },
+      })
+      expect(
+        await screen.findByRole("button", { name: /À propos/ })
+      ).toBeInTheDocument()
+    }
+  )
+
+  test("falls back to the site default title rather than object order", async () => {
+    mocks.pages = [
+      {
+        _id: "about",
+        slug: "shared",
+        localizedTitles: { es: "Otro", en: "About us" },
+        locales: [
+          pageLocale("es", "draft", "Otro", "/otro"),
+          pageLocale("en", "published", "About us", "/about-us"),
+        ],
+        status: "published",
+        pageType: "page",
+        updatedAt: 1,
+      },
+    ]
+    renderPalette("fr")
+    fireEvent.click(
+      screen.getByRole("button", { name: fr.commandPalette.open })
+    )
+    expect(
+      await screen.findByRole("button", { name: /About us/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Otro")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /About us/ }))
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/about?locale=en")
+    )
+  })
+
+  test.each([
+    ["published", fr.commandPalette.status.published],
+    ["draft", fr.commandPalette.status.draft],
+  ] as const)(
+    "keeps the French row and destination consistent when French is %s",
+    async (state, statusLabel) => {
+      mocks.pages = [
+        {
+          _id: "brunch",
+          slug: "weekend-brunch",
+          path: "/weekend-brunch",
+          localizedTitles: { en: "Weekend brunch", fr: "Brunch du week-end" },
+          localizedSlugs: { fr: "brunch-du-week-end" },
+          locales: [
+            pageLocale("en", "published", "Weekend brunch", "/weekend-brunch"),
+            pageLocale(
+              "fr",
+              state,
+              "Brunch du week-end",
+              "/brunch-du-week-end"
+            ),
+          ],
+          status: "published",
+          pageType: "page",
+          updatedAt: 1,
+        },
+      ]
+      renderPalette("fr")
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "Weekend brunch" },
+      })
+      const row = await screen.findByRole("button", {
+        name: /Brunch du week-end/,
+      })
+      expect(row).toHaveTextContent(`/fr/brunch-du-week-end · ${statusLabel}`)
+      expect(row).not.toHaveTextContent("/weekend-brunch")
+      if (state === "draft")
+        expect(row).not.toHaveTextContent(fr.commandPalette.status.published)
+      fireEvent.click(row)
+      await waitFor(() =>
+        expect(mocks.push).toHaveBeenCalledWith("/admin/pages/brunch?locale=fr")
+      )
+    }
+  )
+
+  test("opens an English-only result in English from the French admin", async () => {
+    mocks.pages = [
+      {
+        _id: "imported",
+        slug: "imported-spring-menu",
+        path: "/imported-spring-menu",
+        localizedTitles: { en: "Imported spring menu" },
+        locales: [
+          pageLocale(
+            "en",
+            "published",
+            "Imported spring menu",
+            "/imported-spring-menu"
+          ),
+          pageLocale("fr", "not_translated"),
+        ],
+        status: "published",
+        pageType: "page",
+        updatedAt: 1,
+      },
+    ]
+    renderPalette("fr")
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Imported spring menu" },
+    })
+    const row = await screen.findByRole("button", {
+      name: /Imported spring menu/,
+    })
+    expect(row).toHaveTextContent(
+      `/imported-spring-menu · ${fr.commandPalette.status.published}`
+    )
+    fireEvent.click(row)
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/admin/pages/imported?locale=en")
+    )
+  })
+
+  test.each([undefined, null])(
+    "does not borrow an English address when the French path is %s",
+    async (path) => {
+      mocks.pages = [
+        {
+          _id: "brunch",
+          slug: "weekend-brunch",
+          path: "/weekend-brunch",
+          localizedTitles: { en: "Weekend brunch", fr: "Brunch du week-end" },
+          locales: [
+            pageLocale("en", "published", "Weekend brunch", "/weekend-brunch"),
+            pageLocale("fr", "draft", "Brunch du week-end", path),
+          ],
+          status: "published",
+          pageType: "page",
+          updatedAt: 1,
+        },
+      ]
+      renderPalette("fr")
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+      const row = await screen.findByRole("button", {
+        name: /Brunch du week-end/,
+      })
+      expect(row).toHaveTextContent(fr.commandPalette.status.draft)
+      expect(row).not.toHaveTextContent("/weekend-brunch")
+    }
+  )
 
   test("does not offer New commands while archive state is loading", async () => {
     mocks.archive = undefined
@@ -206,6 +426,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
       {
         _id: "page-1",
         localizedTitles: { fr: "Bonjour" },
+        locales: [pageLocale("fr", "published", "Bonjour", "/bonjour")],
         slug: "bonjour",
         status: "published",
         pageType: "page",
@@ -233,7 +454,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
         name: /Nouveau contenu : page d.atterrissage/i,
       })
     ).toBeInTheDocument()
-    expect(screen.getByText("/bonjour · publié")).toBeInTheDocument()
+    expect(screen.getByText("/fr/bonjour · publié")).toBeInTheDocument()
 
     fireEvent.change(search, { target: { value: "aucune correspondance" } })
     expect(

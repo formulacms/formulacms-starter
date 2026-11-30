@@ -24,6 +24,7 @@ export type EmailDeliveryConsumer = Infer<typeof emailDeliveryConsumerValidator>
  */
 export const queuedEmailMessageValidator = v.object({
   to: v.string(),
+  replyTo: v.optional(v.string()),
   subject: v.string(),
   text: v.string(),
   html: v.optional(v.string()),
@@ -42,6 +43,8 @@ export type EmailDeliveryState = Infer<typeof emailDeliveryStateValidator>
 
 export const emailDeliveryFailureReasonValidator = v.union(
   v.literal("not_configured"),
+  v.literal("provider_off"),
+  v.literal("email_off"),
   v.literal("needs_setup"),
   v.literal("invalid_input"),
   v.literal("provider_rejected"),
@@ -164,6 +167,11 @@ export function assertEmailDeliveryRequest(input: {
     message.to.length > MAX_ADDRESS_LENGTH ||
     !message.subject.trim() ||
     message.subject.length > MAX_SUBJECT_LENGTH ||
+    /[\r\n]/.test(message.subject) ||
+    (message.replyTo !== undefined &&
+      (!message.replyTo.trim() ||
+        message.replyTo.length > MAX_ADDRESS_LENGTH ||
+        /[\r\n]/.test(message.replyTo))) ||
     !message.text.trim() ||
     message.text.length > MAX_TEXT_LENGTH ||
     (message.html !== undefined && message.html.length > MAX_HTML_LENGTH)
@@ -231,6 +239,8 @@ export function parseTerminalEmailDeliveryResult(
   const reason = record.reason
   if (
     reason !== "not_configured" &&
+    reason !== "provider_off" &&
+    reason !== "email_off" &&
     reason !== "needs_setup" &&
     reason !== "invalid_input" &&
     reason !== "provider_rejected" &&

@@ -410,6 +410,7 @@ function PresetDropdown({
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          aria-label={label}
           id={listboxId}
           className="w-[var(--radix-popover-trigger-width)] p-1"
           align="start"

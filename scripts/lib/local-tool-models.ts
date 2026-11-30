@@ -4,14 +4,18 @@
 // with the account's plan, in the Agent SDK's initialize handshake
 // (`claude-cli-discovery.ts`); no prompt is sent.
 //
-// Cache: one in-process entry per tool and server process, fresh for 1 hour,
+// Lists: one in-process entry per tool and server process, with a success-only
+// one-hour cooldown for explicit model checks,
 // mirrored to `.formulacms/local/local-tool-models.json` (gitignored, machine-local
 // like `.formulacms/local/dev-ai.json`). Loads that run at the same time share one
-// read. A failed read keeps the last list; with none, the committed lists
-// apply. The list is never stored in Convex (ADR-0057). Every read first
+// read. A failed read keeps the last list; with none, legacy runtime consumers
+// retain the committed lists. Settings only offers genuinely discovered rows.
+// Connection and model check facts share this mirror; legacy fetchedAt alone
+// certifies neither discovery nor a successful check. The list is never stored
+// in Convex (ADR-0057). Every read first
 // adopts the lists last published to the mirror, so the page render, Save and
 // a run agree on what is offered; the run's own checks stay the final gate.
-// A list also counts as old once the installed tool changes (its executable's
+// A retained list loses admission once the installed tool changes (its executable's
 // real path, size or modification time, `local-tool-identity.ts`).
 //
 // Fable rule (owner, 2026-11-15): the menu and Save offer a Fable model only
@@ -28,7 +32,8 @@
 // one, and a read that started before a sign-in change never restores a plan.
 // An observed Claude sign-in change (raw `loggedIn`/`authMethod`, see
 // `ClaudeSignIn`) advances the Claude revision and drops the plan, with or
-// without a cached plan. Each write rereads the mirror and replaces only its
+// without a cached plan. A passive status probe with no answer (a timeout)
+// is not a sign-in change and records nothing. Each write rereads the mirror and replaces only its
 // own tool's part. Writers: every loader (the page render, the server
 // actions, a run) lives in the one local Next.js server process, so each
 // read-merge-write step is synchronous (sync fs calls, no `await`) and needs
@@ -54,13 +59,13 @@ import {
   builtInLocalToolModels,
   type LocalToolMenuModel,
   type LocalToolModels,
+  type LocalToolCheckSnapshot,
 } from "./dev-ai-selection"
 import type { ClaudeSignIn, LocalToolStatus } from "./dev-ai-connections"
-import { claudeModelName, claudeVersion, VERSIONED_CLAUDE_ID } from "../../lib/local-model-names"
+import { claudeModelName, readableCodexName, VERSIONED_CLAUDE_ID } from "../../lib/local-model-names"
 import {
-  CLAUDE_CLI_EFFORTS_BY_MODEL,
+  claudeRuntimeEfforts,
   CODEX_CLI_MODEL_NAMES,
-  CODEX_CLI_MODELS,
   isClaudeFableModel,
   isOfferedCodexCliModel,
   isSafeLocalToolModelId,
@@ -78,8 +83,9 @@ const CODEX_LIST_DEADLINE_MS = 10_000
 /**
  * The Codex menu rows from an installed catalog: hidden, never-offered and
  * retired models are dropped, as is a model with no effort within the
- * ceiling. Known models come first in the committed order, then new ones in
- * the tool's order. An upgrade is kept only when it points at a listed row.
+ * ceiling. `model/list` gives no release date, so the menu keeps the tool's
+ * own order (owner, 2026-11-26: newest first, by the provider's own order
+ * when it gives no date). An upgrade is kept only when it points at a listed row.
  */
 export function codexMenuModels(
   catalog: ObservedCodexCatalog
@@ -90,20 +96,16 @@ export function codexMenuModels(
       isOfferedCodexCliModel(item.model) &&
       item.supportedReasoningEfforts.length > 0
   )
-  const rank = (model: string) => {
-    const index = (CODEX_CLI_MODELS as readonly string[]).indexOf(model)
-    return index === -1 ? CODEX_CLI_MODELS.length : index
-  }
   const ids = new Set(offered.map((item) => item.model))
-  return [...offered]
-    .sort((a, b) => rank(a.model) - rank(b.model))
+  return offered
     .map((item) => {
       const efforts = item.supportedReasoningEfforts.map((e) => e.reasoningEffort)
       const { defaultReasoningEffort: defaultEffort, upgrade } = item
       return {
         model: item.model,
-        name: CODEX_CLI_MODEL_NAMES[item.model] ?? item.displayName ?? item.model,
+        name: CODEX_CLI_MODEL_NAMES[item.model] ?? (item.displayName ? readableCodexName(item.displayName) : item.model),
         efforts,
+        effortsDeclared: true,
         ...(defaultEffort && efforts.includes(defaultEffort) ? { defaultEffort } : {}),
         ...(upgrade && upgrade !== item.model && ids.has(upgrade) ? { upgrade } : {}),
       }
@@ -114,33 +116,20 @@ export function codexMenuModels(
 
 const CLAUDE_FAMILIES = ["haiku", "sonnet", "opus", "fable"] as const
 
-/** A row with its efforts within the ceiling; `efforts` may be empty. */
+/** Fill missing metadata on the server; explicit restrictions never expand. */
 function claudeRow(model: string, levels: unknown): LocalToolMenuModel {
-  // Missing effort levels are unknown, not "none": the committed ones apply.
-  const efforts = Array.isArray(levels)
+  const effortsDeclared = Array.isArray(levels) && levels.length > 0
+  const efforts = effortsDeclared
     ? SUBSCRIPTION_CLI_SELECTABLE_EFFORTS.filter((effort) => levels.includes(effort))
-    : ((CLAUDE_CLI_EFFORTS_BY_MODEL as Record<string, readonly string[]>)[model] ??
-        ["low", "medium", "high"])
-  return { model, name: claudeModelName(model), efforts: efforts as LocalToolMenuModel["efforts"] }
-}
-
-/** Haiku, Sonnet, Opus, Fable, then other families by name; newest first. */
-function compareClaudeModels(a: string, b: string): number {
-  const family = (model: string) => VERSIONED_CLAUDE_ID.exec(model)![1]!
-  const rank = (name: string) => {
-    const index = (CLAUDE_FAMILIES as readonly string[]).indexOf(name)
-    return index === -1 ? CLAUDE_FAMILIES.length : index
-  }
-  const [fa, fb] = [family(a), family(b)]
-  if (fa !== fb) return rank(fa) - rank(fb) || fa.localeCompare(fb)
-  return compareVersions(claudeVersion(b), claudeVersion(a)) || a.localeCompare(b)
+    : claudeRuntimeEfforts(model)
+  return { model, name: claudeModelName(model), efforts: efforts as LocalToolMenuModel["efforts"], effortsDeclared }
 }
 
 /**
  * The Claude Code menu from the handshake's model rows (owner, 2026-11-15:
  * "all rows"): every versioned model the installed Claude Code lists, from
  * the family aliases' `resolvedModel` and the versioned rows, once each, in
- * family order and newest first. `default`, `opusplan`, `[1m]` variants and
+ * Claude Code's own order (no release date is given). `default`, `opusplan`, `[1m]` variants and
  * unversioned rows are skipped. With no versioned row at all (an older Claude
  * Code), the committed list is the menu.
  */
@@ -168,16 +157,9 @@ export function claudeOfferedFromHandshake(rows: readonly unknown[]): ClaudeOffe
   }
 }
 
-/** Negative, zero or positive as `a` is older than, the same as or newer than `b`. */
-function compareVersions(a: readonly number[], b: readonly number[]): number {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? -1) - (b[i] ?? -1)
-    if (diff !== 0) return diff
-  }
-  return 0
-}
-
-/** Every versioned model the rows list, once each, in menu order; may be
+/** Every versioned model the rows list, once each, in Claude Code's own
+ * order (its model rows carry no release date: newest of each family first,
+ * through the family aliases, then the older versions); may be
  * empty. A row with no effort within the ceiling is dropped unless
  * `keepWithoutEfforts` (membership only). */
 function listedClaudeModels(
@@ -195,7 +177,7 @@ function listedClaudeModels(
     const menuRow = claudeRow(model, row.supportedEffortLevels)
     if (menuRow.efforts.length > 0 || options.keepWithoutEfforts) models.set(model, menuRow)
   }
-  return [...models.values()].sort((a, b) => compareClaudeModels(a.model, b.model))
+  return [...models.values()]
 }
 
 /**
@@ -250,11 +232,12 @@ const sameSignIn = (a: ClaudeSignIn | undefined, b: ClaudeSignIn) =>
 
 /** A menu row without the Fable mark; the optional parts only when set. */
 function unmarked(row: LocalToolMenuModel): LocalToolMenuModel {
-  const { model, name, efforts, defaultEffort, upgrade } = row
+  const { model, name, efforts, effortsDeclared, defaultEffort, upgrade } = row
   return {
     model,
     name,
     efforts,
+    effortsDeclared,
     ...(defaultEffort ? { defaultEffort } : {}),
     ...(upgrade ? { upgrade } : {}),
   }
@@ -277,11 +260,27 @@ function withFableRule(
 interface CachedList {
   readonly models: readonly LocalToolMenuModel[]
   readonly fetchedAt: number
+  /** Set only by strict discovery, never inferred from legacy timestamps. */
+  readonly genuine?: boolean
   /** The installed tool's identity when this list's read started. */
   readonly tool?: string
 }
 
+interface ToolChecks {
+  /** Attempted initialization for the currently observed sign-in/executable. */
+  readonly initialListAttempted?: boolean
+  /** Retained history is eligible only for the identity that accepted it. */
+  readonly listCurrent?: boolean
+  readonly everConnected?: boolean
+  readonly connection?: LocalToolCheckSnapshot["connection"]
+  readonly modelCheck?: LocalToolCheckSnapshot["modelCheck"]
+  readonly identity?: string
+  readonly recheck?: boolean
+  readonly status?: LocalToolStatus
+}
+
 interface Cache {
+  readonly checks?: Partial<Record<LocalModelTool, ToolChecks>>
   readonly codex?: CachedList
   readonly codexRevision: number
   readonly claude?: CachedList
@@ -313,8 +312,9 @@ function codexMirrorRow(value: unknown): LocalToolMenuModel | undefined {
   const valid = row.efforts
   return {
     model: row.model,
-    name: row.name,
+    name: CODEX_CLI_MODEL_NAMES[row.model] ?? readableCodexName(row.name),
     efforts: valid,
+    effortsDeclared: true,
     ...(valid.some((effort) => effort === defaultEffort)
       ? { defaultEffort: defaultEffort as (typeof valid)[number] }
       : {}),
@@ -330,23 +330,29 @@ function claudeMirrorRow(value: unknown): LocalToolMenuModel | undefined {
     !VERSIONED_CLAUDE_ID.test(row.model) ||
     !isSafeLocalToolModelId(row.model) ||
     typeof row.name !== "string" ||
-    !isEffortList(row.efforts)
+    !Array.isArray(row.efforts) ||
+    !row.efforts.every((effort) => isSelectableSubscriptionCliEffort(effort))
   )
     return undefined
-  return { model: row.model, name: row.name, efforts: row.efforts }
+  // The old menu writer stored [] only for absent/empty metadata; it dropped
+  // nonempty declarations filtered to zero. Normalize those legacy rows here.
+  const effortsDeclared = typeof row.effortsDeclared === "boolean" ? row.effortsDeclared : row.efforts.length > 0
+  const efforts = effortsDeclared ? row.efforts : claudeRuntimeEfforts(row.model)
+  return { model: row.model, name: row.name, efforts: efforts as LocalToolMenuModel["efforts"], effortsDeclared }
 }
 
 function mirrorList(
   fetchedAt: unknown,
   rows: unknown,
   parseRow: (value: unknown) => LocalToolMenuModel | undefined,
-  tool: unknown
+  tool: unknown,
+  genuine?: unknown
 ): CachedList | undefined {
   if (typeof fetchedAt !== "number" || !Array.isArray(rows)) return undefined
   const models = rows.map(parseRow).filter((row) => row !== undefined)
   if (models.length === 0) return undefined
   // An older mirror has no identity: the list then keeps until it expires.
-  return typeof tool === "string" && tool !== "" ? { models, fetchedAt, tool } : { models, fetchedAt }
+  return { models, fetchedAt, ...(typeof tool === "string" && tool !== "" ? { tool } : {}), ...(genuine === true ? { genuine: true } : {}) }
 }
 
 // Every value of the union, no more: a new one fails the typecheck.
@@ -422,16 +428,39 @@ function readMirrorText(path: string): string | undefined {
   }
 }
 
+const timestamp = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+
+function mirrorChecks(value: unknown): ToolChecks | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const record = value as Record<string, unknown>
+  const connection = record.connection as Record<string, unknown> | undefined
+  const check = record.modelCheck as Record<string, unknown> | undefined
+  return {
+    ...(typeof record.initialListAttempted === "boolean" ? { initialListAttempted: record.initialListAttempted } : {}),
+    ...(typeof record.listCurrent === "boolean" ? { listCurrent: record.listCurrent } : {}),
+    ...(record.everConnected === true ? { everConnected: true } : {}),
+    ...(record.recheck === true ? { recheck: true } : {}),
+    ...(connection && ["plan", "api-key", "check-failed", "signed-out", "not-installed"].includes(String(connection.status)) && timestamp(connection.checkedAt) && typeof connection.everConnected === "boolean"
+      ? { connection: { status: connection.status, checkedAt: connection.checkedAt, everConnected: connection.everConnected } as NonNullable<ToolChecks["connection"]> } : {}),
+    ...(check && ["found", "upToDate", "failed"].includes(String(check.result)) && timestamp(check.attemptedAt)
+      ? { modelCheck: { result: check.result, attemptedAt: check.attemptedAt, ...(timestamp(check.lastSuccessAt) ? { lastSuccessAt: check.lastSuccessAt } : {}) } as NonNullable<ToolChecks["modelCheck"]> } : {}),
+    ...(typeof record.identity === "string" ? { identity: record.identity } : {}),
+    ...(STATUSES.includes(record.status) ? { status: record.status as LocalToolStatus } : {}),
+  }
+}
+
 function parseMirror(text: string): Cache | undefined {
   try {
     const value = JSON.parse(text) as Record<string, unknown>
     if (value?.version !== 1) return undefined
     const claude = value.claude as Record<string, unknown> | undefined
     return {
-      codex: mirrorList(value.fetchedAt, value.codex, codexMirrorRow, value.codexTool),
+      codex: mirrorList(value.fetchedAt, value.codex, codexMirrorRow, value.codexTool, value.codexGenuine),
       codexRevision: isRevision(value.codexRevision) ? value.codexRevision : 0,
-      claude: mirrorList(claude?.fetchedAt, claude?.models, claudeMirrorRow, claude?.tool),
+      claude: mirrorList(claude?.fetchedAt, claude?.models, claudeMirrorRow, claude?.tool, claude?.genuine),
       claudeAuth: mirrorAuth(value.claudeAuth),
+      checks: { claude: mirrorChecks((value.checks as Record<string, unknown> | undefined)?.claude), codex: mirrorChecks((value.checks as Record<string, unknown> | undefined)?.codex) },
     }
   } catch {
     return undefined // Malformed: as if absent.
@@ -443,19 +472,23 @@ let writeSequence = 0
 /** Publishes the cache; returns the text written, or undefined if it failed. */
 function writeMirror(path: string, cache: Cache): string | undefined {
   try {
-    mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.${process.pid}.${writeSequence++}.tmp`
-    const { codex, codexRevision, claude, claudeAuth } = cache
+    const { codex, codexRevision, claude, claudeAuth, checks } = cache
     const body = {
       version: 1,
       ...(codex
-        ? { fetchedAt: codex.fetchedAt, codex: codex.models, ...(codex.tool ? { codexTool: codex.tool } : {}) }
+        ? { fetchedAt: codex.fetchedAt, codex: codex.models, ...(codex.genuine ? { codexGenuine: true } : {}), ...(codex.tool ? { codexTool: codex.tool } : {}) }
         : {}),
       codexRevision,
       ...(claude ? { claude } : {}),
       claudeAuth,
+      checks,
     }
     const text = `${JSON.stringify(body, null, 2)}\n`
+    // Settings observes the same status on every render. Preserve the file
+    // (including its mtime) unless a model, identity or check fact changed.
+    if (readMirrorText(path) === text) return text
+    mkdirSync(dirname(path), { recursive: true })
+    const tmp = `${path}.${process.pid}.${writeSequence++}.tmp`
     writeFileSync(tmp, text, "utf8")
     renameSync(tmp, path)
     return text
@@ -481,18 +514,28 @@ export interface LocalToolModelsLoaderOptions {
 }
 
 export interface LocalToolModelsLoader {
-  /** Reads a tool when its list is older than 1 hour or the installed tool
-   * changed (or, for Claude Code, when no plan was read under the current
-   * sign-in). */
-  load(status: {
-    readonly claude?: ClaudeSignIn
-    readonly codex?: LocalToolStatus
-  }): Promise<LocalToolModels>
+  /** Observe facts and adopt the mirror; never discover during a normal load. */
+  load(status: LocalToolLoadStatus): Promise<LocalToolModels>
+  /** Observe current sign-in/identity without discovering models on page render. */
+  load(status: LocalToolLoadStatus, options: { readonly observe: true }): Promise<LocalToolModels>
+  /** Connection initializes once per identity; model checks have an hourly success cooldown. */
+  load(status: LocalToolLoadStatus, options: { readonly force: LocalModelTool; readonly connection?: boolean }): Promise<LocalToolModelReadResult>
   /** The cached or committed lists; never starts a tool. */
   peek(): LocalToolModels
   /** The models a Claude run may name (membership only: no plan and no
    * greyed mark), from the cache; never starts a tool. */
   peekClaude(): ClaudeOfferedModels
+}
+
+export type LocalModelTool = "claude" | "codex"
+export interface LocalToolLoadStatus {
+  readonly claude?: ClaudeSignIn
+  readonly codex?: LocalToolStatus
+}
+export type LocalToolModelReadResult = {
+  readonly outcome: "success" | "failed" | "unavailable"
+  readonly models: readonly LocalToolMenuModel[]
+  readonly snapshot: LocalToolModels[LocalModelTool]
 }
 
 /** A tool read in progress, with the revision it started under. */
@@ -526,7 +569,15 @@ function shareRead(
 
 // The same states in which Settings lets the owner choose the tool.
 const usable = (status: LocalToolStatus | undefined) =>
-  status === "plan" || status === "api-key" || status === "unknown"
+  status === "plan" || status === "api-key"
+
+const OBSERVATION_CLOCK = Symbol.for("formulacms.localToolObservationClock")
+
+/** Shared by loader instances and server bundles, including development reloads. */
+function observeAt(at: number): number {
+  const scope = globalThis as typeof globalThis & { [OBSERVATION_CLOCK]?: number }
+  return (scope[OBSERVATION_CLOCK] = Math.max(at, (scope[OBSERVATION_CLOCK] ?? 0) + 1))
+}
 
 export function createLocalToolModelsLoader(
   options: LocalToolModelsLoaderOptions
@@ -564,105 +615,180 @@ export function createLocalToolModelsLoader(
    * returns the next one, or undefined to leave it as it is. */
   const transact = (change: (current: Cache) => Cache | undefined) => {
     const next = change(reconcile())
-    if (!next) return
+    if (!next) return false
     memory = next
     // A failed write leaves the mirror as it was: memory supersedes it.
     seen = writeMirror(mirrorPath(), memory) ?? readMirrorText(mirrorPath())
+    return true
   }
   const output = (cache: Cache): LocalToolModels => {
     const builtIn = builtInLocalToolModels()
     const { codex, claude } = cache
-    const allowed = isClaudeFableAllowed(cache.claudeAuth, now(), ttlMs)
+    const at = now()
+    const allowed = isClaudeFableAllowed(cache.claudeAuth, at, ttlMs)
     // The same current plan the Fable rule reads, so the name never disagrees with it.
-    const plan = currentPlan(cache.claudeAuth, now(), ttlMs)?.name
+    const plan = currentPlan(cache.claudeAuth, at, ttlMs)?.name
+    const checks = (tool: LocalModelTool): LocalToolCheckSnapshot => {
+      const stored = cache.checks?.[tool]
+      const list = cache[tool]
+      const check = stored?.modelCheck
+      return {
+        revision: tool === "claude" ? cache.claudeAuth.revision : cache.codexRevision,
+        observedAt: observeAt(at),
+        ...(stored?.connection ? { connection: stored.connection } : {}),
+        ...(stored?.status ? { observed: { status: stored.status, recheck: stored.recheck === true } } : {}),
+        ...(check ? { modelCheck: { ...check, ...(stored?.listCurrent !== false && check.result !== "failed" && check.lastSuccessAt !== undefined ? { nextRefreshAt: check.lastSuccessAt + ttlMs } : {}) } } : {}),
+        genuine: list?.genuine === true,
+        listCurrent: stored?.listCurrent ?? (stored?.recheck !== true && list?.genuine === true && stored?.modelCheck !== undefined),
+        everConnected: Boolean(stored?.everConnected || stored?.connection?.everConnected),
+        ...(list?.genuine ? { lastSuccessAt: list.fetchedAt } : {}),
+        running: (tool === "claude" ? claudeRead : codexRead).inflight?.revision === (tool === "claude" ? cache.claudeAuth.revision : cache.codexRevision),
+      }
+    }
     return {
       claude: {
+        checks: checks("claude"),
         ...(claude
           ? { source: "installed" as const, models: withFableRule(claude.models, allowed) }
           : { ...builtIn.claude, models: withFableRule(builtIn.claude.models, allowed) }),
         ...(plan ? { plan } : {}),
       },
-      codex: codex ? { models: codex.models, source: "installed" } : builtIn.codex,
+      codex: { ...(codex ? { models: codex.models, source: "installed" as const } : builtIn.codex), checks: checks("codex") },
     }
   }
-  /** Within the hour and read from the tool installed now. A list or a
-   * current identity that is unknown counts as unchanged. */
-  const fresh = (list: CachedList | undefined, tool: string | undefined) =>
-    list !== undefined &&
-    now() - list.fetchedAt < ttlMs &&
-    (list.tool === undefined || tool === undefined || list.tool === tool)
+  const revisionOf = (cache: Cache, tool: LocalModelTool) =>
+    tool === "claude" ? cache.claudeAuth.revision : cache.codexRevision
+  const withRevision = (cache: Cache, tool: LocalModelTool, revision: number): Cache =>
+    tool === "claude" ? { ...cache, claudeAuth: { ...cache.claudeAuth, revision } } : { ...cache, codexRevision: revision }
 
-  // `tool` is the identity read before the read started; the list keeps it.
-  const refreshCodex = async (revision: number, tool: string | undefined) => {
-    const models = codexMenuModels(await options.readCodex())
-    // An empty list says nothing about what the tool offers: keep the last one.
-    if (models.length === 0) throw new Error("The installed Codex listed no model to offer.")
-    transact((current) =>
-      // A read that another one overtook publishes nothing.
-      current.codexRevision !== revision
-        ? undefined
-        : {
-            ...current,
-            codex: { models, fetchedAt: now(), ...(tool ? { tool } : {}) },
-            codexRevision: revision + 1,
-          }
-    )
-  }
-  const refreshClaude = async (revision: number, tool: string | undefined) => {
-    const handshake = await options.readClaude!()
+  // Observe revocation and executable changes before admission, fencing both
+  // successful and failed older completions. Retain genuinely discovered rows.
+  const observe = (tool: LocalModelTool, status: LocalToolLoadStatus, connection = false, passive = false) => {
+    const signIn = tool === "claude" ? status.claude : undefined
+    const state = tool === "claude" ? signIn?.status : status.codex
+    if (state === undefined) return
+    // A passive status probe with no answer (timed out or failed; for Claude,
+    // no parsed sign-in) says nothing: keep the stored facts, so a page render
+    // never invalidates or fails a provider. Codex "unknown" carries no raw
+    // detail, so here it always counts as no answer. Explicit checks record it.
+    if (passive && state === "unknown" && (tool === "codex" || signIn!.loggedIn === null)) return
+    const executable = identity(tool)
     transact((current) => {
-      // A sign-in change or a newer read since this one started: discard it.
-      if (current.claudeAuth.revision !== revision) return undefined
-      const fetchedAt = now()
-      const name = claudePlanName(handshake.subscriptionType)
-      return {
-        ...current,
-        claude: { models: claudeMenuModels(handshake.models), fetchedAt, ...(tool ? { tool } : {}) },
-        claudeAuth: {
-          ...current.claudeAuth,
-          revision: revision + 1,
-          plan: {
-            state: claudePlanState(handshake.subscriptionType),
-            ...(name ? { name } : {}),
-            fetchedAt,
-            revision: revision + 1,
-          },
-        },
+      const prior = current.checks?.[tool]
+      const changed = (tool === "claude" && !sameSignIn(current.claudeAuth.signIn, signIn!)) ||
+        (prior?.status !== undefined && prior.status !== state) ||
+        (executable !== undefined && (prior?.identity ?? current[tool]?.tool) !== undefined && executable !== (prior?.identity ?? current[tool]?.tool))
+      let next = changed ? withRevision(current, tool, revisionOf(current, tool) + 1) : current
+      if (tool === "claude" && changed) next = { ...next, claudeAuth: { revision: next.claudeAuth.revision, signIn } }
+      const record: ToolChecks = {
+        ...prior,
+        everConnected: Boolean(prior?.everConnected || prior?.connection?.everConnected || (connection && (state === "plan" || state === "api-key"))),
+        // Invalidate admission, retaining the explicit check clock and discovery history.
+        ...(changed ? { recheck: true, listCurrent: false, initialListAttempted: false } : {}),
+        ...(connection ? { recheck: false } : {}),
+        ...(executable ? { identity: executable } : {}),
+        status: state,
+        ...(connection ? { connection: { status: state === "unknown" ? "check-failed" : state, checkedAt: now(), everConnected: Boolean(prior?.everConnected || prior?.connection?.everConnected || state === "plan" || state === "api-key") } } : {}),
       }
+      return { ...next, checks: { ...next.checks, [tool]: record } }
     })
   }
-  const loadCodex = async (status: LocalToolStatus | undefined) => {
-    const { codex, codexRevision } = reconcile()
-    if (!usable(status)) return
-    const tool = identity("codex")
-    if (fresh(codex, tool)) return
-    await shareRead(codexRead, codexRevision, (revision) => refreshCodex(revision, tool))
+  const fresh = (cache: Cache, tool: LocalModelTool) => {
+    const check = cache.checks?.[tool]?.modelCheck
+    return cache.checks?.[tool]?.listCurrent !== false && check !== undefined && check.result !== "failed" && cache[tool]?.genuine === true &&
+      check.lastSuccessAt !== undefined && now() >= check.lastSuccessAt && now() - check.lastSuccessAt < ttlMs
   }
-  const loadClaude = async (signIn: ClaudeSignIn | undefined) => {
-    if (signIn === undefined) return // Not checked: nothing to compare.
-    // A sign-in change (raw values) drops the plan, here and in a run.
-    transact((current) =>
-      sameSignIn(current.claudeAuth.signIn, signIn)
-        ? undefined
-        : { ...current, claudeAuth: { revision: current.claudeAuth.revision + 1, signIn } }
-    )
-    if (!options.readClaude || !usable(signIn.status)) return
-    const { claude, claudeAuth } = memory
-    const tool = identity("claude")
-    if (fresh(claude, tool) && claudeAuth.plan?.revision === claudeAuth.revision) return
-    await shareRead(claudeRead, claudeAuth.revision, (revision) => refreshClaude(revision, tool))
+  const refresh = async (tool: LocalModelTool, revision: number, executable: string | undefined) => {
+    transact((current) => revisionOf(current, tool) !== revision ? undefined : {
+      ...current, checks: { ...current.checks, [tool]: { ...current.checks?.[tool], initialListAttempted: true } },
+    })
+    try {
+      const handshake = tool === "claude" ? await options.readClaude!() : undefined
+      const models = handshake ? listedClaudeModels(handshake.models) : codexMenuModels(await options.readCodex())
+      if (models.length === 0) throw new Error("The installed tool listed no model to offer.")
+      const published = transact((current) => {
+        if (revisionOf(current, tool) !== revision) return undefined
+        // Detect an upgrade even when no other request observed it meanwhile.
+        const installedNow = identity(tool)
+        if (executable !== undefined && installedNow !== undefined && executable !== installedNow) return undefined
+        const at = now()
+        const previous = current[tool]
+        const ids = new Set(previous?.genuine ? previous.models.map((row) => row.model) : [])
+        let next = withRevision(current, tool, revision + 1)
+        if (handshake) {
+          const name = claudePlanName(handshake.subscriptionType)
+          next = { ...next, claudeAuth: { ...next.claudeAuth, plan: { state: claudePlanState(handshake.subscriptionType), ...(name ? { name } : {}), fetchedAt: at, revision: revision + 1 } } }
+        }
+        return {
+          ...next,
+          [tool]: { models, genuine: true, fetchedAt: at, ...(executable ? { tool: executable } : {}) },
+          checks: { ...next.checks, [tool]: { ...next.checks?.[tool], listCurrent: true, modelCheck: { result: models.some((row) => !ids.has(row.model)) ? "found" : "upToDate", attemptedAt: at, lastSuccessAt: at } } },
+        }
+      })
+      if (!published) throw new Error("The model read was superseded.")
+    } catch {
+      transact((current) => {
+        if (revisionOf(current, tool) !== revision) return undefined
+        const installedNow = identity(tool)
+        if (executable !== undefined && installedNow !== undefined && executable !== installedNow) return {
+          ...withRevision(current, tool, revision + 1), checks: { ...current.checks, [tool]: {
+            ...current.checks?.[tool], identity: installedNow, recheck: true, listCurrent: false, initialListAttempted: false,
+          } },
+        }
+        const previous = current[tool]
+        return { ...withRevision(current, tool, revision + 1), checks: { ...current.checks, [tool]: { ...current.checks?.[tool], listCurrent: false, modelCheck: { result: "failed", attemptedAt: now(), ...(previous?.genuine ? { lastSuccessAt: previous.fetchedAt } : {}) } } } }
+      })
+      throw new Error("The local model read failed or was superseded.")
+    }
+  }
+  const discover = async (tool: LocalModelTool, status: LocalToolLoadStatus) => {
+    const state = tool === "claude" ? status.claude?.status : status.codex
+    if (!usable(state) || (tool === "claude" && !options.readClaude)) return
+    const cache = reconcile()
+    if (fresh(cache, tool)) return
+    await shareRead(tool === "claude" ? claudeRead : codexRead, revisionOf(cache, tool),
+      (revision) => refresh(tool, revision, cache.checks?.[tool]?.identity))
+  }
+
+  function load(status: LocalToolLoadStatus): Promise<LocalToolModels>
+  function load(status: LocalToolLoadStatus, check: { readonly observe: true }): Promise<LocalToolModels>
+  function load(status: LocalToolLoadStatus, check: { readonly force: LocalModelTool; readonly connection?: boolean }): Promise<LocalToolModelReadResult>
+  async function load(
+    status: LocalToolLoadStatus,
+    check?: { readonly force: LocalModelTool; readonly connection?: boolean } | { readonly observe: true }
+  ): Promise<LocalToolModels | LocalToolModelReadResult> {
+    if (check && "force" in check) {
+      const tool = check.force
+      // Only Check connection records a probe with no answer; a model check
+      // treats it as passive (review 8 P3 #1) and keeps the last explicit result.
+      observe(tool, status, check.connection, !check.connection)
+      const state = tool === "claude" ? status.claude?.status : status.codex
+      const cache = reconcile()
+      const initialized = cache.checks?.[tool]?.initialListAttempted ??
+        (cache[tool]?.genuine === true && cache.checks?.[tool]?.modelCheck !== undefined)
+      let outcome: LocalToolModelReadResult["outcome"] = "success"
+      if (!usable(state) || (tool === "claude" && !options.readClaude)) outcome = "unavailable"
+      else if (!check.connection || !initialized) {
+        try { await discover(tool, status) } catch { outcome = "failed" }
+      }
+      const snapshot = output(reconcile())[tool]
+      return { outcome, models: outcome === "success" ? snapshot.models : [], snapshot }
+    }
+    observe("claude", status, false, true)
+    observe("codex", status, false, true)
+    return output(reconcile())
   }
 
   return {
     peek: () => output(reconcile()),
     peekClaude: () => ({
-      models: output(reconcile()).claude.models.map(({ model, efforts }) => ({ model, efforts })),
+      authoritative: output(reconcile()).claude.checks?.genuine === true,
+      models: output(reconcile()).claude.models.map(({ model, efforts }) => ({
+        model,
+        efforts,
+      })),
     }),
-    async load(status) {
-      // A failed read keeps the last list (or one another loader published meanwhile).
-      await Promise.allSettled([loadCodex(status.codex), loadClaude(status.claude)])
-      return output(reconcile())
-    },
+    load,
   }
 }
 

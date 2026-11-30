@@ -65,7 +65,7 @@ export function Working({ label }: { label: string }) {
 }
 
 /** What the review list knows about one page of items. */
-type PageSummary = { stale: true } | { stale: false; digest: string } | null
+type PageSummary = { stale: true } | { stale: false; digest: string; items: DisclosureItem[] } | null
 
 type ReviewPageResult =
   | { stale: true }
@@ -86,6 +86,7 @@ export type ReviewStatus = {
 
 export type ReviewPages = {
   status: ReviewStatus
+  items: DisclosureItem[]
   report(ordinal: number, page: ReviewPageResult | undefined): void
 }
 
@@ -115,7 +116,7 @@ export function useReviewPages(
         ? null
         : page.stale
           ? { stale: true }
-          : { stale: false, digest: page.digest }
+          : { stale: false, digest: page.digest, items: page.items }
     setPages((previous) =>
       sameSummary(previous[ordinal] ?? null, next)
         ? previous
@@ -126,6 +127,7 @@ export function useReviewPages(
   let ready = true
   let stale = false
   const receipts: ReviewReceipt[] = []
+  const items: DisclosureItem[] = []
   for (let ordinal = 0; ordinal < pageCount; ordinal += 1) {
     const summary = pages[ordinal] ?? null
     if (summary === null) {
@@ -133,11 +135,14 @@ export function useReviewPages(
     } else if (summary.stale) {
       stale = true
       ready = false
-    } else if (ordinal >= firstUnreviewed) {
-      receipts.push({ ordinal, pageDigest: summary.digest })
+    } else {
+      items.push(...summary.items)
+      if (ordinal >= firstUnreviewed) {
+        receipts.push({ ordinal, pageDigest: summary.digest })
+      }
     }
   }
-  return { status: { ready, stale, receipts }, report }
+  return { status: { ready, stale, receipts }, items, report }
 }
 
 /**
@@ -167,7 +172,9 @@ function ReviewPage<Args>({
   pageArgs,
   report,
   addressContext,
+  loadOnly = false,
 }: {
+  loadOnly?: boolean
   addressContext?: AddressContext
   ordinal: number
   usePage: (args: Args) => ReviewPageResult | undefined
@@ -179,6 +186,7 @@ function ReviewPage<Args>({
   useEffect(() => {
     report(ordinal, page)
   }, [ordinal, page, report])
+  if (loadOnly) return null
   if (page === undefined) return <Working label={t("review.loading")} />
   if (page.stale) return null
   return <DisclosureItems items={page.items} addressContext={addressContext} />
@@ -272,6 +280,56 @@ export function PreviewReview({
   )
 }
 
+/** Removal keeps each consequence above its own bounded list. */
+export function RemovalReview({
+  preview,
+  queries,
+  review,
+  addressContext,
+  language,
+}: {
+  preview: ImpactPreview
+  queries: Pick<LanguagesQueries, "useImpactPage">
+  review: ReviewPages
+  addressContext: AddressContext
+  language: { language: string; locale: string; publicationLanguage: string }
+}) {
+  const t = useTranslations("settings.multilingualLanguages")
+  const menus = review.items.filter((item) => item.kind === "menu_node")
+  const pages = review.items.filter((item) => item.kind !== "menu_node")
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+      {preview.phase === "complete" && Array.from({ length: preview.pageCount }, (_, ordinal) => (
+        <ReviewPage
+          key={ordinal}
+          ordinal={ordinal}
+          usePage={queries.useImpactPage}
+          pageArgs={(index) => ({ previewId: preview.previewId, ordinal: index })}
+          report={review.report}
+          loadOnly
+        />
+      ))}
+      {preview.phase === "complete" && review.status.ready ? (
+        <p className="shrink-0 text-sm" aria-label={t("preview.countsLabel")}>
+          {t("remove.counts", { pages: preview.count.publicPages, items: menus.length, menus: preview.count.menus })}
+        </p>
+      ) : null}
+      {review.status.stale && <p role="alert" className="text-sm text-destructive">{t("errors.stale")}</p>}
+      {(["pages", "menus"] as const).map((section) => (
+        <section key={section} className="flex min-h-0 flex-1 flex-col gap-2">
+          <h3 className="shrink-0 text-sm font-medium">{t(`remove.${section}Heading`)}</h3>
+          <p className="shrink-0 text-sm text-muted-foreground">{t(`remove.${section}Consequence`, language)}</p>
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scroll-only region needs keyboard focus; its text items have no focusable controls. */}
+          <div role="region" aria-label={t(`remove.${section}Heading`)} tabIndex={0}
+            className="min-h-0 overflow-y-auto overscroll-contain rounded-md border p-2">
+            <DisclosureItems items={section === "pages" ? pages : menus} addressContext={addressContext} />
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
 export function DisclosureItems({
   items,
   addressContext,
@@ -280,14 +338,20 @@ export function DisclosureItems({
   addressContext?: AddressContext
 }) {
   const t = useTranslations("settings.multilingualLanguages")
+  const tMenus = useTranslations("menus.list")
+  // Match the names in the Menus screen, including its admin-language names.
+  const menuDisplayName = (slug: string) =>
+    slug === "primary" || slug === "footer"
+      ? tMenus(`defaults.${slug}.name`)
+      : slug
   return (
     <ul className="space-y-2" data-testid="language-disclosure-items">
       {items.map((item, index) => (
         <li
           key={`${item.kind}:${index}`}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
+          className="min-w-0 rounded-md border bg-background px-3 py-2 text-sm [overflow-wrap:anywhere]"
         >
-          {disclosureItemText(t, item, addressContext)}
+          {disclosureItemText(t, item, menuDisplayName, addressContext)}
           {item.truncated && (
             <span className="ml-1 text-xs text-muted-foreground">
               {t("disclosure.shortened")}
@@ -302,6 +366,7 @@ export function DisclosureItems({
 function disclosureItemText(
   t: Translate,
   item: DisclosureItem,
+  menuDisplayName: (slug: string) => string,
   context?: AddressContext
 ): string {
   // An address in its own language context: prefixed unless it is the
@@ -336,14 +401,15 @@ function disclosureItemText(
         : t("disclosure.rule", { from: address(item.fromPath), destination })
     }
     case "menu_node":
-      return t("disclosure.menu", {
-        menu: item.menuName,
-        item: item.nodePath,
-      })
+      // New previews contain a reviewed breadcrumb; old stored previews may
+      // lack it. Never expose the internal node identity as a visible label.
+      return [menuDisplayName(item.menuName), ...(item.label?.slice(1) ?? [null])]
+        .map((part) => part?.trim() || t("disclosure.untitledItem"))
+        .join(" › ")
     case "menu_blocker":
       return t("disclosure.menuBlocker", {
-        menu: item.menuName,
-        item: item.nodePath,
+        menu: menuDisplayName(item.menuName),
+        item: t("disclosure.untitledItem"),
       })
     case "shadowed_row":
       return t("disclosure.shadowed", {

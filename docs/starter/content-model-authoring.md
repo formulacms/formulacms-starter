@@ -22,7 +22,10 @@ Hand-author the type as reviewable code:
 
 1. Add a descriptor file under `convex/lib/contentTypes/`. Use the shipped
    `page` and `post` descriptors as the model. Every descriptor needs a
-   non-optional localized `title` text field.
+   non-optional localized `title` text field. A routable type also enables
+   `pageHeading` and spreads `pageHeadingFields` from
+   `convex/lib/contentTypes/perLanguageFields.ts` into its localized fields.
+   Derive its validator from those fields; never declare `heading` again.
 2. Add its entry to `convex/lib/contentTypes/content-types.manifest.json`.
 3. Run `pnpm content-types:sync`. It regenerates the registry, page types,
    live and staging schema arms, draft input, starter selection, and renderer
@@ -85,8 +88,13 @@ format:
 }
 ```
 
-Every spec requires a non-optional localized `title` text field and translated
-labels for every shipped admin locale. Fields use the same code-first
+Every spec requires translated labels for every shipped admin locale. For a
+routable type, the factory enables `pageHeading`, supplies the shared Heading
+field, and defaults the localized `title`, `metaTitle` and `metaDescription`
+fields. Do not hand-list `heading` in the specification. The shared
+`writePageHeading` helper derives plain `title` from Heading for reference
+cards and other text consumers. Non-routable types still require a
+non-optional localized `title` text field. Fields use the same code-first
 primitives as blocks: text, rich text, image, link, boolean, select, number,
 date, datetime, geopoint, embed, table, relation, group, and list. Public
 exposure is fail-closed; add `"public": true` only when a field may cross the
@@ -114,7 +122,17 @@ specialized queries or indexes, a specialized renderer, deletion rules,
 migrations, seed content, and focused lifecycle tests. A routable pure-form
 type (`blockBody: false` with `routing`) needs a custom public renderer.
 
-The default public page of a new type shows only its title and its blocks.
+The page owns its Heading and Title in each language. Heading is the one
+visible h1 and supports emphasis. Title (`metaTitle`) is the optional browser
+tab and search title; an empty Title uses “Heading | Site name”. `metaTitle`
+is currently declared by each type, rather than in `pageHeadingFields`; the
+factory supplies it by default for new routable types.
+
+The default public page of a new routable type shows its Heading and blocks.
+Custom block-body renderers resolve the outline in `page` mode with
+`pageHeading`, and use the shared `PageHeading` host when
+`outline.hostRendersHeading` is true. They pass that same outline to
+`BlockList`. Never render a separate `<h1>{content.title}</h1>`.
 To show the type's own public fields, add `"renderer": "custom"` to the specification before you generate the type; the generator then writes and registers `components/content-types/<type>.tsx`.
 For a type that exists already, use the shipped `page` type as the model: write a renderer like `components/content-types/page.tsx`, set `renderer`, `rendererModule` and `rendererExport` in the type's entry in `convex/lib/contentTypes/content-types.manifest.json` as the `page` entry does (a pure-form type sets `renderer` to `custom-pure-form` instead of `custom-block-body`), then run `pnpm content-types:sync` and `pnpm typecheck`.
 
@@ -216,6 +234,11 @@ style, sideways overflow and browser console errors. The failure names the
 block and the field. GitHub CI runs this check on every pull request. To run
 it locally, start `pnpm dev`, then run `pnpm check:blocks:render` in a second
 terminal.
+
+Blocks never own the page h1. A block flagged “opens the page”
+(`opensPage: true`) shows the page-owned Heading through `PageHeading` and
+has no title field of its own. A page may have one opener, and it must be
+first. Without an opener, the page shows its Heading above the blocks.
 
 The same marker lets the owner edit the field in the page preview. A title,
 an inline or basic rich-text field and a one-line `text()` field open in

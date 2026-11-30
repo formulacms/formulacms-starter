@@ -5,9 +5,10 @@ import SettingsLayout from "./layout"
 const mocks = vi.hoisted(() => ({
   pathname: "/admin/settings",
   ai: "on",
+  email: "on",
 }))
 
-vi.mock("@/components/admin/admin-module-state-provider", () => ({ useModuleGate: () => ({ state: mocks.ai }) }))
+vi.mock("@/components/admin/admin-module-state-provider", () => ({ useModuleGate: (id: string) => ({ state: id === "email" ? mocks.email : mocks.ai }) }))
 
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
@@ -27,6 +28,7 @@ afterEach(cleanup)
 beforeEach(() => {
   mocks.pathname = "/admin/settings"
   mocks.ai = "on"
+  mocks.email = "on"
 })
 
 test.each([
@@ -66,5 +68,17 @@ test("S3 AI nav follows saved on and needs_setup, and hides during off/loading/e
     mounted.rerender(<SettingsLayout><p>Content</p></SettingsLayout>)
     if (state === "needs_setup") expect(screen.getByRole("link", { name: "ai" })).toBeInTheDocument()
     else expect(screen.queryByRole("link", { name: "ai" })).not.toBeInTheDocument()
+  }
+})
+
+test("EM-1 Email nav follows its saved module gate independently of AI", () => {
+  const view = render(<SettingsLayout><p>Content</p></SettingsLayout>)
+  expect(screen.getByRole("link", {name: "email"})).toHaveAttribute("href", "/admin/settings/email")
+  for (const state of ["off", "loading", "error", "on"]) {
+    mocks.email = state
+    view.rerender(<SettingsLayout><p>Content</p></SettingsLayout>)
+    if (state === "on") expect(screen.getByRole("link", {name: "email"})).toBeInTheDocument()
+    else expect(screen.queryByRole("link", {name: "email"})).not.toBeInTheDocument()
+    expect(screen.getByRole("link", {name: "ai"})).toBeInTheDocument()
   }
 })

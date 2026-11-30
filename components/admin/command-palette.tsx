@@ -30,7 +30,13 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { api } from "@/convex/_generated/api"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
+import {
+  rowAddress,
+  rowStatus,
+  rowTitle,
+  titledRowLanguage,
+} from "./pages-list-locales"
 import { cn } from "@/lib/utils"
 import {
   Dialog,
@@ -77,24 +83,6 @@ const AdminCommandPaletteContext = createContext<{
   unregister: (id: string) => void
   openPalette: () => void
 } | null>(null)
-
-// `listSummaries` merges real content titles over the staged denormalized ones
-// server-side, so the Deploy 2 PR B item 3 fallback (never-published drafts have
-// empty content) is already applied by the time we get here — one resolved map
-// instead of the full document.
-function pageTitle(
-  page: {
-    localizedTitles: Record<string, string>
-    slug: string
-  },
-  untitled: string
-) {
-  for (const value of Object.values(page.localizedTitles)) {
-    const trimmed = value?.trim()
-    if (trimmed) return trimmed
-  }
-  return page.slug || untitled
-}
 
 function setRefs<T>(element: T | null, ...refs: Array<Ref<T> | undefined>) {
   for (const ref of refs) {
@@ -266,6 +254,8 @@ export function AdminCommandPaletteProvider({
   const tSidebar = useTranslations("sidebar")
   const t = useTranslations("commandPalette")
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const adminLocale = useLocale()
+  const tList = useTranslations("pages.list")
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const [runningId, setRunningId] = useState<string | null>(null)
@@ -293,14 +283,19 @@ export function AdminCommandPaletteProvider({
   // Don't query until the palette has actually been opened.
   //
   // The provider mounts in `admin-shell.tsx` on EVERY admin screen, so this ran
-  // for every admin page view with the palette closed — and `pages.list`
-  // returns full page documents (all block bodies, all locales). Latching on
-  // first open means users who never press Cmd-K cost nothing, and
-  // `listSummaries` keeps the payload small for those who do.
+  // for every admin page view with the palette closed. Latching on first
+  // open means users who never press Cmd-K cost nothing. The Content list's
+  // projection supplies per-language metadata without full block bodies.
   const [hasOpened, setHasOpened] = useState(false)
   const pagesQuery = useQuery(
-    api.cms.pages.listSummaries,
-    hasOpened ? { limit: 25 } : "skip"
+    api.cms.publication.listAdminPages,
+    hasOpened
+      ? { scope: "content", paginationOpts: { numItems: 25, cursor: null } }
+      : "skip"
+  )
+  const siteConfig = useQuery(
+    api.cms.settings.getSiteConfig,
+    hasOpened ? {} : "skip"
   )
   const owner = useQuery(api.cms.owner.getOwnerSession)
   const ownerResolved = owner !== undefined && owner !== null
@@ -386,15 +381,49 @@ export function AdminCommandPaletteProvider({
       })
     }
 
-    const pageCommands = (pagesQuery ?? []).slice(0, 25).map((page) => ({
-      id: `page:${page._id}`,
-      label: pageTitle(page, t("untitled")),
-      section: t("sections.pages"),
-      description: `/${page.slug || "untitled"} · ${t(`status.${page.status}`)}`,
-      icon: FileText,
-      keywords: [page.slug, page.status, page.pageType],
-      run: () => router.push(`/admin/pages/${page._id}`),
-    }))
+    const pageCommands = (pagesQuery?.page ?? []).slice(0, 25).map((page) => {
+      const locale = titledRowLanguage(
+        page,
+        adminLocale,
+        siteConfig?.defaultLocale
+      )
+      const address = rowAddress(
+        page,
+        locale,
+        siteConfig?.defaultLocale ?? locale
+      )
+      const status = rowStatus(page, locale)
+      const statusLabel =
+        status === "notTranslated"
+          ? tList("rowStatus.notTranslated")
+          : t(`status.${status}`)
+      return {
+        id: `page:${page._id}`,
+        label: rowTitle(page, locale) || t("untitled"),
+        section: t("sections.pages"),
+        description:
+          address.kind === "path"
+            ? `${address.value} · ${statusLabel}`
+            : statusLabel,
+        icon: FileText,
+        keywords: [
+          page.slug,
+          ...Object.values(page.localizedTitles),
+          ...Object.values(page.localizedSlugs ?? {}),
+          ...page.locales.flatMap((entry) => [
+            entry.title ?? "",
+            entry.slug ?? "",
+            entry.path ?? "",
+          ]),
+          status,
+          page.pageType,
+        ],
+        run: () =>
+          router.push(
+            `/admin/pages/${page._id}?locale=${encodeURIComponent(locale)}`
+          ),
+      }
+    })
 
     return [...navigation, ...pageCommands]
   })()
@@ -481,7 +510,7 @@ export function AdminCommandPaletteProvider({
           }}
         >
           <DialogContent
-            className="top-[10vh] mt-0 w-[min(42rem,calc(100vw-2rem))] translate-y-0 p-0"
+            className="top-[10vh] mt-0 flex max-h-[80dvh] w-[min(42rem,calc(100vw-2rem))] translate-y-0 flex-col overflow-hidden p-0"
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault()
@@ -489,11 +518,11 @@ export function AdminCommandPaletteProvider({
               }
             }}
           >
-            <DialogHeader className="sr-only">
+            <DialogHeader className="sr-only shrink-0">
               <DialogTitle>{t("title")}</DialogTitle>
             </DialogHeader>
-            <div className="relative mx-auto w-full overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg">
-              <div className="flex items-center gap-2 border-b px-3">
+            <div className="relative mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg">
+              <div className="flex shrink-0 items-center gap-2 border-b px-3">
                 <Search className="size-4 shrink-0 text-muted-foreground" />
                 <input
                   {...queryField}
@@ -525,7 +554,7 @@ export function AdminCommandPaletteProvider({
                   {paletteShortcut}
                 </kbd>
               </div>
-              <div className="max-h-[26rem] overflow-y-auto p-2">
+              <div className="max-h-[26rem] min-h-0 flex-1 overflow-y-auto p-2">
                 {filtered.length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
                     <Sparkles className="size-5 text-muted-foreground" />

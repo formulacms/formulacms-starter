@@ -93,6 +93,8 @@ describe("public page validator (derived from the descriptors)", () => {
         note: internal.validator,
       }) as never,
       capabilities: {
+    aiPageCreation: false,
+        pageHeading: false,
         blockBody: false,
         revisions: false,
         scheduling: false,

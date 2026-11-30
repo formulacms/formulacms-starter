@@ -15,7 +15,7 @@ import type { BlockRenderContext } from "@/lib/blocks/links"
 import { render } from "@/test-utils/admin-i18n"
 import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
 import type { PublicByline } from "@/components/content-types"
-import type { Block } from "@/convex/lib/blocks"
+import { blockDefs, type Block } from "@/convex/lib/blocks"
 import { captureBlockOccurrence } from "./page-editor/lib/block-occurrence"
 import {
   LivePreviewFrame,
@@ -112,6 +112,7 @@ vi.mock("./page-live-preview-canvas", () => ({
     return (
       <main
         data-paths={JSON.stringify(renderContext.pagePaths)}
+        data-module-availability={JSON.stringify(renderContext.moduleAvailability)}
         data-relations={JSON.stringify(renderContext.relationCards)}
         data-catalog={renderContext.presentationCatalog?.revision}
         data-public-path={presentationLocale.publicPath ?? ""}
@@ -129,13 +130,13 @@ const pm = (text: string) =>
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
-const block: Block = {
+const block = {
   id: "hero",
   type: "hero-agency",
   enabled: true,
-  primary: { eyebrow: "Agency", title: pm("First"), description: pm("Copy") },
+  primary: { eyebrow: "Agency", description: pm("Copy") },
   items: [],
-}
+} satisfies Block
 const input: LiveFrameInput = {
   buildId: "test-build",
   sessionId: "session",
@@ -240,6 +241,24 @@ function setup(
   return { ...view, bridge, callbacks, props, input: runtimeInput }
 }
 describe("child frame context and generation", () => {
+  it("preview subscribes to descriptor-required modules and follows toggles", blockProfile(["hero-agency"]), () => {
+    const original = blockDefs["hero-agency"]
+    Reflect.set(blockDefs, "hero-agency", { ...original, requiresModule: "form" })
+    const query = queryKey("cms/modules:publicBlockAvailability", {})
+    controls.overrides.set(query, undefined)
+    try {
+      const view = setup()
+      expect(view.callbacks.context).toHaveBeenLastCalledWith(false)
+      for (const enabled of [false, true, false]) {
+        controls.overrides.set(query, { form: enabled })
+        view.rerender(<LivePreviewFrameRuntime {...view.props} />)
+        expect(view.getByText("Title")).toHaveAttribute("data-module-availability", JSON.stringify({ form: enabled }))
+        expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
+      }
+    } finally {
+      Reflect.set(blockDefs, "hero-agency", original)
+    }
+  })
   it("NEW keeps the existing bridge live when pagehide retains the document in BFCache", blockProfile([]), () => {
     const view = setup()
     const postMessage = vi.spyOn(window.parent, "postMessage")
@@ -323,7 +342,7 @@ describe("child frame context and generation", () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub)
     const draftBlock = {
       ...block,
-      primary: { ...block.primary, title: pm("Parent draft remains") },
+      primary: { ...block.primary, description: pm("Parent draft remains") },
     }
     const parentProps: PageLivePreviewProps = {
       pageId: "page-id",
@@ -477,7 +496,7 @@ describe("child frame context and generation", () => {
     controls.query.mockClear()
     const commit = {
       ...captureBlockOccurrence(input.blocks, "en", "hero")!,
-      fieldPath: "primary.title",
+      fieldPath: "primary.description",
       kind: "richText" as const,
       value: pm("First x"),
     }
@@ -487,7 +506,7 @@ describe("child frame context and generation", () => {
       view.bridge.replaceInput({
         ...input,
         blocks: [
-          { ...block, primary: { ...block.primary, title: pm("First xy") } },
+          { ...block, primary: { ...block.primary, description: pm("First xy") } },
         ],
       })
     )
@@ -697,6 +716,15 @@ it("NEW child keyboard Save ignores repeats and dispatches exactly once", blockP
         cancelable: true,
       })
     )
+    // Cmd+Shift+S is TipTap Strikethrough; it must not save.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "S",
+        metaKey: true,
+        shiftKey: true,
+        cancelable: true,
+      })
+    )
   })
   expect(view.callbacks.save).toHaveBeenCalledOnce()
 })
@@ -730,7 +758,6 @@ const imageBlock = (id: string): Block => ({
   primary: {
     eyebrow: "",
     eyebrowLink: { type: "none" },
-    title: pm("Image"),
     description: pm("Copy"),
     image: {
       storageId: id as Id<"_storage">,

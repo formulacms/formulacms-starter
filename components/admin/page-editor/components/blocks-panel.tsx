@@ -125,6 +125,7 @@ export function BlocksPanel({
       <EditorSplit
         blocks={
           <BlockBuilder
+            pageType={pageType}
             title={title}
             pageId={pageId}
             contentEpoch={contentEpoch}

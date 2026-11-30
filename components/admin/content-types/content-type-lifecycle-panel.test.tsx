@@ -96,7 +96,7 @@ describe("ContentTypeLifecyclePanel", () => {
     })
   })
 
-  test("restores without confirmation and disables lifecycle for an unrelated account", async () => {
+  test("restores without confirmation and disables lifecycle after sign-in ends", async () => {
     renderPanel({ archived: true, starter: null })
 
     fireEvent.click(screen.getByRole("button", { name: "Restore" }))
@@ -113,7 +113,7 @@ describe("ContentTypeLifecyclePanel", () => {
     expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled()
     expect(
       screen.getByText(
-        "Only settings administrators can change lifecycle state."
+        "Your sign-in has ended. Sign in again to archive or restore."
       )
     ).toBeInTheDocument()
   })
@@ -135,4 +135,39 @@ describe("ContentTypeLifecyclePanel", () => {
       screen.getByRole("button", { name: "Retirer du modèle de départ" })
     ).toBeInTheDocument()
   })
+
+  test.each(["en", "fr"] as const)("names the ended sign-in on Archive and Restore in %s", (locale) => {
+    mocks.owner = null
+    for (const archived of [false, true]) {
+      const view = renderPanel({ archived, starter: null, locale })
+      const button = screen.getByRole("button", {
+        name: locale === "en"
+          ? archived ? "Restore" : "Archive"
+          : archived ? "Restaurer" : "Archiver",
+      })
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute("title", locale === "en"
+        ? "Your sign-in has ended."
+        : "Votre connexion a expiré.")
+      expect(screen.getByText(locale === "en"
+        ? "Your sign-in has ended. Sign in again to archive or restore."
+        : "Votre connexion a expiré. Reconnectez-vous pour archiver ou restaurer."
+      )).toBeVisible()
+      fireEvent.click(button)
+      expect(mocks.setContentTypeArchivedAction).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  test("does not claim sign-in has ended while the owner session is loading", () => {
+    mocks.useQuery.mockReturnValue(undefined)
+    renderPanel({ archived: null, starter: null })
+    expect(screen.queryByText("Your sign-in has ended. Sign in again to archive or restore.")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Loading lifecycle" })).not.toHaveAttribute("title", "Your sign-in has ended.")
+  })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

@@ -36,8 +36,9 @@ assert(
       ["localhost", "127.0.0.1"].includes(args[1])),
   "Usage: node scripts/check-public-routing-production.mjs [--hostname localhost|127.0.0.1]"
 )
-// localhost is intentional. With Next 16.3.3, --hostname 127.0.0.1 makes
+// localhost is intentional. With Next 16.4.6, --hostname 127.0.0.1 makes
 // NextURL's localhost-normalized rewrite differ from the router's origin.
+// https://github.com/vercel/next.js/issues/94745
 // The IP option retains the original failing reproduction for diagnosis.
 const hostname = args[1] ?? "localhost"
 const fixture = await mkdtemp(join(tmpdir(), "formulacms-public-routing-"))

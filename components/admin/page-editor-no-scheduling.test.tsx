@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { fireEvent, screen, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -70,9 +83,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => vi.fn(async () => true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock()
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -112,26 +128,24 @@ function page(status: Page["status"], extra: Partial<Page>): Page {
     status,
     createdAt: 100,
     updatedAt: 100,
-    content: { en: { title: "About", blocks: [] } },
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
     tags: [],
     createdBy: "owner-1",
     ...extra,
   } as Page
 }
 
-function publication() {
+function publication(status: Page["status"] = "published", locales = ["en"]) {
+  const published = status !== "draft"
   return {
     authority: "snapshot_active" as const,
     lifecycleGeneration: 3,
     sharedDraftGeneration: 4,
-    locales: [
-      {
-        locale: "en",
-        draftGeneration: 2,
-        publicGeneration: 1,
-        releaseGeneration: 1,
-      },
-    ],
+    locales: locales.map((locale) => ({
+      locale, draftGeneration: 2,
+      publicGeneration: published ? 1 : 0,
+      releaseGeneration: published ? 1 : 0,
+    })),
   }
 }
 
@@ -168,7 +182,7 @@ describe("PageEditor offers no Scheduling (FR2c row C)", () => {
         publication={publication()}
       />
     )
-    expect(view.container.querySelector("div.overflow-y-auto.p-6")).toHaveClass(
+    expect(view.container.querySelector("div.overflow-y-auto")).toHaveClass(
       "motion-safe:scroll-smooth"
     )
     expectNoScheduling()
@@ -301,13 +315,13 @@ describe("PageEditor shared header action semantics", () => {
         <PageEditor
           page={page(scenario.status, {
             content: {
-              en: { title: "About", blocks: [] },
-              fr: { title: "À propos", blocks: [] },
+              en: { title: "About", heading: headingDoc("About"), blocks: [] },
+              fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] },
             },
           })}
           hasStaging={scenario.staged}
           stagingUpdatedAt={scenario.staged ? 100 : undefined}
-          publication={publication()}
+          publication={publication(scenario.status, mocks.enabledLocales)}
           targetDraftLocale={privateDraft ? "fr" : undefined}
         />,
         { locale: scenario.locale }
@@ -431,7 +445,12 @@ describe("PageEditor shared header action semantics", () => {
       } else if (scenario.status === "archived") {
         fireEvent.keyDown(singleAction(copy.moreActions), { key: "Enter" })
         const menu = within(screen.getByRole("menu"))
-        expect(menu.getAllByRole("menuitem")).toHaveLength(1)
+        // Phone-only Copy opener (B190) comes first; sm and up show 2 items.
+        const [phoneCopy, ...items] = menu.getAllByRole("menuitem")
+        expect(phoneCopy).toHaveAccessibleName(copy.copyBetweenLocales)
+        expect(phoneCopy).toHaveClass("sm:hidden")
+        expect(items).toHaveLength(2)
+        expect(menu.getByRole("menuitem", { name: messages.pages.list.actions.moveToTrash })).toBeEnabled()
         expect(
           menu.getByRole("menuitem", { name: copy.unarchive })
         ).toBeEnabled()

@@ -1,7 +1,9 @@
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, useLayoutEffect } from "react"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 
 import { sampleFields, sampleStorageKey } from "./sim-sample-state"
@@ -521,3 +523,13 @@ test.each(["save-refused", "undo-refused", "undo-succeeds"] as const)(
     expect(applySpacingBatchAction).toHaveBeenCalledTimes(1)
   }
 )
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

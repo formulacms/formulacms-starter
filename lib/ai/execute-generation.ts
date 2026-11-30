@@ -1,3 +1,4 @@
+import { providerFailure, type ProviderIssue } from "./provider-errors"
 import { accountingOperation } from "./accounting-contract"
 import type { GenerationAccounting, AttemptSettlement } from "./accounting-contract"
 
@@ -8,14 +9,16 @@ export type ProviderAttemptSettlement = AttemptSettlement & {
   providerObservation?: {
     state: "ok" | "refused" | "unreachable"
     observedAt: number
+    startedAt?: number
+    issue?: ProviderIssue
+    statusCode?: number
   }
 }
 export interface ProviderGenerationAccounting extends GenerationAccounting {
   settle(request: ProviderAttemptSettlement): ReturnType<GenerationAccounting["settle"]>
 }
 
-/** A 403 stays AUTH_REQUIRED for the caller, but only a rejected credential
- * (see credentialRejected) marks the provider key as refused. */
+/** Request/model-specific refusals must not disable unrelated assistants. */
 export function providerHealthForError(error: GenerationError, raw?: unknown): "refused" | "unreachable" | undefined {
   if (error.category === "AUTH_REQUIRED") return credentialRejected(raw) ? "refused" : undefined
   if (error.category === "TIMEOUT" ||
@@ -72,6 +75,10 @@ const SAFE_ERROR_COPY: Record<
   QUOTA_EXHAUSTED: {
     message: "The selected AI provider has no available quota.",
     nextAction: "check-provider-quota",
+  },
+  MODEL_UNAVAILABLE: {
+    message: "This model is no longer available.",
+    nextAction: "choose-supported-input",
   },
   UNSUPPORTED_CAPABILITY: {
     message: "The selected model does not support the requested capability.",
@@ -147,11 +154,8 @@ function numberField(value: unknown, key: string): number | undefined {
 
 const KEY_REJECTION_CODES = new Set(["INVALID_API_KEY", "UNAUTHORIZED", "AUTHENTICATION_ERROR"])
 
-/** True for HTTP 401, or when the provider body the AI SDK parsed into
- * `APICallError.data.error` says the key itself is invalid: OpenAI and
- * OpenRouter `code` (invalid_api_key; OpenRouter may send a numeric 401),
- * Anthropic `type` (authentication_error). Any other 403 body, such as
- * permission_error or moderation, is not a key rejection. */
+/** Match the credential distinction used before provider health was widened:
+ * HTTP 401 or a parsed SDK credential code, never a generic 403 refusal. */
 function credentialRejected(error: unknown): boolean {
   if ((numberField(error, "statusCode") ?? numberField(error, "status")) === 401) return true
   const data = typeof error === "object" && error !== null ? (error as { data?: unknown }).data : undefined
@@ -221,7 +225,7 @@ export function normalizeGenerationError<T>(
   }
 
   const name = error instanceof Error ? error.name : ""
-  if (name === "AbortError") return makeGenerationError("TIMEOUT", context)
+  if (name === "AbortError" || name === "TimeoutError") return makeGenerationError("TIMEOUT", context)
 
   const message = errorMessageForClassification(error)
   const statusCode =
@@ -246,6 +250,10 @@ export function normalizeGenerationError<T>(
   ) {
     return makeGenerationError("QUOTA_EXHAUSTED", context)
   }
+  if (statusCode === 408 || statusCode === 504 ||
+      (statusCode !== undefined && statusCode >= 500 && providerFailure(error).issue === "timeout")) {
+    return makeGenerationError("TIMEOUT", context)
+  }
   if (statusCode === 429) {
     return makeGenerationError("RATE_LIMITED", context, {
       retryable: retryAfterMs !== undefined,
@@ -259,7 +267,7 @@ export function normalizeGenerationError<T>(
   ) {
     return makeGenerationError("INPUT_TOO_LARGE", context)
   }
-  if (statusCode === 400 || statusCode === 404 || statusCode === 422) {
+  if (statusCode === 400 || statusCode === 404 || statusCode === 412 || statusCode === 422) {
     return makeGenerationError("UNSUPPORTED_CAPABILITY", context)
   }
   if (statusCode !== undefined && statusCode >= 500 && statusCode <= 599) {
@@ -313,6 +321,7 @@ function preflight<T>(
     ) {
       throw makeGenerationError("UNSUPPORTED_CAPABILITY", context)
     }
+    if (entry.listed === "absent") throw makeGenerationError("MODEL_UNAVAILABLE", context)
     try {
       validateApiModelTuple(request.tuple, catalogFromEntries([entry]))
     } catch {
@@ -438,14 +447,17 @@ export async function executeGeneration<T>(
       const settle = async (
         outcome: "completed" | "failed" | "not-called",
         usage?: import("./execution-contract").GenerationUsage,
-        health?: "ok" | "refused" | "unreachable"
+        health?: "ok" | "refused" | "unreachable",
+        failure?: ReturnType<typeof providerFailure>
       ) => {
         const receipt = await accounting.settle({
           attemptKey,
           outcome,
           ...(usage ? { usage } : {}),
           ...(health && request.target.lane === "runtime" ? {
-            providerObservation: { state: health, observedAt: Date.now() },
+            providerObservation: { state: health, observedAt: Date.now(), startedAt,
+              ...(failure ? { issue: failure.issue, ...(failure.statusCode === undefined ? {} : { statusCode: failure.statusCode }) } : {}),
+            },
           } : {}),
         })
         if (receipt === null)
@@ -501,7 +513,14 @@ export async function executeGeneration<T>(
           const normalized = normalizeGenerationError(error, {
             request, attempts, timedOut, cancelled,
           })
-          await settle("failed", undefined, providerHealthForError(normalized, error))
+          const health = providerHealthForError(normalized, error)
+          // Keep the existing bounded retry in the same validated connection.
+          // Only its final availability failure disables subsequent runs.
+          const willRetry = normalized.retryable && attempts < MAX_GENERATION_ATTEMPTS &&
+            Date.now() - startedAt + (normalized.retryAfterMs ?? 0) < deadlineMs
+          await settle("failed", undefined,
+            health === "unreachable" && willRetry ? undefined : health,
+            providerFailure(error, request.target.provider))
           throw new ProviderAttemptFailure(normalized)
         }
         // This continuation survives losing the abort race. Late results still
@@ -515,7 +534,8 @@ export async function executeGeneration<T>(
       } catch (error) {
         if ((timedOut || cancelled) && admitted)
           await settle(called ? "failed" : "not-called", undefined,
-            called && timedOut && !cancelled ? "unreachable" : undefined)
+            called && timedOut && !cancelled ? "unreachable" : undefined,
+            called && timedOut && !cancelled ? { state: "unreachable", issue: "timeout" } : undefined)
         // Admission, accounting and post-response errors never enter provider
         // classification and therefore can never buy another attempt.
         if (!(error instanceof ProviderAttemptFailure)) throw error

@@ -10,7 +10,7 @@ export default async function PagesPage() {
 
   return (
     <div className="max-w-5xl space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">{t("heading")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -19,7 +19,7 @@ export default async function PagesPage() {
         </div>
         <Link
           href="/admin/pages/new"
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          className="inline-flex self-start shrink-0 items-center sm:self-auto gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
           <PlusCircle className="size-4" />
           {t("newContent")}

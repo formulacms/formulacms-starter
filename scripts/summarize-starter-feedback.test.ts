@@ -1,15 +1,28 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 import {
   buildFeedbackReport,
   writeFeedbackReport,
   type StarterFeedbackReport,
 } from "./summarize-starter-feedback"
+import { rmSync as removeTempDirectory } from "node:fs"
+
+// Own every fixture created in this file, including assertion/setup failures.
+const tempDirectories: string[] = []
+function trackTempDirectory(directory: string): string {
+  tempDirectories.push(directory)
+  return directory
+}
+afterAll(() => {
+  for (const directory of tempDirectories.splice(0).reverse()) {
+    removeTempDirectory(directory, { recursive: true, force: true })
+  }
+})
 
 function tempPath(name: string) {
-  return join(mkdtempSync(join(tmpdir(), "starter-feedback-")), name)
+  return join(trackTempDirectory(mkdtempSync(join(tmpdir(), "starter-feedback-"))), name)
 }
 
 describe("starter feedback summary", () => {

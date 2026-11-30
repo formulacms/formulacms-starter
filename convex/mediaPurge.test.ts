@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import {
   finishMediaUsageBackfill,
@@ -83,11 +84,11 @@ const heroBlock = (m: Stored): Block =>
     enabled: true,
     primary: {
       eyebrow: "E",
-      eyebrowLink: { type: "none" },
-      title: "Hero",
+      eyebrowLinkLabel: "About us",
+      eyebrowLink: { type: "external", url: "https://example.test/about" },
       description: JSON.stringify({
         type: "doc",
-        content: [{ type: "paragraph" }],
+        content: [{ type: "paragraph", content: [{ type: "text", text: "A view of the workshop." }] }],
       }),
       image: {
         storageId: m.storageId,
@@ -97,7 +98,7 @@ const heroBlock = (m: Stored): Block =>
         alt: "Hero",
       },
     },
-    items: [],
+    items: createSampleBlock("hero-with-image").items,
   }) as Block
 
 /** A rich-text body that shows the image the way the editor inserts it. */
@@ -404,6 +405,8 @@ describe("purge refusals", () => {
         name: "rich-page",
         where: "draft",
       })
+      // Purge's direct Trash setup must be undone before publishing a live reference.
+      await f.owner.mutation(api.cms.media.restore, { id: m.mediaId })
       await publish(f, pageId)
       // Publishing clears the working draft; the older version and the
       // current projection carry the image.
@@ -411,7 +414,8 @@ describe("purge refusals", () => {
         (await richRows(f, m.mediaId)).map((row) => row.sourceKind).sort()
       ).toEqual(["candidate", "current_public"])
       await saveBlocks(f, pageId, [])
-      ;[r] = await purge(f, [m.mediaId], { trash: false })
+      // Put the restored image back in Trash to exercise the in-use purge refusal.
+      ;[r] = await purge(f, [m.mediaId])
       expect(r?.detail?.uses.map((u) => u.where)).toEqual([
         "published",
         "older_version",
@@ -891,4 +895,112 @@ describe("review round 1 fixes", () => {
       expect(await exists(f, lone.mediaId)).toBe(true)
     }
   )
+})
+
+describe("B26 stale media picker admission", () => {
+  test("a trashed image in French content does not block an English-only save", blockProfile(PROFILE), async () => {
+    const f = await setup(), m = await media(f, "french-only.png")
+    await f.t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").unique())!
+      await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en", "fr"] })
+    })
+    const pageId = await f.owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "locale-media", title: "Locale media",
+      content: {
+        en: { title: "English", blocks: [] },
+        fr: { title: "Français", blocks: [heroBlock(m)] },
+      },
+    })
+    await trashMediaDirectly(f.t, m.mediaId)
+    const french = () => f.t.run(async (ctx) => ({
+      draft: await ctx.db.query("pageLocaleDrafts")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "fr"))
+        .unique(),
+      state: await ctx.db.query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "fr"))
+        .unique(),
+    }))
+    const before = await french()
+    // The French draft holds the image (the title is stored as rich text).
+    expect(JSON.stringify(before.draft?.content)).toContain(m.storageId)
+    const englishBefore = await gens(f, pageId)
+    await expect(saveBlocks(f, pageId, [])).resolves.toBeTruthy()
+    expect(await french()).toEqual(before)
+    expect((await gens(f, pageId)).locale.draftGeneration).toBe(englishBefore.locale.draftGeneration + 1)
+  })
+
+  test("restoring an older version with a now-trashed image refuses without writing anything", blockProfile(PROFILE), async () => {
+    const f = await setup(), m = await media(f, "old-version-trashed.png")
+    const pageId = await newPage(f, "old-version-trashed", [heroBlock(m)])
+    const older = await publish(f, pageId)
+    await saveBlocks(f, pageId, [])
+    const current = await publish(f, pageId)
+    expect(current.snapshotId).not.toBe(older.snapshotId)
+    await trashMediaDirectly(f.t, m.mediaId)
+    const g = await gens(f, pageId)
+    const effects = () => f.t.run(async (ctx) => {
+      const rows: Record<string, unknown[]> = {}
+      for (const table of Object.keys(schema.tables).sort())
+        rows[table] = await ctx.db.query(table as keyof typeof schema.tables).collect()
+      rows.scheduled = await ctx.db.system.query("_scheduled_functions").collect()
+      return rows
+    })
+    const before = await effects()
+    await expect(f.owner.mutation(api.cms.publication.restoreSnapshotAsDraft, {
+      pageId, locale: "en", snapshotId: older.snapshotId,
+      expectedDraftGeneration: g.locale.draftGeneration,
+      expectedSharedDraftGeneration: g.shared.generation,
+      expectedLifecycleGeneration: g.page.lifecycleGeneration,
+      expectedPublicGeneration: g.locale.publicGeneration,
+      expectedReleaseGeneration: g.locale.releaseGeneration,
+    })).rejects.toThrow("MEDIA_TRASHED")
+    expect(await effects()).toEqual(before)
+  })
+
+  test.each(["block", "card", "rich-text"] as const)(
+    "a trashed %s image refuses draft save and restores cleanly",
+    blockProfile(PROFILE),
+    async (kind) => {
+      const f = await setup(), m = await media(f, `trashed-${kind}.png`)
+      const pageId = await newPage(f, `stale-${kind}`, [])
+      await trashMediaDirectly(f.t, m.mediaId)
+      const save = async () => {
+        if (kind !== "card") return saveBlocks(f, pageId, [kind === "block" ? heroBlock(m) : richBlock(m.url)])
+        const g = await gens(f, pageId)
+        return f.owner.mutation(api.cms.publication.saveSharedDraft, {
+          pageId, expectedLifecycleGeneration: g.page.lifecycleGeneration,
+          expectedSharedDraftGeneration: g.shared.generation, cardImageMediaId: m.mediaId,
+        })
+      }
+      await expect(save()).rejects.toThrow("MEDIA_TRASHED")
+      await f.owner.mutation(api.cms.media.restore, { id: m.mediaId })
+      await expect(save()).resolves.toBeTruthy()
+    }
+  )
+
+  test("publish refuses directly trashed draft media without changing clocks", blockProfile(PROFILE), async () => {
+    const f = await setup(), m = await media(f, "trashed-at-publish.png")
+    const pageId = await newPage(f, "trashed-at-publish", [heroBlock(m)])
+    await trashMediaDirectly(f.t, m.mediaId)
+    const before = await gens(f, pageId)
+    await expect(publish(f, pageId)).rejects.toThrow("MEDIA_TRASHED")
+    expect(await gens(f, pageId)).toEqual(before)
+  })
+
+  test("block save prefers a live alias over an earlier trashed alias", blockProfile(PROFILE), async () => {
+    const f = await setup(), m = await media(f, "aliased.png")
+    await trashMediaDirectly(f.t, m.mediaId)
+    const liveId = await f.t.run(async (ctx) => {
+      const old = (await ctx.db.get("media", m.mediaId))!
+      return ctx.db.insert("media", {
+        storageId: old.storageId, url: old.url, filename: "live-alias.png",
+        size: old.size, mimeType: old.mimeType, uploadedAt: Date.now(),
+      })
+    })
+    const pageId = await newPage(f, "live-alias", [])
+    await expect(saveBlocks(f, pageId, [heroBlock(m)])).resolves.toBeTruthy()
+    const refs = await f.t.run((ctx) => ctx.db.query("pagePublicationMediaReferences")
+      .withIndex("by_pageId_and_sourceKind", (q) => q.eq("pageId", pageId)).take(20))
+    expect(refs.some((ref) => ref.mediaId === liveId)).toBe(true)
+  })
 })

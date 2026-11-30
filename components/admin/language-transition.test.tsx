@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { getFunctionName } from "convex/server"
 import { ConvexError } from "convex/values"
@@ -7,6 +7,8 @@ import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import LanguagesSettingsPage from "@/app/(core)/admin/(authenticated)/settings/languages/page"
 import { LanguageTransition } from "./language-transition"
+import { blockProfile } from "@/test-utils/block-profile"
+import { PublishReadinessReason, publishBlockerParityCases } from "@/test-utils/publish-blocker-parity"
 
 // F09 contract proof rows 30 (workflow UI), 10 and 11 (UI parts).
 
@@ -1059,6 +1061,37 @@ describe("language change workflow", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
   })
 
+  test.each((["en", "fr"] as const).flatMap((locale) =>
+    (["publish", "slug", "unknown"] as const).map((kind) => ({ locale, kind }))
+  ))("$locale Prepare explains a $kind refusal with production copy", blockProfile(["hero-with-image"]), async ({ locale, kind }) => {
+    const messages = locale === "fr" ? fr : en
+    const item = publishBlockerParityCases.find((entry) => entry.locale === locale && entry.kind === "text")!.item
+    const error = kind === "publish"
+      ? new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
+      : new ConvexError(kind === "slug" ? "SLUG_REQUIRED" : "UNKNOWN_LANGUAGE_ERROR")
+    mocks.queries.set("cms/language:getLanguageState", languageState({ transition: transition() }))
+    mocks.paginated = [pageRow({ confirmed: true })]
+    mutation("cms/language:prepareTargetPage").mockRejectedValueOnce(error)
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+        <LanguageTransition />
+        <PublishReadinessReason item={item} />
+      </NextIntlClientProvider>
+    )
+    const readiness = screen.getByTestId("readiness-reason").textContent
+    expect(readiness).toContain(" › ")
+    const expected = kind === "publish" ? readiness : kind === "slug"
+      ? locale === "fr"
+        ? "Donnez une adresse à cette page, puis préparez-la de nouveau."
+        : "Give this page an address, then prepare it again."
+      : messages.settings.languages.errors.generic
+    fireEvent.click(screen.getByRole("button", { name: messages.settings.languages.page.prepare }))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expected))
+    expect(mutation("cms/language:prepareTargetPage")).toHaveBeenCalledWith({
+      transitionId: "transition1", pageId: "page1", expectedPageGeneration: 4,
+    })
+  })
+
   test("refusal codes become plain-language messages", async () => {
     mocks.queries.set("cms/language:getLanguageState", languageState())
     mutation("cms/language:startLanguageTransition").mockRejectedValue(
@@ -1104,3 +1137,8 @@ describe("language change workflow", () => {
     )
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

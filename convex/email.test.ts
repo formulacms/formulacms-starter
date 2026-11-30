@@ -88,6 +88,10 @@ async function withEmailEnv<T>(
 
 async function seedOwner(t: ReturnType<typeof makeTest>) {
   await seedCommunityOwner(t, ownerIdentity)
+  await t.run((ctx) => ctx.db.insert("cmsModuleState", {
+    key: "owner", configurationVersion: 1,
+    enabledModules: ["email", "smtp", "resend"].map((moduleId) => ({moduleId, configVersion: 1, enabledAt: 1})),
+  }))
   // The owner test email goes to the stored notification email (ADR-0056 rule 5).
   await t.run(async (ctx) => {
     const owner = await ctx.db.query("cmsOwner").unique()
@@ -250,6 +254,8 @@ describe("email settings", () => {
   test("keeps stored SMTP credentials outside the successor delivery path", async () => {
     await withEmailEnv({}, async () => {
       const t = makeTest()
+      await t.run((ctx) => ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1,
+        enabledModules: [{moduleId: "email", configVersion: 1, enabledAt: 1}]}))
 
       await t.run(async (ctx) => {
         await ctx.db.insert("emailSettings", {
@@ -290,6 +296,8 @@ describe("email settings", () => {
   test("returns non-delivery instead of opening the configured SMTP path", async () => {
     await withEmailEnv({ SMTP_HOST: "127.0.0.1" }, async () => {
       const t = makeTest()
+      await t.run((ctx) => ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1,
+        enabledModules: [{moduleId: "email", configVersion: 1, enabledAt: 1}]}))
       const queued = await t.mutation(internal.email.enqueueDelivery, {
         consumer: {
           kind: "owner_test",
@@ -316,6 +324,8 @@ describe("email settings", () => {
 
   test("deduplicates the same stable event key and rejects conflicting reuse", async () => {
     const t = makeTest()
+      await t.run((ctx) => ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1,
+        enabledModules: [{moduleId: "email", configVersion: 1, enabledAt: 1}]}))
     const request = {
       consumer: { kind: "password_recovery" as const },
       idempotencyKey: "password_recovery:stable-event",
@@ -472,7 +482,7 @@ describe("email settings", () => {
     })
   })
 
-  test("requires sign-in before sending an operational alert test", async () => {
+  test("requires sign-in before sending a test email", async () => {
     const t = makeTest()
     await seedOwner(t)
 
@@ -548,7 +558,7 @@ describe("email settings", () => {
           status: "disabled",
         })
         await expect(
-          asOwner.mutation(api.email.enableEmailProvider, {
+          asOwner.mutation(api.email.selectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -653,7 +663,7 @@ describe("email settings", () => {
       await seedOwner(t)
       const asOwner = t.withIdentity(ownerIdentity)
       await asOwner.mutation(api.email.saveEmailProviderConfiguration, SENDER)
-      await asOwner.mutation(api.email.enableEmailProvider, { providerId })
+      await asOwner.mutation(api.email.selectEmailProvider, { providerId })
       const runId = await queueOwnerTest(t, asOwner)
       return { t, asOwner, runId }
     }
@@ -662,7 +672,7 @@ describe("email settings", () => {
       await frozen(async () => {
         const { t, asOwner, runId } = await enabledWithQueuedTest()
         await expect(
-          asOwner.mutation(api.email.disableEmailProvider, {
+          asOwner.mutation(api.email.deselectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -689,7 +699,7 @@ describe("email settings", () => {
       await frozen(async () => {
         const { t, asOwner, runId } = await enabledWithQueuedTest("smtp")
         await expect(
-          asOwner.mutation(api.email.enableEmailProvider, {
+          asOwner.mutation(api.email.selectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -713,11 +723,11 @@ describe("email settings", () => {
     test("disable then enable of the same provider: the late result activates nothing", async () => {
       await frozen(async () => {
         const { t, asOwner, runId } = await enabledWithQueuedTest()
-        await asOwner.mutation(api.email.disableEmailProvider, {
+        await asOwner.mutation(api.email.deselectEmailProvider, {
           providerId: "resend",
         })
         await expect(
-          asOwner.mutation(api.email.enableEmailProvider, {
+          asOwner.mutation(api.email.selectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -873,7 +883,7 @@ describe("email settings", () => {
       const asOwner = t.withIdentity(ownerIdentity)
 
       await expect(
-        asOwner.mutation(api.email.enableEmailProvider, {
+        asOwner.mutation(api.email.selectEmailProvider, {
           providerId: "resend",
         })
       ).resolves.toEqual({
@@ -899,7 +909,7 @@ describe("email settings", () => {
 
       const enabled = await readProviderRow(t)
       await expect(
-        asOwner.mutation(api.email.enableEmailProvider, {
+        asOwner.mutation(api.email.selectEmailProvider, {
           providerId: "resend",
         })
       ).resolves.toEqual({
@@ -965,7 +975,7 @@ describe("email settings", () => {
     })
   })
 
-  test("rows written before the change keep their meaning", async () => {
+  test("old active rows without accepted evidence require a new test", async () => {
     await withEmailEnv({ RESEND_API_KEY: "test-resend-key" }, async () => {
       const t = makeTest()
       await seedOwner(t)
@@ -1015,6 +1025,7 @@ describe("email settings", () => {
             state: "provider_accepted",
             activationReceiptId: receiptId,
             receiptExpiresAt: now + 60_000,
+            startedAt: now,
             updatedAt: now,
           },
           updatedAt: now,
@@ -1049,7 +1060,7 @@ describe("email settings", () => {
       ).toBeNull()
       expect((await readProviderRow(t))?.lastTest).toBeUndefined()
 
-      // An active row reads as enabled and active, and still sends.
+      // A historical active flag alone is not accepted-test evidence.
       await t.run(async (ctx) => {
         const row = await ctx.db.query("emailProviderState").unique()
         await ctx.db.patch("emailProviderState", row!._id, {
@@ -1060,13 +1071,12 @@ describe("email settings", () => {
         asOwner.query(api.email.getEmailProviderSettings, {})
       ).resolves.toMatchObject({
         enabledProviderId: "resend",
-        activeProviderId: "resend",
+        activeProviderId: null,
       })
       await expect(
         t.query(internal.email.getResolvedSettings, {})
       ).resolves.toMatchObject({
-        provider: "resend",
-        fromAddress: "sender@example.test",
+        provider: "console",
       })
     })
   })
@@ -1079,7 +1089,7 @@ describe("email settings", () => {
         await seedOwner(t)
         const asOwner = t.withIdentity(ownerIdentity)
         await asOwner.mutation(api.email.saveEmailProviderConfiguration, SENDER)
-        await asOwner.mutation(api.email.enableEmailProvider, {
+        await asOwner.mutation(api.email.selectEmailProvider, {
           providerId: "resend",
         })
         await asOwner.action(api.email.sendTestEmail, {})
@@ -1092,7 +1102,7 @@ describe("email settings", () => {
         })
 
         await expect(
-          asOwner.mutation(api.email.disableEmailProvider, {
+          asOwner.mutation(api.email.deselectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -1114,7 +1124,7 @@ describe("email settings", () => {
 
         // Enabling again starts inactive: nothing is sent yet.
         await expect(
-          asOwner.mutation(api.email.enableEmailProvider, {
+          asOwner.mutation(api.email.selectEmailProvider, {
             providerId: "resend",
           })
         ).resolves.toEqual({
@@ -1157,7 +1167,8 @@ describe("email settings", () => {
         lastTest: {
           providerId: "resend",
           configurationVersion: 4,
-          state: "queued",
+          state: "provider_accepted",
+          startedAt: now,
           updatedAt: now,
         },
         updatedAt: now,
@@ -1173,16 +1184,16 @@ describe("email settings", () => {
           name: "Someone",
           email: "someone@example.com",
         })
-        .mutation(api.email.disableEmailProvider, { providerId: "resend" })
+        .mutation(api.email.deselectEmailProvider, { providerId: "resend" })
     ).rejects.toThrow("CMS_OWNER_REQUIRED")
     await expect(
-      t.mutation(api.email.disableEmailProvider, { providerId: "resend" })
+      t.mutation(api.email.deselectEmailProvider, { providerId: "resend" })
     ).rejects.toThrow("UNAUTHENTICATED")
     expect(await readProviderRow(t)).toEqual(before)
 
     // Another provider is the enabled one: the call writes nothing.
     await expect(
-      asOwner.mutation(api.email.disableEmailProvider, { providerId: "smtp" })
+      asOwner.mutation(api.email.deselectEmailProvider, { providerId: "smtp" })
     ).resolves.toEqual({
       enabledProviderId: "resend",
       configurationVersion: 4,
@@ -1191,7 +1202,7 @@ describe("email settings", () => {
     expect(await readProviderRow(t)).toEqual(before)
 
     await expect(
-      asOwner.mutation(api.email.disableEmailProvider, {
+      asOwner.mutation(api.email.deselectEmailProvider, {
         providerId: "resend",
       })
     ).resolves.toEqual({
@@ -1209,7 +1220,7 @@ describe("email settings", () => {
 
     // Already disabled: no write and no version change.
     await expect(
-      asOwner.mutation(api.email.disableEmailProvider, {
+      asOwner.mutation(api.email.deselectEmailProvider, {
         providerId: "resend",
       })
     ).resolves.toEqual({
@@ -1225,7 +1236,7 @@ describe("email settings", () => {
     await expect(
       empty
         .withIdentity(ownerIdentity)
-        .mutation(api.email.disableEmailProvider, { providerId: "resend" })
+        .mutation(api.email.deselectEmailProvider, { providerId: "resend" })
     ).resolves.toEqual({
       enabledProviderId: null,
       configurationVersion: 0,
@@ -1252,7 +1263,7 @@ describe("email settings", () => {
       await seedOwner(t)
       const asOwner = t.withIdentity(ownerIdentity)
       await asOwner.mutation(api.email.saveEmailProviderConfiguration, SENDER)
-      await asOwner.mutation(api.email.enableEmailProvider, {
+      await asOwner.mutation(api.email.selectEmailProvider, {
         providerId: "smtp",
       })
       return asOwner
@@ -1320,7 +1331,7 @@ describe("email settings", () => {
             })
           ).rejects.toThrow("CMS_EMAIL_PROVIDER_MIGRATION_REQUIRED")
           await expect(
-            asOwner.mutation(api.email.enableEmailProvider, {
+            asOwner.mutation(api.email.selectEmailProvider, {
               providerId: "smtp",
             })
           ).rejects.toThrow("CMS_EMAIL_PROVIDER_MIGRATION_REQUIRED")
@@ -1389,7 +1400,7 @@ describe("email settings", () => {
           fromAddress: "sender@example.test",
         })
         await expect(
-          asOwner.mutation(api.email.disableEmailProvider, {
+          asOwner.mutation(api.email.deselectEmailProvider, {
             providerId: "smtp",
           })
         ).resolves.toMatchObject({ status: "disabled" })
@@ -1512,7 +1523,8 @@ describe("email settings", () => {
               lastTest: {
                 providerId: "resend",
                 configurationVersion: 3,
-                state: "queued",
+                state: "provider_accepted",
+                startedAt: now,
                 updatedAt: now,
               },
               updatedAt: now,
@@ -1523,7 +1535,7 @@ describe("email settings", () => {
           ).resolves.toMatchObject({ provider: "resend" })
 
           await expect(
-            asOwner.mutation(api.email.enableEmailProvider, {
+            asOwner.mutation(api.email.selectEmailProvider, {
               providerId: "smtp",
             })
           ).resolves.toEqual({
@@ -1604,7 +1616,7 @@ describe("email settings", () => {
           await asOwner.mutation(api.email.saveEmailProviderConfiguration, {
             senderAddress: "sender@example.test",
           })
-          await asOwner.mutation(api.email.enableEmailProvider, {
+          await asOwner.mutation(api.email.selectEmailProvider, {
             providerId: "resend",
           })
           const configured = await asOwner.query(
@@ -1616,6 +1628,36 @@ describe("email settings", () => {
         }
       )
     })
+  })
+
+  test.each(["pending", "sent", "failed"] as const)("a late older send cannot replace the current %s result", async (currentStatus) => {
+    const t = makeTest()
+    const currentRun = "run-current-contact" as RunId
+    const olderRun = "run-older-contact" as RunId
+    const submissionId = await t.run((ctx) => ctx.db.insert("formSubmissions", {
+      form: "contact", payload: { name: "Ada", email: "ada@example.test", message: "Please send details." },
+      notifyStatus: "pending", notifyAttempts: 0, notifyRunId: currentRun,
+      schemaVersion: 1, createdAt: Date.now(),
+    }))
+    const events = await t.run(async (ctx) => {
+      const ids = []
+      for (const [runId, attempts] of [[olderRun, 3], [currentRun, 1]] as const) {
+        ids.push(await ctx.db.insert("emailDeliveryEvents", {
+          consumer: { kind: "contact", submissionId }, idempotencyKey: `contact:${submissionId}:${runId}`,
+          messageFingerprint: "a".repeat(64), message: { to: "owner@example.test", subject: "Contact", text: "Private message" },
+          state: "queued", providerId: "resend", runId, attempts,
+          createdAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 60_000,
+        }))
+      }
+      return ids
+    })
+    if (currentStatus !== "pending") {
+      await deliver(t, currentRun, currentStatus === "sent" ? acceptedBy("resend") : { state: "failed", providerId: "resend", reason: "provider_rejected" })
+    }
+    const current = await t.run((ctx) => ctx.db.get("formSubmissions", submissionId))
+    await deliver(t, olderRun, currentStatus === "sent" ? { state: "failed", providerId: "resend", reason: "provider_rejected" } : acceptedBy("resend"))
+    expect(await t.run((ctx) => ctx.db.get("formSubmissions", submissionId))).toEqual(current)
+    expect((await t.run((ctx) => ctx.db.get("emailDeliveryEvents", events[0]!)))?.message).toBeUndefined()
   })
 
   test("clears message content and projects unknown contact delivery as failed", async () => {

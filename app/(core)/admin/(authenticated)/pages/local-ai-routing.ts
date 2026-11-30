@@ -1,16 +1,20 @@
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
+import { ConvexError } from "convex/values"
+import { localToolRecovery } from "@/lib/assistant-readiness"
 import type { TaskProfile } from "@/lib/ai/execution-contract"
 import { isLocalToolRequest } from "@/lib/local-request"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import {
   LOCAL_TOOL_ASSISTANT_TASKS,
+  LOCAL_TOOL_ASSISTANTS,
   localToolChoicesOf,
+  localToolProviderView,
   readDevAiSelection,
   resolveDevAiTaskSelection,
   type DevAiChoice,
   type DevAiTaskEffectiveSelection,
   type LocalToolAssistant,
-  type LocalToolChoice,
+  type LocalToolPreference,
 } from "@/scripts/lib/dev-ai-selection"
 
 // The one place that turns the saved local AI selection into a route
@@ -89,16 +93,24 @@ export async function loadLocalAiRouteResolver(): Promise<ResolveLocalAiRoute> {
   }
   const selection = readDevAiSelection()
   const choices = localToolChoicesOf(selection)
+  const incomplete = LOCAL_TOOL_ASSISTANTS.filter((id) => choices[id]?.model === "")
+  const models = incomplete.length ? (await import("@/scripts/lib/local-tool-models")).peekLocalToolModels() : undefined
   return (profile) => {
+    const missing = incomplete.find((id) => (LOCAL_TOOL_ASSISTANT_TASKS[id] as readonly string[]).includes(profile))
+    const preference = missing && choices[missing]
+    if (preference && models) throw new ConvexError({
+      code: "AI_ASSISTANT_SETUP_REQUIRED",
+      recovery: localToolRecovery(preference.engine, localToolProviderView(models[preference.engine].checks)),
+    })
     const assistant = localToolAssistantOf(profile)
     return assistant
-      ? (choices[assistant] ?? PRODUCTION_ROUTE)
+      ? (choices[assistant] as DevAiTaskEffectiveSelection | undefined ?? PRODUCTION_ROUTE)
       : resolveDevAiTaskSelection(selection, profile)
   }
 }
 
 /** Writing and Translation: the two assistants with whole-page jobs. */
-export type PageAiAssistant = Extract<LocalToolAssistant, "writing" | "translation">
+export type PageAiAssistant = Extract<LocalToolAssistant, "pageCreator" | "writing" | "translation">
 
 /**
  * The local tool that Settings › AI chose for Writing or Translation, or null
@@ -111,7 +123,7 @@ export type PageAiAssistant = Extract<LocalToolAssistant, "writing" | "translati
  */
 export async function loadLocalToolChoice(
   assistant: PageAiAssistant
-): Promise<LocalToolChoice | null> {
+): Promise<LocalToolPreference | null> {
   if (!isLocalDevelopment()) return null
   await requireInstallationOwner()
   if (!(await isLocalToolRequest())) throw new LocalToolRefusedError()
@@ -119,20 +131,31 @@ export async function loadLocalToolChoice(
 }
 
 /**
- * Route data of the Writing and Translation slots. `{ engine }`: the owner on
- * this computer, and the local tool that runs the assistant, or null for its
- * API service. `null`: not this computer (or not local development, not the
+ * Route data of the Writing and Translation slots: the saved local tool and
+ * its observed connection/model readiness, or a null engine for its API service.
+ * `null`: not this computer (or not local development, not the
  * owner, a malformed file); the file is not read for another device. The
  * screen then takes the API path, which Convex refuses while the assistant's
  * local tool marker is set, and shows why.
  */
 export async function loadLocalToolEngine(
   assistant: PageAiAssistant
-): Promise<{ readonly engine: LocalToolChoice["engine"] | null } | null> {
+): Promise<{ readonly engine: LocalToolPreference["engine"] | null; readonly modelRequired?: boolean; readonly ready?: boolean; readonly status?: string; readonly modelsReady?: boolean } | null> {
   if (!isLocalDevelopment()) return null
   try {
     const choice = await loadLocalToolChoice(assistant)
-    return { engine: choice?.engine ?? null }
+    if (!choice) return { engine: null }
+    const { resolveLocalBlockCreatorReadiness } = await import("@/lib/ai/local-block-creator-readiness.server")
+    const readiness = await resolveLocalBlockCreatorReadiness({
+      engine: choice.engine, model: choice.model, effort: choice.effort || undefined,
+    })
+    return {
+      engine: choice.engine,
+      ...(choice.model === "" ? { modelRequired: true } : {}),
+      ready: readiness.ready,
+      status: readiness.status,
+      modelsReady: readiness.modelsReady,
+    }
   } catch {
     return null
   }

@@ -3,7 +3,10 @@
 // tree after every test so component tests stay isolated.
 import "@testing-library/jest-dom/vitest"
 import { afterAll, afterEach, vi } from "vitest"
-import { cleanup } from "@testing-library/react"
+import { cleanup, configure } from "@testing-library/react"
+
+// Owner wait limit (2026-11-28): 5 seconds; this is not the B309 fix.
+configure({ asyncUtilTimeout: 5000 })
 
 // Capture the real timer before individual tests can install fake timers.
 const realSetTimeout = globalThis.setTimeout

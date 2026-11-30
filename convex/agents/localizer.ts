@@ -392,6 +392,7 @@ const translatableLeafValidator = v.object({
 export const localizePage = action({
   args: {
     title: v.string(),
+    heading: v.optional(v.string()),
     metaTitle: v.optional(v.string()),
     metaDescription: v.optional(v.string()),
     blocks: v.array(blockValidator),
@@ -405,6 +406,7 @@ export const localizePage = action({
   },
   returns: v.object({
     title: v.string(),
+    heading: v.optional(v.string()),
     metaTitle: v.optional(v.string()),
     metaDescription: v.optional(v.string()),
     blocks: v.array(blockValidator),
@@ -415,6 +417,7 @@ export const localizePage = action({
     args
   ): Promise<{
     title: string
+    heading?: string
     metaTitle?: string
     metaDescription?: string
     blocks: Block[]
@@ -451,6 +454,7 @@ export const localizePage = action({
         const translated = await translatePageContent(
           {
             title: args.title,
+            ...(args.heading !== undefined ? { heading: args.heading } : {}),
             ...(args.metaTitle !== undefined
               ? { metaTitle: args.metaTitle }
               : {}),

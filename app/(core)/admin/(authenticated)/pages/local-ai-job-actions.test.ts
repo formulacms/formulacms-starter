@@ -10,8 +10,10 @@ const mocks = vi.hoisted(() => ({
   isLocalToolRequest: vi.fn(),
   readDevAiSelection: vi.fn(),
   fetchAuthMutation: vi.fn(),
+  fetchAuthQuery: vi.fn(),
   startLocalJobRunner: vi.fn(),
   runPageOutlineLocally: vi.fn(),
+  peekLocalToolModels: vi.fn(),
 }))
 
 vi.mock("server-only", () => ({}))
@@ -29,8 +31,10 @@ vi.mock("@/scripts/lib/dev-ai-selection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/scripts/lib/dev-ai-selection")>()),
   readDevAiSelection: mocks.readDevAiSelection,
 }))
+vi.mock("@/scripts/lib/local-tool-models", () => ({ peekLocalToolModels: mocks.peekLocalToolModels }))
 vi.mock("@/lib/auth/server", () => ({
   fetchAuthMutation: mocks.fetchAuthMutation,
+  fetchAuthQuery: mocks.fetchAuthQuery,
 }))
 vi.mock("@/lib/ai/local-job-runner", () => ({
   startLocalJobRunner: mocks.startLocalJobRunner,
@@ -52,29 +56,31 @@ const WRITING = { engine: "codex", model: "gpt-6.1-terra", effort: "low" } as co
 const JOB = "job-1" as Id<"aiJobs">
 const WRITE_INPUT = {
   kind: "write",
+  pageType: "page",
   brief: "About us",
   locale: "en",
   meta: { title: "About", slug: "about", metaTitle: "About", metaDescription: "Us" },
   rows: [{ blockType: "hero", purpose: "Intro" }],
 } as const
 
-const selection = (writing?: typeof WRITING) => ({
+const selection = (writing?: { engine: "codex" | "claude"; model: string; effort: string }) => ({
   version: 3,
   engine: "openrouter",
   ...(writing
-    ? { tasks: { "editorial-copy": writing, "structured-outline-meta": writing } }
+    ? { tasks: { "page-creation": writing, "editorial-copy": writing, "structured-outline-meta": writing } }
     : {}),
 })
 
 const actions = [
   ["startLocalPageJob", () => startLocalPageJob(WRITE_INPUT as never)],
   ["resumeLocalPageJob", () => resumeLocalPageJob(JOB, "write")],
-  ["generatePageOutlineLocal", () => generatePageOutlineLocal({ brief: "About us", locale: "en" })],
+  ["generatePageOutlineLocal", () => generatePageOutlineLocal({ pageType: "page", brief: "About us", locale: "en" })],
 ] as const
 
 const nothingRan = () => {
   expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
   expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+  expect(mocks.fetchAuthQuery).not.toHaveBeenCalled()
   expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
   expect(mocks.runPageOutlineLocally).not.toHaveBeenCalled()
 }
@@ -85,9 +91,11 @@ beforeEach(() => {
   mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
   mocks.isLocalToolRequest.mockResolvedValue(true)
   mocks.readDevAiSelection.mockReturnValue(selection(WRITING))
+  mocks.peekLocalToolModels.mockReturnValue({ claude: { models: [] }, codex: { models: [] } })
   mocks.fetchAuthMutation.mockImplementation(async (reference: unknown) =>
     getFunctionName(reference as never) === "cms/aiLocalJobs:startLocalPageJob" ? JOB : null
   )
+  mocks.fetchAuthQuery.mockResolvedValue({ ...WRITING, outputContract: "page-creator" })
   mocks.startLocalJobRunner.mockResolvedValue(undefined)
   mocks.runPageOutlineLocally.mockResolvedValue({ title: "About", outline: [] })
 })
@@ -152,6 +160,24 @@ describe("startLocalPageJob", () => {
     expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
   })
 
+  // Review 9 P2: the archived-block refusal survives the Server Action boundary.
+  test("an archived block comes back as its refusal value; no runner starts", async () => {
+    mocks.fetchAuthMutation.mockRejectedValue(new ConvexError("BLOCK_TYPE_ARCHIVED"))
+    await expect(startLocalPageJob(WRITE_INPUT as never)).resolves.toEqual({ ok: false, refusal: "BLOCK_TYPE_ARCHIVED" })
+    expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
+  })
+
+  // M-G5: a language removed in another tab survives the boundary as its code.
+  test.each([
+    ["write", WRITE_INPUT],
+    ["translation", { kind: "translation", pageId: "p", sourceLocale: "en", targetLocale: "fr" }],
+  ] as const)("%s: a language that is not enabled comes back as its refusal value; no runner starts", async (_kind, input) => {
+    mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: { "page-creation": WRITING, "brand-translation": WRITING } })
+    mocks.fetchAuthMutation.mockRejectedValue(new ConvexError("LOCALE_NOT_ENABLED"))
+    await expect(startLocalPageJob(input as never)).resolves.toEqual({ ok: false, refusal: "LOCALE_NOT_ENABLED" })
+    expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
+  })
+
   test("any other failure throws", async () => {
     mocks.fetchAuthMutation.mockRejectedValue(new Error("network"))
     await expect(startLocalPageJob(WRITE_INPUT as never)).rejects.toThrow("network")
@@ -186,15 +212,15 @@ describe("resumeLocalPageJob", () => {
 
 describe("generatePageOutlineLocal", () => {
   test("runs the outline step on Writing's choice", async () => {
-    await expect(generatePageOutlineLocal({ brief: "About us", locale: "en" })).resolves.toEqual({
+    await expect(generatePageOutlineLocal({ pageType: "page", brief: "About us", locale: "en" })).resolves.toEqual({
       ok: true,
       value: { title: "About", outline: [] },
     })
-    expect(mocks.runPageOutlineLocally).toHaveBeenCalledWith({ brief: "About us", locale: "en" }, WRITING)
+    expect(mocks.runPageOutlineLocally).toHaveBeenCalledWith({ pageType: "page", brief: "About us", locale: "en" }, WRITING)
   })
 
   test("an over-long brief is refused before any check or run", async () => {
-    await expect(generatePageOutlineLocal({ brief: "x".repeat(2_001), locale: "en" })).rejects.toThrow("Brief too long.")
+    await expect(generatePageOutlineLocal({ pageType: "page", brief: "x".repeat(2_001), locale: "en" })).rejects.toThrow("Brief too long.")
     nothingRan()
   })
 
@@ -203,8 +229,53 @@ describe("generatePageOutlineLocal", () => {
     mocks.runPageOutlineLocally.mockRejectedValueOnce(
       makeSubscriptionCliError("UNSUPPORTED_CAPABILITY", { selected, attempts: 0, phase: "page-fill" })
     )
-    await expect(generatePageOutlineLocal({ brief: "About us", locale: "en" })).rejects.toMatchObject({
+    await expect(generatePageOutlineLocal({ pageType: "page", brief: "About us", locale: "en" })).rejects.toMatchObject({
       category: "UNSUPPORTED_CAPABILITY",
     })
   })
+})
+
+test.each(actions.filter(([name]) => name !== "resumeLocalPageJob"))("%s returns removed-model recovery before any local job, runner or generation", async (_name, work) => {
+  mocks.peekLocalToolModels.mockReturnValue({ claude: { models: [] }, codex: { checks: { genuine: true }, models: [] } })
+  await expect(work()).resolves.toEqual({ ok: false, refusal: "AI_MODEL_NO_LONGER_AVAILABLE" })
+  expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+  expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
+  expect(mocks.runPageOutlineLocally).not.toHaveBeenCalled()
+})
+
+test("a removed-model outline refusal survives Server Action serialization as a stable value", async () => {
+  mocks.runPageOutlineLocally.mockRejectedValueOnce({ category: "MODEL_UNAVAILABLE" })
+  await expect(generatePageOutlineLocal({ pageType: "page", brief: "Fixture", locale: "en" })).resolves.toEqual({ ok: false, refusal: "AI_MODEL_NO_LONGER_AVAILABLE" })
+})
+
+// Batch3p: catalog admission follows the frozen route, before rotating the lease.
+test.each(["write", "translation"] as const)("Resume %s validates frozen A while the current B is gone", async kind => {
+  const current = { ...WRITING, model: "gpt-6.2-gone" }
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: { "page-creation": current, "brand-translation": current } })
+  mocks.peekLocalToolModels.mockReturnValue({ claude: { models: [] }, codex: { checks: { genuine: true }, models: [{ model: WRITING.model }] } })
+  await expect(resumeLocalPageJob(JOB, kind)).resolves.toEqual({ ok: true, value: null })
+  expect(mocks.fetchAuthQuery).toHaveBeenCalledWith(expect.anything(), { jobId: JOB, kind })
+  expect(mocks.fetchAuthMutation).toHaveBeenCalledOnce()
+  expect(mocks.startLocalJobRunner).toHaveBeenCalledOnce()
+})
+
+test("Resume refuses removed frozen A even when the current B is listed", async () => {
+  const current = { ...WRITING, model: "gpt-6.2-current" }
+  mocks.readDevAiSelection.mockReturnValue(selection(current))
+  mocks.peekLocalToolModels.mockReturnValue({ claude: { models: [] }, codex: { checks: { genuine: true }, models: [{ model: current.model }] } })
+  await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: false, refusal: "AI_MODEL_NO_LONGER_AVAILABLE" })
+  expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+  expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
+})
+
+
+test.each([false, true])("Resume chooses the authenticated job's Writing/Page creator mark=%s", async (marked) => {
+  mocks.fetchAuthQuery.mockResolvedValue({ ...WRITING, ...(marked ? { outputContract: "page-creator" } : {}) })
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: marked ? { "page-creation": WRITING } : { "editorial-copy": WRITING, "structured-outline-meta": WRITING } })
+  await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: true, value: null })
+  mocks.fetchAuthMutation.mockClear()
+  mocks.startLocalJobRunner.mockClear()
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: marked ? { "editorial-copy": WRITING } : { "page-creation": WRITING } })
+  await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: false, refusal: "LOCAL_TOOL_NOT_CHOSEN" })
+  expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
 })

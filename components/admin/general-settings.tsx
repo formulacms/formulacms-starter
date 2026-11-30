@@ -8,7 +8,7 @@ import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { toast } from "sonner"
-import { Copy, Globe, ImagePlus, X } from "lucide-react"
+import { Copy, Globe, ImagePlus, Loader2, Save, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
@@ -21,12 +21,13 @@ import {
 } from "@/components/ui/tooltip"
 import { getLocaleDisplayName } from "@/lib/i18n/config"
 import { readSiteDescription } from "@/lib/i18n/site-description"
-import { hasSiteAddressScheme } from "@/lib/site-address"
+import { siteAddressError } from "@/lib/site-address"
 import Image from "next/image"
 import { MediaPicker } from "./media-picker"
 import { PublicSiteUpdatesRow } from "./public-site-updates-row"
 import { RevalidationDiagnostics } from "./revalidation-diagnostics"
 import { useModuleGate } from "./admin-module-state-provider"
+import { PinnedPageHeader } from "./pinned-page-header"
 
 /**
  * The existing Tooltip around the tab: hover and keyboard focus show the text
@@ -71,22 +72,6 @@ type Draft = {
 
 const BRAND_VOICE_MAX = 400
 
-/** Empty means no address; anything else must be a full http(s) address. */
-function isSiteAddressValid(value: string): boolean {
-  if (value === "") return true
-  const siteUrl = value.trim()
-  if (!hasSiteAddressScheme(siteUrl)) return false
-  try {
-    const url = new URL(siteUrl)
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.hostname !== ""
-    )
-  } catch {
-    return false
-  }
-}
-
 function isSiteUrlRefusal(error: unknown): boolean {
   if (!(error instanceof ConvexError)) return false
   const data: unknown = error.data
@@ -113,6 +98,7 @@ export function GeneralSettings() {
   const displayError = useCaughtError()
   const t = useTranslations("settings.general")
   const tCommon = useTranslations("settings.common")
+  const tEditor = useTranslations("editor.page")
   const tErrors = useTranslations("caughtErrors")
   const settings = useQuery(api.cms.settings.getSettings)
   const brandingUrls = useQuery(api.cms.settings.getBrandingUrls)
@@ -130,17 +116,13 @@ export function GeneralSettings() {
   const [siteUrlError, setSiteUrlError] = useState<string | null>(null)
   const siteUrlRef = useRef<HTMLInputElement>(null)
 
-  if (settings === undefined) {
+  if (settings === undefined || settings === null) {
     return (
-      <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
-        {tCommon("loading")}
-      </div>
-    )
-  }
-  if (settings === null) {
-    return (
-      <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
-        {tCommon("notInitialized")}
+      <div className="flex flex-col gap-6">
+        <PinnedPageHeader title={t("title")} subtitle={t("subtitle")} />
+        <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
+          {tCommon(settings === undefined ? "loading" : "notInitialized")}
+        </div>
       </div>
     )
   }
@@ -183,7 +165,7 @@ export function GeneralSettings() {
 
   function changeSiteUrl(next: string) {
     field("siteUrl", next)
-    if (isSiteAddressValid(next)) setSiteUrlError(null)
+    setSiteUrlError(siteAddressError(next) ? tErrors("siteUrlInvalid") : null)
   }
 
   function setDescription(code: string, next: string) {
@@ -194,7 +176,7 @@ export function GeneralSettings() {
   }
 
   async function save() {
-    if (!isSiteAddressValid(value.siteUrl)) {
+    if (siteAddressError(value.siteUrl)) {
       setSiteUrlError(tErrors("siteUrlInvalid"))
       siteUrlRef.current?.focus()
       return
@@ -238,7 +220,28 @@ export function GeneralSettings() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
+      <PinnedPageHeader
+        title={t("title")}
+        subtitle={t("subtitle")}
+        actions={
+          <>
+            {dirty && (
+              <span className="text-xs text-amber-700 dark:text-amber-600">
+                {tEditor("unsavedChanges")}
+              </span>
+            )}
+            <Button type="button" onClick={save} disabled={!dirty || saving}>
+              {saving ? (
+                <Loader2 data-icon="inline-start" className="animate-spin" />
+              ) : (
+                <Save data-icon="inline-start" />
+              )}
+              {saving ? tCommon("saving") : tCommon("save")}
+            </Button>
+          </>
+        }
+      />
       {/* Site identity */}
       <section className="divide-y rounded-lg border bg-card">
         <div className="p-4">
@@ -545,12 +548,6 @@ export function GeneralSettings() {
       </section>
 
       <RevalidationDiagnostics />
-
-      <div className="flex justify-end">
-        <Button onClick={save} disabled={!dirty || saving}>
-          {saving ? tCommon("saving") : tCommon("save")}
-        </Button>
-      </div>
     </div>
   )
 }

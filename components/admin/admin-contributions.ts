@@ -79,6 +79,7 @@ export function composeAdminContributions(
 
 /** AI settings, Writing, Translation and Help are installed; their hosts read the saved module gate. */
 export const INSTALLED_ADMIN_CONTRIBUTIONS = composeAdminContributions([
+  { moduleId: "inbox", contribution: "admin.sidebar-status" },
   { moduleId: "ai", contribution: "admin.ai-settings" },
   { moduleId: "ai", contribution: "admin.ai-writing" },
   { moduleId: "ai", contribution: "admin.ai-translation" },

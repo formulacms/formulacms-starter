@@ -1087,7 +1087,16 @@ describe.runIf(postAndAuthorActive)("translation switch: links to a one-language
         api.cms.publication.publishLocale,
         await publishArgs(site.t, postId, "fr")
       )
-    ).rejects.toThrow("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
+    ).rejects.toMatchObject({
+      data: {
+        code: "PAGE_PUBLISH_BLOCKED",
+        locale: "fr",
+        blockers: [{
+          code: "archived_relation_target",
+          params: { contentType: "post", localeSpecific: true },
+        }],
+      },
+    })
   })
 })
 
@@ -1209,7 +1218,16 @@ describe("translation switch: links to a page hidden through an ancestor", () =>
         api.cms.publication.publishLocale,
         await publishArgs(site.t, postId, "fr")
       )
-    ).rejects.toThrow("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
+    ).rejects.toMatchObject({
+      data: {
+        code: "PAGE_PUBLISH_BLOCKED",
+        locale: "fr",
+        blockers: [{
+          code: "archived_relation_target",
+          params: { contentType: "post", localeSpecific: true },
+        }],
+      },
+    })
   })
 
   // Round 2: the author's frozen ancestry names only its parent P, but P was

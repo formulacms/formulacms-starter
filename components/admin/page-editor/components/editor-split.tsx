@@ -291,7 +291,7 @@ export function EditorSplit({
             setDragging(true)
           }}
           // The same focus ring as the admin's buttons.
-          className="mx-3 items-start focus-visible:bg-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-xl:hidden [&>div]:sticky [&>div]:top-40 [&>div]:mt-32"
+          className="mx-3 items-start focus-visible:bg-ring focus-visible:ring-3 focus-visible:ring-ring max-xl:hidden [&>div]:sticky [&>div]:top-40 [&>div]:mt-32"
         />
         <ResizablePanel
           id="preview"

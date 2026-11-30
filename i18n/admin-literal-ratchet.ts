@@ -116,6 +116,8 @@ export function isR1LiteralSource(path: string): boolean {
   return (
     (R1_SOURCE_PREFIXES.some((prefix) => normalized.startsWith(prefix)) ||
       [
+        "lib/forms/contact-form-client.tsx",
+        "lib/forms/contact-presentation.tsx",
         "components/ui/dialog.tsx",
         "components/ui/sheet.tsx",
         "components/development-instance-badge.tsx",

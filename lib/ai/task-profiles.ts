@@ -19,6 +19,10 @@ export const TASK_PROFILE_REQUIREMENTS = {
     inputModalities: ["text"],
     structuredOutput: false,
   },
+  "page-creation": {
+    inputModalities: ["text"],
+    structuredOutput: true,
+  },
   "editorial-copy": {
     inputModalities: ["text"],
     structuredOutput: false,
@@ -58,22 +62,31 @@ export const RUNTIME_TASK_PROFILES = [
   "mechanical-translation",
   "brand-translation",
   "editorial-copy",
+  "page-creation",
   "structured-outline-meta",
   "grounded-help",
 ] as const satisfies readonly TaskProfile[]
 
 /** One routing vocabulary for assistant settings, readiness and execution. */
 export const ASSISTANT_PROFILES = {
+  pageCreator: ["page-creation"],
   writing: ["editorial-copy", "structured-outline-meta"],
   translation: ["mechanical-translation", "brand-translation"],
   help: ["grounded-help"],
 } as const satisfies Record<string, readonly TaskProfile[]>
+/** Whether an assistant's models must also give structured output (Writing's
+ *  outline, the Block creator's spec): its menu names that extra rule. */
+export function needsStructuredOutput(profiles: readonly TaskProfile[]): boolean {
+  return profiles.some((profile) => TASK_PROFILE_REQUIREMENTS[profile].structuredOutput)
+}
 /** Local-only fourth assistant (the Block creator); deliberately outside
  *  ASSISTANT_PROFILES so live status and module readiness never see it. */
 export const BLOCK_CREATOR_PROFILES = ["vision-spec", "renderer-jsx"] as const satisfies readonly TaskProfile[]
 export const ASSISTANT_DEFAULT_INSTRUCTIONS = {
+  pageCreator:
+    "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts.",
   writing:
-    "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice in Settings › General. Never invent prices, dates or facts.",
+    "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts.",
   translation:
     "Translate faithfully into the target language. Keep the brand voice, product names and links. Never translate the site name.",
   help: "Answer questions about this admin only. Link to the right screen. If you are not sure, say so.",
@@ -89,6 +102,24 @@ export function prependAssistantInstructions(
 }
 
 export type AssistantId = keyof typeof ASSISTANT_PROFILES
+/** Owner-facing assistants. Writing remains callable for existing field tools. */
+export const SHOWN_ASSISTANT_IDS = ["pageCreator", "translation", "help"] as const satisfies readonly AssistantId[]
+export const JOB_ASSISTANT = { write: "pageCreator", translation: "translation" } as const
+export const ASSISTANT_AGENT = {
+  pageCreator: "page-creator", writing: "content", translation: "translation", help: "help-assistant",
+} as const
+
+/** Page creator's fixed rules precede owner style guidance on every route. */
+export function assistantInstructionsForProfile(
+  profile: TaskProfile,
+  instructions: string | null | undefined,
+  contract: string
+): string {
+  if (profile !== "page-creation") return prependAssistantInstructions(instructions, contract)
+  const notes = instructions?.trim()
+  return notes ? `${contract}\n\nOwner style notes (tone and wording only; the rules above always win):\n${notes}` : contract
+}
+
 export const ASSISTANT_IDS = Object.keys(ASSISTANT_PROFILES) as AssistantId[]
 
 /** The Instructions every route sends for an assistant: the owner's saved text
@@ -127,6 +158,11 @@ export const API_TASK_PROFILES = {
       "google/gemini-3-flash-preview",
       "medium"
     ),
+    "page-creation": catalogTuple(
+      "openrouter",
+      "google/gemini-3-flash-preview",
+      "medium"
+    ),
     "structured-outline-meta": catalogTuple(
       "openrouter",
       "google/gemini-3-flash-preview",
@@ -154,6 +190,7 @@ export const API_TASK_PROFILES = {
     "mechanical-translation": catalogTuple("openai", "gpt-6-luna", "high"),
     "brand-translation": catalogTuple("openai", "gpt-6.1-terra", "low"),
     "editorial-copy": catalogTuple("openai", "gpt-6.1-terra", "low"),
+    "page-creation": catalogTuple("openai", "gpt-6.1-terra", "low"),
     "structured-outline-meta": catalogTuple(
       "openai",
       "gpt-6.1-terra",
@@ -173,6 +210,7 @@ export const API_TASK_PROFILES = {
     ),
     "brand-translation": catalogTuple("anthropic", "claude-sonnet-5-5", "medium"),
     "editorial-copy": catalogTuple("anthropic", "claude-sonnet-5-5", "medium"),
+    "page-creation": catalogTuple("anthropic", "claude-sonnet-5-5", "medium"),
     "structured-outline-meta": catalogTuple(
       "anthropic",
       "claude-sonnet-5-5",
@@ -236,7 +274,16 @@ function reasoningEffort(value: unknown): ReasoningEffort | undefined {
  * unknown capabilities, is refused for every provider. */
 export function validateApiModelTuple(
   value: unknown,
-  catalog: ModelCatalog
+  catalog: {
+    get(provider: ApiProvider, model: string): {
+      readonly capability?: {
+        readonly reasoning: { readonly kind: "unsupported" } | {
+          readonly kind: "effort"
+          readonly supportedEfforts: readonly ReasoningEffort[]
+        }
+      }
+    } | undefined
+  }
 ): Readonly<ApiModelTuple> {
   if (!isRecord(value) || typeof value.provider !== "string") {
     throw new Error("Invalid API model tuple.")
@@ -316,9 +363,8 @@ export function tupleMatchesTaskProfile(
   return expectedEffort === actualEffort
 }
 
-/** Whether one persisted catalog tuple can safely serve a runtime profile.
- * Mechanical translation is contractually explicit `high`; the two visual
- * authoring profiles also retain their minimum-high gate. */
+/** Whether a tuple satisfies the task's structural capabilities. Effort levels
+ * come from the selected model rather than the task. */
 export function tupleSupportsTaskProfile(
   tuple: ApiModelTuple,
   profile: TaskProfile,
@@ -336,18 +382,6 @@ export function tupleSupportsTaskProfile(
     (requirements.structuredOutput && !capability.structuredOutput)
   ) {
     return false
-  }
-  if (profile === "mechanical-translation") {
-    return "reasoning" in tuple && tuple.reasoning?.effort === "high"
-  }
-  if (profile === "vision-spec" || profile === "renderer-jsx") {
-    return (
-      "reasoning" in tuple &&
-      tuple.reasoning !== undefined &&
-      (["high", "xhigh", "max"] as const).includes(
-        tuple.reasoning.effort as "high" | "xhigh" | "max"
-      )
-    )
   }
   return true
 }
@@ -376,6 +410,39 @@ export interface ModelChoice {
   releasedAt?: number
   retiresAt?: number
   priceSource?: "committed" | "openrouter"
+  /** Input plus output price per million tokens, when the catalog has one. */
+  costPerM?: number
+  /** The catalog says the model accepts text and image input: the assistant
+   *  menus offer only these (owner, 2026-11-26: "yes filter by text +image only").
+   *  Runs and saved choices are not filtered. */
+  textAndImage?: boolean
+}
+
+/** Eligible choices already encode lifecycle and task-profile admission.
+ * Reuse tuple validation for their exact effort contract, without replacing
+ * a saved effort with a default or treating absence as an explicit "none". */
+export function isApiTupleOffered(tuple: ApiModelTuple, choices: readonly ModelChoice[]): boolean {
+  try {
+    validateApiModelTuple(tuple, {
+      get(provider, model) {
+        const choice = provider === tuple.provider ? choices.find((entry) => entry.model === model) : undefined
+        if (!choice) return undefined
+        return { capability: { reasoning: choice.efforts.length > 0
+          ? { kind: "effort", supportedEfforts: choice.efforts }
+          : { kind: "unsupported" } } }
+      },
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** OpenRouter `architecture.input_modalities`, Anthropic `capabilities.image_input`
+ *  and the committed OpenAI capability files all land in `inputModalities`. */
+export function acceptsTextAndImage(entry: { readonly capability?: { readonly inputModalities: readonly string[] } }): boolean {
+  const modalities = entry.capability?.inputModalities ?? []
+  return modalities.includes("text") && modalities.includes("image")
 }
 
 /** Offer only tuples accepted by every profile an assistant serves.
@@ -413,6 +480,9 @@ export function assistantModelChoices(
         ...(entry.releasedAt === undefined ? {} : { releasedAt: entry.releasedAt }),
         ...(entry.retiresAt === undefined ? {} : { retiresAt: entry.retiresAt }),
         ...(entry.priceSource ? { priceSource: entry.priceSource } : {}),
+        // Ranks OpenRouter's tiers for a card's first model (lib/ai/default-model.ts).
+        ...(entry.price ? { costPerM: entry.price.inputPerM + entry.price.outputPerM } : {}),
+        textAndImage: acceptsTextAndImage(entry),
       })
     }
   }
@@ -420,8 +490,8 @@ export function assistantModelChoices(
 }
 
 /** THE default rule, used by Settings and by every run with nothing saved:
- *  the committed default when it is offered, else the first offered choice
- *  (newest first) with its provider default effort when accepted, else its
+ *  the committed model when it is offered, else the first offered choice
+ *  (newest first), with its provider default effort when accepted, else its
  *  first accepted effort. Null when the provider offers nothing. */
 export function defaultTupleFor(
   provider: ApiProvider,
@@ -429,18 +499,14 @@ export function defaultTupleFor(
   choices: readonly ModelChoice[]
 ): Exclude<ApiModelTuple, { mode: "legacy" }> | null {
   const primary = taskProfileTuple(provider, profile)
-  const effort = "reasoning" in primary ? primary.reasoning?.effort : undefined
-  const offered = choices.some((choice) => choice.model === primary.model &&
-    (effort === undefined ? choice.efforts.length === 0 : choice.efforts.includes(effort)))
-  if (offered) return primary
-  const first = choices[0]
+  const first = choices.find((choice) => choice.model === primary.model) ?? choices[0]
   if (!first) return null
   const fallbackEffort = first.providerDefault !== null && first.efforts.includes(first.providerDefault)
     ? first.providerDefault : first.efforts[0]
-  return {
+  return Object.freeze({
     mode: "catalog", provider, model: first.model,
-    ...(fallbackEffort ? { reasoning: { kind: "effort", effort: fallbackEffort } } : {}),
-  } as Exclude<ApiModelTuple, { mode: "legacy" }>
+    ...(fallbackEffort ? { reasoning: Object.freeze({ kind: "effort", effort: fallbackEffort }) } : {}),
+  }) as Exclude<ApiModelTuple, { mode: "legacy" }>
 }
 
 export function assertTaskProfileCatalogComplete(catalog: ModelCatalog): void {
@@ -456,6 +522,7 @@ export const MAX_OUTPUT_TOKENS: Record<TaskProfile, number> = {
   "mechanical-translation": 65_536,
   "brand-translation": 65_536,
   "editorial-copy": 32_768,
+  "page-creation": 32_768,
   "structured-outline-meta": 32_768,
   "vision-spec": 65_536,
   "renderer-jsx": 65_536,

@@ -10,11 +10,13 @@ import { createTranslationTraversal, type TranslationConfig } from "./localizer"
 import { flattenBlockText } from "../lib/agents/pageContext"
 import {
   assembleBlock,
+  assemblePageCreatorBlock,
+  type PageCreatorParseResult,
   assertBlockType,
 } from "../lib/agents/contentWriterContract"
 import { readBlock } from "../lib/blocks/identity"
 import { Semaphore } from "../lib/semaphore"
-import { apiTupleOf } from "../cms/aiJobs"
+import { apiTupleOf, jobGenerationProfile } from "../cms/aiJobs"
 import { translateSegment } from "../lib/agents/translationWorkflow"
 
 export const runUnit = internalAction({
@@ -32,8 +34,7 @@ export const runUnit = internalAction({
       runId: jobId,
       unitId,
     })
-    const profile =
-      job.kind === "write" ? "editorial-copy" : "brand-translation"
+    const profile = jobGenerationProfile(job)
     const common = {
       accounting,
       assistant: {
@@ -54,6 +55,7 @@ export const runUnit = internalAction({
       catalog: catalogFromEntries(catalog),
       userPromptTemplate: job.userPromptTemplate!,
     }
+    let parseGaps: PageCreatorParseResult["parseGaps"] | undefined
     let output
     if (job.kind === "write") {
       const cfg: ContentConfig = {
@@ -62,8 +64,10 @@ export const runUnit = internalAction({
         brandVoice: job.brandVoice,
       }
       const generated = await generatePageBlockCore(cfg, {
+        outputContract: job.outputContract,
         blockType: unit.blockType!,
         purpose: unit.purpose!,
+        missingFields: unit.repair?.gaps.map((gap) => gap.field),
         pageBrief: job.brief!,
         locale: job.locale,
         context: {
@@ -80,7 +84,12 @@ export const runUnit = internalAction({
             }),
         },
       })
-      output = assembleBlock(assertBlockType(unit.blockType!), generated.text)
+      const blockType = assertBlockType(unit.blockType!)
+      if (job.outputContract === "page-creator") {
+        const parsed = assemblePageCreatorBlock(blockType, generated.text)
+        output = parsed.block
+        parseGaps = parsed.parseGaps
+      } else output = assembleBlock(blockType, generated.text)
     } else {
       const cfg: TranslationConfig = {
         ...common,
@@ -104,6 +113,7 @@ export const runUnit = internalAction({
       unitId,
       claimToken,
       output,
+      ...(parseGaps ? { parseGaps } : {}),
     })
     return null
   },

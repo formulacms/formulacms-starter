@@ -7,7 +7,6 @@ import { resolveFieldContract } from "./contracts"
 import { validateStrict } from "./strict"
 import { writeBlockFields } from "./write"
 
-import type { Block } from "../blocks"
 
 type JsonRecord = Record<string, unknown>
 
@@ -61,13 +60,14 @@ describe("generated title conversion proof", () => {
   it("passes generated text through the real shape converter without link reports", blockProfile([]), () => {
     const generatedText =
       '[guide](https://example.test) <a href="https://example.test">HTML</a> {"url":"https://example.test"} **bold** *italic*\nsecond line'
-    const hero = createSampleBlock("hero-with-image")
-    const fixture: Block = {
+    const hero = createSampleBlock("features-icon-grid")
+    const fixture = {
       ...hero,
       primary: {
         ...hero.primary,
-        title: "",
+        heading: "",
       },
+      items: [],
     }
     const realConverter = shapeModule.toFieldShape
     const converterInputs: Array<{ contract: string; value: string }> = []
@@ -130,13 +130,13 @@ describe("generated title conversion proof", () => {
       ).toEqual({ ok: true })
 
       const canonicalBytes = JSON.stringify(generatedTitle)
-      fixture.primary.title = canonicalBytes
+      fixture.primary.heading = canonicalBytes
       const written = writeBlockFields(fixture, "en")
       const writtenValue = written.value
-      expect(writtenValue.type).toBe("hero-with-image")
-      if (writtenValue.type !== "hero-with-image")
-        throw new Error("Expected the written Hero fixture")
-      expect(writtenValue.primary.title).toBe(canonicalBytes)
+      expect(writtenValue.type).toBe("features-icon-grid")
+      if (writtenValue.type !== "features-icon-grid")
+        throw new Error("Expected the written section fixture")
+      expect(writtenValue.primary.heading).toBe(canonicalBytes)
       expect(written.reports).toEqual([])
       expect(converterSpy).toHaveBeenCalledTimes(3)
       expect(converterInputs[2]?.contract).toBe("title")

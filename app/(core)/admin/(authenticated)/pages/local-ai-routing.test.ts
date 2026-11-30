@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   requireInstallationOwner: vi.fn(),
   spawn: vi.fn(),
   execFile: vi.fn(),
+  peekLocalToolModels: vi.fn(),
+  inspectLocalTools: vi.fn(),
+  loadLocalToolModels: vi.fn(),
   readFileSync: vi.fn(),
 }))
 
@@ -49,6 +52,11 @@ vi.mock("@/scripts/lib/dev-ai-selection", async (importOriginal) => ({
   readDevAiSelection: mocks.readDevAiSelection,
   resolveDevAiTaskSelection: mocks.resolveDevAiTaskSelection,
 }))
+
+vi.mock("@/scripts/lib/local-tool-models", () => ({ peekLocalToolModels: mocks.peekLocalToolModels, loadLocalToolModels: mocks.loadLocalToolModels }))
+vi.mock("@/scripts/lib/dev-ai-connections", () => ({ inspectLocalTools: mocks.inspectLocalTools }))
+
+import { ADMIN_AI_WRITING_SERVER_BINDING } from "@/components/admin/contributions/ai-writing.server"
 
 import { readdirSync, readFileSync } from "node:fs"
 import { join, relative } from "node:path"
@@ -370,6 +378,9 @@ describe("Writing and Translation: the choice for their whole-page jobs", () => 
     mocks.isLocalToolRequest.mockResolvedValue(true)
     mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
     mocks.readDevAiSelection.mockReturnValue(withWriting)
+    mocks.inspectLocalTools.mockResolvedValue({ codex: "plan", claudeSignIn: { status: "plan" } })
+    const tool = { models: [{ model: writing.model, efforts: [writing.effort] }], checks: { genuine: true, connection: { status: "plan", checkedAt: 1 }, modelCheck: { result: "found", attemptedAt: 1 } } }
+    mocks.loadLocalToolModels.mockResolvedValue({ claude: tool, codex: tool })
   })
 
   test("only the Settings › AI choice counts, never the top-level engine", async () => {
@@ -393,7 +404,7 @@ describe("Writing and Translation: the choice for their whole-page jobs", () => 
   })
 
   test("route data: the engine here, null here on an API service, null elsewhere", async () => {
-    await expect(loadLocalToolEngine("writing")).resolves.toEqual({ engine: "claude" })
+    await expect(loadLocalToolEngine("writing")).resolves.toEqual({ engine: "claude", ready: true, status: "plan", modelsReady: true })
     await expect(loadLocalToolEngine("translation")).resolves.toEqual({ engine: null })
     mocks.isLocalToolRequest.mockResolvedValue(false)
     await expect(loadLocalToolEngine("writing")).resolves.toBeNull()
@@ -405,4 +416,59 @@ describe("Writing and Translation: the choice for their whole-page jobs", () => 
     mocks.isLocalToolRequest.mockResolvedValue(false)
     await expect(resolveLocalAiRoute("editorial-copy")).resolves.toEqual({ engine: "off" })
   })
+})
+
+// Batch3p: incomplete local intent cannot inherit a matching top-level tuple.
+test.each((["claude", "codex"] as const).flatMap(engine => (["not-installed", "signed-out", "plan"] as const).map(status => ({ engine, status }))))("provider-only $engine $status refuses every assistant profile before defaults or generation", async ({ engine, status }) => {
+  vi.clearAllMocks()
+  mocks.isLocalDevelopment.mockReturnValue(true)
+  mocks.isLocalToolRequest.mockResolvedValue(true)
+  mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
+  const profiles = ["grounded-help", "editorial-copy", "structured-outline-meta", "brand-translation", "mechanical-translation", "vision-spec", "renderer-jsx"] as const
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine, model: engine === "claude" ? "claude-sonnet-5-5" : "gpt-6.1-sol", effort: "high", tasks: Object.fromEntries(profiles.map(profile => [profile, { engine }])) })
+  const unavailable = { models: [], checks: { connection: { status, checkedAt: 1, everConnected: true }, genuine: true, modelCheck: { result: "found", attemptedAt: 1 } } }
+  mocks.peekLocalToolModels.mockReturnValue({ claude: unavailable, codex: unavailable })
+  mocks.inspectLocalTools.mockResolvedValue({ codex: status, claudeSignIn: { status } })
+  mocks.loadLocalToolModels.mockResolvedValue({ claude: unavailable, codex: unavailable })
+  for (const profile of profiles) await expect(resolveLocalAiRoute(profile)).rejects.toMatchObject({ data: { code: "AI_ASSISTANT_SETUP_REQUIRED", recovery: { action: status === "not-installed" ? "install" : status === "signed-out" ? "signIn" : "chooseModel", provider: engine } } })
+  expect(mocks.resolveDevAiTaskSelection).not.toHaveBeenCalled()
+  await expect(loadLocalToolEngine("writing")).resolves.toEqual({ engine, modelRequired: true, ready: false, status, modelsReady: status === "plan" })
+  expect(mocks.spawn).not.toHaveBeenCalled()
+  expect(mocks.execFile).not.toHaveBeenCalled()
+})
+
+// These are the runtime guards behind the graph's exact server-only allowances.
+test.each(["production", "not-owner", "other-device", "api-route"] as const)(
+  "Writing's lazy tool-readiness imports do no inspection on %s",
+  async (boundary) => {
+    vi.clearAllMocks()
+    mocks.isLocalDevelopment.mockReturnValue(boundary !== "production")
+    mocks.isLocalToolRequest.mockResolvedValue(boundary !== "other-device")
+    mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
+    if (boundary === "not-owner") mocks.requireInstallationOwner.mockRejectedValue(new Error("owner only"))
+    mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "anthropic" })
+    await ADMIN_AI_WRITING_SERVER_BINDING!.loadRouteData()
+    expect(mocks.inspectLocalTools).not.toHaveBeenCalled()
+    expect(mocks.loadLocalToolModels).not.toHaveBeenCalled()
+    expect(mocks.peekLocalToolModels).not.toHaveBeenCalled()
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(mocks.execFile).not.toHaveBeenCalled()
+    if (boundary !== "api-route") expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
+  }
+)
+
+// Review r227: the route reader is the readiness source for both page assistants.
+test.each((["writing", "translation"] as const).flatMap(assistant => (["claude", "codex"] as const).flatMap(engine => ([false, true] as const).map(connected => ({ assistant, engine, connected })))))("r227 $assistant $engine connected=$connected observes readiness for a saved tuple", async ({ assistant, engine, connected }) => {
+  vi.clearAllMocks()
+  mocks.isLocalDevelopment.mockReturnValue(true)
+  mocks.isLocalToolRequest.mockResolvedValue(true)
+  mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
+  const profiles = assistant === "writing" ? ["editorial-copy", "structured-outline-meta"] : ["mechanical-translation", "brand-translation"]
+  const choice = { engine, model: "m", effort: "low" }
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: Object.fromEntries(profiles.map(profile => [profile, choice])) })
+  const status = connected ? "plan" : "signed-out"
+  mocks.inspectLocalTools.mockResolvedValue({ codex: status, claudeSignIn: { status } })
+  const tool = { models: [{ model: "m", efforts: ["low"] }], checks: { genuine: true, connection: { status: "plan", checkedAt: 1 }, observed: { status, recheck: false }, modelCheck: { result: "found", attemptedAt: 1 } } }
+  mocks.loadLocalToolModels.mockResolvedValue({ claude: tool, codex: tool })
+  await expect(loadLocalToolEngine(assistant)).resolves.toMatchObject({ engine, ready: connected, status, modelsReady: connected })
 })

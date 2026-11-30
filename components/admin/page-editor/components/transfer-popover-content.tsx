@@ -19,6 +19,7 @@ export function TransferPopoverContent({
   onPullTranslate,
   onPush,
   onCloseAutoFocus,
+  collisionPadding,
 }: {
   mode: TranslateMode
   currentLocale: Locale
@@ -34,6 +35,8 @@ export function TransferPopoverContent({
   onPush: (locale: Locale, mode: TranslateMode) => void
   /** Runs as the popover closes, before focus returns to its trigger. */
   onCloseAutoFocus?: (event: Event) => void
+  /** Keeps the popover off the screen edge when it opens from a phone menu. */
+  collisionPadding?: number
 }) {
   const t = useTranslations("editor.transfer")
   const isCopy = mode === "copy"
@@ -52,9 +55,11 @@ export function TransferPopoverContent({
 
   return (
     <PopoverContent
+      aria-label={label}
       align="end"
       className="w-80 p-2"
       onCloseAutoFocus={onCloseAutoFocus}
+      collisionPadding={collisionPadding}
     >
       <div>
         <div className="px-1 pb-1 text-[11px] font-semibold text-muted-foreground uppercase">

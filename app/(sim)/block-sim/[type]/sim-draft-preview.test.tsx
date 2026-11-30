@@ -1,6 +1,8 @@
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act } from "react"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen } from "@testing-library/react"
 import { expect, test, vi } from "vitest"
 import { SIM_FRAME_CONNECTED, type SimFrameWindow } from "./sim-frame-bridge"
 import { installSimTestBridge } from "./sim-frame-test-support"
@@ -172,3 +174,13 @@ test.each(
     }
   }
 )
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

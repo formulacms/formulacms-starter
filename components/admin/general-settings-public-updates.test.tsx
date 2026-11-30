@@ -62,3 +62,8 @@ describe("GeneralSettings", () => {
     await waitFor(() => expect(mocks.requeue).toHaveBeenCalledTimes(1))
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

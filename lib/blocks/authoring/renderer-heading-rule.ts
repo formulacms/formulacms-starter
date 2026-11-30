@@ -490,12 +490,42 @@ function isScaffoldContentEnvelope(
   return undefined
 }
 
+/** The page-owned host contract applies to registered and newly authored blocks. */
+function pageHeadingHostFailures(
+  name: string,
+  attributes: ts.JsxAttributes,
+  node: ts.Node
+): string[] {
+  const failures: string[] = []
+  if (/^h[1-6]$/.test(name) && /<PageHeading\b/.test(node.getText()))
+    failures.push("literal heading hosts are owned by the outline")
+  if (name !== "PageHeading") return failures
+  const context = jsxAttribute(attributes, "ctx")?.initializer
+  if (
+    !context ||
+    !ts.isJsxExpression(context) ||
+    !context.expression ||
+    !ts.isIdentifier(context.expression) ||
+    context.expression.text !== "ctx"
+  )
+    failures.push("PageHeading must use the supplied ctx identifier")
+  for (const attribute of attributes.properties) {
+    if (
+      ts.isJsxAttribute(attribute) &&
+      !["ctx", "id", "className"].includes(attribute.name.getText())
+    )
+      failures.push("PageHeading content and rank are owned by the page outline")
+  }
+  return failures
+}
+
 function validateStrictRendererOutput(
   file: ts.SourceFile,
   resolveContract: ResolveRendererFieldContract
 ): string[] {
   const failures: string[] = []
   const canonicalHelpers = new Set([
+    "PageHeading",
     "RichText",
     "Text",
     "Buttons",
@@ -506,6 +536,7 @@ function validateStrictRendererOutput(
     "BlockIcon",
   ])
   const fieldHelpers = new Set([
+    "PageHeading",
     "RichText",
     "Text",
     "KitImage",
@@ -546,6 +577,8 @@ function validateStrictRendererOutput(
       report("host", node, detail)
       rejectedAsHost = true
     }
+    for (const failure of pageHeadingHostFailures(name, attributes, node))
+      rejectHost(failure)
     if (name === "HeadingSlot")
       rejectHost("HeadingSlot is not a supported heading host")
     if (
@@ -1130,6 +1163,9 @@ export function validateContractRendererHeadings(
       const opening = ts.isJsxElement(node) ? node.openingElement : node
       const name = jsxName(opening.tagName)
       const attributes = jsxAttributes(opening)
+      if (!strictNewCreation)
+        for (const failure of pageHeadingHostFailures(name, attributes, node))
+          failures.push(`PageHeading renderer heading policy: ${failure}`)
       const binding = governedFieldBindingFromJsx(name, attributes, aliases)
       const access = binding.state === "resolved" ? binding.access : null
       if (binding.state === "unresolved" && strictNewCreation) {

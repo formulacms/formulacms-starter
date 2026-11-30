@@ -1,3 +1,4 @@
+import { providerFetch } from "../provider-fetch"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => {
@@ -45,6 +46,7 @@ describe("Anthropic catalog adapter", () => {
   test("forwards multimodal input, effort, usage, identity, cancellation, and the shared retry budget", async () => {
     const adapter = createAnthropicGenerationAdapter({
       apiKey: "unit-test-key",
+      baseURL: "https://api.anthropic.com/v1",
     })
     const signal = new AbortController().signal
     const messages = [
@@ -85,7 +87,9 @@ describe("Anthropic catalog adapter", () => {
     })
 
     expect(mocks.createAnthropic).toHaveBeenCalledWith({
+      fetch: providerFetch,
       apiKey: "unit-test-key",
+      baseURL: "https://api.anthropic.com/v1",
     })
     expect(mocks.messages).toHaveBeenCalledWith("claude-sonnet-5-5")
     expect(mocks.generateText).toHaveBeenCalledWith({
@@ -103,6 +107,7 @@ describe("Anthropic catalog adapter", () => {
   test("omits provider options for the effort-free Haiku catalog tuple", async () => {
     const adapter = createAnthropicGenerationAdapter({
       apiKey: "unit-test-key",
+      baseURL: "https://api.anthropic.com/v1",
     })
 
     await adapter.generate({
@@ -128,6 +133,7 @@ describe("Anthropic catalog adapter", () => {
   test("rejects a tuple for another provider before an SDK call", async () => {
     const adapter = createAnthropicGenerationAdapter({
       apiKey: "unit-test-key",
+      baseURL: "https://api.anthropic.com/v1",
     })
 
     await expect(

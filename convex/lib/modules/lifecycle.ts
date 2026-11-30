@@ -103,7 +103,13 @@ export function previewModuleTransition(
           `Module "${descriptor.id}" has an unknown dependency "${dependencyId}".`
         )
       }
-      if (!dependency.required && !targetEnabled.has(dependencyId)) {
+      // A dependency this transition turns off is reported once, below, as
+      // DEPENDANT_ENABLED; this rule covers a dependency that stays off.
+      if (
+        !dependency.required &&
+        !targetEnabled.has(dependencyId) &&
+        !currentEnabled.has(dependencyId)
+      ) {
         blockers.push({
           code: "DEPENDENCY_NOT_LISTED",
           moduleId: descriptor.id,
@@ -114,7 +120,14 @@ export function previewModuleTransition(
   }
 
   for (const descriptor of MODULE_CATALOG) {
-    if (descriptor.required || targetEnabled.has(descriptor.id)) continue
+    // Only a module this transition turns off can be blocked by a dependant.
+    if (
+      descriptor.required ||
+      targetEnabled.has(descriptor.id) ||
+      !currentEnabled.has(descriptor.id)
+    ) {
+      continue
+    }
     for (const dependant of MODULE_CATALOG) {
       if (
         targetEnabled.has(dependant.id) &&

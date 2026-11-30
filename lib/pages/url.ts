@@ -97,3 +97,21 @@ export function toPublicPath(
   const body = path === "/" ? "" : path;
   return (`${prefix}${body}` || "/") as LocalizedPath;
 }
+
+/**
+ * Show a submission's stable locale-prefixed address under today's default.
+ * Older submissions already store a public path; leave those unmatched paths
+ * (and rows without locale metadata) unchanged.
+ */
+export function publicPathForSubmission(
+  sourcePath: string | undefined,
+  sourceLocale: string | undefined,
+  defaultLocale: string,
+): string | undefined {
+  if (!sourcePath || !sourceLocale) return sourcePath;
+  const prefix = `/${sourceLocale}`;
+  if (sourcePath !== prefix && !sourcePath.startsWith(`${prefix}/`)) {
+    return sourcePath;
+  }
+  return toPublicPath(sourcePath.slice(prefix.length) || "/", sourceLocale, defaultLocale);
+}

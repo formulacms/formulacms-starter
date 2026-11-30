@@ -15,7 +15,6 @@ function hero(id: string, buttonId: string, label: string): HeroAgencyBlock {
     enabled: true,
     primary: {
       eyebrow: "",
-      title: EMPTY_PM_DOC,
       description: EMPTY_PM_DOC,
     },
     items: [
@@ -97,16 +96,15 @@ test("button identity alone does not count as editor-authored copy", blockProfil
   expect(blockHasContent(target, blockDefs[target.type].primary)).toBe(false)
 })
 
-test("hero title declares the adopted block title contract", blockProfile([]), () => {
-  const title = (
+test("hero delegates its title to the page Heading", blockProfile([]), () => {
+  const fields = (
     blockDefs["hero-agency"].primary.config as {
       fields: Record<string, { kind: string; config: Record<string, unknown> }>
     }
-  ).fields.title
+  ).fields
 
-  expect(title.kind).toBe("richText")
-  expect(title.config.contract).toBe("title")
-  expect(title.config.heading).toEqual({ role: "blockTitle" })
+  expect(fields).not.toHaveProperty("title")
+  expect(blockDefs["hero-agency"].opensPage).toBe(true)
 })
 
 test("block text merge projects a registered FAQ title and preserves itemId", blockProfile([]), () => {

@@ -173,7 +173,10 @@ export function ButtonsEditor({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pl-6">
+            <div
+              data-block-field-path={`${basePath}.${i}.link`}
+              className="flex flex-wrap items-center gap-2 pl-6"
+            >
               <select
                 value={button.link.type}
                 aria-label={t("linkType", { index: i + 1 })}

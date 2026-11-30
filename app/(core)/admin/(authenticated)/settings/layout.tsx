@@ -64,6 +64,7 @@ export default function SettingsLayout({
   children: React.ReactNode
 }) {
   const aiGate = useModuleGate("ai")
+  const emailGate = useModuleGate("email")
   const pathname = usePathname()
   const t = useTranslations("settings.nav")
   const headingId = useId()
@@ -78,7 +79,7 @@ export default function SettingsLayout({
           {t("heading")}
         </p>
         <nav aria-labelledby={headingId} className="flex gap-0.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
-          {NAV_ITEMS.filter((item) => item.key !== "ai" || showsModuleEntry(aiGate)).map((item) => {
+          {NAV_ITEMS.filter((item) => (item.key !== "ai" || showsModuleEntry(aiGate)) && (item.key !== "email" || showsModuleEntry(emailGate))).map((item) => {
             const isActive = item.exact
               ? pathname === item.href
               : pathname.startsWith(item.href)

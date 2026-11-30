@@ -36,10 +36,13 @@ describe("migrated runtime workload assignments", () => {
       "editorial-copy",
       "editorial-copy",
       "editorial-copy",
-      "editorial-copy",
-      "structured-outline-meta",
+      "page-creation",
       "structured-outline-meta",
     ])
+    // The sixth call serves both new Page creator and legacy Writing jobs.
+    expect(contentWriter).toMatch(
+      /profile:\s*args\.outputContract === "page-creator" \? "page-creation" : "editorial-copy",\s*phase:\s*"page-fill"/
+    )
     expect(literalProfiles(help)).toEqual(["grounded-help"])
   })
 

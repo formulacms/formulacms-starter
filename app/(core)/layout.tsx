@@ -5,7 +5,7 @@ import { getLocale, getMessages, getTranslations } from "next-intl/server"
 import { ThemeProvider } from "@/components/theme-provider"
 import { ConvexAuthNextjsServerProvider } from "@/lib/auth/convexAuth"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
-import { Toaster } from "sonner"
+import { Toaster } from "@/components/ui/sonner"
 import { fontClassName } from "@/lib/fonts"
 import { getLocaleDirection } from "@/lib/i18n/config"
 import { DevelopmentInstanceBadge } from "@/components/development-instance-badge"
@@ -39,14 +39,16 @@ export default async function CoreLayout({
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ConvexAuthNextjsServerProvider>
             <ConfirmProvider>
-              <ThemeProvider>{children}</ThemeProvider>
-              <Toaster
-                richColors
-                closeButton
-                duration={5000}
-                containerAriaLabel={t("notifications")}
-                toastOptions={{ closeButtonAriaLabel: t("closeToast") }}
-              />
+              <ThemeProvider>
+                {children}
+                <Toaster
+                  richColors
+                  closeButton
+                  duration={5000}
+                  containerAriaLabel={t("notifications")}
+                  toastOptions={{ closeButtonAriaLabel: t("closeToast") }}
+                />
+              </ThemeProvider>
               <DevelopmentInstanceBadge />
             </ConfirmProvider>
           </ConvexAuthNextjsServerProvider>

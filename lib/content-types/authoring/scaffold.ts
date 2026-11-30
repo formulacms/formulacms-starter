@@ -1,5 +1,6 @@
 import type { ContentTypeManifestEntry } from "./manifest"
 import type { ContentFieldSpec, ContentTypeSpec } from "./spec"
+import { pageHeadingFields } from "../../../convex/lib/contentTypes/perLanguageFields"
 
 export type ContentTypeScaffold = {
   descriptorPath: string
@@ -132,18 +133,25 @@ function collectFactories(
   if (field.kind === "list") collectFactories(field.item, factories)
 }
 
-function emitFieldMap(fields: Record<string, ContentFieldSpec>): string {
+function emitFieldMap(
+  fields: Record<string, ContentFieldSpec>,
+  pageHeading = false
+): string {
   const body = Object.entries(fields)
     .map(([name, field]) => `  ${name}: ${emitField(field, 2)},`)
     .join("\n")
-  return `{\n${body}\n}`
+  return `{\n${pageHeading ? "  ...pageHeadingFields,\n" : ""}${body}\n}`
 }
 
 function emitValidatorMap(
   fields: Record<string, ContentFieldSpec>,
-  variable: "sharedFields" | "localizedFields"
+  variable: "sharedFields" | "localizedFields",
+  pageHeading = false
 ): string {
-  const body = Object.keys(fields)
+  const body = [
+    ...(pageHeading ? Object.keys(pageHeadingFields) : []),
+    ...Object.keys(fields),
+  ]
     .map((name) => `    ${name}: ${variable}.${name}.validator,`)
     .join("\n")
   return `v.object({\n${body}\n  })`
@@ -184,10 +192,13 @@ function buildDescriptor(spec: ContentTypeSpec): string {
     `import { v } from "convex/values"`,
     `import { ${primitiveImports} } from "../blocks/primitives"`,
     `import type { ContentTypeDescriptor } from "./types"`,
+    ...(spec.capabilities.pageHeading
+      ? [`import { pageHeadingFields } from "./perLanguageFields"`]
+      : []),
     ``,
     `const sharedFields = ${emitFieldMap(spec.sharedFields)} as const`,
     ``,
-    `const localizedFields = ${emitFieldMap(spec.localizedFields)} as const`,
+    `const localizedFields = ${emitFieldMap(spec.localizedFields, spec.capabilities.pageHeading)} as const`,
     ``,
     `export const ${exportName}: ContentTypeDescriptor<`,
     `  typeof sharedFields,`,
@@ -203,7 +214,8 @@ function buildDescriptor(spec: ContentTypeSpec): string {
     )},`,
     `  localizedValidator: ${emitValidatorMap(
       spec.localizedFields,
-      "localizedFields"
+      "localizedFields",
+      spec.capabilities.pageHeading
     )},`,
     ...(spec.routing
       ? [
@@ -213,7 +225,7 @@ function buildDescriptor(spec: ContentTypeSpec): string {
         ]
       : []),
     ...(spec.seo ? [`  seo: ${emitValue(spec.seo)},`] : []),
-    `  capabilities: ${emitValue(spec.capabilities)},`,
+    `  capabilities: ${emitValue({ ...spec.capabilities, aiPageCreation: false })},`,
     `  referenceCard: (doc, locale) => {`,
     `    const content = (doc as {`,
     `      content?: Record<string, Record<string, unknown>>`,
@@ -280,6 +292,7 @@ const STUB_RENDERABLE_KINDS = new Set([
 
 /** The universal metadata every type carries; not type-specific surface. */
 const UNIVERSAL_LOCALIZED_FIELDS = new Set([
+  ...Object.keys(pageHeadingFields),
   "title",
   "metaTitle",
   "metaDescription",
@@ -354,6 +367,7 @@ function buildRenderer(spec: ContentTypeSpec): string {
   const exportName = `${moduleName}ContentType`
   const component = `${toPascal(spec.type)}Renderer`
   const blockBody = spec.capabilities.blockBody
+  const pageHeading = spec.capabilities.pageHeading
 
   const shared = stubFields(spec.sharedFields, "shared")
   const localized = stubFields(spec.localizedFields, "localized")
@@ -364,7 +378,9 @@ function buildRenderer(spec: ContentTypeSpec): string {
     (field) => !STUB_RENDERABLE_KINDS.has(field.kind)
   )
   const hasSelect = renderable.some((field) => field.kind === "select")
-  const usesLocalized = renderable.some((field) => field.scope === "localized")
+  const usesLocalized =
+    (!blockBody && pageHeading) ||
+    renderable.some((field) => field.scope === "localized")
   const contentType = `${toPascal(spec.type)}Content`
 
   // A pure-form renderer reads `page.content?.[locale]` off an already
@@ -375,10 +391,11 @@ function buildRenderer(spec: ContentTypeSpec): string {
   const imports = [
     ...(blockBody
       ? [
-          `import { BlockList } from "@/components/blocks/block-list"`,
+          `import { BlockList, blocksForOutline } from "@/components/blocks/block-list"`,
           `import { resolvePageOutline } from "@/lib/blocks/page-outline"`,
         ]
       : []),
+    ...(pageHeading ? [`import { PageHeading } from "@/components/block-kit"`] : []),
     ...(needsContentAlias
       ? [`import type { Doc } from "@/convex/_generated/dataModel"`]
       : []),
@@ -503,7 +520,31 @@ function buildRenderer(spec: ContentTypeSpec): string {
     )
   }
 
-  const heading = [
+  if (blockBody) {
+    body.push(
+      ``,
+      `  const outline = resolvePageOutline({`,
+      `    blocks: blocksForOutline(blocks, ctx),`,
+      `    locale: ctx.locale,`,
+      `    mode: "${pageHeading ? "page" : "owned"}",`,
+      ...(pageHeading
+        ? [`    pageHeading: "heading" in content ? content.heading : undefined,`]
+        : []),
+      `  })`
+    )
+  }
+
+  const heading = pageHeading ? [
+    ...(blockBody ? [`      {outline.hostRendersHeading && (`] : []),
+    `      <header className="mx-auto max-w-content px-gutter pt-gutter">`,
+    `        <PageHeading`,
+    `          ctx={${blockBody ? "ctx" : "{ locale: renderLocale, defaultLocale, pagePaths: {} }"}}`,
+    `          outline={{ base: 1, pageHeading: ${blockBody ? "outline.pageHeading" : "localized.heading"} }}`,
+    `          className="text-3xl font-semibold"`,
+    `        />`,
+    `      </header>`,
+    ...(blockBody ? [`      )}`] : []),
+  ] : [
     `      <header className="mx-auto max-w-content px-gutter pt-gutter">`,
     `        <h1 className="text-3xl font-semibold">{${
       blockBody ? "content.title" : "localized.title"
@@ -535,7 +576,7 @@ function buildRenderer(spec: ContentTypeSpec): string {
     ...list,
     ...(blockBody
       ? [
-          `      <BlockList blocks={blocks} ctx={ctx} outline={resolvePageOutline({ blocks, locale: ctx.locale, mode: "owned" })} />`,
+          `      <BlockList blocks={blocks} ctx={ctx} outline={outline} />`,
         ]
       : []),
     `    </div>`,
@@ -608,7 +649,10 @@ export function scaffoldContentType(
           }
         : {}),
       sharedFieldKeys: Object.keys(spec.sharedFields),
-      localizedFieldKeys: Object.keys(spec.localizedFields),
+      localizedFieldKeys: [
+        ...(spec.capabilities.pageHeading ? Object.keys(pageHeadingFields) : []),
+        ...Object.keys(spec.localizedFields),
+      ],
     },
   }
 }

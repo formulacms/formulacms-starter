@@ -54,7 +54,8 @@ export const jobContentType: ContentTypeDescriptor<
   }),
   routing: { pathPrefix: "jobs" },
   seo: { schemaOrgType: "JobPosting", ogType: "website" },
-  capabilities: { blockBody: true, revisions: true, scheduling: true, presence: true, requiresBodyContent: true },
+  capabilities: {
+    aiPageCreation: false, pageHeading: false, blockBody: true, revisions: true, scheduling: true, presence: true, requiresBodyContent: true },
   referenceCard: (doc, locale) => {
     const content = (doc as {
       content?: Record<string, Record<string, unknown>>

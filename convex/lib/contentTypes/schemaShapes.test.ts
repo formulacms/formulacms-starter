@@ -36,6 +36,8 @@ const testimonialDescriptor: ContentTypeDescriptor<
   sharedValidator: v.object({}),
   localizedValidator: v.object({ quote: localizedFields.quote.validator }),
   capabilities: {
+    aiPageCreation: false,
+    pageHeading: false,
     blockBody: false,
     revisions: false,
     scheduling: false,

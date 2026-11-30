@@ -40,10 +40,13 @@ export interface OpenRouterFeedModel extends OpenRouterCatalogModel {
   readonly releasedAt?: number
   /** Feed `expiration_date` (start of that UTC day), in epoch milliseconds. */
   readonly expiresAt?: number
+  /** Kept for the whole-provider list, but never admitted as a text model. */
+  readonly aliasOrBatch?: boolean
+  readonly textOutput?: boolean
   /** Whether the feed row has a `reasoning` object. Absent means unknown. */
   readonly hasReasoning?: boolean
   /** `reasoning.supported_efforts` within the closed effort union; absent
-   * when the feed gives no list, which means unknown. */
+   * when the feed gives no list, which means no effort selector. */
   readonly vendorEfforts?: ReasoningEffort[]
   readonly defaultEffort?: ReasoningEffort
   readonly reasoningMandatory?: boolean
@@ -237,10 +240,11 @@ function feedDetails(model: OpenRouterModelResponse) {
   const reasoning = isRecord(model.reasoning) ? model.reasoning : undefined
   const mandatory =
     typeof reasoning?.mandatory === "boolean" ? reasoning.mandatory : undefined
-  const listed = Array.isArray(reasoning?.supported_efforts)
+  const declared = reasoning?.supported_efforts === null ? REASONING_EFFORTS : reasoning?.supported_efforts
+  const listed = Array.isArray(declared)
     ? REASONING_EFFORTS.filter(
         (name) =>
-          (reasoning.supported_efforts as unknown[]).includes(name) &&
+          declared.includes(name) &&
           !(mandatory && name === "none")
       )
     : []
@@ -262,13 +266,13 @@ function feedDetails(model: OpenRouterModelResponse) {
 }
 
 function parseFeed(
-  value: unknown
+  value: unknown, includeAll = false
 ): { row: OpenRouterFeedModel; aliasOrBatch: boolean }[] {
   if (!isRecord(value) || !Array.isArray(value.data)) {
     throw new Error("OpenRouter returned an invalid model catalog.")
   }
   if (
-    value.data.length === 0 ||
+    (!includeAll && value.data.length === 0) ||
     value.data.length > OPENROUTER_CATALOG_MAX_MODELS
   ) {
     throw new Error(
@@ -293,15 +297,13 @@ function parseFeed(
     seen.add(modelId)
 
     const outputs = stringArray(model.architecture?.output_modalities)
-    if (outputs.length > 0 && !outputs.includes("text")) continue
+    if (!includeAll && outputs.length > 0 && !outputs.includes("text")) continue
 
     const inputs = stringArray(model.architecture?.input_modalities).filter(
       (input): input is InputModality =>
         INPUT_MODALITIES.has(input as InputModality)
     )
     const parameters = new Set(stringArray(model.supported_parameters))
-    const supportsReasoning =
-      parameters.has("reasoning") || parameters.has("reasoning_effort")
     const inputPerM = pricePerMillion(model.pricing?.prompt)
     const outputPerM = pricePerMillion(model.pricing?.completion)
 
@@ -317,9 +319,9 @@ function parseFeed(
         structuredOutput:
           parameters.has("structured_outputs") ||
           parameters.has("response_format"),
-        reasoningEfforts: supportsReasoning
-          ? [...OPENROUTER_PORTABLE_EFFORTS]
-          : [],
+        reasoningEfforts: feedDetails(model).vendorEfforts ?? [],
+        textOutput: outputs.length === 0 || outputs.includes("text"),
+        aliasOrBatch: isOpenRouterAliasOrBatch(modelId, model.alias_target),
         ...priceCeilings(model.pricing),
         ...(inputPerM === undefined ? {} : { inputPerM }),
         ...(outputPerM === undefined ? {} : { outputPerM }),
@@ -328,7 +330,7 @@ function parseFeed(
     })
   }
 
-  if (rows.length === 0) {
+  if (!includeAll && rows.length === 0) {
     throw new Error("OpenRouter returned no text-output models.")
   }
   return rows.sort((a, b) => a.row.modelId.localeCompare(b.row.modelId))
@@ -370,14 +372,14 @@ export function parseOpenRouterCatalog(
 
 /** The feed rows the merged model catalog may use: rolling aliases and
  * `:batch` variants dropped, extra facts kept. */
-export function parseOpenRouterRows(value: unknown): OpenRouterFeedModel[] {
-  return parseFeed(value)
-    .filter(({ aliasOrBatch }) => !aliasOrBatch)
+export function parseOpenRouterRows(value: unknown, options: { includeAll?: boolean } = {}): OpenRouterFeedModel[] {
+  return parseFeed(value, options.includeAll)
+    .filter(({ aliasOrBatch }) => options.includeAll || !aliasOrBatch)
     .map(({ row }) => row)
 }
 
 export function openRouterCatalogCapability(
-  model: OpenRouterCatalogModel
+  model: OpenRouterCatalogModel & { readonly defaultEffort?: ReasoningEffort }
 ): ApiModelCapability {
   return {
     inputModalities: model.inputModalities,
@@ -388,7 +390,8 @@ export function openRouterCatalogCapability(
         ? {
             kind: "effort",
             supportedEfforts: model.reasoningEfforts,
-            providerDefault: "medium",
+            providerDefault: model.defaultEffort && model.reasoningEfforts.includes(model.defaultEffort)
+              ? model.defaultEffort : model.reasoningEfforts.includes("medium") ? "medium" : model.reasoningEfforts[0]!,
           }
         : { kind: "unsupported" },
     ...(model.inputPerM === undefined || model.outputPerM === undefined

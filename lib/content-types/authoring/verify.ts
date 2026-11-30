@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { pageHeadingFields } from "../../../convex/lib/contentTypes/perLanguageFields"
 import { definitionProblemLines } from "../../factories/definitions"
 import type { ContentTypeManifestEntry } from "./manifest"
 import {
@@ -30,6 +31,7 @@ function duplicates(values: string[]): string[] {
 }
 
 export const UNIVERSAL_LOCALIZED_FIELDS = new Set([
+  ...Object.keys(pageHeadingFields),
   "title",
   "metaTitle",
   "metaDescription",

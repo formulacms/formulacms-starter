@@ -172,14 +172,16 @@ function readPlace(): Place {
 /** Waits until the preview has not moved for five frames in a row. */
 async function waitUntilStill(page: Page) {
   let last = JSON.stringify(await page.evaluate(readPlace))
-  for (let still = 0, round = 0; still < 5 && round < 600; round++) {
+  for (let still = 0, round = 0; round < 600; round++) {
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(resolve))
     )
     const now = JSON.stringify(await page.evaluate(readPlace))
     still = now === last ? still + 1 : 0
     last = now
+    if (still === 5) return
   }
+  throw new Error("The live preview did not stop moving within 600 frames")
 }
 
 async function startPlaceSampling(page: Page) {
@@ -366,7 +368,10 @@ async function holdBackScripts(page: Page) {
  * (the title stays on screen), then waits until nothing moves.
  */
 async function settle(page: Page, frame: Frame) {
-  await frame.locator("[data-preview-block-control]").first().click()
+  const heroControl = frame.locator("[data-preview-block-control]").first()
+  await heroControl.click()
+  // Selection proves the editor has handled the click, beyond SSR visibility.
+  await expect(heroControl).toHaveAttribute("aria-pressed", "true")
   await waitUntilStill(page)
   await page.evaluate(() => {
     const element = Array.from(document.querySelectorAll("iframe")).find(

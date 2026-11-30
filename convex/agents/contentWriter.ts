@@ -24,7 +24,7 @@ import { isLegacyTitleHtml } from "../lib/richtext/write"
 //   - Typed args/returns via block/context validators reject anything off-shape
 //     at the Convex boundary.
 import { v, ConvexError } from "convex/values"
-import { action, internalQuery } from "../_generated/server"
+import { action, internalQuery, query } from "../_generated/server"
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server"
 import { internal } from "../_generated/api"
 import {
@@ -51,12 +51,15 @@ import {
   runtimeSelectedProviderValidator,
   taskDefaultsValidator,
 } from "../lib/aiValidators"
-import { requireOwnerAndOptionalModule } from "../lib/modules/state"
+import { requireOwnerAndOptionalModule, resolveOptionalModuleGuardState } from "../lib/modules/state"
+import { requireOperationAccess } from "../lib/access/policy"
+import { pageTypeValidator } from "../lib/pages/types"
+import { contentTypeDefs } from "../lib/contentTypes"
 import { enforceAiRateLimit } from "../lib/aiRateLimit"
 import { AGENTS, languageName } from "../lib/agents/registry"
 import { buildFieldDoc } from "../lib/richtext/build"
 import type { FieldContract } from "../lib/richtext/contracts"
-import { installedBlockValidator, type InstalledBlock } from "../lib/blocks"
+import { installedBlockValidator, type InstalledBlock, type InstalledBlockType } from "../lib/blocks"
 import {
   pageContextValidator,
   type PageContext,
@@ -66,6 +69,7 @@ import {
   assembleOutline,
   assembleRefinedText,
   assembleBlock,
+  assembleCompletePageCreatorBlock,
   assertBlockType,
   buildFieldGenerationInput,
   buildPageFillGenerationInput,
@@ -73,6 +77,7 @@ import {
   buildPageOutlineGenerationInput,
   buildRefinementGenerationInput,
   buildBlockGenerationInput,
+  pageCreatorBlockTypes,
   refineRichTextSegments,
   type PageOutline,
 } from "../lib/agents/contentWriterContract"
@@ -115,7 +120,7 @@ export interface ContentConfig {
  * the action).
  */
 export const prepareGeneration = internalQuery({
-  args: {},
+  args: { pageCreator: v.optional(v.boolean()) },
   returns: v.object({
     assistant: runtimeAssistantValidator,
     modelId: v.union(v.string(), v.null()),
@@ -127,33 +132,53 @@ export const prepareGeneration = internalQuery({
     systemPrompt: v.string(),
     userPromptTemplate: v.string(),
     brandVoice: v.union(v.string(), v.null()),
+    archivedBlockTypes: v.array(v.string()),
     authId: v.string(),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const auth = await requireOwnerAndOptionalModule(ctx, "ai")
-    return readContentGenerationConfig(ctx, auth.authId)
+    return readContentGenerationConfig(ctx, auth.authId, args.pageCreator ? "page-creator" : "content")
+  },
+})
+
+/**
+ * The Page creator wizard's block menu: the same `pageCreatorBlockTypes` list
+ * its planners and Start use, so the browser never runs the rule itself.
+ * Owner only; null while the AI module is off (as `getContentPresets`). A
+ * local Writing tool needs no API connection, so readiness is not required.
+ */
+export const pageCreatorOfferedBlockTypes = query({
+  args: {},
+  returns: v.union(v.null(), v.array(v.string())),
+  handler: async (ctx) => {
+    await requireOperationAccess(ctx)
+    const guard = await resolveOptionalModuleGuardState(ctx, "ai")
+    if (!guard.effective) return null
+    const settings = await ctx.db.query("siteSettings").first()
+    return pageCreatorBlockTypes(settings?.archivedBlockTypes ?? [])
   },
 })
 
 /** Identity-free config read; callers own the owner/job gate. */
 export async function readContentGenerationConfig(
   ctx: QueryCtx | MutationCtx,
-  authId: string
+  authId: string,
+  agent: "content" | "page-creator" = "content"
 ) {
   const settings = await ctx.db.query("siteSettings").first()
   const agentConfig = await ctx.db
     .query("agentConfigs")
-    .withIndex("by_agent", (q) => q.eq("agent", "content"))
+    .withIndex("by_agent", (q) => q.eq("agent", agent))
     .unique()
-  const def = AGENTS.content
+  const def = AGENTS[agent]
   const assistant = await resolveRuntimeAssistant(
     ctx,
-    "editorial-copy",
-    "content-generation"
+    agent === "page-creator" ? "page-creation" : "editorial-copy",
+    agent === "page-creator" ? "page-fill" : "content-generation"
   )
   const catalog = await loadRuntimeCatalogEntries(ctx, {
     providers: [assistant.provider],
-    profiles: ASSISTANT_PROFILES.writing,
+    profiles: agent === "page-creator" ? ASSISTANT_PROFILES.pageCreator : ASSISTANT_PROFILES.writing,
     tuples: [assistant.tuple],
     providerDefaults: settings?.aiRuntime?.providerDefaults,
     taskDefaults: settings?.aiRuntime?.taskDefaults,
@@ -175,6 +200,7 @@ export async function readContentGenerationConfig(
     userPromptTemplate:
       agentConfig?.userPromptTemplate ?? def.defaultUserPromptTemplate,
     brandVoice: settings?.brandVoice ?? null,
+    archivedBlockTypes: settings?.archivedBlockTypes ?? [],
     authId,
   }
 }
@@ -190,7 +216,10 @@ async function gateAi(
   await enforceAiRateLimit(ctx, opts)
 }
 
-async function gate(ctx: ActionCtx): Promise<ContentConfig> {
+async function gate(
+  ctx: ActionCtx,
+  pageCreator = false
+): Promise<ContentConfig & { blockTypes: InstalledBlockType[] }> {
   const {
     assistant,
     modelId,
@@ -202,8 +231,9 @@ async function gate(ctx: ActionCtx): Promise<ContentConfig> {
     systemPrompt,
     userPromptTemplate,
     brandVoice,
+    archivedBlockTypes,
     authId,
-  } = await ctx.runQuery(internal.agents.contentWriter.prepareGeneration, {})
+  } = await ctx.runQuery(internal.agents.contentWriter.prepareGeneration, { pageCreator })
   return {
     assistant,
     accounting: createRuntimeAccounting(ctx, authId),
@@ -216,6 +246,7 @@ async function gate(ctx: ActionCtx): Promise<ContentConfig> {
     systemPrompt,
     userPromptTemplate,
     brandVoice: brandVoice ?? undefined,
+    blockTypes: pageCreatorBlockTypes(archivedBlockTypes),
     authId,
   }
 }
@@ -775,6 +806,7 @@ const pageOutlineValidator = v.object({
  */
 export const generatePageOutline = action({
   args: {
+    pageType: pageTypeValidator,
     brief: v.string(),
     locale: v.string(),
   },
@@ -785,7 +817,9 @@ export const generatePageOutline = action({
     if (!args.brief.trim()) {
       throw new ConvexError("Brief is empty.")
     }
-    const cfg = await gate(ctx)
+    const cfg = await gate(ctx, true)
+    if (!contentTypeDefs[args.pageType].capabilities.aiPageCreation)
+      throw new ConvexError({ code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: args.pageType })
     await gateAi(ctx, { pageOp: true })
     const modelId = resolveModelId(cfg)
     const briefHash = await sha256Hex(args.brief)
@@ -805,6 +839,8 @@ export const generatePageOutline = action({
           language: languageName(args.locale),
           brief: args.brief,
           brandVoice: cfg.brandVoice,
+          blockTypes: cfg.blockTypes,
+          contentTypeLabel: contentTypeDefs[args.pageType].label.singular,
         })
         const result = await generateRuntimeText(
           cfg.modelId,
@@ -815,13 +851,13 @@ export const generatePageOutline = action({
             taskDefaults: cfg.taskDefaults,
             modelOverrides: cfg.modelOverrides,
             catalog: cfg.catalog,
-            profile: "structured-outline-meta",
+            profile: "page-creation",
             phase: "page-outline",
             ...generationInput,
           },
           cfg.accounting
         )
-        const outline = assembleOutline(result.text)
+        const outline = assembleOutline(result.text, cfg.blockTypes)
         return {
           value: outline,
           usage: result.usage,
@@ -869,7 +905,7 @@ export const generatePageBlock = action({
       throw new ConvexError("Block purpose is empty.")
     }
     const blockType = assertBlockType(args.blockType)
-    const cfg = await gate(ctx)
+    const cfg = await gate(ctx, true)
     await gateAi(ctx)
     const modelId = resolveModelId(cfg)
     const briefHash = await sha256Hex(`${args.pageBrief}|${args.purpose}`)
@@ -881,13 +917,13 @@ export const generatePageBlock = action({
       totalTokens?: number
     } = {}
     try {
-      const result = await generatePageBlockCore(cfg, { ...args, blockType })
+      const result = await generatePageBlockCore(cfg, { ...args, blockType, outputContract: "page-creator" })
       tokenUsage = {
         promptTokens: result.usage?.inputTokens,
         completionTokens: result.usage?.outputTokens,
         totalTokens: result.usage?.totalTokens,
       }
-      const block = assembleBlock(blockType, result.text)
+      const block = assembleCompletePageCreatorBlock(blockType, result.text)
       success = true
       try {
         await ctx.runMutation(internal.cms.aiAuditLog.recordEvent, {
@@ -941,6 +977,8 @@ export async function generatePageBlockCore(
     purpose: string
     locale: string
     context?: PageContext
+    missingFields?: readonly string[]
+    outputContract?: "page-creator"
   }
 ) {
   const blockType = assertBlockType(args.blockType)
@@ -952,6 +990,8 @@ export async function generatePageBlockCore(
     blockType,
     pageBrief: args.pageBrief,
     purpose: args.purpose,
+    missingFields: args.missingFields,
+    outputContract: args.outputContract,
     context: args.context,
     brandVoice: cfg.brandVoice,
   })
@@ -964,7 +1004,7 @@ export async function generatePageBlockCore(
       taskDefaults: cfg.taskDefaults,
       modelOverrides: cfg.modelOverrides,
       catalog: cfg.catalog,
-      profile: "editorial-copy",
+      profile: args.outputContract === "page-creator" ? "page-creation" : "editorial-copy",
       phase: "page-fill",
       ...generationInput,
     },

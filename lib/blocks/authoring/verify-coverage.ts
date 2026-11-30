@@ -14,6 +14,7 @@ import { walkValue } from "@/convex/lib/blocks/walk"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
+import { CONTACT_VISIBLE_COPY_KEYS, resolveContactFormCopy } from "@/lib/forms/contact"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { CoverageOutcome } from "./coverage-report"
@@ -82,6 +83,11 @@ function inspectCoverageFixture(
   descriptor: CoverageDescriptor,
   render: (block: Block, ctx: BlockRenderContext) => ReactNode
 ): { defects: CoverageDefect[]; renderError?: string } {
+  // Expected values come from the pure engine definition, never from emitted
+  // callbacks. Render the original omitted/empty fixture below unchanged.
+  const effectiveBlock = fixture.block.type === "contact-form"
+    ? { ...fixture.block, primary: { ...(fixture.block.primary as Record<string, unknown>), ...resolveContactFormCopy(fixture.block.primary as Record<string, string>, "en") } }
+    : fixture.block
   const defects: CoverageDefect[] = []
   const fail = (path: string, problem: string) =>
     defects.push({ path, kind: kinds.get(path), problem })
@@ -99,9 +105,12 @@ function inspectCoverageFixture(
       ({ path: at, def: field }) => kinds.set(canonical(at), field.kind),
       path
     )
-  inspect(descriptor.primary, fixture.block.primary, "primary")
+  inspect(descriptor.primary, effectiveBlock.primary, "primary")
   if (descriptor.items) inspect(descriptor.items, fixture.block.items, "items")
+  if (fixture.pageHeading) kinds.set("page.heading", "richText")
   const expected = new Set(fixture.expectedPaths)
+  if (fixture.block.type === "contact-form")
+    for (const key of CONTACT_VISIBLE_COPY_KEYS) expected.add(`primary.${key}`)
   const stamp = ({
     fieldPath,
     kind,
@@ -132,7 +141,10 @@ function inspectCoverageFixture(
       return rendered
     }
     const html = renderToStaticMarkup(rendered)
-    const value = coverageValueAt(fixture.block, path)
+    const value =
+      path === "page.heading"
+        ? fixture.pageHeading
+        : coverageValueAt(effectiveBlock, path)
     if (kind === "richText" && suppliedValue !== value)
       fail(path, `callback value disagrees with the descriptor value`)
     if (kind === "image") {

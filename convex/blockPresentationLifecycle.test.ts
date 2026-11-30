@@ -8,8 +8,8 @@ import type { Doc } from "./_generated/dataModel"
 import schema from "./schema"
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
 
-// Owned source inputs can change between requests. Keep the real catalog,
-// authorization, mutation, schema and revision calculation in this test.
+// Synthetic catalog inputs can change between requests. Keep authorization,
+// mutation, schema and revision calculation real in this test.
 const source = vi.hoisted(() => ({
   centeredState: "active" as "active" | "archived" | "unavailable",
   defaultState: "active" as "active" | "archived" | "unavailable",
@@ -17,27 +17,57 @@ const source = vi.hoisted(() => ({
   incompatible: false,
   missingRenderer: "" as string,
 }))
-vi.mock("./lib/blocks/heroPresentationDefinitions", async (original) => {
-  const actual =
-    await original<typeof import("./lib/blocks/heroPresentationDefinitions")>()
+// Synthetic choices exercise generic assignment policy; no Hero style ships.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
+  async function readCatalog() {
+    const base = await actual.readBlockPresentationCatalog()
+    const entry = base.entries.find(
+      (entry) => entry.type === "hero-with-image"
+    )!
+    const catalog = {
+      ...base,
+      entries: [
+        ...base.entries.map((entry) =>
+          entry.type === "hero-with-image" && entry.id === "default"
+            ? { ...entry, state: source.defaultState }
+            : entry
+        ),
+        {
+          ...entry,
+          id: "centered",
+          label: "Test style",
+          state: source.centeredState,
+          installed: source.centeredInstalled,
+          contractSha256: source.incompatible
+            ? "sha256:incompatible-owned-test-contract"
+            : entry.contractSha256,
+        },
+      ],
+    }
+    return {
+      ...catalog,
+      revision: await actual.blockPresentationCatalogRevision(catalog),
+    }
+  }
   return {
     ...actual,
-    get HERO_PRESENTATION_DEFINITIONS() {
-      return actual.HERO_PRESENTATION_DEFINITIONS.map((entry) =>
-        entry.id === "centered"
-          ? {
-              ...entry,
-              state: source.centeredState,
-              installed: source.centeredInstalled,
-              contractSha256: source.incompatible
-                ? "sha256:incompatible-owned-test-contract"
-                : entry.contractSha256,
-            }
-          : { ...entry, state: source.defaultState }
+    readBlockPresentationCatalog: readCatalog,
+    async readEffectiveBlockPresentationCatalog(
+      ctx:
+        | import("./_generated/server").QueryCtx
+        | import("./_generated/server").MutationCtx
+    ) {
+      await actual.readEffectiveBlockPresentationCatalog(ctx)
+      const settings = await ctx.db.query("siteSettings").take(2)
+      return actual.blockPresentationCatalogWithArchives(
+        await readCatalog(),
+        settings[0]?.archivedBlockPresentationsV1 ?? []
       )
     },
   }
 })
+
 vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
   const actual =
     await original<
@@ -48,7 +78,8 @@ vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
     hasOwnedBlockPresentationRenderer(type: string, id: string) {
       return (
         !(type === "hero-with-image" && id === source.missingRenderer) &&
-        actual.hasOwnedBlockPresentationRenderer(type, id)
+        (actual.hasOwnedBlockPresentationRenderer(type, id) ||
+          (type === "hero-with-image" && id === "centered"))
       )
     },
   }

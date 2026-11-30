@@ -914,3 +914,123 @@ describe("public proxy on next-intl (default language wins)", () => {
     expect(mocks.fetchQuery).not.toHaveBeenCalled()
   })
 })
+
+describe("D03 unpublished language answers 404", () => {
+  beforeEach(() => {
+    mocks.fetchQuery.mockReset()
+    mocks.upstreamVary.value = null
+    mocks.getCachedSiteConfig.mockResolvedValue({
+      onboardingCompletedAt: Date.now(),
+      enabledLocales: ["en", "fr"],
+      defaultLocale: "en",
+      languageVersion: 1,
+    })
+    mocks.getSiteConfigState.mockImplementation(async () => ({
+      status: "ready",
+      value: await mocks.getCachedSiteConfig(),
+    }))
+    mocks.getCachedRedirectKeySet.mockResolvedValue(null)
+  })
+
+  test("withdrawn French paths reach localized not-found without Location; owner redirects still win", async () => {
+    let manual: { destination: string; statusCode: number } | null = null
+    mocks.fetchQuery.mockImplementation(async (ref: string) =>
+      ref === "publication-route"
+        ? { authority: "snapshot_active", disposition: "unclaimed" }
+        : manual
+    )
+
+    for (const path of ["/services-2", "/nous-trouver"]) {
+      manual = null
+      mocks.fetchQuery.mockClear()
+      const url = `http://localhost:3000/fr${path}`
+      const response = await proxy(new NextRequest(url))
+
+      // Owner decision 2026-11-25: no 307 to English. The French page
+      // renderer owns the 404; the proxy passes the French route through.
+      expect(response.headers.get("location")).toBeNull()
+      expect(response.status).toBe(200)
+      expect(response.headers.get("x-middleware-next")).toBe("1")
+      expect(mocks.fetchQuery).toHaveBeenNthCalledWith(1, "publication-route", {
+        locale: "fr",
+        path,
+        languageVersion: 1,
+      })
+      expect(mocks.fetchQuery).toHaveBeenNthCalledWith(2, "manual-redirect", {
+        locale: "fr",
+        path,
+        languageVersion: 1,
+      })
+
+      manual = { destination: "/owner-target", statusCode: 301 }
+      const redirected = await proxy(new NextRequest(url))
+      expect(redirected.status).toBe(301)
+      expect(redirected.headers.get("location")).toBe(
+        "http://localhost:3000/owner-target"
+      )
+    }
+  })
+})
+
+// P2/P3: real next-intl returns the default-prefix 307 BEFORE any page/action.
+// Only the final request reaches the route; GET behavior stays identical.
+describe("stable locale-prefixed contact POST routing", () => {
+  beforeEach(() => {
+    mocks.fetchQuery.mockClear()
+    mocks.refreshSiteConfigState.mockClear()
+    mocks.upstreamVary.value = null
+  })
+  test.each(["en", "fr"])("%s default redirects before the action, then routes the POST without another redirect", async (locale) => {
+    mocks.getCachedSiteConfig.mockResolvedValue({ onboardingCompletedAt: 1, enabledLocales: ["en", "fr"], defaultLocale: locale, languageVersion: 2 })
+    mocks.fetchQuery.mockResolvedValue({ authority: "snapshot_active", disposition: "current" })
+    for (const method of ["GET", "POST"]) {
+      const data = new FormData()
+      data.set("sourcePath", `/${locale}/contact`)
+      data.set("sourceLocale", locale)
+      data.set("$ACTION_KEY", `p/${locale}/contact`)
+      const request = new NextRequest(`https://example.test/${locale}/contact`, { method, ...(method === "POST" ? { body: data } : {}) })
+      const first = await proxy(request)
+      expect(first.status).toBe(307)
+      expect(first.headers.get("location")).toBe("https://example.test/contact")
+      expect(first.headers.get("x-middleware-rewrite")).toBeNull()
+      // A redirect response never hands the original request to the page.
+      expect(first.headers.get("x-middleware-next")).toBeNull()
+      const final = await proxy(new NextRequest(first.headers.get("location")!, { method, ...(method === "POST" ? { body: data } : {}) }))
+      expect(final.headers.get("location")).toBeNull()
+      expect(final.headers.get("x-middleware-rewrite")).toBe(`https://example.test/${locale}/contact`)
+      if (method === "POST") expect(Array.from((await request.formData()).entries())).toEqual(Array.from(data.entries()))
+    }
+  })
+
+  test("a disabled FR prefix reaches the route unchanged, not a redirect before the action", async () => {
+    mocks.getCachedSiteConfig.mockResolvedValue({ onboardingCompletedAt: 1, enabledLocales: ["en"], defaultLocale: "en", languageVersion: 3 })
+    const response = await proxy(new NextRequest("https://example.test/fr/contact", { method: "POST" }))
+    expect(response.headers.get("x-middleware-next")).toBe("1")
+    expect(response.headers.get("location")).toBeNull()
+    expect(response.headers.get("x-middleware-rewrite")).toBeNull()
+    expect(mocks.fetchQuery).not.toHaveBeenCalled()
+  })
+
+  test.each([301, 302])("a stale slug POST receives the manual redirect's %s before any action", async (statusCode) => {
+    mocks.getCachedSiteConfig.mockResolvedValue({ onboardingCompletedAt: 1, enabledLocales: ["en", "fr"], defaultLocale: "en", languageVersion: 2 })
+    mocks.getCachedRedirectKeySet.mockResolvedValue(null)
+    mocks.fetchQuery.mockImplementation(async (reference) => reference === "publication-route"
+      ? { authority: "legacy" }
+      : { destination: "/fr/contact", statusCode })
+    const response = await proxy(new NextRequest("https://example.test/fr/old-contact", { method: "POST" }))
+    expect(response.status).toBe(statusCode)
+    expect(response.headers.get("location")).toBe("https://example.test/fr/contact")
+    expect(response.headers.get("x-middleware-next")).toBeNull()
+    expect(response.headers.get("x-middleware-rewrite")).toBeNull()
+  })
+
+  test("a stale published slug POST receives its historical 307 before any action", async () => {
+    mocks.getCachedSiteConfig.mockResolvedValue({ onboardingCompletedAt: 1, enabledLocales: ["en", "fr"], defaultLocale: "en", languageVersion: 2 })
+    mocks.fetchQuery.mockResolvedValue({ authority: "snapshot_active", disposition: "historical_redirect", locale: "fr", destinationPath: "/contact", statusCode: 307 })
+    const response = await proxy(new NextRequest("https://example.test/fr/old-contact", { method: "POST" }))
+    expect(response.status).toBe(307)
+    expect(response.headers.get("location")).toBe("https://example.test/fr/contact")
+    expect(response.headers.get("x-middleware-next")).toBeNull()
+    expect(response.headers.get("x-middleware-rewrite")).toBeNull()
+  })
+})

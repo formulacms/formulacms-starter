@@ -1,0 +1,44 @@
+{
+  "id": "930689e7-7fe5-46e8-b3e9-bce150ffc112",
+  "type": "hero-with-image",
+  "enabled": true,
+  "primary": {
+    "eyebrow": "We're hiring!",
+    "eyebrowLinkLabel": "Join our remote team",
+    "eyebrowLink": {
+      "type": "external",
+      "url": "https://example.com/careers"
+    },
+    "description": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Powerful, self-serve product and growth analytics to help you convert, engage, and retain more.\"}]}]}",
+    "image": {
+      "url": "/block-samples/hero-with-image.webp",
+      "width": 1500,
+      "height": 1201,
+      "alt": "Person standing in a creative studio"
+    }
+  },
+  "items": [
+    {
+      "id": "demo",
+      "label": "Demo",
+      "link": {
+        "type": "external",
+        "url": "https://example.com/demo"
+      },
+      "variant": "outline",
+      "withIcon": false,
+      "enabled": true
+    },
+    {
+      "id": "sign-up",
+      "label": "Sign up",
+      "link": {
+        "type": "external",
+        "url": "https://example.com/sign-up"
+      },
+      "variant": "primary",
+      "withIcon": false,
+      "enabled": true
+    }
+  ]
+}

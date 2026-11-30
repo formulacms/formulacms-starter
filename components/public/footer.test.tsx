@@ -256,3 +256,74 @@ test.each([
     }
   }
 )
+
+test.each(["javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
+  "B77 renders an unsafe footer menu href as plain text: %s", (url) => {
+    render(<Footer
+      chrome={{ siteName: "Example" }} logoUrl={null} locale="en" defaultLocale="en"
+      footerMenu={{ nav: [{
+        id: "unsafe", label: "Unsafe destination",
+        // A corrupt resolved internal URL bypasses the external-input policy;
+        // the final href guard still withholds the anchor.
+        target: { type: "internal", url },
+      }] }}
+    />)
+    expect(screen.getByText("Unsafe destination")).toBeVisible()
+    expect(screen.getByText("Unsafe destination").closest("a")).toBeNull()
+    expect(screen.queryByRole("link", { name: "Unsafe destination" })).toBeNull()
+  }
+)
+
+test("B77 keeps an admitted external label as text when its raw href has whitespace", () => {
+  render(<Footer
+    chrome={{ siteName: "Example" }} logoUrl={null} locale="en" defaultLocale="en"
+    footerMenu={{ nav: [{ id: "spaced", label: "Spaced destination", target: { type: "external", url: " https://example.com" } }] }}
+  />)
+  expect(screen.getByText("Spaced destination")).toBeVisible()
+  expect(screen.queryByRole("link", { name: "Spaced destination" })).toBeNull()
+})
+
+test.each([true, false])("featured footer image follows the stored data (image=%s)", (withImage) => {
+  render(
+    <Footer
+      chrome={null}
+      logoUrl={null}
+      locale="en"
+      defaultLocale="en"
+      footerMenu={{
+        nav: [{
+          id: "company",
+          label: "Company",
+          panel: {
+            columns: 1,
+            sections: [{
+              id: "featured",
+              kind: "featured",
+              heading: "Launch guide",
+              description: "Start here",
+              image: withImage ? { url: "/guide.png", alt: "Inside the launch guide" } : undefined,
+              target: { type: "internal", url: "/guide" },
+            }],
+          },
+        }],
+      }}
+    />
+  )
+  const feature = screen.getByRole("link", { name: /Launch guide/ })
+  expect(feature).toHaveAttribute("href", "/guide")
+  expect(feature).toHaveTextContent("Launch guide")
+  expect(feature).toHaveTextContent("Start here")
+  if (withImage) {
+    const image = within(feature).getByRole("img", { name: "Inside the launch guide" })
+    expect(image.getAttribute("src")).toContain("guide.png")
+    expect(image).toHaveAttribute("sizes", "(max-width: 768px) 100vw, 320px")
+    expect(image).toHaveClass("object-cover")
+    expect(image).toHaveStyle({ position: "absolute" })
+    expect(feature.firstElementChild).toBe(image.parentElement)
+    expect(image.parentElement).toHaveClass("relative", "aspect-video", "rounded-md", "mb-2")
+  } else {
+    expect(within(feature).queryByRole("img")).not.toBeInTheDocument()
+    expect(feature.firstChild?.textContent).toBe("Launch guide")
+    expect(feature.querySelectorAll("span")).toHaveLength(1)
+  }
+})

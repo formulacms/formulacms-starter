@@ -204,7 +204,7 @@ export const guardedCalls = [
   [
     "redirects:create",
     "mutation",
-    { fromPath: "/before", toPath: "/after", statusCode: 301 },
+    { fromPath: "/before", toPath: "/after", statusCode: 301, locale: "en" },
   ],
   ["redirects:remove", "mutation", { id: "99999redirects" }],
 ] as const

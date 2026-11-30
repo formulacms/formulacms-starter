@@ -31,7 +31,8 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server"
-import { requireInstallationOwner } from "./lib/access/policy"
+import { requireOwnerAndOptionalModule, resolveOptionalModuleGuardState } from "./lib/modules/state"
+import { resolveEmailSendEligibility } from "./lib/email/sendEligibility"
 import { readEmailProviderStateDuringMigration } from "./lib/email/providerMigration"
 import {
   EMAIL_DEFAULT_PROVIDER_ID,
@@ -56,6 +57,7 @@ import {
   queuedEmailMessageValidator,
   terminalEmailDeliveryResultValidator,
   type EmailDeliveryConsumer,
+  type EmailDeliveryFailureReason,
   type QueuedEmailMessage,
   type TerminalEmailDeliveryResult,
 } from "./lib/email/delivery"
@@ -150,6 +152,7 @@ const providerCatalogueEntryValidator = v.object({
   // Registered entries only.
   environment: v.optional(v.array(emailEnvironmentVariableValidator)),
   readiness: v.optional(providerReadinessValidator),
+  moduleEnabled: v.boolean(),
 })
 
 const emailProviderClientTestStateValidator = v.union(
@@ -183,6 +186,7 @@ const emailProviderSettingsValidator = v.object({
   ),
   sender: v.optional(emailSenderIdentityValidator),
   configurationVersion: v.number(),
+  testRequired: v.boolean(),
   lastTest: v.optional(emailProviderClientTestStateValidator),
 })
 
@@ -203,9 +207,11 @@ const emailProviderStateResultValidator = v.object({
 
 type EmailProviderStateResult = Infer<typeof emailProviderStateResultValidator>
 
-function emailProviderStateResult(
+async function emailProviderStateResult(
+  ctx: EmailProviderReadCtx,
   state: PersistedEmailProviderState
-): EmailProviderStateResult {
+): Promise<EmailProviderStateResult> {
+  const eligibility = await resolveEmailSendEligibility(ctx, state)
   return {
     enabledProviderId: enabledProviderIdOf(state),
     configurationVersion: state.configurationVersion,
@@ -214,7 +220,7 @@ function emailProviderStateResult(
         ? "disabled"
         : state.provider.kind === "configured"
           ? "inactive"
-          : "active",
+          : eligibility.canSend ? "active" : "inactive",
   }
 }
 
@@ -272,10 +278,10 @@ function currentEnvironment(): Readonly<Record<string, string | undefined>> {
   return env as unknown as Readonly<Record<string, string | undefined>>
 }
 
-function projectCatalogue(): EmailProviderSettings["catalogue"] {
+function projectCatalogue(moduleEnabled: Readonly<Record<RegisteredEmailProviderId, boolean>>): EmailProviderSettings["catalogue"] {
   return EMAIL_PROVIDER_CATALOGUE.map((entry) => {
     if (!entry.registered || !isRegisteredEmailProviderId(entry.id)) {
-      return { ...entry }
+      return { ...entry, moduleEnabled: false }
     }
     const { readiness, variables } = emailProviderEnvironmentStatus(
       entry.id,
@@ -283,29 +289,33 @@ function projectCatalogue(): EmailProviderSettings["catalogue"] {
     )
     return {
       ...entry,
+      moduleEnabled: moduleEnabled[entry.id],
       environment: variables.map((variable) => ({ ...variable })),
       readiness,
     }
   })
 }
 
-function projectEmailProviderSettings(
+async function projectEmailProviderSettings(
+  ctx: EmailProviderReadCtx,
   state: PersistedEmailProviderState
-): EmailProviderSettings {
+): Promise<EmailProviderSettings> {
+  const eligibility = await resolveEmailSendEligibility(ctx, state)
   const providerId = enabledProviderIdOf(state)
   const readiness = providerId
     ? emailProviderEnvironmentReadiness(providerId, currentEnvironment())
     : "fallback"
-  const lastTest = projectClientTestState(state.lastTest, state)
+  const lastTest = projectClientTestState(eligibility.canSend ? (state.lastAttempt ?? state.lastTest) : state.lastTest, state)
   return {
-    catalogue: projectCatalogue(),
+    catalogue: projectCatalogue(eligibility.moduleEnabled),
     preselectedProviderId: providerId ?? EMAIL_DEFAULT_PROVIDER_ID,
     enabledProviderId: providerId,
     activeProviderId:
-      state.provider.kind === "active" ? state.provider.providerId : null,
+      eligibility.canSend ? providerId : null,
     readiness,
     ...(state.sender ? { sender: state.sender } : {}),
     configurationVersion: state.configurationVersion,
+    testRequired: eligibility.canTest && eligibility.retestRequired,
     ...(lastTest ? { lastTest } : {}),
   }
 }
@@ -376,8 +386,9 @@ export const getResolvedSettings = internalQuery({
     fromAddress?: string
     fromName?: string
   }> => {
+    if (!(await resolveOptionalModuleGuardState(ctx, "email")).effective) return { provider: "console" as const }
     const { state } = await readEmailProviderStateDuringMigration(ctx)
-    if (state.provider.kind !== "active" || !state.sender) {
+    if (!(await resolveEmailSendEligibility(ctx, state)).canSend || state.provider.kind === "fallback" || !state.sender) {
       return { provider: "console" as const }
     }
     return {
@@ -388,7 +399,42 @@ export const getResolvedSettings = internalQuery({
   },
 })
 
+/** The same provider-neutral sending prerequisites, without collapsing the reason to Console. */
+export async function getEmailSendBlockReason(
+  ctx: MutationCtx | QueryCtx
+): Promise<EmailDeliveryFailureReason | null> {
+  if (!(await resolveOptionalModuleGuardState(ctx, "email")).effective) return "email_off"
+  const { state } = await readEmailProviderStateDuringMigration(ctx)
+  const eligibility = await resolveEmailSendEligibility(ctx, state)
+  if (eligibility.reason) return eligibility.reason
+  if (state.provider.kind === "fallback" || !state.sender) return "not_configured"
+  return emailProviderEnvironmentReadiness(state.provider.providerId, currentEnvironment()) === "ready"
+    ? null : "needs_setup"
+}
+
 // ─── E04 private delivery queue ──────────────────────────────────────────────
+
+/** Erase every contact envelope, including older runs, in the delete transaction. */
+export async function eraseContactEmailEvents(
+  ctx: MutationCtx,
+  submission: Doc<"formSubmissions">
+): Promise<void> {
+  const count = submission.notifyResendCount ?? 0
+  if (!Number.isSafeInteger(count + 2) || count < 0) {
+    throw new ConvexError("CMS_EMAIL_DELIVERY_STATE_INVALID")
+  }
+  // Initial send plus one event per manual generation bounds this indexed
+  // read. One extra detects inconsistent state instead of silently truncating.
+  const events = await ctx.db.query("emailDeliveryEvents")
+    .withIndex("by_consumer_kind_and_consumer_submissionId", (q) =>
+      q.eq("consumer.kind", "contact").eq("consumer.submissionId", submission._id))
+    .take(count + 2)
+  if (events.length > count + 1) throw new ConvexError("CMS_EMAIL_DELIVERY_STATE_INVALID")
+  await Promise.all(events.map((event) => ctx.db.delete("emailDeliveryEvents", event._id)))
+  // Retrier keeps only opaque event IDs. Pending attempts find no envelope in
+  // prepareDeliveryAttempt, and completion/expiry callbacks find nothing. An
+  // action that already prepared its message cannot be recalled from memory.
+}
 
 const preparedEmailDeliveryValidator = v.union(
   v.object({
@@ -440,6 +486,9 @@ export async function queueFormulaCmsEmail(
   runId: string
   state: "queued"
 }> {
+  if (!(await resolveOptionalModuleGuardState(ctx, "email")).effective) {
+    throw new ConvexError("CMS_MODULE_DISABLED")
+  }
   assertEmailDeliveryRequest(input)
   const messageFingerprint = await emailMessageFingerprint(input.message)
   const existing = await ctx.db
@@ -529,6 +578,16 @@ export const prepareDeliveryAttempt = internalMutation({
         result: terminalResultFromEvent(event),
       }
     }
+    if (event.consumer.kind === "contact") {
+      const submission = await ctx.db.get("formSubmissions", event.consumer.submissionId)
+      if (!submission || submission.notifyRunId !== event.runId) {
+        await ctx.db.patch("emailDeliveryEvents", eventId, {
+          state: "failed", failureReason: "canceled", message: undefined,
+          updatedAt: Date.now(),
+        })
+        return { kind: "terminal" as const, result: { state: "failed" as const, reason: "canceled" as const } }
+      }
+    }
     if (event.expiresAt <= Date.now()) {
       await ctx.db.patch("emailDeliveryEvents", eventId, {
         state: "failed",
@@ -542,15 +601,38 @@ export const prepareDeliveryAttempt = internalMutation({
       }
     }
 
+    // An archived Email configuration is not read while its module is off.
+    if (!(await resolveOptionalModuleGuardState(ctx, "email")).effective) {
+      await ctx.db.patch("emailDeliveryEvents", eventId, {
+        state: "failed", failureReason: "email_off", message: undefined,
+        attempts: event.attempts + 1, updatedAt: Date.now(),
+      })
+      return { kind: "terminal" as const, result: {state: "failed" as const, reason: "email_off" as const} }
+    }
+
     const { state } = await readEmailProviderStateDuringMigration(ctx)
     const attempts = event.attempts + 1
+    const eligibility = await resolveEmailSendEligibility(ctx, state)
+    const ownerTest = event.consumer.kind === "owner_test"
+    const reason = !eligibility.emailEnabled ? "email_off" as const
+      : !eligibility.providerEnabled && state.provider.kind !== "fallback" ? "provider_off" as const
+      : !ownerTest && eligibility.reason ? eligibility.reason
+      : state.provider.kind !== "fallback" && (eligibility.enabledSince === null || event.createdAt <= eligibility.enabledSince)
+        ? "provider_off" as const : null
+    if (reason) {
+      await ctx.db.patch("emailDeliveryEvents", eventId, {
+        state: "failed", failureReason: reason, message: undefined,
+        attempts, updatedAt: Date.now(),
+      })
+      return { kind: "terminal" as const, result: { state: "failed" as const, reason } }
+    }
     const ownerTestMatches =
       event.consumer.kind === "owner_test" &&
       state.provider.kind !== "fallback" &&
       state.provider.providerId === event.consumer.providerId &&
       state.configurationVersion === event.consumer.configurationVersion
     const activeDelivery =
-      event.consumer.kind !== "owner_test" && state.provider.kind === "active"
+      event.consumer.kind !== "owner_test" && eligibility.canSend
     if ((!ownerTestMatches && !activeDelivery) || !state.sender) {
       await ctx.db.patch("emailDeliveryEvents", eventId, { attempts, updatedAt: Date.now() })
       return {
@@ -651,6 +733,9 @@ async function recordOwnerTestCompletion(
     return
   }
 
+  const eligibility = await resolveEmailSendEligibility(ctx, stateRow)
+  if (!eligibility.canTest || eligibility.enabledSince === null || event.createdAt <= eligibility.enabledSince) return
+
   const now = Date.now()
   if (
     terminal.state === "provider_accepted" &&
@@ -665,11 +750,18 @@ async function recordOwnerTestCompletion(
         providerId: event.consumer.providerId,
         configuration: stateRow.provider.configuration,
       },
-      lastTest: undefined,
+      lastTest: {
+        providerId: event.consumer.providerId,
+        configurationVersion: event.consumer.configurationVersion,
+        state: "provider_accepted", startedAt: event.createdAt, updatedAt: now,
+      },
+      lastAttempt: undefined,
       updatedAt: now,
     })
     return
   }
+
+  const keepAccepted = (await resolveEmailSendEligibility(ctx, stateRow)).canSend
 
   const reason =
     terminal.state === "provider_accepted"
@@ -679,7 +771,8 @@ async function recordOwnerTestCompletion(
         : terminal.reason
   const category = terminal.state === "failed" ? terminal.category : undefined
   await ctx.db.patch("emailProviderState", stateRow._id, {
-    lastTest: {
+    ...(keepAccepted ? {} : { lastAttempt: undefined }),
+    [keepAccepted ? "lastAttempt" : "lastTest"]: {
       providerId: event.consumer.providerId,
       configurationVersion: event.consumer.configurationVersion,
       state: terminal.state === "unknown" ? "unknown" : "failed",
@@ -715,7 +808,7 @@ export const _recordDeliveryResult = internalMutation({
 
     if (event.consumer.kind === "contact") {
       const submission = await ctx.db.get("formSubmissions", event.consumer.submissionId)
-      if (submission) {
+      if (submission && event.runId === submission.notifyRunId) {
         await ctx.db.patch("formSubmissions", submission._id, {
           notifyStatus:
             terminal.state === "provider_accepted" ? "sent" : "failed",
@@ -789,6 +882,7 @@ export const _expireActivationReceipt = internalMutation({
     ) {
       await ctx.db.patch("emailProviderState", stateRow._id, {
         lastTest: undefined,
+        lastAttempt: undefined,
         updatedAt: Date.now(),
       })
     }
@@ -803,9 +897,9 @@ export const getEmailProviderSettings = query({
   args: {},
   returns: emailProviderSettingsValidator,
   handler: async (ctx): Promise<EmailProviderSettings> => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     const { state } = await readEmailProviderStateDuringMigration(ctx)
-    return projectEmailProviderSettings(state)
+    return projectEmailProviderSettings(ctx, state)
   },
 })
 
@@ -813,8 +907,13 @@ export const getOwnerEmailProviderConfiguration = internalQuery({
   args: {},
   returns: emailProviderStateValidator,
   handler: async (ctx) => {
-    await requireInstallationOwner(ctx)
-    return (await readEmailProviderStateDuringMigration(ctx)).state
+    await requireOwnerAndOptionalModule(ctx, "email")
+    const { state } = await readEmailProviderStateDuringMigration(ctx)
+    const eligibility = await resolveEmailSendEligibility(ctx, state)
+    if (state.provider.kind !== "fallback" && !eligibility.canTest) {
+      throw new ConvexError("CMS_EMAIL_PROVIDER_MODULE_OFF")
+    }
+    return state
   },
 })
 
@@ -846,7 +945,7 @@ export const saveEmailProviderConfiguration = mutation({
   },
   returns: emailProviderStateResultValidator,
   handler: async (ctx, args) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     const { state, row } = await readProviderStateForWrite(ctx)
 
     const sender = normalizeSender({
@@ -854,7 +953,7 @@ export const saveEmailProviderConfiguration = mutation({
       ...(args.senderName !== undefined ? { name: args.senderName } : {}),
     })
     if (sendersEqual(state.sender, sender)) {
-      return emailProviderStateResult(state)
+      return emailProviderStateResult(ctx, state)
     }
 
     const configurationVersion = nextConfigurationVersion(
@@ -881,12 +980,13 @@ export const saveEmailProviderConfiguration = mutation({
         sender,
         configurationVersion,
         lastTest: undefined,
+        lastAttempt: undefined,
         updatedAt: next.updatedAt,
       })
     } else {
       await ctx.db.insert("emailProviderState", next)
     }
-    return emailProviderStateResult(next)
+    return emailProviderStateResult(ctx, next)
   },
 })
 
@@ -897,14 +997,17 @@ export const saveEmailProviderConfiguration = mutation({
  * starts inactive, the version increases and the last test is cleared, so a
  * test still in flight for an older version can never activate it.
  */
-export const enableEmailProvider = mutation({
+export const selectEmailProvider = mutation({
   args: { providerId: registeredProviderIdValidator },
   returns: emailProviderStateResultValidator,
   handler: async (ctx, { providerId }) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
+    if (!(await resolveOptionalModuleGuardState(ctx, providerId)).effective) {
+      throw new ConvexError("CMS_MODULE_DISABLED")
+    }
     const { state, row } = await readProviderStateForWrite(ctx)
     if (enabledProviderIdOf(state) === providerId) {
-      return emailProviderStateResult(state)
+      return emailProviderStateResult(ctx, state)
     }
 
     const configurationVersion = nextConfigurationVersion(
@@ -927,12 +1030,13 @@ export const enableEmailProvider = mutation({
         provider,
         configurationVersion,
         lastTest: undefined,
+        lastAttempt: undefined,
         updatedAt: next.updatedAt,
       })
     } else {
       await ctx.db.insert("emailProviderState", next)
     }
-    return emailProviderStateResult(next)
+    return emailProviderStateResult(ctx, next)
   },
 })
 
@@ -941,11 +1045,11 @@ export const enableEmailProvider = mutation({
  * uses the Console fallback. The sender stays. A call for a provider that is
  * not the enabled one writes nothing and reports the stored state.
  */
-export const disableEmailProvider = mutation({
+export const deselectEmailProvider = mutation({
   args: { providerId: registeredProviderIdValidator },
   returns: emailProviderStateResultValidator,
   handler: async (ctx, { providerId }) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     const current = await readEmailProviderStateDuringMigration(ctx)
     const row = await readPersistedEmailProviderStateRow(ctx)
     if (
@@ -953,7 +1057,7 @@ export const disableEmailProvider = mutation({
       current.source !== "successor" ||
       enabledProviderIdOf(current.state) !== providerId
     ) {
-      return emailProviderStateResult(current.state)
+      return emailProviderStateResult(ctx, current.state)
     }
 
     const configurationVersion = nextConfigurationVersion(
@@ -963,6 +1067,7 @@ export const disableEmailProvider = mutation({
       provider: { kind: "fallback" },
       configurationVersion,
       lastTest: undefined,
+        lastAttempt: undefined,
       updatedAt: Date.now(),
     })
     return {
@@ -1007,8 +1112,11 @@ export const enqueueOwnerTestDelivery = internalMutation({
     state: v.literal("queued"),
   }),
   handler: async (ctx, args) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     const current = await readEmailProviderStateDuringMigration(ctx)
+    if (!(await resolveEmailSendEligibility(ctx, current.state)).canTest) {
+      throw new ConvexError("CMS_EMAIL_PROVIDER_MODULE_OFF")
+    }
     if (
       current.state.provider.kind === "fallback" ||
       current.state.provider.providerId !== args.providerId ||
@@ -1037,8 +1145,10 @@ export const enqueueOwnerTestDelivery = internalMutation({
     })
     const row = await readPersistedEmailProviderStateRow(ctx)
     if (!row) throw new ConvexError("CMS_EMAIL_PROVIDER_STATE_INVALID")
+    const keepAccepted = (await resolveEmailSendEligibility(ctx, current.state)).canSend
     await ctx.db.patch("emailProviderState", row._id, {
-      lastTest: {
+      ...(keepAccepted ? {} : { lastAttempt: undefined }),
+      [keepAccepted ? "lastAttempt" : "lastTest"]: {
         providerId: args.providerId,
         configurationVersion: args.configurationVersion,
         state: "queued",
@@ -1055,7 +1165,7 @@ export const assertActiveEmailProviderReady = internalQuery({
   returns: v.null(),
   handler: async (ctx) => {
     const { state } = await readEmailProviderStateDuringMigration(ctx)
-    if (state.provider.kind !== "active" || !state.sender) {
+    if (!(await resolveEmailSendEligibility(ctx, state)).canSend || state.provider.kind === "fallback" || !state.sender) {
       throw new ConvexError("CMS_EMAIL_PROVIDER_NOT_ACTIVE")
     }
     if (
@@ -1074,6 +1184,9 @@ export const getDurableOwnerRecipient = internalQuery({
   args: {},
   returns: v.union(v.string(), v.null()),
   handler: async (ctx) => {
+    if (!(await resolveOptionalModuleGuardState(ctx, "email")).effective) {
+      throw new ConvexError("CMS_MODULE_DISABLED")
+    }
     const owner = await readOwnerState(ctx)
     if (owner.status === "missing") return null
     if (owner.status === "invalid") {
@@ -1095,13 +1208,13 @@ export const getDurableOwnerRecipient = internalQuery({
 // Legacy credential writes are retired; stored ciphertext remains read-only
 // migration inventory until the separately authorized cleanup.
 
-// ─── Admin: send an operational-alert test to yourself ────────────────────────
+// ─── Admin: send a test email to yourself ─────────────────────────────────────
 
 /**
- * Send a controlled operational-alert test to the calling admin's own email
- * address. ADR-0026 §2: no recipient argument; the action resolves the auth
- * identity's email and sends only to that address. The installation-owner gate
- * remains mandatory, and E04 applies an owner-derived rate limit.
+ * Send a test email to the calling admin's own email address. ADR-0026 §2: no
+ * recipient argument; the action resolves the auth identity's email and sends
+ * only to that address. The installation-owner gate remains mandatory, and E04
+ * applies an owner-derived rate limit.
  *
  * This is a manual delivery probe, not automatic incident monitoring. Its
  * fixed body contains no secret values, credentials, deployment URLs, or
@@ -1131,6 +1244,14 @@ export const sendTestEmail = action({
       throw new ConvexError("Unauthenticated: sign in to continue")
     }
 
+    const state: PersistedEmailProviderState = await ctx.runQuery(
+      internal.email.getOwnerEmailProviderConfiguration,
+      {}
+    )
+    if (state.provider.kind === "fallback" || !state.sender) {
+      return { status: "blocked", reason: "not_configured" }
+    }
+
     const email = await ctx.runQuery(
       internal.email.getDurableOwnerRecipient,
       {}
@@ -1140,14 +1261,6 @@ export const sendTestEmail = action({
         status: "blocked",
         reason: "owner_email_missing",
       }
-    }
-
-    const state: PersistedEmailProviderState = await ctx.runQuery(
-      internal.email.getOwnerEmailProviderConfiguration,
-      {}
-    )
-    if (state.provider.kind === "fallback" || !state.sender) {
-      return { status: "blocked", reason: "not_configured" }
     }
 
     const readiness = emailProviderEnvironmentReadiness(
@@ -1178,14 +1291,12 @@ export const sendTestEmail = action({
       idempotencyKey: `owner_test:${eventKey}`,
       message: {
         to: email,
-        subject: "formulacms operational alert test",
+        subject: "formulacms test email",
         text:
-          "Operational alert test\n\n" +
-          "Alert class: recovery drill\n" +
-          "Severity: SEV2\n\n" +
-          "This controlled message checks the configured email provider. It contains no " +
-          "secret values, credentials, deployment URLs, or customer data.\n\n" +
-          "— sent by formulacms (Settings → Email → Send operational alert test).",
+          "This is a test email from formulacms.\n\n" +
+          "If you can read it, your site can send email.\n\n" +
+          "It contains no passwords, keys or visitor data.\n\n" +
+          "— Sent from Settings → Email → Send test email.",
       },
     })
     return {
@@ -1203,7 +1314,7 @@ export const assertSettingsUpdate = internalQuery({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    await requireInstallationOwner(ctx)
+    await requireOwnerAndOptionalModule(ctx, "email")
     return null
   },
 })

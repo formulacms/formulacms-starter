@@ -1,3 +1,4 @@
+import type { PageOpenerSpec } from "./contracts"
 import type { FieldContract } from "@/convex/lib/richtext/contracts"
 import {
   normalizeFieldPath,
@@ -63,7 +64,7 @@ function fieldContract(field: FieldSpec): FieldContract | undefined {
 
 /** Admission policy for new authored Block Types. Existing readers and tweaks
  * continue to accept legacy `items` specs through the parser and scaffolder. */
-export function assertNewBlockPolicy(spec: BlockSpec): void {
+export function assertNewBlockPolicy(spec: BlockSpec & PageOpenerSpec): void {
   if (spec.items) {
     throw new Error(
       'New Block Types cannot use top-level "items". Add a named repeating list under "primary" (for example primary.ctas) instead.'
@@ -75,6 +76,20 @@ export function assertNewBlockPolicy(spec: BlockSpec): void {
     collectFields(field, `primary.${name}`, locations)
     assertNoAs(field, `primary.${name}`)
   }
+
+  if (
+    spec.opensPage &&
+    locations.some(
+      ({ path, field }) =>
+        path === "primary.title" ||
+        (field.kind === "richText" &&
+          isRecord(field.config.heading) &&
+          field.config.heading.role === "blockTitle")
+    )
+  )
+    throw new Error(
+      "An opener cannot own a title field; render the page Heading with <PageHeading>."
+    )
 
   const titlePaths = new Set(
     locations
@@ -119,6 +134,13 @@ export function assertNewBlockPolicy(spec: BlockSpec): void {
         : undefined,
     ]) {
       if (parent === undefined) continue
+      if (parent === "page.heading") {
+        if (!spec.opensPage || contract === "title")
+          throw new Error(
+            `${path}: page.heading is a body heading floor reserved for openers.`
+          )
+        continue
+      }
       if (!titlePaths.has(normalizedParent(parent))) {
         throw new Error(
           `${path} heading parent "${parent}" must resolve to a title field in this Block Type.`

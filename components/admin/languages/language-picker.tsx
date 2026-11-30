@@ -87,7 +87,7 @@ export function LanguagePicker({
           aria-expanded={open}
           aria-label={t("list.addLabel")}
           disabled={disabled}
-          className="w-64 justify-between font-normal"
+          className="w-full min-w-0 justify-between font-normal sm:w-64"
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault()
@@ -96,13 +96,13 @@ export function LanguagePicker({
             }
           }}
         >
-          <span className={cn(value === "" && "text-muted-foreground")}>
+          <span className={cn("min-w-0 truncate", value === "" && "text-muted-foreground")}>
             {value === "" ? t("list.addPlaceholder") : languageName(value)}
           </span>
           <ChevronsUpDown aria-hidden className="opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-2">
+      <PopoverContent aria-label={t("list.addLabel")} align="start" className="w-64 p-2">
         <input
           type="text"
           role="combobox"
@@ -143,7 +143,7 @@ export function LanguagePicker({
           }}
           placeholder={t("list.searchPlaceholder")}
           aria-label={t("list.searchPlaceholder")}
-          className="mb-2 h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="mb-2 h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
         />
         <div
           id={listId}

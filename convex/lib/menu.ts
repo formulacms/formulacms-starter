@@ -67,6 +67,7 @@ export const targetValidator = v.union(
     type: v.literal("external"),
     url: v.string(),
     openInNewTab: v.optional(v.boolean()),
+    localizedUrls: v.optional(l10nValidator),
   }),
   v.object({ type: v.literal("anchor"), anchor: v.string() }),
   v.object({ type: v.literal("placeholder") })
@@ -267,45 +268,76 @@ export function walkCanonicalMenuTargets(
   nav: readonly NavItem[]
 ): MenuReferenceTarget[] {
   const targets: MenuReferenceTarget[] = []
-  const visitSection = (section: PanelSection, sectionPath: string) => {
-    if (section.kind === "featured") {
-      const target = section.link?.target ?? section.target
-      if (target?.type === "internal")
-        targets.push({
-          targetId: target.pageId,
-          path: `${sectionPath}/${section.link ? "link/target" : "target"}`,
-        })
-    } else if (section.kind === "dynamicList") {
-      if (section.seeAll?.target.type === "internal")
-        targets.push({
-          targetId: section.seeAll.target.pageId,
-          path: `${sectionPath}/seeAll/target`,
-        })
-    } else {
-      for (const link of section.links) {
-        if (link.target.type === "internal")
-          targets.push({
-            targetId: link.target.pageId,
-            path: `${sectionPath}/links/${menuNodeSegment(link.id)}/target`,
-          })
+  mapCanonicalMenuTargets(nav, (target, path) => {
+    if (target.type === "internal") targets.push({ targetId: target.pageId, path })
+    return target
+  })
+  return targets
+}
+
+/** Stable node IDs own targets; physical paths locate materialized references. */
+export function mapCanonicalMenuTargets(
+  nav: readonly NavItem[],
+  map: (target: Target, path: string, nodeId: string) => Target
+): NavItem[] {
+  const visitSection = (
+    section: PanelSection,
+    sectionPath: string
+  ): PanelSection => {
+    if (section.kind === "linkGroup") {
+      return {
+        ...section,
+        links: section.links.map((link) => ({
+          ...link,
+          target: map(
+            link.target,
+            `${sectionPath}/links/${menuNodeSegment(link.id)}/target`,
+            link.id
+          ),
+        })),
       }
     }
+    if (section.kind === "dynamicList") {
+      return {
+        ...section,
+        ...(section.seeAll ? {
+          seeAll: {
+            ...section.seeAll,
+            target: map(section.seeAll.target, `${sectionPath}/seeAll/target`, section.id),
+          },
+        } : {}),
+      }
+    }
+    if (section.link) {
+      return {
+        ...section,
+        link: {
+          ...section.link,
+          target: map(section.link.target, `${sectionPath}/link/target`, section.id),
+        },
+      }
+    }
+    return section.target
+      ? { ...section, target: map(section.target, `${sectionPath}/target`, section.id) }
+      : section
   }
-
-  for (const item of nav) {
+  return nav.map((item) => {
     const itemPath = `nav/${menuNodeSegment(item.id)}`
-    if (item.target?.type === "internal") {
-      targets.push({
-        targetId: item.target.pageId,
-        path: `${itemPath}/target`,
-      })
+    const paths = new Map(
+      panelSections(item.panel).map(({ section, path }) => [section, path])
+    )
+    return {
+      ...item,
+      ...(item.target ? {
+        target: map(item.target, `${itemPath}/target`, item.id),
+      } : {}),
+      ...(item.panel ? {
+        panel: mapPanelSections(item.panel, (sections) => sections.map((section) =>
+          visitSection(section, `${itemPath}/panel/${paths.get(section)!}`)
+        )),
+      } : {}),
     }
-    if (!item.panel) continue
-    for (const { section, path } of panelSections(item.panel)) {
-      visitSection(section, `${itemPath}/panel/${path}`)
-    }
-  }
-  return targets
+  })
 }
 
 export function generateMenuId(): string {
@@ -358,17 +390,21 @@ export function mapPanelSections<B, R, L>(
   panel: PanelTree<B, L>,
   map: (sections: B[]) => R[]
 ): PanelTree<R, L> {
-  const footer = panel.footer ? { sections: map(panel.footer.sections) } : undefined
-  return isColumnPanel(panel)
+  // Visit the body before the footer, just like panelSections. Do not add
+  // absent optional fields while mapping otherwise unchanged stored values.
+  const { footer, ...panelBody } = panel
+  const body = isColumnPanel(panelBody)
     ? {
-        ...panel,
-        columns: panel.columns.map((col) => ({
+        ...panelBody,
+        columns: panelBody.columns.map((col) => ({
           ...col,
           sections: map(col.sections),
         })),
-        footer,
       }
-    : { ...panel, sections: map(panel.sections), footer }
+    : { ...panelBody, sections: map(panelBody.sections) }
+  return footer
+    ? { ...body, footer: { ...footer, sections: map(footer.sections) } }
+    : body
 }
 
 /** Explicit editor conversion only: legacy rows keep their start-column ownership. */

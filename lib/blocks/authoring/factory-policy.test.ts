@@ -172,3 +172,25 @@ test("factory policy refuses conflicting contract/profile through the sole resol
   parsedBody.config.profile = "inline"
   expect(() => assertNewBlockPolicy(spec)).toThrow(/conflicts/)
 })
+
+test("openers reject their own title and reserve page.heading for body floors", () => {
+  const opener = {
+    ...parse({
+      description: {
+        kind: "richText",
+        config: { contract: "basic", headingFloor: { parent: "page.heading" } },
+      },
+    }),
+    opensPage: true,
+  }
+  expect(() => assertNewBlockPolicy(opener)).not.toThrow()
+  expect(() => assertNewBlockPolicy({ ...opener, opensPage: false })).toThrow(
+    /reserved for openers/
+  )
+  expect(() =>
+    assertNewBlockPolicy({
+      ...opener,
+      primary: { kind: "group", fields: { title: blockTitle } },
+    } as typeof opener)
+  ).toThrow(/cannot own a title/)
+})

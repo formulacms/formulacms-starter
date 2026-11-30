@@ -1,0 +1,59 @@
+{
+  "enabled": true,
+  "id": "5fd8dcd8-418f-4e10-b61d-a6567092ffaa",
+  "items": [
+    {
+      "enabled": true,
+      "icon": {
+        "alt": "",
+        "height": 800,
+        "url": "/block-placeholders/placeholder.png",
+        "width": 1200
+      },
+      "id": "59ece36b-8a96-4f56-bc38-dc8d035f9989",
+      "itemId": "454a0112-8f4b-46f5-818b-c5b1a66be88d",
+      "label": "Demo",
+      "link": {
+        "type": "none"
+      },
+      "variant": "primary",
+      "withIcon": false
+    },
+    {
+      "enabled": true,
+      "icon": {
+        "alt": "",
+        "height": 800,
+        "url": "/block-placeholders/placeholder.png",
+        "width": 1200
+      },
+      "id": "aa940f08-511e-48af-8d9e-4ce0d902f6a3",
+      "itemId": "850e2a54-1907-4f03-933a-aab96ea5eba9",
+      "label": "Sign up",
+      "link": {
+        "type": "none"
+      },
+      "variant": "primary",
+      "withIcon": false
+    }
+  ],
+  "primary": {
+    "description": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Meet the new Acme product. Explore what it has to offer.\"}]}]}",
+    "eyebrow": "Introducing Acme",
+    "eyebrowLink": {
+      "type": "none"
+    },
+    "eyebrowLinkLabel": "Meet the product",
+    "image": {
+      "alt": "",
+      "focal": {
+        "x": 50,
+        "y": 50
+      },
+      "height": 800,
+      "url": "/block-placeholders/placeholder.png",
+      "width": 1200
+    }
+  },
+  "type": "hero-with-image"
+}

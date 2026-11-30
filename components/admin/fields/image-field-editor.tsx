@@ -1,11 +1,12 @@
 "use client";
 
-import { createContext, use, useState, type ReactNode } from "react";
+import { createContext, use, useId, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { ImagePlus, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { MediaPicker } from "../media-picker";
 import { ImageTransformEditorDialog } from "../media-image-editor";
 import { BlockImage } from "@/components/blocks/render-helpers";
+import { isPlaceholderImage, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives";
 import type { ImageField } from "@/convex/lib/blocks";
 
 const ImageFieldLocaleContext = createContext<string | undefined>(undefined);
@@ -67,6 +68,9 @@ export function ImageFieldEditor({
   locale?: string;
 }) {
   const t = useTranslations("editor.imageField");
+  const placeholderDescriptionId = useId();
+  const imageIsEmpty = isPlaceholderImage(value);
+  const hasPlaceholder = Boolean(value) && imageIsEmpty;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const contextLocale = use(ImageFieldLocaleContext);
@@ -79,7 +83,7 @@ export function ImageFieldEditor({
   return (
     <div className="space-y-1.5">
       <label className="block text-sm font-medium">{label}</label>
-      {value?.url ? (
+      {!imageIsEmpty && value ? (
         <div className="flex items-start gap-3">
           <div className="relative w-28 h-20 rounded-md border overflow-hidden bg-muted shrink-0">
             <BlockImage
@@ -155,14 +159,34 @@ export function ImageFieldEditor({
           </div>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => setPickerOpen(true)}
-          className="flex items-center gap-2 px-3 py-2 rounded-md border border-dashed text-sm text-muted-foreground hover:bg-accent/50 transition-colors w-full justify-center"
-        >
-          <ImagePlus className="size-4" />
-          {t("choose")}
-        </button>
+        // A placeholder shows as a thumbnail, like a chosen image, with a
+        // warning line, so it is never mistaken for an empty field (owner,
+        // 2026-11-29).
+        <div className={hasPlaceholder ? "flex items-start gap-3" : undefined}>
+          {hasPlaceholder && (
+            <div className="relative w-28 h-20 rounded-md border overflow-hidden bg-muted shrink-0">
+              <BlockImage
+                image={{ ...value!, url: PLACEHOLDER_IMAGE_URL }}
+                decorative
+                className="size-full object-cover"
+                frame="cover"
+                sizes="7rem"
+              />
+            </div>
+          )}
+          <div className={hasPlaceholder ? "flex-1 space-y-1.5" : undefined}>
+            <button
+              type="button"
+              aria-describedby={hasPlaceholder ? placeholderDescriptionId : undefined}
+              onClick={() => setPickerOpen(true)}
+              className="flex items-center gap-2 px-3 py-2 rounded-md border border-dashed text-sm text-muted-foreground hover:bg-accent/50 transition-colors w-full justify-center"
+            >
+              <ImagePlus className="size-4" />
+              {t("choose")}
+            </button>
+            {hasPlaceholder && <p id={placeholderDescriptionId} className="text-xs text-amber-700 dark:text-amber-300">{t("placeholder")}</p>}
+          </div>
+        </div>
       )}
 
       <MediaPicker
@@ -171,12 +195,12 @@ export function ImageFieldEditor({
         locale={effectiveLocale}
         onSelect={(img) => onChange({ ...img, alt: value?.alt })}
       />
-      <ImageTransformEditorDialog
+      {!imageIsEmpty && <ImageTransformEditorDialog
         image={value}
         open={editorOpen}
         onOpenChange={setEditorOpen}
         onApply={onChange}
-      />
+      />}
     </div>
   );
 }

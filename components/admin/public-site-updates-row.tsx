@@ -12,7 +12,7 @@ import {
   Loader2,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import { Button } from "@/components/ui/button"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
@@ -162,7 +162,7 @@ export function PublicSiteUpdateStatus({
     case "failed":
       return (
         <>
-          <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+          <span className="inline-flex items-center gap-1.5 text-warning">
             <AlertTriangle className="size-4" aria-hidden />
             {t("failing")}
           </span>
@@ -171,7 +171,7 @@ export function PublicSiteUpdateStatus({
       )
     case "ok":
       return (
-        <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+        <span className="inline-flex items-center gap-1.5 text-success">
           <Check className="size-4" aria-hidden />
           {t("upToDate")}
         </span>

@@ -18,8 +18,8 @@ const paragraph = (text: string) =>
 describe("real simulator sample contracts", () => {
   it("derives at most ten text fields from each real curated descriptor", blockProfile([]), () => {
     const expected = {
-      "hero-agency": 5,
-      "hero-with-image": 6,
+      "hero-agency": 4,
+      "hero-with-image": 5,
       "features-icon-grid": 9,
       "faq-simple": 9,
       "rich-text-body": 1,

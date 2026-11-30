@@ -4,6 +4,7 @@
 // local tool. These tests cover formulacms code only: the start helper, the
 // runner mutations and their secret, the lease check, Resume, the audit row and
 // the marker that refuses API runs. They never test Convex or the scheduler.
+import { taskProfileTuple } from "../lib/ai/task-profiles"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { randomBytes } from "node:crypto"
 import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
@@ -18,13 +19,43 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test"
 const fake = vi.hoisted(() => ({ generate: vi.fn() }))
 vi.mock("ai", () => ({ generateText: fake.generate }))
 
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import type { MutationCtx } from "./_generated/server"
+import { beginProviderCheck, finishProviderCheck } from "./lib/providerConnection"
+/** A configured fixture records the owner's choices; a checked key alone is insufficient. */
+const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
+  pageCreator: { tuple: taskProfileTuple(provider, "page-creation") },
+  writing: { tuple: taskProfileTuple(provider, "editorial-copy") },
+  translation: { tuple: taskProfileTuple(provider, "mechanical-translation") },
+  help: { tuple: taskProfileTuple(provider, "grounded-help") },
+})
+
 const modules = import.meta.glob("./**/*.ts")
+/** Explicit API fixture; local subscription-tool tests never call it. */
+async function seedConnectedOpenAiCatalog(t: ReturnType<typeof convexTest>) {
+  await t.run(async (context) => {
+    const ctx: MutationCtx = context
+    const provider = "openai" as const
+    const check = await beginProviderCheck(ctx, provider)
+    if (!check?.keyFingerprint) throw new Error("Missing fixture OpenAI key")
+    await finishProviderCheck(ctx, { provider, ...check, check: { state: "authenticated", method: "api-key" } })
+    const now = Date.now()
+    await ctx.db.insert("openRouterCatalogSync", {
+      key: provider, status: "success", lastAttemptAt: now, lastSuccessAt: now, keyFingerprint: check.keyFingerprint,
+    })
+    for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+      await ctx.db.insert("aiVendorModels", { provider, modelId: entry.model, name: entry.name, lifecycle: "active", syncedAt: now })
+    }
+  })
+}
+
 const OWNER = { subject: "local-job-owner", tokenIdentifier: "local-job-owner" }
 const ROUTE = { engine: "claude" as const, model: "claude-sonnet-5-5", effort: "high" as const }
 const CODEX_ROUTE = { engine: "codex" as const, model: "gpt-6.1-sol", effort: "medium" as const }
 
 const writeInput = (count = 2) => ({
   kind: "write" as const,
+  pageType: "page" as const,
   brief: "Explain the service",
   locale: "en" as const,
   meta: { title: "A service", slug: "service" },
@@ -33,7 +64,7 @@ const writeInput = (count = 2) => ({
     purpose: `Section ${index + 1}`,
   })),
 })
-const GOOD_TEXT = "[title]\nA clear headline\n[/title]"
+const GOOD_TEXT = "[primary.description]\nA clear description\n[/primary.description]"
 
 type App = ReturnType<typeof convexTest>
 type Owner = ReturnType<App["withIdentity"]>
@@ -45,6 +76,7 @@ async function setup(
   const t = convexTest({ schema, modules, publicationAuthority: "missing" })
   workpoolTest.register(t, "aiPageJobs")
   rateLimiterTest.register(t)
+  if (opts.api) await seedConnectedOpenAiCatalog(t)
   await seedCommunityOwner(t, OWNER)
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
@@ -64,7 +96,7 @@ async function setup(
       enabledLocales: ["en", "fr"],
       timezone: "UTC",
       updatedAt: 1,
-      ...(opts.api ? { aiRuntime: { selectedProvider: "openai" as const } } : {}),
+      ...(opts.api ? { aiRuntime: { selectedProvider: "openai" as const, assistants: savedFixtureAssistants("openai") } } : {}),
     })
   })
   return { t, owner }
@@ -269,13 +301,13 @@ describe("the local tool marker", () => {
     const stranger = t.withIdentity({ subject: "other", tokenIdentifier: "other" })
     await expect(
       stranger.mutation(api.cms.aiSettings.setAssistantLocalTool, {
-        assistant: "writing",
+        assistant: "pageCreator",
         on: true,
       })
     ).rejects.toThrow()
     await expect(
       t.mutation(api.cms.aiSettings.setAssistantLocalTool, {
-        assistant: "writing",
+        assistant: "pageCreator",
         on: true,
       })
     ).rejects.toThrow()
@@ -284,7 +316,7 @@ describe("the local tool marker", () => {
   test("with the marker on, API start and instant actions refuse; off, instant actions work", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-openai")
     const { t, owner } = await setup({ api: true, multilingual: true })
-    const set = (assistant: "writing" | "translation", on: boolean) =>
+    const set = (assistant: "writing" | "pageCreator" | "translation", on: boolean) =>
       owner.mutation(api.cms.aiSettings.setAssistantLocalTool, { assistant, on })
     const field = {
       blockType: "hero-with-image",
@@ -300,6 +332,7 @@ describe("the local tool marker", () => {
     const refusal = "AI_ASSISTANT_RUNS_ON_LOCAL_TOOL"
 
     await set("writing", true)
+    await set("pageCreator", true)
     await set("translation", true)
     await expect(
       owner.mutation(api.cms.aiJobs.startPageJob, { input: writeInput() })
@@ -317,6 +350,7 @@ describe("the local tool marker", () => {
 
     // Off: both assistants take API runs again.
     await set("writing", false)
+    await set("pageCreator", false)
     await set("translation", false)
     await owner.action(api.agents.contentWriter.generateField, field)
     await owner.action(api.agents.localizer.translateField, translateField)
@@ -327,7 +361,7 @@ describe("the local tool marker", () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-openai")
     const { t, owner } = await setup({ api: true, multilingual: true })
     await owner.mutation(api.cms.aiSettings.setAssistantLocalTool, {
-      assistant: "writing",
+      assistant: "pageCreator",
       on: true,
     })
     // Translation is not marked: its API Start is not refused for the marker.
@@ -337,22 +371,23 @@ describe("the local tool marker", () => {
     })
     // Saving Instructions for Writing keeps the marker.
     await owner.mutation(api.cms.aiSettings.setAssistant, {
-      id: "writing",
+      id: "pageCreator",
       instructions: "Be brief.",
     })
     const settings = async () =>
       (await t.run((ctx) => ctx.db.query("siteSettings").first()))!.aiRuntime!
         .assistants!
-    expect((await settings()).writing).toEqual({
+    expect((await settings()).pageCreator).toEqual({
       instructions: "Be brief.",
+      tuple: taskProfileTuple("openai", "page-creation"),
       localTool: true,
     })
     // Clearing the marker keeps the Instructions.
     await owner.mutation(api.cms.aiSettings.setAssistantLocalTool, {
-      assistant: "writing",
+      assistant: "pageCreator",
       on: false,
     })
-    expect((await settings()).writing).toEqual({ instructions: "Be brief." })
+    expect((await settings()).pageCreator).toEqual({ instructions: "Be brief.", tuple: taskProfileTuple("openai", "page-creation") })
   })
 })
 
@@ -403,7 +438,7 @@ describe("the runner", () => {
     const second = await claimed(t, id, secret)
     // The second section reads the first one as context.
     expect(second.prompt).toContain("Section 2")
-    expect(second.instructions).toContain("A clear headline")
+    expect(second.instructions).toContain("A clear description")
   })
 
   test("saved text is assembled into the block; all saved finishes the job", async () => {
@@ -416,7 +451,7 @@ describe("the runner", () => {
     expect(j.brief).toBeUndefined()
     const outputs = (await units(t, id)).map((u) => u.output as { type: string })
     expect(outputs.map((o) => o.type)).toEqual(["hero-with-image", "hero-with-image"])
-    expect(JSON.stringify(outputs[0])).toContain("A clear headline")
+    expect(JSON.stringify(outputs[0])).toContain("A clear description")
     // The job card and result work for an owner with no API key.
     const progress = await owner.query(api.cms.aiJobs.pageJobProgress, {})
     expect(progress[0]).toMatchObject({
@@ -452,7 +487,7 @@ describe("the runner", () => {
   test("text that cannot be saved fails the unit and the job", async () => {
     const { t, owner } = await setup()
     // Empty text, over-limit text, and a block type that does not assemble.
-    for (const bad of ["", "   \n", "x".repeat(200_001), "unknown"]) {
+    for (const bad of ["x".repeat(200_001), "unknown"]) {
       const { id, secret } = await startLocal(owner, { count: 2 })
       const c = await claimed(t, id, secret)
       if (bad === "unknown")
@@ -933,7 +968,10 @@ describe("a tool that is too old", () => {
     const { id } = await startLocal(owner)
     await t.run(async (ctx) => {
       const { _id, _creationTime, localRoute, runner, ...rest } = (await ctx.db.get("aiJobs", id))!
-      void _id, _creationTime, localRoute, runner
+      void _id
+      void _creationTime
+      void localRoute
+      void runner
       await ctx.db.insert("aiJobs", rest)
     })
     const list = await owner.query(api.cms.aiJobs.pageJobProgress, {})
@@ -1108,5 +1146,194 @@ describe("B17 local page-job target eligibility", () => {
     await expect(t.query(api.cms.aiLocalJobs.localJobState, { jobId: id, runnerSecret: secret })).rejects.toThrow("SITE_LANGUAGE_AUTHORITY_INVALID")
     await expect(t.mutation(api.cms.aiLocalJobs.localHeartbeat, { jobId: id, runnerSecret: secret })).rejects.toThrow("SITE_LANGUAGE_AUTHORITY_INVALID")
     expect((await job(t, id))!.state).toBe("running")
+  })
+})
+
+test("frozen local Resume route read is owner/kind guarded and leaves the lease untouched", async () => {
+  const { t, owner } = await setup()
+  const { id } = await startLocal(owner)
+  const before = await job(t, id)
+  await expect(owner.query(api.cms.aiLocalJobs.localPageJobRoute, { jobId: id, kind: "write" })).resolves.toEqual({ ...ROUTE, outputContract: "page-creator" })
+  await expect(owner.query(api.cms.aiLocalJobs.localPageJobRoute, { jobId: id, kind: "translation" })).rejects.toThrow("AI_JOB_NOT_RESUMABLE")
+  await expect(t.query(api.cms.aiLocalJobs.localPageJobRoute, { jobId: id, kind: "write" })).rejects.toThrow()
+  expect(await job(t, id)).toEqual(before)
+})
+
+describe("Page creator P2 local repair", () => {
+  test.each(["", "[primary.description] [/primary.description]"])("repairs %j through localSaveUnit once, then saves the remaining gaps", async (text) => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    const first = await claimed(t, id, secret)
+    expect(first.instructions).toMatch(/^You are the Page creator/)
+    expect(await save(t, id, secret, first, text)).toEqual({ kind: "saved" })
+    const waiting = (await units(t, id))[0]!
+    expect(waiting.state).toBe("waiting")
+    expect(waiting.claimToken).toBeUndefined()
+    expect(waiting.repair?.attempt).toBe(1)
+    expect(await save(t, id, secret, first, GOOD_TEXT)).toEqual({ kind: "refused" })
+    const second = await claimed(t, id, secret)
+    expect(second.claimToken).not.toBe(first.claimToken)
+    expect(second.prompt).toContain("Missing or invalid fields: primary.description")
+    await save(t, id, secret, second, text)
+    expect((await units(t, id))[0]).toMatchObject({ state: "saved", repair: { attempt: 1 } })
+    expect((await units(t, id))[0]!.repair!.gaps.length).toBeGreaterThan(0)
+    expect((await job(t, id))!.state).toBe("done")
+    expect(await claim(t, id, secret)).not.toMatchObject({ kind: "unit" })
+    expect(await rows(t, "aiAuditLog")).toHaveLength(2)
+    expect(await rows(t, "aiSpendingAttempts")).toEqual([])
+    expect(fake.generate).not.toHaveBeenCalled()
+  })
+
+  test("repair can complete successfully and Accept permits only the placeholder image", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    await save(t, id, secret, await claimed(t, id, secret), "Missing tags")
+    await save(t, id, secret, await claimed(t, id, secret))
+    expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
+    expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
+  })
+
+  test("local Start refuses an active block type the Page creator cannot complete (fix5 A4)", async () => {
+    const { t, owner } = await setup()
+    const { installedBlockDefs } = await import("./lib/blocks")
+    const { group, link, richText } = await import("./lib/blocks/primitives")
+    const previous = installedBlockDefs["rich-text-body"]
+    Reflect.set(installedBlockDefs, "rich-text-body", { ...previous, primary: group({ body: richText({ contract: "inline" }), destination: link() }) })
+    const r = await runner()
+    try {
+      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text-body", purpose: "Body" }] }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toThrow("AI_JOB_INPUT_INVALID")
+    } finally {
+      Reflect.set(installedBlockDefs, "rich-text-body", previous)
+    }
+    expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
+    expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
+  })
+
+  // fix5 item 3: only Page creator jobs may save empty text (it becomes a named repair).
+  test.each([false, true])("empty local text, mark=%s: an old unmarked write job fails the unit; a Page creator job repairs", async (marked) => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const result = await save(t, id, secret, await claimed(t, id, secret), "  ")
+    const row = (await units(t, id))[0]!
+    if (marked) {
+      expect(result).toEqual({ kind: "saved" })
+      expect(row).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
+    } else {
+      expect(result).toEqual({ kind: "unit-failed" })
+      expect(row.state).toBe("failed")
+      expect(await rows(t, "aiAuditLog")).toEqual([expect.objectContaining({ success: false, errorCode: "INVALID_OUTPUT" })])
+    }
+  })
+  test("unsupported local type is refused before a page or job is written", async () => {
+    const { t, owner } = await setup()
+    const r = await runner()
+    await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), pageType: "post" }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toMatchObject({ data: { code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: "post" } })
+    expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
+    expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
+  })
+  // M-G5: the local Start shares the API Start's language refusal.
+  test("Start in a language that is not enabled is refused before a page or job is written", async () => {
+    const { t, owner } = await setup()
+    await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").first())!
+      await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en"] })
+    })
+    const r = await runner()
+    await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), locale: "fr" }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toMatchObject({ data: "LOCALE_NOT_ENABLED" })
+    expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
+    expect(await t.run((ctx) => ctx.db.query("aiJobUnits").collect())).toEqual([])
+    expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
+  })
+})
+
+
+describe("output contract compatibility through local Resume", () => {
+  test.each([false, true])("mark=%s retains prompt/parser/profile/repair contract", async (marked) => {
+    const { AGENTS } = await import("./lib/agents/registry")
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    expect((await job(t, id))!.outputContract).toBe("page-creator")
+    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined, systemPrompt: AGENTS.content.defaultSystemPrompt, userPromptTemplate: AGENTS.content.defaultUserPromptTemplate }))
+    await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
+    const next = await runner()
+    await owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: next.hash })
+    expect((await job(t, id))!.outputContract).toBe(marked ? "page-creator" : undefined)
+    const c = await claimed(t, id, next.secret)
+    expect(c.profile).toBe(marked ? "page-creation" : "editorial-copy")
+    expect(c.prompt).toContain(marked ? "[primary.description]" : "[description]")
+    expect(await claim(t, id, secret)).toEqual({ kind: "refused" })
+    await save(t, id, next.secret, c, "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]")
+    const row = (await units(t, id))[0]!
+    if (marked) expect(row).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
+    else {
+      expect(row.state).toBe("saved")
+      expect(row.repair).toBeUndefined()
+      expect(row.output).toMatchObject({ items: [expect.objectContaining({ label: "Read more", link: { type: "none" } })] })
+      expect((await job(t, id))!.state).toBe("done")
+    }
+  })
+
+  test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("mark=$marked old label-only CTA $action", async ({ marked, action }) => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const c = await claimed(t, id, secret)
+    if (marked) await save(t, id, secret, c)
+    else await save(t, id, secret, c, "[description]Old copy[/description]\n[buttons]\n- Read more\n[/buttons]")
+    if (marked) await t.run(async (ctx) => {
+      const row = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", (q) => q.eq("jobId", id)).unique())!
+      if (!row.output || typeof row.output !== "object" || row.output.type !== "hero-with-image") throw new Error("Missing output")
+      await ctx.db.patch("aiJobUnits", row._id, { output: { ...row.output, items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] } })
+    })
+    if (action === "dismiss") {
+      await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
+      expect((await job(t, id))!.reviewedAt).toBeDefined()
+    } else if (marked) {
+      const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING" } })
+      expect(await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })).toEqual(before)
+    } else expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
+  })
+})
+
+
+describe("R3 local overflow admission class guard", () => {
+  test.each((["en", "fr"] as const).flatMap((locale) => [false, true].map((repaired) => ({ locale, repaired }))))("$locale repaired=$repaired", async ({ locale, repaired }) => {
+    const { t, owner } = await setup()
+    const r = await runner()
+    const id = await owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, {
+      input: { ...writeInput(1), locale, rows: [{ blockType: "features-icon-grid", purpose: "Details" }] },
+      localRoute: ROUTE, runnerSecretHash: r.hash,
+    })
+    const raw = (count: number) => ["[primary.heading]Détails[/primary.heading]",
+      `[items[].title]${JSON.stringify(Array.from({ length: count }, (_, i) => `Fonction ${i}`))}[/items[].title]`,
+      `[items[].body]${JSON.stringify(Array.from({ length: count }, () => "Description"))}[/items[].body]`,
+    ].join("\n")
+    const j = (await job(t, id))!
+    const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
+    const first = await claimed(t, id, r.secret)
+    expect(first.prompt).toContain("items: 0–6 rows (maximum 6)")
+    await save(t, id, r.secret, first, raw(7))
+    expect((await units(t, id))[0]).toMatchObject({ state: "waiting", repair: { attempt: 1, gaps: expect.arrayContaining([{ code: "list_overflow", field: "items" }]) } })
+    const second = await claimed(t, id, r.secret)
+    expect(second.prompt).toContain("Missing or invalid fields: items")
+    await save(t, id, r.secret, second, raw(repaired ? 2 : 7))
+    const saved = (await units(t, id))[0]!
+    expect(saved.state).toBe("saved")
+    expect((await job(t, id))!.state).toBe("done")
+    expect(await claim(t, id, r.secret)).not.toMatchObject({ kind: "unit" })
+    expect(await rows(t, "aiAuditLog")).toHaveLength(2)
+    expect(await rows(t, "aiSpendingAttempts")).toEqual([])
+    expect(await rows(t, "aiSpendingJobReservations")).toEqual([])
+    if (repaired) {
+      expect(saved.repair).toEqual({ attempt: 1, gaps: [] })
+      expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
+    } else {
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: expect.arrayContaining([expect.objectContaining({ code: "list_overflow", path: "items", field: `content.${locale}.blocks.features-icon-grid.items` })]) } })
+      expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).toEqual(before)
+      expect((await job(t, id))!.reviewedAt).toBeUndefined()
+      expect(await units(t, id)).toEqual([saved])
+    }
   })
 })

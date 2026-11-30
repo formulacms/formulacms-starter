@@ -3,7 +3,8 @@ import {
   pageHeadingModeFor,
 } from "@/lib/blocks/page-outline"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
-import { BlockList } from "@/components/blocks/block-list"
+import { PageHeadingHost } from "./page-heading-host"
+import { BlockList, blocksForOutline } from "@/components/blocks/block-list"
 import type { BlockBodyRendererProps } from "@/components/content-types/types"
 
 /** Shared block-body renderer used by the starter's page adapters. */
@@ -15,7 +16,12 @@ export function DefaultBlockBodyRenderer({
 }: BlockBodyRendererProps) {
   return (
     <div>
-      <DefaultBlockBodyContent content={content} blocks={blocks} ctx={ctx} isHomePage={isHomePage} />
+      <DefaultBlockBodyContent
+        content={content}
+        blocks={blocks}
+        ctx={ctx}
+        isHomePage={isHomePage}
+      />
     </div>
   )
 }
@@ -27,27 +33,27 @@ export function DefaultBlockBodyContent({
   isHomePage,
 }: Pick<BlockBodyRendererProps, "content" | "blocks" | "ctx" | "isHomePage">) {
   const outline = resolvePageOutline({
-    blocks,
+    blocks: blocksForOutline(blocks, ctx),
+    pageHeading: "heading" in content ? content.heading : undefined,
     locale: ctx.locale,
     mode: pageHeadingModeFor("page"),
   })
-  return blocks.length === 0 ? (
-    <div className="px-6 py-10">
-      <h1 className="text-3xl font-semibold">{content.title}</h1>
-      <p className="mt-2 text-muted-foreground">
-        {
-          getPublicMessages(ctx.presentationLocale ?? ctx.locale).chrome[
-            isHomePage ? "homeNoBlocks" : "noContent"
-          ]
-        }
-      </p>
-    </div>
-  ) : (
+  return (
     <>
-      {outline.hostRendersFallbackH1 && (
-        <h1 className="sr-only">{content.title}</h1>
+      {outline.hostRendersHeading && (
+        <PageHeadingHost ctx={ctx} pageHeading={outline.pageHeading} />
       )}
-      <BlockList blocks={blocks} ctx={ctx} outline={outline} />
+      {blocks.length === 0 ? (
+        <p className="mx-auto mt-2 max-w-content px-gutter pb-gutter text-muted-foreground">
+          {
+            getPublicMessages(ctx.presentationLocale ?? ctx.locale).chrome[
+              isHomePage ? "homeNoBlocks" : "noContent"
+            ]
+          }
+        </p>
+      ) : (
+        <BlockList blocks={blocks} ctx={ctx} outline={outline} />
+      )}
     </>
   )
 }

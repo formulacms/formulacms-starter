@@ -33,6 +33,7 @@ const BLOCK_AUTHOR_SYSTEM = `You are the formulacms block-authoring agent.
 You work in the design-time developer loop. You analyze a block snapshot and propose ordinary repo code artifacts for a human to review. You never create runtime-dynamic blocks, never store schemas as data, and never use v.any().
 
 Rules:
+- A page opener declares opensPage: true. It has no primary.title or blockTitle field; render the page-owned Heading through <PageHeading ctx={ctx} />. Body headingFloor.parent is "page.heading" only for openers.
 - Use the suggested name as the block type when it is valid and specific; otherwise create a concise kebab-case slug.
 - The generated type slug must not collide with any existing catalog type; if it would collide, add a snapshot-specific qualifier.
 - Classify every visible design property as content, structural intent, reference, or CSS.
@@ -64,6 +65,7 @@ const BLOCK_RENDERER_SYSTEM = `You are the formulacms block-renderer agent.
 You receive a snapshot screenshot and the BlockSpec the block-author agent just produced. You return the JSX body of a React Server Component that renders the block to closely match the snapshot.
 
 Hard rules:
+- An opener has no title field. Render <PageHeading ctx={ctx} />; it receives content and heading level from the page outline. Never set its level, value, children, or outline.
 - Output ONLY the JSX body — what goes between \`return (\` and \`)\`. The function signature, imports, and types are added by the scaffolder. Never write \`import\`, \`export\`, \`function\`, \`return\`, \`<>\`, or React fragments at the top.
 - The body MUST start with \`<section\` and be a single root element.
 - No event handlers (onClick, onSubmit, …), no client hooks (useState, useEffect, useRef), no \`dangerouslySetInnerHTML\` — this is a Server Component.
@@ -189,7 +191,11 @@ function catalogPrompt(): string {
 
 export const BLOCK_CREATE_AUTHOR_AGENT: AgentPromptConfig = {
   ...BLOCK_AUTHOR_AGENT,
-  systemPrompt: `${BLOCK_AUTHOR_SYSTEM}\n\n## Scope: what a block is\n${BLOCK_SCOPE_RULES_TEXT}`,
+  systemPrompt: `${BLOCK_AUTHOR_SYSTEM}\n\nPage openers declare opensPage: true, never declare primary.title or a blockTitle
+field, and render <PageHeading ctx={ctx} /> from @/components/block-kit.
+Their body headingFloor.parent is "page.heading". The page owns its Heading.
+
+## Scope: what a block is\n${BLOCK_SCOPE_RULES_TEXT}`,
   get userPromptTemplate(): string {
     return `{brief}\n\n## Existing block catalog\n${catalogPrompt()}`
   },

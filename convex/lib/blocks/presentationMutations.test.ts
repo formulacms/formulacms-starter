@@ -2,6 +2,7 @@ import { blockProfile } from "@/test-utils/block-profile"
 import { beforeAll, describe, expect, test } from "vitest"
 import {
   decideBlockPresentationMutation,
+  copyBlockWithAvailablePresentation,
   hasExplicitBlockPresentations,
 } from "./presentationMutations"
 import {
@@ -12,7 +13,9 @@ import {
 
 let catalog: BlockPresentationCatalog
 beforeAll(async () => {
-  catalog = await readBlockPresentationCatalog()
+  const source = await readBlockPresentationCatalog()
+  const entry = source.entries.find((entry) => entry.type === "hero-with-image")!
+  catalog = { ...source, entries: [...source.entries, { ...entry, id: "centered", label: "Test style" }] }
 })
 
 function block(
@@ -397,6 +400,86 @@ describe("whole-content presentation mutation decisions", () => {
           expectedPresentationCatalogRevision: current.revision,
         }).status
       ).toBe("refused")
+    }
+  )
+})
+
+describe("copy presentation normalization", () => {
+  test(
+    "a saved retired Hero choice stays editable against the live catalog",
+    blockProfile(["hero-with-image"]),
+    async () => {
+      const live = await readBlockPresentationCatalog()
+      const source = content(block("centered"))
+      expect(
+        decideBlockPresentationMutation(live, {
+          existingContent: source,
+          content: content({
+            ...block("centered"),
+            primary: { title: "Edited" },
+          }),
+        })
+      ).toMatchObject({
+        status: "allowed",
+        occurrences: [
+          { resolution: { status: "fallback", resolvedId: "default" } },
+        ],
+      })
+    }
+  )
+  test(
+    "strips a well-formed missing choice only from the new copy",
+    blockProfile(["hero-with-image"]),
+    async () => {
+      const live = await readBlockPresentationCatalog()
+      const source = block("centered")
+      const copy = copyBlockWithAvailablePresentation(source, live)
+      expect(copy).not.toHaveProperty("presentationIdV1")
+      expect(source.presentationIdV1).toBe("centered")
+      expect(copy.primary).toBe(source.primary)
+      expect(copy).not.toBe(source)
+    }
+  )
+  test.each(["", 42, null, "default\n"])(
+    "leaves malformed choice %j for admission to refuse",
+    blockProfile(["hero-with-image"]),
+    (id) => {
+      const copy = copyBlockWithAvailablePresentation(block(id), catalog)
+      expect(copy.presentationIdV1).toBe(id)
+      expect(
+        decideBlockPresentationMutation(catalog, { content: content(copy) })
+      ).toMatchObject({ status: "refused", reason: "invalid-presentation-id" })
+    }
+  )
+  test(
+    "keeps catalog membership scoped to type and refuses archived assignments",
+    blockProfile(["hero-with-image"]),
+    () => {
+      const archived = centered({ state: "archived" })
+      const copy = copyBlockWithAvailablePresentation(
+        block("centered"),
+        archived
+      )
+      expect(copy.presentationIdV1).toBe("centered")
+      expect(
+        decideBlockPresentationMutation(archived, {
+          content: content(copy),
+          expectedPresentationCatalogRevision: archived.revision,
+        })
+      ).toMatchObject({ status: "refused", reason: "presentation-archived" })
+      expect(
+        copyBlockWithAvailablePresentation(
+          block("centered", "other", "rich-text-body"),
+          catalog
+        )
+      ).not.toHaveProperty("presentationIdV1")
+      expect(
+        copyBlockWithAvailablePresentation(block(), catalog)
+      ).not.toHaveProperty("presentationIdV1")
+      expect(
+        copyBlockWithAvailablePresentation(block("default"), catalog)
+          .presentationIdV1
+      ).toBe("default")
     }
   )
 })

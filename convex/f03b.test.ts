@@ -29,6 +29,7 @@ async function makeOwnerTest() {
       updatedAt: 1,
     })
   )
+  await t.run((ctx) => ctx.db.insert("cmsModuleState", {key: "owner", configurationVersion: 1, enabledModules: [{moduleId: "email", configVersion: 1, enabledAt: 1}]}))
   return t
 }
 
@@ -73,16 +74,16 @@ describe("F03b owner boundary", () => {
       "requireOperationAccess(ctx)"
     )
     expect(exportBlock(email, "getEmailProviderSettings")).toContain(
-      "requireInstallationOwner(ctx)"
+      'requireOwnerAndOptionalModule(ctx, "email")'
     )
     expect(exportBlock(email, "saveEmailProviderConfiguration")).toContain(
-      "requireInstallationOwner(ctx)"
+      'requireOwnerAndOptionalModule(ctx, "email")'
     )
-    for (const name of ["enableEmailProvider", "disableEmailProvider"]) {
-      expect(exportBlock(email, name)).toContain("requireInstallationOwner(ctx)")
+    for (const name of ["selectEmailProvider", "deselectEmailProvider"]) {
+      expect(exportBlock(email, name)).toContain('requireOwnerAndOptionalModule(ctx, "email")')
     }
     expect(exportBlock(email, "assertSettingsUpdate")).toContain(
-      "requireInstallationOwner(ctx)"
+      'requireOwnerAndOptionalModule(ctx, "email")'
     )
     expect(exportBlock(email, "sendTestEmail")).toContain(
       "internal.email.assertSettingsUpdate"

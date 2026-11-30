@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
@@ -77,6 +77,54 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.updateSettings.mockResolvedValue(null)
   mocks.aiGate = "off"
+})
+
+describe("General settings: pinned Save row", () => {
+  test.each(["en", "fr"] as const)(
+    "%s keeps one Save beside the heading, shows changes, and saves from there",
+    async (locale) => {
+      const messages = locale === "fr" ? fr : en
+      const copy = messages.settings.general
+      mocks.settings = settingsDoc()
+      renderGeneral(locale)
+      const header = screen.getByRole("heading", { level: 1, name: copy.title })
+        .closest("header")!
+      expect(within(header).getByText(copy.subtitle)).toBeInTheDocument()
+      const save = within(header).getByRole("button", {
+        name: messages.settings.common.save,
+      })
+      expect(screen.getAllByRole("button", {
+        name: messages.settings.common.save,
+      })).toEqual([save])
+      expect(save).toBeDisabled()
+      expect(screen.queryByText(messages.editor.page.unsavedChanges))
+        .not.toBeInTheDocument()
+
+      fireEvent.change(screen.getByLabelText(copy.social.facebook), {
+        target: { value: "https://facebook.com/workshop" },
+      })
+      expect(save).toBeEnabled()
+      expect(within(header).getByText(messages.editor.page.unsavedChanges))
+        .toHaveClass("text-amber-700")
+      fireEvent.click(save)
+      await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
+      expect(mocks.updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+        socialFacebook: "https://facebook.com/workshop",
+      }))
+      await waitFor(() => expect(save).toBeDisabled())
+      expect(screen.queryByText(messages.editor.page.unsavedChanges))
+        .not.toBeInTheDocument()
+    }
+  )
+
+  test.each([undefined, null])("keeps the heading while settings are %s", (settings) => {
+    mocks.settings = settings
+    renderGeneral()
+    expect(screen.getByRole("heading", { level: 1, name: en.settings.general.title }))
+      .toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: en.settings.common.save }))
+      .not.toBeInTheDocument()
+  })
 })
 
 describe("General settings: site description per language", () => {
@@ -172,7 +220,7 @@ describe("General settings: site description per language", () => {
       siteDescriptions: { en: "Hello" },
     })
     const view = renderGeneral()
-    const save = screen.getByRole("button", { name: "Save changes" })
+    const save = screen.getByRole("button", { name: "Save" })
     expect(save).toBeDisabled()
     openTab(screen.getAllByRole("tab")[1]!)
     fireEvent.change(screen.getByLabelText("Site description in Français"), {
@@ -216,7 +264,7 @@ describe("General settings: site description per language", () => {
     fireEvent.change(screen.getByLabelText("Site description in Français"), {
       target: { value: "Bonjour" },
     })
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
     expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
       siteName: "My site",
@@ -244,7 +292,7 @@ describe("General settings: Brand voice", () => {
     fireEvent.change(screen.getByLabelText("Site name"), {
       target: { value: "Renamed site" },
     })
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
     expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
       siteName: "Renamed site",
@@ -254,8 +302,8 @@ describe("General settings: Brand voice", () => {
 })
 
 const SITE_URL_MESSAGE = {
-  en: "Enter a full web address, such as https://example.com",
-  fr: "Saisissez une adresse web complète, par exemple https://example.com",
+  en: "Enter only your site's main address, such as https://example.com.",
+  fr: "Saisissez seulement l’adresse principale du site, par exemple https://example.com.",
 } as const
 
 function generalLabels(locale: "en" | "fr") {
@@ -267,6 +315,34 @@ function generalLabels(locale: "en" | "fr") {
 }
 
 describe("General settings: Site address check", () => {
+  test("pasted invalid Site address validates before submit and clears when valid or empty", () => {
+    mocks.settings = settingsDoc()
+    renderGeneral()
+    const field = screen.getByLabelText(generalLabels("en").siteUrl)
+    const message = SITE_URL_MESSAGE.en
+    const invalid = "https://example.com/about"
+    fireEvent.paste(field, {
+      clipboardData: { getData: () => invalid },
+    })
+    // jsdom does not perform the browser's default paste insertion.
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(field).toHaveAttribute("aria-invalid", "true")
+    expect(mocks.updateSettings).not.toHaveBeenCalled()
+
+    fireEvent.change(field, { target: { value: "https://example.com" } })
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(field).not.toHaveAttribute("aria-invalid", "true")
+
+    fireEvent.change(field, { target: { value: invalid } })
+    expect(screen.getByText(message)).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: "" } })
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(field).not.toHaveAttribute("aria-invalid", "true")
+    expect(mocks.updateSettings).not.toHaveBeenCalled()
+  })
+
+  // The url input strips surrounding whitespace, so whitespace-only is covered in the setup wizard and lib/site-address tests.
   test.each([
     ["en", "https:example.com"],
     ["en", "https:/example.com"],
@@ -274,6 +350,11 @@ describe("General settings: Site address check", () => {
     ["en", "https//example.com"],
     ["en", "example.com"],
     ["en", "ftp://example.com"],
+    ["en", "https://example.com/about"],
+    ["en", "https://example.com?ref=x"],
+    ["en", "https://example.com#top"],
+    ["en", "https://user:pass@example.com"],
+    ["fr", "https://example.com/about"],
     ["fr", "example.com"],
   ] as const)(
     "%s: %s is refused under the field and nothing saves until corrected",
@@ -284,6 +365,7 @@ describe("General settings: Site address check", () => {
       const message = SITE_URL_MESSAGE[locale]
       const field = screen.getByLabelText(labels.siteUrl)
       fireEvent.change(field, { target: { value: typed } })
+      expect(screen.getByText(message)).toBeInTheDocument()
       fireEvent.click(screen.getByRole("button", { name: labels.save }))
       await act(async () => {})
 
@@ -314,7 +396,7 @@ describe("General settings: Site address check", () => {
     fireEvent.change(screen.getByLabelText(generalLabels("en").siteUrl), {
       target: { value: "" },
     })
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
     expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({ siteUrl: "" })
     expect(screen.queryByText(SITE_URL_MESSAGE.en)).not.toBeInTheDocument()

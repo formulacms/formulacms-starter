@@ -14,6 +14,7 @@ export default function RootNotFound() {
         suppressHydrationWarning
         className="min-h-screen bg-background text-foreground antialiased"
       >
+        <title>Page not found</title>
         <HydrationExtensionAttributeCleanup />
         <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-8 text-center">
           <span className="text-sm text-muted-foreground uppercase tracking-widest">

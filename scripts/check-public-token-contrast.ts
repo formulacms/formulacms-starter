@@ -10,19 +10,125 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { scanCss, walkCss } from "../lib/design-system/css-scan"
 
-type Rgb = { r: number; g: number; b: number }
+type Rgb = { r: number; g: number; b: number; alpha?: number }
 
 type ContrastCheck = {
   name: string
   foreground: string
   background: string
   min: number
+  backgroundCanvas?: string
+  backgroundOpacity?: { light: number; dark: number }
+  /** Limit a check to one theme; default is both. */
+  themes?: readonly ("light" | "dark")[]
 }
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const CSS_PATH = path.join(ROOT, "app/globals.css")
 
 const CHECKS: ContrastCheck[] = [
+  ...["background", "card", "popover", "muted", "accent", "sidebar"].map(
+    (surface) => ({
+      name: `ring on ${surface}`,
+      foreground: "--ring",
+      background: `--${surface}`,
+      min: 3,
+    })
+  ),
+  {
+    name: "sidebar ring on sidebar",
+    foreground: "--sidebar-ring",
+    background: "--sidebar",
+    min: 3,
+  },
+  ...["background", "card", "popover"].flatMap((surface) => [
+    {
+      name: `input border on ${surface}`,
+      foreground: "--input",
+      background: `--${surface}`,
+      min: 3,
+    },
+    {
+      name: `placeholder on input fill on ${surface}`,
+      foreground: "--muted-foreground",
+      background: "--input-background",
+      backgroundCanvas: `--${surface}`,
+      // Inputs are transparent in light mode; dark:bg-input-background/30
+      // multiplies the token's existing 15% alpha, retaining the old fill.
+      backgroundOpacity: { light: 0, dark: 0.3 },
+      min: 4.5,
+    },
+    {
+      name: `placeholder on hovered input fill on ${surface}`,
+      foreground: "--muted-foreground",
+      background: "--input-background",
+      backgroundCanvas: `--${surface}`,
+      backgroundOpacity: { light: 0, dark: 0.5 },
+      min: 4.5,
+    },
+  ]),
+  ...["success", "warning"].flatMap((status) =>
+    ["background", "card"].map((surface) => ({
+      name: `${status} text on ${surface}`,
+      foreground: `--${status}`,
+      background: `--${surface}`,
+      min: 4.5,
+    }))
+  ),
+  // Real email-settings surfaces: provider rows use hover/selected bg-accent;
+  // status badges use bg-<status>/10 over the card or a selected row.
+  ...["success", "warning"].flatMap((status) => [
+    {
+      name: `${status} text on selected or hovered row (accent)`,
+      foreground: `--${status}`,
+      background: "--accent",
+      min: 4.5,
+    },
+    ...["background", "card", "accent"].map((surface) => ({
+      name: `${status} badge (${status}/10 tint) on ${surface}`,
+      foreground: `--${status}`,
+      background: `--${status}`,
+      backgroundCanvas: `--${surface}`,
+      backgroundOpacity: { light: 0.1, dark: 0.1 },
+      min: 4.5,
+    })),
+  ]),
+  // Destructive status: Badge variant="destructive" (bg-destructive/10, dark
+  // /20) and plain text-destructive, both on email-settings cards.
+  ...["background", "card"].flatMap((surface) => [
+    {
+      name: `destructive text on ${surface}`,
+      foreground: "--destructive",
+      background: `--${surface}`,
+      min: 4.5,
+    },
+    {
+      name: `destructive badge (destructive/10, dark /20 tint) on ${surface}`,
+      foreground: "--destructive",
+      background: "--destructive",
+      backgroundCanvas: `--${surface}`,
+      backgroundOpacity: { light: 0.1, dark: 0.2 },
+      min: 4.5,
+    },
+  ]),
+  // Sonner rich-colour toasts, light theme. Text comes from the
+  // sonner-rich-text-contrast block; backgrounds are Sonner 2.0.8's fixed
+  // light --<type>-bg values (hsl 143/85/96, 208/100/97, 49/100/97, 359/100/97).
+  ...(
+    [
+      ["success", "#ecfdf3"],
+      ["info", "#f0f8ff"],
+      ["warning", "#fffcf0"],
+      ["error", "#fff0f0"],
+    ] as const
+  ).map(([type, background]) => ({
+    name: `Sonner 2.0.8 ${type} toast text on its light background`,
+    foreground: `--${type}-text`,
+    background,
+    min: 4.5,
+    // Checked under both root themes: the light toaster can sit under a
+    // `.dark` root, so its declared values must not resolve differently there.
+  })),
   {
     name: "text-on-surface on bg-surface",
     foreground: "--foreground",
@@ -135,8 +241,17 @@ function resolveColor(
     )
   }
 
-  const raw = props.get(name)
+  const raw = name.startsWith("#") ? name : props.get(name)
   if (!raw) throw new Error(`Missing CSS variable ${name}`)
+
+  const hex = raw.match(/^#([0-9a-f]{6})$/i)
+  if (hex?.[1]) {
+    const channel = (i: number) => {
+      const v = Number.parseInt(hex[1]!.slice(i, i + 2), 16) / 255
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    }
+    return { r: channel(0), g: channel(2), b: channel(4) }
+  }
 
   const varRef = raw.match(/^var\((--[-\w]+)\)$/)
   if (varRef?.[1]) {
@@ -144,7 +259,7 @@ function resolveColor(
   }
 
   const oklch = raw.match(
-    /^oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:deg)?(?:\s*\/\s*[^)]+)?\s*\)$/
+    /^oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:deg)?(?:\s*\/\s*([0-9.]+%?))?\s*\)$/
   )
   if (!oklch) {
     throw new Error(`Unsupported color value for ${name}: ${raw}`)
@@ -153,7 +268,13 @@ function resolveColor(
   const l = Number(oklch[1])
   const c = Number(oklch[2])
   const h = Number(oklch[3])
-  return oklchToLinearSrgb(l, c, h)
+  const alpha = oklch[4]
+  return {
+    ...oklchToLinearSrgb(l, c, h),
+    alpha: alpha
+      ? Number.parseFloat(alpha) / (alpha.endsWith("%") ? 100 : 1)
+      : 1,
+  }
 }
 
 function oklchToLinearSrgb(l: number, c: number, hDegrees: number): Rgb {
@@ -202,33 +323,85 @@ function formatRatio(ratio: number): string {
   return `${ratio.toFixed(2)}:1`
 }
 
+/** CSS alpha compositing happens in encoded sRGB, not linear luminance. */
+function composite(color: Rgb, canvas: Rgb, opacity = 1): Rgb {
+  const alpha = (color.alpha ?? 1) * opacity
+  const encode = (v: number) =>
+    v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055
+  const decode = (v: number) =>
+    v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  const channel = (fg: number, bg: number) =>
+    decode(encode(fg) * alpha + encode(bg) * (1 - alpha))
+  return {
+    r: channel(color.r, canvas.r),
+    g: channel(color.g, canvas.g),
+    b: channel(color.b, canvas.b),
+  }
+}
+
+const SONNER_LIGHT_SELECTOR =
+  ':root [data-sonner-toaster][data-sonner-theme="light"]'
+
+/** Custom properties from the unlayered Sonner light-text override block. */
+function extractSonnerLight(css: string): Map<string, string> {
+  const props = new Map<string, string>()
+  walkCss(scanCss(css).nodes, (node) => {
+    if (
+      node.kind !== "rule" ||
+      node.selector.trim().replace(/\s+/g, " ") !== SONNER_LIGHT_SELECTOR
+    )
+      return
+    for (const child of node.children)
+      if (child.kind === "declaration" && child.property.startsWith("--"))
+        props.set(child.property, child.value)
+  })
+  return props
+}
+
+export function evaluateTokenContrast(css: string) {
+  const lightProps = extractProperties(css, ":root")
+  const darkProps = new Map(lightProps)
+  for (const [name, value] of extractProperties(css, ".dark"))
+    darkProps.set(name, value)
+  for (const [name, value] of extractSonnerLight(css)) {
+    lightProps.set(name, value)
+    darkProps.set(name, value)
+  }
+  return (
+    [
+      ["light", lightProps],
+      ["dark", darkProps],
+    ] as const
+  ).flatMap(([theme, props]) =>
+    CHECKS.filter(
+      (check) => !check.themes || check.themes.includes(theme)
+    ).map((check) => {
+      const background = resolveColor(props, check.background)
+      const bg = check.backgroundCanvas
+        ? composite(
+            background,
+            resolveColor(props, check.backgroundCanvas),
+            check.backgroundOpacity?.[theme]
+          )
+        : background
+      const fg = composite(resolveColor(props, check.foreground), bg)
+      return {
+        theme,
+        name: check.name,
+        min: check.min,
+        ratio: contrast(fg, bg),
+      }
+    })
+  )
+}
+
 function main() {
   const css = fs.readFileSync(CSS_PATH, "utf8")
   const failures: string[] = []
-
-  const lightProps = extractProperties(css, ":root")
-  const darkProps = new Map(lightProps)
-  for (const [name, value] of extractProperties(css, ".dark")) {
-    darkProps.set(name, value)
-  }
-
-  for (const [theme, props] of [
-    ["light", lightProps],
-    ["dark", darkProps],
-  ] as const) {
-    for (const check of CHECKS) {
-      const fg = resolveColor(props, check.foreground)
-      const bg = resolveColor(props, check.background)
-      const ratio = contrast(fg, bg)
-
-      if (ratio < check.min) {
-        failures.push(
-          `${theme} ${check.name}: ${formatRatio(ratio)} (needs ${check.min}:1)`
-        )
-      } else {
-        console.log(`✓ ${theme} ${check.name}: ${formatRatio(ratio)}`)
-      }
-    }
+  for (const { theme, name, min, ratio } of evaluateTokenContrast(css)) {
+    if (ratio < min)
+      failures.push(`${theme} ${name}: ${formatRatio(ratio)} (needs ${min}:1)`)
+    else console.log(`✓ ${theme} ${name}: ${formatRatio(ratio)}`)
   }
 
   if (failures.length > 0) {

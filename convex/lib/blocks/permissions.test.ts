@@ -53,7 +53,7 @@ async function fixture() {
 describe("central Block mutation presentation integrity", () => {
   test("normal owner admits active explicit choices at a source-owned current revision", blockProfile(["hero-with-image"]), async () => {
     const { actor } = await fixture()
-    for (const choice of ["default", "centered"]) {
+    for (const choice of ["default"]) {
       const incoming = content(choice)
       await actor.run(async (ctx) => {
         await requireBlockMutationsPermitted(
@@ -67,6 +67,37 @@ describe("central Block mutation presentation integrity", () => {
       })
     }
   })
+
+  test(
+    "retired centered choices stay editable but cannot be newly assigned",
+    blockProfile(["hero-with-image"]),
+    async () => {
+      const { actor } = await fixture()
+      const existingContent = content("centered")
+      const incoming = content("centered")
+      incoming.en.title = "Edited owner title"
+      await actor.run((ctx) =>
+        requireBlockMutationsPermitted(
+          ctx,
+          diffBlockMutations(existingContent, incoming),
+          { existingContent, content: incoming }
+        )
+      )
+      await expect(
+        actor.run((ctx) =>
+          requireBlockMutationsPermitted(
+            ctx,
+            diffBlockMutations(undefined, incoming),
+            {
+              content: incoming,
+              expectedPresentationCatalogRevision: catalog.revision,
+            }
+          )
+        )
+      ).rejects.toThrow("presentation-missing")
+      expect(existingContent.en.blocks[0].presentationIdV1).toBe("centered")
+    }
+  )
 
   test("missing or stale revision refuses before the caller's first write", blockProfile(["hero-with-image"]), async () => {
     const { t, actor } = await fixture()
@@ -141,7 +172,7 @@ describe("central Block mutation presentation integrity", () => {
     const { actor } = await fixture()
     const existingContent = content("old-choice")
     const incoming = content("old-choice")
-    incoming.en.blocks[0].primary.title = "Edited"
+    incoming.en.blocks[0].primary.eyebrow = "Edited"
     await actor.run((ctx) =>
       requireBlockMutationsPermitted(
         ctx,
@@ -257,7 +288,7 @@ describe("central Block mutation presentation integrity", () => {
 
   test("raw authoritative integrity path enforces presentation/profile policy without repeating caller authentication", blockProfile(["hero-with-image"]), async () => {
     const { t } = await fixture()
-    const incoming = content("centered")
+    const incoming = content("default")
     await t.run((ctx) =>
       assertBlockMutationIntegrity(
         ctx,
@@ -307,8 +338,8 @@ describe("central Block mutation presentation integrity", () => {
         archivedBlockTypes: ["hero-with-image"],
       })
     )
-    const existingContent = content("default")
-    const incoming = content("centered")
+    const existingContent = content("centered")
+    const incoming = content("default")
     const actions = diffBlockMutations(existingContent, incoming)
     expect(actions.add.size).toBe(0)
     await actor.run((ctx) =>
@@ -340,7 +371,10 @@ describe("central Block mutation presentation integrity", () => {
         )
         .unique()
     )
-    expect(draft?.content).toEqual(content().en)
+    expect(draft?.content).toEqual({
+      ...content().en,
+      heading: expect.any(String),
+    })
     await expect(
       actor.mutation(api.cms.pages.create, {
         pageType: "page",
@@ -354,7 +388,7 @@ describe("central Block mutation presentation integrity", () => {
 
   test("Type bodies retain their native descriptor validator with metadata", blockProfile(["hero-with-image"]), async () => {
     const { t } = await fixture()
-    const incoming = content("centered")
+    const incoming = content("default")
     const malformed = { ...incoming.en.blocks[0], primary: { title: 42 } }
     // This guard deliberately owns metadata only. Body validation keeps using
     // the original descriptor; convex-test's db mock is not primitive proof.

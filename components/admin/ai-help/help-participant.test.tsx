@@ -12,9 +12,18 @@ import type {
 } from "../contributions/ai-help"
 import type { ModuleGate } from "../module-gate"
 import { HelpParticipant } from "./help-participant"
+import { loadDevGroundedHelpRoute } from "@/app/(core)/admin/(authenticated)/help-ai-routing"
+
+vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-routing", () => ({
+  resolveLocalAiRoute: mocks.resolveLocalAiRoute,
+  LocalToolRefusedError: class extends Error {},
+}))
+vi.mock("@/scripts/lib/dev-ai-connections", () => ({ inspectLocalTools: mocks.inspectLocalTools }))
+vi.mock("@/scripts/lib/local-tool-models", () => ({ loadLocalToolModels: mocks.loadLocalToolModels }))
 
 const mocks = vi.hoisted(() => ({
   gate: { state: "on" } as ModuleGate,
+  emailGate: { state: "on" } as ModuleGate,
   data: {} as Record<string, unknown>,
   queryNames: [] as string[],
   calls: {} as Record<string, ReturnType<typeof vi.fn>>,
@@ -22,6 +31,9 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   askHelp: vi.fn(),
   localDevelopment: false,
+  resolveLocalAiRoute: vi.fn(),
+  inspectLocalTools: vi.fn(),
+  loadLocalToolModels: vi.fn(),
 }))
 
 // The live site unless a test says otherwise (vitest itself is not production).
@@ -59,7 +71,7 @@ vi.mock("convex/react", () => {
   }
 })
 vi.mock("../admin-module-state-provider", () => ({
-  useModuleGate: () => mocks.gate,
+  useModuleGate: (id: string) => id === "email" ? mocks.emailGate : mocks.gate,
 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
@@ -154,6 +166,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.localDevelopment = false
   mocks.gate = { state: "on" }
+  mocks.emailGate = { state: "on" }
   mocks.queryNames.length = 0
   mocks.results.length = 0
   mocks.calls = {}
@@ -416,6 +429,41 @@ describe("Help ready", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: label }))
     expect(mocks.push).toHaveBeenCalledWith(href)
+  })
+
+  test.each(["en", "fr"] as const)("%s Email links follow the module state, including existing answers", async (locale) => {
+    const messages = locale === "en" ? en : fr
+    const emailLink = `${messages.sidebar.nav.settings} › ${messages.settings.nav.email}`
+    const modulesLink = `${messages.sidebar.nav.settings} › ${messages.settings.nav.modules}`
+    mocks.calls[ANSWER]!.mockResolvedValue({
+      answer: "Here.", sources: [],
+      suggestedAction: { id: "open-settings-email", label: "Email", href: "/admin/settings/email" },
+    })
+    const view = render(slot(locale))
+    if (locale === "en") openCard()
+    else openCardFr()
+    const ask = async () => {
+      fireEvent.change(screen.getByRole("textbox", { name: messages.help.questionLabel }), {
+        target: { value: "Email?" },
+      })
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.help.send }))
+      })
+    }
+    await ask()
+    expect(screen.getByRole("button", { name: emailLink })).toBeInTheDocument()
+    mocks.emailGate = { state: "off" }
+    view.rerender(slot(locale))
+    expect(screen.queryByRole("button", { name: emailLink })).not.toBeInTheDocument()
+    await ask()
+    expect(screen.queryByRole("button", { name: emailLink })).not.toBeInTheDocument()
+    mocks.calls[ANSWER]!.mockResolvedValue({
+      answer: "Use Modules.", sources: [],
+      suggestedAction: { id: "open-settings-modules", label: "Modules", href: "/admin/settings/modules" },
+    })
+    await ask()
+    fireEvent.click(screen.getByRole("button", { name: modulesLink }))
+    expect(mocks.push).toHaveBeenCalledWith("/admin/settings/modules")
   })
 
   test("closing the card keeps the conversation", async () => {
@@ -735,4 +783,72 @@ describe("Help on another device in local development", () => {
     expect(screen.getByTestId("help-finish-setup")).toBeInTheDocument()
     expect(screen.queryByTestId("help-local-elsewhere")).not.toBeInTheDocument()
   })
+})
+
+test.each(["en", "fr"] as const)("%s first-run Help points to choosing a provider", language => {
+  const value = status(false, "connected")
+  mocks.data["cms/aiSettings:status"] = { ...value, assistants: value.assistants.map(entry => ({ ...entry, providerRequired: true })) }
+  render(slot(language))
+  language === "fr" ? openCardFr() : openCard()
+  expect(screen.getByRole("link", { name: language === "en" ? "Help assistant: choose a provider in Settings › AI › Assistants" : "Assistant d’aide : choisissez un fournisseur dans Paramètres › IA › Assistants" })).toHaveAttribute("href", "/admin/settings/ai?tab=assistants#assistant-title-help")
+})
+
+// Batch3p: Help's palette and chat share the model-required recovery.
+test.each(["en", "fr"] as const)("%s provider-only Help shows choose-model in the command and chat", language => {
+  const value = status(false, "connected")
+  mocks.data["cms/aiSettings:status"] = { ...value, assistants: value.assistants.map(entry => entry.id === "help" ? { ...entry, modelRequired: true } : entry) }
+  render(slot(language))
+  const text = (language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel
+  expect(lastResult().command?.description).toBe(text)
+  fireEvent.click(screen.getByRole("button", { name: `palette: ${(language === "en" ? en : fr).help.command}` }))
+  expect(mocks.push).toHaveBeenCalledWith("/admin/settings/ai?tab=assistants")
+  language === "fr" ? openCardFr() : openCard()
+  expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", "/admin/settings/ai?tab=assistants")
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+  expect(screen.queryByText(/Check connection|Finish setup|Vérifier la connexion|Terminer la configuration/)).not.toBeInTheDocument()
+})
+
+test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as const).map(engine => ({ language, engine }))))("$language provider-only $engine Help keeps its exact local recovery", ({ language, engine }) => {
+  const recovery = { action: "chooseModel", provider: engine, href: "/admin/settings/ai?tab=assistants" }
+  render(slot(language, { kind: "selected-needs-setup", engine, recovery }))
+  const text = (language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel
+  expect(lastResult().command?.description).toBe(text)
+  language === "fr" ? openCardFr() : openCard()
+  expect(screen.getByRole("link", { name: text })).toHaveAttribute("href", recovery.href)
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+  expect(mocks.askHelp).not.toHaveBeenCalled()
+})
+
+test.each((["en", "fr"] as const).flatMap(language => [false, true].map(local => ({ language, local }))))("$language stale provider-only Help run keeps the recovery after $local local refusal", async ({ language, local }) => {
+  mocks.localDevelopment = local
+  const recovery = { action: "chooseModel", provider: local ? "codex" : "anthropic", href: "/admin/settings/ai?tab=assistants" }
+  mocks.calls[ANSWER]!.mockRejectedValue(new ConvexError({ category: "CONFIG_MISSING", recovery }))
+  mocks.askHelp.mockResolvedValue({ ok: false, category: "CONFIG_MISSING", localTool: true, recovery })
+  render(slot(language, local ? { kind: "selected-ready", engine: "codex" } : null))
+  language === "fr" ? openCardFr() : openCard()
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Where are pages?" } })
+  await act(async () => fireEvent.submit(screen.getByRole("textbox").closest("form")!))
+  expect(within(screen.getByTestId("help-error")).getByRole("link", { name: (language === "en" ? en : fr).settings.aiScreen.recovery.chooseModel })).toHaveAttribute("href", recovery.href)
+})
+
+test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as const).flatMap(engine => ([false, true] as const).map(connected => ({ language, engine, connected })))))("r227 $language saved $engine Help connected=$connected gates questions", async ({ language, engine, connected }) => {
+  mocks.localDevelopment = true
+  mocks.resolveLocalAiRoute.mockResolvedValue({ engine, model: "m", effort: "low" })
+  const observed = connected ? "plan" : "signed-out"
+  mocks.inspectLocalTools.mockResolvedValue({ codex: observed, claudeSignIn: { status: observed } })
+  const tool = { models: [{ model: "m", efforts: ["low"] }], checks: { genuine: true, connection: { status: "plan", checkedAt: 1 }, observed: { status: observed, recheck: false }, modelCheck: { result: "found", attemptedAt: 1 } } }
+  mocks.loadLocalToolModels.mockResolvedValue({ claude: tool, codex: tool })
+  const route = await loadDevGroundedHelpRoute()
+  render(slot(language, route))
+  language === "fr" ? openCardFr() : openCard()
+  if (connected) {
+    expect(route.kind).toBe("selected-ready")
+    expect(screen.getByRole("textbox")).toBeEnabled()
+  } else {
+    expect(route.kind).toBe("selected-needs-setup")
+    expect(lastResult().command?.description).toBeTruthy()
+    expect(screen.getByTestId("help-finish-setup")).toBeInTheDocument()
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+  }
+  expect(mocks.askHelp).not.toHaveBeenCalled()
 })

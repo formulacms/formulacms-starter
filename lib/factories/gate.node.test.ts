@@ -34,11 +34,15 @@ const FILES = [
 // The definitions row imports both registries from the copy, so it also
 // needs their import closure and a resolvable convex package.
 const REGISTRY_CLOSURE = [
+  "lib/modules/catalog.ts",
+  "lib/modules/catalog-validation.ts",
+  "lib/modules/types.ts",
   "convex/lib/blocks",
   "convex/lib/contentTypes",
   "convex/lib/definitions",
   "convex/lib/richtext",
   "convex/lib/pages/storageFields.ts",
+  "lib/forms/contact.ts",
 ]
 
 const roots: string[] = []
@@ -72,6 +76,19 @@ function snapshot(root: string) {
 }
 
 describe("factory gate", () => {
+  it("refuses an unknown module requirement through the copied registry loader", async () => {
+    const root = copyOfTree()
+    const path = "convex/lib/blocks/index.ts"
+    const registry = readFileSync(join(root, path), "utf8")
+    const entry = registry.match(/^  "[a-z0-9-]+": [A-Za-z0-9]+Def,\n/m)
+    expect(entry).not.toBeNull()
+    edit(root, path, entry![0], entry![0].replace(/: ([A-Za-z0-9]+Def),/, ': { ...$1, requiresModule: "unknown-module" },'))
+    const checks = await runFactoryChecks(root)
+    const failure = checks.find((check) => check.name === "Content-type and block definitions")?.failure
+    expect(failure).toContain("requiresModule")
+    expect(failure).toContain("module-requirement")
+  })
+
   it("passes on the clean tree", async () => {
     const report = factoryChecksReport(await runFactoryChecks(copyOfTree()))
     expect(report).toEqual({

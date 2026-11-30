@@ -1,3 +1,4 @@
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import { blockProfile } from "@/test-utils/block-profile"
 import { render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
@@ -130,8 +131,8 @@ const page = {
   status: "published",
   pageType: "page",
   content: {
-    en: { title: "Private English fallback", blocks: [] },
-  } as Record<string, { title: string; blocks: never[] }>,
+    en: { title: "Private English fallback", heading: "Private English fallback", blocks: [] },
+  } as Record<string, PageHeadingContent & { title: string; blocks: never[] }>,
   createdAt: 1,
   updatedAt: 1,
 }
@@ -187,7 +188,7 @@ function queryResult(
   }
   if (name === "cms/pages:getLocalizedBreadcrumb") return []
   if (name === "cms/settings:getPublicChrome") {
-    return { siteDescription: siteDescriptions[args?.locale ?? ""] }
+    return { siteName: "Example site", siteDescription: siteDescriptions[args?.locale ?? ""] }
   }
   throw new Error(`Unexpected public query: ${name}`)
 }
@@ -238,6 +239,32 @@ describe("public localized Page route", () => {
     config.homePageId = page._id
     render(await CmsPage({ params: Promise.resolve({ locale: "en", path: ["english-only"] }) }))
     expect(mocks.renderer).toHaveBeenCalledWith(expect.objectContaining({ isHomePage: !preview }), undefined)
+  })
+
+  // Canonical GET URLs still depend on the default; form addresses never do.
+  // Build-time and action-response renders use the same locale-prefixed key.
+  test.each<[string, string, string[] | undefined, string, string[], string, string]>([
+    ["the default-language home", "en", undefined, "en", ["en", "fr"], "/", "/en"],
+    ["the French home", "fr", undefined, "en", ["en", "fr"], "/fr", "/fr"],
+    ["the default-language contact page", "en", ["contact"], "en", ["en", "fr"], "/contact", "/en/contact"],
+    ["the same page under the retained rewrite", "en", ["en", "contact"], "en", ["en", "fr"], "/contact", "/en/contact"],
+    ["a nested page", "en", ["company", "contact"], "en", ["en", "fr"], "/company/contact", "/en/company/contact"],
+    ["a translated French slug", "fr", ["a-propos"], "en", ["en", "fr"], "/fr/a-propos", "/fr/a-propos"],
+    ["French while French is default", "fr", ["contact"], "fr", ["en", "fr"], "/contact", "/fr/contact"],
+    ["English while French is default", "en", ["contact"], "fr", ["en", "fr"], "/en/contact", "/en/contact"],
+    ["a single-language French site", "fr", ["contact"], "fr", ["fr"], "/contact", "/fr/contact"],
+  ])("%s gives the blocks a stable locale-prefixed form address", async (_, locale, path, defaultLocale, enabledLocales, canonicalPublic, formPath) => {
+    config.defaultLocale = defaultLocale
+    config.enabledLocales = enabledLocales
+    page.content[locale] = { title: "Contact", blocks: [] }
+    mocks.fetchQuery.mockImplementation(async (reference, args) =>
+      getFunctionName(reference) === "cms/pages:getPublicLocaleAlternates"
+        ? [{ locale, url: canonicalPublic, indexable: true }]
+        : queryResult(reference, args)
+    )
+    render(await CmsPage({ params: Promise.resolve({ locale, path }) }))
+    expect(mocks.redirect).not.toHaveBeenCalled()
+    expect(mocks.buildBlockRenderContext).toHaveBeenCalledWith(expect.objectContaining({ publicPath: formPath }))
   })
 
   test("an ordinary empty page is not marked Home", async () => {
@@ -715,7 +742,7 @@ describe("public localized Page route", () => {
       mocks.isPreview = true
       mocks.realConsumers = true
       const originalEnglish = page.content.en
-      page.content.en = { title: "Private English fallback", blocks: [] }
+      page.content.en = { title: "Private English fallback", heading: "Private English fallback", blocks: [] }
       try {
         render(
           await CmsPage({
@@ -739,7 +766,7 @@ describe("public localized Page route", () => {
       mocks.isPreview = true
       mocks.realConsumers = true
       config.defaultLocale = "fr"
-      page.content.fr = { title: "Owner French fallback", blocks: [] }
+      page.content.fr = { title: "Owner French fallback", heading: "Owner French fallback", blocks: [] }
       const originalEnglish = page.content.en
       delete page.content.en
       try {
@@ -769,7 +796,7 @@ describe("public localized Page route", () => {
       const stagedPage = {
         ...page,
         content: {
-          [renderLocale]: { title: "Owner staged title", blocks },
+          [renderLocale]: { title: "Owner staged title", heading: "Owner staged title", blocks },
         },
       }
       mocks.fetchAuthQuery.mockResolvedValue({
@@ -847,11 +874,20 @@ describe("public localized Page route", () => {
   })
 
   describe("site description fallback (M05 A5)", () => {
-    type Content = { title: string; blocks: never[]; metaDescription?: string }
+    type Content = PageHeadingContent & { title: string; blocks: never[]; metaTitle?: string; metaDescription?: string }
 
     function setContent(locale: string, content: Content) {
       page.content[locale] = content
     }
+
+    test.each([undefined, "", "   ", "Custom tab title"])("Title fallback uses Heading and site name for %s", async metaTitle => {
+      setContent("fr", {title:"Bonjour", blocks:[], metaTitle})
+      const metadata = await generateMetadata({params:Promise.resolve({locale:"fr", path:["english-only"]})})
+      expect(metadata.title).toBe(metaTitle?.trim() || "Bonjour | Example site")
+      const tree = await CmsPage({params:Promise.resolve({locale:"fr", path:["english-only"]})}) as ReactElement<{children:unknown[]}>
+      const jsonLd = tree.props.children.find(child => typeof child === "object" && child !== null && (child as ReactElement).type === mocks.pageJsonLd) as ReactElement<{title:string}>
+      expect(jsonLd.props.title).toBe(metaTitle?.trim() || "Bonjour | Example site")
+    })
 
     async function metaDescription(locale: string) {
       const metadata = await generateMetadata({
@@ -875,7 +911,7 @@ describe("public localized Page route", () => {
     }
 
     beforeEach(() => {
-      setContent("en", { title: "Private English fallback", blocks: [] })
+      setContent("en", { title: "Private English fallback", heading: "Private English fallback", blocks: [] })
       setContent("fr", { title: "Contenu français", blocks: [] })
     })
 

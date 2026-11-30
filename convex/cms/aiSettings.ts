@@ -19,9 +19,11 @@ import {
   assertTupleSelectable,
   catalogModelEntryValidator,
   loadProviderCatalog,
+  loadCatalogModels,
+  hasEligibleProviderCatalog,
   loadRuntimeCatalogEntries,
 } from "../lib/aiCatalog"
-import { readSyncState } from "../lib/catalogRefresh"
+import { nextCatalogRefreshAt, readSyncState } from "../lib/catalogRefresh"
 import { KEY_REFUSED_MESSAGE } from "./vendorModelCatalog"
 import type { Doc } from "../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
@@ -32,19 +34,27 @@ import {
   assistantIdValidator,
   assistantSettingsValidator,
   aiSettingsStatusValidator,
+  runtimeApiProviderValidator,
+  reasoningEffortValidator,
 } from "../lib/aiValidators"
 import {
   RUNTIME_TASK_PROFILES,
   ASSISTANT_PROFILES,
+  ASSISTANT_AGENT,
+  SHOWN_ASSISTANT_IDS,
+  acceptsTextAndImage,
   assistantModelChoices,
   defaultTupleFor,
   BLOCK_CREATOR_PROFILES,
   taskProfileTuple,
   tupleSupportsTaskProfile,
   validateApiModelTuple,
+  isApiTupleOffered,
 } from "../../lib/ai/task-profiles"
 import {
   catalogFromEntries,
+  menuOrder,
+  modelRefusal,
   newerModelFor,
   type ModelCatalog,
 } from "../../lib/ai/model-catalog"
@@ -61,12 +71,19 @@ function settingsNow(now: number | undefined): number {
   return now ?? Date.now()
 }
 
-/** One shared catalog for a whole Settings read: one bounded load per provider. */
-async function loadSettingsCatalog(ctx: QueryCtx): Promise<ModelCatalog> {
-  const entries = await Promise.all(
-    API_PROVIDERS.map((provider) => loadProviderCatalog(ctx, provider))
-  )
-  return catalogFromEntries(entries.flat())
+/** Compact facts only. Menus own bounded provider enumeration. */
+async function loadSettingsFacts(ctx: QueryCtx, settings: Doc<"siteSettings"> | null) {
+  const tuples = [
+    ...Object.values(settings?.aiRuntime?.assistants ?? {}).map((entry) => entry?.tuple),
+    ...Object.values(settings?.aiRuntime?.providerDefaults ?? {}),
+    ...Object.values(settings?.aiRuntime?.taskDefaults ?? {}),
+    ...API_PROVIDERS.flatMap((provider) => [...RUNTIME_TASK_PROFILES, ...BLOCK_CREATOR_PROFILES].map((profile) => taskProfileTuple(provider, profile))),
+  ]
+  for (const agent of ["content", "page-creator", "translation", "help-assistant"] as const) {
+    const config = await ctx.db.query("agentConfigs").withIndex("by_agent", (q) => q.eq("agent", agent)).unique()
+    tuples.push(...Object.values(config?.modelOverrides ?? {}))
+  }
+  return catalogFromEntries(await loadCatalogModels(ctx, tuples.flatMap((tuple) => tuple?.mode === "catalog" ? [{ provider: tuple.provider, model: tuple.model }] : [])))
 }
 
 async function readCatalogSync(ctx: QueryCtx) {
@@ -74,8 +91,13 @@ async function readCatalogSync(ctx: QueryCtx) {
     const state = await readSyncState(ctx, provider)
     return {
       status: state?.status ?? ("never" as const),
+      ready: await hasEligibleProviderCatalog(ctx, provider),
       ...(state?.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
+      ...(state?.lastFailureAt === undefined ? {} : { lastFailureAt: state.lastFailureAt }),
       keyRefused: state?.error === KEY_REFUSED_MESSAGE,
+      ...(nextCatalogRefreshAt(state) === undefined ? {} : { nextRefreshAt: nextCatalogRefreshAt(state) }),
+      ...(state?.issue ? { issue: state.issue } : {}),
+      ...(state?.statusCode === undefined ? {} : { statusCode: state.statusCode }),
     }
   }
   return {
@@ -99,10 +121,9 @@ export const status = query({
     const { enabledModuleIds } = await readModuleState(ctx)
     const configuration = await resolveAiSettingsStatus(ctx, enabledModuleIds)
     const settings = await getSingleSettings(ctx)
-    const catalog = await loadSettingsCatalog(ctx)
-    const assistants = await Promise.all(configuration.assistants.map(async (assistant) => {
-      const agent = assistant.id === "writing" ? "content"
-        : assistant.id === "translation" ? "translation" : "help-assistant"
+    const catalog = await loadSettingsFacts(ctx, settings)
+    const assistants = await Promise.all(configuration.assistants.filter((entry) => (SHOWN_ASSISTANT_IDS as readonly string[]).includes(entry.id)).map(async (assistant) => {
+      const agent = ASSISTANT_AGENT[assistant.id]
       const agentConfig = await ctx.db.query("agentConfigs")
         .withIndex("by_agent", (q) => q.eq("agent", agent)).unique()
       const profile = ASSISTANT_PROFILES[assistant.id][0]
@@ -112,11 +133,15 @@ export const status = query({
         Boolean(runtimeProviderKey("openrouter")),
         hasLegacyModelConfigured(agentConfig?.model, settings?.aiDefaultModel)
       )
+      const ownSelection = settings?.aiRuntime?.assistants?.[assistant.id]
+      // Explicit provider-only saves require the assistant's own model, even
+      // when a site, task or agent default happens to name one for that provider.
+      const modelRequired = Boolean(ownSelection?.provider && !ownSelection.tuple)
       // The saved selection a run uses, found once with the run's precedence:
       // the assistant's own tuple, else (off the legacy branch) the agent
       // override, the task default or the site default.
-      const persisted = settings?.aiRuntime?.assistants?.[assistant.id]?.tuple ??
-        (runtimeAssistant.legacy ? undefined : savedRuntimeSelection({
+      const persisted = ownSelection?.tuple ??
+        (modelRequired || runtimeAssistant.legacy ? undefined : savedRuntimeSelection({
           provider: assistant.provider,
           profile,
           providerDefaults: settings?.aiRuntime?.providerDefaults,
@@ -124,7 +149,9 @@ export const status = query({
           modelOverrides: agentConfig?.modelOverrides,
         })?.tuple)
       let effective: Readonly<ApiModelTuple>
-      try {
+      if (assistant.providerRequired || modelRequired) {
+        effective = { mode: "catalog", provider: assistant.provider, model: "" }
+      } else try {
         // A saved selection the catalog no longer accepts for this task
         // (removed, unknown capabilities, wrong effort) is shown as saved and
         // not offered; a run refuses it. Retired or unpriced ones pass this
@@ -145,26 +172,76 @@ export const status = query({
       } catch (error) {
         const capabilityRefusal = error instanceof ConvexError &&
           typeof error.data === "object" && error.data !== null &&
-          "category" in error.data && error.data.category === "UNSUPPORTED_CAPABILITY"
+          "category" in error.data && (error.data.category === "UNSUPPORTED_CAPABILITY" || error.data.category === "MODEL_UNAVAILABLE")
         const persistedRefusal = error instanceof Error && !(error instanceof ConvexError) &&
           error.message === "Persisted AI model selection is incompatible with this task profile."
         if (!capabilityRefusal && !persistedRefusal) throw error
         effective = persisted ?? taskProfileTuple(assistant.provider, profile)
       }
       const choices = assistantModelChoices(ASSISTANT_PROFILES[assistant.id], catalog, now)
+      for (const provider of API_PROVIDERS) if (!(await hasEligibleProviderCatalog(ctx, provider))) choices[provider] = []
       const defaults = assistantModelDefaults(choices, profile)
-      const effectiveEntry = effective.mode === "catalog"
-        ? catalog.get(effective.provider, effective.model) : undefined
-      const newer = effectiveEntry && newerModelFor(effectiveEntry, catalog, now)
+      const effectiveName = effective.model ? catalog.get(effective.provider, effective.model)?.name : undefined
       return {
         ...assistant,
+        saved: Boolean(settings?.aiRuntime?.assistants?.[assistant.id]?.tuple || settings?.aiRuntime?.assistants?.[assistant.id]?.provider),
+        usesDefault: !assistant.providerRequired && !persisted && !runtimeAssistant.legacy && !settings?.aiRuntime?.assistants?.[assistant.id]?.provider,
+        modelRequired,
         effective,
+        ...(effectiveName ? { effectiveName } : {}),
         choices,
+        // The module-on status seam owns the model/effort check so core page
+        // participants consume a reactive fact without loading AI helpers.
+        ...(assistant.id === "pageCreator"
+          ? { apiTupleOffered: isApiTupleOffered(effective, choices[assistant.provider]) }
+          : {}),
         defaults,
-        ...(newer ? { newerModel: { provider: newer.provider, model: newer.model, name: newer.name } } : {}),
       }
     }))
     return { ...configuration, assistants, catalogSync: await readCatalogSync(ctx) }
+  },
+})
+
+const assistantStatusFields = aiSettingsStatusValidator.fields.assistants.element.fields
+
+/** Whole connected provider list. Assistant capability and price restrictions
+ * remain at the save/admission seams rather than hiding provider rows. */
+export const providerModels = query({
+  args: { provider: runtimeApiProviderValidator, now: v.optional(v.number()) },
+  returns: v.array(v.object({
+    model: v.string(), name: v.string(), efforts: v.array(reasoningEffortValidator),
+    providerDefault: v.union(reasoningEffortValidator, v.null()),
+    releasedAt: v.optional(v.number()), retiresAt: v.optional(v.number()),
+    // Input plus output price per million tokens: 0 shows the Free label.
+    costPerM: v.optional(v.number()),
+    isNew: v.boolean(), selectable: v.boolean(), textAndImage: v.boolean(),
+    assistantChoices: v.object({
+      pageCreator: v.optional(assistantStatusFields.choices.fields.anthropic.element),
+      writing: v.optional(assistantStatusFields.choices.fields.anthropic.element),
+      translation: v.optional(assistantStatusFields.choices.fields.anthropic.element),
+      help: v.optional(assistantStatusFields.choices.fields.anthropic.element),
+      blockCreator: v.optional(assistantStatusFields.choices.fields.anthropic.element),
+    }),
+  })),
+  handler: async (ctx, { provider, now: at }) => {
+    await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
+    const now = settingsNow(at)
+    const eligible = await hasEligibleProviderCatalog(ctx, provider)
+    const entries = await loadProviderCatalog(ctx, provider, { retained: true })
+    const catalog = catalogFromEntries(entries)
+    const choices = Object.fromEntries(Object.entries({ ...Object.fromEntries(SHOWN_ASSISTANT_IDS.map((id) => [id, ASSISTANT_PROFILES[id]])), blockCreator: BLOCK_CREATOR_PROFILES }).map(([id, profiles]) => [id, new Map(assistantModelChoices(profiles, catalog, now)[provider].map((choice) => [choice.model, choice]))]))
+    return menuOrder(entries.filter((entry) => entry.listed === "live")).map((entry) => ({
+      assistantChoices: Object.fromEntries(Object.entries(choices).flatMap(([id, models]) => eligible && models.has(entry.model) ? [[id, models.get(entry.model)!]] : [])),
+      model: entry.model, name: entry.name,
+      efforts: entry.capability?.reasoning.kind === "effort" ? [...entry.capability.reasoning.supportedEfforts] : [],
+      providerDefault: entry.defaultEffort,
+      ...(entry.releasedAt === undefined ? {} : { releasedAt: entry.releasedAt }),
+      ...(entry.retiresAt === undefined ? {} : { retiresAt: entry.retiresAt }),
+      ...(entry.price ? { costPerM: entry.price.inputPerM + entry.price.outputPerM } : {}),
+      isNew: entry.releasedAt !== undefined && entry.releasedAt <= now && now - entry.releasedAt < 14 * 24 * 60 * 60 * 1000,
+      selectable: eligible && modelRefusal(entry, now) === null,
+      textAndImage: acceptsTextAndImage(entry),
+    }))
   },
 })
 
@@ -187,19 +264,19 @@ function assistantModelDefaults(
   profile: TaskProfile
 ): AiSettingsStatus["assistants"][number]["defaults"] {
   return {
-    anthropic: defaultTupleFor("anthropic", profile, choices.anthropic),
-    openrouter: defaultTupleFor("openrouter", profile, choices.openrouter),
-    openai: defaultTupleFor("openai", profile, choices.openai),
+    anthropic: defaultTupleFor("anthropic", profile, choices.anthropic.filter((choice) => choice.model === taskProfileTuple("anthropic", profile).model)),
+    openrouter: defaultTupleFor("openrouter", profile, choices.openrouter.filter((choice) => choice.model === taskProfileTuple("openrouter", profile).model)),
+    openai: defaultTupleFor("openai", profile, choices.openai.filter((choice) => choice.model === taskProfileTuple("openai", profile).model)),
   }
 }
 
-const assistantStatusFields = aiSettingsStatusValidator.fields.assistants.element.fields
 
 /** The local-only Block creator's saved model and instructions, with what it may offer.
  *  Owner-only. It returns no key, no connection state and no readiness. */
 export const blockCreator = query({
-  args: { now: v.optional(v.number()) },
+  args: { now: v.optional(v.number()), runtime: v.optional(v.boolean()) },
   returns: assistantSettingsValidator.extend({
+    saved: v.optional(v.boolean()),
     choices: assistantStatusFields.choices,
     defaults: assistantStatusFields.defaults,
     /** Entries for the saved tuple and each provider's committed defaults:
@@ -218,8 +295,9 @@ export const blockCreator = query({
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
     const settings = await getSingleSettings(ctx)
     const now = settingsNow(args.now)
-    const modelCatalog = await loadSettingsCatalog(ctx)
+    const modelCatalog = await loadSettingsFacts(ctx, settings)
     const choices = assistantModelChoices(BLOCK_CREATOR_PROFILES, modelCatalog, now)
+    for (const provider of API_PROVIDERS) if (!(await hasEligibleProviderCatalog(ctx, provider))) choices[provider] = []
     const saved = settings?.aiRuntime?.assistants?.blockCreator
     const defaults = assistantModelDefaults(choices, BLOCK_CREATOR_PROFILES[0])
     const newerModels: Array<{
@@ -236,16 +314,18 @@ export const blockCreator = query({
       if (newer) newerModels.push({ for: { provider: tuple.provider, model: tuple.model }, provider: newer.provider, model: newer.model, name: newer.name })
     }
     return {
+      saved: Boolean(saved?.tuple || saved?.provider),
+      ...(saved?.provider ? { provider: saved.provider } : {}),
       ...(saved?.tuple ? { tuple: saved.tuple } : {}),
       ...(saved?.instructions !== undefined ? { instructions: saved.instructions } : {}),
       choices,
       defaults,
-      catalog: await loadRuntimeCatalogEntries(ctx, {
+      catalog: args.runtime ? await loadRuntimeCatalogEntries(ctx, {
         providers: API_PROVIDERS,
         profiles: BLOCK_CREATOR_PROFILES,
         tuples: [saved?.tuple],
         now,
-      }),
+      }) : await loadCatalogModels(ctx, [saved?.tuple, ...API_PROVIDERS.flatMap((provider) => BLOCK_CREATOR_PROFILES.map((profile) => taskProfileTuple(provider, profile)))].flatMap((tuple) => tuple?.mode === "catalog" ? [{ provider: tuple.provider, model: tuple.model }] : [])),
       newerModels,
     }
   },
@@ -254,9 +334,9 @@ export const blockCreator = query({
 export const setAssistant = mutation({
   args: { id: assistantIdValidator, ...assistantSettingsValidator.fields },
   returns: v.null(),
-  handler: async (ctx, { id, tuple, instructions }) => {
+  handler: async (ctx, { id, tuple, provider, instructions }) => {
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
-    await saveAssistantSettings(ctx, id, ASSISTANT_PROFILES[id], { tuple, instructions })
+    await saveAssistantSettings(ctx, id, ASSISTANT_PROFILES[id], { tuple, provider, instructions })
     await recordPublicChange(ctx, { scopes: [] })
     return null
   },
@@ -270,7 +350,7 @@ export const setAssistant = mutation({
  */
 export const setAssistantLocalTool = mutation({
   args: {
-    assistant: v.union(v.literal("writing"), v.literal("translation")),
+    assistant: v.union(v.literal("pageCreator"), v.literal("writing"), v.literal("translation")),
     on: v.boolean(),
   },
   returns: v.null(),
@@ -286,6 +366,7 @@ export const setAssistantLocalTool = mutation({
           ...settings.aiRuntime?.assistants,
           [assistant]: {
             ...(current?.tuple ? { tuple: current.tuple } : {}),
+            ...(current?.provider ? { provider: current.provider } : {}),
             ...(current?.instructions !== undefined
               ? { instructions: current.instructions }
               : {}),
@@ -304,20 +385,20 @@ export const setAssistantLocalTool = mutation({
 export const setBlockCreator = mutation({
   args: { ...assistantSettingsValidator.fields },
   returns: v.null(),
-  handler: async (ctx, { tuple, instructions }) => {
+  handler: async (ctx, { tuple, provider, instructions }) => {
     await requireOwnerAndOptionalModule(ctx, "ai", { requireReady: false })
-    await saveAssistantSettings(ctx, "blockCreator", BLOCK_CREATOR_PROFILES, { tuple, instructions })
+    await saveAssistantSettings(ctx, "blockCreator", BLOCK_CREATOR_PROFILES, { tuple, provider, instructions })
     await recordPublicChange(ctx, { scopes: [] })
     return null
   },
 })
 
-/** Validates one assistant entry and replaces it inside `aiRuntime.assistants`. */
+/** Validates an explicit model change; other saves keep the owner's model. */
 async function saveAssistantSettings(
   ctx: MutationCtx,
   key: keyof NonNullable<NonNullable<Doc<"siteSettings">["aiRuntime"]>["assistants"]>,
   profiles: readonly TaskProfile[],
-  { tuple, instructions }: { tuple?: Readonly<ApiModelTuple>; instructions?: string }
+  { tuple, provider, instructions }: { tuple?: Readonly<ApiModelTuple>; provider?: (typeof API_PROVIDERS)[number]; instructions?: string }
 ): Promise<void> {
   if (instructions !== undefined && instructions.length > 4_000) {
     throw new ConvexError("AI_ASSISTANT_INSTRUCTIONS_TOO_LONG")
@@ -331,6 +412,10 @@ async function saveAssistantSettings(
   }
   const settings = await getSingleSettings(ctx)
   if (!settings) throw new ConvexError("AI_SETTINGS_NOT_INITIALIZED")
+  const previous = settings.aiRuntime?.assistants?.[key]
+  if (tuple && provider && tuple.provider !== provider) throw new ConvexError("INVALID_AI_ASSISTANT_SELECTION")
+  const savedTuple = tuple ?? (provider && provider !== (previous?.provider ?? previous?.tuple?.provider) ? undefined : previous?.tuple)
+  const savedProvider = provider ?? (tuple ? undefined : previous?.provider)
   await ctx.db.patch("siteSettings", settings._id, {
     aiRuntime: {
       ...settings.aiRuntime,
@@ -338,7 +423,8 @@ async function saveAssistantSettings(
         ...settings.aiRuntime?.assistants,
         // A model or Instructions save keeps the owner's local tool marker.
         [key]: {
-          ...(tuple ? { tuple } : {}),
+          ...(savedTuple ? { tuple: savedTuple } : {}),
+          ...(savedProvider ? { provider: savedProvider } : {}),
           ...(instructions !== undefined ? { instructions } : {}),
           ...(settings.aiRuntime?.assistants?.[key as "writing"]?.localTool === true
             ? { localTool: true as const }

@@ -484,8 +484,13 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
       return { kind, ...optionalFlag(raw), config }
     }
     case "image":
-    case "link":
       return { kind, ...optionalFlag(raw) }
+    case "link": {
+      const config = isRecord(raw.config)
+        ? { pairsWith: optString(raw.config, "pairsWith") }
+        : undefined
+      return { kind, ...optionalFlag(raw), ...(config ? { config } : {}) }
+    }
     case "relation": {
       if (!isRecord(raw.config)) fail(`${path}.config is required`)
       return {
@@ -806,6 +811,8 @@ function validateBlockSpec(raw: unknown): BlockSpec {
   if (!KEBAB.test(type)) fail("type must be kebab-case")
   const label = reqString(raw, "label")
   const description = reqString(raw, "description")
+  if (raw.opensPage !== undefined && typeof raw.opensPage !== "boolean")
+    fail("opensPage must be a boolean")
 
   const icon = reqString(raw, "icon")
   if (!ICON.test(icon)) fail("icon must be a lucide-react PascalCase export")
@@ -859,6 +866,9 @@ function validateBlockSpec(raw: unknown): BlockSpec {
     description,
     icon,
     group,
+    ...(raw.opensPage !== undefined
+      ? { opensPage: raw.opensPage as boolean }
+      : {}),
     primary,
     items,
     preview:

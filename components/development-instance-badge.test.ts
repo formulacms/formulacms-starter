@@ -52,6 +52,7 @@ describe("development instance badge", () => {
       }>[]
     }>
     expect(badge.props["aria-label"]).toBe("Development instance")
+    expect(badge.props).toHaveProperty("data-development-badge", true)
     const [caption, full] = badge.props.children
     expect(caption?.props).toMatchObject({
       "aria-hidden": true,

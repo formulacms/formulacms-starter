@@ -1,4 +1,5 @@
 import type { GenericValidator } from "convex/values"
+import { MODULE_CATALOG } from "../../../lib/modules/catalog"
 import {
   describe,
   repeated,
@@ -15,6 +16,7 @@ export type BlockManifestEntry = { type: string }
 
 type BlockDefinitionInput = {
   readonly type: string
+  readonly requiresModule?: string
   readonly validator: {
     readonly fields: Readonly<Record<string, GenericValidator>>
   }
@@ -35,6 +37,12 @@ export function blockDefinitionProblems(input: {
   const types: string[] = []
   for (const [key, def] of Object.entries(input.definitions)) {
     types.push(def.type)
+    if (def.requiresModule !== undefined && !MODULE_CATALOG.some(
+      (module) => module.id === def.requiresModule && !module.required
+    )) {
+      add(key, "requiresModule", "module-requirement",
+        `"${def.requiresModule}" is not an optional module in the current catalog; use an installed optional module id.`)
+    }
     if (def.type !== key) {
       add(
         key,

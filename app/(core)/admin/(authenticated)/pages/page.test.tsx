@@ -32,6 +32,14 @@ describe("PagesPage messages", () => {
   test("renders the content-list heading and creation link in French", async () => {
     render(await PagesPage())
 
+    const heading = screen.getByRole("heading", { name: "Contenu" })
+    expect(heading.parentElement?.parentElement).toHaveClass(
+      "flex", "flex-col", "gap-3", "sm:flex-row", "sm:items-center", "sm:justify-between"
+    )
+    expect(screen.getByRole("link", { name: "Nouveau contenu" })).toHaveClass(
+      "self-start", "shrink-0", "sm:self-auto"
+    )
+
     expect(mocks.connection).toHaveBeenCalledOnce()
     expect(mocks.getTranslations).toHaveBeenCalledWith("pages.list")
     expect(screen.getByRole("heading", { name: "Contenu" })).toBeInTheDocument()

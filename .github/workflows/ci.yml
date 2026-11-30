@@ -71,6 +71,7 @@ jobs:
         run: pnpm build
         env:
           CONTACT_IP_PROOF_SECRET: ci-contact-ip-proof-secret
+          REVALIDATE_SECRET: ci-revalidate-secret
           NEXT_PUBLIC_SITE_URL: http://localhost:3000
           FORMULACMS_ALLOW_LOCAL_IMAGE_IPS: "1"
 
@@ -99,6 +100,7 @@ jobs:
             pnpm check:e2e
         env:
           CONTACT_IP_PROOF_SECRET: ci-contact-ip-proof-secret
+          REVALIDATE_SECRET: ci-revalidate-secret
           NEXT_PUBLIC_SITE_URL: http://localhost:3000
           FORMULACMS_ALLOW_LOCAL_IMAGE_IPS: "1"
 

@@ -45,12 +45,11 @@
       "selectAll": "Tout sélectionner",
       "selected": "Sélection : {count}",
       "restoreSelected": "{count, plural, =0 {Restaurer la sélection} other {Restaurer #}}",
-      "trashSelected": "{count, plural, =0 {Déplacer la sélection vers la corbeille} other {Déplacer # vers la corbeille}}",
-      "restoredMany": "{count} page(s) restaurée(s) comme brouillon(s)",
-      "movedMany": "{count, plural, one {# page déplacée vers la corbeille.} other {# pages déplacées vers la corbeille.}}",
-      "notMoved": "« {title} » n’a pas été déplacée vers la corbeille. {reason}",
-      "trashManyTitle": "Déplacer {count} pages vers la corbeille ?",
-      "trashManyDescription": "Vous pourrez les restaurer plus tard depuis la corbeille."
+      "trashSelected": "{count, plural, =0 {Mettre la sélection à la corbeille} other {Mettre # à la corbeille}}",
+      "restoredMany": "{count, plural, one {# page restaurée comme brouillon.} other {# pages restaurées comme brouillons.}}",
+      "movedMany": "{count, plural, one {# page mise à la corbeille.} other {# pages mises à la corbeille.}}",
+      "notMoved": "« {title} » n’a pas été mise à la corbeille. {reason}",
+      "trashManyTitle": "Mettre {count} pages à la corbeille ?"
     },
     "trash": {
       "title": "Corbeille",
@@ -92,7 +91,7 @@
       "childReason": "elle contient {count, plural, one {# page enfant} other {# pages enfants}}. Déplacez-{count, plural, one {la} other {les}} ou supprimez-{count, plural, one {la} other {les}} d’abord.",
       "menuReason": "{count, plural, one {le menu {menus} contient} other {les menus {menus} contiennent}} un lien vers elle. Retirez ces liens ou supprimez {count, plural, one {le menu} other {les menus}} d’abord.",
       "linkReason": "{others, plural, =0 {« {first} » contient un lien} one {« {first} » et # autre page contiennent un lien} other {« {first} » et # autres pages contiennent un lien}} vers elle. Retirez ces liens d’abord.",
-      "restoredMany": "{count} page(s) restaurée(s) comme brouillon(s)",
+      "restoredMany": "{count, plural, one {# page restaurée comme brouillon.} other {# pages restaurées comme brouillons.}}",
       "imageSize": "{width} × {height}",
       "imageDeleteDescription": "L’image « {title} » sera supprimée définitivement. Cette action est irréversible.",
       "imageConfirmTitleMany": "Supprimer définitivement {count} images ?",
@@ -109,7 +108,8 @@
       "languageRefusal": "Un changement de langue est en cours. Réessayez quand il sera terminé.",
       "pagesQueued": "{count, plural, one {« {title} » a été retirée de la corbeille. Elle sera effacée définitivement d’ici un jour.} other {# pages ont été retirées de la corbeille. Elles seront effacées définitivement d’ici un jour.}}",
       "deleteStopped": "La suppression de « {title} » s’est arrêtée.",
-      "retryDelete": "Relancer la suppression"
+      "retryDelete": "Relancer la suppression",
+      "homeNoDelete": "La page d'accueil ne peut pas être supprimée définitivement."
     },
     "contentTypes": {
       "title": "Types de contenu",
@@ -153,6 +153,7 @@
       "sharedFields": "Champs partagés",
       "localizedFields": "Champs localisés",
       "fieldLabels": {
+        "heading": "Titre principal",
         "name": "Nom",
         "socials": "Liens sociaux",
         "authorIds": "Auteurs",
@@ -183,11 +184,11 @@
         "loadingDescription": "Les informations sont encore en cours de chargement ; la création reste bloquée par sécurité.",
         "archivedDescription": "Les nouveaux documents et les copies sont bloqués. Les documents et relations existants restent disponibles.",
         "activeDescription": "Actif dans le sélecteur de nouveaux documents. L’archivage conserve les documents et relations existants.",
-        "permissionTitle": "Seuls les administrateurs des paramètres peuvent archiver ou restaurer un type de contenu.",
+        "permissionTitle": "Votre connexion a expiré.",
         "loadingTitle": "Les informations sont encore en cours de chargement.",
         "loadingAction": "Chargement",
         "restore": "Restaurer",
-        "permissionDescription": "Seuls les administrateurs des paramètres peuvent modifier cette disponibilité.",
+        "permissionDescription": "Votre connexion a expiré. Reconnectez-vous pour archiver ou restaurer.",
         "starterTitle": "Configuration du modèle de départ",
         "inStarter": "Dans le modèle de départ",
         "notInStarter": "Absent du modèle de départ",
@@ -222,7 +223,9 @@
       "pickLocale": "Choisissez une langue",
       "pickSourcePage": "Choisissez une page source",
       "sourceSlash": "La source doit commencer par /",
-      "pickDestinationPage": "Choisissez une page de destination",
+      "pickDestinationPage": "Choisissez une page.",
+      "sourcePublished": "Une page publiée utilise cette adresse.",
+      "sourceInvalid": "Saisissez une adresse de ce site, par exemple /ancienne-page.",
       "enterDestination": "Saisissez une URL de destination",
       "destinationInvalid": "La destination doit être une URL absolue ou commencer par /",
       "genericError": "Une erreur est survenue",
@@ -460,7 +463,8 @@
       "submissions": "Messages",
       "trash": "Corbeille",
       "archive": "Archive",
-      "settings": "Paramètres"
+      "settings": "Paramètres",
+      "inbox": "Boîte de réception"
     },
     "contentType": {
       "page": {
@@ -477,7 +481,9 @@
       "editor": "Éditeur",
       "viewer": "Lecteur"
     },
-    "signOut": "Se déconnecter"
+    "signOut": "Se déconnecter",
+    "inboxUnread": "{count, plural, one {# message non lu} other {# messages non lus}}",
+    "inboxUnreadOverflow": "Plus de 99 messages non lus"
   },
   "shell": {
     "modulesUnavailable": "Certains modules ne peuvent pas être affichés pour le moment. Actualisez la page pour réessayer.",
@@ -527,7 +533,7 @@
     "questions": {
       "addFrench": "Comment ajouter le français à mon site ?",
       "publish": "Comment publier une page ?",
-      "writeWithAi": "Comment écrire une page avec l'IA ?"
+      "writeWithAi": "Comment créer une page avec le Créateur de pages ?"
     },
     "placeholder": "Posez votre question…",
     "questionLabel": "Votre question",
@@ -580,7 +586,7 @@
     "common": {
       "loading": "Chargement…",
       "notInitialized": "Les paramètres du site ne sont pas encore initialisés. Terminez d'abord l'intégration.",
-      "save": "Enregistrer les modifications",
+      "save": "Enregistrer",
       "saving": "Enregistrement…",
       "failedSave": "Échec de l'enregistrement"
     },
@@ -594,7 +600,6 @@
       "enabled": "Activé",
       "disabled": "Désactivé",
       "exactChanges": "Modifications à vérifier",
-      "noChanges": "Aucune modification à examiner.",
       "reviewing": "Vérification de ce changement…",
       "save": "Appliquer les modifications examinées",
       "saving": "Application des modifications…",
@@ -660,6 +665,24 @@
         "ai": {
           "name": "IA",
           "summary": "Assistants de rédaction, de traduction et d'aide dans l'administration."
+        },
+        "inbox": {
+          "name": "Boîte de réception",
+          "summary": "Messages reçus des visiteurs."
+        },
+        "form": {
+          "name": "Formulaire",
+          "summary": "Un formulaire de contact pour les pages publiques."
+        },
+        "smtp": {
+          "name": "SMTP",
+          "summary": "Envoyez les e-mails du site avec SMTP.",
+          "offNote": "Si SMTP est sélectionné dans Paramètres › E-mail, votre site cesse d’envoyer des e-mails. Vos réglages SMTP sont conservés."
+        },
+        "resend": {
+          "name": "Resend",
+          "summary": "Envoyez les e-mails du site avec Resend.",
+          "offNote": "Si Resend est sélectionné dans Paramètres › E-mail, votre site cesse d’envoyer des e-mails. Vos réglages Resend sont conservés."
         }
       },
       "aiSetup": {
@@ -685,7 +708,9 @@
         "doneMany": "{count} modifications appliquées.",
         "percent": "{percent} %",
         "close": "Fermer"
-      }
+      },
+      "preOneWarning": "Peut changer avant la version 1.0.",
+      "previewBadge": "Aperçu"
     },
     "languageLifecycle": {
       "title": "Mises à jour du site public",
@@ -817,13 +842,15 @@
         "default": "Par défaut",
         "actionsFor": "Actions pour {language}",
         "makeDefault": "Définir par défaut",
-        "remove": "Retirer",
+        "remove": "Supprimer le support {support}",
         "removeDefaultFirst": "Définissez d’abord une autre langue par défaut",
         "addLabel": "Langue à ajouter",
         "addPlaceholder": "Ajouter une langue…",
         "searchPlaceholder": "Rechercher une langue…",
         "noMatch": "Aucune langue ne correspond.",
         "addButton": "Ajouter",
+        "addChooseFirst": "Choisissez d’abord une langue.",
+        "addWaitOperation": "Terminez d’abord le changement de langue en cours.",
         "allAdded": "Toutes les langues disponibles sont ajoutées.",
         "defaultNow": "{language} est maintenant la langue par défaut.",
         "menuTextMissing": "Texte de menu manquant ({count, plural, one {# élément} other {# éléments}})"
@@ -843,7 +870,7 @@
         "reviewRequired": "Vérifiez d’abord ce qui change, puis ajoutez la langue.",
         "operationOpen": "Terminez ou arrêtez d’abord le changement de langue en cours.",
         "reviewIncomplete": "Vérifiez chaque élément avant de confirmer.",
-        "scheduledWork": "Cette langue a encore des publications programmées ou en attente. Terminez-les ou annulez-les d’abord.",
+        "scheduledWork": "Une publication est programmée ou en attente. Rien n’a été modifié. La publication programmée n’existe pas dans cette version : rechargez la page et réessayez ; si ce message reste, signalez le code LANGUAGE_LOCALE_OBLIGATIONS_PRESENT.",
         "homeMissing": "La nouvelle langue par défaut doit d’abord avoir une page d’accueil publiée.",
         "homeNotPublished": "La page d’accueil n’a pas pu être publiée dans cette langue : la langue n’a pas été ajoutée.",
         "menuText": "Il manque encore le texte d’un menu dans la nouvelle langue par défaut.",
@@ -854,7 +881,8 @@
         "notReady": "Ce changement n’est pas encore possible pour ce site. Rien n’a été modifié.",
         "moduleOff": "Activez d’abord Multilingue dans Modules. Rien n’a été modifié.",
         "invalid": "La configuration des langues a un problème. Rien n’a été modifié.",
-        "generic": "L’opération a échoué. Rien n’a été modifié."
+        "generic": "L’opération a échoué. Rien n’a été modifié.",
+        "removalScheduledWork": "Cette langue ({language}) ne peut pas encore être supprimée : une publication {publicationLanguage} d’une page est programmée ou en attente. Rien n’a été modifié. La publication programmée n’existe pas dans cette version : rechargez la page et réessayez ; si ce message reste, signalez le code LANGUAGE_LOCALE_OBLIGATIONS_PRESENT."
       },
       "add": {
         "review": "Vérifier ce qui change",
@@ -867,12 +895,41 @@
         "conflictMore": "et d’autres"
       },
       "remove": {
-        "title": "Retirer {language} ?",
-        "description": "Les données sont archivées. Pour les restaurer, activez la langue supprimée.",
-        "counting": "Calcul de ce qui est concerné…",
+        "title": "Supprimer le support {support} ?",
+        "description": "Rien n’est supprimé. Les pages, les textes de menus et les adresses en {language} sont masqués jusqu’à sa réactivation. Les adresses commençant par /{locale}/ affichent « introuvable ».",
+        "counting": "Calcul de ce qui change…",
         "continue": "Calculer ce qui est concerné",
-        "confirm": "Retirer",
-        "removed": "{language} a été retiré."
+        "confirm": "Supprimer le support {support}",
+        "removed": "Support {support} supprimé. Réactivez cette langue ({language}) pour tout retrouver.",
+        "counts": "{pages, plural, one {# page} other {# pages}} · {items, plural, one {# élément} other {# éléments}} dans {menus, plural, one {# menu} other {# menus}}",
+        "pagesHeading": "Pages",
+        "menusHeading": "Menus",
+        "pagesConsequence": "Ces pages ne s’affichent plus en {language}. Elles restent en ligne dans leurs autres langues.",
+        "menusConsequence": "Ces éléments restent dans le menu. Leur texte {language} est gardé mais ne s’affiche plus.",
+        "consequence": "Rien à faire avant : tout se fait à la confirmation. Rien n’est supprimé ; réactivez cette langue ({language}) pour tout retrouver.",
+        "support": {
+          "en": "de l’anglais",
+          "fr": "du français",
+          "es": "de l’espagnol",
+          "it": "de l’italien",
+          "pt": "du portugais",
+          "pt-br": "du portugais brésilien",
+          "nl": "du néerlandais",
+          "sv": "du suédois",
+          "pl": "du polonais",
+          "ru": "du russe",
+          "tr": "du turc",
+          "hi": "du hindi",
+          "zh": "du chinois",
+          "ja": "du japonais",
+          "ko": "du coréen",
+          "other": "de {language}"
+        },
+        "publicationLanguage": {
+          "fr": "française",
+          "en": "anglaise",
+          "other": "en {language}"
+        }
       },
       "makeDefault": {
         "title": "Définir {language} comme langue par défaut ?",
@@ -940,7 +997,8 @@
         "menuBlocker": "L’élément {item} du menu « {menu} » doit avoir du texte ou une destination valide avant de continuer.",
         "shadowed": "{path} reste réservée pour {language}.",
         "addressTooLong": "{path} dépasserait la limite des adresses publiques.",
-        "shortened": "Certains détails ont été raccourcis pour l’affichage."
+        "shortened": "Certains détails ont été raccourcis pour l’affichage.",
+        "untitledItem": "Élément sans titre"
       }
     },
     "languages": {
@@ -1065,6 +1123,7 @@
         }
       },
       "errors": {
+        "slugRequired": "Donnez une adresse à cette page, puis préparez-la de nouveau.",
         "stale": "Quelque chose a changé entre-temps. L'état le plus récent est affiché, réessayez.",
         "alreadyOpen": "Un changement de langue est déjà en cours.",
         "pending": "Une publication programmée est en attente. Terminez-la ou annulez-la d'abord.",
@@ -1094,7 +1153,6 @@
       "adminLanguage": "Langue de l'interface",
       "adminLanguageDescription": "La langue utilisée dans cette interface. Changez et la page se recharge dans la langue choisie.",
       "save": "Enregistrer les préférences",
-      "ok": "OK",
       "updateFailed": "Impossible de modifier la langue de l’interface.",
       "changePassword": "Changer le mot de passe",
       "currentPassword": "Mot de passe actuel",
@@ -1147,14 +1205,21 @@
           "timeout": "Le test de connexion a pris trop de temps. Réessayez.",
           "network": "Le service est inaccessible depuis l’endroit où cette connexion s’exécute.",
           "service-error": "Le service n’a pas pu terminer le test. Réessayez bientôt.",
-          "command-failed": "L’application locale n’a pas pu indiquer l’état de sa connexion."
+          "command-failed": "L’application locale n’a pas pu indiquer l’état de sa connexion.",
+          "access-refused": "Le fournisseur a refusé l’accès avec cette clé. Vérifiez ses permissions.",
+          "no-credit": "Votre compte Le fournisseur n’a plus de crédit. Ajoutez du crédit, puis réessayez.",
+          "spending-cap": "Votre plafond de dépenses Le fournisseur est atteint. Augmentez-le, puis réessayez.",
+          "busy": "Le fournisseur est surchargé pour le moment. Réessayez dans quelques minutes.",
+          "request-rejected": "Le fournisseur a refusé la requête. Réessayez plus tard. Si le problème persiste, signalez-le.",
+          "resource-missing": "Le fournisseur a refusé la requête. Réessayez plus tard. Si le problème persiste, signalez-le.",
+          "resource-conflict": "Le fournisseur a refusé la requête. Réessayez plus tard. Si le problème persiste, signalez-le."
         },
         "setupGuidance": {
           "openGuide": "Ouvrir le guide de configuration",
           "production": {
-            "openrouter": "Créez une clé d’inférence OpenRouter, puis exécutez `npx convex env set OPENROUTER_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex.",
-            "anthropic": "Créez une clé API Anthropic, puis exécutez `npx convex env set ANTHROPIC_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex.",
-            "openai": "Créez une clé API OpenAI, puis exécutez `npx convex env set OPENAI_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex."
+            "openrouter": "Créez une clé d’inférence OpenRouter, puis exécutez `npx convex env set OPENROUTER_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex. La commande demande la valeur. Cela configure votre site de développement. Pour votre site en ligne, ajoutez --prod.",
+            "anthropic": "Créez une clé API Anthropic, puis exécutez `npx convex env set ANTHROPIC_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex. La commande demande la valeur. Cela configure votre site de développement. Pour votre site en ligne, ajoutez --prod.",
+            "openai": "Créez une clé API OpenAI, puis exécutez `npx convex env set OPENAI_API_KEY` dans ce projet. Conservez la clé uniquement dans Convex. La commande demande la valeur. Cela configure votre site de développement. Pour votre site en ligne, ajoutez --prod."
           },
           "development": {
             "openrouter": "Ajoutez `FORMULACMS_DEV_OPENROUTER_API_KEY` au fichier `.env.local` ignoré par Git sur cet ordinateur, puis redémarrez le serveur de développement.",
@@ -1284,6 +1349,10 @@
         "renderer-jsx": {
           "label": "Créateur de rendu",
           "hint": "Transforme une définition de bloc en composant React"
+        },
+        "page-creation": {
+          "label": "Création de pages",
+          "hint": "Planifie et rédige une nouvelle page à partir de votre consigne"
         }
       },
       "saveError": {
@@ -1423,7 +1492,8 @@
         "structured-outline-meta": "Plan structuré et métadonnées",
         "grounded-help": "Aide contextualisée",
         "judgment-transform": "Transformation avec jugement",
-        "explicit-agentic-rescue": "Relance agentique explicite"
+        "explicit-agentic-rescue": "Relance agentique explicite",
+        "page-creation": "Création de pages"
       },
       "agents": {
         "heading": "Agents",
@@ -1470,11 +1540,14 @@
         "inactiveDescription": "Les messages ne sont pas envoyés tant que vous n’avez pas ajouté et activé un fournisseur.",
         "active": "{provider} est actif",
         "activeBadge": "Actif",
-        "activeDescription": "C’est le fournisseur d’envoi sélectionné. Chaque envoi exige toujours une configuration serveur prête, et l’acceptation par le fournisseur ne garantit pas la réception."
+        "testPassed": "Test réussi",
+        "turnOnProvider": "Votre site n’envoie aucun e-mail. Activez un fournisseur dans Paramètres › Modules : {providers}.",
+        "selectProvider": "Votre site n’envoie aucun e-mail. Sélectionnez un fournisseur ci-dessous : {providers}.",
+        "selectedProvider": "Votre site n’envoie aucun e-mail. {provider} est sélectionné. {nextStep}",
+        "sendTest": "Envoyez un test ci-dessous pour commencer à envoyer des e-mails."
       },
       "catalogue": {
         "heading": "Fournisseurs d’e-mail",
-        "description": "Choisissez un fournisseur inclus, ou voyez comment en ajouter un autre.",
         "back": "Retour aux fournisseurs"
       },
       "detail": {
@@ -1487,13 +1560,17 @@
         "smtpNote": "La plupart de ces services fonctionnent déjà par SMTP."
       },
       "panel": {
-        "disabled": "{provider} est désactivé. Activez-le pour l’utiliser pour les e-mails de votre site.",
-        "inactive": "{provider} est activé mais pas encore actif. Il devient actif quand le serveur de messagerie accepte un e-mail de test."
+        "disabled": "{provider} n’est pas sélectionné. Sélectionnez-le ci-dessus pour envoyer les e-mails du site.",
+        "inactive": "{provider} est sélectionné. {nextStep}"
       },
       "readiness": {
         "heading": "Configuration du serveur",
-        "descriptionMany": "Définissez-les sur votre serveur. Leurs valeurs ne sont jamais affichées ici.",
-        "descriptionOne": "Définissez-le sur votre serveur. Sa valeur n’est jamais affichée ici.",
+        "descriptionMany": "Depuis le dossier de votre site, exécutez ces commandes. Chacune demande sa valeur.",
+        "descriptionOne": "Depuis le dossier de votre site, exécutez cette commande. Elle demande la valeur.",
+        "targetOne": "Cela définit la variable pour votre site de développement. Pour votre site en ligne, ajoutez --prod.",
+        "targetMany": "Cela définit les variables pour votre site de développement. Pour votre site en ligne, ajoutez --prod.",
+        "resultOne": "Puis appuyez sur Vérifier la configuration. La configuration du serveur affiche Détecté quand la variable obligatoire est présente ; les valeurs ne sont jamais affichées ici.",
+        "resultMany": "Puis appuyez sur Vérifier la configuration. La configuration du serveur affiche Détecté quand les variables obligatoires sont présentes ; les valeurs ne sont jamais affichées ici.",
         "detected": "Détecté",
         "notDetected": "Non détecté",
         "notChecked": "Non vérifié",
@@ -1513,6 +1590,11 @@
         "save": "Enregistrer la configuration"
       },
       "test": {
+        "prerequisite": {
+          "check": "Appuyez d’abord sur Vérifier la configuration.",
+          "sender": "Saisissez une Adresse d’envoi, puis appuyez sur Enregistrer la configuration.",
+          "save": "Appuyez d’abord sur Enregistrer la configuration."
+        },
         "heading": "Test d’envoi",
         "description": "Envoyez un test fixe uniquement à {email}. Le fournisseur devient actif quand le test est accepté.",
         "ownerAccount": "l’adresse du propriétaire du site",
@@ -1531,17 +1613,17 @@
           "message_refused": "Le serveur de messagerie a refusé le message."
         },
         "blocked": {
-          "not_configured": "Enregistrez le fournisseur et l’expéditeur avant le test.",
-          "needs_setup": "Terminez la configuration du serveur avant le test.",
+          "not_configured": "Sélectionnez un service d’e-mail ci-dessus, puis envoyez un test.",
+          "needs_setup": "Définissez les variables serveur manquantes, puis appuyez à nouveau sur Vérifier la configuration.",
           "owner_email_missing": "Ajoutez une adresse e-mail de notification ci-dessus pour envoyer un test.",
           "rate_limited": "Trop de tests ont été demandés. Réessayez plus tard."
-        }
+        },
+        "again": "Testez à nouveau pour envoyer avec {provider}"
       },
       "activation": {
-        "turnOffTitle": "Désactiver {provider} ?",
-        "turnOffDescription": "Votre site n’enverra plus d’e-mails, y compris les messages du formulaire de contact et les réinitialisations de mot de passe. Pour le réactiver, vous devrez envoyer un nouveau test.",
-        "turnOffConfirm": "Désactiver",
-        "description": "Après un changement de l’expéditeur ou des réglages du serveur, envoyez un nouveau test."
+        "turnOffTitle": "Ne plus utiliser {provider} ?",
+        "turnOffDescription": "Votre site cesse d’envoyer des e-mails. Vos réglages sont conservés. Pour réutiliser ce service, sélectionnez-le et envoyez un nouveau test.",
+        "turnOffConfirm": "Ne plus utiliser"
       },
       "switch": {
         "title": "Passer à {provider} ?",
@@ -1563,14 +1645,23 @@
       "notifications": {
         "heading": "Notifications",
         "label": "E-mail de notification (facultatif)",
-        "hint": "Saisissez votre e-mail pour recevoir les notifications automatiques de formulacms.",
+        "hint": "Les messages du formulaire de contact sont envoyés ici.",
         "save": "Enregistrer",
         "saved": "Enregistré"
-      }
+      },
+      "selection": {
+        "sendWith": "Envoyer avec {provider}",
+        "turnOn": "Activez {provider} dans Paramètres › Modules.",
+        "deselect": "Ne plus utiliser ce service"
+      },
+      "offNotice": "Le module E-mail est désactivé.",
+      "errorTitle": "Les réglages d’e-mail sont indisponibles.",
+      "errorDescription": "Réessayez de charger vos réglages d’e-mail.",
+      "retry": "Réessayer"
     },
     "aiScreen": {
       "title": "IA",
-      "chooseAnotherModel": "Choisissez un autre modèle",
+      "chooseProvider": "Choisir un fournisseur",
       "model": "Modèle",
       "effort": "Effort",
       "effortNotSet": "Non défini",
@@ -1579,9 +1670,14 @@
       "reset": "Rétablir par défaut",
       "save": "Enregistrer",
       "saved": "Enregistré",
-      "offNotice": "L'IA n'est pas activée. Vous pouvez l'activer ici.",
-      "errorTitle": "Impossible de charger les paramètres de l'IA",
-      "errorDescription": "Une erreur s'est produite lors du chargement de vos paramètres d'IA. Le reste de l'administration fonctionne toujours.",
+      "unsavedChanges": "Modifications non enregistrées",
+      "unsavedBadge": "Non enregistré",
+      "modelUnavailableBadge": "Modèle indisponible",
+      "noModelBadge": "Aucun modèle choisi",
+      "assistantActive": "Actif",
+      "offNotice": "L’IA n’est pas activée. Vous pouvez l’activer ici.",
+      "errorTitle": "Impossible de charger les paramètres de l’IA",
+      "errorDescription": "Une erreur s’est produite lors du chargement de vos paramètres d’IA. Le reste de l’administration fonctionne toujours.",
       "retry": "Réessayer",
       "providers": {
         "anthropic": "Anthropic",
@@ -1591,27 +1687,40 @@
       "tasks": {
         "writing": {
           "title": "Assistant de rédaction",
-          "summary": "Écrit une nouvelle page entière à partir d'un court brief.",
-          "prompt": "Vous écrivez des pages web claires et chaleureuses. Phrases courtes, mots simples. Suivez le ton de la marque défini dans Paramètres › Général. N'inventez jamais de prix, de dates ni de faits."
+          "summary": "Écrit une nouvelle page entière à partir d’un court brief.",
+          "prompt": "Vous écrivez des pages web claires et chaleureuses. Phrases courtes, mots simples. Suivez le ton de la marque. N’inventez jamais de prix, de dates ni de faits."
         },
         "translation": {
           "title": "Assistant de traduction",
-          "summary": "Traduit une page entière dans une langue encore vide. Vous la relisez avant d'enregistrer.",
+          "summary": "Traduit une page entière dans une langue encore vide. Vous la relisez avant d’enregistrer.",
           "prompt": "Traduisez fidèlement dans la langue cible. Gardez le ton de la marque, les noms de produits et les liens. Ne traduisez jamais le nom du site."
         },
         "help": {
-          "title": "Assistant d'aide",
-          "summary": "Répond aux questions sur l'utilisation de l'administration, avec des liens vers le bon écran.",
-          "prompt": "Répondez uniquement aux questions sur cette administration. Donnez le lien vers le bon écran. Si vous n'êtes pas sûr, dites-le."
+          "title": "Assistant d’aide",
+          "summary": "Répond aux questions sur l’utilisation de l’administration, avec des liens vers le bon écran.",
+          "prompt": "Répondez uniquement aux questions sur cette administration. Donnez le lien vers le bon écran. Si vous n’êtes pas sûr, dites-le."
+        },
+        "pageCreator": {
+          "title": "Créateur de pages",
+          "summary": "Crée un brouillon de page à partir d’un court brief. Vous le relisez avant de l’enregistrer.",
+          "prompt": "Vous écrivez des pages web claires et chaleureuses. Phrases courtes, mots simples. Suivez le ton de la marque. N’inventez jamais de prix, de dates ni de faits."
         }
       },
       "blockCreator": {
         "title": "Créateur de blocs",
-        "summary": "Conçoit avec vous de nouveaux types de blocs : leurs champs, les règles de saisie et leur apparence. Travaille sur les fichiers de votre projet pendant le développement local, jamais sur le site en ligne.",
-        "prompt": "Vous concevez des types de blocs pour ce site. Suivez les règles de blocs et les réglages de design du projet. Montrez chaque modification de fichier pour relecture avant de l'écrire."
+        "summary": "Conçoit avec vous de nouveaux types de blocs : leurs champs, les règles de saisie et leur apparence. Travaille sur les fichiers de votre projet pendant le développement local, jamais sur le site en ligne."
       },
       "picker": {
+        "clearSearch": "Effacer la recherche",
         "searchPlaceholder": "Rechercher parmi {count} modèles…",
+        "textAndImageCount": "{count} sur {total} acceptent texte et images",
+        "paneCount": "{total} modèles · {count} acceptent texte et images",
+        "writePagesCount": "{count} sur {total} peuvent écrire des pages",
+        "buildBlocksCount": "{count} sur {total} peuvent créer des blocs",
+        "capped": "{shown} affichés sur {count} · recherchez pour voir les autres",
+        "textOnly": "Texte seul",
+        "free": "Gratuit",
+        "freeLimits": "Débit limité ; certains fournisseurs peuvent conserver vos consignes.",
         "noneMatch": "Aucun modèle ne correspond à « {query} »",
         "unavailable": {
           "needsMaxOrUltra": "Nécessite Max ou Ultra",
@@ -1619,10 +1728,10 @@
         },
         "retires": "Retrait le {date}",
         "listsUpdated": "Listes mises à jour {when}",
-        "todayAt": "aujourd'hui à {time}",
+        "todayAt": "aujourd’hui à {time}",
         "refresh": "Actualiser",
         "updated": "Mis à jour",
-        "refreshTooSoon": "Les listes de modèles viennent d'être mises à jour. Réessayez dans quelques minutes."
+        "refreshTooSoon": "Les listes de modèles viennent d’être mises à jour. Réessayez dans quelques minutes."
       },
       "local": {
         "tools": {
@@ -1630,10 +1739,10 @@
           "codex": "Codex"
         },
         "setupLink": "Comment le configurer",
-        "setupLinkName": "{provider}, s'ouvre dans un nouvel onglet",
-        "note": "Utilise la connexion actuelle de l'outil installé. Les limites de votre forfait ou des frais d'API peuvent s'appliquer. L'utilisation des outils n'entre pas dans les totaux et plafonds de dépenses de formulacms.",
+        "setupLinkName": "{provider}, s’ouvre dans un nouvel onglet",
+        "note": "Utilise la connexion actuelle de l’outil installé. Les limites de votre forfait ou des frais d’API peuvent s’appliquer. L’utilisation des outils n’entre pas dans les totaux et plafonds de dépenses de formulacms.",
         "state": {
-          "api-key": "Prêt · utilise une clé API, donc des frais s'appliquent",
+          "api-key": "Prêt · utilise une clé API, donc des frais s’appliquent",
           "unknown": "Prêt · méthode de connexion non vérifiée",
           "signed-out": "Déconnecté",
           "not-installed": "Non installé"
@@ -1654,29 +1763,39 @@
       "keysNote": "Les assistants utilisent les clés définies sur votre déploiement Convex. Le créateur de blocs utilise sa propre clé dans .env.local.",
       "plan": "{plan, select, pro {Forfait Claude Pro} max {Forfait Claude Max} ultra {Forfait Claude Ultra} team {Forfait Claude Team} enterprise {Forfait Claude Enterprise} chatgpt {Forfait ChatGPT} other {}}",
       "words": {
-        "ready": "Prêt",
+        "ready": "Connecté",
         "signedOut": "Déconnecté",
         "notSetUp": "Non configuré",
         "invalidKey": "Clé refusée",
-        "notInstalled": "Non installé"
+        "notInstalled": "Non installé",
+        "notChecked": "Non vérifié",
+        "checking": "Vérification…",
+        "busy": "Surchargé",
+        "unreachable": "Injoignable",
+        "noCredit": "Plus de crédit",
+        "spendingLimit": "Plafond de dépenses",
+        "accessRefused": "Accès refusé",
+        "other": "Autre erreur",
+        "checkFailed": "Échec de la vérification",
+        "identityChanged": "Outil modifié"
       },
       "names": {
         "claude-code": "Claude Code",
         "codex": "Codex",
-        "anthropic-api": "Anthropic API",
-        "openai-api": "OpenAI API",
-        "openrouter-api": "OpenRouter API"
+        "anthropic-api": "API Anthropic",
+        "openai-api": "API OpenAI",
+        "openrouter-api": "API OpenRouter"
       },
       "active": "Actif",
       "refusedCard": "Non configuré : {provider} a refusé la clé",
       "missingCard": "Non configuré : la clé API est absente",
-      "description": "Connectez un service d'IA, puis configurez vos assistants. Pour désactiver l'IA, allez dans Modules.",
+      "description": "Connectez un service d’IA, puis configurez vos assistants. Pour désactiver l’IA, allez dans Modules.",
       "assistantsLocal": "Choisissez avec quoi chaque assistant fonctionne et comment il se comporte. Ces choix sont enregistrés pour le développement local ; votre site en ligne garde les siens.",
       "assistantsLive": "Choisissez avec quoi chaque assistant fonctionne et comment il se comporte sur votre site en ligne.",
       "instructionsNote": "Envoyées au modèle avant chaque demande de cet assistant.",
       "connection": {
-        "refused": "Clé refusée : {provider} a rejeté {envVar} lors de votre dernière action d'IA ({at})",
-        "unreachable": "Impossible de joindre {provider} lors de votre dernière action d'IA ({at})"
+        "refused": "Clé refusée : {provider} a rejeté {envVar} lors de votre dernière action d’IA ({at})",
+        "unreachable": "Impossible de joindre {provider} lors de votre dernière action d’IA ({at})"
       },
       "tab": {
         "signedIn": "Connecté · forfait {plan, select, pro {Claude Pro} max {Claude Max} ultra {Claude Ultra} team {Claude Team} enterprise {Claude Enterprise} chatgpt {ChatGPT} other {}}",
@@ -1700,16 +1819,16 @@
         "uses": "Utilise <b>{provider}</b> ({billing}) · {model}",
         "billing": {
           "local": "connexion actuelle de l’outil",
-          "api": "facturé à l'usage"
+          "api": "facturé à l’usage"
         },
         "models": "Modèles",
         "modelCheck": {
           "check": "Rechercher de nouveaux modèles",
           "checking": "Recherche…",
           "checked": "Vérifié {when}",
-          "justNow": "à l'instant",
+          "justNow": "à l’instant",
           "new": "Nouveau",
-          "never": "Pas encore vérifié"
+          "never": "Non vérifié"
         },
         "usedBy": "Utilisé par",
         "changeInAssistants": "Modifier dans Assistants",
@@ -1724,7 +1843,7 @@
         "keys": {
           "title": "Où se trouve votre clé",
           "deployment": "Paramètres de votre déploiement",
-          "deploymentNote": "Utilisée par les assistants de rédaction, de traduction et d'aide.",
+          "deploymentNote": "Utilisée par le Créateur de pages, la traduction et l’aide.",
           "local": "Cet ordinateur (.env.local)",
           "localNote": "Utilisée par le Créateur de blocs pendant le développement local.",
           "connected": "Connectée",
@@ -1746,16 +1865,16 @@
         "steps": {
           "runIn": "Dans le Terminal, dans {siteFolder}, exécutez :",
           "run": "Dans le Terminal, exécutez :",
-          "afterSignIn": "Connectez-vous dans la fenêtre du navigateur qui s'ouvre, puis cliquez sur Vérifier à nouveau. L'état affiche Connecté.",
+          "afterSignIn": "Connectez-vous dans la fenêtre du navigateur qui s’ouvre, puis cliquez sur Vérifier à nouveau. L’état affiche Connecté.",
           "afterInstall": "Ouvrez un nouveau Terminal dans {siteFolder}, exécutez <c>{command}</c> et connectez-vous. Puis cliquez sur Vérifier à nouveau.",
           "check": "Vérifier à nouveau",
-          "checked": "Vérifié à l'instant",
-          "deploymentMissing": "Dans le Terminal, dans {siteFolder}, exécutez ceci. Remplacez l'exemple par votre clé, obtenue avec Obtenir une clé :",
+          "checked": "Vérifié à l’instant",
+          "deploymentMissing": "Dans le Terminal, dans {siteFolder}, exécutez ceci. Remplacez l’exemple par votre clé, obtenue avec Obtenir une clé :",
           "deploymentRefused": "Remplacez la clé : dans le Terminal, dans {siteFolder}, exécutez :",
-          "deploymentAfter": "L'état passe à Connecté tout seul.",
+          "deploymentAfter": "L’état passe à Connecté tout seul.",
           "localMissing": "Ouvrez {siteFolder}/.env.local, ajoutez cette ligne à la fin, enregistrez, puis rechargez cette page :",
           "getKey": "Obtenir une clé",
-          "newTab": "(s'ouvre dans un nouvel onglet)",
+          "newTab": "(s’ouvre dans un nouvel onglet)",
           "copy": "Copier",
           "copied": "Copié",
           "copyFailed": "Copie impossible. Sélectionnez le texte et copiez-le.",
@@ -1764,6 +1883,109 @@
         },
         "disabledReason": "{provider} : {state}. Configurez-le pour choisir un modèle et un effort.",
         "effortLocked": "La traduction utilise son effort prédéfini."
+      },
+      "saveFailed": "Enregistrement impossible. Cliquez sur Enregistrer dans Paramètres › IA.",
+      "checks": {
+        "chooseModel": "Choisir un modèle",
+        "providers": "Fournisseurs",
+        "computerOnly": "Cet ordinateur uniquement",
+        "checkConnection": "Vérifier la connexion",
+        "checking": "Vérification…",
+        "checkModels": "Rechercher de nouveaux modèles",
+        "checkFailed": "Impossible de vérifier {provider}. Cliquez sur Vérifier la connexion dans Paramètres › IA › {provider}.",
+        "checkedAt": "Connexion vérifiée : {date}",
+        "lastUpdated": "Dernière mise à jour : {date}",
+        "cooldown": "Disponible dans {minutes} min",
+        "upToDate": "À jour",
+        "localModelsFailed": "Impossible de charger les modèles de {provider}. Cliquez sur Chercher de nouveaux modèles dans Paramètres › IA › {provider}.",
+        "updateFailed": "Échec de la mise à jour",
+        "loadingModels": "Chargement des modèles…",
+        "effortHint": "L’effort est le temps de réflexion du modèle.",
+        "effortDefault": "{effort} (par défaut)",
+        "efforts": {
+          "none": "Aucun",
+          "minimal": "Minimal",
+          "low": "Faible",
+          "medium": "Moyen",
+          "high": "Élevé",
+          "xhigh": "Très élevé",
+          "max": "Maximum"
+        },
+        "addFavourite": "Ajouter {model} aux favoris",
+        "removeFavourite": "Retirer {model} des favoris",
+        "favourites": "Favoris",
+        "allModels": "Tous les modèles",
+        "errorCode": "Erreur {code}",
+        "failure": {
+          "key": "{provider} a refusé la clé. Remplacez-la, puis vérifiez la connexion.",
+          "access": "{provider} a refusé l’accès avec cette clé. Vérifiez ses permissions.",
+          "credit": "Votre compte {provider} n’a plus de crédit. Ajoutez du crédit, puis réessayez.",
+          "spending": "Votre plafond de dépenses {provider} est atteint. Augmentez-le, puis réessayez.",
+          "busy": "{provider} est surchargé pour le moment. Réessayez dans quelques minutes.",
+          "timeout": "Délai dépassé · {provider} a mis trop de temps à répondre. Réessayez.",
+          "network": "Aucune réponse · Impossible de joindre {provider}. Vérifiez votre connexion Internet, puis réessayez.",
+          "other": "{provider} a refusé la requête. Réessayez plus tard. Si le problème persiste, signalez-le."
+        },
+        "links": {
+          "keys": "Vérifier les autorisations de la clé dans {provider}",
+          "credits": "Ajouter du crédit dans {provider}",
+          "limits": "Augmenter la limite dans {provider}",
+          "status": "Vérifier l’état {provider}",
+          "report": "Signaler un problème"
+        },
+        "unavailable": {
+          "notSetUp": "Indisponible tant que {provider} n’est pas configuré.",
+          "notChecked": "Indisponible tant que la connexion à {provider} n’est pas vérifiée.",
+          "checking": "Vérification de {provider} en cours. Veuillez patienter.",
+          "invalidKey": "Indisponible tant que {provider} n’accepte pas votre clé.",
+          "busy": "Indisponible tant que {provider} est surchargé.",
+          "unreachable": "Indisponible tant que {provider} est injoignable.",
+          "noCredit": "Indisponible tant que votre compte {provider} n’a pas de crédit.",
+          "spendingLimit": "Indisponible tant que le plafond de dépenses {provider} n’est pas augmenté.",
+          "accessRefused": "Indisponible tant que {provider} refuse l’accès.",
+          "other": "Indisponible tant que la requête à {provider} échoue.",
+          "notInstalled": "Indisponible tant que {provider} n’est pas installé.",
+          "signedOut": "Indisponible tant que {provider} n’est pas connecté.",
+          "checkFailed": "Indisponible tant que {provider} n’est pas connecté.",
+          "identityChanged": "Vérifier la connexion · {provider}"
+        },
+        "checkingProvider": "Vérification {provider} en cours. Veuillez patienter.",
+        "addKeyInProject": "Dans le Terminal, dans le dossier de votre projet, exécutez cette commande. La commande demande la valeur ; saisissez votre clé. Cela configure votre site de développement. Pour votre site en ligne, ajoutez --prod. Appuyez ensuite sur Vérifier la connexion.",
+        "local": {
+          "signedOut": "{provider} est déconnecté. Dans le Terminal, dans le dossier de votre projet, exécutez la commande ci-dessous.",
+          "notInstalled": "{provider} n’est pas installé. Dans le Terminal, dans le dossier de votre projet, exécutez la commande ci-dessous.",
+          "checkFailed": "Impossible de vérifier {provider}. Dans le Terminal, dans le dossier de votre projet, vérifiez son état avec cette commande."
+        },
+        "claudeSignIn": "Dans Claude Code, saisissez <c>/login</c>. Connectez-vous dans le navigateur, puis appuyez sur Vérifier la connexion.",
+        "localAfter": "Suivez les étapes dans le navigateur, puis appuyez sur Vérifier la connexion.",
+        "assistantProblem": "{provider} : {state}{code}.",
+        "fixIn": "Vérifier la connexion · {provider}",
+        "noneConnected": "Aucun fournisseur n’est connecté.",
+        "noneConnectedYet": "Aucun fournisseur connecté pour le moment.",
+        "setUpProvider": "Ajouter la clé API OpenRouter dans Paramètres › IA › API OpenRouter",
+        "localKeyInProject": "Ajoutez cette ligne dans le fichier .env.local, dans le dossier de votre projet, puis rechargez cette page.",
+        "blockCreatorKeyInProject": "Ajoutez cette ligne au fichier .env.local dans le dossier de votre projet et enregistrez le fichier.",
+        "afterInstall": "Ensuite, exécutez {command}.",
+        "afterLocalFailure": "Corrigez le problème signalé, puis appuyez sur Vérifier la connexion.",
+        "replaceKeyInProject": "Dans le Terminal, dans le dossier de votre projet, exécutez cette commande. La commande demande la valeur ; saisissez votre nouvelle clé. Cela configure votre site de développement. Pour votre site en ligne, ajoutez --prod. Appuyez ensuite sur Vérifier la connexion.",
+        "localKeyMissing": "La clé {provider} manque dans le fichier .env.local de ce projet.",
+        "localKeyAfter": "Rechargez cette page, puis appuyez sur",
+        "finishSetup": "Terminer la configuration"
+      },
+      "recovery": {
+        "chooseProvider": "{assistant} : choisissez un fournisseur dans Paramètres › IA › Assistants",
+        "addLocalKey": "Ajouter la clé {provider} dans .env.local",
+        "modelUnavailable": "Ce modèle n’est plus disponible",
+        "chooseModelShort": "Choisir un modèle",
+        "turnOn": "Activer l’IA",
+        "addKey": "Ajouter la clé {provider} dans Paramètres › IA › {provider}",
+        "replaceKey": "Remplacer la clé {provider} dans Paramètres › IA › {provider}",
+        "signIn": "Se connecter à {provider} dans Paramètres › IA › {provider}",
+        "install": "Installer {provider} dans Paramètres › IA › {provider}",
+        "check": "Vérifier la connexion · {provider}",
+        "chooseModel": "Choisir un modèle dans Paramètres › IA › Assistants",
+        "checkModels": "Rechercher de nouveaux modèles · {provider}",
+        "localComputer": "Ouvrir Paramètres › IA › Assistants sur l’ordinateur de ce site"
       }
     }
   },
@@ -1805,6 +2027,7 @@
       }
     },
     "editor": {
+      "invalidAddress": "Adresse non valide — corrigez les champs signalés pour enregistrer.",
       "back": "Menus",
       "title": "Menu : {slug}",
       "description": "Choisissez les éléments de navigation affichés dans le menu {slug}",
@@ -1904,7 +2127,7 @@
       "sectionTitle": "Titre de section",
       "sectionTitlePlaceholder": "Titre de section",
       "icon": "Icône",
-      "description": "Description",
+      "description": "Description · affichée sous le lien dans le menu",
       "descriptionPlaceholder": "Courte description de cet élément de menu",
       "image": "Image",
       "imageAlt": "Texte alternatif de l’image",
@@ -1974,14 +2197,14 @@
       "address": "Adresse : /{locale}/{slug}",
       "archivedWarning": "Cette page est archivée. Le lien n’apparaîtra pas sur le site.",
       "missingWarning": "La page liée n’existe plus. Choisissez une autre page ou Aucun.",
-      "externalUrl": "URL externe",
+      "externalUrl": "Adresse",
       "externalUrlPlaceholder": "https://exemple.com",
       "openInNewTab": "Ouvrir dans un nouvel onglet",
       "jumpLabel": "Accéder à un endroit de la page",
       "jumpPlaceholder": "#nom-section",
       "noneDescription": "Cet élément ne sera pas cliquable. Utilisez-le comme titre de section ou comme espace réservé.",
       "noTargetConfigured": "Aucune destination n’est définie pour ce lien.",
-      "urlError": "Saisissez une adresse complète, par exemple https://exemple.com, tel:+15149550226 ou mailto:hello@example.com. Pour une page du site, utilisez Lien interne.",
+      "urlError": "Saisissez une adresse complète, par exemple https://exemple.com, tel:+15149550226 ou mailto:hello@example.com.",
       "pageRequired": "Choisissez une page, ou un autre type de lien.",
       "panel": "Panneau"
     },
@@ -1993,6 +2216,9 @@
       "seeAll": "Vide : le lien Tout voir n’apparaît pas en {locale}."
     },
     "reorder": {
+      "onlyItem": "Seul élément — ajoutez-en un autre pour réordonner.",
+      "firstItem": "Déjà en premier — descendez pour réordonner.",
+      "lastItem": "Déjà en dernier — montez pour réordonner.",
       "move": "Déplacer {label}",
       "untitled": "Élément sans titre",
       "help": "Appuyez sur Espace pour saisir l’élément. Utilisez les flèches haut et bas pour le déplacer. Espace pour déposer, Échap pour annuler.",
@@ -2053,28 +2279,30 @@
       "actions": {
         "archive": "Archiver",
         "unarchive": "Désarchiver",
-        "moveToTrash": "Déplacer vers la corbeille",
+        "moveToTrash": "Mettre à la corbeille",
         "publish": "Publier",
         "unpublish": "Dépublier",
         "translate": "Traduire",
         "homeNoArchive": "La page d’accueil ne peut pas être archivée.",
-        "homeNoUnpublish": "La page d’accueil ne peut pas être dépubliée."
+        "homeNoUnpublish": "La page d’accueil ne peut pas être dépubliée.",
+        "homeNoTrash": "La page d'accueil ne peut pas être mise à la corbeille.",
+        "duplicate": "Dupliquer"
       },
       "archiveDialog": {
         "title": "Archiver cette page ?",
-        "description": "La page sera archivée dans toutes les langues."
+        "description": "La page sera archivée dans toutes les langues.",
+        "menuLink": "Son lien sera masqué dans votre menu de navigation."
       },
       "trashDialog": {
-        "title": "Déplacer cette page vers la corbeille ?",
-        "description": "Vous pourrez la restaurer plus tard depuis la corbeille.",
-        "confirm": "Déplacer vers la corbeille"
+        "title": "Mettre « {title} » à la corbeille ?",
+        "confirm": "Mettre à la corbeille"
       },
       "toast": {
         "archived": "Page archivée",
         "archiveFailed": "Échec de l’archivage",
         "restored": "« {title} » restaurée comme brouillon",
         "unarchiveFailed": "Échec de la restauration",
-        "movedToTrash": "Page déplacée vers la corbeille",
+        "movedToTrash": "Page mise à la corbeille",
         "deleteFailed": "Échec de la suppression",
         "menuReference": "Cette page est encore utilisée dans un menu actif. Retirez le lien du menu, puis réessayez.",
         "publishedPostReference": "Une page publiée utilise encore celle-ci. Retirez-la de cette page, publiez la modification, puis réessayez.",
@@ -2085,7 +2313,10 @@
         "openEditor": "Ouvrir l’éditeur",
         "ancestryInUse": "Cette page ne peut pas être dépubliée tant qu’une page publiée située en dessous dépend de son adresse. Dépubliez d’abord ces pages.",
         "homeMustBeRoot": "La page d’accueil doit être une page de premier niveau. Retirez sa page parente, puis réessayez.",
-        "releaseReplacement": "Une publication est déjà en attente pour cette page. Attendez qu’elle se termine, puis réessayez."
+        "releaseReplacement": "Une publication est déjà en attente pour cette page. Attendez qu’elle se termine, puis réessayez.",
+        "copyCreated": "Copie créée",
+        "duplicateFailed": "La copie n’a pas pu être créée. Réessayez.",
+        "publishBlockers": "Impossible de publier « {title} » : {reason}{count, plural, =0 {} one { et # autre champ} other { et # autres champs}}."
       },
       "pagination": {
         "loading": "Chargement…",
@@ -2116,6 +2347,7 @@
       },
       "created": "Page créée",
       "createFailed": "Échec de la création de la page",
+      "markdownImportFailed": "Impossible d’enregistrer le contenu importé. Vérifiez le Markdown et votre connexion, puis réessayez ; si le contenu est trop volumineux, répartissez-le sur plusieurs pages.",
       "availabilityNotConfirmed": "La disponibilité des types de contenu n’est pas encore confirmée.",
       "createdFromMarkdown": "Page créée à partir de l’importation Markdown",
       "heading": "Nouveau contenu : {type}",
@@ -2134,13 +2366,13 @@
       "cancel": "Annuler"
     },
     "aiWrite": {
-      "button": "Écrire la page avec l'IA",
+      "button": "Créer avec le Créateur de pages",
       "keyRefused": "Clé refusée : {provider} a rejeté {envVar}",
       "settingsLink": "Aller dans Paramètres › IA",
       "runningNotice": "Une tâche de page est déjà en cours.",
       "runningLink": "Ouvrir la tâche en cours",
       "wizard": {
-        "title": "Écrire une page avec l’IA",
+        "title": "Créer une {type} avec le Créateur de pages",
         "description": "Décrivez la page ; l’agent proposera une structure et rédigera un brouillon à modifier avant de l’enregistrer.",
         "brief": "Brief",
         "startingBrief": "Utiliser un brief de départ…",
@@ -2161,7 +2393,8 @@
         "noSections": "Aucun bloc — ajoutez-en un ci-dessous.",
         "dragToReorder": "Glisser pour réordonner",
         "purposePlaceholder": "Une phrase : le but de ce bloc.",
-        "purposeLabel": "But du bloc",
+        "purposeForSection": "Objectif de la section {index}",
+        "blockForSection": "Bloc de la section {index}",
         "removeSection": "Supprimer le bloc",
         "addSection": "Ajouter un bloc",
         "back": "Retour",
@@ -2197,6 +2430,7 @@
       "review": {
         "heading": "Blocs à relire",
         "meta": "{title} · Brouillon · {language}",
+        "sectionChoice": "Section {number} : {block}",
         "saveFailed": "Enregistrement impossible. Vos blocs sont conservés. Réessayez.",
         "acceptChosen": "Accepter la sélection ({count})",
         "dismissAll": "Tout ignorer",
@@ -2211,7 +2445,7 @@
         "movedToTrash": "Mise à la corbeille",
         "dismissed": "Ignoré"
       },
-      "localElsewhere": "La rédaction utilise un outil local. Ouvrez l'administration sur l'ordinateur qui exécute formulacms, ou choisissez une connexion API dans <link>Paramètres › IA</link>."
+      "localElsewhere": "Le Créateur de pages utilise un outil local. Ouvrez l'administration sur l'ordinateur qui exécute formulacms, ou choisissez une connexion API dans <link>Paramètres › IA</link>."
     },
     "aiTranslate": {
       "button": "Traduire depuis {source}",
@@ -2300,14 +2534,15 @@
       "readFailed": "Impossible de lire le fichier. Réessayez.",
       "noContent": "Aucun contenu à importer.",
       "importedPage": "Page importée",
-      "parseFailed": "Impossible d’analyser le Markdown.",
+      "parseFailed": "Impossible d’analyser le Markdown. Vérifiez sa mise en forme et réessayez.",
+      "importFailed": "Impossible d’enregistrer le contenu importé. Vérifiez le Markdown et votre connexion, puis réessayez ; si le contenu est trop volumineux, répartissez-le sur plusieurs pages.",
       "title": "Importer du Markdown",
       "fileSummary": "{lineCount, plural, one {# ligne} other {# lignes}}, {wordCount, plural, one {# mot} other {# mots}}",
       "dropPrompt": "Déposez un fichier <extension>.md</extension> ici ou cliquez pour le parcourir",
       "fileLabel": "Importer un fichier Markdown",
       "pasteLabel": "Ou collez du Markdown",
       "pastePlaceholder": "# Ma page\n\nCommencez à coller le contenu ici…",
-      "pageTitle": "Titre de la page",
+      "pageTitle": "Titre principal",
       "pageTitleHint": "(laissez vide pour utiliser le premier titre #)",
       "titlePlaceholder": "Extrait du premier titre…",
       "cancel": "Annuler",
@@ -2385,7 +2620,8 @@
       "editFraming": "Modifier le recadrage et le point focal",
       "replace": "Remplacer l’image",
       "resetFraming": "Réinitialiser le recadrage",
-      "choose": "Choisir une image"
+      "choose": "Choisir une image",
+      "placeholder": "Image provisoire : choisissez une vraie image"
     },
     "relationField": {
       "clear": "Effacer la relation",
@@ -2484,7 +2720,10 @@
         "reviewContent": "Vérifier le contenu",
         "reviewSeo": "Vérifier le SEO",
         "generateSeo": "Générer une suggestion SEO",
-        "reviewLocale": "Vérifier le contenu en {locale}"
+        "reviewLocale": "Vérifier le contenu en {locale}",
+        "openLocale": "Ouvrir la version en {locale}",
+        "addHeading": "Ajoutez un titre principal",
+        "goToField": "Aller au champ : {label}"
       }
     },
     "prePublish": {
@@ -2496,13 +2735,16 @@
       "items": {
         "missingDefaultTitle": "Ajoutez un titre dans la langue par défaut ({locale}) avant de publier.",
         "missingDefaultContent": "Ajoutez au moins un bloc de contenu en {locale} avant de publier.",
-        "missingSeoTitle": "Ajoutez un titre pour les moteurs de recherche en {locale} avant de publier.",
         "missingSeoDescription": "Ajoutez une description pour les moteurs de recherche en {locale} avant de publier.",
         "missingTranslation": "Ajoutez du contenu en {locale} avant de publier dans toutes les langues activées.",
+        "absentLanguage": "Cette page n’a pas encore de version en {locale}. Rédigez-la ici.",
+        "absentLanguageTranslate": "Cette page n’a pas encore de version en {locale}. Rédigez-la ici ou traduisez-la depuis la version en {source}.",
         "missingRequiredField": "{scope}{contentType} : le champ obligatoire {field} est vide.",
         "missingBody": "Ajoutez au moins un bloc de contenu activé en {locale} — ce type de contenu nécessite un corps de texte avant la publication.",
         "missingBlockField": "{scope}{blockType} : le champ obligatoire {field} est vide.",
         "missingBlockImage": "{scope}{blockType} : une image obligatoire est manquante.",
+        "missingBlockLinkPair": "{scope}{blockType} : le bouton ou le lien doit avoir un libellé et une destination.",
+        "missingImageInField": "{scope}{context} : une image obligatoire est manquante dans {field}.",
         "missingBlockRelation": "{scope}{blockType} : une page liée obligatoire est manquante.",
         "missingImageAlt": "{scope}{context} : une image n’a pas de texte alternatif.",
         "missingLinkTarget": "{scope}{blockType} : un lien interne n’a pas de page de destination.",
@@ -2517,14 +2759,20 @@
         "blockType": "bloc de contenu",
         "field": "champ",
         "untitled": "Sans titre",
-        "locale": "la langue sélectionnée"
-      }
+        "locale": "la langue sélectionnée",
+        "openerNotFirst": "La section d’ouverture n’est pas en première position.",
+        "missingHeading": "Ajoutez un titre principal en {locale} avant de publier.",
+        "missingResolvedBlockField": "{label} : ce champ est obligatoire.",
+        "missingResolvedBlockImage": "{label} : remplacez l’image provisoire."
+      },
+      "goToField": "Aller au champ",
+      "blockedReason": "Publication impossible : {reason}{count, plural, =0 {} one { et # autre champ} other { et # autres champs}}."
     },
     "seo": {
       "heading": "SEO : {locale}",
       "generating": "Génération…",
       "generate": "Générer les métadonnées depuis la page",
-      "metaTitle": "Titre pour les moteurs de recherche",
+      "metaTitle": "Titre de l’onglet",
       "metaDescription": "Description pour les moteurs de recherche",
       "metaDescriptionPlaceholder": "Décrivez cette page pour les moteurs de recherche…",
       "socialAndIndexing": "Réseaux sociaux et indexation",
@@ -2535,13 +2783,14 @@
       "socialImagePlaceholder": "https://…/image-partage.jpg",
       "sameEverywhere": "Identique dans toutes les langues.",
       "noIndex": "Masquer dans les moteurs de recherche (<code>noindex</code>)",
-      "noFollow": "Ne pas suivre les liens de cette page (<code>nofollow</code>)"
+      "noFollow": "Ne pas suivre les liens de cette page (<code>nofollow</code>)",
+      "metaTitlePlaceholder": "Utilise le titre principal"
     },
     "settings": {
       "heading": "Paramètres de la page",
-      "title": "Titre",
+      "title": "Titre principal",
       "internalIdentifier": "— Identifiant interne, jamais public",
-      "titlePlaceholder": "Titre de la page",
+      "titlePlaceholder": "Titre principal",
       "slug": "Identifiant d’URL",
       "saved": "Enregistré",
       "notSaved": "Non enregistré",
@@ -2564,7 +2813,8 @@
       "updated": "Mis à jour : {date}",
       "moveToTrash": "Mettre à la corbeille",
       "archive": "Archiver la page",
-      "archiveHint": "Une page doit être archivée avant d’être mise à la corbeille."
+      "plainTitle": "Titre",
+      "plainTitlePlaceholder": "Titre de la page"
     },
     "blocksPanel": {
       "split": {
@@ -2622,7 +2872,11 @@
       "create": "Créer"
     },
     "livePreview": {
+      "pageHeading": "Titre principal",
       "empty": "Ajoutez un bloc de contenu pour commencer à construire l’aperçu de la page.",
+      "editField": "Modifier {label}",
+      "editListField": "Modifier {label} {index}",
+      "editPageHeading": "Modifier le titre de la page",
       "inlineEdit": "Modifier directement {label}",
       "cancelInlineEdit": "Annuler la modification directe",
       "primary": "Principal",
@@ -2651,6 +2905,10 @@
       "frameConflict": "L’aperçu a changé pendant la modification. Récupérez votre contenu en attente dans l’avis de récupération de la page."
     },
     "blockBuilder": {
+      "drag": "Déplacer la section",
+      "openerDuplicate": "Cette page a déjà une section d’ouverture.",
+      "openerPinned": "La section d’ouverture doit rester en premier.",
+      "openerUnsupported": "Ce contenu n’a pas de titre principal.",
       "starterFailed": "Impossible de créer le contenu initial",
       "removeUnavailable": "Ce bloc n’a pas pu être supprimé. Vérifiez-le avant de réessayer.",
       "thisLocale": "cette langue",
@@ -2712,7 +2970,6 @@
       "presentation": {
         "label": "Présentation",
         "default": "Par défaut",
-        "centered": "Centrée",
         "scope": "Choisissez un design partagé pour ce bloc. Son contenu reste identique.",
         "retained": "Choix enregistré : {id}",
         "fallback": "Ce design enregistré est indisponible. Le design par défaut est affiché; le choix enregistré est conservé.",
@@ -2824,6 +3081,9 @@
       "noCommands": "Aucune commande correspondante.",
       "richText": "texte enrichi",
       "toolbar": {
+        "label": "Mise en forme du texte",
+        "relativeHeading": "Titre",
+        "relativeSubheading": "Sous-titre",
         "undo": "Annuler",
         "redo": "Rétablir",
         "paragraph": "Paragraphe",
@@ -2960,7 +3220,7 @@
     "page": {
       "cancel": "Annuler",
       "loading": "Chargement…",
-      "pageTitle": "Titre de la page",
+      "pageTitle": "Titre principal",
       "page": "Page",
       "copiedContent": "Contenu {locale} copié — vérifiez-le et enregistrez",
       "languageChange": {
@@ -3049,8 +3309,7 @@
       },
       "previewAfterLanguageSwitch": "Vous pourrez prévisualiser la version {locale} après le changement de langue du site.",
       "trash": {
-        "title": "Mettre cette page à la corbeille ?",
-        "description": "Vous pourrez la restaurer plus tard depuis la corbeille.",
+        "title": "Mettre « {title} » à la corbeille ?",
         "action": "Mettre à la corbeille",
         "moved": "Page mise à la corbeille",
         "failed": "Échec de la suppression",
@@ -3140,7 +3399,8 @@
         "status": "État de la page :"
       },
       "homePage": "Page d’accueil",
-      "noAddress": "Pas encore d’adresse"
+      "noAddress": "Pas encore d’adresse",
+      "plainPageTitle": "Titre de la page"
     },
     "pageSave": {
       "publication": {
@@ -3148,6 +3408,7 @@
         "targetMissing": "Une page référencée n’existe plus. Remplacez la référence, puis réessayez.",
         "referenceLimit": "Cette page contient trop d’éléments liés pour être publiée. Supprimez certains liens ou certaines pages associées, puis réessayez.",
         "imageMissing": "Une image de cette page a été supprimée de la médiathèque. Retirez-la ou remplacez-la, puis réessayez.",
+        "imageInTrash": "Cette image est dans la Corbeille. Restaurez-la depuis la Corbeille, ou choisissez une autre image. ({code})",
         "translationOff": "Non affiché sur le site : la traduction est désactivée pour les {type}."
       },
       "recoveryDiscarded": "Brouillon récupéré abandonné",
@@ -3155,6 +3416,7 @@
       "saved": "Enregistré",
       "changedElsewhere": "Cette page a été modifiée ailleurs",
       "saveFailed": "Impossible d’enregistrer cette page. Réessayez.",
+      "saveBeforePublish": "Vos dernières modifications ne sont pas encore enregistrées. Enregistrez-les, puis publiez à nouveau.",
       "published": "Page publiée",
       "publishFailed": "Impossible de publier cette page. Réessayez.",
       "allContentRemoved": "Tout le contenu de cette page a été supprimé",
@@ -3167,7 +3429,7 @@
       "restoredToDraft": "« {title} » restaurée comme brouillon",
       "restoreFailed": "Impossible de restaurer cette page. Réessayez.",
       "finishTextInput": "Terminez la saisie du texte en cours avant d’enregistrer.",
-      "titleRequired": "Donnez un titre à la page avant d’enregistrer.",
+      "titleRequired": "Donnez un titre principal à la page avant d’enregistrer.",
       "slugRequired": "Donnez une adresse à la page avant d’enregistrer.",
       "resolveRecovery": "Restaurez ou abandonnez le brouillon récupéré avant d’enregistrer ou de publier.",
       "homeArchiveRefused": "La page d’accueil reste publiée. Elle ne peut pas être dépubliée, archivée ni déplacée vers la corbeille."
@@ -3187,24 +3449,6 @@
       "unavailable": "indisponible",
       "unavailablePage": "Page indisponible",
       "unavailableWarning": "Vous n’avez pas l’autorisation de consulter cette page liée. Sélectionnez une autre page ou choisissez Aucun."
-    },
-    "designSystem": {
-      "publicFont": {
-        "search": "Rechercher les polices enregistrées",
-        "family": "Police des titres publics",
-        "default": "Par défaut ({family})",
-        "unavailable": "La police actuelle est indisponible ici",
-        "scope": "Rôle partagé des titres publics. Enregistrer modifie tous les rendus qui utilisent ce rôle ; les polices de l’administration restent inchangées.",
-        "capabilities": "Graisses enregistrées : {weights}. Styles enregistrés : {styles}. Les autres graisses ou styles nécessitent un enregistrement de police revu.",
-        "variableWeight": "variable",
-        "normal": "normal",
-        "italic": "italique",
-        "unsupported": "Cette police n’a pas de liaison vérifiée avec la mise en page publique ou d’options de graisse et de style connues. Elle ne peut pas être sélectionnée ici.",
-        "loadProof": "L’enregistrement décrit le code source. Vérifiez la police réelle dans l’aperçu public ; le chargement peut conserver une police de remplacement.",
-        "cancel": "Annuler l’aperçu de la police",
-        "specimenLabel": "Exemple temporaire de police",
-        "specimen": "Aperçu du titre public"
-      }
     }
   },
   "media": {
@@ -3283,7 +3527,8 @@
       "editor": "Éditeur de bloc",
       "reference": "Design d’origine",
       "referenceDescription": "Image du design d’origine enregistrée lors de la création de ce type de bloc.",
-      "referenceAlt": "Design d’origine de {label}"
+      "referenceAlt": "Design d’origine de {label}",
+      "turnOnAi": "Activer l’IA"
     },
     "lifecycle": {
       "archiveTitle": "Archiver {label} ?",
@@ -3323,7 +3568,7 @@
       },
       "unavailable": "Indisponible : les détails de ce type de bloc n’ont pas pu être chargés.",
       "renameHint": "Change le nom affiché aux éditeurs. Les Pages et leur contenu restent inchangés.",
-      "archiveFirst": "Archivez d’abord ce type de bloc. Seuls les Types archivés peuvent être supprimés.",
+      "archiveFirst": "Appuyez d’abord sur Archiver.",
       "deleteHint": "Supprime définitivement ce type de bloc et ses fichiers dans le projet. Cette action est irréversible.",
       "title": "Disponibilité et utilisation",
       "system": "Intégré",
@@ -3390,7 +3635,7 @@
       "archived": "Archivée",
       "available": "Disponible pour les nouvelles occurrences",
       "fallback": "Solution de repli requise · reste active",
-      "locked": "La présentation par défaut ne peut pas être archivée : solution de repli requise",
+      "locked": "Le style par défaut ne peut pas être archivé.",
       "archive": "Archiver {label}",
       "restore": "Restaurer {label} pour les nouveaux choix",
       "archiveQuestion": "Archiver {label} ?",
@@ -3559,23 +3804,61 @@
     }
   },
   "caughtErrors": {
-    "pageAddressLookupLimit": "Le site a trop de pages non publiées pour vérifier cette adresse. Publiez ou supprimez des brouillons, puis réessayez.",
+    "aiJobRequiredFieldsMissing": "{code, select, list_overflow {L’IA a écrit plus d’éléments que {block} n’en permet. Décochez ce bloc ou relancez le Créateur de pages.} other {Certaines sections ne contiennent pas le texte requis. Décochez-les ou réessayez.}}",
+    "aiModelUnavailable": "Ce modèle n’est plus disponible.",
+    "aiBlockArchived": "Une section utilise un bloc archivé. Choisissez un autre bloc pour cette section, ou restaurez le bloc dans Blocs.",
+    "pageLocaleDraftRequired": "Cette langue n’a aucun contenu enregistré à copier. Ouvrez une langue dont le contenu est enregistré, enregistrez la page, puis dupliquez-la. ({code})",
+    "pageCopySourceMissing": "La page source n’existe plus. Actualisez la liste Contenu et choisissez une page existante. ({code})",
+    "pageCopyLifecycleStale": "La page n’est plus active ou a été modifiée ailleurs. Actualisez la liste Contenu et restaurez la page si nécessaire avant de la dupliquer. ({code})",
+    "pagePurgeInProgress": "La page source ou sa page parente est en cours de suppression définitive. Choisissez une autre page active ou déplacez la source sous une page parente active. ({code})",
+    "snapshotAuthorityRequired": "La copie de pages est indisponible tant que la configuration de publication du site n’est pas terminée. Demandez à votre développeur de la terminer avant de dupliquer des pages. ({code})",
+    "snapshotCutoverInvalid": "La configuration de publication du site est incohérente. Demandez à votre développeur de la réparer avant de dupliquer des pages. ({code})",
+    "pageCopyStateInvalid": "Le contenu enregistré ou les données de publication de la page sont incohérents. Rechargez la page ; si le problème persiste, demandez à votre développeur de réparer ses données enregistrées. ({code})",
+    "pageLocaleDraftStale": "La langue enregistrée a changé pendant la copie. Rechargez la page source, enregistrez-la, puis dupliquez-la à nouveau. ({code})",
+    "localeNotEnabled": "Cette langue de contenu n’est plus activée. Actualisez et choisissez une langue activée dont le contenu est enregistré. ({code})",
+    "siteLanguageAuthorityInvalid": "Les réglages de langue du site sont incohérents. Demandez à votre développeur de les réparer avant de dupliquer des pages. ({code})",
+    "copySignInRequired": "Votre session est terminée. Reconnectez-vous avant de dupliquer la page. ({code})",
+    "copyOwnerRequired": "Seul le propriétaire du site peut dupliquer des pages. Connectez-vous avec le compte du propriétaire du site. ({code})",
+    "copyOwnerNotEstablished": "Le propriétaire du site n’a pas été configuré. Terminez sa configuration avant de dupliquer des pages. ({code})",
+    "copyOwnerStateInvalid": "Les réglages du compte propriétaire du site sont incohérents. Demandez à votre développeur de réparer ce compte avant de dupliquer des pages. ({code})",
+    "copyBlockStateInvalid": "Les blocs enregistrés de la page ou leurs réglages d’affichage sont incohérents. Demandez à votre développeur de les réparer avant de dupliquer la page. ({code})",
+    "copyBlockMaintenanceActive": "Les blocs enregistrés sont en cours de maintenance. Attendez la fin de la maintenance, puis dupliquez à nouveau la page. ({code})",
+    "copyTitleAdoptionRequired": "Un titre enregistré doit être mis au format actuel. Ouvrez et enregistrez la page source avant de la dupliquer. ({code})",
+    "copySnapshotTooLarge": "La page enregistrée est trop volumineuse pour être copiée. Réduisez son contenu, enregistrez-la, puis dupliquez-la à nouveau. ({code})",
+    "copyContentTypeArchived": "Ce type de contenu est archivé. Restaurez-le dans Types de contenu avant de dupliquer la page. ({code})",
+    "copyContentTypeInactive": "Ce type de contenu est indisponible. Demandez à votre développeur de l’activer avant de dupliquer la page. ({code})",
+    "copyBlockArchived": "La page contient un type de bloc archivé. Restaurez ce type de bloc ou retirez ses blocs et enregistrez la page avant de la dupliquer. ({code})",
+    "copyBlockUnavailable": "La page contient un bloc ou une option d’affichage indisponible. Demandez à votre développeur de la restaurer, ou remplacez les blocs concernés et enregistrez avant de dupliquer. ({code})",
+    "copyContentInvalid": "La page contient du contenu qui ne peut pas être copié. Ouvrez et enregistrez la page source ; si le problème persiste, demandez à votre développeur de réparer son contenu. ({code})",
+    "pageCopyLimit": "Les 99 noms de copie sont déjà utilisés. Renommez la page source ou une copie existante, puis réessayez. (PAGE_COPY_LIMIT)",
+    "pageCopyTypeUnsupported": "Seules les pages et les pages de destination peuvent être dupliquées. Choisissez l’un de ces types de contenu. (PAGE_COPY_TYPE_UNSUPPORTED)",
+    "pageParentUnavailable": "La page parente n’est plus disponible. Restaurez-la ou déplacez la page source sous une page parente active avant de la dupliquer. (PAGE_PARENT_UNAVAILABLE)",
+    "pageAddressLookupLimit": "Le site a trop de pages non publiées pour vérifier cette adresse. Publiez ou supprimez des brouillons, puis réessayez. (PAGE_ADDRESS_LOOKUP_LIMIT)",
     "slugTaken": "Cette adresse est déjà utilisée. Choisissez-en une autre.",
     "mediaFetchFailed": "Impossible de récupérer cette image. Vérifiez son URL.",
     "mediaNotImage": "Choisissez un fichier image ou une URL d’image.",
+    "mediaTrashed": "Cette image est dans la Corbeille. Restaurez-la depuis la Corbeille, ou choisissez une autre image. ({code})",
     "mediaTooLarge": "L’image doit faire moins de 10 Mo.",
     "folderNameRequired": "Saisissez un nom de dossier.",
     "folderExists": "Un dossier porte déjà ce nom.",
+    "redirectDestinationExternal": "Choisissez une page de ce site.",
     "redirectDestinationRequired": "Choisissez une page ou saisissez une URL de destination.",
     "redirectDestinationAmbiguous": "Choisissez une page ou une URL.",
     "redirectSamePath": "La source et la destination doivent être différentes.",
     "redirectExists": "Une redirection existe déjà pour cette source et cette langue.",
     "redirectLoop": "Cette redirection enverrait les visiteurs dans une boucle. Choisissez une autre destination.",
+    "redirectLocaleRequired": "Choisissez une langue pour cette redirection.",
+    "redirectLocaleDisabled": "Cette langue n’est pas active sur votre site.",
+    "redirectTargetUnavailable": "Cette page n’est pas publiée dans cette langue.",
+    "redirectSourcePublished": "Une page publiée utilise cette adresse.",
+    "redirectSourceReserved": "Cette adresse est réservée.",
+    "redirectSourceInvalid": "Saisissez une adresse de ce site, par exemple /ancienne-page.",
+    "menuTargetUnavailable": "Une page liée n’est plus disponible. Choisissez une autre page.",
     "redirectChainTooLong": "Cette redirection créerait une chaîne de plus de 32 redirections. Choisissez l’adresse finale comme destination.",
-    "pilotPageLimit": "Ce site a atteint sa limite de 499 pages et autres contenus, y compris ce qui est archivé ou dans la corbeille.",
+    "pilotPageLimit": "Ce site a atteint sa limite de 499 pages et autres contenus, y compris ce qui est archivé ou dans la corbeille. Supprimez définitivement les contenus inutiles de la corbeille, puis réessayez. (PILOT_PAGE_LIMIT)",
     "revalidationUnconfigured": "Ajoutez l’adresse du site et le code privé correspondant, puis sélectionnez Réessayer maintenant.",
     "siteDescriptionLocaleNotEnabled": "Une description a été saisie pour une langue qui n’est plus activée. Rechargez la page et réessayez.",
-    "siteUrlInvalid": "Saisissez une adresse web complète, par exemple https://example.com",
+    "siteUrlInvalid": "Saisissez seulement l’adresse principale du site, par exemple https://example.com.",
     "invalidCredentials": "Vérifiez votre nom d’utilisateur et votre mot de passe.",
     "invalidPassword": "Vérifiez votre mot de passe.",
     "passwordTooShort": "Choisissez un mot de passe plus long.",
@@ -3633,7 +3916,28 @@
       "category": "Catégorie",
       "featured": "À la une",
       "promoteToFront": "Mettre en avant",
-      "items": "Éléments"
+      "items": "Éléments",
+      "privacyNote": "Mention de confidentialité",
+      "value": "Coordonnée",
+      "successTitle": "Titre après l'envoi",
+      "successDescription": "Message après l'envoi",
+      "formTitle": "Titre du formulaire",
+      "formDescription": "Description du formulaire",
+      "nameLabel": "Libellé du champ Nom",
+      "namePlaceholder": "Texte indicatif du champ Nom",
+      "nameError": "Erreur du champ Nom",
+      "emailLabel": "Libellé du champ E-mail",
+      "emailPlaceholder": "Texte indicatif du champ E-mail",
+      "emailError": "Erreur du champ E-mail",
+      "messageLabel": "Libellé du champ Message",
+      "messagePlaceholder": "Texte indicatif du champ Message",
+      "messageError": "Erreur du champ Message",
+      "formError": "Erreur du formulaire",
+      "unavailableError": "Message si le formulaire est indisponible",
+      "throttledError": "Message si trop d'envois",
+      "networkError": "Erreur de connexion",
+      "submitLabel": "Libellé du bouton d'envoi",
+      "submittingLabel": "Libellé du bouton pendant l'envoi"
     },
     "hints": {
       "fullName": "Nom complet",
@@ -3667,6 +3971,10 @@
       "rich-text-body": {
         "label": "Texte enrichi",
         "description": "Rédigez du texte avec des titres, des listes et des liens."
+      },
+      "contact-form": {
+        "label": "Formulaire de contact",
+        "description": "Coordonnées et formulaire pour les messages des visiteurs."
       }
     },
     "groups": {
@@ -3688,6 +3996,8 @@
   "accessibility": {
     "notifications": "Notifications",
     "closeToast": "Fermer la notification",
+    "textFormatting": "Mise en forme du texte",
+    "appearanceReview": "Vérification de l’apparence",
     "close": "Fermer"
   },
   "development": {
@@ -3728,5 +4038,95 @@
     "S6c": "Impossible de publier cette page : l’adresse {path} est réservée à la version {languageAdjective} du site. Modifiez l’identifiant d’URL, puis réessayez.",
     "S6d": "Impossible de publier cette page : l’adresse {path} est réservée à formulacms. Modifiez l’identifiant d’URL, puis réessayez.",
     "S6e": "Impossible de publier « {parent} » à l’adresse {path} : sa page « {child} » passerait à {childPath}, déjà utilisée par « {holder} ». Modifiez l’un des identifiants d’URL, puis réessayez."
+  },
+  "pageNotFound": {
+    "title": "Page introuvable",
+    "content": "Contenu",
+    "trash": "Corbeille"
+  },
+  "submissionsRoute": {
+    "setup": {
+      "secretMissing": "Le formulaire de contact refuse les messages. Dans le dossier du projet, lancez `pnpm dev` ; cette ligne disparaît lorsque le secret est défini.",
+      "secretMissingHosted": "Le formulaire de contact refuse les messages. Suivez docs/starter/operations.md, section « Repair a missing contact-form secret » ; cette ligne disparaît.",
+      "sharedLimit": "Tous les visiteurs partagent une limite de 20 messages par heure. Définissez FORMULACMS_TRUSTED_PROXY_HOPS comme décrit dans docs/starter/operations.md, section « Trusted contact-form client addresses », puis redémarrez le site ; cette ligne disparaît."
+    },
+    "title": "Boîte de réception",
+    "offNotice": "Le module Boîte de réception est désactivé.",
+    "empty": "Aucun message pour l’instant.",
+    "loading": "Chargement…",
+    "loadMore": "Afficher plus",
+    "filter": {
+      "label": "Filtrer par état",
+      "all": "Tous les états",
+      "unread": "Non lus",
+      "failed": "Non envoyé ou incertain"
+    },
+    "columns": {
+      "date": "Date",
+      "from": "De",
+      "message": "Message",
+      "status": "E-mail",
+      "read": "Lu"
+    },
+    "status": {
+      "pending": "Envoi en cours",
+      "sent": "Envoyé",
+      "failed": "Non envoyé",
+      "rate_limited": "Non envoyé",
+      "unknown": "Livraison incertaine"
+    },
+    "new": "Nouveau",
+    "read": "Lu",
+    "markRead": "Marquer comme lu",
+    "markUnread": "Marquer comme non lu",
+    "reply": "Répondre par e-mail",
+    "detail": {
+      "title": "Message de {name}",
+      "from": "De",
+      "received": "Reçu le",
+      "status": "E-mail",
+      "attempts": "Tentatives",
+      "notifiedAt": "Envoyé le",
+      "sourcePage": "Page",
+      "sourceLocale": "Langue",
+      "userAgent": "Navigateur",
+      "ipHash": "IP du visiteur (hachée)",
+      "unknown": "Inconnu",
+      "message": "Message"
+    },
+    "reason": {
+      "emailNotConfigured": "Configurez l’e-mail dans Paramètres › E-mail.",
+      "needsSetup": "Terminez la configuration du serveur dans Paramètres › E-mail.",
+      "providerOff": "Le fournisseur d’e-mail est désactivé. Dans Paramètres › Modules, activez SMTP ou Resend. Choisissez ensuite ce fournisseur dans Paramètres › E-mail.",
+      "emailOff": "E-mail est désactivé. Dans Paramètres › Modules, activez E-mail et SMTP ou Resend. Choisissez ensuite ce fournisseur dans Paramètres › E-mail.",
+      "ownerEmailMissing": "Ajoutez une adresse e-mail de notification dans Paramètres › E-mail.",
+      "providerRejected": "Le serveur de messagerie a refusé l’e-mail. Utilisez Envoyer un e-mail de test dans Paramètres › E-mail.",
+      "deliveryUnknown": "La livraison est incertaine. Vérifiez votre boîte mail avant de renvoyer cet e-mail afin d’éviter un doublon.",
+      "resendTooSoon": "Cet e-mail vient d’être mis en attente. Patientez quelques secondes avant de le renvoyer.",
+      "tooManyEmails": "Trop d’e-mails ont été envoyés en même temps. Répondez par e-mail depuis ce message.",
+      "invalidInput": "L’e-mail n’a pas pu être préparé. Répondez directement au visiteur.",
+      "other": "L’e-mail n’a pas été envoyé. Utilisez Envoyer un e-mail de test dans Paramètres › E-mail."
+    },
+    "actions": {
+      "sendAgain": "Renvoyer",
+      "queued": "L’e-mail est en attente d’un nouvel envoi.",
+      "pending": "Cet e-mail est déjà en cours d’envoi. Attendez le résultat.",
+      "stale": "Ce message a changé. Vérifiez le dernier état de l’e-mail avant de réessayer.",
+      "alreadySent": "Cet e-mail a déjà été envoyé.",
+      "missing": "Ce message n’est plus dans la boîte de réception.",
+      "sendFailed": "L’e-mail n’a pas pu être mis en attente. Réessayez.",
+      "delete": "Supprimer le message",
+      "deleteTitle": "Supprimer ce message ?",
+      "deleteDescription": "Cette action supprime définitivement ce message de la boîte de réception et arrête les nouvelles tentatives d’envoi. Un e-mail déjà en cours d’envoi ne peut pas être rappelé.",
+      "deleteConfirm": "Supprimer définitivement",
+      "cancel": "Annuler",
+      "deleted": "Message supprimé.",
+      "deleteFailed": "Le message n’a pas pu être supprimé. Réessayez."
+    }
+  },
+  "agents": {
+    "pageCreator": {
+      "displayName": "Créateur de pages"
+    }
   }
 }

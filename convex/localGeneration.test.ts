@@ -7,6 +7,7 @@ import {
   ASSISTANT_DEFAULT_INSTRUCTIONS,
   ASSISTANT_IDS,
   assistantForProfile,
+  taskProfileTuple,
   type AssistantId,
 } from "../lib/ai/task-profiles"
 import { composeRuntimeAssistant } from "./lib/ai"
@@ -30,7 +31,7 @@ const OWNER = {
   email: "owner@example.test",
 }
 
-async function setup() {
+async function setup(multilingual = false) {
   const t = convexTest(schema, modules)
   rateLimiterTest.register(t)
   await seedCommunityOwner(t, OWNER)
@@ -38,13 +39,76 @@ async function setup() {
     ctx.db.insert("cmsModuleState", {
       key: "owner",
       configurationVersion: 1,
-      enabledModules: [{ moduleId: "ai", configVersion: 1 }],
+      enabledModules: [
+        { moduleId: "ai", configVersion: 1 },
+        ...(multilingual ? [{ moduleId: "multilingual", configVersion: 1 }] : []),
+      ],
     })
   )
   return t
 }
 
 describe("local generation preflight", () => {
+  test.each(["field-translate", "page-translate"] as const)(
+    "%s refuses when Multilingual is off, using the remote path's code",
+    async (kind) => {
+      const t = await setup()
+      await expect(
+        t.withIdentity(OWNER).action(api.agents.localGeneration.preflight, { kind })
+      ).rejects.toThrow("CMS_MODULE_NOT_READY")
+    }
+  )
+
+  test.each(["field-translate", "page-translate"] as const)(
+    "%s is allowed when Multilingual is on without a ready provider",
+    async (kind) => {
+      const t = await setup(true)
+      await expect(
+        t.withIdentity(OWNER).action(api.agents.localGeneration.preflight, { kind })
+      ).resolves.toMatchObject({ phase: "translation" })
+    }
+  )
+
+  test.each([false, true])(
+    "writing does not depend on Multilingual (enabled: %s)",
+    async (multilingual) => {
+      const t = await setup(multilingual)
+      await expect(
+        t.withIdentity(OWNER).action(api.agents.localGeneration.preflight, {
+          kind: "field-generate",
+        })
+      ).resolves.toMatchObject({ profile: "editorial-copy" })
+    }
+  )
+
+  test.each(["mechanical-translation", "brand-translation"] as const)(
+    "direct local admission for %s refuses when Multilingual is off before writes",
+    async (profile) => {
+      const t = await setup()
+      await expect(
+        t.withIdentity(OWNER).mutation(api.cms.ai.admitLocalAttempt, {
+          request: {
+            attemptKey: `multilingual-off-${profile}`,
+            provider: "openai",
+            modelId: taskProfileTuple("openai", profile).model,
+            lane: "local-build",
+            profile,
+            phase: "translation",
+            inputTokens: 1,
+            imageTokens: 0,
+            maxOutputTokens: 1,
+          },
+        })
+      ).rejects.toThrow("CMS_MODULE_NOT_READY")
+      expect(
+        await t.run((ctx) => ctx.db.query("aiSpendingAttempts").first())
+      ).toBeNull()
+      expect(
+        await t.run((ctx) => ctx.db.query("aiSpendingMonths").first())
+      ).toBeNull()
+    }
+  )
+
   test("returns only task-scoped prompt and brand configuration", async () => {
     const t = await setup()
     await t.run(async (ctx) => {
@@ -98,7 +162,7 @@ describe("local generation preflight", () => {
   })
 
   test("derives every owner task profile and phase from the operation", async () => {
-    const t = await setup()
+    const t = await setup(true)
     await t.run(async (ctx) => {
       await ctx.db.insert("siteSettings", {
         siteName: "Test site",
@@ -118,6 +182,11 @@ describe("local generation preflight", () => {
         ctx.db.insert("agentConfigs", {
           agent: "content",
           userPromptTemplate: "Content saved: {brief}",
+          updatedAt: 1,
+        }),
+        ctx.db.insert("agentConfigs", {
+          agent: "page-creator",
+          userPromptTemplate: "Page saved: {brief}",
           updatedAt: 1,
         }),
         ctx.db.insert("agentConfigs", {
@@ -160,9 +229,9 @@ describe("local generation preflight", () => {
       ],
       [
         "page-generate-fill",
-        "editorial-copy",
+        "page-creation",
         "page-fill",
-        "Content saved: {brief}",
+        "Page saved: {brief}",
         "Use the configured brand voice.",
       ],
       [
@@ -174,9 +243,9 @@ describe("local generation preflight", () => {
       ],
       [
         "page-generate-outline",
-        "structured-outline-meta",
+        "page-creation",
         "page-outline",
-        "Content saved: {brief}",
+        "Page saved: {brief}",
         "Use the configured brand voice.",
       ],
       [
@@ -206,6 +275,8 @@ describe("local generation preflight", () => {
         brandVoice,
       })
       expect(result).not.toHaveProperty("audit")
+      // Only the page planner reads the archived blocks (batch 3t).
+      expect(Object.hasOwn(result, "archivedBlockTypes"), kind).toBe(kind === "page-generate-outline")
     }
   })
 
@@ -222,15 +293,17 @@ describe("local generation preflight", () => {
   ] as const
 
   const SAVED_INSTRUCTIONS: Record<AssistantId, string> = {
+    pageCreator: "Page style.",
     writing: "  Write for local families.  ",
     translation: "Keep the tone formal.",
     help: "Answer in two sentences.",
   }
 
   test("returns the saved Instructions of the assistant the Convex route uses", async () => {
-    const t = await setup()
+    const t = await setup(true)
     const runtime = {
       assistants: {
+        pageCreator: { instructions: SAVED_INSTRUCTIONS.pageCreator },
         writing: { instructions: SAVED_INSTRUCTIONS.writing },
         translation: { instructions: SAVED_INSTRUCTIONS.translation },
         help: { instructions: SAVED_INSTRUCTIONS.help },

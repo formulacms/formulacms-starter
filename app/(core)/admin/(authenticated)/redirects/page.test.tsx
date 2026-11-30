@@ -1,7 +1,9 @@
+import en from "@/messages/admin/en.json"
+import fr from "@/messages/admin/fr.json"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { ConvexError } from "convex/values"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { MODULE_PARTICIPATION_FAILED } from "@/lib/modules/containment"
 import { render } from "@/test-utils/admin-i18n"
@@ -17,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   listFailure: null as unknown,
   mutationFailures: new Map<string, unknown>(),
   mutationCalls: [] as { name: string; args: unknown }[],
+  pages: [] as { _id: string; slug: string; localizedTitles: Record<string, string> }[],
+  urls: [] as { pageId: string; locale: string; url: string }[],
   redirects: [] as {
     _id: string
     fromPath: string
@@ -32,10 +36,10 @@ vi.mock("convex/react", () => ({
   useQuery: (reference: unknown, args: unknown) => {
     const name = getFunctionName(reference as never)
     mocks.calls.push({ hook: "useQuery", name, args })
-    if (name === "cms/pages:getAllLocalizedPageUrls") return []
-    if (name === "cms/pages:listSummaries") return []
+    if (name === "cms/pages:getAllLocalizedPageUrls") return mocks.urls
+    if (name === "cms/pages:listSummaries") return mocks.pages
     if (name === "cms/settings:getSiteConfig") {
-      return { defaultLocale: "en", enabledLocales: ["en"] }
+      return { defaultLocale: "en", enabledLocales: ["en", "fr"] }
     }
     return undefined
   },
@@ -109,36 +113,14 @@ function submitCreate(fromPath = "/retired", locale: "en" | "fr" = "en") {
       name: french ? "Ajouter une redirection" : "Add redirect",
     })
   )
-  fireEvent.mouseDown(
-    screen.getByRole("tab", {
-      name: french ? "Chemin personnalisé" : "Custom path",
-    }),
-    {
-      button: 0,
-      ctrlKey: false,
-    }
-  )
   fireEvent.change(
     screen.getByPlaceholderText(french ? "/ancienne-page" : "/old-page"),
     {
       target: { value: fromPath },
     }
   )
-  fireEvent.mouseDown(
-    screen.getByRole("tab", { name: french ? "URL externe" : "External URL" }),
-    {
-      button: 0,
-      ctrlKey: false,
-    }
-  )
-  fireEvent.change(
-    screen.getByPlaceholderText(
-      french
-        ? "https://exemple.com ou /destination"
-        : "https://example.com or /landing"
-    ),
-    { target: { value: "/replacement" } }
-  )
+  fireEvent.keyDown(screen.getByRole("combobox", { name: french ? "Vers" : "To" }), { key: "ArrowDown" })
+  fireEvent.click(screen.getByRole("option", { name: /Replacement/ }))
   fireEvent.click(
     screen.getByRole("button", { name: french ? "Créer" : "Create" })
   )
@@ -173,6 +155,9 @@ describe("admin Redirects route (M01c)", () => {
     mocks.mutationFailures.clear()
     mocks.mutationCalls.length = 0
     mocks.redirects = []
+    mocks.pages = [{ _id: "replacement", slug: "replacement", localizedTitles: { en: "Replacement" } }]
+    mocks.urls = [{ pageId: "replacement", locale: "en", url: "/replacement" }]
+    Element.prototype.scrollIntoView = vi.fn()
     vi.mocked(toast.error).mockClear()
     vi.mocked(toast.success).mockClear()
     vi.spyOn(window, "confirm").mockReturnValue(true)
@@ -182,6 +167,201 @@ describe("admin Redirects route (M01c)", () => {
   afterEach(() => {
     consoleError.mockRestore()
     vi.restoreAllMocks()
+  })
+
+  test("Cancel and Escape reset the form without destination tabs or extra focus stops", async () => {
+
+    mocks.status = { enabled: true }
+    renderInShell()
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Add redirect" }))
+    await open()
+    expect(screen.getByRole("textbox", { name: "From" })).toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "To" })).toBeInTheDocument()
+    expect(screen.getByRole("dialog")).toHaveClass("max-h-[85dvh]", "overflow-y-auto")
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument()
+    expect(screen.getAllByRole("textbox")).toHaveLength(1)
+    expect(screen.queryByText(en.inventory.redirects.subtitle)).not.toBeInTheDocument()
+    for (const text of [en.inventory.redirects.dialogDescription, en.inventory.redirects.activationDelay, en.inventory.redirects.customPathHelp, en.inventory.redirects.pageDestinationHelp]) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+    }
+    fireEvent.change(screen.getByRole("textbox", { name: "From" }), { target: { value: "/old" } })
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "To" }), { key: "ArrowDown" })
+    fireEvent.click(screen.getByRole("option", { name: /Replacement/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await open()
+    expect(screen.getByRole("textbox", { name: "From" })).toHaveValue("")
+    expect(screen.getByRole("combobox", { name: "To" })).toHaveTextContent(en.inventory.redirects.destinationPlaceholder)
+    fireEvent.change(screen.getByRole("textbox", { name: "From" }), { target: { value: "/old" } })
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "From" }), { key: "Escape" })
+    await open()
+    expect(screen.getByRole("textbox", { name: "From" })).toHaveValue("")
+  })
+
+  test.each(["en", "fr"] as const)("empty From has no error; Create without a page labels and focuses the picker (%s)", async (adminLocale) => {
+
+    const t = (adminLocale === "fr" ? fr : en).inventory.redirects
+    mocks.status = { enabled: true }
+    renderInShell(adminLocale)
+    fireEvent.click(screen.getByRole("button", { name: t.add }))
+    expect(screen.queryByRole("alert")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: t.create }))
+    expect(screen.getByRole("alert")).toHaveTextContent(t.pickDestinationPage)
+    expect(screen.getByRole("combobox", { name: t.to })).toHaveFocus()
+    expect(mocks.mutationCalls).toHaveLength(0)
+  })
+
+  for (const adminLocale of ["en", "fr"] as const) {
+    for (const method of ["paste", "type"] as const) {
+      test.each([
+        "javascript:void(0)", "JaVaScRiPt:console.log(1)", "//evil.example",
+        "/\\evil.example", "https://user:pass@evil.example", "/", "/fr/", "/FR/", "/en", "/EN/",
+        "/old-page?campaign=legacy", "/old-page#details", "/old-page'", "/old-page[details]",
+      ])(`From validates immediately on ${method}, blocks Create and recovers (${adminLocale}): %s`, async (input) => {
+
+        const t = (adminLocale === "fr" ? fr : en).inventory.redirects
+        mocks.status = { enabled: true }
+        renderInShell(adminLocale)
+        fireEvent.click(screen.getByRole("button", { name: t.add }))
+        const from = screen.getByRole("textbox", { name: t.from })
+        fireEvent.click(from)
+        if (method === "paste") {
+          fireEvent.paste(from, { clipboardData: { getData: () => input } })
+          fireEvent.change(from, { target: { value: input } })
+        } else {
+          for (let length = 1; length <= input.length; length++) {
+            fireEvent.change(from, { target: { value: input.slice(0, length) } })
+          }
+        }
+        const home = /^\/(?:en|fr)?\/?$/i.test(input) && !/^\/fr(?:\/|$)/.test(input)
+        expect(screen.getByRole("alert")).toHaveTextContent(home ? t.sourcePublished : t.sourceInvalid)
+        expect(from).toHaveAttribute("aria-invalid", "true")
+        expect(from).toHaveAttribute("aria-describedby", screen.getByRole("alert").id)
+        expect(screen.getByRole("button", { name: t.create })).toBeDisabled()
+        fireEvent.click(screen.getByRole("button", { name: t.create }))
+        expect(mocks.mutationCalls).toHaveLength(0)
+        fireEvent.change(from, { target: { value: "" } })
+        fireEvent.change(from, { target: { value: "/old-page" } })
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(from).toHaveAttribute("aria-invalid", "false")
+        expect(screen.getByRole("button", { name: t.create })).toBeEnabled()
+      })
+    }
+  }
+
+  test.each(["en", "fr"] as const)("published-source refusal stays a toast and preserves both fields (%s)", async (adminLocale) => {
+    const t = (adminLocale === "fr" ? fr : en).inventory.redirects
+    mocks.status = { enabled: true }
+    mocks.mutationFailures.set("cms/redirects:create", new ConvexError({ code: "REDIRECT_SOURCE_PUBLISHED" }))
+    renderInShell(adminLocale)
+    submitCreate("/published-page", adminLocale)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(t.sourcePublished))
+    expect(screen.getByRole("textbox", { name: t.from })).toHaveValue("/published-page")
+    expect(screen.getByRole("combobox", { name: t.to })).toHaveTextContent("Replacement")
+    expect(screen.getByRole("button", { name: t.create })).toBeEnabled()
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+  })
+
+  test("valid source creates a page-backed redirect without a custom destination", async () => {
+    mocks.status = { enabled: true }
+    renderInShell()
+    submitCreate("/old-page")
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    expect(mocks.mutationCalls).toEqual([{
+      name: "cms/redirects:create",
+      args: { fromPath: "/old-page", toPageId: "replacement", locale: "en", statusCode: 301 },
+    }])
+  })
+
+  for (const method of ["typing", "paste"] as const) {
+    test.each([
+      ["/fr", "sourcePublished"], ["/fr/", "sourcePublished"],
+      ["/fr/notre-histoire", "sourcePublished"], ["/fr/notre-histoire/", "sourcePublished"],
+      ["/fr/unsafe path", "sourceInvalid"], ["/fr//evil.example", "sourceInvalid"],
+    ] as const)(`prefixed input validates on ${method}: %s`, async (input, error) => {
+      mocks.status = { enabled: true }
+      mocks.urls.push({ pageId: "story", locale: "fr", url: "/fr/notre-histoire" })
+      renderInShell()
+      fireEvent.click(screen.getByRole("button", { name: "Add redirect" }))
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Locale" }), { key: "ArrowDown" })
+      fireEvent.click(screen.getByRole("option", { name: "fr" }))
+      const from = screen.getByRole("textbox", { name: "From" })
+      if (method === "paste") fireEvent.change(from, { target: { value: input } })
+      else for (let length = 1; length <= input.length; length++) {
+        fireEvent.change(from, { target: { value: input.slice(0, length) } })
+      }
+      expect(from).toHaveValue(input)
+      expect(screen.getByRole("alert")).toHaveTextContent(en.inventory.redirects[error])
+      expect(screen.getByRole("button", { name: en.inventory.redirects.create })).toBeDisabled()
+      expect(mocks.mutationCalls).toHaveLength(0)
+    })
+  }
+
+  test.each([
+    ["fr", "/fr/services-2"], ["fr", "/fr/fr/x"], ["en", "/en/x"],
+    ["en", "/frx"], ["en", "/fresh"], ["en", "/nl/x"], ["en", "/nl"],
+  ])(
+    "valid public %s source %s remains visible and is sent once for server normalization",
+    async (locale, input) => {
+      mocks.status = { enabled: true }
+      mocks.pages[0]!.localizedTitles.fr = "Replacement FR"
+      mocks.urls.push({ pageId: "replacement", locale: "fr", url: "/fr/replacement" })
+      renderInShell()
+      fireEvent.click(screen.getByRole("button", { name: "Add redirect" }))
+      if (locale === "fr") {
+        fireEvent.keyDown(screen.getByRole("combobox", { name: "Locale" }), { key: "ArrowDown" })
+        fireEvent.click(screen.getByRole("option", { name: "fr" }))
+      }
+      const from = screen.getByRole("textbox", { name: "From" })
+      fireEvent.change(from, { target: { value: input } })
+      expect(from).toHaveValue(input)
+      expect(screen.queryByRole("alert")).toBeNull()
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "To" }), { key: "ArrowDown" })
+      fireEvent.click(screen.getByRole("option", { name: /Replacement/ }))
+      fireEvent.click(screen.getByRole("button", { name: en.inventory.redirects.create }))
+      await waitFor(() => expect(mocks.mutationCalls).toHaveLength(1))
+      expect(mocks.mutationCalls[0]!.args).toMatchObject({ fromPath: input, locale, toPageId: "replacement" })
+    }
+  )
+
+  test.each([
+    ["en", "/fr"], ["en", "/fr/"], ["en", "/fr/x"],
+    ["fr", "/en"], ["fr", "/en/"], ["fr", "/en/x"],
+  ])("%s refuses another enabled language's From %s on the client", (locale, input) => {
+    mocks.status = { enabled: true }
+    renderInShell()
+    fireEvent.click(screen.getByRole("button", { name: "Add redirect" }))
+    if (locale === "fr") {
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Locale" }), { key: "ArrowDown" })
+      fireEvent.click(screen.getByRole("option", { name: "fr" }))
+    }
+    const from = screen.getByRole("textbox", { name: "From" })
+    fireEvent.change(from, { target: { value: input } })
+    expect(from).toHaveValue(input)
+    expect(screen.getByRole("alert")).toHaveTextContent(en.inventory.redirects.sourceInvalid)
+    expect(screen.getByRole("button", { name: en.inventory.redirects.create })).toBeDisabled()
+    expect(mocks.mutationCalls).toHaveLength(0)
+  })
+
+  test("destination options show the server's public addresses, including home", async () => {
+    // Radix scrolls the focused option; JSDOM does not implement this DOM API.
+    Element.prototype.scrollIntoView = vi.fn()
+    mocks.status = { enabled: true }
+    mocks.pages = [
+      { _id: "home", slug: "home", localizedTitles: { en: "Home" } },
+      { _id: "about", slug: "about", localizedTitles: { en: "About" } },
+    ]
+    mocks.urls = [
+      { pageId: "home", locale: "en", url: "/" },
+      { pageId: "about", locale: "en", url: "/about" },
+    ]
+    renderInShell()
+    fireEvent.click(screen.getByRole("button", { name: "Add redirect" }))
+    fireEvent.keyDown(screen.getByRole("combobox", { name: /To/ }), { key: "ArrowDown" })
+    expect(await screen.findByRole("option", { name: /^Home\s*\/$/ })).toHaveTextContent("Home")
+    expect(screen.getByRole("option", { name: /^About\s*\/about$/ })).toHaveTextContent("About")
+    expect(screen.queryByText("//about")).not.toBeInTheDocument()
+    expect(screen.queryByText("//")).not.toBeInTheDocument()
   })
 
   test("P5: while off it shows the plain-language off state and mounts no Redirects reader or mutation", () => {
@@ -487,3 +667,8 @@ test("gate error Retry reloads; loading keeps today's line and mounts no manager
     "animate-spin"
   )
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

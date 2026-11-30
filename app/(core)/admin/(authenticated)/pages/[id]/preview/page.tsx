@@ -55,7 +55,7 @@ function collectImageStorageIds(
 
 function applyFreshImageUrls(
   value: unknown,
-  urls: Record<string, string>
+  urls: Record<string, string | null>
 ): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => applyFreshImageUrls(item, urls))
@@ -68,7 +68,8 @@ function applyFreshImageUrls(
   }
   if (typeof record.storageId === "string") {
     const fresh = urls[record.storageId]
-    if (fresh) next.url = fresh
+    if (fresh === null) delete next.url
+    else if (fresh) next.url = fresh
   }
   return next
 }
@@ -150,7 +151,7 @@ export default async function AdminPreviewPage({
       ? await readInIdGroups([...storageIds], (group) =>
           fetchQuery(api.cms.media.getStorageUrls, { storageIds: group })
         )
-      : ({} as Record<string, string>)
+      : ({} as Record<string, string | null>)
   const blocks = (
     Object.keys(freshUrls).length > 0
       ? applyFreshImageUrls(rawBlocks, freshUrls)

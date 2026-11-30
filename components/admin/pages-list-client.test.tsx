@@ -13,6 +13,7 @@ const replace = vi.fn()
 const refresh = vi.fn()
 const mutate = vi.fn()
 const confirm = vi.fn()
+const menuMembership = vi.fn(async () => false)
 const snapshotResults: Array<Record<string, unknown>> = []
 const { toastError, toastMessage, toastSuccess, useQuery } = vi.hoisted(() => ({
   toastError: vi.fn(),
@@ -88,7 +89,7 @@ vi.mock("next/navigation", () => ({
 }))
 
 vi.mock("convex/react", () => ({
-  useConvex: () => ({ query: vi.fn() }),
+  useConvex: () => ({ query: menuMembership }),
   useMutation: () => mutate,
   // Like Convex, a skipped list reads as still loading its first page.
   usePaginatedQuery: (_query: unknown, args: unknown) =>
@@ -130,6 +131,7 @@ describe("PagesListClient filters", () => {
     refresh.mockClear()
     mutate.mockClear()
     confirm.mockReset()
+    menuMembership.mockReset().mockResolvedValue(false)
     toastError.mockReset()
     snapshotResults.length = 0
     useQuery.mockReset()
@@ -237,7 +239,8 @@ describe("PagesListClient filters", () => {
     expect(screen.queryByText(/recent update attempt/)).not.toBeInTheDocument()
   })
 
-  it("names the archive confirmation after the action", async () => {
+  it.each([true, false])("Archive includes menu copy only with live membership (%s)", async (inLiveMenu) => {
+    menuMembership.mockResolvedValue(inLiveMenu)
     snapshotResults.push({
       _id: "page-1",
       pageType: "page",
@@ -264,11 +267,10 @@ describe("PagesListClient filters", () => {
     )
     fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }))
 
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({
-      title: en.pages.list.archiveDialog.title,
-      description: en.pages.list.archiveDialog.description,
-      confirmText: "Archive",
-    })
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    const options = confirm.mock.calls[0]![0]
+    expect(options).toMatchObject({ title: en.pages.list.archiveDialog.title, confirmText: "Archive" })
+    expect(options.description.split("\n")).toEqual([en.pages.list.archiveDialog.description, ...(inLiveMenu ? [en.pages.list.archiveDialog.menuLink] : [])])
     expect(mutate).not.toHaveBeenCalled()
   })
 
@@ -454,22 +456,6 @@ describe("PagesListClient filters", () => {
     {
       locale: "en" as const,
       messages: en,
-      code: "PAGE_SOFT_DELETE_MENU_REFERENCE",
-      expected:
-        "This page is still used in a live menu. Remove the menu link, then try again.",
-      action: "Move to trash",
-    },
-    {
-      locale: "fr" as const,
-      messages: fr,
-      code: "PAGE_SOFT_DELETE_MENU_REFERENCE",
-      expected:
-        "Cette page est encore utilisée dans un menu actif. Retirez le lien du menu, puis réessayez.",
-      action: "Déplacer vers la corbeille",
-    },
-    {
-      locale: "en" as const,
-      messages: en,
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
       expected:
         "A published page still uses this one. Remove it from that page and publish the change, then try again.",
@@ -481,7 +467,7 @@ describe("PagesListClient filters", () => {
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
       expected:
         "Une page publiée utilise encore celle-ci. Retirez-la de cette page, publiez la modification, puis réessayez.",
-      action: "Déplacer vers la corbeille",
+      action: "Mettre à la corbeille",
     },
   ])("maps $code to localized plain copy", async (fixture) => {
     snapshotResults.push({
@@ -532,3 +518,8 @@ describe("PagesListClient filters", () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

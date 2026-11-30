@@ -1,10 +1,15 @@
 "use client"
 
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
+import { toFieldShape } from "@/convex/lib/richtext/shape"
+import { readPageHeading } from "@/convex/lib/contentTypes/pageHeading"
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import { marked } from "marked"
 import { generateRichTextDocument } from "@/lib/rich-text/legacy-html"
 
 export type MarkdownImportResult = {
   title: string
+  heading: string
   /** PM-JSON serialized as a string (ready to store in Convex). */
   body: string
   /** True if the first H1 was extracted as the page title. */
@@ -23,28 +28,33 @@ export function markdownToPmJson(
   markdown: string,
   fallbackTitle = ""
 ): MarkdownImportResult {
-  const trimmed = markdown.trim()
-
-  // Extract first H1 (ATX style: `# Title`) as the page title.
-  const h1Re = /^#[ \t]+(.+)$/m
-  const h1Match = trimmed.match(h1Re)
-  const title = h1Match ? h1Match[1].trim() : fallbackTitle
-  const titleExtracted = h1Match !== null
-
-  // Remove the H1 line (and any blank line immediately after it) from the body.
-  const bodyMarkdown = h1Match
-    ? trimmed.replace(/^#[ \t]+.+\n?/m, "").replace(/^\n/, "").trim()
-    : trimmed
-
-  // Markdown → HTML. `marked` is synchronous with `async: false` (the default
-  // when using `marked.parse` without await).
-  const html = marked.parse(bodyMarkdown) as string
-
-  // HTML → PM-JSON using TipTap's generateJSON with the `full` profile
-  // extensions — the same set used by the editor and validateDoc.
-  const pmDoc = generateRichTextDocument(html, "full")
-
-  return { title, body: JSON.stringify(pmDoc), titleExtracted }
+  const pmDoc = generateRichTextDocument(
+    marked.parse(markdown.trim()) as string,
+    "full"
+  )
+  // Inspect parsed top-level nodes: a # inside code or a quote is body content.
+  const index =
+    pmDoc.content?.findIndex(
+      (node) => node.type === "heading" && node.attrs?.level === 1
+    ) ?? -1
+  const node = index >= 0 ? pmDoc.content?.splice(index, 1)[0] : undefined
+  // A heading-only document leaves no body; restore the editor's canonical
+  // empty paragraph so strict validation (at least one block) still passes.
+  if (!pmDoc.content?.length) pmDoc.content = [{ type: "paragraph" }]
+  const heading = node
+    ? toFieldShape(
+        resolveFieldContract("title"),
+        JSON.stringify({ type: "doc", content: [node] })
+      ).value
+    : JSON.stringify(
+        buildPMDocForContract(fallbackTitle, { contract: "title" })
+      )
+  return {
+    title: readPageHeading({ heading }),
+    heading,
+    body: JSON.stringify(pmDoc),
+    titleExtracted: index >= 0,
+  }
 }
 
 /** Read a File object as text. */

@@ -1,5 +1,10 @@
 "use client"
 
+import type { Editor } from "@tiptap/core"
+import type { PreviewToolbarInfo } from "./rich-text-editor"
+
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
+
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import {
@@ -41,7 +46,9 @@ import {
   type FieldContract,
   type ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
-import { BlockList } from "@/components/blocks/block-list"
+import { PAGE_HEADING_HOST_OCCURRENCE } from "@/components/block-kit"
+import { PageHeadingHost } from "@/components/blocks/_shared/page-heading-host"
+import { BlockList, blocksForOutline } from "@/components/blocks/block-list"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
   parseFieldPath,
@@ -60,9 +67,15 @@ import {
   rebasePageField,
   reconcilePageFieldEcho,
   isInPlacePlainText,
+  isPreviewEditableContract,
   isPrimaryListPath,
 } from "./page-editor/lib/page-inline-draft"
-import type { PreviewInlineSession } from "./preview-inline-session"
+import {
+  applyPageHeadingCommit,
+  capturePageHeading,
+  isPageHeadingTarget,
+  type PreviewInlineSession,
+} from "./preview-inline-session"
 import {
   nextPendingClick,
   readPreviewClick,
@@ -129,7 +142,9 @@ function previewFieldSelection(
     blockId,
     fieldPath,
     ...(result?.status === "activated" ? { inlineEditing: true } : {}),
-    ...(click?.textOffset !== undefined ? { textOffset: click.textOffset } : {}),
+    ...(click?.textOffset !== undefined
+      ? { textOffset: click.textOffset }
+      : {}),
     ...(clickCount === 2 || clickCount === 3 ? { clickCount } : {}),
   }
 }
@@ -420,9 +435,9 @@ function fieldMatchFromClick(
 
 /**
  * The in-place editor a matched field host opens, or null when the field is
- * edited in the form: a title, inline or basic rich-text field, or a one-line
+ * edited in the form: a title, inline, basic or full rich-text field, or a one-line
  * plain text field ("plain"), on its own marked host and outside a primary
- * list. Full rich text, multiline text, images and list rows stay in the form.
+ * list. Multiline text, images and list rows stay in the form.
  */
 function inPlaceMode(
   block: Block,
@@ -438,7 +453,7 @@ function inPlaceMode(
   if (
     target.kind !== "richText" ||
     !profile ||
-    !["inline", "title", "basic"].includes(profile)
+    !isPreviewEditableContract(profile)
   )
     return null
   return marker === profile || (profile === "title" && marker === "inline")
@@ -446,8 +461,177 @@ function inPlaceMode(
     : null
 }
 
+const KEYBOARD_FOCUS = "data-preview-keyboard-focus"
+
+/** Whether an element has a rendered, visible box (MDN Element.checkVisibility). */
+function isRendered(node: Element) {
+  const view = node.ownerDocument.defaultView
+  let probe = node
+  // A `display: contents` host has no box of its own; its parent shows it.
+  while (probe.parentElement && view?.getComputedStyle(probe).display === "contents")
+    probe = probe.parentElement
+  if (typeof probe.checkVisibility === "function")
+    return probe.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })
+  // No checkVisibility (jsdom): `visibility` is inherited, so the host's own
+  // computed value covers a hidden ancestor.
+  return view?.getComputedStyle(probe).visibility !== "hidden"
+}
+
+const HIDDEN_FIELD = "[hidden], [inert], [aria-hidden='true']"
+
+/**
+ * A field the block does not render now, such as a closed FAQ answer, takes
+ * no entry: it cannot take focus. A block that is not rendered itself (the
+ * preview is hidden) keeps its entries, which no tab stop reaches anyway.
+ */
+function isShownField(node: HTMLElement, root: Element) {
+  const hidden = node.closest(HIDDEN_FIELD)
+  if (hidden && root.contains(hidden)) return false
+  return !isRendered(root) || isRendered(node)
+}
+
+/** A block occurrence's shown in-place field hosts in reading (DOM) order, by path. */
+function editableFieldHosts(root: Element | null | undefined) {
+  const hosts = new Map<string, HTMLElement>()
+  if (!root) return hosts
+  for (const node of root.querySelectorAll<HTMLElement>(
+    "[data-preview-field][data-preview-inline-contract]"
+  )) {
+    const path = node.dataset.previewField ?? ""
+    const marker = node.dataset.previewInlineContract
+    if (hosts.has(path) ||
+      (marker !== "plain" && !isPreviewEditableContract(marker as FieldContract)) ||
+      !isShownField(node, root)) continue
+    hosts.set(path, node)
+  }
+  return hosts
+}
+
+const entryOrder = (root: Element | null | undefined) =>
+  [...editableFieldHosts(root).keys()].join("\n")
+
+// Attribute changes that show or hide a field inside a block: a disclosure's
+// state, `open` on <details>, and the hiding attributes and classes.
+const DISCLOSURE_ATTRIBUTES = ["data-state", "open", "hidden", "inert", "aria-hidden", "class", "style"]
+
+function clearKeyboardFocus(root: Element | null | undefined) {
+  for (const node of root?.querySelectorAll(`[${KEYBOARD_FOCUS}]`) ?? [])
+    node.removeAttribute(KEYBOARD_FOCUS)
+}
+
+/**
+ * One visually hidden native button per in-place field, rendered beside the
+ * block button and outside the block's own markup, so a field inside a link,
+ * button or accordion trigger never nests interactive content. Enter or F2
+ * opens the field; Escape returns to the block button. The order follows the
+ * rendered fields, which only the committed DOM knows.
+ */
+function PreviewFieldEntries({
+  blockId,
+  targets,
+  labelFor,
+  onOpen,
+}: {
+  blockId: string
+  targets: PreviewFieldTarget[]
+  labelFor: (target: PreviewFieldTarget) => string
+  onOpen: (target: PreviewFieldTarget, element: HTMLElement) => void
+}) {
+  const host = useRef<HTMLSpanElement>(null)
+  const [order, setOrder] = useState("")
+  useLayoutEffect(() => {
+    const root = host.current?.parentElement
+    const next = entryOrder(root)
+    if (next !== order) setOrder(next)
+    // Keep the outline on the focused entry's field across renders; drop it
+    // when the entries leave (a deselected block fires no blur).
+    const active = root?.ownerDocument.activeElement
+    const path = active && host.current?.contains(active)
+      ? active.getAttribute("data-preview-keyboard-entry") : null
+    if (path) editableFieldHosts(root).get(path)?.setAttribute(KEYBOARD_FOCUS, "")
+    return () => clearKeyboardFocus(root)
+  })
+  // A block's own state can show or hide fields without a render here (an
+  // accordion opens or closes): measure again. A closing panel keeps its
+  // visibility until its transition ends, so measure then too, and when the
+  // preview width changes (responsive classes such as `hidden md:block`).
+  useEffect(() => {
+    const root = host.current?.parentElement
+    if (!root) return
+    const view = root.ownerDocument.defaultView
+    const measure = () => setOrder(entryOrder(root))
+    const observer = new MutationObserver(measure)
+    observer.observe(root, { subtree: true, attributes: true, attributeFilter: DISCLOSURE_ATTRIBUTES })
+    root.addEventListener("transitionend", measure)
+    root.addEventListener("transitioncancel", measure)
+    view?.addEventListener("resize", measure)
+    return () => {
+      observer.disconnect()
+      root.removeEventListener("transitionend", measure)
+      root.removeEventListener("transitioncancel", measure)
+      view?.removeEventListener("resize", measure)
+    }
+  }, [])
+  const field = (path: string) => editableFieldHosts(host.current?.parentElement).get(path)
+  const shown = order
+    ? order.split("\n").flatMap((path) => {
+        const target = targets.find((entry) => entry.fieldPath === path)
+        return target ? [target] : []
+      })
+    : []
+  return (
+    <span ref={host} className="contents">
+      {shown.map((target) => {
+        const path = target.fieldPath
+        const open = () => {
+          const element = field(path)
+          if (element) onOpen(target, element)
+        }
+        return (
+          <button
+            key={path}
+            type="button"
+            className="sr-only"
+            data-preview-keyboard-field=""
+            data-preview-keyboard-entry={path}
+            data-preview-field-owner={path === "page.heading" ? "page" : blockId}
+            tabIndex={0}
+            aria-label={labelFor(target)}
+            onFocus={() => {
+              clearKeyboardFocus(host.current?.parentElement)
+              const element = field(path)
+              element?.scrollIntoView?.({ block: "nearest" })
+              element?.setAttribute(KEYBOARD_FOCUS, "")
+            }}
+            onBlur={() => clearKeyboardFocus(host.current?.parentElement)}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              open()
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === "Escape") {
+                event.preventDefault()
+                event.stopPropagation()
+                host.current?.closest("[data-preview-block-occurrence]")
+                  ?.querySelector<HTMLButtonElement>("[data-preview-block-control]")
+                  ?.focus({ preventScroll: true })
+              } else if (event.key === "Enter" || event.key === "F2") {
+                event.preventDefault()
+                event.stopPropagation()
+                open()
+              }
+            }}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
 function AdminBlockPreviewZone({
-  title,
+  heading,
   blocks,
   ctx,
   selectedBlockId,
@@ -465,9 +649,10 @@ function AdminBlockPreviewZone({
   onCancel,
   onCompositionChange,
   onFlushHandleChange,
+  onActiveEditorChange,
+  onFocusToolbar,
   renderPage,
-}: {
-  title: string
+}: PageHeadingContent & {
   blocks: Block[]
   ctx: BlockRenderContext
   selectedBlockId: string | null
@@ -492,6 +677,8 @@ function AdminBlockPreviewZone({
   onCancel: () => void
   onCompositionChange: (composing: boolean) => void
   onFlushHandleChange: (flush: (() => void) | null) => void
+  onActiveEditorChange?: (editor: Editor | null, info: PreviewToolbarInfo) => void
+  onFocusToolbar?: () => void
   renderPage?: (blocks: Block[], context: BlockRenderContext) => ReactNode
 }) {
   const t = useTranslations("editor.livePreview")
@@ -501,6 +688,9 @@ function AdminBlockPreviewZone({
   const interceptedContext: BlockRenderContext = {
     ...ctx,
     previewBlock: (block, render) => {
+      // A Heading the page host renders (no opener) reuses this occurrence's
+      // activation, without block selection or block controls.
+      const pageHost = block === PAGE_HEADING_HOST_OCCURRENCE
       const index = visible.findIndex(
         (entry) => readBlock(entry).id === readBlock(block).id
       )
@@ -508,21 +698,39 @@ function AdminBlockPreviewZone({
         adminBlockMetadata(readBlock(block).type, tMetadata)?.label ??
         readBlock(block).type
       const selected = selectedBlockId === readBlock(block).id
-      const fieldTargets = previewTargetsForBlock(
-        block,
-        {
-          primary: t("primary"),
-          items: t("items"),
-        },
-        tMetadata
-      )
+      const fieldTargets = pageHost
+        ? []
+        : previewTargetsForBlock(
+            block,
+            {
+              primary: t("primary"),
+              items: t("items"),
+            },
+            tMetadata
+          )
+
+      if (
+        heading !== undefined &&
+        (pageHost ||
+          (readBlockDefinition(readBlock(block).type)?.opensPage &&
+            index === 0))
+      ) {
+        fieldTargets.push({
+          fieldPath: "page.heading",
+          label: t("pageHeading"),
+          kind: "richText",
+          value: heading,
+          profile: "title",
+          resolvedContract: resolveFieldContract("title"),
+        })
+      }
 
       function selectBlock() {
         onSelectBlock(readBlock(block).id)
       }
 
       function focusBlockFormFallback(clickCount: number) {
-        if (clickCount > 1) return
+        if (clickCount > 1 || pageHost) return
         if (onSelectBlockFallback) onSelectBlockFallback(readBlock(block).id)
         else selectBlock()
       }
@@ -533,7 +741,7 @@ function AdminBlockPreviewZone({
         click?: PreviewClickPoint
       ) {
         const target = previewFieldSelection(
-          readBlock(block).id,
+          fieldPath === "page.heading" ? "page" : readBlock(block).id,
           fieldPath,
           result,
           click
@@ -578,8 +786,7 @@ function AdminBlockPreviewZone({
               fieldPath: match.target.fieldPath,
               kind: match.target.kind,
               profile: match.target.profile ?? null,
-              marker:
-                match.element.dataset.previewInlineContract ?? null,
+              marker: match.element.dataset.previewInlineContract ?? null,
               markedField: match.element.dataset.previewField ?? null,
             }
           )
@@ -591,20 +798,68 @@ function AdminBlockPreviewZone({
           )
           return false
         }
-        const result = onBeginInlineEdit(readBlock(block).id, {
-          ...match,
-          point: click,
-        })
+        const result = onBeginInlineEdit(
+          match.target.fieldPath === "page.heading"
+            ? "page"
+            : readBlock(block).id,
+          {
+            ...match,
+            point: click,
+          }
+        )
         selectField(match.target.fieldPath, result)
         return result.status === "activated"
       }
 
+      function fieldEditLabel(fieldPath: string, label: string) {
+        if (fieldPath === "page.heading") return t("editPageHeading")
+        const positions = parseFieldPath(fieldPath)
+          .filter((part) => /^\d+$/.test(part))
+          .map((part) => Number(part) + 1)
+        return positions.length
+          ? t("editListField", { label, index: positions.join(".") })
+          : t("editField", { label })
+      }
+
+      function openField(target: PreviewFieldTarget, element: HTMLElement) {
+        const ownerId = target.fieldPath === "page.heading" ? "page" : readBlock(block).id
+        selectField(target.fieldPath, onBeginInlineEdit(ownerId, { target, element }))
+      }
+
+      // A selected block's fields, and the page Heading in any block, take
+      // their tab stops beside the block button: never inside a block's link,
+      // button or heading, whatever markup the block renders.
+      // The open field's entry leaves while its editor is open, so one control
+      // carries its name; the entries stay mounted with their measured order,
+      // so Escape finds the entry again in the same commit.
+      const entryTargets = inlineEditingEnabled
+        ? fieldTargets.filter((target) => selected || target.fieldPath === "page.heading")
+        : []
+      const entries = entryTargets.length > 0 && (
+        <PreviewFieldEntries
+          blockId={readBlock(block).id}
+          targets={entryTargets.filter((target) => !(
+            activeSession?.fieldPath === target.fieldPath &&
+            activeSession.blockId ===
+              (target.fieldPath === "page.heading" ? "page" : readBlock(block).id)
+          ))}
+          labelFor={(target) => fieldEditLabel(target.fieldPath, target.label)}
+          onOpen={openField}
+        />
+      )
+
       return (
         <div
           key={readBlock(block).id}
-          data-preview-block-occurrence
-          ref={(node) => registerBlockNode(readBlock(block).id, node)}
+          {...(pageHost ? {} : { "data-preview-block-occurrence": "" })}
+          ref={
+            pageHost
+              ? undefined
+              : (node) => registerBlockNode(readBlock(block).id, node)
+          }
           onClickCapture={(event) => {
+            if (event.target instanceof Element &&
+              event.target.closest("[data-preview-keyboard-entry]")) return
             if (process.env.NODE_ENV === "development")
               inlineActivationDiagnostic("Click reached the block", {
                 blockId: readBlock(block).id,
@@ -625,6 +880,18 @@ function AdminBlockPreviewZone({
               // the link, submits or moves the focus.
               if (event.target.closest("a, button, label"))
                 event.preventDefault()
+              return
+            }
+            // Space can activate an ancestor button after inserting text in
+            // its editor. That keyboard click targets the button, not the
+            // editor, and must not select the block's first form control.
+            if (
+              event.detail === 0 &&
+              event.target instanceof Element &&
+              event.target.closest("button")?.querySelector("[data-preview-inline-editor]")
+            ) {
+              event.preventDefault()
+              event.stopPropagation()
               return
             }
             event.preventDefault()
@@ -717,10 +984,35 @@ function AdminBlockPreviewZone({
           }}
           className={cn(
             "group relative isolate cursor-pointer transition-[box-shadow]",
+            // The field a keyboard entry focuses shows the editing outline
+            // (the in-place editor's own outline-1 outline-ring).
+            "[&_[data-preview-keyboard-focus]]:outline [&_[data-preview-keyboard-focus]]:outline-1 [&_[data-preview-keyboard-focus]]:outline-ring",
             inlineEditingEnabled && "cursor-text",
             selected && "ring-2 ring-primary/70"
           )}
         >
+          {pageHost && entries}
+          {!pageHost && (
+          <button
+            type="button"
+            data-preview-block-control
+            aria-label={t("editBlock", { label, index: index + 1 })}
+            aria-pressed={selected}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              selectBlock()
+            }}
+            className={cn(
+              "absolute top-3 left-3 z-30 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground opacity-0 shadow-sm transition-opacity outline-none",
+              "group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/60",
+              selected && "opacity-100"
+            )}
+          >
+            {label}
+          </button>
+          )}
+          {!pageHost && entries}
           {render
             ? render({
                 ...ctx,
@@ -735,14 +1027,16 @@ function AdminBlockPreviewZone({
                   const target = fieldTargets.find(
                     (entry) => entry.fieldPath === fieldPath
                   )
+                  const ownerId =
+                    fieldPath === "page.heading" ? "page" : readBlock(block).id
                   const editingThisField =
-                    activeSession?.blockId === readBlock(block).id &&
+                    activeSession?.blockId === ownerId &&
                     activeSession.fieldPath === fieldPath
                   if (!target && !editingThisField) return rendered
                   if (
                     editingThisField &&
                     PreviewInlineEditor &&
-                    ["inline", "title", "basic"].includes(contract)
+                    isPreviewEditableContract(contract)
                   ) {
                     const editor = (
                       <PreviewInlineEditor
@@ -750,17 +1044,19 @@ function AdminBlockPreviewZone({
                         fieldPath={fieldPath}
                         contract={contract}
                         resolvedContract={target?.resolvedContract}
+                        onActiveEditorChange={onActiveEditorChange}
+                        onFocusToolbar={onFocusToolbar}
                         className={
-                          contract === "basic"
+                          contract === "basic" || contract === "full"
                             ? "prose max-w-none prose-neutral dark:prose-invert"
                             : undefined
                         }
                         headingFloor={headingFloor}
                         value={activeSession.draft}
                         initialPoint={initialPoint}
-                        label={t("inlineEdit", {
-                          label: activeSession.label,
-                        })}
+                        label={fieldPath === "page.heading"
+                          ? t("inlineEdit", { label: activeSession.label })
+                          : fieldEditLabel(fieldPath, activeSession.label)}
                         onChange={onDraftChange}
                         onCancel={onCancel}
                         onCommit={onCommit}
@@ -821,7 +1117,9 @@ function AdminBlockPreviewZone({
                     // Same host, same id; the editor replaces its text only.
                     return cloneElement(
                       rendered,
-                      { "data-preview-field": normalized, ...marker },
+                      {
+                        "data-preview-field": normalized, ...marker,
+                      },
                       <PreviewInlineEditor
                         key={`${readBlock(block).id}:${normalized}`}
                         fieldPath={normalized}
@@ -829,9 +1127,7 @@ function AdminBlockPreviewZone({
                         maxLength={target?.maxLength}
                         value={activeSession.draft}
                         initialPoint={initialPoint}
-                        label={t("inlineEdit", {
-                          label: activeSession.label,
-                        })}
+                        label={fieldEditLabel(normalized, activeSession.label)}
                         onChange={onDraftChange}
                         onCancel={onCancel}
                         onCommit={onCommit}
@@ -852,24 +1148,7 @@ function AdminBlockPreviewZone({
                     : rendered,
               })
             : null}
-          <button
-            type="button"
-            data-preview-block-control
-            aria-label={t("editBlock", { label, index: index + 1 })}
-            aria-pressed={selected}
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              selectBlock()
-            }}
-            className={cn(
-              "absolute top-3 left-3 z-30 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground opacity-0 shadow-sm transition-opacity outline-none",
-              "group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/60",
-              selected && "opacity-100"
-            )}
-          >
-            {label}
-          </button>
+          {!pageHost && (
           <div
             aria-hidden={true}
             className={cn(
@@ -878,20 +1157,41 @@ function AdminBlockPreviewZone({
               selected && "opacity-100"
             )}
           />
+          )}
         </div>
       )
     },
   }
   const outline = resolvePageOutline({
-    blocks,
+    blocks: blocksForOutline(blocks, ctx),
+    pageHeading: heading,
     locale: ctx.locale,
     mode: pageHeadingModeFor("page"),
   })
-  return renderPage ? (
-    renderPage(blocks, interceptedContext)
-  ) : (
+  if (renderPage) {
+    const page = renderPage(blocks, interceptedContext)
+    // The uncontrolled Heading editor retains its host even when its text is
+    // cleared; the public host normally disappears for an empty Heading.
+    if (
+      activeSession &&
+      isPageHeadingTarget(activeSession) &&
+      isValidElement<{ content?: Record<string, unknown> }>(page) &&
+      page.props.content
+    ) {
+      return cloneElement(page, {
+        content: {
+          ...page.props.content,
+          heading: activeSession.cancellationValue,
+        },
+      })
+    }
+    return page
+  }
+  return (
     <>
-      {outline.hostRendersFallbackH1 && <h1 className="sr-only">{title}</h1>}
+      {outline.hostRendersHeading && (
+        <PageHeadingHost ctx={interceptedContext} pageHeading={heading} />
+      )}
       <BlockList blocks={blocks} ctx={interceptedContext} outline={outline} />
     </>
   )
@@ -906,13 +1206,12 @@ export function isBlockMostlyInView(
   viewportHeight: number
 ) {
   if (rect.height <= 0 || viewportHeight <= 0) return false
-  const visible =
-    Math.min(rect.bottom, viewportHeight) - Math.max(rect.top, 0)
+  const visible = Math.min(rect.bottom, viewportHeight) - Math.max(rect.top, 0)
   return visible >= Math.min(rect.height, viewportHeight) / 2
 }
 
 export function PageLivePreviewCanvas({
-  title,
+  heading,
   blocks,
   locale,
   defaultLocale,
@@ -926,11 +1225,13 @@ export function PageLivePreviewCanvas({
   onActiveEditHandleChange,
   onActiveEditChange,
   onActiveEditConflict,
+  onActiveEditorChange,
+  onFocusToolbar,
   controlledInlineEnabled,
   renderContext,
   renderPage,
   renderBlocksTransform,
-}: {
+}: PageHeadingContent & {
   title: string
   blocks: Block[]
   locale: string
@@ -948,12 +1249,44 @@ export function PageLivePreviewCanvas({
   onActiveEditHandleChange?: (handle: PreviewActiveEditHandle | null) => void
   onActiveEditChange?: (commit: PreviewInlineEditCommit | null) => void
   onActiveEditConflict?: () => void
+  onActiveEditorChange?: (editor: Editor | null, info: PreviewToolbarInfo) => void
+  onFocusToolbar?: () => void
   controlledInlineEnabled?: boolean
   renderContext?: BlockRenderContext
   renderPage?: (blocks: Block[], context: BlockRenderContext) => ReactNode
   renderBlocksTransform?: (blocks: Block[]) => Block[]
 }) {
+  const canvasHost = useRef<HTMLDivElement>(null)
+  const returnFieldFocus = useRef<{ ownerId: string; fieldPath: string } | null>(null)
   const [session, setSession] = useState<PreviewInlineSession | null>(null)
+  useLayoutEffect(() => {
+    if (session || !returnFieldFocus.current) return
+    const pending = returnFieldFocus.current
+    returnFieldFocus.current = null
+    const fields = canvasHost.current?.querySelectorAll<HTMLElement>("[data-preview-keyboard-field]")
+    const field = fields && [...fields].find((node) =>
+      node.dataset.previewFieldOwner === pending.ownerId && node.dataset.previewKeyboardEntry === pending.fieldPath)
+    field?.focus({ preventScroll: true })
+  }, [session])
+  useLayoutEffect(() => {
+    if (!controlledInlineEnabled) return
+    // Public links/buttons are presentation in this editor canvas. Only block
+    // controls, field entry points and the open TipTap island join its tab order.
+    const restore: Array<() => void> = []
+    for (const node of canvasHost.current?.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, [tabindex]"
+    ) ?? []) {
+      if (node.closest("[data-preview-inline-editor], [data-preview-inline-toolbar]") ||
+        node.matches("[data-preview-block-control], [data-preview-keyboard-field]")) continue
+      const previous = node.getAttribute("tabindex")
+      node.tabIndex = -1
+      restore.push(() => {
+        if (previous === null) node.removeAttribute("tabindex")
+        else node.setAttribute("tabindex", previous)
+      })
+    }
+    return () => { for (const reset of restore) reset() }
+  })
   // Display only parent-accepted local values over the exact lagging input.
   // A new external array immediately drops this projection. It is not a draft
   // owner: every change below must first succeed through the parent callback.
@@ -981,6 +1314,7 @@ export function PageLivePreviewCanvas({
   }
   const canonical = useRef({
     blocks,
+    heading,
     locale,
     contentEpoch,
     catalog: renderContext?.presentationCatalog?.revision ?? "",
@@ -1039,6 +1373,34 @@ export function PageLivePreviewCanvas({
     // The child root renders each accepted keystroke before the parent can echo
     // its draft. Only a new parent input may replace that local field baseline.
     const current = sessionRef.current
+    if (current && isPageHeadingTarget(current)) {
+      // A late echo of an older accepted character keeps the session's value.
+      const ownEcho =
+        inlineEditEcho !== undefined &&
+        isPageHeadingTarget(inlineEditEcho) &&
+        inlineEditEcho.inlineSessionId === current.inlineSessionId &&
+        inlineEditEcho.value === heading
+      canonical.current = {
+        blocks,
+        heading: ownEcho ? current.fieldBinding?.lastApplied : heading,
+        locale,
+        contentEpoch,
+        catalog: ctx.presentationCatalog?.revision ?? "",
+      }
+      const accepted = applyPageHeadingCommit(
+        canonical.current.heading,
+        locale,
+        { ...current, value: current.draft },
+        contentEpoch,
+        canonical.current.catalog
+      )
+      if (accepted === null) {
+        if (!composing.current && current.draft === current.cancellationValue)
+          leaveFromEffect()
+        else markConflict()
+      }
+      return
+    }
     const reconciled =
       current && !conflict.current
         ? reconcilePageFieldEcho(
@@ -1054,6 +1416,7 @@ export function PageLivePreviewCanvas({
     if (reconciled) setProjection({ input: blocks, blocks: reconciled })
     canonical.current = {
       blocks: baseline,
+      heading,
       locale,
       contentEpoch,
       catalog: ctx.presentationCatalog?.revision ?? "",
@@ -1109,6 +1472,7 @@ export function PageLivePreviewCanvas({
     // A same-field external change never overwrites the uncontrolled island.
   }, [
     blocks,
+    heading,
     locale,
     contentEpoch,
     ctx.presentationCatalog?.revision,
@@ -1239,6 +1603,33 @@ export function PageLivePreviewCanvas({
     match: PreviewFieldMatch
   ): PreviewInlineActivationResult {
     const current = canonical.current
+    if (blockId === "page" && match.target.fieldPath === "page.heading") {
+      if (!enabled || composing.current || conflict.current)
+        return { status: "refused", reason: "begin" }
+      if (sessionRef.current && isPageHeadingTarget(sessionRef.current))
+        return { status: "activated" }
+      const binding = capturePageHeading(
+        current.heading,
+        current.locale,
+        current.contentEpoch,
+        current.catalog
+      )
+      if (!binding || binding.value !== match.target.value)
+        return { status: "refused", reason: "capture" }
+      pendingClick.current = match.point
+      setInitialPoint(match.point)
+      conflict.current = false
+      endRequested.current = false
+      report({
+        ...binding,
+        inlineSessionId: crypto.randomUUID(),
+        draft: binding.value,
+        cancellationValue: binding.value,
+        label: match.target.label,
+      })
+      ensureInlineEditor()
+      return { status: "activated" }
+    }
     const targetBlock = current.blocks.find(
       (block) => readBlock(block).id === blockId
     )
@@ -1257,7 +1648,10 @@ export function PageLivePreviewCanvas({
       // A later click of a double or triple click that lands while the editor
       // mounts raises its pending click count; a mounted editor ignores it.
       if (match.point) {
-        pendingClick.current = nextPendingClick(pendingClick.current, match.point)
+        pendingClick.current = nextPendingClick(
+          pendingClick.current,
+          match.point
+        )
         setInitialPoint(pendingClick.current)
       }
       return { status: "activated" }
@@ -1335,6 +1729,32 @@ export function PageLivePreviewCanvas({
     sessionRef.current = next
     setSession(next)
     const base = canonical.current
+    if (isPageHeadingTarget(current)) {
+      const commit = { ...next, value, composing: composing.current }
+      const accepted =
+        !conflict.current &&
+        applyPageHeadingCommit(
+          base.heading,
+          base.locale,
+          commit,
+          base.contentEpoch,
+          base.catalog
+        )
+      if (
+        accepted === false ||
+        accepted === null ||
+        callbacks.current.onInlineEditCommit(commit) === false
+      ) {
+        markConflict()
+        return
+      }
+      canonical.current = { ...base, heading: accepted }
+      report({
+        ...next,
+        fieldBinding: { ...commit.fieldBinding!, lastApplied: accepted },
+      })
+      return
+    }
     const commit = rebasePageField(
       base.blocks,
       base.locale,
@@ -1385,40 +1805,54 @@ export function PageLivePreviewCanvas({
     renderBlocksTransform ? renderBlocksTransform(shown) : shown
   )
   return (
-    <AdminBlockPreviewZone
-      title={title}
-      blocks={renderBlocks}
-      ctx={ctx}
-      selectedBlockId={selectedBlockId}
-      onSelectBlock={onSelectBlock}
-      onSelectBlockFallback={onSelectBlockFallback}
-      onSelectField={onSelectField}
-      inlineEditingEnabled={enabled}
-      onBeginInlineEdit={begin}
-      registerBlockNode={(id, node) => {
-        if (node) blockRefs.current?.set(id, node)
-        else blockRefs.current?.delete(id)
-      }}
-      activeSession={session}
-      inlineEditor={inlineEditor}
-      initialPoint={initialPoint}
-      onDraftChange={change}
-      onCommit={leave}
-      onCancel={leave}
-      onCompositionChange={(value) => {
-        composing.current = value
-        report(sessionRef.current)
-        if (!value && endRequested.current) {
-          // Custom DOM handlers run before ProseMirror clears composing and
-          // flushes its pending DOM records. Finish in the next task, after
-          // those microtasks; a discarded/replaced session cancels the request.
-          setTimeout(() => {
-            if (endRequested.current) finishSession()
-          }, 0)
+    <div className="contents" ref={canvasHost}>
+      <AdminBlockPreviewZone
+        heading={
+          session && isPageHeadingTarget(session)
+            ? session.cancellationValue
+            : heading
         }
-      }}
-      onFlushHandleChange={bindFlush}
-      renderPage={renderPage}
-    />
+        blocks={renderBlocks}
+        ctx={ctx}
+        selectedBlockId={selectedBlockId}
+        onSelectBlock={onSelectBlock}
+        onSelectBlockFallback={onSelectBlockFallback}
+        onSelectField={onSelectField}
+        inlineEditingEnabled={enabled}
+        onBeginInlineEdit={begin}
+        registerBlockNode={(id, node) => {
+          if (node) blockRefs.current?.set(id, node)
+          else blockRefs.current?.delete(id)
+        }}
+        activeSession={session}
+        inlineEditor={inlineEditor}
+        initialPoint={initialPoint}
+        onDraftChange={change}
+        onCommit={leave}
+        onCancel={() => {
+          const current = sessionRef.current
+          if (!current || composing.current) return
+          returnFieldFocus.current = { ownerId: current.blockId, fieldPath: current.fieldPath }
+          if (conflict.current) leave()
+          else finishSession()
+        }}
+        onCompositionChange={(value) => {
+          composing.current = value
+          report(sessionRef.current)
+          if (!value && endRequested.current) {
+            // Custom DOM handlers run before ProseMirror clears composing and
+            // flushes its pending DOM records. Finish in the next task, after
+            // those microtasks; a discarded/replaced session cancels the request.
+            setTimeout(() => {
+              if (endRequested.current) finishSession()
+            }, 0)
+          }
+        }}
+        onFlushHandleChange={bindFlush}
+        onActiveEditorChange={onActiveEditorChange}
+        onFocusToolbar={onFocusToolbar}
+        renderPage={renderPage}
+      />
+    </div>
   )
 }

@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import {
   CONTENT_TYPES,
+  contentTypeDefs,
   REGISTERED_CONTENT_TYPES,
   isActiveContentType,
 } from "@/convex/lib/contentTypes"
@@ -10,6 +11,7 @@ import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import {
   adminContentTypeDetail,
+  adminContentTypeCapabilities,
   adminContentTypePluralMessageKey,
   adminContentTypeSingularMessageKey,
   adminContentTypes,
@@ -25,6 +27,13 @@ const nonRoutableType = CONTENT_TYPES.find(
 )
 
 describe("admin content-type projections", () => {
+  test("projects AI creation eligibility from every descriptor", () => {
+    for (const type of CONTENT_TYPES) {
+      expect(adminContentTypeCapabilities(type).aiPageCreation).toBe(
+        contentTypeDefs[type].capabilities.aiPageCreation
+      )
+    }
+  })
   test("enumerates the active catalog and exposes client-safe detail", () => {
     const summaries = adminContentTypes()
     const page = adminContentTypeDetail("page")

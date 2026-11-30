@@ -5,7 +5,7 @@ import { useMutation, useQueries } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import { ConvexError } from "convex/values"
 import { useLocale, useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { Check, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { Button } from "@/components/ui/button"
@@ -70,7 +70,7 @@ export function TranslationReview({
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
-  if (result === undefined || result instanceof Error) return null
+  if (result === undefined || result instanceof Error || result.closed) return null
   const target = (result.targetLocale ?? job.targetLocale ?? job.locale) as Locale
   const source = result.sourceLocale ?? job.sourceLocale ?? ""
   const targetName = languageName(target)

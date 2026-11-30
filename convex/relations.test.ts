@@ -105,6 +105,7 @@ describe.runIf(isActiveContentType("post"))("reference-card queries surface post
       locale: "en",
     })
     expect(card?.featured).toBe(false)
+    expect(card?.address).toBe("plain-post")
   })
 })
 

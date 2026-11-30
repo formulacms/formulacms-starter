@@ -1,3 +1,4 @@
+import { blockProfile } from "@/test-utils/block-profile"
 import { StrictMode, useImperativeHandle, useState, type Ref } from "react"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { Editor } from "@tiptap/core"
@@ -13,7 +14,18 @@ import { render } from "@/test-utils/admin-i18n"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import type { FieldGenerate } from "./fields/field-editor"
-import { RichTextEditor } from "./rich-text-editor"
+import { RichTextEditor, Toolbar, previewToolbarRules } from "./rich-text-editor"
+import { PreviewInlineEditor } from "./preview-inline-editor"
+import { selectedHeadingLevel } from "./preview-inline-headings"
+import { Editor as TiptapEditor } from "@tiptap/core"
+import { UndoRedo } from "@tiptap/extensions/undo-redo"
+import { extensionsForContract } from "@/lib/rich-text/extensions"
+import { HeadingInput } from "./page-editor/components/heading-input"
+import en from "@/messages/admin/en.json"
+import fr from "@/messages/admin/fr.json"
+import { sameDraftSnapshot, snapshotForDraft } from "./page-editor/lib/recovery"
+import { createSampleBlock } from "@/lib/blocks/sample"
+import type { Block } from "@/convex/lib/blocks"
 import { placeRichTextCaret, registerRichTextCaret } from "./rich-text-caret"
 
 // The real lookup table, observed: registration must not churn on re-renders.
@@ -337,6 +349,49 @@ async function mountTitle(contract?: "title", profile: "inline" | "basic" = "inl
   const editor = (surface as HTMLElement & { editor: Editor }).editor
   return { surface, editor, emitted }
 }
+
+test.each(["en", "fr"] as const)(
+  "page Heading has a visible matching label and compact shared editor (%s)",
+  async (locale) => {
+    const label = { en, fr }[locale].editor.page.pageTitle
+    render(
+      <ConfirmProvider>
+        <HeadingInput
+          label={label}
+          value=""
+          locale={locale}
+          invalid
+          describedBy="publish-reason"
+          onChange={() => {}}
+        />
+        <p id="publish-reason">{label}</p>
+      </ConfirmProvider>,
+      { locale }
+    )
+    const surface = await screen.findByRole("textbox", { name: label })
+    const marker = screen.getByText("*")
+    expect(marker).toHaveAttribute("aria-hidden", "true")
+    expect(marker.parentElement).toBeVisible()
+    expect(marker.parentElement).toHaveTextContent(`${label} *`)
+    expect(surface).toHaveAccessibleName(label)
+    expect(surface).toHaveAttribute("aria-invalid", "true")
+    expect(surface).toHaveAttribute("aria-describedby", "publish-reason")
+    expect(surface).toHaveClass("min-h-11", "text-xl", "font-semibold", "[&_p]:my-0")
+    expect(surface).not.toHaveClass("min-h-[8rem]")
+    expect(surface).toHaveAttribute("aria-multiline", "false")
+    expect(screen.getByRole("button", { name: /^(Bold|Gras)/ })).toBeVisible()
+  }
+)
+
+test.each(["title", undefined] as const)(
+  "only title-contract editors use a one-line minimum (%s)",
+  async (contract) => {
+    const { surface } = await mountTitle(contract)
+    expect(surface.classList.contains("min-h-[8rem]")).toBe(contract !== "title")
+    expect(surface.classList.contains("min-h-11")).toBe(contract === "title")
+    expect(surface).not.toHaveClass("text-xl", "font-semibold")
+  }
+)
 
 test("title field: Enter, Shift+Enter and Mod+Enter insert nothing", async () => {
   const { surface, editor, emitted } = await mountTitle("title")
@@ -841,3 +896,251 @@ test("the caret handler registers once per editor, not on every re-render", asyn
     )
   expect(register).toHaveBeenCalledOnce()
 })
+
+test.each([
+  ["fr", "« Un lieu accueillant »"],
+  ["en", "“A welcoming place”"],
+] as const)("%s form and preview blockquotes share prose without changing owner punctuation", async (locale, text) => {
+  const value = JSON.stringify({ type: "doc", content: [{
+    type: "blockquote", content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  }] })
+  const form = render(<ConfirmProvider><RichTextEditor
+    value={value} profile="full" onChange={vi.fn()}
+  /></ConfirmProvider>, { locale })
+  const formSurface = await form.findByRole("textbox")
+  expect(formSurface).toHaveClass("prose")
+  expect(formSurface.querySelector("blockquote")?.textContent).toBe(text)
+  const preview = render(<PreviewInlineEditor
+    value={value} contract="full" fieldPath="primary.body" label="Body" className="prose"
+    onChange={vi.fn()} onCancel={vi.fn()} onCommit={vi.fn()} onCompositionChange={vi.fn()}
+  />, { locale })
+  const previewSurface = preview.container.querySelector("[contenteditable]")!
+  expect(previewSurface).toHaveClass("prose")
+  expect(previewSurface.querySelector("blockquote")?.textContent).toBe(text)
+  preview.unmount()
+  form.unmount()
+})
+
+// P12: a restored document is still an edited document. Compare the actual
+// preview flush with the actual form's emissions, including link defaults.
+test.each(
+  (["title", "inline", "basic", "full"] as const).flatMap((contract) =>
+    (["untouched", "type then undo", "mark then undo"] as const).map((sequence) =>
+      ({ contract, sequence })
+    )
+  )
+)("$contract preview flush matches the form after $sequence", blockProfile(["features-icon-grid", "faq-simple", "rich-text-body"]), async ({ contract, sequence }) => {
+  const value = JSON.stringify({
+    type: "doc",
+    content: [{
+      type: contract === "title" ? "heading" : "paragraph",
+      ...(contract === "title" ? { attrs: { level: 2 } } : {}),
+      content: [{
+        type: "text", text: "Linked words",
+        marks: contract === "title"
+          ? [{ type: "italic" }]
+          : [{ type: "link", attrs: { href: "https://example.com" } }],
+      }],
+    }],
+  })
+  const formChange = vi.fn()
+  const previewChange = vi.fn()
+  let flush: (() => void) | null = null
+  // The title form's consumer shapes its paragraph editor output into a
+  // heading; exercise HeadingInput rather than inventing a second adapter.
+  const form = render(<ConfirmProvider>{contract === "title" ? (
+    <HeadingInput value={value} label="Title" onChange={formChange} />
+  ) : (
+    <RichTextEditor value={value} profile={contract} contract={contract} onChange={formChange} />
+  )}</ConfirmProvider>)
+  const formSurface = await form.findByRole("textbox")
+  const formEditor = (formSurface as HTMLElement & { editor: Editor }).editor
+  const preview = render(<PreviewInlineEditor
+    value={value} contract={contract} fieldPath="primary.content" label="Preview content"
+    onChange={previewChange} onCancel={vi.fn()} onCommit={vi.fn()}
+    onCompositionChange={vi.fn()}
+    onFlushHandleChange={(next) => { flush = next }}
+  />)
+  const previewSurface = preview.container.querySelector<HTMLElement>("[contenteditable]")!
+  const previewEditor = (previewSurface as HTMLElement & { editor: Editor }).editor
+  // Exercise the page's actual dirty comparison, not a byte-equality proxy.
+  // The same occurrences must survive every edit/undo comparison.
+  const sample = createSampleBlock("features-icon-grid")
+  const faq = createSampleBlock("faq-simple")
+  const body = createSampleBlock("rich-text-body")
+  const dirtySnapshot = (fieldValue: string) => {
+    const blocks: Block[] = contract === "title"
+      ? [{ ...sample, primary: { ...sample.primary, heading: fieldValue } }]
+      : contract === "inline"
+        ? [{ ...faq, primary: { ...faq.primary, body: fieldValue } }]
+        : contract === "basic"
+          ? [{ ...sample, primary: { ...sample.primary, body: fieldValue } }]
+          : [{ ...body, primary: { body: fieldValue } }]
+    return snapshotForDraft({
+      title: "Page", slug: "page", pageType: "landing-page", parentId: "",
+      authorIds: [], tags: [], metaTitle: "", metaDescription: "", blocks,
+      sharedFieldValues: {}, localizedFieldValues: {},
+      seoNoIndex: false, seoNoFollow: false, seoOgTitle: "", seoOgDescription: "", seoOgImage: "",
+    })
+  }
+  const baseline = dirtySnapshot(value)
+  expect(dirtySnapshot(value)).toBe(baseline)
+  const replacedOccurrence = JSON.parse(baseline)
+  replacedOccurrence.blocks[0].id += "-replacement"
+  expect(sameDraftSnapshot(baseline, JSON.stringify(replacedOccurrence))).toBe(false)
+  if (sequence === "untouched") {
+    // Selection-only transactions must not count as editing the document.
+    act(() => previewEditor.commands.setTextSelection({ from: 1, to: 7 }))
+    expect(formChange).not.toHaveBeenCalled()
+  } else {
+    for (const editor of [formEditor, previewEditor]) {
+      act(() => {
+        if (sequence === "type then undo")
+          editor.commands.insertContentAt(1, "X")
+        else
+          editor.chain().setTextSelection({ from: 1, to: 7 }).toggleBold().run()
+      })
+      const changes = editor === formEditor ? formChange : previewChange
+      expect(sameDraftSnapshot(baseline, dirtySnapshot(changes.mock.calls.at(-1)![0]))).toBe(false)
+      act(() => { expect(editor.commands.undo()).toBe(true) })
+      expect(sameDraftSnapshot(baseline, dirtySnapshot(changes.mock.calls.at(-1)![0]))).toBe(true)
+      expect(editor.state.doc.textContent).toBe("Linked words")
+    }
+    expect(formChange).toHaveBeenCalled()
+  }
+  act(() => flush?.())
+  expect(sameDraftSnapshot(baseline, dirtySnapshot(previewChange.mock.calls.at(-1)![0]))).toBe(true)
+  expect(previewChange.mock.calls.at(-1)?.[0]).toBe(
+    sequence === "untouched" ? value : formChange.mock.calls.at(-1)?.[0]
+  )
+  preview.unmount()
+  form.unmount()
+})
+
+// Preview adapts the shared toolbar at our contract/schema seam.
+test("preview buttons intersect field rules and mounted schema", () => {
+  const editor = new TiptapEditor({ extensions: extensionsForContract("inline") })
+  try {
+    const resolvedContract = resolveFieldContract("full")
+    const rules = previewToolbarRules(editor, { contract: "full", resolvedContract, headingFloor: 2 })
+    expect(rules.marks.has("bold")).toBe(true)
+    expect(rules.marks.has("code")).toBe(false)
+    expect(rules.marks.has("link")).toBe(false)
+    expect(rules.nodes.has("heading")).toBe(false)
+    const narrowed = previewToolbarRules(editor, { contract: "inline", headingFloor: 2,
+      resolvedContract: { ...resolvedContract, spec: { ...resolvedContract.spec, marks: new Set(["italic"]) } } })
+    expect([...narrowed.marks]).toEqual(["italic"])
+    expect(previewToolbarRules(editor, { contract: "title", headingFloor: 2 }).nodes.has("heading")).toBe(false)
+  } finally { editor.destroy() }
+})
+
+test.each([
+  ["a body without headings", "<p>Target</p>", "H2"],
+  ["a mixed-rank body", "<h2>Root</h2><h4>Deep</h4><p>Target</p>", "H3"],
+] as const)("preview heading glyphs predict the result in %s", async (_name, content, subheading) => {
+  const element = document.createElement("div")
+  document.body.append(element)
+  const editor = new TiptapEditor({ element, extensions: extensionsForContract("full"), content })
+  try {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    const view = render(<Toolbar editor={editor} preview={{ contract: "full", headingFloor: 2 }} />)
+    const glyph = (name: string) => view.getByRole("button", { name }).querySelector("[data-heading-glyph]")
+    expect(glyph("Heading")).toHaveAttribute("data-heading-glyph", "H2")
+    expect(glyph("Subheading")).toHaveAttribute("data-heading-glyph", subheading)
+    await act(async () => { fireEvent.click(view.getByRole("button", { name: "Subheading" })) })
+    expect(`H${selectedHeadingLevel(editor.state, 2)}`).toBe(subheading)
+    // The selected command now removes the heading; predict the paragraph too.
+    expect(glyph("Subheading")).toHaveAttribute("data-heading-glyph", "P")
+    await act(async () => { fireEvent.click(view.getByRole("button", { name: "Heading" })) })
+    expect(selectedHeadingLevel(editor.state, 2)).toBe(2)
+    expect(glyph("Heading")).toHaveAttribute("data-heading-glyph", "P")
+    view.unmount()
+  } finally { editor.destroy(); element.remove() }
+})
+
+test("preview headings are relative and Escape returns the unchanged selection", async () => {
+  const element = document.createElement("div")
+  document.body.append(element)
+  const editor = new TiptapEditor({ element, extensions: [...extensionsForContract("basic"), UndoRedo], content: "<p>Selected words</p>" })
+  try {
+    editor.commands.setTextSelection({ from: 1, to: 9 })
+    const view = render(<Toolbar editor={editor} preview={{ contract: "basic", headingFloor: 4 }} />)
+    const toolbar = view.getByRole("toolbar", { name: "Text formatting" })
+    expect(toolbar).toHaveAttribute("lang", "en")
+    expect(view.queryByRole("button", { name: "Heading 2" })).toBeNull()
+    // Either rank, when alone in the body, projects to its heading floor.
+    expect(view.getByRole("button", { name: "Heading" }).querySelector("[data-heading-glyph]")).toHaveAttribute("data-heading-glyph", "H4")
+    expect(view.getByRole("button", { name: "Subheading" }).querySelector("[data-heading-glyph]")).toHaveAttribute("data-heading-glyph", "H4")
+    await act(async () => { fireEvent.click(view.getByRole("button", { name: "Heading" })) })
+    expect(editor.getAttributes("heading").level).toBe(2)
+    await act(async () => { fireEvent.click(view.getByRole("button", { name: "Subheading" })) })
+    expect(editor.getAttributes("heading").level).toBe(3)
+    const focus = vi.spyOn(editor.view, "focus")
+    const scrollingFocus = vi.fn()
+    const commands = editor.commands
+    vi.spyOn(editor, "commands", "get").mockReturnValue({ ...commands, focus: scrollingFocus })
+    for (const name of ["Bold", "Strikethrough", "Undo", "Redo"]) {
+      focus.mockClear()
+      await act(async () => { fireEvent.click(view.getByRole("button", { name: new RegExp(`^${name}`) })) })
+      expect(focus).toHaveBeenCalledWith()
+    }
+    await act(async () => { fireEvent.keyDown(toolbar, { key: "Escape" }) })
+    expect(focus).toHaveBeenCalledWith()
+    expect(scrollingFocus).not.toHaveBeenCalled()
+    expect({ from: editor.state.selection.from, to: editor.state.selection.to }).toEqual({ from: 1, to: 9 })
+    expect(view.queryByRole("button", { name: "Link" })).toBeNull()
+    view.unmount()
+  } finally { editor.destroy(); element.remove() }
+})
+
+test("preview toolbar buttons outline focus independently of focus-visible; form buttons stay unchanged", () => {
+  const editor = new TiptapEditor({ extensions: extensionsForContract("inline") })
+  const focusClasses = [
+    "focus:outline-2",
+    "focus:outline-offset-1",
+    "focus:outline-ring",
+    "focus:outline-solid",
+  ]
+  const view = render(
+    <Toolbar editor={editor} profile="inline" contract="title" preview={{ contract: "title", headingFloor: 2 }} />
+  )
+  try {
+    expect(view.getByRole("button", { name: "Undo" })).toHaveClass(...focusClasses)
+    view.rerender(<Toolbar editor={editor} profile="inline" contract="title" />)
+    for (const className of focusClasses) {
+      expect(view.getByRole("button", { name: "Undo" })).not.toHaveClass(className)
+    }
+  } finally {
+    view.unmount()
+    editor.destroy()
+  }
+})
+
+test.each(["title", "inline", "basic", "full"] as const)(
+  "preview toolbar follows the %s field rules without link, media or table controls",
+  (contract) => {
+    const editor = new TiptapEditor({ extensions: extensionsForContract(contract) })
+    const view = render(<Toolbar editor={editor} preview={{ contract, headingFloor: 2 }} />)
+    try {
+      expect(view.getByRole("button", { name: /^Bold/ })).toBeInTheDocument()
+      expect(view.getByRole("button", { name: /^Strikethrough/ })).toBeInTheDocument()
+      expect(!!view.queryByRole("button", { name: "Heading" })).toBe(contract === "basic" || contract === "full")
+      expect(!!view.queryByRole("button", { name: "Code block" })).toBe(contract === "full")
+      expect(!!view.queryByRole("button", { name: /^Blockquote/ })).toBe(contract === "full")
+      for (const name of [/^Link/, /^Image/, /^Table/, /^Horizontal rule/])
+        expect(view.queryByRole("button", { name })).toBeNull()
+      if (contract === "full") {
+        const resolvedContract = resolveFieldContract("full")
+        view.rerender(<Toolbar editor={editor} preview={{ contract, headingFloor: 2,
+          resolvedContract: { ...resolvedContract, spec: { ...resolvedContract.spec,
+            nodes: new Set(["doc", "paragraph", "text"]), marks: new Set(["italic"]),
+          } },
+        }} />)
+        expect(view.queryByRole("button", { name: /^Bold/ })).toBeNull()
+        expect(view.queryByRole("button", { name: "Code block" })).toBeNull()
+        expect(view.queryByRole("button", { name: "Heading" })).toBeNull()
+        expect(view.getByRole("button", { name: /^Italic/ })).toBeInTheDocument()
+      }
+    } finally { view.unmount(); editor.destroy() }
+  }
+)

@@ -172,7 +172,7 @@ describe("actual emitted source block profile", () => {
     const hasHero = new Set<string>(REGISTERED_BLOCK_TYPES).has(
       "hero-with-image"
     )
-    expect(catalog.entries.some(({ id }) => id === "centered")).toBe(hasHero)
+    expect(catalog.entries.every(({ id }) => id === "default")).toBe(true)
     expect(
       queryReturnSchema(getPresentationCatalog).includes(
         '"value":"hero-with-image"'

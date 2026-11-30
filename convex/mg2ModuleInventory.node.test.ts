@@ -9,6 +9,7 @@ export const C6_INVENTORY = {
     effective: "core module state",
     preview: "Apply lifecycle",
     commit: "Apply lifecycle",
+    publicBlockAvailability: "public block availability",
   },
   "convex/cms/multilingual.ts": {
     getMultilingualState: "core language/F09",
@@ -122,7 +123,7 @@ for (const [file, classified] of Object.entries(C6_INVENTORY)) {
     const actual = registrations(file)
     expect(Object.keys(actual).sort()).toEqual(Object.keys(classified).sort())
     for (const [name, category] of Object.entries(classified)) {
-      if (category.startsWith("core") || category === "public RG9") {
+      if (category.startsWith("core") || category.startsWith("public")) {
         expect(actual[name]).not.toContain("requireOwnerAndOptionalModule(")
         expect(actual[name]).not.toContain("canRunMultilingualStep(")
       }

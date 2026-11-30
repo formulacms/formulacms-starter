@@ -1,3 +1,4 @@
+import { assistantRecovery, apiConnectionWord } from "../../lib/assistant-readiness"
 import { accountingOperation } from "../../lib/ai/accounting-contract"
 import type { GenerationAccounting } from "../../lib/ai/accounting-contract"
 import type { Doc } from "../_generated/dataModel"
@@ -10,10 +11,11 @@ import {
 import {
   resolveAssistantInstructions,
   ASSISTANT_IDS,
+  ASSISTANT_AGENT,
   ASSISTANT_PROFILES,
   assistantForProfile,
   type AssistantId,
-  prependAssistantInstructions,
+  assistantInstructionsForProfile,
   validateApiModelTuple,
   tupleSupportsTaskProfile,
 } from "../../lib/ai/task-profiles"
@@ -25,7 +27,6 @@ import {
   AI_CONNECTION_ORDER,
   hasLegacyModelConfigured,
   resolveAssistantConfiguration,
-  type AiSettingsStatus,
   type AiSettingsConfiguration,
 } from "./aiConfig"
 import { internal } from "../_generated/api"
@@ -62,39 +63,9 @@ import {
   type TaskDefaults,
 } from "./aiConfig"
 
-export const AI_PROVIDER_ENV = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  openai: "OPENAI_API_KEY",
-} as const
-
-export function runtimeProviderKey(provider: ApiProvider): string | undefined {
-  return env[AI_PROVIDER_ENV[provider]]?.trim() || undefined
-}
-
-/** Current credentials and their fingerprint-matched health, within the caller's transaction. */
-export async function readRuntimeProviderConnection(
-  ctx: QueryCtx | MutationCtx,
-  provider: ApiProvider
-): Promise<AiSettingsStatus["connections"][number]> {
-  const envVar = AI_PROVIDER_ENV[provider]
-  const key = runtimeProviderKey(provider)
-  if (!key) return { provider, envVar, state: "missing" }
-  const fingerprint = await hashOwnerClaim(key)
-  const health = await ctx.db
-    .query("aiProviderHealth")
-    .withIndex("by_provider", (q) => q.eq("provider", provider))
-    .unique()
-  if (!health || health.keyFingerprint !== fingerprint) {
-    return { provider, envVar, state: "connected" }
-  }
-  return {
-    provider,
-    envVar,
-    state: health.state === "ok" ? "connected" : health.state,
-    observedAt: health.observedAt,
-  }
-}
+export { AI_PROVIDER_ENV, runtimeProviderKey, readRuntimeProviderConnection } from "./providerConnection"
+import { runtimeProviderKey, readRuntimeProviderConnection, providerUrlOverride } from "./providerConnection"
+import { providerBaseUrl } from "../../lib/ai/provider-url"
 
 /** No module-state read here: the caller supplies its already-read enabled ids. */
 export async function resolveAiSettingsStatus(
@@ -112,12 +83,6 @@ export async function resolveAiSettingsStatus(
     await readLegacyModelAssistants(ctx, settings)
   )
 }
-
-const ASSISTANT_AGENT = {
-  writing: "content",
-  translation: "translation",
-  help: "help-assistant",
-} as const satisfies Record<AssistantId, string>
 
 /** Assistants for which the owner configured a legacy OpenRouter model: an
  * agent model, the site default model, or the Convex env `CMS_AI_MODEL`. */
@@ -162,7 +127,7 @@ export async function requireAiTranslationModule(
  */
 export async function assertAssistantNotOnLocalTool(
   ctx: QueryCtx | MutationCtx,
-  assistant: "writing" | "translation"
+  assistant: "pageCreator" | "writing" | "translation"
 ): Promise<void> {
   const settings = await ctx.db.query("siteSettings").first()
   if (settings?.aiRuntime?.assistants?.[assistant]?.localTool === true) {
@@ -178,7 +143,7 @@ export async function resolveRuntimeAssistant(
 ): Promise<RuntimeAssistant> {
   const id = assistantForProfile(profile)
   if (!id) throw new Error("No assistant owns this task profile.")
-  if (id === "writing" || id === "translation") {
+  if (id === "pageCreator" || id === "writing" || id === "translation") {
     await assertAssistantNotOnLocalTool(ctx, id)
   }
   const { enabledModuleIds } = await readModuleState(ctx)
@@ -206,7 +171,10 @@ export async function resolveRuntimeAssistant(
       retryable: false,
       nextAction: refused ? "authenticate-provider" : "configure-provider",
     }
-    throw new ConvexError(error as unknown as Value)
+    const connection = status.connections.find((entry) => entry.provider === assistant.provider)
+    const recovery = assistantRecovery({ assistant: id, provider: assistant.provider, word: apiConnectionWord(connection), providerRequired: assistant.providerRequired,
+      modelRequired: !assistant.tuple })
+    throw new ConvexError({ ...error, recovery } as unknown as Value)
   }
   const settings = await ctx.db.query("siteSettings").first()
   return composeRuntimeAssistant(
@@ -245,11 +213,12 @@ export function composeRuntimeAssistant(
 export function selectionRefusal(
   provider: ApiProvider,
   model: string,
-  phase: WorkflowPhase
+  phase: WorkflowPhase,
+  unavailable = false
 ): ConvexError<Value> {
   const error: SafeGenerationError = {
-    category: "UNSUPPORTED_CAPABILITY",
-    message: "The assistant's model does not support this task.",
+    category: unavailable ? "MODEL_UNAVAILABLE" : "UNSUPPORTED_CAPABILITY",
+    message: unavailable ? "This model is no longer available." : "The assistant's model does not support this task.",
     selected: { lane: "runtime", provider, model },
     attempts: 0,
     phase,
@@ -267,6 +236,10 @@ export function resolveAssistantRuntimeTuple(
     "profile" | "phase" | "providerDefaults" | "taskDefaults" | "modelOverrides" | "catalog"
   > & { legacyModelId?: string; now?: number }
 ): Readonly<ApiModelTuple> {
+  const saved = assistant.tuple ?? (!assistant.legacy ? savedRuntimeSelection({ ...options, provider: assistant.provider })?.tuple : undefined)
+  if (saved && options.catalog?.get(assistant.provider, saved.model)?.listed === "absent") {
+    throw selectionRefusal(assistant.provider, saved.model, options.phase, true)
+  }
   if (assistant.tuple) {
     let tuple: Readonly<ApiModelTuple> | undefined
     try {
@@ -365,6 +338,7 @@ export function createRuntimeOpenRouterAdapter() {
   if (!apiKey) return null
   return createOpenRouterGenerationAdapter({
     apiKey,
+    baseURL: providerBaseUrl("openrouter", providerUrlOverride()),
     appName: "formulacms",
     appUrl: "https://github.com/formulacms",
   })
@@ -373,13 +347,13 @@ export function createRuntimeOpenRouterAdapter() {
 export function createRuntimeAnthropicAdapter() {
   const apiKey = env.ANTHROPIC_API_KEY?.trim()
   if (!apiKey) return null
-  return createAnthropicGenerationAdapter({ apiKey })
+  return createAnthropicGenerationAdapter({ apiKey, baseURL: providerBaseUrl("anthropic", providerUrlOverride()) })
 }
 
 export function createRuntimeOpenAIAdapter() {
   const apiKey = env.OPENAI_API_KEY?.trim()
   if (!apiKey) return null
-  return createOpenAIGenerationAdapter({ apiKey })
+  return createOpenAIGenerationAdapter({ apiKey, baseURL: providerBaseUrl("openai", providerUrlOverride()) })
 }
 
 function runtimeAdapter(provider: ApiProvider): ApiGenerationAdapter | null {
@@ -533,14 +507,16 @@ export async function generateRuntimeText(
     instructions:
       options.instructions === undefined
         ? undefined
-        : prependAssistantInstructions(
+        : assistantInstructionsForProfile(
+            options.profile,
             options.assistant?.instructions,
             options.instructions
           ),
     system:
       options.system === undefined
         ? undefined
-        : prependAssistantInstructions(
+        : assistantInstructionsForProfile(
+            options.profile,
             options.assistant?.instructions,
             options.system
           ),
@@ -550,7 +526,7 @@ export async function generateRuntimeText(
         : { prompt: options.prompt },
     requirements: {
       inputModalities: requiredModalities(options),
-      structuredOutput: false,
+      structuredOutput: options.profile === "page-creation",
     },
     output: { kind: "text" },
     deadlineMs: options.deadlineMs ?? RUNTIME_GENERATION_CEILING_MS,

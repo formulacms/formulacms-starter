@@ -29,7 +29,7 @@ export const HELP_CORPUS: HelpEntry[] = [
     id: "create-page",
     title: "Create and edit a page",
     tags: ["page", "create", "new", "edit", "add page"],
-    body: "Go to Content and choose New content. Enter a title and create the page. You can also import a .md file. If the AI module is on, Write page with AI plans a page from a short brief and saves it as a draft. Open any page from the Content list to edit it. The editor shows a live preview next to the fields.",
+    body: "Go to Content and choose New content. Enter a title and create the page. You can also import a .md file. For Page and Landing page, Create with Page creator starts a draft from a short brief. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module and set up Page creator in Settings › AI first. Review the sections before accepting them into your draft. Open any page from the Content list to edit it. The editor shows a live preview next to the fields.",
   },
   {
     id: "slug-and-urls",
@@ -51,9 +51,9 @@ export const HELP_CORPUS: HelpEntry[] = [
   },
   {
     id: "write-with-ai",
-    title: "Draft a page with AI",
-    tags: ["ai", "write", "generate", "draft", "copy", "wizard"],
-    body: "Write page with AI is on the New page screen when the AI module is on. Describe the page in a short brief. The assistant plans a structure you can edit, then writes each section. Review the sections and choose Accept chosen. They are then saved to your draft, and nothing is published. Set a house tone with Brand voice in Settings › General.",
+    title: "Create a page with Page creator",
+    tags: ["ai", "write", "generate", "draft", "copy", "wizard", "page creator", "landing page"],
+    body: "Create with Page creator is on the New … screen for Page and Landing page. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module in Settings › Modules and set up Page creator in Settings › AI. Describe the page in a short brief. Page creator plans a structure you can edit, then writes each section. Review the sections and choose Accept chosen. They are then saved to your draft, and nothing is published. Set a house tone with Brand voice in Settings › General.",
   },
   {
     id: "translate-page-with-ai",
@@ -149,7 +149,13 @@ export const HELP_CORPUS: HelpEntry[] = [
     id: "settings-overview",
     title: "Site settings",
     tags: ["settings", "configure", "general", "site name", "logo", "email"],
-    body: "Settings has General (site name and description, site address, contact details, social links, brand voice (when the AI module is on), logo, favicon, social image and public-site update checks), Languages, AI (shown when the AI module is on), Email, Modules, Account (your admin language) and Content Types. formulacms has one owner and one admin role, so there are no members or roles to manage.",
+    body: "Settings has General (site name and description, site address, contact details, social links, brand voice (when the AI module is on), logo, favicon, social image and public-site update checks), Languages, AI (shown when the AI module is on), Email (shown only when the Email module is on), Modules, Account (your admin language) and Content Types. formulacms has one owner and one admin role, so there are no members or roles to manage.",
+  },
+  {
+    id: "email-setup",
+    title: "Send site email",
+    tags: ["email", "SMTP", "Resend", "modules", "contact", "test"],
+    body: "On a new site, Email, SMTP and Resend are off. Turn on Email in Settings › Modules, then turn on SMTP or Resend. In Settings › Email, select Send with SMTP or Send with Resend, save the sender, check server setup and send a test. Test passed means the service accepted the test, not that it reached an inbox. Turning off a provider stops queued messages that have not been dispatched and keeps the selected service, sender and settings. Turn it back on and send a new test before sending resumes. Email alone sends nothing. Turn off Inbox, Form, SMTP and Resend before turning off Email, or turn them all off together in one review. With Email off, its settings, navigation, notification address and Help action are hidden, and its server operations refuse.",
   },
   {
     id: "ai-setup",

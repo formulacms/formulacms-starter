@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest"
 import {
   openRouterCatalogCapability,
   parseOpenRouterCatalog,
+  parseOpenRouterRows,
 } from "./openrouter-catalog"
 
 describe("parseOpenRouterCatalog", () => {
@@ -13,6 +14,7 @@ describe("parseOpenRouterCatalog", () => {
           name: "Vendor Model",
           pricing: { prompt: "0.0000005", completion: "0.000002" },
           supported_parameters: ["reasoning", "structured_outputs"],
+          reasoning: { supported_efforts: ["high", "medium", "low"] },
           architecture: {
             input_modalities: ["text", "image", "unknown"],
             output_modalities: ["text"],
@@ -27,7 +29,7 @@ describe("parseOpenRouterCatalog", () => {
         name: "Vendor Model",
         inputModalities: ["text", "image"],
         structuredOutput: true,
-        reasoningEfforts: ["high", "medium", "low"],
+        reasoningEfforts: ["low", "medium", "high"],
         inputPerM: 0.5,
         outputPerM: 2,
         ceilingInputPerM: 0.5,
@@ -70,4 +72,9 @@ describe("parseOpenRouterCatalog", () => {
       parseOpenRouterCatalog({ data: [{ id: "same" }, { id: "same" }] })
     ).toThrow("duplicate model id")
   })
+})
+
+test("catalog regeneration preserves a declared default even when medium is available", () => {
+  const [model] = parseOpenRouterRows({ data: [{ id: "vendor/default-low", name: "Default low", architecture: { input_modalities: ["text"], output_modalities: ["text"] }, pricing: { prompt: "0.000001", completion: "0.000002" }, reasoning: { supported_efforts: ["high", "medium", "low"], default_effort: "low" } }] })
+  expect(openRouterCatalogCapability(model!).reasoning).toEqual({ kind: "effort", supportedEfforts: ["low", "medium", "high"], providerDefault: "low" })
 })

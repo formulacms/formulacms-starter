@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import type { Block } from "@/convex/lib/blocks"
-import { adoptHeroTitles } from "./adopt-hero-titles"
+import { prepareBlockTitles } from "./title-write"
 import { canonicalTitleLine } from "./title-write"
 import { renderStaticRichTextDocument } from "./static-render"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -27,9 +27,9 @@ const bold = [{ type: "bold" }]
 
 describe("canonicalTitleLine", () => {
   test("an inner break becomes one space; a trailing break is dropped", () => {
-    expect(
-      canonicalTitleLine(heading([text("a"), br, text("b"), br]))
-    ).toBe(heading([text("a b")]))
+    expect(canonicalTitleLine(heading([text("a"), br, text("b"), br]))).toBe(
+      heading([text("a b")])
+    )
   })
 
   test("every break at the very end is dropped, not only the last one", () => {
@@ -39,9 +39,9 @@ describe("canonicalTitleLine", () => {
   })
 
   test("consecutive and leading breaks collapse to one space or nothing", () => {
-    expect(canonicalTitleLine(heading([br, text("a"), br, br, text("b")]))).toBe(
-      heading([text("a b")])
-    )
+    expect(
+      canonicalTitleLine(heading([br, text("a"), br, br, text("b")]))
+    ).toBe(heading([text("a b")]))
   })
 
   test("row 1: an already-canonical title comes back byte for byte", () => {
@@ -55,9 +55,9 @@ describe("canonicalTitleLine", () => {
     expect(
       canonicalTitleLine(heading([text("a", bold), br, text("last", bold), br]))
     ).toBe(heading([text("a last", bold)]))
-    expect(
-      canonicalTitleLine(heading([text("a", bold), br, text("b")]))
-    ).toBe(heading([text("a", bold), text(" b")]))
+    expect(canonicalTitleLine(heading([text("a", bold), br, text("b")]))).toBe(
+      heading([text("a", bold), text(" b")])
+    )
   })
 
   test("row 3: text that looks like JSON or HTML, or is not a document, is returned as is", () => {
@@ -104,14 +104,14 @@ describe("canonicalTitleLine", () => {
 })
 
 function hero(title: string, description?: string): Block {
-  const sample = createSampleBlock("hero-with-image")
+  const sample = createSampleBlock("features-icon-grid")
   return {
     ...sample,
     id: "h1",
     primary: {
       ...sample.primary,
-      title,
-      ...(description === undefined ? {} : { description }),
+      heading: title,
+      ...(description === undefined ? {} : { body: description }),
     },
     items: sample.items.map((row, index) => ({
       ...row,
@@ -120,16 +120,16 @@ function hero(title: string, description?: string): Block {
   } as Block
 }
 const titleOf = (block: Block) =>
-  (block as unknown as { primary: { title: string } }).primary.title
+  (block as unknown as { primary: { heading: string } }).primary.heading
 
-describe("adoptHeroTitles makes a title one line when it prepares a save", () => {
+describe("prepareBlockTitles makes a title one line when it prepares a save", () => {
   const withBreaks = heading([text("Un"), br, text("Deux"), br])
   const oneLine = heading([text("Un Deux")])
 
   test("a save and a draft read both turn breaks into spaces", () => {
-    const saved = adoptHeroTitles([hero(withBreaks)], "en", [], true)
+    const saved = prepareBlockTitles([hero(withBreaks)], "en", [], true)
     expect(titleOf(saved.value[0])).toBe(oneLine)
-    const draft = adoptHeroTitles([hero(withBreaks)], "en")
+    const draft = prepareBlockTitles([hero(withBreaks)], "en")
     expect(titleOf(draft.value[0])).toBe(oneLine)
   })
 
@@ -143,7 +143,7 @@ describe("adoptHeroTitles makes a title one line when it prepares a save", () =>
         },
       ],
     })
-    const saved = adoptHeroTitles([hero(formShape)], "en", [], true)
+    const saved = prepareBlockTitles([hero(formShape)], "en", [], true)
     expect(JSON.parse(titleOf(saved.value[0])).content[0].content).toEqual([
       text("Un Deux"),
     ])
@@ -151,7 +151,7 @@ describe("adoptHeroTitles makes a title one line when it prepares a save", () =>
 
   test("row 1: an unchanged title saves byte for byte", () => {
     const block = hero(oneLine)
-    const saved = adoptHeroTitles([block], "en", [], true)
+    const saved = prepareBlockTitles([block], "en", [], true)
     expect(titleOf(saved.value[0])).toBe(oneLine)
   })
 
@@ -160,16 +160,16 @@ describe("adoptHeroTitles makes a title one line when it prepares a save", () =>
       type: "doc",
       content: [{ type: "paragraph", content: [text("Body"), br] }],
     })
-    const saved = adoptHeroTitles([hero(oneLine, body)], "en", [], true)
+    const saved = prepareBlockTitles([hero(oneLine, body)], "en", [], true)
     const primary = (
       saved.value[0] as unknown as { primary: Record<string, string> }
     ).primary
-    expect(primary.description).toBe(body)
+    expect(primary.body).toBe(body)
   })
 
   test("row 4: the public heading renders no <br> for a stored break", () => {
     const saved = titleOf(
-      adoptHeroTitles([hero(withBreaks)], "en", [], true).value[0]
+      prepareBlockTitles([hero(withBreaks)], "en", [], true).value[0]
     )
     const html = renderToStaticMarkup(
       renderStaticRichTextDocument(JSON.parse(saved), "title")
@@ -193,12 +193,12 @@ describe("adoptHeroTitles makes a title one line when it prepares a save", () =>
         id: "list-1",
         items: [{ ...row, itemId: "list-1-row-0", [field]: itemTitle }],
       } as unknown as Block
-      const saved = adoptHeroTitles([block], "en", [], true)
+      const saved = prepareBlockTitles([block], "en", [], true)
       const value = (
         saved.value[0] as unknown as { items: Record<string, string>[] }
       ).items[0][field]
       expect(JSON.parse(value).content[0].content).toEqual([text("Un Deux")])
-      const draft = adoptHeroTitles([block], "en")
+      const draft = prepareBlockTitles([block], "en")
       const kept = (
         draft.value[0] as unknown as { items: Record<string, string>[] }
       ).items[0][field]

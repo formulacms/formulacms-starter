@@ -112,7 +112,7 @@ async function insertState(
 }
 
 describe("F07a persisted module state and effective resolver", () => {
-  test("uses fresh defaults: Email needs setup while required modules stay active and redirects is disabled", async () => {
+  test("uses fresh defaults: optional Email and redirects are off; required modules stay active", async () => {
     await withResendApiKey(undefined, async () => {
       const t = makeTest()
       const snapshot = await t.run((ctx) => resolveEffectiveModuleState(ctx))
@@ -132,10 +132,10 @@ describe("F07a persisted module state and effective resolver", () => {
       }
       expect(moduleState(snapshot, "email")).toMatchObject({
         available: true,
-        enabled: true,
-        effective: true,
-        readiness: "needs_setup",
-        setup: "required",
+        enabled: false,
+        effective: false,
+        readiness: "ready",
+        setup: "not_required",
       })
       expect(moduleState(snapshot, "redirects")).toMatchObject({
         available: true,
@@ -163,10 +163,10 @@ describe("F07a persisted module state and effective resolver", () => {
           "email"
         )
       ).toMatchObject({
-        enabled: true,
-        effective: true,
-        readiness: "needs_setup",
-        setup: "required",
+        enabled: false,
+        effective: false,
+        readiness: "ready",
+        setup: "not_required",
       })
 
       await t.run((ctx) =>
@@ -181,10 +181,10 @@ describe("F07a persisted module state and effective resolver", () => {
           "email"
         )
       ).toMatchObject({
-        enabled: true,
-        effective: true,
-        readiness: "needs_setup",
-        setup: "required",
+        enabled: false,
+        effective: false,
+        readiness: "ready",
+        setup: "not_required",
       })
     })
   })
@@ -215,8 +215,8 @@ describe("F07a persisted module state and effective resolver", () => {
       expect(email).toEqual({
         moduleId: "email",
         available: true,
-        enabled: true,
-        effective: true,
+        enabled: false,
+        effective: false,
         readiness: "ready",
         setup: "not_required",
       })
@@ -224,7 +224,7 @@ describe("F07a persisted module state and effective resolver", () => {
     })
   })
 
-  test("fails closed for duplicate Email settings rows", async () => {
+  test("module readiness does not read duplicate Email settings rows", async () => {
     await withResendApiKey(undefined, async () => {
       const t = makeTest()
       await t.run(async (ctx) => {
@@ -240,9 +240,8 @@ describe("F07a persisted module state and effective resolver", () => {
         })
       })
 
-      await expect(
-        t.run((ctx) => resolveEffectiveModuleState(ctx))
-      ).rejects.toThrow("CMS_EMAIL_PROVIDER_MIGRATION_SOURCE_INVALID")
+      expect(moduleState(await t.run((ctx) => resolveEffectiveModuleState(ctx)), "email"))
+        .toMatchObject({enabled: false, effective: false, readiness: "ready"})
     })
   })
 
@@ -343,10 +342,10 @@ describe("F07b owner module lifecycle APIs", () => {
       expect(preview.readiness).toContainEqual(
         expect.objectContaining({
           moduleId: "email",
-          enabled: true,
-          effective: true,
-          readiness: "needs_setup",
-          setup: "required",
+          enabled: false,
+          effective: false,
+          readiness: "ready",
+          setup: "not_required",
         })
       )
 
@@ -361,10 +360,10 @@ describe("F07b owner module lifecycle APIs", () => {
       expect(committed.readiness).toContainEqual(
         expect.objectContaining({
           moduleId: "email",
-          enabled: true,
-          effective: true,
-          readiness: "needs_setup",
-          setup: "required",
+          enabled: false,
+          effective: false,
+          readiness: "ready",
+          setup: "not_required",
         })
       )
       expect(
@@ -533,6 +532,11 @@ describe("S1 committed visibility query", () => {
     expect(await ownerClient.query(api.cms.modules.effective, {})).toEqual({
       version: 0,
       modules: [
+        { id: "email", outcome: "off" },
+        { id: "smtp", outcome: "off" },
+        { id: "resend", outcome: "off" },
+        { id: "inbox", outcome: "off" },
+        { id: "form", outcome: "off" },
         { id: "redirects", outcome: "off" },
         { id: "multilingual", outcome: "off" },
         { id: "ai", outcome: "off" },
@@ -542,7 +546,9 @@ describe("S1 committed visibility query", () => {
       changes: [{ moduleId: "redirects", enabled: true }],
     })
     expect(
-      (await ownerClient.query(api.cms.modules.effective, {})).modules[0]
+      (await ownerClient.query(api.cms.modules.effective, {})).modules.find(
+        (module) => module.id === "redirects"
+      )
         ?.outcome
     ).toBe("off")
     await insertState(t, {
@@ -555,6 +561,11 @@ describe("S1 committed visibility query", () => {
     expect(await ownerClient.query(api.cms.modules.effective, {})).toEqual({
       version: 3,
       modules: [
+        { id: "email", outcome: "off" },
+        { id: "smtp", outcome: "off" },
+        { id: "resend", outcome: "off" },
+        { id: "inbox", outcome: "off" },
+        { id: "form", outcome: "off" },
         { id: "redirects", outcome: "on" },
         { id: "multilingual", outcome: "on" },
         { id: "ai", outcome: "off" },
@@ -580,8 +591,8 @@ describe("S1 committed visibility query", () => {
   })
 })
 
-// Required readiness remains fail-closed in preview, but cannot poison visibility.
-test("S1 effective skips corrupt required Email facts while preview still refuses", async () => {
+// Email does not own module readiness; provider corruption stays at Email boundaries.
+test("S1 effective and preview do not consult Email provider facts", async () => {
   const t = await makeOwnerTest()
   await t.run(async (ctx) => {
     for (const updatedAt of [1, 2])
@@ -593,10 +604,10 @@ test("S1 effective skips corrupt required Email facts while preview still refuse
   })
   await expect(
     t.withIdentity(owner).query(modulesApi.preview, { changes: [] })
-  ).rejects.toThrow("CMS_EMAIL_PROVIDER_MIGRATION_SOURCE_INVALID")
+  ).resolves.toMatchObject({blockers: []})
   expect(
     (await t.withIdentity(owner).query(api.cms.modules.effective, {})).modules
-  ).toHaveLength(3)
+  ).toHaveLength(8)
 })
 
 test("S1 query isolates provider errors and sanitizes setup, while preview refuses the same throw", async () => {
@@ -613,6 +624,11 @@ test("S1 query isolates provider errors and sanitizes setup, while preview refus
     expect(
       (await t.withIdentity(owner).query(api.cms.modules.effective, {})).modules
     ).toEqual([
+      { id: "email", outcome: "off" },
+      { id: "smtp", outcome: "off" },
+      { id: "resend", outcome: "off" },
+      { id: "inbox", outcome: "off" },
+      { id: "form", outcome: "off" },
       { id: "redirects", outcome: "on" },
       {
         id: "multilingual",
@@ -629,7 +645,7 @@ test("S1 query isolates provider errors and sanitizes setup, while preview refus
     readinessTest.setup = true
     expect(
       (await t.withIdentity(owner).query(api.cms.modules.effective, {}))
-        .modules[1]
+        .modules.find((module) => module.id === "multilingual")
     ).toEqual({
       id: "multilingual",
       outcome: "needs_setup",

@@ -193,6 +193,10 @@ function resolveLinkMarks(
       if (ctx && pageId) {
         const path = ctx.pagePaths[pageId]
         if (path) href = path
+        else if (ctx.publicLinksOnly) {
+          changed = true
+          return null
+        }
       }
       const rel = composeRel({ openInNewTab: target, noFollow, sponsored, ugc })
       changed = true
@@ -201,7 +205,7 @@ function resolveLinkMarks(
         attrs: { ...a, href, rel: rel ?? null },
       }
     })
-    if (changed) out = { ...out, marks: next }
+    if (changed) out = { ...out, marks: next.filter((mark) => mark !== null) }
   }
 
   if (Array.isArray(n.content)) {

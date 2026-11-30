@@ -1,7 +1,9 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { useTranslations } from "next-intl"
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEventHandler, type Ref } from "react"
+import { useLocale, useTranslations } from "next-intl"
+import { Toolbar as ToolbarPrimitive } from "radix-ui"
+import { predictInlineHeading, selectedHeadingLevel, toggleInlineHeading, type HeadingResult } from "./preview-inline-headings"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
   registerRichTextCaret,
@@ -25,6 +27,7 @@ import {
   Superscript as SuperscriptIcon,
   Code,
   Pilcrow,
+  Heading1,
   Heading2,
   Heading3,
   Heading4,
@@ -61,15 +64,14 @@ import {
   type LinkPickerResult,
   type LinkPickerValue,
 } from "./link-picker-dialog"
-import { extensionsForProfile } from "@/lib/rich-text/extensions"
+import { extensionsForProfile, toEditorContent } from "@/lib/rich-text/extensions"
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { TitleInput } from "@/lib/rich-text/title-input"
 import {
   contractSpec,
-  resolveFieldContract,
   type FieldContract,
+  type ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
-import { toFieldShape } from "@/convex/lib/richtext/shape"
 import {
   PROFILE_SPECS,
   type RichTextProfile,
@@ -80,36 +82,6 @@ import { fieldHasContent } from "./fields/field-utils"
 import type { FieldGenerate, FieldTranslate } from "./fields/field-editor"
 import { cn } from "@/lib/utils"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
-
-/** Parse a stored value into TipTap's `content`: a PM doc object, or legacy HTML. */
-function toEditorContent(
-  value: string,
-  profile: RichTextProfile,
-  contract?: FieldContract
-): object | string {
-  if (!value) return ""
-  try {
-    const parsed = JSON.parse(value)
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { type?: unknown }).type === "doc"
-    ) {
-      // A title is shaped by its own contract first (links removed, blocks
-      // joined by breaks), so the editor and the parent agree on its bytes.
-      const shaped =
-        contract === "title"
-          ? toFieldShape(resolveFieldContract("title"), value).value
-          : value
-      return JSON.parse(
-        toFieldShape(resolveFieldContract(profile), shaped).value
-      )
-    }
-  } catch {
-    // not JSON — fall through and treat as legacy HTML
-  }
-  return value
-}
 
 type SlashRange = { from: number; to: number }
 type SlashState = SlashRange & {
@@ -194,6 +166,8 @@ function detectSlashState(editor: Editor): SlashState | null {
   }
 }
 
+const PreviewToolbarContext = createContext(false)
+
 function ToolbarButton({
   active,
   pressed,
@@ -207,21 +181,24 @@ function ToolbarButton({
   title: string
   children: React.ReactNode
 }) {
+  const preview = useContext(PreviewToolbarContext)
+  const Button = preview ? ToolbarPrimitive.Button : "button"
   return (
-    <button
+    <Button
       type="button"
+      {...(preview ? { "aria-label": title } : {})}
       title={title}
       aria-pressed={pressed}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`rounded p-1.5 transition-colors ${
+      className={`${preview ? "min-h-[28px] min-w-[28px] focus:outline-2 focus:outline-offset-1 focus:outline-ring focus:outline-solid " : ""}rounded p-1.5 transition-colors ${
         (active ?? pressed)
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50"
       }`}
     >
       {children}
-    </button>
+    </Button>
   )
 }
 
@@ -307,16 +284,64 @@ function SlashCommandMenu({
   )
 }
 
-function Toolbar({
+export type PreviewToolbarInfo = {
+  contract: FieldContract
+  resolvedContract?: ResolvedFieldContract
+  headingFloor: number
+}
+export type PreviewToolbarOptions = PreviewToolbarInfo & {
+  toolbarRef?: Ref<HTMLDivElement>
+  onBlur?: FocusEventHandler<HTMLDivElement>
+}
+
+/** Field permissions intersect the actual editor schema; preview has no profile. */
+export function previewToolbarRules(editor: Editor, info: PreviewToolbarInfo) {
+  const spec = info.resolvedContract?.spec ?? contractSpec(info.contract)
+  return {
+    nodes: new Set([...spec.nodes].filter((node) =>
+      !!editor.schema.nodes[node] &&
+      !["image", "table", "horizontalRule"].includes(node) &&
+      !(node === "heading" && (info.contract === "title" || info.contract === "inline"))
+    )),
+    marks: new Set([...spec.marks].filter((mark) => mark !== "link" && !!editor.schema.marks[mark])),
+    headingLevels: new Set([2, 3].filter((level) => spec.headingLevels.has(level))),
+  }
+}
+
+const PREVIEW_HEADING_GLYPHS = {
+  H1: Heading1,
+  H2: Heading2,
+  H3: Heading3,
+  H4: Heading4,
+  H5: Heading5,
+  H6: Heading6,
+} as const
+
+/** The glyph shows the projected level; accessible names remain relative. */
+function PreviewHeadingGlyph({ result }: { result: HeadingResult | null }) {
+  const Glyph = result === "P"
+    ? Pilcrow
+    : !result || result === "empty" || result === "unavailable"
+      ? HeadingIcon
+      : PREVIEW_HEADING_GLYPHS[result]
+  return <Glyph className="size-4" data-heading-glyph={result} />
+}
+
+export function Toolbar({
   editor,
-  profile,
+  profile = "basic",
   contract,
+  locale,
+  preview,
 }: {
   editor: Editor
-  profile: RichTextProfile
+  profile?: RichTextProfile
   contract?: FieldContract
+  locale?: string
+  preview?: PreviewToolbarOptions
 }) {
   const t = useTranslations("editor.richText")
+  const adminLocale = useLocale()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
   const [linkInitial, setLinkInitial] = useState<LinkPickerValue | null>(null)
@@ -326,11 +351,13 @@ function Toolbar({
   const linkSelection = useRef<{ from: number; to: number } | null>(null)
   // Buttons come from the editor's own nodes, limited to the marks the field
   // contract allows (a title has no Link button).
-  const { nodes, headingLevels } = PROFILE_SPECS[profile]
-  const marks = contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks
+  const rules = preview ? previewToolbarRules(editor, preview) : null
+  const { nodes, headingLevels } = rules ?? PROFILE_SPECS[profile]
+  const marks = rules?.marks ?? (contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks)
+  const Root = preview ? ToolbarPrimitive.Root : "div"
 
   // useEditorState subscribes to editor transactions and re-renders this
-  // component only when one of the selected booleans flips. This is the v3
+  // component only when a selected value changes. This is the v3
   // way: `useEditor` alone no longer triggers re-renders on every transaction
   // (the v2 default was removed), so `editor.isActive(...)` read straight from
   // render would be stale — most importantly, the table contextual buttons
@@ -338,6 +365,11 @@ function Toolbar({
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
+      relativeHeadingLevel: preview ? selectedHeadingLevel(editor.state, preview.headingFloor) : null,
+      headingResult: preview && nodes.has("heading") && headingLevels.has(2)
+        ? predictInlineHeading(editor, preview.headingFloor, "heading") : null,
+      subheadingResult: preview && nodes.has("heading") && headingLevels.has(3)
+        ? predictInlineHeading(editor, preview.headingFloor, "subheading") : null,
       isParagraph: editor.isActive("paragraph"),
       isBold: editor.isActive("bold"),
       isItalic: editor.isActive("italic"),
@@ -347,6 +379,7 @@ function Toolbar({
       isSubscript: editor.isActive("subscript"),
       isSuperscript: editor.isActive("superscript"),
       isCode: editor.isActive("code"),
+      isCodeBlock: editor.isActive("codeBlock"),
       isH1: editor.isActive("heading", { level: 1 }),
       isH2: editor.isActive("heading", { level: 2 }),
       isH3: editor.isActive("heading", { level: 3 }),
@@ -360,6 +393,15 @@ function Toolbar({
       isInTable: editor.isActive("table"),
     }),
   })
+
+  // ProseMirror restores the selection with preventScroll. Preview controls
+  // live outside the iframe: focusing its Window or TipTap's default scrolling
+  // focus command can reveal the frame and move the parent's preview pane.
+  function focusedChain() {
+    if (!preview) return editor.chain().focus()
+    editor.view.focus()
+    return editor.chain()
+  }
 
   const hasLink = state.isLink
 
@@ -408,28 +450,40 @@ function Toolbar({
     setLinkOpen(false)
     const sel = linkSelection.current
     if (!sel) return
-    editor.chain().focus().setTextSelection(sel).unsetLink().run()
+    focusedChain().setTextSelection(sel).unsetLink().run()
   }
 
   return (
-    // Toolbar container only preventDefaults mousedown to keep editor
-    // focus; it has no click/interactive behavior of its own (buttons
-    // below do).
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div
-      // preventDefault on mousedown (see ToolbarButton) keeps editor focus on click.
+    <PreviewToolbarContext.Provider value={!!preview}>
+    <Root
+      {...(preview ? {
+        ref: preview.toolbarRef,
+        "aria-label": t("toolbar.label"),
+        "data-preview-inline-toolbar": "",
+        lang: adminLocale,
+        loop: true,
+        onBlur: preview.onBlur,
+        onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+          if (event.key !== "Escape") return
+          event.preventDefault()
+          event.stopPropagation()
+          editor.view.focus()
+        },
+      } : {})}
       onMouseDown={(e) => e.preventDefault()}
-      className="sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b bg-background px-1.5 py-1"
+      className={preview
+        ? "flex w-max shrink-0 items-center gap-0.5 bg-background px-1.5 py-1 max-md:w-full max-md:max-w-full max-md:min-w-0 max-md:flex-wrap"
+        : "sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b bg-background px-1.5 py-1"}
     >
       <ToolbarButton
         title={t("toolbar.undo")}
-        onClick={() => editor.chain().focus().undo().run()}
+        onClick={() => focusedChain().undo().run()}
       >
         <Undo className="size-4" />
       </ToolbarButton>
       <ToolbarButton
         title={t("toolbar.redo")}
-        onClick={() => editor.chain().focus().redo().run()}
+        onClick={() => focusedChain().redo().run()}
       >
         <Redo className="size-4" />
       </ToolbarButton>
@@ -437,7 +491,7 @@ function Toolbar({
         <ToolbarButton
           title={t("toolbar.paragraph")}
           pressed={state.isParagraph}
-          onClick={() => editor.chain().focus().setParagraph().run()}
+          onClick={() => focusedChain().setParagraph().run()}
         >
           <Pilcrow className="size-4" />
         </ToolbarButton>
@@ -449,7 +503,7 @@ function Toolbar({
             shortcut: modLabel("Mod-b"),
           })}
           pressed={state.isBold}
-          onClick={() => editor.chain().focus().toggleBold().run()}
+          onClick={() => focusedChain().toggleBold().run()}
         >
           <Bold className="size-4" />
         </ToolbarButton>
@@ -461,7 +515,7 @@ function Toolbar({
             shortcut: modLabel("Mod-i"),
           })}
           pressed={state.isItalic}
-          onClick={() => editor.chain().focus().toggleItalic().run()}
+          onClick={() => focusedChain().toggleItalic().run()}
         >
           <Italic className="size-4" />
         </ToolbarButton>
@@ -473,7 +527,7 @@ function Toolbar({
             shortcut: modLabel("Mod-u"),
           })}
           pressed={state.isUnderline}
-          onClick={() => editor.chain().focus().toggleUnderline().run()}
+          onClick={() => focusedChain().toggleUnderline().run()}
         >
           <UnderlineIcon className="size-4" />
         </ToolbarButton>
@@ -485,7 +539,7 @@ function Toolbar({
             shortcut: modLabel("Mod-Shift-s"),
           })}
           pressed={state.isStrike}
-          onClick={() => editor.chain().focus().toggleStrike().run()}
+          onClick={() => focusedChain().toggleStrike().run()}
         >
           <Strikethrough className="size-4" />
         </ToolbarButton>
@@ -497,7 +551,7 @@ function Toolbar({
             shortcut: modLabel("Mod-Shift-h"),
           })}
           pressed={state.isHighlight}
-          onClick={() => editor.chain().focus().toggleHighlight().run()}
+          onClick={() => focusedChain().toggleHighlight().run()}
         >
           <Highlighter className="size-4" />
         </ToolbarButton>
@@ -509,7 +563,7 @@ function Toolbar({
             shortcut: modLabel("Mod-,"),
           })}
           pressed={state.isSubscript}
-          onClick={() => editor.chain().focus().toggleSubscript().run()}
+          onClick={() => focusedChain().toggleSubscript().run()}
         >
           <SubscriptIcon className="size-4" />
         </ToolbarButton>
@@ -521,7 +575,7 @@ function Toolbar({
             shortcut: modLabel("Mod-."),
           })}
           pressed={state.isSuperscript}
-          onClick={() => editor.chain().focus().toggleSuperscript().run()}
+          onClick={() => focusedChain().toggleSuperscript().run()}
         >
           <SuperscriptIcon className="size-4" />
         </ToolbarButton>
@@ -533,37 +587,49 @@ function Toolbar({
             shortcut: modLabel("Mod-e"),
           })}
           pressed={state.isCode}
-          onClick={() => editor.chain().focus().toggleCode().run()}
+          onClick={() => focusedChain().toggleCode().run()}
         >
           <Code className="size-4" />
         </ToolbarButton>
       )}
       {nodes.has("heading") && headingLevels.has(2) && (
         <ToolbarButton
-          title={t("toolbar.withShortcut", {
+          title={preview ? t("toolbar.relativeHeading") : t("toolbar.withShortcut", {
             action: t("toolbar.heading", { level: 2 }),
             shortcut: modLabel("Mod-Alt-2"),
           })}
-          pressed={state.isH2}
+          pressed={preview ? state.isH2 && state.relativeHeadingLevel !== null : state.isH2}
           onClick={() =>
-            editor.chain().focus().toggleHeading({ level: 2 }).run()
+            preview
+              ? toggleInlineHeading(focusedChain(), "heading").run()
+              : focusedChain().toggleHeading({ level: 2 }).run()
           }
         >
-          <Heading2 className="size-4" />
+          {preview ? (
+            <PreviewHeadingGlyph result={state.headingResult} />
+          ) : (
+            <Heading2 className="size-4" />
+          )}
         </ToolbarButton>
       )}
       {nodes.has("heading") && headingLevels.has(3) && (
         <ToolbarButton
-          title={t("toolbar.withShortcut", {
+          title={preview ? t("toolbar.relativeSubheading") : t("toolbar.withShortcut", {
             action: t("toolbar.heading", { level: 3 }),
             shortcut: modLabel("Mod-Alt-3"),
           })}
-          pressed={state.isH3}
+          pressed={preview ? state.isH3 && state.relativeHeadingLevel !== null : state.isH3}
           onClick={() =>
-            editor.chain().focus().toggleHeading({ level: 3 }).run()
+            preview
+              ? toggleInlineHeading(focusedChain(), "subheading").run()
+              : focusedChain().toggleHeading({ level: 3 }).run()
           }
         >
-          <Heading3 className="size-4" />
+          {preview ? (
+            <PreviewHeadingGlyph result={state.subheadingResult} />
+          ) : (
+            <Heading3 className="size-4" />
+          )}
         </ToolbarButton>
       )}
       {nodes.has("heading") && headingLevels.has(4) && (
@@ -574,7 +640,7 @@ function Toolbar({
           })}
           pressed={state.isH4}
           onClick={() =>
-            editor.chain().focus().toggleHeading({ level: 4 }).run()
+            focusedChain().toggleHeading({ level: 4 }).run()
           }
         >
           <Heading4 className="size-4" />
@@ -588,7 +654,7 @@ function Toolbar({
           })}
           pressed={state.isH5}
           onClick={() =>
-            editor.chain().focus().toggleHeading({ level: 5 }).run()
+            focusedChain().toggleHeading({ level: 5 }).run()
           }
         >
           <Heading5 className="size-4" />
@@ -602,7 +668,7 @@ function Toolbar({
           })}
           pressed={state.isH6}
           onClick={() =>
-            editor.chain().focus().toggleHeading({ level: 6 }).run()
+            focusedChain().toggleHeading({ level: 6 }).run()
           }
         >
           <Heading6 className="size-4" />
@@ -615,7 +681,7 @@ function Toolbar({
             shortcut: modLabel("Mod-Shift-8"),
           })}
           pressed={state.isBulletList}
-          onClick={() => editor.chain().focus().toggleBulletList().run()}
+          onClick={() => focusedChain().toggleBulletList().run()}
         >
           <List className="size-4" />
         </ToolbarButton>
@@ -627,7 +693,7 @@ function Toolbar({
             shortcut: modLabel("Mod-Shift-7"),
           })}
           pressed={state.isOrderedList}
-          onClick={() => editor.chain().focus().toggleOrderedList().run()}
+          onClick={() => focusedChain().toggleOrderedList().run()}
         >
           <ListOrdered className="size-4" />
         </ToolbarButton>
@@ -639,9 +705,18 @@ function Toolbar({
             shortcut: modLabel("Mod-Shift-b"),
           })}
           pressed={state.isBlockquote}
-          onClick={() => editor.chain().focus().toggleBlockquote().run()}
+          onClick={() => focusedChain().toggleBlockquote().run()}
         >
           <Quote className="size-4" />
+        </ToolbarButton>
+      )}
+      {preview && nodes.has("codeBlock") && (
+        <ToolbarButton
+          title={t("slash.codeBlock.label")}
+          pressed={state.isCodeBlock}
+          onClick={() => focusedChain().toggleCodeBlock().run()}
+        >
+          <Code className="size-4" />
         </ToolbarButton>
       )}
       {marks.has("link") && (
@@ -654,6 +729,7 @@ function Toolbar({
             <LinkIcon className="size-4" />
           </ToolbarButton>
           <LinkPickerDialog
+            locale={locale}
             open={linkOpen}
             onOpenChange={setLinkOpen}
             initial={linkInitial}
@@ -689,7 +765,7 @@ function Toolbar({
       {nodes.has("horizontalRule") && (
         <ToolbarButton
           title={t("toolbar.horizontalRule")}
-          onClick={() => editor.chain().focus().setHorizontalRule().run()}
+          onClick={() => focusedChain().setHorizontalRule().run()}
         >
           <Minus className="size-4" />
         </ToolbarButton>
@@ -714,55 +790,55 @@ function Toolbar({
             <>
               <ToolbarButton
                 title={t("toolbar.addRowAbove")}
-                onClick={() => editor.chain().focus().addRowBefore().run()}
+                onClick={() => focusedChain().addRowBefore().run()}
               >
                 <ArrowUpToLine className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.addRowBelow")}
-                onClick={() => editor.chain().focus().addRowAfter().run()}
+                onClick={() => focusedChain().addRowAfter().run()}
               >
                 <ArrowDownToLine className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.deleteRow")}
-                onClick={() => editor.chain().focus().deleteRow().run()}
+                onClick={() => focusedChain().deleteRow().run()}
               >
                 <Rows3 className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.addColumnLeft")}
-                onClick={() => editor.chain().focus().addColumnBefore().run()}
+                onClick={() => focusedChain().addColumnBefore().run()}
               >
                 <ArrowLeftToLine className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.addColumnRight")}
-                onClick={() => editor.chain().focus().addColumnAfter().run()}
+                onClick={() => focusedChain().addColumnAfter().run()}
               >
                 <ArrowRightToLine className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.deleteColumn")}
-                onClick={() => editor.chain().focus().deleteColumn().run()}
+                onClick={() => focusedChain().deleteColumn().run()}
               >
                 <Columns3 className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.toggleHeaderRow")}
-                onClick={() => editor.chain().focus().toggleHeaderRow().run()}
+                onClick={() => focusedChain().toggleHeaderRow().run()}
               >
                 <HeadingIcon className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.mergeSplitCells")}
-                onClick={() => editor.chain().focus().mergeOrSplit().run()}
+                onClick={() => focusedChain().mergeOrSplit().run()}
               >
                 <TableCellsMerge className="size-4" />
               </ToolbarButton>
               <ToolbarButton
                 title={t("toolbar.deleteTable")}
-                onClick={() => editor.chain().focus().deleteTable().run()}
+                onClick={() => focusedChain().deleteTable().run()}
               >
                 <Trash2 className="size-4" />
               </ToolbarButton>
@@ -770,7 +846,8 @@ function Toolbar({
           )}
         </>
       )}
-    </div>
+    </Root>
+    </PreviewToolbarContext.Provider>
   )
 }
 
@@ -793,11 +870,15 @@ export function RichTextEditor({
   onChange,
   profile = "basic",
   contract,
+  variant,
   label,
   sourceValue,
   translate,
   generate,
   locale,
+  disabled = false,
+  invalid,
+  describedBy,
 }: {
   id?: string
   value: string
@@ -806,12 +887,17 @@ export function RichTextEditor({
   profile?: RichTextProfile
   /** Set for a title field: Enter, paste, marks and the toolbar follow the title contract. */
   contract?: FieldContract
+  /** Page-owned heading typography; the editor and toolbar stay shared. */
+  variant?: "pageHeading"
   label?: string
   sourceValue?: string
   translate?: FieldTranslate
   generate?: FieldGenerate
   /** The language being edited; a late AI answer is dropped if it changes. */
   locale?: string
+  disabled?: boolean
+  invalid?: boolean
+  describedBy?: string
 }) {
   const displayError = useCaughtError()
   const t = useTranslations("editor.richText")
@@ -841,6 +927,7 @@ export function RichTextEditor({
   const caretHostRef = useRef<HTMLDivElement>(null)
   const editor = useEditor({
     immediatelyRender: false,
+    editable: !disabled,
     extensions: [
       ...extensionsFor(profile, contract),
       ...((contract ?? profile) === "basic" ? [BasicTextPaste] : []),
@@ -857,7 +944,10 @@ export function RichTextEditor({
       attributes: {
         ...(id ? { id } : {}),
         ...(label ? { "aria-label": label } : {}),
-        "aria-multiline": "true",
+        "aria-multiline": contract === "title" ? "false" : "true",
+        "aria-disabled": String(disabled),
+        "aria-invalid": String(!!invalid),
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
         // `prose` styles typography, with the same palette and dark-mode
         // inversion as the other rich-text views (A8: without
         // `dark:prose-invert` the text is grey-700 on the dark background).
@@ -866,7 +956,9 @@ export function RichTextEditor({
         // header fill). These arbitrary utilities are editor-chrome CSS — they
         // style the editing surface, not the stored block content.
         class:
-          "prose prose-sm prose-neutral dark:prose-invert max-w-none min-h-[8rem] px-3 py-2 focus:outline-none " +
+          "prose prose-sm prose-neutral dark:prose-invert max-w-none px-3 py-2 focus:outline-none " +
+          (contract === "title" ? "min-h-11 " : "min-h-[8rem] ") +
+          (variant === "pageHeading" ? "text-xl font-semibold [&_p]:my-0 " : "") +
           "[&_table]:w-full [&_table]:my-3 [&_table]:border-collapse [&_table]:table-fixed " +
           "[&_.tableWrapper]:overflow-x-auto " +
           "[&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_th]:text-left [&_th]:font-semibold [&_th]:align-top " +
@@ -876,6 +968,10 @@ export function RichTextEditor({
       },
     },
   })
+
+  useLayoutEffect(() => {
+    editor?.setEditable(!disabled, false)
+  }, [editor, disabled])
 
   const slashCommands: SlashCommand[] = (() => {
     if (!editor || !slashState) return []
@@ -1444,6 +1540,7 @@ export function RichTextEditor({
     const host = caretHostRef.current
     if (!editor || !host) return
     return registerRichTextCaret(host, (offset, clickCount) => {
+      if (!editor.isEditable) return
       const pos = richTextPositionAtTextOffset(editor.state.doc, offset)
       editor.view.dom.focus({ preventScroll: true })
       if (pos !== undefined)
@@ -1461,10 +1558,11 @@ export function RichTextEditor({
   return (
     <div
       ref={caretHostRef}
+      inert={disabled || undefined}
       className="rounded-md border bg-background"
       onKeyDownCapture={handleSlashKeyDown}
     >
-      <Toolbar editor={editor} profile={profile} contract={contract} />
+      <Toolbar key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
       <EditorContent editor={editor} />
       <div className="sr-only" aria-live="polite" aria-atomic={true}>
         {slashState ? slashCommands[boundedSlashActiveIndex]?.label ?? "" : ""}

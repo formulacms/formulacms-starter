@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   isLocalToolRequest: vi.fn(),
   readDevAiSelection: vi.fn(),
   requireInstallationOwner: vi.fn(),
+  inspectLocalTools: vi.fn(),
+  loadLocalToolModels: vi.fn(),
 }))
 
 vi.mock("@/lib/owner-server", () => ({
@@ -26,6 +28,9 @@ vi.mock("@/scripts/lib/dev-ai-selection", async (importOriginal) => ({
   readDevAiSelection: mocks.readDevAiSelection,
 }))
 
+vi.mock("@/scripts/lib/dev-ai-connections", () => ({ inspectLocalTools: mocks.inspectLocalTools }))
+vi.mock("@/scripts/lib/local-tool-models", () => ({ loadLocalToolModels: mocks.loadLocalToolModels }))
+
 import { loadDevGroundedHelpRoute } from "./help-ai-routing"
 
 const helpOn = (engine: "claude" | "codex") => ({
@@ -40,6 +45,9 @@ describe("loadDevGroundedHelpRoute", () => {
     mocks.isLocalDevelopment.mockReturnValue(true)
     mocks.isLocalToolRequest.mockResolvedValue(true)
     mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
+    mocks.inspectLocalTools.mockResolvedValue({ codex: "plan", claudeSignIn: { status: "plan" } })
+    const tool = { models: [{ model: "m", efforts: ["low"] }], checks: { genuine: true, connection: { status: "plan", checkedAt: 1 }, modelCheck: { result: "found", attemptedAt: 1 } } }
+    mocks.loadLocalToolModels.mockResolvedValue({ claude: tool, codex: tool })
   })
 
   test.each(["claude", "codex"] as const)(
@@ -106,4 +114,15 @@ describe("loadDevGroundedHelpRoute", () => {
     expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
     expect(mocks.isLocalToolRequest).not.toHaveBeenCalled()
   })
+})
+
+test.each(["claude", "codex"] as const)("r227 signed-out %s Help does not admit its saved tuple", async engine => {
+  mocks.isLocalDevelopment.mockReturnValue(true)
+  mocks.isLocalToolRequest.mockResolvedValue(true)
+  mocks.readDevAiSelection.mockReturnValue(helpOn(engine))
+  mocks.requireInstallationOwner.mockResolvedValue({ authId: "owner" })
+  mocks.inspectLocalTools.mockResolvedValue({ codex: "signed-out", claudeSignIn: { status: "signed-out" } })
+  const tool = { models: [{ model: "m", efforts: ["low"] }], checks: { genuine: true, connection: { status: "plan", checkedAt: 1 }, observed: { status: "signed-out", recheck: false }, modelCheck: { result: "found", attemptedAt: 1 } } }
+  mocks.loadLocalToolModels.mockResolvedValue({ claude: tool, codex: tool })
+  await expect(loadDevGroundedHelpRoute()).resolves.toMatchObject({ kind: "selected-needs-setup", engine })
 })

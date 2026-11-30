@@ -50,7 +50,7 @@ export function IconPicker({ value, onChange }: IconPickerProps) {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[300px] p-0" align="start">
+      <PopoverContent aria-label={t("select")} className="w-[300px] p-0" align="start">
         <div className="flex items-center gap-2 border-b px-3">
           <Search className="size-3.5 text-muted-foreground" />
           <input
@@ -58,7 +58,7 @@ export function IconPicker({ value, onChange }: IconPickerProps) {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("searchPlaceholder")}
             aria-label={t("searchLabel")}
-            className="h-9 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-9 flex-1 bg-transparent text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring placeholder:text-muted-foreground"
           />
         </div>
         <div className="max-h-[280px] overflow-y-auto p-1">

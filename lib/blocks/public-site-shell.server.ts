@@ -1,3 +1,4 @@
+import { cache } from "react"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { cachedCmsRead, CMS_TAGS } from "@/lib/cms/cache"
@@ -7,6 +8,16 @@ import {
   type MenuCardsBySource,
 } from "@/convex/lib/menu"
 import type { PublicSiteShellProps } from "@/components/public/public-site-shell"
+
+/** Optional branding is shared by the public head, shell and page metadata. */
+export const loadPublicBranding = cache(() =>
+  cachedCmsRead(
+    () => fetchQuery(api.cms.settings.getBrandingUrls, {}),
+    ["cms-branding"],
+    null,
+    [CMS_TAGS.settings]
+  ).catch(() => null)
+)
 
 /** The public layout and private editor frame share one resolved shell. */
 export async function loadPublicSiteShell(
@@ -29,12 +40,7 @@ export async function loadPublicSiteShell(
       null,
       [CMS_TAGS.menus]
     ),
-    cachedCmsRead(
-      () => fetchQuery(api.cms.settings.getBrandingUrls, {}),
-      ["cms-branding"],
-      null,
-      [CMS_TAGS.settings]
-    ),
+    loadPublicBranding(),
     cachedCmsRead(
       () =>
         fetchQuery(api.cms.menus.getWithResolvedLinks, {

@@ -6,9 +6,6 @@ import {
   validateOutlineDescriptor,
 } from "@/lib/blocks/page-outline"
 import { readFileSync } from "node:fs"
-// @starter-projection:hero-presentations:start
-import { HERO_PRESENTATION_DEFINITIONS } from "@/convex/lib/blocks/heroPresentationDefinitions"
-// @starter-projection:hero-presentations:end
 import { mkdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createElement } from "react"
@@ -213,19 +210,7 @@ export function lintRendererSource(
     }
   }
   const defaultSource = `components/blocks/${type}.tsx`
-  const presentationSources: string[] = []
-  // @starter-projection:hero-presentations:start
-  if (type === "hero-with-image")
-    presentationSources.push(
-      ...HERO_PRESENTATION_DEFINITIONS.map(
-        (definition) => definition.rendererSource
-      )
-    )
-  // @starter-projection:hero-presentations:end
-  const sources = new Set([
-    defaultSource,
-    ...(declaredSources ?? presentationSources),
-  ])
+  const sources = new Set([defaultSource, ...(declaredSources ?? [])])
   for (const source of [...sources])
     sources.add(`scripts/starter/overlay/${source}`)
   const result: RendererSourceLintResult = { failures: [], warnings: [] }
@@ -241,6 +226,33 @@ export function lintRendererSource(
       // Preserve the optional-source behavior for injected roots and registered
       // external renderers. Present declared sources are always inspected.
       continue
+    }
+    if (descriptor && "opensPage" in descriptor && descriptor.opensPage) {
+      const primaryFields = fields?.primary.config.fields as
+        Record<string, Primitive> | undefined
+      let ownsTitle = Boolean(primaryFields?.title)
+      for (const definition of [fields?.primary, fields?.items]) {
+        if (definition)
+          walkDef(definition, ({ def }) => {
+            const heading = def.config.heading
+            if (
+              def.kind === "richText" &&
+              heading &&
+              typeof heading === "object" &&
+              "role" in heading &&
+              heading.role === "blockTitle"
+            )
+              ownsTitle = true
+          })
+      }
+      if (ownsTitle)
+        result.failures.push(
+          `${rendererSource}: an opener cannot own a title field`
+        )
+      if (!/<PageHeading\b[^>]*\bctx=\{ctx\}/.test(source))
+        result.failures.push(
+          `${rendererSource}: an opener must render <PageHeading ctx={ctx} />`
+        )
     }
     const overlay = rendererSource.startsWith("scripts/starter/overlay/")
     const lint = lintRendererSourceTextWithHeadingResolver(

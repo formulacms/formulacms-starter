@@ -68,7 +68,7 @@ describe("registered supporting body contracts", () => {
               ? "items.title"
               : type === "features-icon-grid"
                 ? "primary.heading"
-                : "primary.title"
+                : "page.heading"
           )
           expect(JSON.parse(leaf.value as string).content).toHaveLength(1)
           expect(JSON.parse(leaf.value as string).content[0].type).toBe(

@@ -62,7 +62,9 @@ export function extractSharedFieldValues(
  * Extract the localized-field bag for a given locale. System-owned
  * localized fields (title/metaTitle/metaDescription) are excluded — those
  * live on their own editor-state slots and are merged back in at save
- * time by `use-page-save`.
+ * time by `use-page-save`. The dedicated Heading remains in this draft bag
+ * so rich marks survive Save, locale switches, Copy and recovery; the generic
+ * panel still excludes it through SYSTEM_OWNED_LOCALIZED_FIELDS.
  */
 export type TranslatableLeaf = {
   path: string
@@ -109,7 +111,7 @@ export function extractLocalizedFieldValues(
   const bag =
     (page.content?.[locale] as Record<string, unknown> | undefined) ?? {}
   for (const [key, def] of Object.entries(localizedFields)) {
-    if (SYSTEM_OWNED_LOCALIZED_FIELDS.has(key)) continue
+    if (key !== "heading" && SYSTEM_OWNED_LOCALIZED_FIELDS.has(key)) continue
     const stored = bag[key]
     if (stored !== undefined) {
       out[key] = stored

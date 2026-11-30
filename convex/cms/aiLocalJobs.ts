@@ -38,9 +38,11 @@ import {
 } from "../agents/localGeneration"
 import {
   assembleBlock,
+  assemblePageCreatorBlock,
+  type PageCreatorParseResult,
   assertBlockType,
 } from "../lib/agents/contentWriterContract"
-import { prependAssistantInstructions } from "../../lib/ai/task-profiles"
+import { assistantInstructionsForProfile } from "../../lib/ai/task-profiles"
 import {
   active,
   advance,
@@ -48,6 +50,8 @@ import {
   expired,
   finish,
   jobGenerationInput,
+  jobGenerationProfile,
+  writeUnitResult,
   jobModulesAvailable,
   noOtherActive,
   ownedJobNoTaskGate,
@@ -181,6 +185,18 @@ export const startLocalPageJob = mutation({
   },
 })
 
+/** Owner-only frozen route admission, before Resume changes state or secrets. */
+export const localPageJobRoute = query({
+  args: { jobId: v.id("aiJobs"), kind: jobKindValidator },
+  returns: v.object({ ...localJobRouteValidator.fields, outputContract: v.optional(v.literal("page-creator")) }),
+  handler: async (ctx, { jobId, kind }) => {
+    const job = await ownedJobNoTaskGate(ctx, jobId)
+    if (!job.localRoute || job.kind !== kind) throw new ConvexError("AI_JOB_NOT_RESUMABLE")
+    await taskGate(ctx, job.kind, false)
+    return { ...job.localRoute, ...(job.outputContract ? { outputContract: job.outputContract } : {}) }
+  },
+})
+
 /**
  * Resumes a stopped local job with a new runner secret, which locks out the
  * old runner. Saved units are kept; the others wait again. No price, no
@@ -249,6 +265,7 @@ export const localClaimUnit = mutation({
       unitId: v.id("aiJobUnits"),
       claimToken: v.string(),
       jobKind: jobKindValidator,
+      profile: v.union(v.literal("editorial-copy"), v.literal("page-creation"), v.literal("brand-translation")),
       instructions: v.string(),
       prompt: v.string(),
       blockType: v.optional(v.string()),
@@ -304,7 +321,9 @@ export const localClaimUnit = mutation({
       unitId: next._id,
       claimToken,
       jobKind: job.kind,
-      instructions: prependAssistantInstructions(
+      profile: jobGenerationProfile(job),
+      instructions: assistantInstructionsForProfile(
+        jobGenerationProfile(job),
         job.assistantInstructions,
         generation.instructions
       ),
@@ -417,19 +436,25 @@ export const localSaveUnit = mutation({
     if (!job || !auditIsValid(args.audit)) return { kind: "refused" as const }
     const unit = await claimedUnit(ctx, job, args.unitId, args.claimToken)
     if (!unit) return { kind: "refused" as const }
+    let parseGaps: PageCreatorParseResult["parseGaps"] = []
     let output: Unit["output"]
     try {
-      if (args.text.length > MAX_UNIT_TEXT || !args.text.trim())
+      // Page creator empty text becomes a named repair; every other job refuses it.
+      if (args.text.length > MAX_UNIT_TEXT || (!(job.kind === "write" && job.outputContract === "page-creator") && !args.text.trim()))
         throw new Error("Unusable text.")
-      output =
-        job.kind === "write"
-          ? assembleBlock(assertBlockType(unit.blockType!), args.text)
-          : args.text
+      if (job.kind === "write") {
+        const blockType = assertBlockType(unit.blockType!)
+        if (job.outputContract === "page-creator") {
+          const parsed = assemblePageCreatorBlock(blockType, args.text)
+          output = parsed.block
+          parseGaps = parsed.parseGaps
+        } else output = assembleBlock(blockType, args.text)
+      } else output = args.text
     } catch {
       await failClaimedUnit(ctx, job, unit, "INVALID_OUTPUT", args.audit.funding)
       return { kind: "unit-failed" as const }
     }
-    await ctx.db.patch("aiJobUnits", unit._id, { state: "saved", output })
+    await ctx.db.patch("aiJobUnits", unit._id, typeof output === "object" && job.outputContract === "page-creator" ? writeUnitResult(unit, output, parseGaps) : { state: "saved", output })
     await recordLocalJobUnitAudit(ctx, {
       job,
       unit,

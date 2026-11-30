@@ -7,24 +7,32 @@ import { api } from "./_generated/api"
 import schema from "./schema"
 import { resolveBlockPresentation } from "./lib/blocks/presentationResolution"
 
-// A third owned data entry must reach the real query's return validator. This
-// test executes no new renderer and claims no source-acceptance qualification.
-vi.mock("./lib/blocks/heroPresentationDefinitions", async (original) => {
-  const actual =
-    await original<typeof import("./lib/blocks/heroPresentationDefinitions")>()
+// A synthetic owner Type choice must pass the generic catalog return validator.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
   return {
     ...actual,
-    HERO_PRESENTATION_DEFINITIONS: [
-      ...actual.HERO_PRESENTATION_DEFINITIONS,
-      {
-        ...actual.HERO_PRESENTATION_DEFINITIONS[1],
-        id: "wide-test",
-        label: "Wide test",
-        rendererSource:
-          "components/blocks/presentations/hero-with-image-wide-test.tsx",
-        exportName: "HeroWithImageWideTest",
-      },
-    ],
+    async readEffectiveBlockPresentationCatalog(
+      ctx:
+        | import("./_generated/server").QueryCtx
+        | import("./_generated/server").MutationCtx
+    ) {
+      const base = await actual.readEffectiveBlockPresentationCatalog(ctx)
+      const entry = base.entries.find(
+        (entry) => entry.type === "hero-with-image"
+      )!
+      const catalog = {
+        ...base,
+        entries: [
+          ...base.entries,
+          { ...entry, id: "wide-test", label: "Wide test" },
+        ],
+      }
+      return {
+        ...catalog,
+        revision: await actual.blockPresentationCatalogRevision(catalog),
+      }
+    },
   }
 })
 
@@ -36,7 +44,7 @@ const owner = {
 }
 
 describe("owned presentation catalog query expansion", () => {
-  test("returns a third owned ID through normal authorization and its finite validator", blockProfile(["hero-with-image"]), async () => {
+  test("returns a generic owned ID through normal authorization and its catalog validator", blockProfile(["hero-with-image"]), async () => {
     const t = convexTest(schema, modules)
     await t.run((ctx) =>
       ctx.db.insert("cmsOwner", {
@@ -57,7 +65,7 @@ describe("owned presentation catalog query expansion", () => {
       catalog.entries
         .filter(({ type }) => type === "hero-with-image")
         .map(({ id }) => id)
-    ).toEqual(["default", "centered", "wide-test"])
+    ).toEqual(["default", "wide-test"])
     expect(
       resolveBlockPresentation(catalog, {
         type: "hero-with-image",

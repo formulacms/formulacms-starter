@@ -1,6 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values"
 import { assertNoPagePurgeInProgress } from "../lib/publishing/pagePurge"
 import { MODULE_CATALOG } from "../../lib/modules/catalog"
+import { blockDefs, readBlockDefinition } from "../lib/blocks"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import { mutation, query } from "../_generated/server"
 import { requireInstallationOwner } from "../lib/access/policy"
@@ -15,6 +16,7 @@ import {
   resolveEffectiveModuleState,
   resolveEffectiveModuleStateFromEnabled,
   resolveModuleReadiness,
+  resolveOptionalModuleGuardState,
 } from "../lib/modules/state"
 import {
   readRedirectsDisableBlockers,
@@ -124,6 +126,24 @@ const visibilityModuleValidator = v.object({
   ),
   setup: v.optional(v.array(effectiveModuleStateValidator.fields.setup)),
   errorCode: v.optional(v.literal("CMS_MODULE_READINESS_FAILED")),
+})
+
+/** Public block visibility only; no owner settings, credentials or readiness details. */
+export const publicBlockAvailability = query({
+  args: {},
+  returns: v.record(v.string(), v.boolean()),
+  handler: async (ctx) => {
+    const ids = new Set(Object.keys(blockDefs).flatMap((type) => {
+      const id = readBlockDefinition(type)?.requiresModule
+      return id ? [id] : []
+    }))
+    const entries: [string, boolean][] = []
+    for (const id of ids) {
+      const state = await resolveOptionalModuleGuardState(ctx, id)
+      entries.push([id, state.effective && state.readiness === "ready"])
+    }
+    return Object.fromEntries(entries)
+  },
 })
 
 /** Committed visibility only: no draft changes, blockers or external probes. */
@@ -340,11 +360,17 @@ export async function commitModuleTransitionInTransaction(
       .filter((module) => module.enabled)
       .map((module) => module.moduleId)
   )
+  const enabledAt = Date.now()
   const enabledModules = MODULE_CATALOG.filter(
     (descriptor) => !descriptor.required && enabledIds.has(descriptor.id)
   ).map((descriptor) => ({
     moduleId: descriptor.id,
     configVersion: descriptor.configVersion,
+    // Retained legacy entries keep a missing stamp: sending fails closed.
+    ...(persisted.enabledModuleIds.has(descriptor.id)
+      ? (persisted.enabledAt.has(descriptor.id)
+        ? { enabledAt: persisted.enabledAt.get(descriptor.id)! } : {})
+      : { enabledAt }),
   }))
 
   if (persisted.configurationVersion >= Number.MAX_SAFE_INTEGER) {

@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { useConvex, useMutation, useQuery } from "convex/react"
 import { useLocale, useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { ContentType } from "@/convex/lib/contentTypes"
 import { useModuleGate } from "@/components/admin/admin-module-state-provider"

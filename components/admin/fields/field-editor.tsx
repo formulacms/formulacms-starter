@@ -6,7 +6,7 @@ import { markStructuralListOperation } from "@/lib/editor-structure"
 import dynamic from "next/dynamic"
 import { useId, useLayoutEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import {
   FileDown,
   GripVertical,

@@ -26,6 +26,7 @@ import {
   readSiteLanguageState,
 } from "../language/state"
 import { isHiddenByTranslationSwitch } from "./translationSwitch"
+import { copyNameBase, formatCopyName } from "../copyNaming"
 import {
   hasLegacySharedValues,
   mergedSeoForProjection,
@@ -553,6 +554,65 @@ export async function allocatePageAddress(
   }
   throw new ConvexError("PAGE_ADDRESS_LOOKUP_LIMIT")
 }
+
+/** One suffix free in every saved language; the mutation's range reads own OCC. */
+export async function allocateCopyAddress(
+  ctx: PublicationReadCtx,
+  input: {
+    pageType: "page" | "landing-page"
+    parentId?: Id<"pages">
+    locales: { locale: string; slug: string }[]
+    cache?: AddressReadCache
+  }
+): Promise<{
+  number: number
+  addresses: Map<string, Awaited<ReturnType<typeof allocatePageAddress>>>
+}> {
+  const cache = input.cache ?? new Map()
+  const homePageId = await addressHomePage(ctx, cache)
+  const occupied = new Set<number>()
+  for (const { locale, slug } of input.locales) {
+    const prefix = `${copyNameBase(slug, "address")}-copy-`
+    const rows = await ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_locale_and_slug", (q) =>
+        q.eq("locale", locale).gte("slug", prefix).lt("slug", `${prefix}\uffff`)
+      ).take(PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT + 1)
+    if (rows.length > PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT)
+      throw new ConvexError("PAGE_ADDRESS_LOOKUP_LIMIT")
+    // Seed exact lookups for the checker, including empty ranges. Other
+    // parents/types are still checked there against their actual public path.
+    for (let n = 1; n <= 99; n++) {
+      const candidate = formatCopyName(slug, n, "address")
+      const matches = rows.filter((row) => row.slug === candidate)
+      cache.set(`drafts:${locale}:${candidate}`, Promise.resolve(matches))
+      for (const row of matches) {
+        if (row.pageId === homePageId) continue // Home owns /, not its identifier.
+        const lifecycle = await addressPageLifecycle(ctx, row.pageId, cache)
+        if (lifecycle.lifecycleState === "trashed") continue
+        const parentId = await addressSharedParent(ctx, row.pageId, cache)
+        if (
+          parentId === input.parentId &&
+          pathPrefixForContentType(row.pageType) === pathPrefixForContentType(input.pageType)
+        ) occupied.add(n)
+      }
+    }
+    if (occupied.size === 99) throw new ConvexError("PAGE_COPY_LIMIT")
+  }
+  for (let number = 1; number <= 99; number++) {
+    if (occupied.has(number)) continue
+    const addresses = new Map<string, Awaited<ReturnType<typeof allocatePageAddress>>>()
+    for (const { locale, slug: sourceSlug } of input.locales) {
+      const slug = formatCopyName(sourceSlug, number, "address")
+      const check = await checkPageAddress(ctx, {
+        pageType: input.pageType, parentId: input.parentId, locale, slug, cache,
+      })
+      if (check.kind !== "free") break
+      addresses.set(locale, { slug, check })
+    }
+    if (addresses.size === input.locales.length) return { number, addresses }
+  }
+  throw new ConvexError("PAGE_COPY_LIMIT")
+}
 export type PublicationAuthority = "legacy" | "snapshot_active" | "invalid"
 export type SnapshotPayload = Readonly<{
   snapshotId: Id<"pagePublishedSnapshots">
@@ -875,6 +935,53 @@ function titleFromPublicPage(value: PublicPage, locale: string): string {
     return record.name
   const localized = value.content[locale] as Record<string, unknown> | undefined
   return typeof localized?.title === "string" ? localized.title : ""
+}
+
+export type AdminLocaleRead =
+  | { kind: "draft"; draft: Doc<"pageLocaleDrafts">; title: string }
+  | { kind: "snapshot"; projection: SnapshotPayload; title: string }
+  | { kind: "none" }
+  | { kind: "duplicate_drafts" }
+
+/**
+ * What the Content list reads for one language of a page: the Working Draft
+ * at the state's draft generation, else the verified snapshot the state
+ * points at (current, then draft base). The title is trimmed;
+ * `duplicate_drafts` means duplicate draft rows. The Publish checklist names
+ * a linked page from this same read.
+ */
+export async function readAdminLocaleSource(
+  ctx: PublicationReadCtx,
+  pageId: Id<"pages">,
+  localeState: Doc<"pageLocalePublicationStates">
+): Promise<AdminLocaleRead> {
+  const drafts = await ctx.db
+    .query("pageLocaleDrafts")
+    .withIndex("by_pageId_and_locale", (q) =>
+      q.eq("pageId", pageId).eq("locale", localeState.locale)
+    )
+    .take(2)
+  if (drafts.length > 1) return { kind: "duplicate_drafts" }
+  const draft = drafts[0]
+  if (draft && draft.generation === localeState.draftGeneration) {
+    const content = draft.content as { title?: unknown } | null
+    const title =
+      content && typeof content === "object" && typeof content.title === "string"
+        ? content.title.trim()
+        : ""
+    return { kind: "draft", draft, title }
+  }
+  const snapshotId =
+    localeState.currentSnapshotId ?? localeState.draftBaseSnapshotId
+  const projection = snapshotId
+    ? await readFrozenSnapshotProjection(ctx, snapshotId, pageId, localeState.locale)
+    : null
+  if (!projection) return { kind: "none" }
+  return {
+    kind: "snapshot",
+    projection,
+    title: titleFromPublicPage(projection.publicPage, localeState.locale).trim(),
+  }
 }
 
 /**

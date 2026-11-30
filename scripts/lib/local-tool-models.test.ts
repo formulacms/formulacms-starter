@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { assertOfferedLocalToolChoices, builtInLocalToolModels } from "./dev-ai-selection"
+import { assertOfferedLocalToolChoices, builtInLocalToolModels, localToolProviderView } from "./dev-ai-selection"
 import { claudePlanName, claudePlanState, type ClaudeCodeHandshake, type ClaudePlanState } from "./claude-cli-discovery"
 import {
   claudeMenuModels,
@@ -15,7 +15,18 @@ import {
   type ClaudeAuthRecord,
 } from "./local-tool-models"
 import type { ClaudeSignIn } from "./dev-ai-connections"
-import type { ObservedCodexCatalog } from "./subscription-cli-capabilities"
+import { isAdmittedClaudeCliTuple, type ObservedCodexCatalog } from "./subscription-cli-capabilities"
+
+// Legacy discovery/coherence cases now request models explicitly. Normal loads never discover.
+async function explicitModels(loader: ReturnType<typeof createLocalToolModelsLoader>, status: Parameters<typeof loader.load>[0]) {
+  await Promise.all((["claude", "codex"] as const).filter((tool) => status[tool] !== undefined)
+    .map((tool) => loader.load(status, { force: tool })))
+  return loader.peek()
+}
+
+function withoutObservation<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value, (key, entry) => key === "observedAt" ? undefined : entry)) as T
+}
 
 const efforts = (...values: string[]) => values.map((reasoningEffort) => ({ reasoningEffort })) as ObservedCodexCatalog["data"][number]["supportedReasoningEfforts"]
 const row = (model: string, extra: Partial<ObservedCodexCatalog["data"][number]> = {}) => ({
@@ -43,16 +54,59 @@ const CATALOG: ObservedCodexCatalog = {
 // Hermetic: no test reads the installed tools; an unknown identity keeps today's behaviour.
 const noTool = () => undefined
 
+test.each(["claude-sonnet-5-5", "claude-sonnet-6-1"].flatMap((model) => [undefined, []].map((supportedEffortLevels) => ({ model, supportedEffortLevels }))))("undeclared $model efforts ($supportedEffortLevels) agree at menu, Save and fresh runtime admission", ({ model, supportedEffortLevels }) => {
+  const handshake = [{ value: model, supportedEffortLevels }]
+  const rows = claudeMenuModels(handshake)
+  expect(rows).toEqual([expect.objectContaining({ model, efforts: expect.arrayContaining(["high"]), effortsDeclared: false })])
+  const models = { ...builtInLocalToolModels(), claude: { source: "installed" as const, models: rows } }
+  expect(() => assertOfferedLocalToolChoices({ help: { engine: "claude", model, effort: "high" } }, models)).not.toThrow()
+  const fresh = claudeOfferedFromHandshake(handshake)
+  expect(fresh.models[0]!.efforts).toContain("high")
+  expect(isAdmittedClaudeCliTuple(model, "high", fresh)).toBe(true)
+  const unsupported = [{ value: model, supportedEffortLevels: ["ultra"] }]
+  expect(isAdmittedClaudeCliTuple(model, "high", claudeOfferedFromHandshake(unsupported))).toBe(false)
+  const restricted = { ...models, claude: { ...models.claude, models: [{ ...rows[0]!, efforts: ["low"] as const }] } }
+  expect(() => assertOfferedLocalToolChoices({ help: { engine: "claude", model, effort: "high" } }, restricted)).toThrow(/not available/)
+})
+
+test("legacy empty effort rows normalize on the server while explicit empty restrictions stay empty", () => {
+  const root = mkdtempSync(join(tmpdir(), "local-effort-mirror-"))
+  try {
+    const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({ version: 1, claude: { fetchedAt: 1_000_000, models: [
+      { model: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: [] },
+      { model: "claude-sonnet-6-1", name: "Sonnet 6.1", efforts: [], effortsDeclared: true },
+    ] } }))
+    const loader = createLocalToolModelsLoader({ root: () => root, now: () => 1_000_000, readCodex: async () => CATALOG, identity: noTool })
+    const models = loader.peek()
+    expect(models.claude.models[0]).toMatchObject({ efforts: expect.arrayContaining(["high"]), effortsDeclared: false })
+    expect(models.claude.models[1]).toMatchObject({ efforts: [], effortsDeclared: true })
+    expect(loader.peekClaude().models[1]!.efforts).toEqual([])
+    expect(() => assertOfferedLocalToolChoices({ help: { engine: "claude", model: "claude-sonnet-5-5", effort: "high" } }, models)).not.toThrow()
+    expect(() => assertOfferedLocalToolChoices({ help: { engine: "claude", model: "claude-sonnet-6-1", effort: "high" } }, models)).toThrow(/not available/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 describe("codexMenuModels", () => {
-  test("drops hidden, never-offered, retired and effortless models; keeps versioned names", () => {
+  // `model/list` rows carry no date (owner, 2026-11-26: newest first, else the tool's own order).
+  test("drops hidden, never-offered, retired and effortless models; keeps versioned names in the tool's own order", () => {
     expect(codexMenuModels(CATALOG)).toEqual([
-      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", efforts: ["low", "medium", "high", "xhigh"] },
+      // A model the committed list does not know: the tool's own name, where the tool lists it.
+      { model: "gpt-6.2-nova", name: "GPT-6.2 Nova", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" },
+      { model: "gpt-6-luna", name: "GPT-6 Luna", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" },
+      { model: "gpt-6.1-sol", name: "GPT-6.1 Sol", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"] },
       // An upgrade to gpt-6-sol (never offered) is dropped.
-      { model: "gpt-6-astra", name: "GPT-6 Astra", efforts: ["low", "medium", "high", "xhigh"] },
-      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", efforts: ["low", "medium", "high", "xhigh"], upgrade: "gpt-6.2-nova" },
-      { model: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" },
-      // A model the committed list does not know: the tool's own name, after the known ones.
-      { model: "gpt-6.2-nova", name: "GPT-6.2-Nova", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" },
+      { model: "gpt-6-astra", name: "GPT-6 Astra", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"] },
+      { model: "gpt-6.1-terra", name: "GPT-6.1 Terra", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"], upgrade: "gpt-6.2-nova" },
+    ])
+  })
+
+  test("an unknown Codex name with a hyphen before its family shows a space; the id stays", () => {
+    expect(codexMenuModels({ data: [row("gpt-6.2-sol", { displayName: "GPT-6.2-Sol" })] })).toEqual([
+      { model: "gpt-6.2-sol", name: "GPT-6.2 Sol", effortsDeclared: true, efforts: ["low", "medium", "high", "xhigh"] },
     ])
   })
 })
@@ -74,61 +128,160 @@ describe("createLocalToolModelsLoader", () => {
 
   test("with no list yet and a failed read, the committed lists apply", async () => {
     const { loader } = setup(async () => Promise.reject(new Error("no codex")))
-    await expect(loader.load(signedIn)).resolves.toEqual(builtInLocalToolModels())
-    expect(loader.peek()).toEqual(builtInLocalToolModels())
+    await expect(explicitModels(loader, signedIn)).resolves.toMatchObject(builtInLocalToolModels())
+    expect(loader.peek()).toMatchObject(builtInLocalToolModels())
   })
 
-  test("a fresh list is reused for 1 hour, then read again", async () => {
+  test("unchanged Settings observations preserve the mirror inode and mtime", async () => {
+    const { loader, root } = setup(async () => CATALOG)
+    await explicitModels(loader, signedIn)
+    const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
+    const before = statSync(path)
+    const text = readFileSync(path, "utf8")
+    await explicitModels(loader, signedIn)
+    await loader.load(signedIn, { observe: true })
+    expect(readFileSync(path, "utf8")).toBe(text)
+    expect(statSync(path).ino).toBe(before.ino)
+    expect(statSync(path).mtimeMs).toBe(before.mtimeMs)
+    // A real status change must still publish, retaining revision fencing.
+    await loader.load({ codex: "signed-out" }, { observe: true })
+    expect(readFileSync(path, "utf8")).not.toBe(text)
+  })
+
+  test("explicit model checks reuse a fresh list for 1 hour, then read again", async () => {
     const readCodex = vi.fn(async () => CATALOG)
     const { loader, tick } = setup(readCodex)
-    const first = await loader.load(signedIn)
+    const first = await explicitModels(loader, signedIn)
     expect(first.codex.source).toBe("installed")
     expect(codexIds(first)).toContain("gpt-6.2-nova")
     tick(59 * 60_000)
-    await loader.load(signedIn)
+    await explicitModels(loader, signedIn)
     expect(readCodex).toHaveBeenCalledTimes(1)
     tick(2 * 60_000)
-    await loader.load(signedIn)
+    await explicitModels(loader, signedIn)
     expect(readCodex).toHaveBeenCalledTimes(2)
   })
 
   test("a failed refresh keeps the stale list", async () => {
     const readCodex = vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValueOnce(CATALOG).mockRejectedValue(new Error("timeout"))
     const { loader, tick } = setup(readCodex)
-    const first = await loader.load(signedIn)
+    const first = await explicitModels(loader, signedIn)
     tick(2 * 60 * 60_000)
-    await expect(loader.load(signedIn)).resolves.toEqual(first)
+    const failed = await explicitModels(loader, signedIn)
+    expect(failed.codex.models).toEqual(first.codex.models)
+    expect(failed.codex.checks?.modelCheck).toMatchObject({ result: "failed", lastSuccessAt: first.codex.checks?.modelCheck?.lastSuccessAt })
     expect(readCodex).toHaveBeenCalledTimes(2)
+  })
+
+  test("explicit checks respect the warm success hour without reading either tool", async () => {
+    const { root } = setup(async () => CATALOG)
+    const readCodex = vi.fn(async () => CATALOG)
+    const readClaude = vi.fn(async () => ({ models: [{ value: "claude-sonnet-5-5" }], subscriptionType: "Claude Max" }))
+    const loader = createLocalToolModelsLoader({ readCodex, readClaude, root: () => root, now: () => 1_000_000, identity: noTool })
+    const status = { codex: "plan", claude: PLAN } as const
+    await explicitModels(loader, status)
+    await expect(loader.load(status, { force: "codex" })).resolves.toMatchObject({ outcome: "success" })
+    expect(readCodex).toHaveBeenCalledTimes(1)
+    expect(readClaude).toHaveBeenCalledTimes(1)
+    await expect(loader.load(status, { force: "claude" })).resolves.toMatchObject({ outcome: "success" })
+    expect(readCodex).toHaveBeenCalledTimes(1)
+    expect(readClaude).toHaveBeenCalledTimes(1)
+  })
+
+  test("force failure reports failed with no cached or built-in models", async () => {
+    const readCodex = vi.fn<() => Promise<ObservedCodexCatalog>>()
+      .mockResolvedValueOnce(CATALOG).mockRejectedValue(new Error("timeout"))
+    const { loader, tick } = setup(readCodex)
+    const cached = await explicitModels(loader, signedIn)
+    tick(60 * 60_000)
+    await expect(loader.load(signedIn, { force: "codex" })).resolves.toMatchObject({ outcome: "failed", models: [] })
+    expect(loader.peek().codex.models).toEqual(cached.codex.models)
+    expect(loader.peek().claude.models).toEqual(cached.claude.models)
+    const { loader: empty } = setup(async () => { throw new Error("timeout") })
+    await expect(empty.load(signedIn, { force: "codex" })).resolves.toMatchObject({ outcome: "failed", models: [] })
+  })
+
+  test("an empty forced Claude read cannot pass with the committed list", async () => {
+    const { root } = setup(async () => CATALOG)
+    const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>()
+      .mockResolvedValueOnce({ models: [{ value: "claude-sonnet-5-5" }], subscriptionType: "Claude Max" })
+      .mockResolvedValue({ models: [], subscriptionType: "Claude Max" })
+    const readCodex = vi.fn(async () => CATALOG)
+    const loader = createLocalToolModelsLoader({ readCodex, readClaude, root: () => root, identity: noTool })
+    const cached = await explicitModels(loader, { claude: PLAN })
+    // A sign-in revision invalidates the prior success admission without waiting.
+    await loader.load({ claude: { ...PLAN, authMethod: "oauth_token" } }, { observe: true })
+    await expect(loader.load({ claude: { ...PLAN, authMethod: "oauth_token" } }, { force: "claude" })).resolves.toMatchObject({ outcome: "failed", models: [] })
+    expect(loader.peek().codex.models).toEqual(cached.codex.models)
+    expect(loader.peek().claude.models).toEqual(cached.claude.models)
+    expect(readCodex).not.toHaveBeenCalled()
+  })
+
+  test("a missing or signed-out named tool is unavailable without a model read", async () => {
+    const readCodex = vi.fn(async () => CATALOG)
+    const { loader } = setup(readCodex)
+    for (const codex of ["not-installed", "signed-out", undefined] as const)
+      await expect(loader.load({ codex }, { force: "codex" })).resolves.toMatchObject({ outcome: "unavailable", models: [] })
+    expect(readCodex).not.toHaveBeenCalled()
+  })
+
+  test("a forced check still revokes the cached Claude plan after sign-out", async () => {
+    const { root } = setup(async () => CATALOG)
+    const readClaude = vi.fn(async () => ({ models: [{ value: "claude-fable-5-2" }], subscriptionType: "Claude Max" }))
+    const loader = createLocalToolModelsLoader({ readCodex: async () => CATALOG, readClaude, root: () => root, identity: noTool })
+    await explicitModels(loader, { claude: PLAN })
+    expect(loader.peek().claude.plan).toBe("max")
+    await expect(loader.load({ claude: SIGNED_OUT }, { force: "claude" })).resolves.toMatchObject({ outcome: "unavailable", models: [] })
+    expect(loader.peek().claude.plan).toBeUndefined()
+    expect(loader.peek().claude.models[0].unavailable).toBe("needsMaxOrUltra")
+    expect(readClaude).toHaveBeenCalledTimes(1)
+  })
+
+  test("overlapping explicit model checks share the same in-flight discovery", async () => {
+    let finish!: (catalog: ObservedCodexCatalog) => void
+    const readCodex = vi.fn(() => new Promise<ObservedCodexCatalog>((resolve) => { finish = resolve }))
+    const { loader } = setup(readCodex)
+    const ordinary = explicitModels(loader, signedIn)
+    const explicit = loader.load(signedIn, { force: "codex" })
+    expect(readCodex).toHaveBeenCalledTimes(1)
+    expect(loader.peek().codex.checks?.running).toBe(true)
+    finish(CATALOG)
+    await ordinary
+    await expect(explicit).resolves.toMatchObject({ outcome: "success", snapshot: { checks: { modelCheck: { result: "found" } } } })
+    expect(loader.peek().codex.checks?.running).toBe(false)
   })
 
   test("loads that run at the same time share one read", async () => {
     let finish!: (catalog: ObservedCodexCatalog) => void
     const readCodex = vi.fn(() => new Promise<ObservedCodexCatalog>((resolve) => (finish = resolve)))
     const { loader } = setup(readCodex)
-    const both = Promise.all([loader.load(signedIn), loader.load(signedIn)])
+    const both = Promise.all([explicitModels(loader, signedIn), explicitModels(loader, signedIn)])
     finish(CATALOG)
     const [a, b] = await both
     expect(readCodex).toHaveBeenCalledTimes(1)
-    expect(a).toEqual(b)
+    expect(a.claude.models).toEqual(b.claude.models)
+    expect(a.codex.models).toEqual(b.codex.models)
+    expect(a.codex.checks?.revision).toEqual(b.codex.checks?.revision)
+    expect(a.codex.checks?.observedAt).not.toEqual(b.codex.checks?.observedAt)
   })
 
   test("a tool the owner cannot use is not started", async () => {
     const readCodex = vi.fn(async () => CATALOG)
     const { loader } = setup(readCodex)
     for (const codex of ["not-installed", "signed-out", undefined] as const)
-      await expect(loader.load({ codex })).resolves.toEqual(builtInLocalToolModels())
+      await expect(explicitModels(loader, { codex })).resolves.toMatchObject(builtInLocalToolModels())
     expect(readCodex).not.toHaveBeenCalled()
   })
 
   test("the mirror file serves another process without starting the tool", async () => {
     const { root, loader } = setup(async () => CATALOG)
-    const loaded = await loader.load(signedIn)
+    const loaded = await explicitModels(loader, signedIn)
     const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
     expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ version: 1, fetchedAt: 1_000_000 })
     const readCodex = vi.fn(async () => CATALOG)
     const other = createLocalToolModelsLoader({ readCodex, now: () => 1_000_000, root: () => root, identity: noTool })
-    expect(other.peek()).toEqual(loaded)
-    await expect(other.load(signedIn)).resolves.toEqual(loaded)
+    expect(withoutObservation(other.peek())).toEqual(withoutObservation(loaded))
+    expect(withoutObservation(await explicitModels(other, signedIn))).toEqual(withoutObservation(loaded))
     expect(readCodex).not.toHaveBeenCalled()
   })
 
@@ -137,14 +290,27 @@ describe("createLocalToolModelsLoader", () => {
     const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, "{ not json", "utf8")
-    expect(loader.peek()).toEqual(builtInLocalToolModels())
+    expect(loader.peek()).toMatchObject(builtInLocalToolModels())
     const rows = [
-      { model: "gpt-6-sol", name: "GPT-6-Sol", efforts: ["high"] },
-      { model: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low"], upgrade: "gpt-6-sol" },
+      { model: "gpt-6-sol", name: "GPT-6 Sol", effortsDeclared: true, efforts: ["high"] },
+      { model: "gpt-6-luna", name: "GPT-6 Luna", effortsDeclared: true, efforts: ["low"], upgrade: "gpt-6-sol" },
     ]
     writeFileSync(path, JSON.stringify({ version: 1, fetchedAt: 1, codex: rows }), "utf8")
     const fresh = createLocalToolModelsLoader({ readCodex: async () => CATALOG, root: () => root, identity: noTool })
-    expect(fresh.peek().codex.models).toEqual([{ model: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low"] }])
+    expect(fresh.peek().codex.models).toEqual([{ model: "gpt-6-luna", name: "GPT-6 Luna", effortsDeclared: true, efforts: ["low"] }])
+  })
+
+  test("retained Codex names are readable after restart without changing ids or discovery time", () => {
+    const { root } = setup(async () => CATALOG)
+    const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
+    mkdirSync(dirname(path), { recursive: true })
+    const retained = { version: 1, fetchedAt: 1234, codex: [{ model: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["high"] }] }
+    writeFileSync(path, JSON.stringify(retained), "utf8")
+    const readCodex = vi.fn(async () => CATALOG)
+    const restarted = createLocalToolModelsLoader({ readCodex, root: () => root, identity: noTool })
+    expect(restarted.peek().codex.models).toEqual([{ model: "gpt-6.2-sol", name: "GPT-6.2 Sol", effortsDeclared: true, efforts: ["high"] }])
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(retained)
+    expect(readCodex).not.toHaveBeenCalled()
   })
 })
 
@@ -176,26 +342,26 @@ describe("two loaders sharing one mirror", () => {
     const page = make(vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValueOnce(LIST_1).mockResolvedValueOnce(LIST_2))
     const saveReadCodex = vi.fn(async () => LIST_1)
     const saver = make(saveReadCodex)
-    await page.load(signedIn)
-    await saver.load(signedIn)
-    expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6-luna"])
+    await explicitModels(page, signedIn)
+    await explicitModels(saver, signedIn)
+    expect(ids(saver.peek())).toEqual(["gpt-6-luna", "gpt-6.1-sol"])
     tick(2 * 60 * 60_000)
-    expect(ids(await page.load(signedIn))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
+    expect(ids(await explicitModels(page, signedIn))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(save("gpt-6.2-nova", saver.peek())).not.toThrow()
     expect(save("gpt-6-luna", saver.peek())).toThrow(/not offered/)
     // The saver's own load uses the fresh published list without starting the tool.
-    expect(ids(await saver.load(signedIn))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
+    expect(ids(await explicitModels(saver, signedIn))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(saveReadCodex).not.toHaveBeenCalled()
   })
 
   test("a list published with the same timestamp still replaces the reader's", async () => {
-    const { make } = setup(0) // Every load reads the tool; the clock never moves.
+    const { make } = setup(0) // Every explicit model check reads the tool; the clock never moves.
     const page = make(vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValueOnce(LIST_1).mockResolvedValueOnce(LIST_2))
     const saver = make(async () => LIST_1)
-    await page.load(signedIn)
-    expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6-luna"])
-    await page.load(signedIn)
+    await explicitModels(page, signedIn)
+    expect(ids(saver.peek())).toEqual(["gpt-6-luna", "gpt-6.1-sol"])
+    await explicitModels(page, signedIn)
     expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(save("gpt-6-luna", saver.peek())).toThrow(/not offered/)
   })
@@ -209,10 +375,10 @@ describe("two loaders sharing one mirror", () => {
         .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
     )
     const page = make(async () => LIST_2)
-    await saver.load(signedIn)
+    await explicitModels(saver, signedIn)
     tick(2 * 60 * 60_000)
-    const refreshing = saver.load(signedIn)
-    await page.load(signedIn)
+    const refreshing = explicitModels(saver, signedIn)
+    await explicitModels(page, signedIn)
     fail(new Error("timeout"))
     expect(ids(await refreshing)).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
@@ -221,7 +387,7 @@ describe("two loaders sharing one mirror", () => {
   test("a mirror that disappears or turns malformed keeps the last good list", async () => {
     const { make } = setup()
     const page = make(async () => LIST_2)
-    await page.load(signedIn)
+    await explicitModels(page, signedIn)
     const saver = make(async () => LIST_1)
     expect(ids(saver.peek())).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     const path = join(roots[0]!, LOCAL_TOOL_MODELS_RELATIVE_PATH)
@@ -256,26 +422,29 @@ const UP_TO_XHIGH = ["low", "medium", "high", "xhigh"]
 
 describe("claudeMenuModels", () => {
   // Owner, 2026-11-15: "all rows".
-  test("lists every versioned model once, by family and newest first", () => {
+  // The Agent SDK's model rows carry no date (owner, 2026-11-26: newest
+  // first, else the tool's own order): the newest of each family first,
+  // through the aliases, then the older versions as Claude Code lists them.
+  test("lists every versioned model once, in Claude Code's own order", () => {
     expect(claudeMenuModels(WALK_ROWS)).toEqual([
-      { model: "claude-haiku-5-5", name: "Haiku 5.5", efforts: UP_TO_XHIGH },
-      // No effort levels listed: unknown, so the default efforts apply.
-      { model: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: ["low", "medium", "high"] },
-      { model: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: UP_TO_XHIGH },
-      { model: "claude-sonnet-5", name: "Sonnet 5", efforts: UP_TO_XHIGH },
-      { model: "claude-sonnet-4-6", name: "Sonnet 4.6", efforts: ["low", "medium", "high"] },
-      { model: "claude-opus-5-5", name: "Opus 5.5", efforts: UP_TO_XHIGH },
-      { model: "claude-opus-5", name: "Opus 5", efforts: UP_TO_XHIGH },
-      { model: "claude-opus-4-8", name: "Opus 4.8", efforts: UP_TO_XHIGH },
-      { model: "claude-opus-4-7", name: "Opus 4.7", efforts: UP_TO_XHIGH },
-      { model: "claude-opus-4-6", name: "Opus 4.6", efforts: ["low", "medium", "high"] },
-      { model: "claude-fable-5-2", name: "Fable 5.2", efforts: UP_TO_XHIGH },
-      { model: "claude-fable-5-1", name: "Fable 5.1", efforts: UP_TO_XHIGH },
-      { model: "claude-fable-5", name: "Fable 5", efforts: UP_TO_XHIGH },
+      { model: "claude-opus-5-5", name: "Opus 5.5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-fable-5-2", name: "Fable 5.2", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-sonnet-5-5", name: "Sonnet 5.5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-haiku-5-5", name: "Haiku 5.5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-fable-5-1", name: "Fable 5.1", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      // Runtime defaults are ready on the server; the picker stays hidden.
+      { model: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: ["low", "medium", "high"], effortsDeclared: false },
+      { model: "claude-sonnet-5", name: "Sonnet 5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-opus-5", name: "Opus 5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-fable-5", name: "Fable 5", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-opus-4-8", name: "Opus 4.8", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-opus-4-7", name: "Opus 4.7", effortsDeclared: true, efforts: UP_TO_XHIGH },
+      { model: "claude-opus-4-6", name: "Opus 4.6", effortsDeclared: true, efforts: ["low", "medium", "high"] },
+      { model: "claude-sonnet-4-6", name: "Sonnet 4.6", effortsDeclared: true, efforts: ["low", "medium", "high"] },
     ])
   })
 
-  test("skips default, opusplan, [1m] variants, unversioned and duplicate rows; another family comes last", () => {
+  test("skips default, opusplan, [1m] variants, unversioned and duplicate rows; another family keeps its place", () => {
     expect(
       claudeMenuModels([
         { value: "default", resolvedModel: "claude-opus-5-5[1m]" },
@@ -290,7 +459,7 @@ describe("claudeMenuModels", () => {
         "not a row",
         null,
       ]).map((m) => m.model)
-    ).toEqual(["claude-sonnet-5-5", "claude-mythos-1"])
+    ).toEqual(["claude-mythos-1", "claude-sonnet-5-5"])
   })
 
   test("versioned rows without aliases are listed as they are; with none, the committed list applies", () => {
@@ -444,13 +613,13 @@ describe("the Claude Code list in the loader", () => {
     ["Claude Max", PLAN, true],
     ["Claude Pro", PLAN, false],
     [null, PLAN, false],
-    [undefined, signIn("unknown", "other"), false],
+    [undefined, signIn("plan", "other"), false],
     [null, signIn("api-key", "api_key"), true],
     [null, signIn("api-key", null, { envKey: true }), true],
   ] as const)("plan %j with sign-in %j: Fable selectable %s, in the menu and on Save", async (type, who, allowed) => {
     const { make } = setup()
     const loader = make(async () => handshake(type))
-    const models = await loader.load({ claude: who })
+    const models = await explicitModels(loader, { claude: who })
     expect(models.claude.source).toBe("installed")
     expect(models.claude.models).toHaveLength(13)
     expect(fable(models).map((m) => m.model)).toEqual(["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"])
@@ -465,14 +634,14 @@ describe("the Claude Code list in the loader", () => {
     const { make, root, tick } = setup()
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValueOnce(handshake("Claude Max")).mockRejectedValue(new Error("timeout"))
     const loader = make(readClaude)
-    expect(selectable(await loader.load({ claude: PLAN }))).toBe(true)
+    expect(selectable(await explicitModels(loader, { claude: PLAN }))).toBe(true)
     tick(61 * 60_000)
-    const stale = await loader.load({ claude: PLAN })
+    const stale = await explicitModels(loader, { claude: PLAN })
     expect(readClaude).toHaveBeenCalledTimes(2)
     expect(stale.claude.source).toBe("installed") // The stale list still shows…
     expect(greyed(stale)).toBe(true) // …but its plan no longer allows Fable.
     const mirror = JSON.parse(readFileSync(join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH), "utf8"))
-    expect(mirror.claudeAuth).toEqual({ revision: 2, signIn: PLAN, plan: { state: "eligible", name: "max", fetchedAt: 1_000_000, revision: 2 } })
+    expect(mirror.claudeAuth).toEqual({ revision: 3, signIn: PLAN, plan: { state: "eligible", name: "max", fetchedAt: 1_000_000, revision: 2 } })
     expect(JSON.stringify(mirror)).not.toMatch(/email|organization|configDirectory/u)
   })
 
@@ -480,23 +649,23 @@ describe("the Claude Code list in the loader", () => {
     const { make, tick } = setup()
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValueOnce(handshake("Claude Pro")).mockRejectedValue(new Error("timeout"))
     const loader = make(readClaude)
-    expect((await loader.load({ claude: PLAN })).claude.plan).toBe("pro")
+    expect((await explicitModels(loader, { claude: PLAN })).claude.plan).toBe("pro")
     expect(make().peek().claude.plan).toBe("pro") // Read back from the mirror.
     tick(61 * 60_000)
-    expect((await loader.load({ claude: PLAN })).claude).not.toHaveProperty("plan")
+    expect((await explicitModels(loader, { claude: PLAN })).claude).not.toHaveProperty("plan")
     const unnamed = setup().make(async () => handshake(null))
-    expect((await unnamed.load({ claude: PLAN })).claude).not.toHaveProperty("plan")
+    expect((await explicitModels(unnamed, { claude: PLAN })).claude).not.toHaveProperty("plan")
   })
 
   test("P2: a raw sign-in change the displayed status hides (oauth_token → claude.ai) drops the plan; the same values keep it", async () => {
     const { make } = setup()
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValueOnce(handshake("Claude Ultra")).mockRejectedValue(new Error("timeout"))
     const loader = make(readClaude)
-    await loader.load({ claude: signIn("plan", "oauth_token") })
-    await loader.load({ claude: signIn("plan", "oauth_token") })
+    await explicitModels(loader, { claude: signIn("plan", "oauth_token") })
+    await explicitModels(loader, { claude: signIn("plan", "oauth_token") })
     expect(readClaude).toHaveBeenCalledTimes(1)
     expect(selectable(make().peek())).toBe(true)
-    expect(greyed(await loader.load({ claude: signIn("plan", "claude.ai") }))).toBe(true)
+    expect(greyed(await explicitModels(loader, { claude: signIn("plan", "claude.ai") }))).toBe(true)
     expect(selectable(make().peek())).toBe(false)
   })
 
@@ -505,11 +674,11 @@ describe("the Claude Code list in the loader", () => {
     const late = deferred<ClaudeCodeHandshake>()
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValueOnce(handshake("Claude Ultra")).mockReturnValueOnce(late.promise)
     const loader = make(readClaude)
-    await loader.load({ claude: PLAN })
+    await explicitModels(loader, { claude: PLAN })
     tick(61 * 60_000) // The plan needs a new read; it starts, then the owner signs out.
-    const refreshing = loader.load({ claude: PLAN })
+    const refreshing = explicitModels(loader, { claude: PLAN })
     await flush()
-    await loader.load({ claude: SIGNED_OUT })
+    await explicitModels(loader, { claude: SIGNED_OUT })
     late.resolve(handshake("Claude Ultra"))
     await refreshing
     expect(readClaude).toHaveBeenCalledTimes(2)
@@ -524,10 +693,10 @@ describe("the Claude Code list in the loader", () => {
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     const a = make(readClaude)
     const b = make(vi.fn())
-    const loadA = a.load({ claude: PLAN })
+    const loadA = explicitModels(a, { claude: PLAN })
     await flush()
-    await b.load({ claude: SIGNED_OUT }) // Another loader observes the sign-out.
-    const loadA2 = a.load({ claude: PLAN }) // Back to the same sign-in: a new revision, a new read.
+    await explicitModels(b, { claude: SIGNED_OUT }) // Another loader observes the sign-out.
+    const loadA2 = explicitModels(a, { claude: PLAN }) // Back to the same sign-in: a new revision, a new read.
     await flush()
     first.resolve(handshake("Claude Ultra"))
     await loadA
@@ -543,14 +712,14 @@ describe("the Claude Code list in the loader", () => {
     const codex = deferred<ObservedCodexCatalog>()
     const readCodex = vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValueOnce(CATALOG).mockReturnValueOnce(codex.promise)
     const a = make(async () => handshake("Claude Ultra"), readCodex)
-    await a.load({ codex: "plan" })
+    await explicitModels(a, { codex: "plan" })
     tick(61 * 60_000) // The Codex list is now stale; the Claude plan is read fresh.
-    await a.load({ claude: PLAN })
+    await explicitModels(a, { claude: PLAN })
     expect(selectable(a.peek())).toBe(true)
-    const codexRefresh = a.load({ codex: "plan" })
+    const codexRefresh = explicitModels(a, { codex: "plan" })
     await flush()
     const b = make(vi.fn())
-    await b.load({ claude: SIGNED_OUT })
+    await explicitModels(b, { claude: SIGNED_OUT })
     codex.resolve({ data: [row("gpt-6.1-sol")] })
     await codexRefresh
     for (const loader of [a, b, make()]) expect(selectable(loader.peek())).toBe(false)
@@ -563,9 +732,9 @@ describe("the Claude Code list in the loader", () => {
     const slowCodex = deferred<ObservedCodexCatalog>()
     const a = make(() => slowClaude.promise, () => slowCodex.promise)
     const b = make(async () => handshake("Claude Pro"), async () => ({ data: [row("gpt-6-luna")] }))
-    const loadA = a.load({ claude: PLAN, codex: "plan" })
+    const loadA = explicitModels(a, { claude: PLAN, codex: "plan" })
     await flush()
-    await b.load({ claude: PLAN, codex: "plan" })
+    await explicitModels(b, { claude: PLAN, codex: "plan" })
     slowClaude.resolve(handshake("Claude Ultra"))
     slowCodex.resolve({ data: [row("gpt-6.1-sol")] })
     await loadA
@@ -585,11 +754,11 @@ describe("the Claude Code list in the loader", () => {
     const codex = deferred<ObservedCodexCatalog>()
     const a = make(() => claude.promise)
     const b = make(vi.fn(), () => codex.promise)
-    const pending = [a.load({ claude: PLAN }), b.load({ codex: "plan" })]
+    const pending = [explicitModels(a, { claude: PLAN }), explicitModels(b, { codex: "plan" })]
     await flush()
     for (const event of order) {
       if (event === "claude read ends") claude.resolve(handshake("Claude Ultra"))
-      else if (event === "sign-out observed") pending.push(b.load({ claude: SIGNED_OUT }))
+      else if (event === "sign-out observed") pending.push(explicitModels(b, { claude: SIGNED_OUT }))
       else codex.resolve(CATALOG)
       await flush()
     }
@@ -604,7 +773,7 @@ describe("the Claude Code list in the loader", () => {
     const { root, make } = setup()
     const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
     mkdirSync(dirname(path), { recursive: true })
-    const claude = { fetchedAt: 1_000_000, models: [{ model: "claude-fable-5-2", name: "Fable 5.2", efforts: ["high"] }] }
+    const claude = { fetchedAt: 1_000_000, models: [{ model: "claude-fable-5-2", name: "Fable 5.2", effortsDeclared: true, efforts: ["high"] }] }
     const write = (body: object) => writeFileSync(path, JSON.stringify({ version: 1, claude, ...body }), "utf8")
     write({ claude: { ...claude, plan: { state: "eligible", fetchedAt: 1_000_000, signIn: "plan" } } })
     expect(selectable(make().peek())).toBe(false)
@@ -621,9 +790,9 @@ describe("the Claude Code list in the loader", () => {
   test("a run's list is membership only: no plan and no greyed mark, whatever the cached plan says", async () => {
     for (const type of ["Claude Ultra", "Claude Pro"]) {
       const { make } = setup()
-      await make(async () => handshake(type)).load({ claude: PLAN })
+      await explicitModels(make(async () => handshake(type)), { claude: PLAN })
       const offered = make().peekClaude()
-      expect(Object.keys(offered)).toEqual(["models"])
+      expect(Object.keys(offered)).toEqual(["authoritative", "models"])
       expect(offered.models.map((m) => m.model)).toContain("claude-fable-5-2")
       for (const row of offered.models) expect(Object.keys(row)).toEqual(["model", "efforts"])
     }
@@ -635,13 +804,13 @@ describe("the Claude Code list in the loader", () => {
     const readClaude = vi.fn(() => read.promise)
     const readCodex = vi.fn(async () => CATALOG)
     const loader = make(readClaude, readCodex)
-    await loader.load({ codex: "plan" })
-    const both = Promise.all([loader.load({ claude: PLAN }), loader.load({ claude: PLAN })])
+    await explicitModels(loader, { codex: "plan" })
+    const both = Promise.all([explicitModels(loader, { claude: PLAN }), explicitModels(loader, { claude: PLAN })])
     await flush()
     read.resolve(handshake("Claude Ultra"))
     const [x, y] = await both
     expect(readClaude).toHaveBeenCalledTimes(1)
-    expect(x).toEqual(y)
+    expect(withoutObservation(x)).toEqual(withoutObservation(y))
     expect(make().peek().codex.source).toBe("installed")
     expect(readCodex).toHaveBeenCalledTimes(1)
   })
@@ -652,14 +821,14 @@ describe("the Claude Code list in the loader", () => {
     const newer = deferred<ClaudeCodeHandshake>()
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise).mockResolvedValue(handshake("Claude Pro"))
     const loader = make(readClaude)
-    const first = loader.load({ claude: PLAN })
+    const first = explicitModels(loader, { claude: PLAN })
     await flush()
     const OTHER = signIn("plan", "oauth_token")
-    const second = loader.load({ claude: OTHER }) // A sign-in change: a new revision, a new read.
+    const second = explicitModels(loader, { claude: OTHER }) // A sign-in change: a new revision, a new read.
     await flush()
     older.resolve(handshake("Claude Pro"))
     await first
-    const third = loader.load({ claude: OTHER }) // Same revision as the newer read: it shares it.
+    const third = explicitModels(loader, { claude: OTHER }) // Same revision as the newer read: it shares it.
     await flush()
     expect(readClaude).toHaveBeenCalledTimes(2)
     newer.resolve(handshake("Claude Ultra"))
@@ -702,26 +871,26 @@ describe("a changed installed tool", () => {
     const readClaude = vi.fn(async () => handshake("Claude Max"))
     const { make, tick } = setup()
     const loader = make(readCodex, readClaude)
-    await loader.load(both)
+    await explicitModels(loader, both)
     tick(30 * 60_000)
-    await loader.load(both)
+    await explicitModels(loader, both)
     expect(readCodex).toHaveBeenCalledTimes(1)
     expect(readClaude).toHaveBeenCalledTimes(1)
   })
 
-  test("a fresh list from a tool that changed since is read again on the next load, and shows the new list", async () => {
+  test("an explicit model check after an executable change bypasses the old identity cooldown", async () => {
     const readCodex = vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValueOnce(OLD).mockResolvedValue(NEW)
     const fewer = WALK_ROWS.filter((r) => r.resolvedModel !== "claude-opus-4-6")
     const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValueOnce(handshake("Claude Pro")).mockResolvedValue(handshake("Claude Max", fewer))
     const { make, tools, tick, mirror } = setup()
     const loader = make(readCodex, readClaude)
-    const before = await loader.load(both)
-    expect(ids(before)).toEqual(["gpt-6.1-sol", "gpt-6-luna"])
+    const before = await explicitModels(loader, both)
+    expect(ids(before)).toEqual(["gpt-6-luna", "gpt-6.1-sol"])
     expect(fableSelectable(before)).toBe(false)
     tick(60_000)
     tools.codex = "codex-2"
     tools.claude = "claude-2"
-    const after = await loader.load(both)
+    const after = await explicitModels(loader, both)
     expect(readCodex).toHaveBeenCalledTimes(2)
     expect(readClaude).toHaveBeenCalledTimes(2)
     expect(ids(after)).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
@@ -736,28 +905,30 @@ describe("a changed installed tool", () => {
     const readClaude = vi.fn(async () => handshake("Claude Max"))
     const { make, tools } = setup()
     const loader = make(readCodex, readClaude)
-    await loader.load(both)
+    await explicitModels(loader, both)
     delete tools.codex
     delete tools.claude
-    await loader.load(both)
+    await explicitModels(loader, both)
     expect(readCodex).toHaveBeenCalledTimes(1)
     expect(readClaude).toHaveBeenCalledTimes(1)
   })
 
-  test("a mirror written without the tool keeps its list until the hour ends", async () => {
+  test("a legacy mirror without genuine discovery metadata cannot establish hourly admission", async () => {
     const { root, make, tick, now } = setup()
     const path = join(root, LOCAL_TOOL_MODELS_RELATIVE_PATH)
     mkdirSync(dirname(path), { recursive: true })
-    const rows = [{ model: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low"] }]
+    const rows = [{ model: "gpt-6-luna", name: "GPT-6 Luna", effortsDeclared: true, efforts: ["low"] }]
     // An invalid identity value counts as absent too.
     writeFileSync(path, JSON.stringify({ version: 1, fetchedAt: now(), codex: rows, codexTool: 42 }), "utf8")
     const readCodex = vi.fn(async () => NEW)
     const loader = make(readCodex)
-    expect(ids(await loader.load({ codex: "plan" }))).toEqual(["gpt-6-luna"])
-    expect(readCodex).not.toHaveBeenCalled()
-    tick(61 * 60_000)
-    expect(ids(await loader.load({ codex: "plan" }))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
+    expect(ids(loader.peek())).toEqual(["gpt-6-luna"])
+    expect(loader.peek().codex.checks?.genuine).toBe(false)
+    expect(ids(await explicitModels(loader, { codex: "plan" }))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(readCodex).toHaveBeenCalledTimes(1)
+    tick(61 * 60_000)
+    expect(ids(await explicitModels(loader, { codex: "plan" }))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
+    expect(readCodex).toHaveBeenCalledTimes(2)
   })
 
   test("the list keeps the identity read when its read started, so a change during the read is caught next time", async () => {
@@ -767,40 +938,363 @@ describe("a changed installed tool", () => {
       .mockResolvedValue(NEW)
     const { make, tools, mirror } = setup()
     const loader = make(readCodex)
-    const first = loader.load({ codex: "plan" })
+    const first = explicitModels(loader, { codex: "plan" })
     await flush()
     tools.codex = "codex-2" // The tool is upgraded while the old one answers.
     finish(OLD)
     await first
-    expect(mirror().codexTool).toBe("codex-1")
-    expect(ids(await loader.load({ codex: "plan" }))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
+    expect(mirror().codexTool).toBeUndefined()
+    expect(ids(await explicitModels(loader, { codex: "plan" }))).toEqual(["gpt-6.1-sol", "gpt-6.2-nova"])
     expect(readCodex).toHaveBeenCalledTimes(2)
     expect(mirror().codexTool).toBe("codex-2")
   })
 
   test("the mirror keeps codexTool and claude.tool; another loader reads them back", async () => {
     const { make, mirror, tools } = setup()
-    const loaded = await make().load(both)
+    const loaded = await explicitModels(make(), both)
     expect(mirror()).toMatchObject({ version: 1, codexTool: "codex-1", claude: { tool: "claude-1" } })
     const readCodex = vi.fn(async () => NEW)
     const readClaude = vi.fn(async () => handshake("Claude Max"))
     const other = make(readCodex, readClaude)
-    await expect(other.load(both)).resolves.toEqual(loaded)
+    expect(withoutObservation(await explicitModels(other, both))).toEqual(withoutObservation(loaded))
     expect(readCodex).not.toHaveBeenCalled()
     expect(readClaude).not.toHaveBeenCalled()
     tools.codex = "codex-2"
-    await other.load(both)
+    await explicitModels(other, both)
     expect(readCodex).toHaveBeenCalledTimes(1)
     expect(readClaude).not.toHaveBeenCalled()
   })
 
   test("a peek never reads the installed tool's identity", async () => {
     const { make, identity } = setup()
-    await make().load(both)
+    await explicitModels(make(), both)
     identity.mockClear()
     const reader = make()
     reader.peek()
     reader.peekClaude()
     expect(identity).not.toHaveBeenCalled()
   })
+})
+
+// Batch3: the private mirror owns connection facts and genuine discovery time.
+describe("local Settings check snapshots", () => {
+  const roots: string[] = []
+  afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), "formulacms-model-checks-"))
+    roots.push(root)
+    let clock = 10_000_000
+    let executable = "v1"
+    const readCodex = vi.fn<() => Promise<ObservedCodexCatalog>>().mockResolvedValue(CATALOG)
+    const readClaude = vi.fn<() => Promise<ClaudeCodeHandshake>>().mockResolvedValue({ models: [{ value: "claude-sonnet-5-5", supportedEffortLevels: ["low", "high"] }], subscriptionType: "Claude Max" })
+    const make = () => createLocalToolModelsLoader({ root: () => root, now: () => clock, identity: () => executable, readCodex, readClaude })
+    return { root, make, readCodex, readClaude, tick: (ms: number) => { clock += ms }, identity: (value: string) => { executable = value } }
+  }
+  const status = { codex: "plan", claude: PLAN } as const
+
+  test.each(["claude", "codex"] as const)("%s shared provider view retains history and disables stale discoveries for every observed failure", async (tool) => {
+    const f = setup()
+    const initial = await f.make().load(status, { observe: true })
+    expect(localToolProviderView(initial[tool].checks)).toMatchObject({ status: "unchecked", modelsReady: false, everConnected: false })
+    const success = await f.make().load(status, { force: tool, connection: true })
+    const checkedAt = success.snapshot.checks!.connection!.checkedAt
+    expect(localToolProviderView(success.snapshot.checks)).toMatchObject({ status: "plan", modelsReady: true, everConnected: true })
+    expect(localToolProviderView((await f.make().load(status, { observe: true }))[tool].checks)).toMatchObject({ status: "plan", checkedAt, modelsReady: true })
+    // A passive "unknown" is no failure (see the timed-out probe test below).
+    for (const failed of ["signed-out", "not-installed"] as const) {
+      const observed = await f.make().load(tool === "codex" ? { codex: failed } : { claude: signIn(failed, "none") }, { observe: true })
+      expect(localToolProviderView(observed[tool].checks)).toMatchObject({ status: failed, checkedAt, everConnected: true, modelsReady: false })
+      expect(observed[tool].models).toEqual(success.snapshot.models)
+      await f.make().load(status, { force: tool, connection: true })
+    }
+    f.identity("v2")
+    const changed = await f.make().load(status, { observe: true })
+    expect(localToolProviderView(changed[tool].checks)).toMatchObject({ status: "identity-changed", checkedAt, modelsReady: false })
+    // Login succeeds, discovery fails: retain connection fact, refuse model controls.
+    const read = tool === "codex" ? f.readCodex : f.readClaude
+    read.mockRejectedValueOnce(new Error("offline"))
+    const failed = await f.make().load(status, { force: tool, connection: true })
+    expect(localToolProviderView(failed.snapshot.checks)).toMatchObject({ status: "plan", modelsReady: false })
+    expect(failed.snapshot.models).toEqual(success.snapshot.models)
+    const restored = await f.make().load(status, { force: tool })
+    expect(localToolProviderView(restored.snapshot.checks)).toMatchObject({ status: "plan", modelsReady: true })
+    expect(restored.snapshot.models).toEqual(success.snapshot.models)
+    expect(localToolProviderView({ genuine: true, lastSuccessAt: 1 })).toMatchObject({ status: "unchecked", modelsReady: false, everConnected: false })
+  })
+
+  test("observation starts unchecked without model discovery or a success timestamp", async () => {
+    const { make, readCodex, readClaude } = setup()
+    const page = await make().load(status, { observe: true })
+    for (const tool of ["claude", "codex"] as const) {
+      expect(page[tool].checks).toMatchObject({ genuine: false, everConnected: false, running: false })
+      expect(page[tool].checks?.connection).toBeUndefined()
+      expect(page[tool].checks?.modelCheck).toBeUndefined()
+    }
+    expect(readCodex).not.toHaveBeenCalled()
+    expect(readClaude).not.toHaveBeenCalled()
+  })
+
+  test.each(["claude", "codex"] as const)("%s normal loads never discover missing, expired or changed-executable lists", async (tool) => {
+    const f = setup()
+    const read = tool === "codex" ? f.readCodex : f.readClaude
+    const loader = f.make()
+    await loader.load(status)
+    expect(read).not.toHaveBeenCalled()
+    const first = await loader.load(status, { force: tool, connection: true })
+    f.tick(2 * 3_600_000)
+    const stale = await f.make().load(status)
+    expect(stale[tool].models).toEqual(first.snapshot.models)
+    expect(stale[tool].checks?.lastSuccessAt).toBe(first.snapshot.checks?.lastSuccessAt)
+    f.identity("v2")
+    const changed = await f.make().load(status)
+    expect(localToolProviderView(changed[tool].checks)).toMatchObject({ status: "identity-changed", modelsReady: false })
+    expect(changed[tool].models).toEqual(first.snapshot.models)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(["claude", "codex"] as const)("%s failed initialization is not retried by connection checks; explicit models recover immediately", async (tool) => {
+    const f = setup()
+    const read = tool === "codex" ? f.readCodex : f.readClaude
+    read.mockRejectedValueOnce(new Error("offline"))
+    const failed = await f.make().load(status, { force: tool, connection: true })
+    expect(failed.outcome).toBe("failed")
+    f.tick(3_600_001)
+    const connection = await f.make().load(status, { force: tool, connection: true })
+    expect(localToolProviderView(connection.snapshot.checks)).toMatchObject({ status: "plan", modelsReady: false })
+    expect(read).toHaveBeenCalledTimes(1)
+    const recovered = await f.make().load(status, { force: tool })
+    expect(localToolProviderView(recovered.snapshot.checks)).toMatchObject({ status: "plan", modelsReady: true })
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  // Oracle clean rehearsal 2026-11-26: after an in-place source refresh the
+  // first Settings render recompiled for 21 s, the 3 s status probes timed
+  // out, and both tools showed "Check failed" although nobody checked them.
+  test.each(["claude", "codex"] as const)("%s passive observation never turns a status probe that timed out into a failed check", async (tool) => {
+    const f = setup()
+    const timedOut = tool === "codex" ? { codex: "unknown" as const } : { claude: signIn("unknown", null) }
+    const first = await f.make().load(status, { observe: true })
+    const revision = first[tool].checks?.revision
+    for (const observed of [await f.make().load(timedOut, { observe: true }), await f.make().load(timedOut)]) {
+      expect(localToolProviderView(observed[tool].checks)).toMatchObject({ status: "unchecked", modelsReady: false })
+      expect(observed[tool].checks?.revision).toBe(revision)
+    }
+    // Back to the real answer: no invalidation was recorded for the timeout.
+    expect((await f.make().load(status, { observe: true }))[tool].checks?.revision).toBe(revision)
+    // After an explicit success, a timed-out probe keeps that last explicit result.
+    const success = await f.make().load(status, { force: tool, connection: true })
+    const checkedAt = success.snapshot.checks!.connection!.checkedAt
+    const kept = await f.make().load(timedOut, { observe: true })
+    expect(localToolProviderView(kept[tool].checks)).toMatchObject({ status: "plan", checkedAt, modelsReady: true })
+    expect(kept[tool].checks?.revision).toBe(success.snapshot.checks?.revision)
+    // Only an explicit Check connection records the failure.
+    const explicit = await f.make().load(timedOut, { force: tool, connection: true })
+    expect(localToolProviderView(explicit.snapshot.checks)).toMatchObject({ status: "check-failed", modelsReady: false })
+  })
+
+  // Review 8 P3 #1: "Check for new models" runs the status probe too; a probe
+  // that gave no answer records nothing and the screen says which check to run.
+  test.each(["claude", "codex"] as const)("%s model check whose status probe timed out keeps the last explicit result", async (tool) => {
+    const f = setup()
+    const timedOut = tool === "codex" ? { codex: "unknown" as const } : { claude: signIn("unknown", null) }
+    const success = await f.make().load(status, { force: tool, connection: true })
+    const read = tool === "codex" ? f.readCodex : f.readClaude
+    const reads = read.mock.calls.length
+    const check = await f.make().load(timedOut, { force: tool })
+    expect(check.outcome).toBe("unavailable")
+    expect(check.snapshot.checks?.revision).toBe(success.snapshot.checks?.revision)
+    expect(localToolProviderView(check.snapshot.checks)).toMatchObject({ status: "plan", checkedAt: success.snapshot.checks!.connection!.checkedAt, modelsReady: true })
+    expect(check.snapshot.models).toEqual(success.snapshot.models)
+    expect(read).toHaveBeenCalledTimes(reads)
+    // A real answer still counts during a model check.
+    const signedOut = await f.make().load(tool === "codex" ? { codex: "signed-out" } : { claude: signIn("signed-out", "none") }, { force: tool })
+    expect(localToolProviderView(signedOut.snapshot.checks)).toMatchObject({ status: "signed-out", modelsReady: false })
+  })
+
+  test("a parsed Claude sign-in with an unknown method is a real change, never a passive failed check", async () => {
+    const f = setup()
+    await f.make().load(status, { force: "claude", connection: true })
+    const changed = await f.make().load({ claude: signIn("unknown", "other") }, { observe: true })
+    expect(localToolProviderView(changed.claude.checks)).toMatchObject({ status: "identity-changed", modelsReady: false })
+    const never = await setup().make().load({ claude: signIn("unknown", "other") }, { observe: true })
+    expect(localToolProviderView(never.claude.checks)).toMatchObject({ status: "unchecked" })
+  })
+
+  test("unknown observations never start discovery or certify a connection from genuine rows", async () => {
+    const f = setup()
+    const first = await f.make().load(status, { force: "codex", connection: true })
+    const unknown = await f.make().load({ codex: "unknown" }, { force: "codex", connection: true })
+    expect(unknown.outcome).toBe("unavailable")
+    expect(unknown.snapshot.models).toEqual(first.snapshot.models)
+    expect(localToolProviderView(unknown.snapshot.checks)).toMatchObject({ status: "check-failed", modelsReady: false, everConnected: true })
+    expect(f.readCodex).toHaveBeenCalledTimes(1)
+  })
+
+  test("only an explicit model check changes an initialized list and its timestamp", async () => {
+    const f = setup()
+    const first = await f.make().load(status, { force: "codex", connection: true })
+    f.readCodex.mockResolvedValue({ data: [row("gpt-6.2-nova")] })
+    f.tick(3_600_001)
+    const connection = await f.make().load(status, { force: "codex", connection: true })
+    expect(connection.snapshot.models).toEqual(first.snapshot.models)
+    expect(connection.snapshot.checks?.lastSuccessAt).toBe(10_000_000)
+    const updated = await f.make().load(status, { force: "codex" })
+    expect(updated.snapshot.models.map((m) => m.model)).toEqual(["gpt-6.2-nova"])
+    expect(updated.snapshot.checks?.lastSuccessAt).toBe(13_600_001)
+  })
+
+  test.each(["claude", "codex"] as const)("%s connection time and success admission survive reload through the exact hour", async (tool) => {
+    const { make, tick, readCodex, readClaude } = setup()
+    const first = await make().load(status, { force: tool, connection: true })
+    expect(first.snapshot.checks).toMatchObject({ connection: { status: "plan", checkedAt: 10_000_000, everConnected: true }, genuine: true, modelCheck: { result: "found", attemptedAt: 10_000_000, lastSuccessAt: 10_000_000, nextRefreshAt: 13_600_000 } })
+    tick(3_599_999)
+    const reloaded = make()
+    expect(reloaded.peek()[tool].checks).toEqual({ ...first.snapshot.checks, observedAt: expect.any(Number) })
+    const blocked = await reloaded.load(status, { force: tool })
+    expect(blocked.snapshot.checks).toEqual({ ...first.snapshot.checks, observedAt: expect.any(Number) })
+    const read = tool === "claude" ? readClaude : readCodex
+    expect(read).toHaveBeenCalledTimes(1)
+    tick(1)
+    const eligible = await reloaded.load(status, { force: tool })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(eligible.snapshot.checks?.modelCheck).toMatchObject({ result: "upToDate", lastSuccessAt: 13_600_000, nextRefreshAt: 17_200_000 })
+    expect(eligible.snapshot.checks?.connection?.checkedAt).toBe(10_000_000)
+  })
+
+  test.each(["claude", "codex"] as const)("%s failure retains the genuine list/date and retries immediately after reload", async (tool) => {
+    const { make, tick, readCodex, readClaude } = setup()
+    const first = await make().load(status, { force: tool, connection: true })
+    tick(3_600_000)
+    const read = tool === "claude" ? readClaude : readCodex
+    read.mockRejectedValueOnce(new Error("no response"))
+    const failed = await make().load(status, { force: tool })
+    expect(failed).toMatchObject({ outcome: "failed", models: [], snapshot: { models: first.models, checks: { modelCheck: { result: "failed", lastSuccessAt: 10_000_000 } } } })
+    expect(failed.snapshot.checks?.modelCheck?.nextRefreshAt).toBeUndefined()
+    const recovered = await make().load(status, { force: tool })
+    expect(recovered.outcome).toBe("success")
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  test("Claude auth success and empty discovery is a persisted failure, never installed fallback", async () => {
+    const { make, readClaude } = setup()
+    readClaude.mockResolvedValue({ models: [], subscriptionType: "Claude Max" })
+    const read = await make().load(status, { force: "claude", connection: true })
+    expect(read).toMatchObject({ outcome: "failed", models: [], snapshot: { source: "built-in", checks: { genuine: false, everConnected: true, connection: { status: "plan", checkedAt: 10_000_000 }, modelCheck: { result: "failed" } } } })
+    const saved = make().peek().claude.checks
+    expect(saved?.modelCheck?.lastSuccessAt).toBeUndefined()
+    expect(saved?.modelCheck?.nextRefreshAt).toBeUndefined()
+    expect(saved?.everConnected).toBe(true)
+  })
+
+  test("a repeated connection check after the success hour changes only the connection clock", async () => {
+    const { make, tick, readCodex } = setup()
+    const first = await make().load(status, { force: "codex", connection: true })
+    tick(3_600_001)
+    const again = await make().load(status, { force: "codex", connection: true })
+    expect(again.snapshot.checks?.connection?.checkedAt).toBe(13_600_001)
+    expect(again.snapshot.checks?.modelCheck).toEqual(first.snapshot.checks?.modelCheck)
+    expect(readCodex).toHaveBeenCalledTimes(1)
+  })
+
+  test("connection history survives observation invalidation even without a genuine list", async () => {
+    const { make, readClaude } = setup()
+    readClaude.mockResolvedValue({ models: [], subscriptionType: "Claude Max" })
+    await make().load(status, { force: "claude", connection: true })
+    await make().load({ claude: SIGNED_OUT }, { observe: true })
+    const signedOut = await make().load({ claude: SIGNED_OUT }, { force: "claude", connection: true })
+    expect(signedOut.snapshot.checks).toMatchObject({ everConnected: true, connection: { status: "signed-out", everConnected: true } })
+  })
+
+  test("initial discovered IDs matching bundled rows still count as found", async () => {
+    const { make, readCodex } = setup()
+    readCodex.mockResolvedValue({ data: builtInLocalToolModels().codex.models.map((model) => row(model.model)) })
+    const result = await make().load(status, { force: "codex" })
+    expect(result.snapshot.checks?.modelCheck?.result).toBe("found")
+  })
+
+  test.each(["success", "failure"] as const)("a stale %s cannot overwrite a newer executable's result", async (outcome) => {
+    const { make, readCodex, identity } = setup()
+    let resolve!: (value: ObservedCodexCatalog) => void
+    let reject!: (reason: Error) => void
+    readCodex.mockImplementationOnce(() => new Promise((yes, no) => { resolve = yes; reject = no }))
+    const loader = make()
+    const old = loader.load(status, { force: "codex" })
+    identity("v2")
+    const latest = await loader.load(status, { force: "codex" })
+    if (outcome === "success") resolve({ data: [row("gpt-6-luna")] })
+    else reject(new Error("stale timeout"))
+    expect((await old).outcome).toBe("failed")
+    expect(withoutObservation(loader.peek().codex)).toEqual(withoutObservation(latest.snapshot))
+    expect(withoutObservation(make().peek().codex)).toEqual(withoutObservation(latest.snapshot))
+  })
+
+  test.each(["success", "failure"] as const)("a stale Claude %s cannot undo sign-out, and re-sign-in can retry", async (outcome) => {
+    const { make, readClaude } = setup()
+    let resolve!: (value: ClaudeCodeHandshake) => void
+    let reject!: (reason: Error) => void
+    readClaude.mockImplementationOnce(() => new Promise((yes, no) => { resolve = yes; reject = no }))
+    const loader = make()
+    const old = loader.load(status, { force: "claude", connection: true })
+    await loader.load({ claude: SIGNED_OUT }, { force: "claude", connection: true })
+    if (outcome === "success") resolve({ models: [{ value: "claude-fable-5-2" }], subscriptionType: "Claude Max" })
+    else reject(new Error("stale timeout"))
+    await old
+    const revoked = make().peek().claude
+    expect(revoked.plan).toBeUndefined()
+    expect(revoked.checks?.connection?.status).toBe("signed-out")
+    expect(revoked.checks?.everConnected).toBe(true)
+    expect(revoked.checks?.modelCheck).toBeUndefined()
+    expect((await loader.load(status, { force: "claude", connection: true })).outcome).toBe("success")
+  })
+
+  test("missing Claude efforts survive the mirror while no previous plan name leaks", async () => {
+    const { make, tick, readClaude } = setup()
+    await make().load(status, { force: "claude" })
+    tick(3_600_000)
+    readClaude.mockResolvedValue({ models: [{ value: "claude-sonnet-5-5" }], subscriptionType: null })
+    const read = await make().load(status, { force: "claude" })
+    expect(read.snapshot.plan).toBeUndefined()
+    expect(read.models[0]).toMatchObject({ efforts: expect.arrayContaining(["high"]), effortsDeclared: false })
+    expect(make().peek().claude.models[0]).toEqual(read.models[0])
+  })
+
+  test.each([
+    { value: "claude-sonnet-5-5" },
+    { value: "fable", resolvedModel: "claude-fable-5-2" },
+    { value: "claude-sonnet-9-0" },
+    { value: "claude-sonnet-5-5", supportedEffortLevels: [] },
+    { value: "claude-sonnet-5-5", supportedEffortLevels: ["low"] },
+    { value: "claude-fable-5-2", supportedEffortLevels: ["high", "max"] },
+  ])("server rows and mirror retain runtime efforts and declaration status for $value", async (row) => {
+    const { make, readClaude } = setup()
+    readClaude.mockResolvedValue({ models: [row], subscriptionType: "Claude Ultra" })
+    const result = await make().load(status, { force: "claude" })
+    const runtime = make().peekClaude()
+    expect(runtime.models).toEqual(claudeOfferedFromHandshake([row]).models)
+    expect(runtime.models[0].efforts.length).toBeGreaterThan(0)
+    const effortsDeclared = (row.supportedEffortLevels?.length ?? 0) > 0
+    expect(result.models[0]).toMatchObject({ efforts: runtime.models[0].efforts, effortsDeclared })
+    expect(make().peek().claude.models[0]).toEqual(result.models[0])
+    expect(readClaude).toHaveBeenCalledTimes(1)
+  })
+})
+
+test("observation keys increase across loader instances at equal and backwards server times without altering discovery", () => {
+  let at = 1_000_000
+  const options = { root: () => undefined as unknown as string, now: () => at, readCodex: async () => CATALOG, identity: noTool }
+  // No real mirror: isolated temporary directory.
+  const root = mkdtempSync(join(tmpdir(), "observation-clock-"))
+  try {
+    const first = createLocalToolModelsLoader({ ...options, root: () => root })
+    const second = createLocalToolModelsLoader({ ...options, root: () => root })
+    const a = first.peek().claude.checks!
+    const b = second.peek().claude.checks!
+    at -= 100
+    const c = first.peek().claude.checks!
+    expect(b.observedAt).toBeGreaterThan(a.observedAt!)
+    expect(c.observedAt).toBeGreaterThan(b.observedAt!)
+    expect([a.revision, b.revision, c.revision]).toEqual([0, 0, 0])
+    expect(c.connection).toBeUndefined()
+    expect(c.modelCheck).toBeUndefined()
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

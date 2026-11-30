@@ -118,3 +118,8 @@ describe("Languages settings route", () => {
     expect(screen.queryByText("The languages your site is published in.")).not.toBeInTheDocument()
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

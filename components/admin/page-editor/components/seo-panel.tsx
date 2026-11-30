@@ -109,7 +109,7 @@ export function SeoPanel({
             value={metaTitle}
             onChange={(e) => onMetaTitleChange(e.target.value)}
             maxLength={70}
-            placeholder={title}
+            placeholder={metaTitle.trim() ? undefined : t("metaTitlePlaceholder")}
             className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
           />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -163,7 +163,7 @@ export function SeoPanel({
             type="text"
             value={seoOgTitle}
             onChange={(e) => onSeoOgTitleChange(e.target.value)}
-            placeholder={metaTitle || title}
+            placeholder={metaTitle.trim() || title}
             className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
           />
         </div>

@@ -3,7 +3,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { PublicSurface } from "./public-surface"
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  DialogTrigger,
+} from "./dialog"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./sheet"
 import { Popover, PopoverContent, PopoverTrigger } from "./popover"
 import {
@@ -24,6 +30,7 @@ import {
   AlertDialog,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "./alert-dialog"
@@ -164,6 +171,40 @@ describe("public overlay container seam", () => {
       expect(content.closest("[data-public-ui]")).toBeNull()
     }
   )
+  test("shared dialog footers keep their base layout without sticky overrides", async () => {
+    for (const alert of [false, true]) {
+      const Root = alert ? AlertDialog : Dialog
+      const Content = alert ? AlertDialogContent : DialogContent
+      const Title = alert ? AlertDialogTitle : DialogTitle
+      const Footer = alert ? AlertDialogFooter : DialogFooter
+      render(
+        <Locale>
+          <Root defaultOpen>
+            <Content data-testid="scroll-dialog" aria-describedby={undefined}>
+              <Title>Actions</Title>
+              <Footer data-testid="dialog-footer">
+                <button>Save</button>
+              </Footer>
+            </Content>
+          </Root>
+        </Locale>
+      )
+      const footer = await screen.findByTestId("dialog-footer")
+      for (const override of [
+        "sticky",
+        "bottom-0",
+        "z-10",
+        "-mx-6",
+        "-mb-6",
+        "bg-popover",
+        "px-6",
+        "pb-6",
+      ]) {
+        expect(footer).not.toHaveClass(override)
+      }
+      cleanup()
+    }
+  })
   test("a nested themed public region owns its portal instead of escaping into its parent", async () => {
     render(
       <PublicSurface data-testid="outer">

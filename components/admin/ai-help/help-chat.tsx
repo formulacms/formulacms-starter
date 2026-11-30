@@ -34,8 +34,11 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { api } from "@/convex/_generated/api"
+import { assistantCardHref, assistantProviderName, assistantTitleKey, setupRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
 import { askHelp } from "@/app/(core)/admin/(authenticated)/help-ai-chat"
 import type { HelpIntentId } from "@/convex/lib/help/intents"
+import { useModuleGate } from "../admin-module-state-provider"
+import { showsModuleEntry } from "../module-gate"
 import { AmberNotice } from "@/components/admin/amber-notice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -61,6 +64,7 @@ export type HelpReadiness =
   | "loading"
   | "ready"
   | "missing"
+  | "unselected"
   | "refused"
   /** Another device in local development: Help may run with a local tool. */
   | "elsewhere"
@@ -101,13 +105,18 @@ const HELP_LINKS: Record<
 const isHelpLinkId = (id: string): id is HelpIntentId =>
   Object.hasOwn(HELP_LINKS, id)
 
+/** Module-off navigation is archived along with its owning screen. */
+function helpIntentVisible(id: HelpIntentId, emailEnabled: boolean): boolean {
+  return id !== "open-settings-email" || emailEnabled
+}
+
 type HelpLink = Readonly<{ id: HelpIntentId; href: string }>
 
 type Msg =
   | { id: number; role: "you"; text: string }
   | { id: number; role: "help"; state: "pending" }
   | { id: number; role: "help"; state: "done"; text: string; link?: HelpLink }
-  | { id: number; role: "help"; state: "failed"; kind: HelpErrorKind }
+  | { id: number; role: "help"; state: "failed"; kind: HelpErrorKind; recovery?: AssistantRecovery }
 
 type ChatProps = {
   open: boolean
@@ -119,6 +128,7 @@ type ChatProps = {
    *  picks the engine when the question is sent (a local tool chosen in
    *  Settings › AI, or Help's API service). The live site calls Convex. */
   localDevelopment: boolean
+  recovery?: AssistantRecovery
 }
 
 /** Answers are per language, so a language change starts a new conversation. */
@@ -134,7 +144,9 @@ function HelpFloating({
   connection,
   route,
   localDevelopment,
+  recovery,
 }: ChatProps) {
+  const emailGate = useModuleGate("email")
   const t = useTranslations("help")
   const answerOnLiveSite = useAction(api.agents.helpAssistant.answer)
   // Kept while the card is closed: closing it never drops an answer.
@@ -176,7 +188,7 @@ function HelpFloating({
           role: "help",
           state: "done",
           text: outcome.answer.answer,
-          ...(action && isHelpLinkId(action.id)
+          ...(action && isHelpLinkId(action.id) && helpIntentVisible(action.id, showsModuleEntry(emailGate))
             ? { link: { id: action.id, href: action.href } }
             : {}),
         }
@@ -184,10 +196,10 @@ function HelpFloating({
         const kind = outcome.localTool
           ? localHelpErrorKind(outcome.category)
           : helpCategoryKind(outcome.category)
-        reply = { id: idHelp, role: "help", state: "failed", kind }
+        reply = { id: idHelp, role: "help", state: "failed", kind, recovery: setupRecovery(outcome) }
       }
     } catch (error) {
-      reply = { id: idHelp, role: "help", state: "failed", kind: helpErrorKind(error) }
+      reply = { id: idHelp, role: "help", state: "failed", kind: helpErrorKind(error), recovery: setupRecovery(error) }
     }
     asking.current = false
     setMsgs((m) => m.map((x) => (x.id === idHelp ? reply : x)))
@@ -213,6 +225,7 @@ function HelpFloating({
               streaming={streaming}
               readiness={readiness}
               connection={connection}
+              recovery={recovery}
               send={(question) => void send(question)}
             />
           </div>
@@ -268,14 +281,17 @@ function Conversation({
   streaming,
   readiness,
   connection,
+  recovery,
   send,
 }: {
   msgs: readonly Msg[]
   streaming: boolean
   readiness: HelpReadiness
   connection: HelpConnection | undefined
+  recovery?: AssistantRecovery
   send: (question: string) => void
 }) {
+  const emailGate = useModuleGate("email")
   const t = useTranslations("help")
   const router = useRouter()
   const [draft, setDraft] = useState("")
@@ -334,7 +350,7 @@ function Conversation({
                     {m.text}
                   </p>
                 ) : m.state === "failed" ? (
-                  <AnswerFailure kind={m.kind} connection={connection} />
+                  <AnswerFailure kind={m.kind} connection={connection} recovery={m.recovery} />
                 ) : (
                   <p
                     role="status"
@@ -345,7 +361,7 @@ function Conversation({
                     {t("loading")}
                   </p>
                 )}
-                {m.state === "done" && m.link && (
+                {m.state === "done" && m.link && helpIntentVisible(m.link.id, showsModuleEntry(emailGate)) && (
                   <div className="flex flex-wrap gap-2">
                     <ScreenLink
                       link={m.link}
@@ -373,8 +389,10 @@ function Conversation({
               ),
             })}
           </AmberNotice>
-        ) : readiness === "missing" || readiness === "refused" ? (
+        ) : readiness === "unselected" || readiness === "missing" || readiness === "refused" ? (
           <SetupNotice
+            providerRequired={readiness === "unselected"}
+            recovery={recovery}
             testId="help-finish-setup"
             refused={readiness === "refused"}
             connection={connection}
@@ -451,7 +469,11 @@ function SetupNotice({
   testId,
   refused,
   connection,
+  providerRequired = false,
+  recovery: setup,
 }: {
+  providerRequired?: boolean
+  recovery?: AssistantRecovery
   testId: string
   refused: boolean
   connection: HelpConnection | undefined
@@ -460,19 +482,24 @@ function SetupNotice({
   const tWrite = useTranslations("pages.aiWrite")
   const tSetup = useTranslations("settings.modules.aiSetup")
   const tProviders = useTranslations("settings.aiScreen.providers")
+  const recovery = useTranslations("settings.aiScreen.recovery")
+  const names = useTranslations("settings.aiScreen.names")
+  const tScreen = useTranslations("settings.aiScreen")
+  // These notices are Help's: a recovery names the Help assistant.
+  const assistant = tScreen(assistantTitleKey("help"))
   return (
     <AmberNotice testId={testId}>
-      {refused && connection
+      {providerRequired || setup ? null : refused && connection
         ? tWrite("keyRefused", {
             provider: tProviders(connection.provider),
             envVar: connection.envVar,
           })
         : t("missing")}{" "}
       <Link
-        href={SETTINGS_AI_HREF}
+        href={setup?.href ?? (providerRequired ? assistantCardHref("help") : SETTINGS_AI_HREF)}
         className="font-medium underline underline-offset-4"
       >
-        {tSetup("finish")}
+        {setup ? recovery(setup.action, { provider: names(assistantProviderName(setup.provider)), assistant }) : providerRequired ? recovery("chooseProvider", { assistant }) : tSetup("finish")}
       </Link>
     </AmberNotice>
   )
@@ -482,18 +509,23 @@ function SetupNotice({
 function AnswerFailure({
   kind,
   connection,
+  recovery: setup,
 }: {
   kind: HelpErrorKind
   connection: HelpConnection | undefined
+  recovery?: AssistantRecovery
 }) {
   const t = useTranslations("help")
   const tProviders = useTranslations("settings.aiScreen.providers")
-  if (kind === "refused" || kind === "missing")
+  const recovery = useTranslations("settings.aiScreen.recovery")
+  if (kind === "modelUnavailable") return <AmberNotice testId="help-error">{recovery("modelUnavailable")} · <Link href="/admin/settings/ai?tab=assistants" className="underline underline-offset-4">{recovery("chooseModelShort")}</Link></AmberNotice>
+  if (setup || kind === "refused" || kind === "missing")
     return (
       <SetupNotice
         testId="help-error"
         refused={kind === "refused"}
         connection={connection}
+        recovery={setup}
       />
     )
   return (

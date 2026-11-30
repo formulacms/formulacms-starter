@@ -2,18 +2,20 @@
 
 import { adminEmailProvider } from "@/lib/i18n/admin-metadata"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { useAction, useMutation, useQuery } from "convex/react"
 import { useTranslations } from "next-intl"
 import { ArrowLeft, Check, ExternalLink, Loader2, Minus, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
+import { Steps } from "./setup-steps"
 
 type EmailProviderSettings =
   (typeof api.email.getEmailProviderSettings)["_returnType"]
@@ -38,7 +40,7 @@ function isProviderEntry(entry: CatalogueEntry): entry is ProviderEntry {
   return entry.registered
 }
 
-// Services of @opencoredev/email-sdk 3.0.1 shown under "More providers".
+// Services of @opencoredev/email-sdk 3.1.0 shown under "More providers".
 const MORE_PROVIDERS = [
   "Postmark",
   "SendGrid",
@@ -67,15 +69,13 @@ const MORE_PROVIDERS = [
   "Microsoft Graph",
 ]
 
-// Status colours. The theme has no success or warning token, so these use the
-// emerald and amber palette with a lighter shade in dark theme. Failures use
-// the theme's destructive token.
+// Status colours use semantic tokens in both themes; failures use destructive.
 const SUCCESS_BADGE =
-  "bg-emerald-600/10 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-400"
+  "bg-success/10 text-success"
 const PENDING_BADGE =
-  "bg-amber-600/10 text-amber-600 dark:bg-amber-400/10 dark:text-amber-400"
-const SUCCESS_TEXT = "text-emerald-600 dark:text-emerald-400"
-const PENDING_TEXT = "text-amber-600 dark:text-amber-400"
+  "bg-warning/10 text-warning"
+const SUCCESS_TEXT = "text-success"
+const PENDING_TEXT = "text-warning"
 
 /**
  * The owner's notification email (ADR-0056 rule 5), with its own Save. Save
@@ -138,10 +138,7 @@ function NotificationsCard({ saved }: { saved: string }) {
   )
 }
 
-/**
- * One badge per provider: "Active" when the server says so, otherwise
- * "Inactive", amber while enabled and an outline while disabled.
- */
+/** Show a passed test only for the provider the server has made active. */
 function ProviderStatusBadge({
   providerId,
   settings,
@@ -150,45 +147,10 @@ function ProviderStatusBadge({
   settings: EmailProviderSettings
 }) {
   const t = useTranslations("settings.email")
-  const tModules = useTranslations("settings.modules")
   if (settings.activeProviderId === providerId) {
-    return <Badge className={SUCCESS_BADGE}>{t("status.activeBadge")}</Badge>
+    return <Badge className={SUCCESS_BADGE}>{t("status.testPassed")}</Badge>
   }
-  if (settings.enabledProviderId === providerId) {
-    return <Badge className={PENDING_BADGE}>{tModules("inactive")}</Badge>
-  }
-  return <Badge variant="outline">{tModules("inactive")}</Badge>
-}
-
-/**
- * The Modules screen's enable control (components/admin/modules/
- * modules-settings.tsx): a native checkbox, then "Enabled" or "Disabled".
- */
-function EnableControl({
-  entry,
-  enabled,
-  disabled,
-  onToggle,
-}: {
-  entry: ProviderEntry
-  enabled: boolean
-  disabled: boolean
-  onToggle: (on: boolean) => void
-}) {
-  const tModules = useTranslations("settings.modules")
-  return (
-    <label className="relative z-10 flex shrink-0 items-center gap-2 text-sm">
-      <input
-        type="checkbox"
-        aria-label={tModules("toggle", { name: entry.label })}
-        checked={enabled}
-        disabled={disabled}
-        onChange={() => onToggle(!enabled)}
-        className="size-4 accent-primary"
-      />
-      <span>{enabled ? tModules("enabled") : tModules("disabled")}</span>
-    </label>
-  )
+  return null
 }
 
 export function EmailSettings() {
@@ -210,8 +172,8 @@ export function EmailSettings() {
   const saveConfiguration = useMutation(
     api.email.saveEmailProviderConfiguration
   )
-  const enableProvider = useMutation(api.email.enableEmailProvider)
-  const disableProvider = useMutation(api.email.disableEmailProvider)
+  const enableProvider = useMutation(api.email.selectEmailProvider)
+  const disableProvider = useMutation(api.email.deselectEmailProvider)
   const checkConfiguration = useAction(
     api.email.checkEmailProviderConfiguration
   )
@@ -296,7 +258,9 @@ export function EmailSettings() {
     name: settings.sender?.name ?? "",
   }
   const sender = draft ?? loadedSender
-  const dirty = draft !== null
+  const dirty =
+    draft !== null &&
+    (draft.address !== loadedSender.address || draft.name !== loadedSender.name)
   const isEnabled =
     selectedProvider !== null &&
     settings.enabledProviderId === selectedProvider.id
@@ -314,11 +278,37 @@ export function EmailSettings() {
   // Enabled, server setup detected here, and a sender saved.
   const canTest =
     isEnabled &&
+    selectedProvider?.moduleEnabled === true &&
     readiness === "ready" &&
     settings.sender !== undefined &&
     !dirty &&
     !saving &&
     !testing
+
+  const testReasonFor = (entry: ProviderEntry | null) => {
+    const checkedReadiness = entry ? checkResults[entry.id]?.readiness : undefined
+    return !entry?.moduleEnabled
+      ? t("selection.turnOn", { provider: entry?.label ?? "" })
+      : settings.enabledProviderId !== entry.id
+        ? t("test.blocked.not_configured")
+        : checkedReadiness === undefined
+          ? t("test.prerequisite.check")
+          : checkedReadiness !== "ready"
+            ? t("test.blocked.needs_setup")
+            : !settings.sender
+              ? t("test.prerequisite.sender")
+              : dirty
+                ? t("test.prerequisite.save")
+                : null
+  }
+  const testReason = testReasonFor(selectedProvider)
+  // The site-wide banner follows the saved selection, even when the owner
+  // browses another provider or goes back to the list on a phone.
+  const enabledEntry = catalogue.find((entry) => entry.id === settings.enabledProviderId)
+  const enabledProvider = enabledEntry && isProviderEntry(enabledEntry) && enabledEntry.moduleEnabled
+    ? enabledEntry : null
+  const registeredProviders = catalogue.filter(isProviderEntry)
+  const availableProviders = registeredProviders.filter((entry) => entry.moduleEnabled)
 
   function setSenderField(field: keyof SenderDraft, value: string) {
     setDraft({ ...sender, [field]: value })
@@ -449,14 +439,22 @@ export function EmailSettings() {
               : t("status.inactive")}
           </h2>
           {settings.activeProviderId ? (
-            <Badge className={SUCCESS_BADGE}>{t("status.activeBadge")}</Badge>
+            <Badge className={SUCCESS_BADGE}>{t("status.testPassed")}</Badge>
           ) : null}
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {settings.activeProviderId
-            ? t("status.activeDescription")
-            : t("status.inactiveDescription")}
-        </p>
+        {settings.activeProviderId ? null : (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {enabledProvider
+              ? t("status.selectedProvider", {
+                  provider: enabledProvider.label,
+                  nextStep: testReasonFor(enabledProvider) ?? t("status.sendTest"),
+                })
+              : t(availableProviders.length > 0 ? "status.selectProvider" : "status.turnOnProvider", {
+                  providers: (availableProviders.length > 0 ? availableProviders : registeredProviders)
+                    .map((entry) => entry.label).join(", "),
+                })}
+          </p>
+        )}
       </section>
 
       <NotificationsCard saved={notificationEmail ?? ""} />
@@ -471,56 +469,42 @@ export function EmailSettings() {
         >
           <div className="border-b p-4">
             <h2 className="font-medium">{t("catalogue.heading")}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("catalogue.description")}
-            </p>
           </div>
-          <div className="space-y-1 p-2">
+          <RadioGroup
+            aria-label={t("catalogue.heading")}
+            value={settings.enabledProviderId ?? ""}
+            onValueChange={(id) => {
+              const entry = catalogue.find((candidate) => candidate.id === id)
+              if (entry && isProviderEntry(entry)) {
+                selectProvider(entry)
+                void setEnabled(entry, true)
+              }
+            }}
+            className="gap-1 p-2"
+          >
             {catalogue.map((entry) => (
-              // Name and badge on line 1, the enable control on line 2 at the
-              // right, then the description. The row button covers the whole
-              // row; the control sits above it.
-              <div
-                key={entry.id}
-                data-provider={entry.id}
-                className={cn(
-                  "relative rounded-md px-3 py-3 transition-colors hover:bg-accent",
-                  selected?.id === entry.id && "bg-accent"
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => selectProvider(entry)}
-                  className="flex w-full items-center gap-2 text-left after:absolute after:inset-0 after:rounded-md"
-                >
+              <div key={entry.id} data-provider={entry.id}
+                className={cn("relative rounded-md px-3 py-3", selected?.id === entry.id && "bg-accent",
+                  isProviderEntry(entry) && !entry.moduleEnabled && "text-muted-foreground")}>
+                <button type="button" onClick={() => selectProvider(entry)}
+                  className="flex w-full items-center gap-2 text-left">
                   <span className="font-medium">{entry.label}</span>
-                  {isProviderEntry(entry) ? (
-                    <ProviderStatusBadge
-                      providerId={entry.id}
-                      settings={settings}
-                    />
-                  ) : null}
+                  {isProviderEntry(entry) ? <ProviderStatusBadge providerId={entry.id} settings={settings} /> : null}
                 </button>
                 {isProviderEntry(entry) ? (
-                  <div className="mt-1 flex justify-end">
-                    <EnableControl
-                      entry={entry}
-                      enabled={settings.enabledProviderId === entry.id}
-                      disabled={toggling}
-                      onToggle={(on) => {
-                        // A click on the list control also opens the provider.
-                        selectProvider(entry)
-                        void setEnabled(entry, on)
-                      }}
-                    />
+                  <div className="mt-2 flex items-center gap-2">
+                    <RadioGroupItem id={`send-with-${entry.id}`} value={entry.id}
+                      disabled={toggling || !entry.moduleEnabled} />
+                    <Label htmlFor={`send-with-${entry.id}`}>{t("selection.sendWith", { provider: entry.label })}</Label>
                   </div>
                 ) : null}
-                <span className="mt-1 block text-xs text-muted-foreground">
-                  {entry.description}
-                </span>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {isProviderEntry(entry) && !entry.moduleEnabled
+                    ? t("selection.turnOn", { provider: entry.label }) : entry.description}
+                </p>
               </div>
             ))}
-          </div>
+          </RadioGroup>
         </section>
 
         <section
@@ -549,14 +533,10 @@ export function EmailSettings() {
                         settings={settings}
                       />
                       <span className="ml-auto">
-                        <EnableControl
-                          entry={selectedProvider}
-                          enabled={isEnabled}
-                          disabled={toggling}
-                          onToggle={(on) =>
-                            void setEnabled(selectedProvider, on)
-                          }
-                        />
+                        {isEnabled ? <Button type="button" variant="outline" size="sm"
+                        disabled={toggling} onClick={() => void setEnabled(selectedProvider, false)}>
+                        {t("selection.deselect")}
+                      </Button> : null}
                       </span>
                     </>
                   ) : null}
@@ -566,19 +546,22 @@ export function EmailSettings() {
                     ? selected.description
                     : t("more.description")}
                 </p>
-                {selectedProvider === null ? null : !isEnabled ? (
+                {selectedProvider === null ? null : !selectedProvider.moduleEnabled || !isEnabled ? (
                   <p
                     className="mt-2 text-sm text-muted-foreground"
                     data-testid="provider-state-line"
                   >
-                    {t("panel.disabled", { provider: selectedProvider.label })}
+                    {t(selectedProvider.moduleEnabled ? "panel.disabled" : "selection.turnOn", { provider: selectedProvider.label })}
                   </p>
                 ) : settings.activeProviderId !== selectedProvider.id ? (
                   <p
                     className={cn("mt-2 text-sm", PENDING_TEXT)}
                     data-testid="provider-state-line"
                   >
-                    {t("panel.inactive", { provider: selectedProvider.label })}
+                    {t("panel.inactive", {
+                      provider: selectedProvider.label,
+                      nextStep: testReason ?? t("status.sendTest"),
+                    })}
                   </p>
                 ) : null}
               </div>
@@ -598,8 +581,10 @@ export function EmailSettings() {
                   notificationEmail={notificationEmail}
                   lastTest={lastTest}
                   active={settings.activeProviderId === selectedProvider.id}
-                  enabled={isEnabled}
+                  enabled={isEnabled && selectedProvider.moduleEnabled}
                   canTest={canTest}
+                  testReason={testReason ?? (settings.testRequired && canTest
+                    ? t("test.again", { provider: selectedProvider.label }) : null)}
                   testing={testing}
                   onTest={runDeliveryTest}
                 />
@@ -662,6 +647,7 @@ function ProviderPanel({
   active,
   enabled,
   canTest,
+  testReason,
   testing,
   onTest,
 }: {
@@ -680,50 +666,41 @@ function ProviderPanel({
   active: boolean
   enabled: boolean
   canTest: boolean
+  testReason: string | null
   testing: boolean
   onTest: () => void
 }) {
   const t = useTranslations("settings.email")
+  const testReasonId = useId()
   // Required settings first, then the optional ones (the SMTP port).
   const settingNames = [
     ...(entry.environment ?? []).filter((setting) => setting.required),
     ...(entry.environment ?? []).filter((setting) => !setting.required),
   ]
-  const many = settingNames.length > 1
+  const requiredSettings = settingNames.filter((setting) => setting.required)
+  const many = requiredSettings.length > 1
   // While the provider is disabled, the whole Server setup card is greyed out
   // and nothing in it can be used.
   const muted = !enabled
   const code = (chunks: ReactNode) => (
-    <code className="font-mono text-xs">{chunks}</code>
+    <code className="whitespace-pre-line font-mono text-xs">{chunks}</code>
   )
 
   return (
     <>
       <section className="rounded-md border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-medium">{t("readiness.heading")}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {many
-                ? t("readiness.descriptionMany")
-                : t("readiness.descriptionOne")}
-            </p>
-          </div>
-          {muted ? (
-            <Badge variant="outline" className="text-muted-foreground">
-              {readiness === "ready"
-                ? t("readiness.detected")
-                : readiness === "needs_setup"
-                  ? t("readiness.notDetected")
-                  : t("readiness.notChecked")}
-            </Badge>
-          ) : readiness === "ready" ? (
-            <Badge className={SUCCESS_BADGE}>{t("readiness.detected")}</Badge>
-          ) : readiness === "needs_setup" ? (
-            <Badge variant="destructive">{t("readiness.notDetected")}</Badge>
-          ) : (
-            <Badge variant="outline">{t("readiness.notChecked")}</Badge>
-          )}
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium">{t("readiness.heading")}</h3>
+          <Steps
+            testId={`email-setup-${entry.id}`}
+            intro={t(many ? "readiness.descriptionMany" : "readiness.descriptionOne")}
+            code={requiredSettings.map((setting) => `npx convex env set ${setting.name}`)}
+            wrap
+            disabled={muted}
+            after={t(many ? "readiness.targetMany" : "readiness.targetOne")}
+          >
+            <p>{t(many ? "readiness.resultMany" : "readiness.resultOne")}</p>
+          </Steps>
         </div>
         <ul className="mt-3 flex flex-col gap-1.5" data-testid="setting-names">
           {settingNames.map((setting) => {
@@ -795,16 +772,32 @@ function ProviderPanel({
             </a>
           )}
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          className="mt-4"
-          disabled={checking || !enabled}
-          onClick={() => onCheck(entry)}
-        >
-          {checking ? <Loader2 className="size-4 animate-spin" /> : null}
-          {t("readiness.check")}
-        </Button>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={checking || !enabled}
+            onClick={() => onCheck(entry)}
+          >
+            {checking ? <Loader2 className="size-4 animate-spin" /> : null}
+            {t("readiness.check")}
+          </Button>
+          {muted ? (
+            <Badge variant="outline" className="text-muted-foreground">
+              {readiness === "ready"
+                ? t("readiness.detected")
+                : readiness === "needs_setup"
+                  ? t("readiness.notDetected")
+                  : t("readiness.notChecked")}
+            </Badge>
+          ) : readiness === "ready" ? (
+            <Badge className={SUCCESS_BADGE}>{t("readiness.detected")}</Badge>
+          ) : readiness === "needs_setup" ? (
+            <Badge variant="destructive">{t("readiness.notDetected")}</Badge>
+          ) : (
+            <Badge variant="outline">{t("readiness.notChecked")}</Badge>
+          )}
+        </div>
       </section>
 
       <section className="space-y-4 rounded-md border p-4">
@@ -892,15 +885,18 @@ function ProviderPanel({
             type="button"
             variant="outline"
             disabled={!canTest}
+            aria-describedby={testReason ? testReasonId : undefined}
             onClick={onTest}
           >
             {testing ? <Loader2 className="size-4 animate-spin" /> : null}
             {t("test.send")}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          {t("activation.description")}
-        </p>
+        {testReason && (
+          <p id={testReasonId} className="text-sm text-muted-foreground">
+            {testReason}
+          </p>
+        )}
       </section>
     </>
   )

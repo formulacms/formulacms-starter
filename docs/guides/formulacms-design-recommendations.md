@@ -619,6 +619,7 @@ When a design becomes a block:
 - Use a block name that describes layout or intent.
 - Model repeated structures as lists.
 - Model optional content as optional fields.
+- A list, group or list row has no completeness rule of its own: a list needs `min` rows, a group is complete when its required children are.
 - Use relation fields for references to existing content.
 - Keep styling out of the descriptor.
 - Put renderer styling in JSX classes, CSS, and tokens.

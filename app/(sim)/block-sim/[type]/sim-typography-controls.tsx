@@ -93,7 +93,7 @@ export function SimTypographyControls({
             >
               {label}
             </label>
-            <div className="flex h-8 items-center rounded-md border bg-input/20 focus-within:ring-1 focus-within:ring-ring">
+            <div className="flex h-8 items-center rounded-md border bg-input-background/20 focus-within:ring-1 focus-within:ring-ring">
               <Icon
                 aria-hidden="true"
                 className="ml-2 size-3.5 shrink-0 text-muted-foreground"

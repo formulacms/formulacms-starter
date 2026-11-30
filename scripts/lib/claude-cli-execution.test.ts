@@ -5,6 +5,7 @@ import {
   type RunClaudeCliProcess,
 } from "./claude-cli-execution"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ClaudeDiscoveryQuery } from "./claude-cli-discovery"
@@ -17,6 +18,12 @@ import { createLocalToolModelsLoader } from "./local-tool-models"
 import { NativeLaunchBlockedError } from "./native-launch-guard"
 import type { ClaudeOfferedModels } from "./subscription-cli-capabilities"
 import { SubscriptionCliProcessError } from "./subscription-cli-process"
+
+// Injected stageRun fixtures use virtual directories; preserve the other fs APIs.
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  ...await importOriginal<typeof import("node:fs/promises")>(),
+  realpath: vi.fn(async (path: string) => path),
+}))
 
 describe("executeClaudeCliGeneration", () => {
   test("rejects an effort above the ceiling before staging any customer inputs", async () => {
@@ -73,6 +80,83 @@ describe("executeClaudeCliGeneration", () => {
     ].join("\n")
   const passed = () => vi.fn(async () => true)
 
+  test("accepts a resolved macOS staged-image path and refuses traversal from it", async () => {
+    const cwd = "/var/folders/x/T/formulacms-claude-abc"
+    const realCwd = "/private/var/folders/x/T/formulacms-claude-abc"
+    const model = "claude-opus-5-5"
+    const resolvePath = vi.mocked(realpath)
+    const previousCalls = resolvePath.mock.calls.length
+    resolvePath.mockResolvedValue(realCwd)
+    try {
+      for (const filePath of [
+        `${realCwd}/snapshot.png`, `${realCwd}/../other.png`,
+        `${realCwd}/../formulacms-claude-abc/snapshot.png`,
+      ]) {
+        const stdout = [
+          JSON.stringify({ type: "system", subtype: "init", model }),
+          JSON.stringify({ type: "assistant", message: { model, content: [
+            { type: "tool_use", id: "read-1", name: "Read", input: { file_path: filePath } },
+          ] } }),
+          JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "OK" }),
+        ].join("\n")
+        const result = executeClaudeCliGeneration({
+          ...request(model),
+          images: [{ path: "/private/design.png", mediaType: "image/png" }],
+        }, {
+          stageRun: async () => ({ cwd, systemPromptFilename: "system-prompt.txt", imageFilenames: ["snapshot.png"], cleanupPaths: [cwd] }),
+          runProcess: async () => {
+            expect(resolvePath.mock.calls.at(-1)).toEqual([cwd])
+            return { stdout }
+          },
+          readOffered: () => LISTED,
+        })
+        if (filePath === `${realCwd}/snapshot.png`) {
+          await expect(result).resolves.toMatchObject({ text: "OK" })
+        } else {
+          await expect(result).rejects.toMatchObject({ category: "INVALID_OUTPUT", attempts: 1 })
+        }
+      }
+      expect(resolvePath.mock.calls.slice(previousCalls)).toEqual([[cwd], [cwd], [cwd]])
+    } finally {
+      resolvePath.mockImplementation(async (path) => String(path))
+    }
+  })
+
+  test.each([
+    [false, "Read", "./snapshot.png"],
+    [false, "Bash", "./snapshot.png"],
+    [true, "Bash", "./snapshot.png"],
+    [true, "Read", "./system-prompt.txt"],
+    [true, "Read", "/tmp/another-run/snapshot.png"],
+  ] as const)("rejects unexpected tools at the runner boundary (images: %s, tool: %s, path: %s)", async (hasImages, name, filePath) => {
+    const model = "claude-opus-5-5"
+    const stdout = [
+      JSON.stringify({ type: "system", subtype: "init", model }),
+      JSON.stringify({ type: "assistant", message: { model, content: [
+        { type: "tool_use", id: "tool-1", name, input: { file_path: filePath } },
+      ] } }),
+      JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "PRIVATE OUTPUT" }),
+    ].join("\n")
+    const error = await executeClaudeCliGeneration({
+      ...request(model),
+      images: hasImages ? [{ path: "/private/design.png", mediaType: "image/png" }] : [],
+    }, {
+      stageRun: async () => ({
+        cwd: "/tmp/formulacms-claude-run",
+        systemPromptFilename: "system-prompt.txt",
+        imageFilenames: hasImages ? ["snapshot.png"] : [],
+        cleanupPaths: ["/tmp/formulacms-claude-run"],
+      }),
+      runProcess: async () => ({ stdout }),
+      readOffered: () => LISTED,
+    }).catch((value: unknown) => value)
+    expect(error).toMatchObject({
+      category: "INVALID_OUTPUT", attempts: 1, phase: "block-spec",
+      selected: { engine: "claude-cli", model, effort: "high" },
+    })
+    expect(JSON.stringify(error)).not.toMatch(/PRIVATE|snapshot|system-prompt|another-run/u)
+  })
+
   /** The real fresh check, with fakes only at its process seams: the status
    * command and the SDK's `query()`. */
   function freshCheck(options: {
@@ -128,12 +212,12 @@ describe("executeClaudeCliGeneration", () => {
       })
     try {
       if (kind === "unreadable") mkdirSync(join(dir, "local-tool-models.json"), { recursive: true })
-      else await page(kind === "pro" ? "Claude Pro" : "Claude Ultra").load({ claude: signIn })
+      else await page(kind === "pro" ? "Claude Pro" : "Claude Ultra").load({ claude: signIn }, { force: "claude", connection: true })
       if (kind === "ultra-then-pro-unwritable") {
         // Round 2's P1: another loader sees a sign-in change and Pro, but
         // cannot write the mirror, which still says Ultra.
         chmodSync(dir, 0o500)
-        await page("Claude Pro").load({ claude: { ...signIn, authMethod: "oauth_token" } })
+        await page("Claude Pro").load({ claude: { ...signIn, authMethod: "oauth_token" } }, { observe: true })
         // The write really failed: the mirror still holds the Ultra plan.
         expect(JSON.parse(readFileSync(join(dir, "local-tool-models.json"), "utf8")).claudeAuth.plan.state).toBe("eligible")
       }
@@ -385,7 +469,7 @@ describe("executeClaudeCliGeneration", () => {
       const runProcess = vi.fn<RunClaudeCliProcess>(async () => ({ stdout: transcript(model === "opus" ? "claude-opus-5-5" : model) }))
       await executeClaudeCliGeneration(request(model), { stageRun: stagedRun(), runProcess, readOffered, readOfferedFresh, checkFablePlan })
     }
-    expect(readOffered).toHaveBeenCalledTimes(1) // claude-opus-4-8 only
+    expect(readOffered).toHaveBeenCalledTimes(2) // every saved full ID checks the retained list
     expect(readOfferedFresh).not.toHaveBeenCalled() // both were in the cached list
     expect(checkFablePlan).not.toHaveBeenCalled()
   })
@@ -414,11 +498,11 @@ describe("executeClaudeCliGeneration", () => {
       return { result, stageRun, runProcess, readOffered, readOfferedFresh }
     }
 
-    test("a committed model goes to the tool with no list read", async () => {
+    test("a committed model goes to the tool with a retained-list membership read", async () => {
       const { result, runProcess, readOffered, readOfferedFresh } = run("claude-sonnet-5-5", async () => CACHED)
       await expect(result).resolves.toMatchObject({ selected: { model: "claude-sonnet-5-5" } })
       expect(runProcess).toHaveBeenCalledTimes(1)
-      expect(readOffered).not.toHaveBeenCalled()
+      expect(readOffered).toHaveBeenCalledOnce()
       expect(readOfferedFresh).not.toHaveBeenCalled()
     })
 
@@ -493,7 +577,7 @@ describe("executeClaudeCliGeneration", () => {
     })
     expect(result).toMatchObject({ selected: { model }, actual: { model: initModel } })
     const args = runProcess.mock.calls[0]![0].args
-    expect(args).toEqual(expect.arrayContaining(["--model", model, "--settings", '{"switchModelsOnFlag":false}']))
+    expect(args).toEqual(expect.arrayContaining(["--model", model, "--settings", '{"switchModelsOnFlag":false,"permissions":{"blockReadsOutsideWorkingDirectories":true}}']))
     expect(args).not.toContain("--fallback-model")
   })
 
@@ -629,7 +713,10 @@ describe("executeClaudeCliGeneration", () => {
         }),
         JSON.stringify({
           type: "assistant",
-          message: { model: concreteModel, content: [] },
+          message: { model: concreteModel, content: [{
+            type: "tool_use", id: "read-1", name: "Read",
+            input: { file_path: "/tmp/formulacms-claude-run/snapshot.png" },
+          }] },
         }),
         JSON.stringify({
           type: "result",
@@ -763,4 +850,13 @@ describe("executeClaudeCliGeneration", () => {
     })
     expect(JSON.stringify(error)).not.toContain("partial customer output")
   })
+})
+
+test("a source-known saved model removed from the genuine list never stages or runs", async () => {
+  const stageRun = vi.fn(), runProcess = vi.fn()
+  await expect(executeClaudeCliGeneration({ systemPrompt: "fixture", prompt: "fixture", images: [], profile: "grounded-help", phase: "help-answer", override: { model: "claude-opus-5-5", effort: "high" } }, {
+    readOffered: async () => ({ authoritative: true, observed: true, models: [{ model: "claude-opus-4-8", efforts: ["high"] }] }), stageRun, runProcess,
+  })).rejects.toMatchObject({ category: "MODEL_UNAVAILABLE", attempts: 0 })
+  expect(stageRun).not.toHaveBeenCalled()
+  expect(runProcess).not.toHaveBeenCalled()
 })

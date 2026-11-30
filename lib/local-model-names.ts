@@ -29,6 +29,15 @@ export const CODEX_CLI_MODEL_NAMES: Readonly<Record<string, string>> =
     "gpt-6-luna": "GPT-6 Luna",
   })
 
+const HYPHENATED_CODEX_NAME = /^(GPT-\d+(?:\.\d+)*)-([A-Za-z]+)$/
+
+/** A Codex tool name with a hyphen before its family word reads with a space:
+ * "GPT-6.2-Sol" -> "GPT-6.2 Sol" (owner 2026-11-15: versioned readable names).
+ * Any other name, including multi-word ones, is returned unchanged. */
+export function readableCodexName(name: string): string {
+  return name.replace(HYPHENATED_CODEX_NAME, "$1 $2")
+}
+
 /** The readable name of a saved local-tool model the installed tool no longer
  * lists; `undefined` when the id has no known name. */
 export function localToolModelName(engine: "claude" | "codex", model: string): string | undefined {

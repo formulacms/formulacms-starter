@@ -54,13 +54,16 @@ import {
   resolveDraftLocaleEligibility,
 } from "./lib/language/state"
 import {
+  type AddressReadCache,
   readCurrentSnapshotProjection,
   readHiddenTargetSnapshotProjection,
 } from "./lib/publishing/snapshots"
+import { isLivePageSelection } from "./lib/livePageSelection"
 import {
   DEFAULT_MIGRATION_ROUTE_PATH_MAX_BYTES,
   DISCLOSURE_CHAIN_EMPTY_DIGEST,
   DISCLOSURE_FIELD_MAX_BYTES,
+  DISCLOSURE_SECTION_BATCH,
   digestDisclosurePage,
   type DisclosureItem,
   type DisclosureSection,
@@ -174,7 +177,10 @@ async function outcome(run: () => Promise<unknown>): Promise<Outcome> {
   try {
     return { ok: normalizeIds((await run()) ?? null) }
   } catch (error) {
-    if (error instanceof ConvexError) return { error: String(error.data) }
+    if (error instanceof ConvexError) {
+      const data: unknown = error.data
+      return { error: data !== null && typeof data === "object" && "code" in data && typeof data.code === "string" ? data.code : String(data) }
+    }
     return { error: error instanceof Error ? error.message : String(error) }
   }
 }
@@ -856,10 +862,6 @@ const MENU_SAVE_ACKNOWLEDGEMENT_DELTA = {
     "D1 #12: `saveCanonical` returns the stored acknowledgement `{ id, updatedAt }` instead of the bare id",
 } as const
 
-const EMAIL_PROVIDER_STATE_READ =
-  'query emailProviderState.by_key [key Eq "owner"] asc +operators [{"limit":2}]'
-const EMAIL_PROVIDER_MIGRATION_RECEIPT_READ =
-  'query emailProviderMigrationReceipts.by_key [key Eq "smtp-retirement"] asc +operators [{"limit":2}]'
 const INTENT_INSERT =
   "insert siteLanguageLifecycleIntents {attempts,capturedAuthorityVersion,createdAt,locales,operationId,operationKind,phase,status,updatedAt}"
 
@@ -1142,6 +1144,17 @@ function allowedDeltas(key: string): AllowedDelta[] {
       reason:
         "PERMANENT-DELETE: a menu save may not link a Page that has a purge marker",
     },
+    // B24 checks a new or changed menu target before admitting the save.
+    {
+      path: ["operations", "menuSave"],
+      addReads: [
+        "get pages",
+        'query pagePublicationCutover.by_key [key Eq "published-snapshot-v1"] asc +operators [{"limit":2}]',
+        'query pagePublicationPageStates.by_pageId [pageId Eq "<id:pages>"] asc +operators [{"limit":2}]',
+        PAGE_PURGE_PAGE_READ,
+      ],
+      reason: "B24 new menu target availability",
+    },
     ...(state === "S1"
       ? [
           {
@@ -1165,26 +1178,27 @@ function allowedDeltas(key: string): AllowedDelta[] {
       ["gates", "modulesCommit", "redirectsDisable"],
     ].map((path) => ({
       path,
-      addReads: [
-        EMAIL_PROVIDER_MIGRATION_RECEIPT_READ,
-        EMAIL_PROVIDER_STATE_READ,
-        SETTINGS_READ,
-      ],
+      removeReads: ['query emailSettings full-scan asc +operators [{"limit":2}]'],
       reason:
-        "ADR-0054 required Email readiness checks bounded legacy and successor state",
+        "EM-1: optional Email has no module-readiness provider or provider-state reads",
     })),
     multilingualDescriptor(["gates", "modulesPreview"]),
     multilingualDescriptor(["gates", "modulesCommit", "redirectsEnable"]),
     multilingualDescriptor(["gates", "modulesCommit", "redirectsDisable"]),
-    // S2a: the installed AI descriptor adds its off/setup fact and one bounded
-    // settings read at each existing all-provider Modules probe (seat resume-2).
+    // S2a/B3: the installed AI descriptor reads settings and each provider
+    // health row, even without a key. Retain the exact bounded read inventory.
     ...[
       ["gates", "modulesPreview"],
       ["gates", "modulesCommit", "redirectsEnable"],
       ["gates", "modulesCommit", "redirectsDisable"],
     ].map((path) => ({
       path,
-      addReads: ['query siteSettings full-scan asc +operators [{"limit":1}]'],
+      addReads: [
+        'query siteSettings full-scan asc +operators [{"limit":1}]',
+        ...["anthropic", "openai", "openrouter"].map((provider) =>
+          `query aiProviderHealth.by_provider [provider Eq "${provider}"] asc +operators [{"limit":2}]`
+        ),
+      ],
       addModules: [{
         available: true,
         effective: false,
@@ -1193,7 +1207,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
         readiness: "needs_setup",
         setup: "required",
       }],
-      reason: "S2a AI descriptor/readiness (module off, missing provider keys)",
+      reason: "S2a/B3 AI descriptor/readiness (module off, missing keys, persisted provider health)",
     })),
     ...(state === "S2"
       ? ["en", "fr"].map((locale) =>
@@ -1315,6 +1329,32 @@ async function expectedAfterC1(
       )
     }
   }
+  // CF-1 adds two installed, ready-but-off descriptors before Redirects.
+  // Neither adds a readiness read, write or enabled module to this baseline.
+  const gates = expected.gates as {
+    modulesPreview: { outcome: { ok: { readiness: Record<string, unknown>[] } } }
+    modulesCommit: Record<string, { outcome: { ok: { readiness: Record<string, unknown>[] } } }>
+  }
+  for (const gate of [
+    gates.modulesPreview,
+    gates.modulesCommit.redirectsEnable!,
+    gates.modulesCommit.redirectsDisable!,
+  ]) {
+    const readiness = gate.outcome.ok.readiness
+    const redirectsAt = readiness.findIndex((module) => module.moduleId === "redirects")
+    expect(redirectsAt).toBeGreaterThanOrEqual(0)
+    // EM-1 changes only the Email module facts and adds its ready/off providers.
+    const email = readiness.find((module) => module.moduleId === "email")!
+    Object.assign(email, {enabled: false, effective: false, readiness: "ready", setup: "not_required"})
+    readiness.splice(redirectsAt, 0, ...["smtp", "resend", "inbox", "form"].map((moduleId) => ({
+      available: true,
+      effective: false,
+      enabled: false,
+      moduleId,
+      readiness: "ready",
+      setup: "not_required",
+    })))
+  }
   // F08b adds derived listing keys to exactly the existing selection writes.
   // Keep the historical fixture immutable and assert the old write before
   // replacing its exact field set; no read or authorization delta is waived.
@@ -1351,6 +1391,12 @@ async function expectedAfterC1(
       "schedule cms/revalidate:drainPublicationRevalidationIntents",
     ].sort()
   }
+  // Unit F refreshes public settings after a site-name change too.
+  const settingsUpdate = (expected.gates as Record<string, { writes: string[] }>).updateSettings!
+  settingsUpdate.writes = [
+    ...settingsUpdate.writes,
+    "schedule cms/revalidate:revalidateSettings",
+  ].sort()
   ;(expected.initialCensus as Record<string, number>).revalidationAttempts +=
     key.startsWith("S2/") ? 4 : 2
   // Bootstrap initializes one counter per catalog presentation (staging.ts).
@@ -1375,6 +1421,9 @@ async function expectedAfterC1(
     publicationClocks.aboutPublicationTimes
   )) {
     const page = operations.publicPageRead[locale]!.outcome.ok.page
+    for (const content of Object.values((page as unknown as { content: Record<string, { title: string; heading?: string }> }).content)) {
+      content.heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: content.title }] }] })
+    }
     expect(page.publishedAt).toBe(FIXED_NOW)
     expect(page.updatedAt).toBe(FIXED_NOW)
     page.publishedAt = now
@@ -1540,18 +1589,25 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/pages.ts#resolveHistoricalPublishedPath#assertPublicLanguageVersion": 1,
   // Translate page: Start and the estimate check that the source and the
   // target are both languages of this site (two calls in `prepare`).
-  "convex/cms/aiJobs.ts#prepare#assertOrdinaryLocale": 2,
+  "convex/cms/aiJobs.ts#prepare#assertOrdinaryLocale": 3,
   "convex/lib/ai/pageJobEligibility.ts#assertPageJobEligible#assertOrdinaryLocale": 1,
   // Ordinary Publication gates.
   "convex/cms/preview.ts#createPreviewSession#assertOrdinaryLocale": 1,
+  "convex/cms/preview.ts#requirePreviewSession#assertOrdinaryLocale": 1,
   // Owner draft query accepts ordinary locales and preparable F09 targets.
   "convex/cms/publication.ts#addressAvailability#resolveDraftLocaleEligibility": 2,
   "convex/cms/publication.ts#deleteLocaleContent#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#discardLocaleDraft#resolveDraftLocaleEligibility": 1,
+  // Duplicate requires an ordinary enabled locale before creating any state.
+  "convex/cms/publication.ts#duplicatePage#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#publishLocaleInTransaction#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#restoreSnapshotAsDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#saveEditorDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#saveLocaleDraft#resolveDraftLocaleEligibility": 1,
+  // B53: a parent move checks only the site's public languages.
+  "convex/cms/publication.ts#readParentMoveLocales#.kind": 1,
+  "convex/cms/publication.ts#readParentMoveLocales#publicLocaleEligibility": 1,
+  "convex/cms/publication.ts#readParentMoveLocales#readSiteLanguageState": 1,
   "convex/cms/publication.ts#withdrawLocale#assertOrdinaryLocale": 1,
   // Hidden-target Publication gate.
   "convex/cms/publication.ts#createTransitionTargetDraft#requireOpenTransitionById": 1,
@@ -1654,6 +1710,8 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/lib/language/impactPreview.ts#readLivePreviewState#readSiteLanguageState": 1,
   "convex/lib/language/impactPreview.ts#readSectionPage#.kind": 1,
   "convex/lib/language/impactPreview.ts#startImpactPreviewInTransaction#.kind": 2,
+  // B13 passes the captured default language to both initial and resumed menu walks.
+  "convex/lib/language/impactPreview.ts#stepImpactPreviewInTransaction#.kind": 1,
   // M05 C3b default migration: start refuses an open migration (M6); the
   // worker, listing and receipt read one live state of their own (≤ 6 reads)
   // and never refuse the migration they serve.
@@ -3533,6 +3591,7 @@ const F09_REMEDY =
 const PURGE_EXEMPT =
   "permanent purge of a Page already trashed: its public output was withdrawn and freshness recorded when it was trashed"
 const FRESHNESS_WRITER_INVENTORY: Record<string, string> = {
+  "convex/cms/publication.ts#transitionLifecycle#patch#menus": RECORDS,
   "convex/lib/publishing/pagePurge.ts#drainRedirects#delete#redirects": RECORDS,
   "convex/lib/publishing/pagePurge.ts#runPhase#delete#pageHistoricalLocaleRoutes":
     PURGE_EXEMPT,
@@ -3637,6 +3696,8 @@ const RECORDING_CALL_SITES = [
   "convex/cms/pages.ts#create#recordPublicChange",
   "convex/cms/publication.ts#deleteLocaleContent#recordPublicChange",
   "convex/cms/publication.ts#discardLocaleDraft#recordPublicChange",
+  // A copy has no public selection; the creation seam records empty scopes.
+  "convex/cms/publication.ts#duplicatePage#recordPublicChange",
   "convex/cms/publication.ts#publishLocaleInTransaction#recordPublicChange",
   "convex/lib/publishing/pagePurge.ts#drainRedirects#recordPublicChange",
   "convex/cms/publication.ts#restoreSnapshotAsDraft#recordPublicChange",
@@ -3863,23 +3924,24 @@ async function freshnessScript(site: Site) {
   await record("redirects.create scoped", async () => {
     scopedRule = await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p10a-scoped",
-      toPath: "/about",
+      toPath: "/",
       locale: "en",
       statusCode: 301,
     })
   })
   let siteRule: Id<"redirects"> | null = null
-  await record("redirects.create unscoped", async () => {
+  await record("redirects.create second scoped", async () => {
     siteRule = await owner.mutation(api.cms.redirects.create, {
+      locale: "en",
       fromPath: "/p10a-site",
-      toPath: "/about",
+      toPath: "/",
       statusCode: 302,
     })
   })
   await record("redirects.remove scoped", () =>
     owner.mutation(api.cms.redirects.remove, { id: scopedRule! })
   )
-  await record("redirects.remove unscoped", () =>
+  await record("redirects.remove second scoped", () =>
     owner.mutation(api.cms.redirects.remove, { id: siteRule! })
   )
   return results
@@ -3935,9 +3997,9 @@ describe("M05 P10a freshness closure and source ownership", () => {
       "menus.createCanonical": { site: { A: 0, B: 1 } },
       "modules.commit redirects on": { site: { A: 1, B: 1 } },
       "redirects.create scoped": { en: { A: 1, B: 0 } },
-      "redirects.create unscoped": { site: { A: 1, B: 0 } },
+      "redirects.create second scoped": { en: { A: 1, B: 0 } },
       "redirects.remove scoped": { en: { A: 1, B: 0 } },
-      "redirects.remove unscoped": { site: { A: 1, B: 0 } },
+      "redirects.remove second scoped": { en: { A: 1, B: 0 } },
     })
     // One lazily created row per scope that ever moved; no duplicate site row.
     expect(
@@ -4215,6 +4277,79 @@ function storedPageBytes(page: Record<string, unknown>): number {
 }
 
 describe("M05 P17 sealed preview mechanics", () => {
+  test("removal counts only existing active pages with a current selection", async () => {
+    const site = await previewSite()
+    const ids = await seedSelections(site, ["/fr/archived", "/fr/trash", "/fr/purging", "/fr/purged", "/fr/orphan", "/fr/withdrawn"])
+    await site.t.run(async (ctx) => {
+      for (const [index, lifecycleState] of (["archived", "trashed", "trashed"] as const).entries()) {
+        const state = (await ctx.db.query("pagePublicationPageStates").withIndex("by_pageId", (q) => q.eq("pageId", ids[index]!)).unique())!
+        await ctx.db.patch("pagePublicationPageStates", state._id, { lifecycleState })
+      }
+      await ctx.db.insert("pagePurges", {
+        pageId: ids[2]!, requestedAt: FIXED_NOW, startedAt: FIXED_NOW,
+        phase: "localeStates", updatedAt: FIXED_NOW, attempts: 0,
+        slug: "purging", localizedTitles: { fr: "Suppression" },
+      })
+      const purgedState = (await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", ids[3]!).eq("locale", "fr")).unique())!
+      await ctx.db.delete("pageLocalePublicationStates", purgedState._id)
+      const purgedLifecycle = (await ctx.db.query("pagePublicationPageStates").withIndex("by_pageId", (q) => q.eq("pageId", ids[3]!)).unique())!
+      await ctx.db.delete("pagePublicationPageStates", purgedLifecycle._id)
+      await ctx.db.delete("pages", ids[3]!)
+      // Historical/corrupt orphan: unlike a completed purge, its locale state remains.
+      await ctx.db.delete("pages", ids[4]!)
+      const withdrawn = (await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", ids[5]!).eq("locale", "fr")).unique())!
+      await ctx.db.patch("pageLocalePublicationStates", withdrawn._id, { currentSnapshotId: undefined })
+    })
+    const previewId = await startPreview(site)
+    const { preview } = await runPreview(site.t, previewId)
+    expect(preview.phase).toBe("complete")
+    expect(preview.count.publicPages).toBe(1)
+    const selections = (await previewPages(site.t, previewId)).flatMap((page) => page.items).filter((item) => item.kind === "selection" || item.kind === "selection_non_routable")
+    expect(selections).toEqual([expect.objectContaining({ pageId: site.frPageId })])
+  })
+
+  test("French removal breadcrumbs prefer French, fall back to English, skip link sections and survive resumed traversal", async () => {
+    const site = await previewSite()
+    // More than 21 nodes exercises the continuation within the same menu.
+    const nav = menuNav(1, 24, ["en", "fr"])
+    nav[0]!.label = { en: "Services", fr: "Nos services" }
+    const section = legacyPanel(nav[0]!.panel!).sections[0]!
+    if (section.kind !== "linkGroup") throw new Error("fixture")
+    section.heading = { en: "Meals", fr: "Repas" }
+    section.links[0]!.label = { en: "Weekend brunch", fr: "Brunch du week-end" }
+    section.links[1]!.label = { en: "Dinner" }
+    section.links[1]!.description = { fr: "Description" }
+    section.links[2]!.label = {}
+    section.links[2]!.description = { fr: "Sans nom" }
+    section.links[3]!.label = { fr: "Dessert" }
+    const menuId = await seedMenu(site, "Main navigation", nav)
+    const previewId = await startPreview(site)
+    const { preview } = await runPreview(site.t, previewId)
+    expect(preview.phase).toBe("complete")
+    const menuPages = (await previewPages(site.t, previewId)).filter((page) => page.section === "menus")
+    expect(menuPages.length).toBeGreaterThan(1)
+    const nodes = menuPages.flatMap((page) => page.items).filter((item) => item.kind === "menu_node")
+    expect(nodes).toHaveLength(26)
+    expect(nodes.slice(0, 6).map((node) => ({ nodePath: node.nodePath, label: node.label }))).toEqual([
+      { nodePath: "item-0", label: ["Main navigation", "Nos services"] },
+      { nodePath: "item-0/group-0", label: ["Main navigation", "Nos services", "Repas"] },
+      { nodePath: "item-0/group-0/link-0-0", label: ["Main navigation", "Nos services", "Brunch du week-end"] },
+      { nodePath: "item-0/group-0/link-0-1", label: ["Main navigation", "Nos services", "Dinner"] },
+      { nodePath: "item-0/group-0/link-0-2", label: ["Main navigation", "Nos services", null] },
+      { nodePath: "item-0/group-0/link-0-3", label: ["Main navigation", "Nos services", "Dessert"] },
+    ])
+    expect(nodes.at(-1)).toMatchObject({ menuId, label: ["Main navigation", "Nos services", "Link 0.23"] })
+    // Force a smaller initial batch, changing where the resume boundary falls.
+    const second = await startPreview(site)
+    for (let guard = 0; (await previewRow(site.t, second)).cursorPhase !== "menus"; guard += 1) {
+      if (guard > 16) throw new Error("preview did not reach menus")
+      await stepPreview(site.t, second)
+    }
+    await site.t.run((ctx) => ctx.db.patch("siteLanguageImpactPreviews", second, { cursor: JSON.stringify({ page: null, size: 7 }) }))
+    expect((await runPreview(site.t, second)).preview.phase).toBe("complete")
+    const resumedNodes = (await previewPages(site.t, second)).flatMap((page) => page.items).filter((item) => item.kind === "menu_node")
+    expect(resumedNodes).toEqual(nodes)
+  })
   test("C4 state summary exposes the current review and exact module version", async () => {
     const site = await previewSite()
     const previewId = await startPreview(site)
@@ -5292,6 +5427,39 @@ async function measuredPreviewSite(pageCount: number) {
 }
 
 describe("M05 P11b bounded previews and receipts (preview half)", () => {
+  test("B12 reuses page eligibility reads within a batch and rechecks the next batch", async () => {
+    const { t, frPageId } = await previewSite()
+    await t.run(async (ctx) => {
+      // Snapshot lifecycle is authoritative even when retained legacy flags
+      // still describe the page's former archive/trash state.
+      await ctx.db.patch("pages", frPageId, { status: "archived", deletedAt: 123 })
+      const selection = (await ctx.db.query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", frPageId).eq("locale", "fr"))
+        .unique())!
+      const cache: AddressReadCache = new Map()
+      const before = await usedMetrics(ctx)
+      expect(await isLivePageSelection(ctx, selection, cache)).toBe(true)
+      const first = await usedMetrics(ctx)
+      expect(await isLivePageSelection(ctx, selection, cache)).toBe(true)
+      const repeated = await usedMetrics(ctx)
+      expect(first.databaseQueries - before.databaseQueries).toBe(2)
+      expect(repeated.databaseQueries).toBe(first.databaseQueries)
+      expect(repeated.documentsRead).toBe(first.documentsRead)
+    })
+    await t.run(async (ctx) => {
+      await ctx.db.patch("pages", frPageId, { status: "draft", deletedAt: undefined })
+      const lifecycle = (await ctx.db.query("pagePublicationPageStates")
+        .withIndex("by_pageId", (q) => q.eq("pageId", frPageId)).unique())!
+      await ctx.db.patch("pagePublicationPageStates", lifecycle._id, { lifecycleState: "archived" })
+    })
+    await t.run(async (ctx) => {
+      const selection = (await ctx.db.query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", frPageId).eq("locale", "fr"))
+        .unique())!
+      expect(await isLivePageSelection(ctx, selection, new Map())).toBe(false)
+    })
+  })
+
   test("every preview step on a 1,000-page, 15-locale site stays within its worker ceiling", async () => {
     const site = await measuredPreviewSite(1_000)
     const { t } = site
@@ -5339,7 +5507,9 @@ describe("M05 P11b bounded previews and receipts (preview half)", () => {
       scheduledFunctionArgsBytes: 64 * KIB,
     }
     const ceilings: Record<string, Used> = {
-      selections: { databaseQueries: 38, documentsRead: 52, ...common },
+      // B12: measured with a per-batch lifecycle cache; 15 distinct pages
+      // require 30 extra reads (page existence and lifecycle authority).
+      selections: { databaseQueries: 68, documentsRead: 82, ...common },
       other: { databaseQueries: 27, documentsRead: 47, ...common },
     }
     for (const [cell, used] of Object.entries(worst)) {
@@ -6161,6 +6331,42 @@ describe("M05 P4 add and independent publish", () => {
 })
 
 describe("M05 D1 add-language locale-prefix shadowing", () => {
+  test("current prefix shadows count only active pages, excluding archived and trashed pages", async () => {
+    const site = await previewSite()
+    const paths = ["/nl/archived", "/nl/trashed", "/nl/active"]
+    const ids = await seedSelections(site, paths)
+    await site.t.run(async (ctx) => {
+      for (const [index, lifecycleState] of (["archived", "trashed", "active"] as const).entries()) {
+        const pageId = ids[index]!
+        const selection = (await ctx.db
+          .query("pageLocalePublicationStates")
+          .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "fr"))
+          .unique())!
+        await ctx.db.patch("pageLocalePublicationStates", selection._id, { locale: "en" })
+        const lifecycle = (await ctx.db
+          .query("pagePublicationPageStates")
+          .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
+          .unique())!
+        await ctx.db.patch("pagePublicationPageStates", lifecycle._id, { lifecycleState })
+      }
+    })
+
+    const previewId = await startPreview(site, "reveal", "nl")
+    const { preview } = await runPreview(site.t, previewId)
+    expect(preview).toMatchObject({
+      phase: "complete",
+      count: { publicPages: 1, routes: 0, manualRules: 0, menus: 0 },
+    })
+    expect((await previewPages(site.t, previewId)).flatMap((page) => page.items)).toEqual([
+      {
+        kind: "locale_prefix_shadow",
+        pageId: ids[2],
+        fromPath: paths[2],
+        origin: "current",
+      },
+    ])
+  })
+
   test("P11b walks every prefix source in bounded ordered pages", async () => {
     const site = await previewSite()
     const { t } = site
@@ -6195,6 +6401,14 @@ describe("M05 D1 add-language locale-prefix shadowing", () => {
           ...pageFields,
           slug: `d1-current-${index}`,
         } as never)
+        await ctx.db.insert("pagePublicationPageStates", {
+          pageId: clone,
+          modelVersion: 1,
+          lifecycleState: "active",
+          lifecycleGeneration: 1,
+          createdAt: FIXED_NOW,
+          updatedAt: FIXED_NOW,
+        })
         await ctx.db.insert("pageLocalePublicationStates", {
           ...state,
           pageId: clone,
@@ -6277,9 +6491,10 @@ describe("M05 D1 add-language locale-prefix shadowing", () => {
         Math.max(...steps.map((step) => step[metric])),
       ])
     ) as Used
+    // Each of the 21 current rows now also reads its Page and lifecycle authority.
     const ceilings: Used = {
-      databaseQueries: 27,
-      documentsRead: 47,
+      databaseQueries: 27 + 2 * DISCLOSURE_SECTION_BATCH.locale_prefix_shadowing,
+      documentsRead: 47 + 2 * DISCLOSURE_SECTION_BATCH.locale_prefix_shadowing,
       documentsWritten: 2,
       functionsScheduled: 1,
       bytesRead: 4 * MIB,
@@ -6292,9 +6507,6 @@ describe("M05 D1 add-language locale-prefix shadowing", () => {
         within: true,
       })
     }
-    // Measured worst page: 9 queries, 27 documents read, 2 written, one
-    // scheduled continuation, 10,809 bytes read, 3,876 bytes written and 66
-    // scheduled-argument bytes.
   }, 300_000)
 
   test("a default-language Page under the new locale prefix requires reviewed disclosure", async () => {
@@ -6590,7 +6802,7 @@ describe("M05 D1 add-language locale-prefix shadowing", () => {
 
     await site.owner.mutation(api.cms.redirects.create, {
       fromPath: "/nl/new-rule",
-      toPath: "/about",
+      toPath: "/",
       locale: "en",
       statusCode: 301,
     })
@@ -6827,14 +7039,20 @@ describe("M05 P11b bounded add and reveal commits (command half)", () => {
 /** Writers that reach a hidden language's scope, the site or domain C. */
 const REVEAL_RACE_WRITERS: Record<string, RaceWriter> = {
   "redirect create in the language": {
-    write: (site, _prepared, run) =>
-      site.owner.mutation(api.cms.redirects.create, {
-        fromPath: `/p12a-nl-${run}`,
-        toPath: "/x",
-        locale: "nl",
-        statusCode: 301,
-      }),
-    stales: true,
+    write: async (site, _prepared, run) => {
+      // The dialog omits hidden nl; its refused write cannot stale a reveal.
+      const config = await site.t.query(api.cms.settings.getSiteConfig, {})
+      expect(config.enabledLocales).not.toContain("nl")
+      expect(await refusalWritesNothing(site.t, () =>
+        site.owner.mutation(api.cms.redirects.create, {
+          fromPath: `/p12a-nl-${run}`,
+          toPath: "/x",
+          locale: "nl",
+          statusCode: 301,
+        })
+      )).toEqual(refused("REDIRECT_LOCALE_DISABLED"))
+    },
+    stales: false,
   },
   "redirect remove in the language": {
     prepare: async (site, run) =>
@@ -6849,11 +7067,12 @@ const REVEAL_RACE_WRITERS: Record<string, RaceWriter> = {
       }),
     stales: true,
   },
-  "unscoped redirect create": {
+  "default-language redirect create": {
     write: (site, _prepared, run) =>
       site.owner.mutation(api.cms.redirects.create, {
+        locale: "en",
         fromPath: `/p12a-site-${run}`,
-        toPath: "/x",
+        toPageId: site.aboutId,
         statusCode: 301,
       }),
     stales: true,
@@ -7188,7 +7407,7 @@ describe("M05 P5 remove", () => {
     // A moved token after review.
     await site.owner.mutation(api.cms.redirects.create, {
       fromPath: "/p5-moved",
-      toPath: "/x",
+      toPageId: site.frPageId,
       locale: "fr",
       statusCode: 301,
     })
@@ -9256,7 +9475,7 @@ describe("M05 P6 default migration enumeration cases", () => {
     // A move while `validating`: the next step restarts and resets review.
     await owner.mutation(api.cms.redirects.create, {
       fromPath: "/late",
-      toPageId: site.frPageId,
+      toPageId: site.aboutId,
       locale: "en",
       statusCode: 301,
     })
@@ -9881,7 +10100,7 @@ const MIGRATION_RACE_WRITERS: MigrationRaceWriter[] = [
     write: (site) =>
       site.owner.mutation(api.cms.redirects.create, {
         fromPath: "/race-en",
-        toPageId: site.frPageId,
+        toPageId: site.aboutId,
         locale: "en",
         statusCode: 301,
       }),
@@ -9937,7 +10156,7 @@ describe("M05 P12b default migration races (enumeration half)", () => {
         // Page is withdrawn), so the post-enumeration move is a fresh rule.
         await site.owner.mutation(api.cms.redirects.create, {
           fromPath: "/race-after",
-          toPageId: site.frPageId,
+          toPageId: site.aboutId,
           locale: "en",
           statusCode: 301,
         })
@@ -13130,19 +13349,10 @@ describe("M05 P6 default migration resolution", () => {
       locale: "fr",
     })
 
-    // A shadowed row stays unserved after the fr claim that shadowed it is
-    // withdrawn: resolve returns no redirect, only a deferred self-heal
-    // candidate (the same page in en). The proxy tries manual rules first,
-    // then sends `/same` with a 307 to `/en/same`.
+    // Owner decision 2026-11-25 (D03): a shadowed row stays unserved after
+    // the fr claim is withdrawn; no self-heal to en, so the fr URL is 404.
     await withdrawPublished(site, sameId, "fr")
-    expect(await resolvePath(t, "fr", "/same")).toEqual({
-      ...UNCLAIMED,
-      selfHeal: expect.objectContaining({
-        pageId: sameId,
-        locale: "en",
-        destinationPath: "/same",
-      }),
-    })
+    expect(await resolvePath(t, "fr", "/same")).toEqual(UNCLAIMED)
 
     // fr publishes over `/contact` after activation: the current route wins.
     // Withdrawing it before any F08 history exists leaves the retired
@@ -13158,11 +13368,8 @@ describe("M05 P6 default migration resolution", () => {
     )!
     expect(firstRetirement).toMatchObject({ retiredReason: "to_current" })
     await withdrawPublished(site, contactId, "fr")
-    // U3: unclaimed, with the en page as the deferred self-heal candidate.
-    expect(await resolvePath(t, "fr", "/contact")).toEqual({
-      ...UNCLAIMED,
-      selfHeal: expect.objectContaining({ pageId: contactId, locale: "en" }),
-    })
+    // Owner decision 2026-11-25 (D03): withdrawn fr answers 404, not en.
+    expect(await resolvePath(t, "fr", "/contact")).toEqual(UNCLAIMED)
 
     // A later fr publication and path change still creates normal same-locale
     // F08 history, which outranks the absent continuity row.
@@ -14281,7 +14488,7 @@ describe("M05 A5 site description per language", () => {
     })
   })
 
-  test("a description-only save schedules the public-site settings refresh", async () => {
+  test("public settings changes refresh the site, while AI-only and unchanged saves do not", async () => {
     const { t, owner } = await multilingualSite()
     const refreshes = async () =>
       (await scheduledSteps(t)).filter((step) =>
@@ -14292,12 +14499,73 @@ describe("M05 A5 site description per language", () => {
       siteDescriptions: { fr: "Bonjour" },
     })
     expect((await refreshes()).length).toBe(before + 1)
-    // A save that changes no routing field and no description schedules nothing.
     await owner.mutation(api.cms.settings.updateSettings, {
       siteName: "Renamed",
     })
-    expect((await refreshes()).length).toBe(before + 1)
+    expect((await refreshes()).length).toBe(before + 2)
+    await owner.mutation(api.cms.settings.updateSettings, {
+      brandVoice: "Warm and clear",
+    })
+    expect((await refreshes()).length).toBe(before + 2)
+    await owner.mutation(api.cms.settings.updateSettings, {
+      siteName: "Renamed",
+      siteDescriptions: { fr: "Bonjour" },
+    })
+    expect((await refreshes()).length).toBe(before + 2)
   })
+
+  test.each([
+    { contactEmail: "hello@example.com" },
+    { contactPhone: "+1 416 555 0100" },
+    { contactAddress: "12 Main Street" },
+    { socialFacebook: "https://facebook.com/example" },
+    { socialInstagram: "https://instagram.com/example" },
+    { socialX: "https://x.com/example" },
+    { socialLinkedin: "https://linkedin.com/company/example" },
+    { timezone: "America/Toronto" },
+  ])("refreshes public chrome/config after saving %j", async (fields) => {
+    const { t, owner } = await multilingualSite()
+    const refreshes = async () =>
+      (await scheduledSteps(t)).filter((step) =>
+        step.name.includes("revalidateSettings")
+      ).length
+    const before = await refreshes()
+    await owner.mutation(api.cms.settings.updateSettings, fields)
+    expect(await refreshes()).toBe(before + 1)
+    await owner.mutation(api.cms.settings.updateSettings, fields)
+    expect(await refreshes()).toBe(before + 1)
+  })
+
+  test.each(["logo", "favicon", "og"] as const)(
+    "setting, replacing and clearing the %s schedules the public settings refresh",
+    async (slot) => {
+      const { t, owner } = await multilingualSite()
+      const refreshes = async () =>
+        (await scheduledSteps(t)).filter((step) =>
+          step.name.includes("revalidateSettings")
+        ).length
+      const before = await refreshes()
+      for (const [index, filename] of ["first.png", "replacement.png"].entries()) {
+        const mediaId = await t.run(async (ctx) => {
+          const storageId = await ctx.storage.store(
+            new Blob(["branding image"], { type: "image/png" })
+          )
+          return ctx.db.insert("media", {
+            filename,
+            storageId,
+            url: `https://files.example/${filename}`,
+            size: 14,
+            mimeType: "image/png",
+            uploadedAt: Date.now(),
+          })
+        })
+        await owner.mutation(api.cms.settings.setBrandingImage, { slot, mediaId })
+        expect(await refreshes()).toBe(before + index + 1)
+      }
+      await owner.mutation(api.cms.settings.setBrandingImage, { slot })
+      expect(await refreshes()).toBe(before + 3)
+    }
+  )
 
   test("the single-value argument writes the default language", async () => {
     const { t, owner } = await multilingualSite()
@@ -15866,5 +16134,154 @@ describe("M05 A4 owner-only (P2a)", () => {
         .withIdentity(CURRENT)
         .query(api.cms.multilingual.getMultilingualState, {})
     ).toMatchObject({ moduleEnabled: false, enabledLocales: ["en"] })
+  })
+})
+
+describe("B53 parent moves check unedited published languages", () => {
+  async function conflictingFrenchMove() {
+    const site = await buildSite("S2", "absent")
+    const parentId = await createPage(site.owner, "parent", ["en", "fr"])
+    for (const locale of ["en", "fr"])
+      await site.owner.mutation(
+        api.cms.publication.publishLocale,
+        await publishArgs(site.t, parentId, locale)
+      )
+    const claimant = await site.owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "claimant", title: "Claimant", parentId,
+      content: { en: { title: "Claimant", blocks: [] }, fr: { title: "Demandeur", blocks: [] } },
+    })
+    const c = await generations(site.t, claimant, "fr")
+    await site.owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: claimant, expectedLifecycleGeneration: c.page!.lifecycleGeneration,
+      localized: {
+        locale: "fr", slug: "about", expectedGeneration: c.state!.draftGeneration,
+        draft: { pageType: "landing-page", localized: { title: "Demandeur" }, blocks: [] },
+      },
+    })
+    await site.owner.mutation(
+      api.cms.publication.publishLocale,
+      await publishArgs(site.t, claimant, "fr")
+    )
+    expect((await generations(site.t, site.aboutId, "fr")).state?.currentSnapshotId).toBeTruthy()
+    expect(await site.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", site.aboutId).eq("locale", "fr"))
+      .unique())).toBeNull()
+    return { site, parentId, claimant }
+  }
+
+  test("a removed French language is skipped by parent warnings and shared save", async () => {
+    const { site, parentId } = await conflictingFrenchMove()
+    await enableMultilingualModule(site.t)
+    await adoptWithLiveTokens(site)
+    expect(await site.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", site.aboutId))
+      .take(2))).toEqual([])
+    const frenchState = await localeState(site.t, site.aboutId, "fr")
+    expect(await removeLocale(site, "fr")).toMatchObject({ enabledLocales: ["en"] })
+    expect(await localeState(site.t, site.aboutId, "fr")).toEqual(frenchState)
+
+    const notice = await site.owner.query(api.cms.publication.addressAvailability, {
+      pageId: site.aboutId, locale: "en", parentId,
+    })
+    expect(notice).toMatchObject({
+      parentChanged: true,
+      entries: [{ locale: "en", changed: true, check: { kind: "free", path: "/parent/about" } }],
+    })
+    expect(notice.entries).toHaveLength(1)
+
+    const g = await generations(site.t, site.aboutId, "en")
+    await site.owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: site.aboutId, expectedLifecycleGeneration: g.page!.lifecycleGeneration,
+      shared: { expectedGeneration: g.shared!.generation, parentId },
+    })
+    expect((await generations(site.t, site.aboutId, "en")).shared?.system.parentId).toBe(parentId)
+  })
+
+  test("a French next-path conflict refuses a shared-only move without writing anything", async () => {
+    const { site, parentId } = await conflictingFrenchMove()
+    const g = await generations(site.t, site.aboutId, "en")
+    const before = await everyRow(site.t)
+    await expect(site.owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: site.aboutId, expectedLifecycleGeneration: g.page!.lifecycleGeneration,
+      shared: { expectedGeneration: g.shared!.generation, parentId },
+    })).rejects.toThrow("PAGE_PARENT_ADDRESS_TAKEN")
+    expect(await everyRow(site.t)).toEqual(before)
+  })
+
+  test("an edited French transition-target draft keeps its check on a shared-only move", async () => {
+    const site = await buildSite("S1", "absent")
+    const parentId = await createPage(site.owner, "parent", ["en"])
+    const moved = await site.owner.mutation(api.cms.pages.create, {
+      pageType: "landing-page", status: "draft", slug: "reach-us", title: "Reach us", parentId,
+      content: { en: { title: "Reach us", blocks: [] } },
+    })
+    const holder = await createPage(site.owner, "contact-en", ["en"])
+    const { settings, authority } = await site.t.run(async (ctx) => ({
+      settings: await ctx.db.query("siteSettings").unique(),
+      authority: await ctx.db.query("siteLanguageAuthority").unique(),
+    }))
+    const transitionId = await site.owner.mutation(api.cms.language.startLanguageTransition, {
+      mode: "replace_content", sourceLocale: "en", targetLocale: "fr",
+      expectedSettingsUpdatedAt: settings!.updatedAt,
+      expectedAuthorityVersion: authority!.version,
+    })
+    for (let n = 0; n < 40; n++) {
+      const transition = (await site.t.run((ctx) =>
+        ctx.db.get("siteLanguageTransitions", transitionId)))!
+      if (transition.phase === "preparing" && transition.cursorPhase === undefined) break
+      await site.t.mutation(internal.cms.language.stepLanguageTransition, {
+        transitionId, generation: transition.generation,
+      })
+    }
+    // French target drafts: the unpublished parent, the moved page under it
+    // (/parent/contact) and the holder at the root (/contact).
+    for (const [pageId, slug] of [[parentId, "parent"], [moved, "contact"], [holder, "contact"]] as const) {
+      const g = await generations(site.t, pageId, "fr")
+      // saveLocaleDraft accepts the transition target locale (eligibility
+      // "target"); saveEditorDraft's localized arm is ordinary-only.
+      await site.owner.mutation(api.cms.publication.saveLocaleDraft, {
+        pageId, locale: "fr", slug,
+        expectedDraftGeneration: g.state?.draftGeneration ?? 0,
+        expectedLifecycleGeneration: g.page!.lifecycleGeneration,
+        draft: { pageType: "landing-page", localized: { title: slug }, blocks: [] },
+      })
+    }
+    const frenchDraft = () => site.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", moved).eq("locale", "fr"))
+      .unique())
+    const draftBefore = await frenchDraft()
+    expect(draftBefore?.slug).toBe("contact")
+    const g = await generations(site.t, moved, "en")
+    const before = await everyRow(site.t)
+    let refusal: unknown
+    try {
+      await site.owner.mutation(api.cms.publication.saveEditorDraft, {
+        pageId: moved, expectedLifecycleGeneration: g.page!.lifecycleGeneration,
+        shared: { expectedGeneration: g.shared!.generation, clearParent: true },
+      })
+    } catch (error) {
+      refusal = error instanceof ConvexError ? error.data : error
+    }
+    expect(refusal).toMatchObject({
+      code: "PAGE_PARENT_ADDRESS_TAKEN", path: "/contact", holder: { pageId: holder },
+    })
+    expect(await everyRow(site.t)).toEqual(before)
+    expect((await generations(site.t, moved, "en")).shared?.system.parentId).toBe(parentId)
+    expect(await frenchDraft()).toEqual(draftBefore)
+  })
+
+  test("an English parent-change warning includes the unedited published French language", async () => {
+    const { site, parentId, claimant } = await conflictingFrenchMove()
+    const notice = await site.owner.query(api.cms.publication.addressAvailability, {
+      pageId: site.aboutId, locale: "en", parentId,
+    })
+    expect(notice.parentChanged).toBe(true)
+    expect(notice.entries.map((entry) => entry.locale).sort()).toEqual(["en", "fr"])
+    expect(notice.entries.find((entry) => entry.locale === "en")).toMatchObject({
+      changed: true, check: { kind: "free", path: "/parent/about" },
+    })
+    expect(notice.entries.find((entry) => entry.locale === "fr")).toMatchObject({
+      changed: true, check: { kind: "taken", path: "/parent/about", holder: { pageId: claimant } },
+    })
   })
 })

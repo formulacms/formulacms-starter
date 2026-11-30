@@ -162,6 +162,8 @@ Cookies belong to the host name, not the port, so `localhost:3000` and `localhos
 
 ### Browser checks
 
+The local image allowlist is built from `NEXT_PUBLIC_CONVEX_URL` at build time, so rebuild after changing the local Convex port.
+
 Keep Convex running while you serve the production build:
 
 ```bash
@@ -181,6 +183,7 @@ pnpm check:app-creation:feedback
 - For a release check, name the languages so a missing route cannot weaken the check: `STARTER_APP_QA_DEFAULT_LOCALE=en STARTER_APP_QA_LOCALES=en pnpm check:app-creation`.
 - `check:app-creation:report` writes JSON reports and a feedback summary to `.cms-starter/`, which git ignores. Review these files before you share them, because they can contain local paths and values you entered. `check:app-creation:feedback` rebuilds only the summary from fresh reports.
 - `pnpm build:local` and `pnpm start` serve the production build on `http://localhost:3000` against the development deployment. Use `pnpm build` and `pnpm start:deploy` only with real hosted values on both sides.
+- Do not bind `next start` or `next dev` to `127.0.0.1`, another `127.x` address or `[::1]`. Leave out `-H` or use `-H localhost`, and point a reverse proxy at `localhost:PORT`. See [Next.js #94745](https://github.com/vercel/next.js/issues/94745). Remove this note once a Next.js release includes [#95917](https://github.com/vercel/next.js/pull/95917).
 
 ## Continuous integration
 

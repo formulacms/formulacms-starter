@@ -1,3 +1,16 @@
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { isActiveContentType } from "@/convex/lib/contentTypes"
 import type { ReactNode } from "react"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
@@ -26,9 +39,9 @@ const mocks = vi.hoisted(() => ({
     blockers: [],
     warnings: [
       {
-        code: "missing_seo_title",
+        code: "missing_seo_description",
         severity: "warning",
-        message: "Add an SEO title.",
+        message: "Add an SEO description.",
         locales: ["en"],
       },
     ],
@@ -80,9 +93,9 @@ vi.mock("convex/react", () => ({
         blockers: [],
         warnings: [
           {
-            code: "missing_seo_title",
+            code: "missing_seo_description",
             severity: "warning",
-            message: "Add an SEO title.",
+            message: "Add an SEO description.",
             locales: ["en"],
           },
         ],
@@ -105,9 +118,9 @@ vi.mock("convex/react", () => ({
             blockers: [],
             warnings: [
               {
-                code: "missing_seo_title",
+                code: "missing_seo_description",
                 severity: "warning",
-                message: "Add an SEO title.",
+                message: "Add an SEO description.",
                 locales: ["en"],
               },
             ],
@@ -139,9 +152,12 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => mocks.confirm,
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(mocks.confirm)
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -239,13 +255,13 @@ function post(): Page {
     seo: { ogImage: "https://example.com/hello.jpg" },
     content: {
       en: {
-        title: "Hello world",
+        title: "Hello world", heading: headingDoc("Hello world"),
         blocks: [],
         category: "News",
         seo: { ogTitle: "Hello social", ogDescription: "Hello text" },
       },
       fr: {
-        title: "Bonjour le monde",
+        title: "Bonjour le monde", heading: headingDoc("Bonjour le monde"),
         blocks: [],
         category: "Actualités",
         cardExcerpt: "Un petit bonjour.",
@@ -339,7 +355,7 @@ describe("PageEditor per-language search and social values", () => {
     )
     fireEvent.click(screen.getByRole("button", { name: /Copy from FR/i }))
     await waitFor(() =>
-      expect(screen.getByLabelText("Page title")).toHaveValue(
+      expect(screen.getByLabelText("Heading")).toHaveValue(
         "Bonjour le monde"
       )
     )
@@ -393,7 +409,7 @@ describe("PageEditor per-language search and social values", () => {
     await waitFor(() => expect(mocks.success).toHaveBeenCalled())
     // The copy lands after the success toast; wait for it.
     await waitFor(() =>
-      expect(screen.getByLabelText("Page title")).toHaveValue(
+      expect(screen.getByLabelText("Heading")).toHaveValue(
         "Bonjour le monde"
       )
     )

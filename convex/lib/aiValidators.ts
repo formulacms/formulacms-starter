@@ -1,4 +1,10 @@
 import { v, type Validator } from "convex/values"
+import { PROVIDER_ISSUES } from "../../lib/ai/provider-errors"
+
+export const providerIssueValidator = v.union(
+  ...PROVIDER_ISSUES.map((issue) => v.literal(issue)),
+  v.literal("missing-key"), v.literal("wrong-key-type"), v.literal("quota-exhausted")
+)
 
 export const runtimeApiProviderValidator = v.union(
   v.literal("openrouter"),
@@ -73,6 +79,7 @@ export const taskProfileValidator = v.union(
   v.literal("mechanical-translation"),
   v.literal("brand-translation"),
   v.literal("editorial-copy"),
+  v.literal("page-creation"),
   v.literal("structured-outline-meta"),
   v.literal("grounded-help"),
   v.literal("judgment-transform"),
@@ -179,9 +186,11 @@ export const taskDefaultsValidator = v.record(
 )
 
 export const assistantIdValidator = v.union(
-  v.literal("writing"), v.literal("translation"), v.literal("help")
+  v.literal("pageCreator"), v.literal("writing"), v.literal("translation"), v.literal("help")
 )
 export const assistantSettingsValidator = v.object({
+  /** Explicit provider preference, including a provider awaiting setup/model choice. */
+  provider: v.optional(runtimeApiProviderValidator),
   tuple: v.optional(apiModelTupleValidator),
   instructions: v.optional(v.string()),
 })
@@ -191,6 +200,7 @@ export const localToolAssistantSettingsValidator = assistantSettingsValidator.ex
   localTool: v.optional(v.literal(true)),
 })
 export const assistantsSettingsValidator = v.object({
+  pageCreator: v.optional(localToolAssistantSettingsValidator),
   writing: v.optional(localToolAssistantSettingsValidator),
   translation: v.optional(localToolAssistantSettingsValidator),
   help: v.optional(assistantSettingsValidator),
@@ -205,9 +215,16 @@ export const providerObservationValidator = v.object({
   keyFingerprint: v.string(),
   state: providerHealthStateValidator,
   observedAt: v.number(),
+  startedAt: v.optional(v.number()),
+  issue: v.optional(providerIssueValidator),
+  statusCode: v.optional(v.number()),
 })
-export const providerHealthValidator = providerObservationValidator.extend({
+export const providerHealthValidator = providerObservationValidator.omit("state").extend({
+  state: v.union(providerHealthStateValidator, v.literal("checking"), v.literal("missing"), v.literal("unchecked")),
   sourceAttemptKey: v.string(),
+  everConnected: v.optional(v.boolean()),
+  // Explicit checks fence older generation observations; ordinary runs do not.
+  connectionCheckAt: v.optional(v.number()),
 })
 const assistantModelChoiceValidator = v.object({
   model: v.string(),
@@ -219,8 +236,13 @@ const assistantModelChoiceValidator = v.object({
   releasedAt: v.optional(v.number()),
   retiresAt: v.optional(v.number()),
   priceSource: v.optional(v.union(v.literal("committed"), v.literal("openrouter"))),
+  // Input plus output price per million tokens: ranks OpenRouter's tiers.
+  costPerM: v.optional(v.number()),
+  // The catalog's input modalities include text and image (owner, 2026-11-26).
+  textAndImage: v.optional(v.boolean()),
 })
 const catalogSyncStatusValidator = v.object({
+  ready: v.optional(v.boolean()),
   status: v.union(
     v.literal("never"),
     v.literal("running"),
@@ -228,22 +250,36 @@ const catalogSyncStatusValidator = v.object({
     v.literal("failed")
   ),
   lastSuccessAt: v.optional(v.number()),
+  lastFailureAt: v.optional(v.number()),
   keyRefused: v.boolean(),
+  nextRefreshAt: v.optional(v.number()),
+  issue: v.optional(providerIssueValidator),
+  statusCode: v.optional(v.number()),
 })
 
 export const aiSettingsStatusValidator = v.object({
   connections: v.array(v.object({
     provider: runtimeApiProviderValidator,
     envVar: v.string(),
-    state: v.union(v.literal("missing"), v.literal("connected"), v.literal("refused"), v.literal("unreachable")),
+    state: v.union(v.literal("missing"), v.literal("unchecked"), v.literal("checking"), v.literal("connected"), v.literal("refused"), v.literal("unreachable")),
     observedAt: v.optional(v.number()),
+    everConnected: v.optional(v.boolean()),
+    issue: v.optional(providerIssueValidator),
+    statusCode: v.optional(v.number()),
   })),
   assistants: v.array(assistantSettingsValidator.extend({
     id: assistantIdValidator,
     available: v.boolean(),
+    saved: v.optional(v.boolean()),
+    usesDefault: v.optional(v.boolean()),
+    modelRequired: v.optional(v.boolean()),
+    providerRequired: v.optional(v.boolean()),
+    effectiveName: v.optional(v.string()),
     provider: runtimeApiProviderValidator,
     ready: v.boolean(),
     effective: runtimeModelTupleValidator,
+    /** Page creator's saved model and effort are still in its offered menu. */
+    apiTupleOffered: v.optional(v.boolean()),
     defaults: v.object({
       anthropic: v.union(apiModelTupleValidator, v.null()),
       openrouter: v.union(apiModelTupleValidator, v.null()),

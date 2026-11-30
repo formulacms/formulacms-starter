@@ -1,6 +1,8 @@
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
-import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render as testingRender, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { sampleFields } from "./sim-sample-state"
@@ -31,7 +33,7 @@ test.each(["title", "basic", "plain"] as const)(
   "real inspector nests formatting for the selected %s field", blockProfile([]),
   async (contract) => {
     const bridge = installSimTestBridge(window)
-    bridge.fields = sampleFields(createSampleBlock("hero-agency"))
+    bridge.fields = sampleFields(createSampleBlock("features-icon-grid"))
     const field = bridge.fields.find((entry) => entry.contract === contract)!
     expect(field).toBeDefined()
     bridge.editorSessionId = () => "selected-editor"
@@ -67,7 +69,7 @@ test.each(["title", "basic", "plain"] as const)(
     }
     render(
       <VisualTweakProvider
-        type="hero-agency"
+        type="features-icon-grid"
         view="desktop"
         typographyTokens={{
           lead: {
@@ -145,3 +147,13 @@ test.each(["title", "basic", "plain"] as const)(
     }
   }
 )
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale="en" messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}

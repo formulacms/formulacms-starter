@@ -18,7 +18,7 @@
  * | in-place `title` contract | in-place editor               | form control         |
  * | in-place `basic` contract | in-place editor               | form control         |
  * | in-place plain text       | in-place editor               | form control         |
- * | form-only full rich text  | form control ("unsupported")  | form control         |
+ * | in-place `full` contract  | in-place editor               | form control         |
  * | multiline text (textarea) | form control ("unsupported")  | form control         |
  * | a row of a primary list   | form control ("unsupported")  | form control         |
  *
@@ -91,7 +91,7 @@ type Mode =
   | "in-place title"
   | "in-place basic"
   | "in-place plain"
-  | "form-only rich text"
+  | "in-place full"
   | "multiline text"
   | "primary list row"
 type TextField = { path: string; mode: Mode }
@@ -113,7 +113,7 @@ function modeOf(def: Primitive, path: string): Mode | null {
     ? "in-place title"
     : contract === "basic"
       ? "in-place basic"
-      : "form-only rich text"
+      : "in-place full"
 }
 
 /** The block's text fields the descriptor and fixture say are on screen. */
@@ -164,6 +164,7 @@ function mountCanvas(
   options: {
     enabled: boolean
     catalog: Catalog
+    selected?: boolean
     renderPage?: Renderer
     onInlineEditCommit?: React.ComponentProps<Canvas>["onInlineEditCommit"]
   }
@@ -182,7 +183,7 @@ function mountCanvas(
       relationCards: {},
       presentationCatalog: options.catalog,
     },
-    selectedBlockId: null,
+    selectedBlockId: options.selected ? blocks[0].id : null,
     onSelectBlock: vi.fn(),
     onSelectBlockFallback: vi.fn(),
     onSelectField,
@@ -205,11 +206,18 @@ class ResizeObserverStub {
   unobserve() {}
   disconnect() {}
 }
+const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype, "scrollIntoView"
+)
 const rangeRects = ["getClientRects", "getBoundingClientRect"] as const
 const rangeDescriptors = rangeRects.map((key) =>
   Object.getOwnPropertyDescriptor(Range.prototype, key)
 )
 beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  })
   // TipTap measures ranges; jsdom has no layout.
   Object.defineProperty(Range.prototype, "getClientRects", {
     configurable: true,
@@ -221,6 +229,9 @@ beforeAll(() => {
   })
 })
 afterAll(() => {
+  if (scrollIntoViewDescriptor)
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoViewDescriptor)
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
   rangeRects.forEach((key, index) => {
     const descriptor = rangeDescriptors[index]
     if (descriptor) Object.defineProperty(Range.prototype, key, descriptor)
@@ -402,6 +413,7 @@ function scaffoldedBlock(modules: FreshModules) {
       fields: {
         title: { kind: "richText", config: { contract: "title", heading: { role: "blockTitle" } } },
         body: { kind: "richText", config: { contract: "basic" } },
+        fullBody: { kind: "richText", config: { contract: "full" } },
         label: { kind: "text" },
         note: { kind: "text", config: { multiline: true } },
         short: { kind: "text", config: { maxLength: 12 } },
@@ -478,6 +490,7 @@ function scaffoldedBlock(modules: FreshModules) {
     primary: {
       title: pm("heading", "U3 primary title"),
       body: pm("paragraph", "U3 primary body"),
+      fullBody: pm("paragraph", "U3 primary full body"),
       label: "U3 primary label",
       note: "U3 primary note",
       short: "U3 short",
@@ -501,7 +514,7 @@ function scaffoldedBlock(modules: FreshModules) {
       registry={registry}
     />
   )
-  return { def, block, renderPage, fields: expectedTextFields(def, block, ["primary.title", "primary.body", "primary.label", "primary.note", "primary.short"]) }
+  return { def, block, renderPage, fields: expectedTextFields(def, block, ["primary.title", "primary.body", "primary.fullBody", "primary.label", "primary.note", "primary.short"]) }
 }
 
 /** A fresh module graph, so the in-place editor's code loads again. */
@@ -546,16 +559,16 @@ function holdEditorLoad() {
 describe("opening a field in place while the editor's code loads", () => {
   // Letter 4 of "U3 primary title" is in its second word.
   const counts = [
-    { detail: 1, selected: "caret" },
-    { detail: 2, selected: "word" },
-    { detail: 3, selected: "paragraph" },
+    { detail: 1, selection: "caret" },
+    { detail: 2, selection: "word" },
+    { detail: 3, selection: "paragraph" },
   ] as const
   const sources = ["registered", "scaffolded"] as const
-  const modes = ["in-place title", "in-place basic", "in-place plain"] as const
+  const modes = ["in-place title", "in-place basic", "in-place full", "in-place plain"] as const
 
-  it.each(sources.flatMap((source) => modes.flatMap((mode) => counts.map((count) => ({ source, mode, ...count })))))(
-    "$source block, $mode, $detail click(s): the host keeps its text, then the editor selects it",
-    async ({ source, mode, detail, selected }) => {
+  it.each(sources.flatMap((source) => modes.flatMap((mode) => (mode === "in-place full" ? [false, true] : [false]).flatMap((selected) => counts.map((count) => ({ source, mode, selected, ...count }))))))(
+    "$source block, $mode, selected=$selected, $detail click(s): the host keeps its text, then the editor selects it",
+    async ({ source, mode, detail, selected: blockSelected, selection }) => {
       const modules = await freshModules()
       const release = holdEditorLoad()
       const catalog = await readRegisteredVerificationCatalog()
@@ -585,6 +598,7 @@ describe("opening a field in place while the editor's code loads", () => {
         const { view, onSelectField } = mountCanvas(modules.Canvas, modules.render, [block], {
           enabled: true,
           catalog,
+          selected: blockSelected,
           renderPage,
         })
         const host = hostOf(view.container, path)!
@@ -625,7 +639,7 @@ describe("opening a field in place while the editor's code loads", () => {
           word: normalize(staticText).split(" ")[1],
           // The fixture's fields are one paragraph each.
           paragraph: normalize(staticText),
-        }[selected]
+        }[selection]
         expect(normalize(text)).toBe(expected)
         if (detail === 1) expect(from).toBe(richTextPos(editor, LETTER_OFFSET))
         view.unmount()

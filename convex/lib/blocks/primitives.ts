@@ -35,6 +35,13 @@ import { resolveFieldContract } from "../richtext/contracts"
 export const EMPTY_PM_DOC = '{"type":"doc","content":[]}'
 export const PLACEHOLDER_IMAGE_URL = "/block-placeholders/placeholder.png"
 
+/** A storage-backed image takes precedence over the neutral placeholder URL. */
+export function isPlaceholderImage(value: unknown): boolean {
+  if (!value || typeof value !== "object") return true
+  const image = value as { storageId?: string; url?: string }
+  return image.storageId === undefined && (!image.url || image.url === PLACEHOLDER_IMAGE_URL)
+}
+
 export interface Primitive<
   V extends GenericValidator = GenericValidator,
   K extends string = string,
@@ -124,14 +131,8 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
     case "richText": {
       return isRichTextEmpty(value)
     }
-    case "image": {
-      if (typeof value !== "object") return true
-      const image = value as { storageId?: string; url?: string }
-      return (
-        image.storageId === undefined &&
-        (!image.url || image.url === PLACEHOLDER_IMAGE_URL)
-      )
-    }
+    case "image":
+      return isPlaceholderImage(value)
     case "relation": {
       if (typeof value !== "object") return true
       const rel = value as { pageId?: unknown }
@@ -143,14 +144,15 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
         type?: string
         pageId?: unknown
         mediaId?: unknown
+        storageId?: unknown
         url?: string
         anchor?: string
       }
       if (!link.type || link.type === "none") return true
       if (link.type === "internal") return !link.pageId
-      if (link.type === "external") return !link.url
-      if (link.type === "anchor") return !link.anchor
-      if (link.type === "media") return !link.mediaId
+      if (link.type === "external") return !link.url?.trim()
+      if (link.type === "anchor") return !link.anchor?.trim()
+      if (link.type === "media") return !link.mediaId && !link.storageId
       return false
     }
     case "list": {
@@ -266,7 +268,8 @@ export function image() {
   })
 }
 
-export function link() {
+/** pairsWith names a sibling label for completeness checks, not stored metadata. */
+export function link(config: { pairsWith?: string } = {}) {
   // A pure target (no label). Lenient write-path: a missing target renders as
   // a skip, matching today's behavior. `openInNewTab` implies
   // `rel="noopener noreferrer"`; the SEO/trust flags are additive and compose
@@ -289,7 +292,7 @@ export function link() {
     sponsored: v.optional(v.boolean()),
     ugc: v.optional(v.boolean()),
   })
-  return makePrimitive("link", {}, validator, { type: "none" as const })
+  return makePrimitive("link", config, validator, { type: "none" as const })
 }
 
 export function relation(config: {

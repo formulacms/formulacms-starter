@@ -1,3 +1,4 @@
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
 import { ConvexError } from "convex/values"
 const moduleTestState = vi.hoisted(() => ({ redirects: "on", multilingual: "on", failed: false }))
 vi.mock("../admin-module-state-provider", () => ({ useModuleGate: (id: string) => ({ state: moduleTestState[id as "redirects" | "multilingual"] }), useModuleStateFailure: () => moduleTestState.failed }))
@@ -136,6 +137,16 @@ function renderSettings(locale: "en" | "fr" = "en") {
   )
 }
 
+test.each(["en", "fr"] as const)("Form/Inbox rows show the shipped warning line (%s)", (locale) => {
+  renderSettings(locale)
+  const warning = locale === "en" ? "May change before version 1.0." : "Peut changer avant la version 1.0."
+  for (const id of ["form", "inbox"]) {
+    const line = within(screen.getByTestId(`module-${id}`)).getByText(warning)
+    expect(line).toHaveClass("text-sm", "text-muted-foreground")
+  }
+  expect(screen.getAllByText(warning)).toHaveLength(2)
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   moduleTestState.redirects = "on"
@@ -193,7 +204,7 @@ describe("ModulesSettings", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(optional.length)
     expect(screen.queryByText(/Needs/)).not.toBeInTheDocument()
     expect(screen.queryByText("Required")).not.toBeInTheDocument()
-    expect(screen.getByText("No changes to review.")).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Changes to review" })).not.toBeInTheDocument()
 
     const group = screen.getByTestId("always-on")
     expect(group).toHaveTextContent(`Always on (${alwaysOn.length})`)
@@ -217,8 +228,8 @@ describe("ModulesSettings", () => {
       screen.queryByRole("checkbox", { name: "Turn System on or off" })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("checkbox", { name: "Turn Email on or off" })
-    ).not.toBeInTheDocument()
+      screen.getByRole("checkbox", { name: "Turn Email on or off" })
+    ).toBeInTheDocument()
     expect(
       screen.getByRole("checkbox", { name: "Turn Redirects on or off" })
     ).not.toBeDisabled()
@@ -289,7 +300,7 @@ describe("ModulesSettings", () => {
 
       // The internal configuration version is never shown to the owner.
       expect(screen.queryByText(/Configuration version/)).not.toBeInTheDocument()
-      expect(screen.queryByText(/\b7\b/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Configuration version.*7/)).not.toBeInTheDocument()
     })
 
     test("one language and mixed changes use ONE atomic commit with the preview token", async () => {
@@ -428,7 +439,7 @@ describe("ModulesSettings", () => {
         name: "Activer ou désactiver Redirections",
       })
     ).toBeInTheDocument()
-    expect(screen.getByTestId("always-on")).toHaveTextContent("Toujours actifs (8)")
+    expect(screen.getByTestId("always-on")).toHaveTextContent("Toujours actifs (7)")
     fireEvent.click(screen.getByRole("button", { name: "Afficher" }))
     expect(screen.getByTestId("module-content-model")).toHaveTextContent(
       "Types de contenu"
@@ -878,7 +889,7 @@ describe("ModulesSettings", () => {
     }
   )
 
-  test("sends a normalized no-op review and reports no change instead of a saved transition", async () => {
+  test("sends a normalized no-op review and leaves no review card or idle reason line", async () => {
     mocks.useQuery.mockImplementation((_reference, args) =>
       args === "skip" ? undefined : preview({ configurationVersion: 7 })
     )
@@ -903,12 +914,11 @@ describe("ModulesSettings", () => {
     )
     await waitFor(() => {
       expect(screen.getByTestId("apply-progress")).toHaveAttribute("data-status", "noop")
-      expect(screen.getByTestId("apply-step")).toHaveTextContent(
-        "No changes to review."
-      )
+      expect(screen.queryByTestId("apply-step")).not.toBeInTheDocument()
+      expect(screen.queryByRole("heading", { name: "Changes to review" })).not.toBeInTheDocument()
       expect(
-        screen.getByRole("button", { name: "Apply reviewed changes" })
-      ).toBeDisabled()
+        screen.queryByRole("button", { name: "Apply reviewed changes" })
+      ).not.toBeInTheDocument()
     }, { timeout: 3000 })
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100")
     expect(mocks.success).not.toHaveBeenCalled()
@@ -938,8 +948,8 @@ describe("ModulesSettings", () => {
     ).not.toBeChecked()
     expect(screen.queryByTestId("module-changes")).not.toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Apply reviewed changes" })
-    ).toBeDisabled()
+      screen.queryByRole("button", { name: "Apply reviewed changes" })
+    ).not.toBeInTheDocument()
     expect(mocks.commit).toHaveBeenCalledOnce()
     expect(mocks.success).not.toHaveBeenCalled()
   })
@@ -1018,6 +1028,34 @@ describe("Rows show only on/off", () => {
       within(screen.getByTestId("module-changes")).getByTestId("redirects-off-note")
     ).toBeInTheDocument()
   })
+})
+
+describe.each(["en", "fr"] as const)("Email provider off-notes (%s)", (locale) => {
+  const messages = locale === "en" ? en : fr
+  test.each([["smtp", "SMTP"], ["resend", "Resend"]] as const)(
+    "turning %s off states the effect only when it is the selected provider",
+    (id, name) => {
+      mocks.useQuery.mockImplementation((_reference, args) => {
+        if (args === "skip") return undefined
+        const value = preview({
+          changes: args.changes.length ? [{ moduleId: id, fromEnabled: true, toEnabled: false }] : [],
+        })
+        return {
+          ...value,
+          readiness: value.readiness.map((entry) =>
+            entry.moduleId === "email" ? state("email", true)
+              : entry.moduleId === id ? state(id, args.changes.length === 0) : entry
+          ),
+        }
+      })
+      renderSettings(locale)
+      fireEvent.click(screen.getByRole("checkbox", { name: messages.settings.modules.toggle.replace("{name}", name) }))
+      expect(within(screen.getByTestId("module-changes")).getByText(locale === "en"
+        ? `If ${name} is selected in Settings › Email, your site stops sending email. Your ${name} settings are kept.`
+        : `Si ${name} est sélectionné dans Paramètres › E-mail, votre site cesse d’envoyer des e-mails. Vos réglages ${name} sont conservés.`
+      )).toBeInTheDocument()
+    }
+  )
 })
 
 describe("Apply progress panel", () => {
@@ -1104,3 +1142,48 @@ describe("Apply progress panel", () => {
     expect(screen.getByTestId("apply-step")).toHaveTextContent("AI is on.")
   })
 })
+
+test.each(["en", "fr"] as const)("v3.1 review card and stable label follow edits and undo in %s", (locale) => {
+  renderSettings(locale)
+  const messages = (locale === "en" ? en : fr).settings.modules
+  const row = screen.getByTestId("module-redirects")
+  const toggle = within(row).getByRole("checkbox")
+  const label = within(row).getByText(messages.enabled)
+  const reviewTitle = () => screen.queryByText(messages.exactChanges)
+  expect(label).toHaveClass("text-muted-foreground", "font-normal")
+  expect(reviewTitle()).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: messages.save })).not.toBeInTheDocument()
+  fireEvent.click(toggle)
+  expect(label).toHaveTextContent(messages.enabled)
+  expect(label).toHaveClass("font-semibold", "text-foreground")
+  expect(label).not.toHaveClass("font-normal")
+  expect(reviewTitle()).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: messages.save })).toBeEnabled()
+  fireEvent.click(toggle)
+  expect(label).toHaveTextContent(messages.enabled)
+  expect(label).toHaveClass("text-muted-foreground", "font-normal")
+  expect(label).not.toHaveClass("font-semibold")
+  expect(reviewTitle()).not.toBeInTheDocument()
+  expect(screen.queryByTestId("module-changes")).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: messages.save })).not.toBeInTheDocument()
+})
+
+test("keeps current Blockers visible when there are no draft changes", () => {
+  const blocker: ModulePreview["blockers"][number] = {
+    code: "REQUIRED_MODULE",
+    moduleId: "publication",
+    relatedModuleId: "publication",
+  }
+  mocks.useQuery.mockReturnValue(preview({
+    blockers: [blocker],
+  }))
+  renderSettings()
+  expect(screen.queryByText("Changes to review")).not.toBeInTheDocument()
+  expect(screen.getByRole("alert")).toHaveTextContent("Blockers")
+  expect(screen.getByRole("alert")).toHaveTextContent("Publication is needed for the site and cannot be turned off.")
+})
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

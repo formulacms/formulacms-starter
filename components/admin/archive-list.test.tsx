@@ -14,11 +14,13 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   refresh: vi.fn(),
   authority: "snapshot_active" as "snapshot_active" | "invalid",
+  homePageId: undefined as string | undefined,
   usePaginatedQuery: vi.fn(),
 }))
 
 vi.mock("convex/react", () => ({
-  useQuery: () => mocks.authority,
+  useQuery: (reference: unknown) => getFunctionName(reference as never) === "cms/settings:getSiteConfig"
+    ? { homePageId: mocks.homePageId } : mocks.authority,
   useMutation: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     const byName: Record<string, unknown> = {
@@ -59,6 +61,7 @@ describe("ArchiveList", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.authority = "snapshot_active"
+    mocks.homePageId = undefined
     mocks.restoreSnapshot.mockResolvedValue("ok")
     mocks.trashSnapshot.mockResolvedValue("ok")
     mocks.confirm.mockResolvedValue(true)
@@ -188,7 +191,7 @@ describe("ArchiveList", () => {
       },
     ]
 
-    function showSnapshotRows() {
+    function showSnapshotRows(locale: "en" | "fr" = "en") {
       mocks.authority = "snapshot_active"
       mocks.usePaginatedQuery.mockImplementation((reference: unknown) =>
         getFunctionName(reference as never) === "cms/publication:listAdminPages"
@@ -199,8 +202,34 @@ describe("ArchiveList", () => {
               loadMore: mocks.loadMore,
             }
       )
-      render(<ArchiveList />)
+      render(<ArchiveList />, { locale })
     }
+
+    test("a legacy archived home keeps Restore but disables row and batch Trash with its reason", () => {
+      mocks.homePageId = "pages:a"
+      showSnapshotRows()
+      const trash = screen.getAllByRole("button", { name: "Move to trash" })[0]!
+      expect(trash).toBeDisabled()
+      expect(trash).toHaveAccessibleDescription("The home page can't be moved to trash.")
+      fireEvent.click(trash)
+      fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }))
+      fireEvent.click(screen.getByRole("checkbox", { name: "Beta" }))
+      const batch = screen.getByRole("button", { name: "Move 2 to trash" })
+      expect(batch).toBeDisabled()
+      expect(batch).toHaveAccessibleDescription("The home page can't be moved to trash.")
+      expect(screen.getByRole("button", { name: "Restore 2" })).toBeEnabled()
+      expect(mocks.confirm).not.toHaveBeenCalled()
+      expect(mocks.trashSnapshot).not.toHaveBeenCalled()
+    })
+
+    test("French batch Trash uses Mettre in the action, question and result", async () => {
+      showSnapshotRows("fr")
+      fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }))
+      fireEvent.click(screen.getByRole("checkbox", { name: "Beta" }))
+      fireEvent.click(screen.getByRole("button", { name: "Mettre 2 à la corbeille" }))
+      await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("2 pages mises à la corbeille."))
+      expect(mocks.confirm).toHaveBeenCalledWith({ title: "Mettre 2 pages à la corbeille ?", confirmText: "Mettre à la corbeille", destructive: true })
+    })
 
     test("select all ticks every row and enables both batch buttons", () => {
       showSnapshotRows()
@@ -229,7 +258,7 @@ describe("ArchiveList", () => {
       fireEvent.click(screen.getByRole("button", { name: "Restore 2" }))
 
       await waitFor(() =>
-        expect(mocks.success).toHaveBeenCalledWith("2 page(s) restored as draft(s)")
+        expect(mocks.success).toHaveBeenCalledWith("2 pages restored as drafts.")
       )
       expect(mocks.restoreSnapshot).toHaveBeenCalledTimes(2)
       expect(mocks.restoreSnapshot).toHaveBeenCalledWith({
@@ -259,10 +288,10 @@ describe("ArchiveList", () => {
       expect(mocks.confirm).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Move 2 pages to trash?",
-          description: "You can restore them later from the trash.",
           confirmText: "Move to trash",
         })
       )
+      expect(mocks.confirm.mock.calls[0]![0]).not.toHaveProperty("description")
       expect(mocks.trashSnapshot).toHaveBeenCalledTimes(2)
       expect(mocks.trashSnapshot).toHaveBeenCalledWith({
         pageId: "pages:a",
@@ -279,7 +308,7 @@ describe("ArchiveList", () => {
       mocks.trashSnapshot.mockImplementation(
         ({ pageId }: { pageId: string }) =>
           pageId === "pages:b"
-            ? Promise.reject(new ConvexError("PAGE_SOFT_DELETE_MENU_REFERENCE"))
+            ? Promise.reject(new ConvexError("PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE"))
             : Promise.resolve("ok")
       )
       showSnapshotRows()
@@ -289,7 +318,7 @@ describe("ArchiveList", () => {
       await waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1))
       expect(mocks.trashSnapshot).toHaveBeenCalledTimes(3)
       expect(mocks.error).toHaveBeenCalledWith(
-        "2 pages moved to trash. “Beta” was not moved to trash. This page is still used in a live menu. Remove the menu link, then try again."
+        "2 pages moved to trash. “Beta” was not moved to trash. A published page still uses this one. Remove it from that page and publish the change, then try again."
       )
       expect(mocks.success).not.toHaveBeenCalled()
       // The server data decides what stays; the refused row is still listed.
@@ -307,11 +336,11 @@ describe("ArchiveList", () => {
       )
       expect(mocks.confirm).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: "Move this page to trash?",
-          description: "You can restore it later from the trash.",
+          title: "Move “Beta” to trash?",
           confirmText: "Move to trash",
         })
       )
+      expect(mocks.confirm.mock.calls[0]![0]).not.toHaveProperty("description")
       expect(mocks.trashSnapshot).toHaveBeenCalledTimes(1)
       expect(mocks.trashSnapshot).toHaveBeenCalledWith({
         pageId: "pages:b",
@@ -331,3 +360,8 @@ describe("ArchiveList", () => {
     })
   })
 })
+
+// Both the migrated wrapper and deferred Sonner consumers share this test double.
+vi.mock("@/lib/toast", async () => ({
+  toast: (await import("sonner")).toast,
+}))

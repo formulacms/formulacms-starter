@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import type { Id } from "@/convex/_generated/dataModel"
-import { MenuTargetField } from "./menu-target-field"
+import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
 const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
@@ -63,15 +63,25 @@ beforeEach(() => {
 })
 
 describe("MenuTargetField shared page picker", () => {
-  it("keeps localized archived diagnostics after promotion", () => {
+  it("does not add tab-panel stops before the controls", () => {
+    renderField()
+    for (const panel of screen.getAllByRole("tabpanel", { hidden: true })) {
+      expect(panel).toHaveAttribute("tabindex", "-1")
+    }
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "External link" }))
+    for (const panel of screen.getAllByRole("tabpanel", { hidden: true })) {
+      expect(panel).toHaveAttribute("tabindex", "-1")
+    }
+  })
+  it("keeps the localized page title without menu state badges or warnings", () => {
     renderField()
 
     const picker = screen.getByRole("button", { name: /select page \(fr\)/i })
     expect(picker).toHaveTextContent("Anciens services")
-    expect(picker).toHaveTextContent("archived")
+    expect(picker).not.toHaveTextContent("archived")
     expect(
-      screen.getByText(/link will not appear on the site/i)
-    ).toBeInTheDocument()
+      screen.queryByText(/link will not appear on the site/i)
+    ).not.toBeInTheDocument()
   })
 
   it("writes the canonical internal target selected by the shared picker", () => {
@@ -143,7 +153,7 @@ it.each([
   expect(screen.getByText(text)).toBeTruthy()
 })
 
-it("URL errors start on blur, update as typed, and use visible accessible labels", () => {
+it("Address errors update on every change and use visible accessible labels", () => {
   function Harness() {
     const [value, setValue] = useState<Target | undefined>({
       type: "external",
@@ -156,16 +166,36 @@ it("URL errors start on blur, update as typed, and use visible accessible labels
     )
   }
   render(<Harness />)
-  const input = screen.getByRole("textbox", { name: "External URL" })
-  expect(screen.queryByRole("alert")).toBeNull()
+  const input = screen.getByRole("textbox", { name: "Address" })
+  expect(screen.getByRole("alert")).toHaveTextContent(en.menus.link.urlError)
   fireEvent.change(input, { target: { value: "/" } })
-  expect(screen.queryByRole("alert")).toBeNull()
-  fireEvent.blur(input)
   expect(input).toHaveAttribute("aria-invalid", "true")
   expect(screen.getByRole("alert")).toHaveTextContent(en.menus.link.urlError)
   fireEvent.change(input, { target: { value: "https://example.com" } })
   expect(screen.queryByRole("alert")).toBeNull()
   expect(screen.getByRole("checkbox", { name: "Open in a new tab" })).toBeTruthy()
+})
+
+it("pasting spaces into a French Address override inherits without a field error", () => {
+  function Harness() {
+    const [value, setValue] = useState<Extract<Target, { type: "external" }>>({
+      type: "external",
+      url: "https://partner.example.com/help",
+      localizedUrls: { fr: "https://partner.example.com/aide" },
+    })
+    return (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <MenuAddressField value={value} onChange={setValue} locale="fr" />
+      </NextIntlClientProvider>
+    )
+  }
+  render(<Harness />)
+  const input = screen.getByRole("textbox", { name: "Address" })
+  fireEvent.paste(input, { clipboardData: { getData: () => " " } })
+  fireEvent.change(input, { target: { value: " " } })
+  expect(input).toHaveValue(" ")
+  expect(input).toHaveAttribute("aria-invalid", "false")
+  expect(screen.queryByRole("alert")).toBeNull()
 })
 
 it.each([true, false])("offers no anchor chooser with allowEmpty=%s; leaves stored anchor unchanged", (allowEmpty) => {
@@ -178,4 +208,12 @@ it.each([true, false])("offers no anchor chooser with allowEmpty=%s; leaves stor
   expect(value).toEqual({ type: "anchor", anchor: "#retained" })
   fireEvent.mouseDown(screen.getByRole("tab", { name: "External link" }))
   expect(onChange).toHaveBeenCalledWith({ type: "external", url: "", openInNewTab: true })
+})
+
+it("a translated internal target is one localized line with no target controls", () => {
+  renderField({ canEditTarget: false }, fr, "fr")
+  expect(screen.getByText("Anciens services · Page")).toBeInTheDocument()
+  expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+  expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  expect(screen.queryByText(/archivée|apparaîtra|non publiée/)).not.toBeInTheDocument()
 })

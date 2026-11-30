@@ -15,13 +15,15 @@ import {
   type MutationCtx,
 } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
-import schema, { aiPageJobStateValidator } from "../schema"
+import schema, { aiPageJobStateValidator, aiJobRepairValidator } from "../schema"
 import {
   requireOwnerAndOptionalModule,
   resolveOptionalModuleGuardState,
 } from "../lib/modules/state"
 import {
-  prependAssistantInstructions,
+  assistantInstructionsForProfile,
+  JOB_ASSISTANT,
+  ASSISTANT_AGENT,
   resolveAssistantInstructions,
 } from "../../lib/ai/task-profiles"
 import { catalogFromEntries } from "../../lib/ai/model-catalog"
@@ -51,6 +53,7 @@ import {
 import {
   assertBlockType,
   buildPageFillGenerationInput,
+  pageCreatorBlockTypes,
 } from "../lib/agents/contentWriterContract"
 import {
   flattenBlockText,
@@ -58,6 +61,7 @@ import {
   SIBLING_TEXT_CAP,
 } from "../lib/agents/pageContext"
 import {
+  activeBlockTypes,
   installedBlockValidator,
   isEditorialTextPrimitive,
   isTranslatableTextPrimitive,
@@ -68,7 +72,9 @@ import {
 import { richTextToPlainText } from "../lib/richtext/pmText"
 import { readBlock } from "../lib/blocks/identity"
 import { readFrozenSnapshotProjection } from "../lib/publishing/snapshots"
-import { assertSnapshotPageSoftDeleteAllowed } from "./publication"
+import { assertSnapshotPageDismissAllowed } from "./publication"
+import { pageTypeValidator } from "../lib/pages/types"
+import { blockFieldGaps, blockOutputShape, fieldPath } from "../lib/blocks/requiredFields"
 import { contentTypeDefs } from "../lib/contentTypes"
 import { isPrimitiveValueEmpty } from "../lib/blocks/primitives"
 import { collectTranslatableLeaves } from "../../components/admin/page-editor/lib/descriptor-values"
@@ -78,7 +84,10 @@ import {
 } from "../../components/admin/page-editor/lib/field-path"
 import { slugify } from "../lib/contentTypes/routing"
 import { readEffectiveBlockPresentationCatalog } from "../lib/blocks/presentations"
-import { hasExplicitBlockPresentations } from "../lib/blocks/presentationMutations"
+import {
+  copyBlockWithAvailablePresentation,
+  hasExplicitBlockPresentations,
+} from "../lib/blocks/presentationMutations"
 import { assertOrdinaryLocale } from "../lib/language/state"
 import {
   assertPageJobEligible,
@@ -128,6 +137,7 @@ const localeValidator = v.union(v.literal("en"), v.literal("fr"))
 export const pageJobInputValidator = v.union(
   v.object({
     kind: v.literal("write"),
+    pageType: pageTypeValidator,
     brief: v.string(),
     locale: localeValidator,
     meta: v.object({
@@ -155,14 +165,9 @@ export type JobRoute =
   | { kind: "local"; localRoute: LocalRoute; runnerSecretHash: string }
 type UnitWork = Pick<
   Unit,
-  "index" | "blockType" | "purpose" | "input" | "state" | "output"
+  "index" | "blockType" | "purpose" | "input" | "state" | "output" | "repair"
 >
 type Ctx = QueryCtx | MutationCtx
-const terminalReasons = v.union(
-  v.literal("canceled"),
-  v.literal("failed"),
-  v.literal("capped")
-)
 const unitStateValidator = v.union(
   v.literal("waiting"),
   v.literal("inProgress"),
@@ -315,10 +320,15 @@ function fits(month: Infer<typeof monthValidator>, estimate: number): boolean {
 }
 
 /** Pinned selection and templates: estimates and workers build the same input. */
+export function jobGenerationProfile(job: Pick<Job, "kind" | "outputContract">): "brand-translation" | "page-creation" | "editorial-copy" {
+  return job.kind === "translation" ? "brand-translation" : job.outputContract === "page-creator" ? "page-creation" : "editorial-copy"
+}
+
 export function jobGenerationInput(
   job: Pick<
     Job,
     | "kind"
+    | "outputContract"
     | "brief"
     | "locale"
     | "title"
@@ -328,7 +338,7 @@ export function jobGenerationInput(
     | "sourceLocale"
     | "targetLocale"
   >,
-  unit: Pick<Unit, "index" | "blockType" | "purpose" | "input">,
+  unit: Pick<Unit, "index" | "blockType" | "purpose" | "input" | "repair">,
   units: readonly UnitWork[],
   estimating = false
 ) {
@@ -344,14 +354,17 @@ export function jobGenerationInput(
         { text: unit.input! }
       ),
     }
+  const agent = job.outputContract === "page-creator" ? AGENTS["page-creator"] : AGENTS.content
   return buildPageFillGenerationInput({
-    systemTemplate: job.systemPrompt ?? AGENTS.content.defaultSystemPrompt,
+    outputContract: job.outputContract,
+    systemTemplate: job.systemPrompt ?? agent.defaultSystemPrompt,
     userTemplate:
-      job.userPromptTemplate ?? AGENTS.content.defaultUserPromptTemplate,
+      job.userPromptTemplate ?? agent.defaultUserPromptTemplate,
     language: languageName(job.locale),
     blockType: assertBlockType(unit.blockType!),
     pageBrief: job.brief!,
     purpose: unit.purpose!,
+    missingFields: unit.repair?.gaps.map((gap) => gap.field),
     brandVoice: job.brandVoice,
     context: {
       pageTitle: job.title,
@@ -380,11 +393,22 @@ async function estimateUnits(
   let total = 0
   for (const unit of units) {
     if (unit.state === "saved") continue
-    const generation = jobGenerationInput(job, unit, units, true)
-    const profile =
-      job.kind === "write"
-        ? ("editorial-copy" as const)
-        : ("brand-translation" as const)
+    const estimateUnit = job.outputContract === "page-creator" ? {
+      ...unit,
+      repair: { attempt: unit.repair?.attempt ?? 0, gaps: [
+        ...blockOutputShape(readBlockDefinition(assertBlockType(unit.blockType!))).flatMap((field) => {
+          if (!field.writable && field.kind !== "list") return []
+          // Bound every possible concrete required-empty path at the supported
+          // 24-row/two-list-level limit, plus its missing-tag parse gap.
+          const depth = (field.path.match(/\[\]/g) ?? []).length
+          return [field.path, ...Array.from({ length: 24 ** depth }, () => field.path.replace(/\[\]/g, ".23"))]
+            .map((field) => ({ code: "parse_gap" as const, field }))
+        }),
+        { code: "parse_gap" as const, field: "output" },
+      ] },
+    } : unit
+    const generation = jobGenerationInput(job, estimateUnit, units, true)
+    const profile = jobGenerationProfile(job)
     const phase =
       job.kind === "write" ? ("page-fill" as const) : ("translation" as const)
     const request = {
@@ -393,12 +417,13 @@ async function estimateUnits(
       profile,
       phase,
       ...generation,
-      instructions: prependAssistantInstructions(
+      instructions: assistantInstructionsForProfile(
+        profile,
         job.assistantInstructions,
         generation.instructions
       ),
       input: { prompt: generation.prompt },
-      requirements: { inputModalities: ["text"], structuredOutput: false },
+      requirements: { inputModalities: ["text"], structuredOutput: job.outputContract === "page-creator" },
       output: { kind: "text" },
     } as GenerationRequest<string>
     const priced = await pricing(
@@ -416,7 +441,7 @@ async function estimateUnits(
       },
       Date.now()
     )
-    total = moneyInteger(total + priced.estimateMicros)
+    total = moneyInteger(total + priced.estimateMicros * (job.outputContract === "page-creator" && (unit.repair?.attempt ?? 0) < 1 ? 2 : 1))
   }
   return total
 }
@@ -504,6 +529,7 @@ export function translatedDraft(
       leaf.value
     ) as Record<string, unknown>
   localized.title = translated.title
+  if (translated.heading !== undefined) localized.heading = translated.heading
   // Absent stays absent: assembly returns a meta field only if the source had it.
   if (translated.metaTitle !== undefined)
     localized.metaTitle = translated.metaTitle
@@ -533,8 +559,8 @@ export function translatedDraft(
  * routes need (same source as `localGeneration.prepare`).
  */
 async function readLocalJobConfig(ctx: Ctx, kind: Input["kind"]) {
-  const agent = kind === "write" ? "content" : "translation"
-  const assistantId = kind === "write" ? "writing" : "translation"
+  const assistantId = JOB_ASSISTANT[kind]
+  const agent = ASSISTANT_AGENT[assistantId]
   const [settings, agentConfig] = await Promise.all([
     ctx.db.query("siteSettings").first(),
     ctx.db
@@ -566,7 +592,7 @@ async function prepare(
     // First: an assistant the owner moved to a local tool takes no API run.
     await assertAssistantNotOnLocalTool(
       ctx,
-      input.kind === "write" ? "writing" : "translation"
+      JOB_ASSISTANT[input.kind]
     )
   }
   if (input.kind === "write") {
@@ -578,11 +604,25 @@ async function prepare(
       input.rows.length > 8
     )
       throw new ConvexError("AI_JOB_INPUT_INVALID")
+    // The server authority for the list the planner offers: an archived
+    // block, or one whose required fields the writer cannot complete, is
+    // refused before any paid writing (API and local Start share this).
+    const archived =
+      (await ctx.db.query("siteSettings").first())?.archivedBlockTypes ?? []
+    const active: readonly string[] = activeBlockTypes(archived)
+    const offered: readonly string[] = pageCreatorBlockTypes(archived)
     for (const row of input.rows) {
       assertBlockType(row.blockType)
+      if (!active.includes(row.blockType))
+        throw new ConvexError("BLOCK_TYPE_ARCHIVED")
+      if (!offered.includes(row.blockType))
+        throw new ConvexError("AI_JOB_INPUT_INVALID")
       if (!row.purpose.trim() || row.purpose.length > 500)
         throw new ConvexError("AI_JOB_INPUT_INVALID")
     }
+    // A language of this site (LOCALE_NOT_ENABLED otherwise), before the
+    // page, the job and the reservation: a stale tab may offer a removed one.
+    await assertOrdinaryLocale(ctx, input.locale)
   } else {
     if (input.sourceLocale === input.targetLocale)
       throw new ConvexError("AI_JOB_INPUT_INVALID")
@@ -591,7 +631,7 @@ async function prepare(
     await assertOrdinaryLocale(ctx, input.targetLocale)
   }
   const profile =
-    input.kind === "write" ? "editorial-copy" : "brand-translation"
+    input.kind === "write" ? "page-creation" : "brand-translation"
   const phase = input.kind === "write" ? "page-fill" : "translation"
   let common
   if (route.kind === "local") {
@@ -605,7 +645,7 @@ async function prepare(
   } else {
     const contentConfig =
       input.kind === "write"
-        ? await readContentGenerationConfig(ctx, authId)
+        ? await readContentGenerationConfig(ctx, authId, "page-creator")
         : undefined
     const cfg = contentConfig ?? (await readTranslationConfig(ctx, authId))
     const options = {
@@ -689,6 +729,7 @@ async function prepare(
     translatables: NonNullable<PageTranslationContent["translatables"]>
   } = {
     title: content.title,
+    ...(typeof content.heading === "string" ? { heading: content.heading } : {}),
     ...(typeof content.metaTitle === "string"
       ? { metaTitle: content.metaTitle }
       : {}),
@@ -803,9 +844,14 @@ export async function startJobCore(
   route: JobRoute
 ): Promise<Id<"aiJobs">> {
   const authId = await taskGate(ctx, input.kind, route.kind === "api")
+  if (input.kind === "write" && !contentTypeDefs[input.pageType].capabilities.aiPageCreation)
+    throw new ConvexError({ code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: input.pageType })
   await enforceAiRateLimit(ctx, { pageOp: true })
   await noOtherActive(ctx, authId)
-  const prepared = await prepare(ctx, authId, input, route)
+  const prepared = {
+    ...await prepare(ctx, authId, input, route),
+    ...(input.kind === "write" ? { outputContract: "page-creator" as const } : {}),
+  }
   const estimateMicros =
     route.kind === "api"
       ? await estimateUnits(ctx, withApiTuple(prepared), prepared.units)
@@ -814,7 +860,7 @@ export async function startJobCore(
     input.kind === "translation"
       ? input.pageId
       : await ctx.runMutation(api.cms.pages.create, {
-          pageType: "page",
+          pageType: input.pageType,
           status: "draft",
           slug: input.meta.slug,
           title: input.meta.title,
@@ -977,7 +1023,7 @@ export async function finish(
 export async function stop(
   ctx: MutationCtx,
   job: Job,
-  reason: Infer<typeof terminalReasons>
+  reason: "canceled" | "failed" | "capped"
 ): Promise<void> {
   await ctx.db.patch("aiJobs", job._id, {
     state: "canceling",
@@ -1206,12 +1252,34 @@ export const claimUnit = internalMutation({
     }
   },
 })
+/** Shared API/local repair state transition; never fails a job for content gaps. */
+export function writeUnitResult(unit: Pick<Unit, "repair">, output: Extract<NonNullable<Unit["output"]>, object>, parseGaps: readonly (string | NonNullable<Unit["repair"]>["gaps"][number])[] = []) {
+  const def = readBlockDefinition(assertBlockType(output.type))
+  const writable = new Set(blockOutputShape(def).filter((field) => field.writable).map((field) => field.path))
+  const gaps: NonNullable<Unit["repair"]>["gaps"] = [
+    ...parseGaps.map((gap) => typeof gap === "string" ? { code: "parse_gap" as const, field: gap } : gap),
+    ...blockFieldGaps(def, output).filter((gap) => {
+      if (gap.code !== "required_empty") return false
+      const schemaPath = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
+      return [...writable].some((path) => path === schemaPath || path.startsWith(`${schemaPath}[]`))
+    }).map((gap) => ({ code: "required_empty" as const, field: gap.path })),
+  ]
+  const retry = gaps.length > 0 && (unit.repair?.attempt ?? 0) < 1
+  return {
+    state: retry ? "waiting" as const : "saved" as const,
+    output,
+    claimToken: undefined,
+    repair: gaps.length || unit.repair ? { gaps, attempt: retry ? 1 : (unit.repair?.attempt ?? 0) } : undefined,
+  }
+}
+
 export const saveUnit = internalMutation({
   args: {
     jobId: v.id("aiJobs"),
     unitId: v.id("aiJobUnits"),
     claimToken: v.string(),
     output: v.union(installedBlockValidator, v.string()),
+    parseGaps: v.optional(v.array(v.union(v.string(), aiJobRepairValidator.fields.gaps.element))),
   },
   returns: v.boolean(),
   handler: async (ctx, args): Promise<boolean> => {
@@ -1234,60 +1302,91 @@ export const saveUnit = internalMutation({
     )
       return false
     if (await unitHasOpenAttempt(ctx, unit)) return false
-    await ctx.db.patch("aiJobUnits", unit._id, {
-      state: "saved",
-      output: args.output,
-    })
+    if (typeof args.output === "object" && args.output.type !== unit.blockType) return false
+    await ctx.db.patch("aiJobUnits", unit._id, typeof args.output === "object" && job.outputContract === "page-creator"
+      ? writeUnitResult(unit, args.output, args.parseGaps)
+      : { state: "saved", output: args.output })
     return true
   },
 })
-export const onComplete = internalMutation({
-  args: vOnCompleteValidator(
-    v.object({ jobId: v.id("aiJobs"), unitId: v.id("aiJobUnits") })
-  ),
+const completionArgs = vOnCompleteValidator(
+  v.object({ jobId: v.id("aiJobs"), unitId: v.id("aiJobUnits") })
+)
+
+/** Roll back the entire completion transition if re-enqueue/settlement fails. */
+export const completeUnit = internalMutation({
+  args: completionArgs,
   returns: v.null(),
   handler: async (ctx, { context, workId, result }): Promise<null> => {
+    // A failed callback is not evidence that a successful output was unsaved.
+    const unit = await ctx.db.get("aiJobUnits", context.unitId)
+    const job = await ctx.db.get("aiJobs", context.jobId)
+    if (!unit || !job || unit.jobId !== job._id || unit.workId !== workId)
+      return null
+    // Only the Workpool calls this; a local job never has a work id.
+    if (job.localRoute) return null
+    if (expired(job)) {
+      await expire(ctx, job)
+      return null
+    }
+    const savedRepairRequest = unit.state === "waiting" && unit.repair && result.kind === "success"
+    await ctx.db.patch("aiJobUnits", unit._id, {
+      workId: undefined,
+      ...(unit.state === "saved" || savedRepairRequest
+        ? {}
+        : {
+            state:
+              job.state === "canceling" && unit.state === "waiting"
+                ? ("waiting" as const)
+                : ("failed" as const),
+          }),
+    })
+    let next = job
+    if (unit.state !== "saved" && !savedRepairRequest && job.state === "running") {
+      // Use the original admission refusal, even if the target was restored
+      // before completion. A live recheck could also relabel provider errors.
+      const targetRefused = result.kind === "failed" && (
+        result.errorData === "AI_JOB_SOURCE_UNAVAILABLE" ||
+        result.errorData === "PAGE_PURGE_IN_PROGRESS" ||
+        result.errorData === "LOCALE_NOT_ENABLED"
+      )
+      const stopReason = targetRefused
+        ? "canceled"
+        : fits(await monthBlock(ctx, job), 0) ? "failed" : "capped"
+      await stop(ctx, job, stopReason)
+      next = { ...job, state: "canceling", stopReason }
+    }
+    await advance(ctx, next)
+    return null
+  },
+})
+
+/** Workpool callbacks never throw; a write transition failure is resumable. */
+export const onComplete = internalMutation({
+  args: completionArgs,
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
     try {
-      // A failed callback is not evidence that a successful output was unsaved.
-      const unit = await ctx.db.get("aiJobUnits", context.unitId)
-      const job = await ctx.db.get("aiJobs", context.jobId)
-      if (!unit || !job || unit.jobId !== job._id || unit.workId !== workId)
-        return null
-      // Only the Workpool calls this; a local job never has a work id.
-      if (job.localRoute) return null
-      if (expired(job)) {
-        await expire(ctx, job)
-        return null
-      }
-      await ctx.db.patch("aiJobUnits", unit._id, {
-        workId: undefined,
-        ...(unit.state === "saved"
-          ? {}
-          : {
-              state:
-                job.state === "canceling" && unit.state === "waiting"
-                  ? ("waiting" as const)
-                  : ("failed" as const),
-            }),
-      })
-      let next = job
-      if (unit.state !== "saved" && job.state === "running") {
-        // Use the original admission refusal, even if the target was restored
-        // before completion. A live recheck could also relabel provider errors.
-        const targetRefused = result.kind === "failed" && (
-          result.errorData === "AI_JOB_SOURCE_UNAVAILABLE" ||
-          result.errorData === "PAGE_PURGE_IN_PROGRESS" ||
-          result.errorData === "LOCALE_NOT_ENABLED"
-        )
-        const stopReason = targetRefused
-          ? "canceled"
-          : fits(await monthBlock(ctx, job), 0) ? "failed" : "capped"
-        await stop(ctx, job, stopReason)
-        next = { ...job, state: "canceling", stopReason }
-      }
-      await advance(ctx, next)
+      await ctx.runMutation(internal.cms.aiJobs.completeUnit, args)
     } catch {
       console.error("AI_PAGE_JOB_COMPLETION_FAILED")
+      try {
+        const job = await ctx.db.get("aiJobs", args.context.jobId)
+        const unit = await ctx.db.get("aiJobUnits", args.context.unitId)
+        // Writes are serial: rollback leaves this completed worker as the only
+        // work id. Preserve its copy and repair budget for explicit Resume.
+        if (job?.kind === "write" && !job.localRoute && !expired(job) && active(job) &&
+            unit?.jobId === job._id && unit.workId === args.workId) {
+          await ctx.db.patch("aiJobUnits", unit._id, {
+            workId: undefined,
+            claimToken: undefined,
+            state: unit.state === "saved" ? "saved" : "failed",
+          })
+          await finish(ctx, job, "failed")
+        }
+      } catch {
+        console.error("AI_PAGE_JOB_COMPLETION_RECOVERY_FAILED")
+      }
     }
     return null
   },
@@ -1476,6 +1575,8 @@ export const pageJobResult = query({
     title: v.string(),
     locale: v.string(),
     pageAvailable: v.boolean(),
+    // A subscribed review can observe Accept/Dismiss before its parent unmounts.
+    closed: v.optional(v.boolean()),
     // Translation jobs only. `pageFields` are the translated page's own text
     // (Title first, then Meta title and Meta description when present);
     // `sections` are its translated sections, in page order.
@@ -1489,15 +1590,26 @@ export const pageJobResult = query({
         blockType: v.string(),
         purpose: v.string(),
         fields: v.array(readableFieldValidator),
+        block: v.optional(installedBlockValidator),
+        repair: v.optional(aiJobRepairValidator),
       })
     ),
   }),
   handler: async (ctx, { jobId }) => {
     const job = await ownedJob(ctx, jobId)
+    if (job.reviewedAt !== undefined) return {
+      jobId,
+      kind: job.kind,
+      pageId: job.pageId,
+      title: job.title,
+      locale: job.locale,
+      pageAvailable: (await lifecycleFor(ctx, job.pageId))?.lifecycleState === "active",
+      closed: true,
+      sections: [],
+    }
     if (
       job.state !== "done" ||
       expired(job) ||
-      job.reviewedAt !== undefined ||
       (job.kind === "translation" && !job.suggestion)
     )
       throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
@@ -1540,12 +1652,14 @@ export const pageJobResult = query({
       )
       .sort((a, b) => a.index - b.index)
       .map((unit) => {
-        const output = unit.output as Block
+        const output = unit.output as Infer<typeof installedBlockValidator>
         return {
           index: unit.index,
           blockType: unit.blockType ?? readBlock(output).type,
           purpose: unit.purpose ?? "",
           fields: blockTextFields(output),
+          block: output,
+          ...(unit.repair ? { repair: unit.repair } : {}),
         }
       })
     return {
@@ -1676,28 +1790,31 @@ async function acceptTranslation(
   )
   const targetFields = perLanguageDraftFields(target?.content)
   const finalTitle = localized.title as string
+  const presentationCatalog = hasExplicitBlockPresentations([
+    { [job.locale]: { blocks: "blocks" in pinned ? pinned.blocks : [] } },
+  ])
+    ? await readEffectiveBlockPresentationCatalog(ctx)
+    : undefined
   // The editor gives a translated section its own id in the new language.
   const blocks =
     "blocks" in pinned
       ? pinned.blocks.map((block) => ({
-          ...structuredClone(block),
+          ...(presentationCatalog
+            ? copyBlockWithAvailablePresentation(
+                structuredClone(block),
+                presentationCatalog
+              )
+            : structuredClone(block)),
           id: crypto.randomUUID(),
         }))
       : undefined
-  // Copied sections carry their presentation choice with fresh ids, which are
-  // new assignments. Pass the transaction's catalog revision so they are
-  // checked for eligibility; an archived or unavailable choice still refuses.
+  // Retained catalog choices are new assignments with fresh ids. Missing IDs
+  // were removed only from the copies; malformed/archived choices still refuse.
   const saved = await ctx.runMutation(api.cms.publication.saveEditorDraft, {
     pageId: job.pageId,
     expectedLifecycleGeneration: life.lifecycleGeneration,
-    ...(hasExplicitBlockPresentations([
-      { [job.locale]: { ...localized, ...(blocks ? { blocks } : {}) } },
-    ])
-      ? {
-          expectedPresentationCatalogRevision: (
-            await readEffectiveBlockPresentationCatalog(ctx)
-          ).revision,
-        }
+    ...(presentationCatalog
+      ? { expectedPresentationCatalogRevision: presentationCatalog.revision }
       : {}),
     localized: {
       locale: job.locale,
@@ -1766,10 +1883,22 @@ export const acceptPageJob = mutation({
       chosen.some((index) => !known.has(index))
     )
       throw new ConvexError("AI_JOB_INPUT_INVALID")
-    const chosenBlocks = saved
+    const chosenUnits = saved
       .filter((unit) => chosen.includes(unit.index))
       .sort((a, b) => a.index - b.index)
-      .map((unit) => unit.output as Block)
+    const chosenBlocks = chosenUnits.map((unit) => unit.output as Block)
+    const gaps = (job.outputContract === "page-creator" ? chosenUnits : []).flatMap((unit, blockIndex) => {
+      const block = unit.output as Block
+      const identity = { locale: job.locale, blockIndex, blockType: block.type, blockId: block.id }
+      return [
+        ...(unit.repair?.gaps ?? []).filter((gap) => gap.code === "list_overflow")
+          .map((gap) => ({ ...identity, code: gap.code, path: gap.field, field: fieldPath(job.locale, block, gap.field) })),
+        ...blockFieldGaps(readBlockDefinition(assertBlockType(block.type)), block)
+          .filter((gap) => gap.code !== "placeholder_image")
+          .map((gap) => ({ ...identity, field: fieldPath(job.locale, block, gap.path) })),
+      ]
+    })
+    if (gaps.length) throw new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps })
     const life = await lifecycleFor(ctx, job.pageId)
     const page = await ctx.db.get("pages", job.pageId)
     const stateRows = await ctx.db
@@ -1865,7 +1994,7 @@ async function jobPageTrashEligible(ctx: Ctx, job: Job): Promise<boolean> {
   if (settings.length === 1 && settings[0]!.homePageId === job.pageId)
     return false
   try {
-    await assertSnapshotPageSoftDeleteAllowed(ctx, job.pageId)
+    await assertSnapshotPageDismissAllowed(ctx, job.pageId)
   } catch (error) {
     if (error instanceof ConvexError) return false
     throw error

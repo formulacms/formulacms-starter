@@ -12,6 +12,7 @@ import type { AdminContributionRouteData } from "./types"
 
 /** Opaque server data for the two Writing route-reader responsibilities. */
 export type AdminAiWritingRouteData = Readonly<{
+  pageCreation: AdminContributionRouteData
   editorialCopy: AdminContributionRouteData
   structuredOutlineMeta: AdminContributionRouteData
 }>

@@ -16,7 +16,8 @@ const OPTIONAL_RENDERER_PATHS = [
 const selectedOptionalRendererPaths = OPTIONAL_RENDERER_PATHS.filter(([type]) =>
   isActiveContentType(type)
 ).map(([, path]) => path)
-const REQUIRED_UI_FILE_COUNT = 249
+// Merged selector: 274 source UI files, including two optional content renderers.
+const REQUIRED_UI_FILE_COUNT = 272
 
 const SETUP_SURFACE_PATHS = new Set([
   "app/(core)/setup/layout.tsx",
@@ -64,12 +65,14 @@ const EDITOR_DIALOG_TOAST_PATHS = new Set([
   "components/admin/live-preview-frame-bridge.ts",
   "components/admin/live-preview-frame-runtime.tsx",
   "components/admin/live-preview-frame.tsx",
+  "components/admin/use-phone-viewport.ts",
   "components/admin/live-preview-page-type.ts",
   "components/admin/media-browser.tsx",
   "components/admin/media-image-editor.tsx",
   "components/admin/media-picker.tsx",
   "components/admin/page-editor.tsx",
   "components/admin/page-editor/components/editor-split.tsx",
+  "components/admin/page-editor/components/heading-input.tsx",
   "components/admin/page-editor/components/page-header-meta.tsx",
   "components/admin/page-editor/components/page-readiness.tsx",
   "components/admin/page-editor/components/pre-publish-checklist.tsx",
@@ -129,6 +132,22 @@ const MENUS_PATHS = new Set([
 ])
 
 const OTHER_INVENTORY_ROUTES_PATHS = new Set([
+  "lib/forms/contact-form-client.tsx",
+  "lib/forms/contact-presentation.tsx",
+  "app/(public)/[locale]/_actions/contact.ts",
+  "components/blocks/contact-form-client.tsx",
+  "components/blocks/contact-form.tsx",
+  "app/(core)/admin/(authenticated)/submissions/layout.tsx",
+  "app/(core)/admin/(authenticated)/submissions/page.tsx",
+  "app/(core)/admin/(authenticated)/submissions/[id]/page.tsx",
+  "components/admin/submissions/forms-participant.tsx",
+  "components/admin/submissions/mark-read-button.tsx",
+  "components/admin/submissions/notification-actions.tsx",
+  "components/admin/submissions/submissions-list-client.tsx",
+  "components/admin/contributions/ai-settings.actions.ts",
+  "components/admin/ai-connection-status.tsx",
+  "components/admin/ai-model-favourites.ts",
+  "components/admin/setup-steps.tsx",
   ...selectedOptionalRendererPaths,
   "components/admin/admin-module-state-provider.tsx",
   "components/admin/help-availability.ts",
@@ -147,6 +166,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "app/(core)/admin/(authenticated)/help-ai-routing.ts",
   "app/(core)/admin/(authenticated)/layout.tsx",
   "app/(core)/admin/(authenticated)/loading.tsx",
+  "app/(core)/admin/(authenticated)/not-found.tsx",
   "app/(core)/admin/(authenticated)/local-ai-audit.ts",
   "app/(core)/admin/(authenticated)/media/page.tsx",
   "app/(core)/admin/(authenticated)/page.tsx",
@@ -181,6 +201,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/ai-writing/page-jobs.tsx",
   "components/admin/ai-writing/page-wizard.tsx",
   "components/admin/amber-notice.tsx",
+  "components/admin/pinned-page-header.tsx",
   "components/admin/authenticated-admin-shell.tsx",
   "components/admin/content-types/content-type-catalog.tsx",
   "components/admin/content-types/content-type-detail.tsx",
@@ -212,10 +233,13 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/media-library.tsx",
   "components/admin/page-editor/language-notice.ts",
   "components/admin/page-editor/lib/checklist.ts",
+  "components/admin/page-editor/lib/checklist-target.ts",
+  "components/admin/page-editor/lib/checklist-target-label.ts",
   "components/admin/page-editor/lib/content.ts",
   "components/admin/page-editor/lib/descriptor-values.ts",
   "components/admin/page-editor/lib/field-path.ts",
   "components/admin/page-editor/lib/page-draft-handoff.ts",
+  "components/admin/page-editor/lib/page-heading-focus.ts",
   "components/admin/page-editor/lib/readiness.ts",
   "components/admin/page-editor/lib/recovery.ts",
   "components/admin/page-editor/lib/repeated-item-identity.ts",
@@ -223,6 +247,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/page-editor/lib/block-occurrence.ts",
   "components/admin/page-editor/lib/system-owned-fields.ts",
   "components/admin/page-editor/lib/types.ts",
+  "components/admin/page-editor/test-helpers/confirm-provider.ts",
   "components/admin/preview-inline-headings.ts",
   "components/admin/public-site-updates-row.tsx",
   "components/admin/revalidation-diagnostics.tsx",
@@ -237,7 +262,6 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "app/(public)/[locale]/[[...path]]/page.tsx",
   "app/(public)/[locale]/error.tsx",
   "app/(public)/[locale]/layout.tsx",
-  "app/(public)/[locale]/loading.tsx",
   "app/(public)/[locale]/not-found.tsx",
   "components/content-types/byline.ts",
   "components/content-types/index.ts",
@@ -256,11 +280,11 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/public/public-site-shell.tsx",
   "components/public/site-header.tsx",
   "components/blocks/_shared/default-block-body.tsx",
+  "components/blocks/_shared/page-heading-host.tsx",
   "components/blocks/faq-simple.tsx",
   "components/blocks/features-icon-grid.tsx",
   "components/blocks/hero-agency.tsx",
   "components/blocks/hero-with-image.tsx",
-  "components/blocks/presentations/hero-with-image-centered.tsx",
   "components/blocks/presentations/registry.tsx",
   "components/blocks/render-helpers.tsx",
   "components/blocks/rich-text-body.tsx",
@@ -431,7 +455,7 @@ describe("admin literal ratchet", () => {
         EDITOR_DIALOG_TOAST_PATHS.has(finding.path)
       ),
     }
-    expect(editorInventory.files).toHaveLength(46)
+    expect(editorInventory.files).toHaveLength(48)
     if (editorInventory.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(editorInventory))
     }
@@ -526,7 +550,7 @@ describe("admin literal ratchet", () => {
       ),
     }
     expect(otherInventoryRoutes.files).toHaveLength(
-      163 + selectedOptionalRendererPaths.length
+      184 + selectedOptionalRendererPaths.length
     )
     if (otherInventoryRoutes.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(otherInventoryRoutes))

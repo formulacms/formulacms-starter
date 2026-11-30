@@ -9,8 +9,6 @@
 import { v, type Infer } from "convex/values"
 import type { Doc } from "../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
-import { ANTHROPIC_API_CATALOG } from "../../lib/ai/capabilities/anthropic-api"
-import { OPENAI_API_CATALOG } from "../../lib/ai/capabilities/openai-api"
 import type {
   ApiModelTuple,
   ApiProvider,
@@ -40,6 +38,8 @@ import {
   runtimeApiProviderValidator,
 } from "./aiValidators"
 import { readSyncState } from "./catalogRefresh"
+import { readRuntimeProviderConnection, runtimeProviderKey } from "./providerConnection"
+import { hashOwnerClaim } from "./ownerClaim"
 
 type Ctx = QueryCtx | MutationCtx
 type DirectProvider = "anthropic" | "openai"
@@ -150,8 +150,11 @@ async function openRouterRowFor(
   return row ? toOpenRouterRow(row) : undefined
 }
 
-async function hasLiveList(ctx: Ctx, provider: ApiProvider): Promise<boolean> {
-  return (await readSyncState(ctx, provider))?.lastSuccessAt !== undefined
+export async function hasEligibleProviderCatalog(ctx: Ctx, provider: ApiProvider): Promise<boolean> {
+  const key = runtimeProviderKey(provider)
+  if (!key || (await readRuntimeProviderConnection(ctx, provider)).state !== "connected") return false
+  const state = await readSyncState(ctx, provider)
+  return state?.lastSuccessAt !== undefined && state.keyFingerprint === await hashOwnerClaim(key)
 }
 
 function bundledEntry(
@@ -174,7 +177,7 @@ export async function loadCatalogModels(
 ): Promise<CatalogModelEntry[]> {
   const live = new Map<ApiProvider, boolean>()
   const liveFor = async (provider: ApiProvider) => {
-    if (!live.has(provider)) live.set(provider, await hasLiveList(ctx, provider))
+    if (!live.has(provider)) live.set(provider, (await readSyncState(ctx, provider))?.lastSuccessAt !== undefined)
     return live.get(provider)!
   }
   const seen = new Set<string>()
@@ -223,20 +226,18 @@ export async function loadCatalogModels(
 
 /**
  * Every known entry of one provider (bounded). Without a successful sync the
- * provider's bundled committed list is returned instead. Entries that no menu
- * may offer are included; the caller applies `catalogFromEntries(...).list`.
+ * result is empty. Committed facts enrich live rows; they never add models.
+ * Unselectable rows remain available to the whole-provider display query.
  */
 export async function loadProviderCatalog(
   ctx: Ctx,
-  provider: ApiProvider
+  provider: ApiProvider,
+  options: { retained?: boolean } = {}
 ): Promise<CatalogModel[]> {
-  const hasLive = await hasLiveList(ctx, provider)
+  const eligible = await hasEligibleProviderCatalog(ctx, provider)
+  const hasLive = eligible || (options.retained === true && (await readSyncState(ctx, provider))?.lastSuccessAt !== undefined)
+  if (!hasLive) return []
   if (provider === "openrouter") {
-    if (!hasLive) {
-      return BUNDLED_CATALOG_ENTRIES.filter(
-        (entry) => entry.provider === "openrouter"
-      )
-    }
     const rows = await ctx.db
       .query("openRouterCatalogModels")
       .take(OPENROUTER_CATALOG_MAX_MODELS)
@@ -270,11 +271,8 @@ export async function loadProviderCatalog(
           .take(VENDOR_CATALOG_MAX_MODELS)),
       ]
     : []
-  const committed = Object.keys(
-    provider === "anthropic" ? ANTHROPIC_API_CATALOG : OPENAI_API_CATALOG
-  )
   const vendorById = new Map(vendorRows.map((row) => [row.modelId, row]))
-  const ids = [...new Set([...vendorRows.map((r) => r.modelId), ...committed])]
+  const ids = [...vendorById.keys()]
   const entries: CatalogModel[] = []
   for (const model of ids) {
     const vendor = vendorById.get(model)
@@ -397,6 +395,7 @@ export async function assertTupleSelectable(
   now: number
 ): Promise<void> {
   if (tuple.mode !== "catalog") throw new Error("Only catalog tuples can be saved.")
+  if (!(await hasEligibleProviderCatalog(ctx, tuple.provider))) throw new Error("The provider model list is not ready.")
   const entries = await loadCatalogModels(ctx, [
     { provider: tuple.provider, model: tuple.model },
   ])

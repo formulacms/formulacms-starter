@@ -497,8 +497,8 @@ export function BlockWorkbench({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Show as page opening — first heading becomes the page title (H1)"
-            title="Show as page opening — first heading becomes the page title (H1)"
+            aria-label="Shows the page Heading here (H1) — first heading becomes the page title (H1)"
+            title="Shows the page Heading here (H1) — first heading becomes the page title (H1)"
             aria-pressed={pageOpening}
             className="border-0 shadow-none aria-pressed:bg-muted [@media(max-width:760px)]:size-7"
             onClick={() => {

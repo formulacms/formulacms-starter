@@ -13,11 +13,12 @@ import { ConvexError } from "convex/values"
 import {
   assembleOutline,
   assembleBlock,
+  assembleCompletePageCreatorBlock,
   OUTLINE_MAX_BLOCKS,
   refineRichTextSegments,
 } from "../lib/agents/contentWriterContract"
 import { validateBlocksRichText } from "../lib/blocks/validate"
-import { BLOCK_TYPES, type Block } from "../lib/blocks"
+import { BLOCK_TYPES, INSTALLED_BLOCK_TYPES, type Block } from "../lib/blocks"
 
 const BLOCK_RESPONSE = [
   "[eyebrow]",
@@ -254,7 +255,7 @@ A family-friendly clinic offering bilingual, same-day care across the city.
 `
 
   test("parses title/slug/meta/outline rows from a well-formed response", () => {
-    const o = assembleOutline(OK_RESPONSE)
+    const o = assembleOutline(OK_RESPONSE, INSTALLED_BLOCK_TYPES)
     expect(o.title).toBe("Modern dentistry in Montreal")
     expect(o.slug).toBe("modern-dentistry-montreal")
     expect(o.metaTitle).toMatch(/^Modern, friendly dentistry/)
@@ -269,7 +270,7 @@ A family-friendly clinic offering bilingual, same-day care across the city.
       "- hero-agency | Set the value proposition and the primary action.",
       "- newsletter | Capture emails\n- hero-agency | Set the value proposition and the primary action."
     )}`
-    const o = assembleOutline(raw)
+    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     // newsletter not in BLOCK_TYPES -> dropped; hero-agency still present.
     expect(o.outline.map((r) => r.type)).toEqual(["hero-agency"])
   })
@@ -285,41 +286,53 @@ A family-friendly clinic offering bilingual, same-day care across the city.
 - testimonials | b
 [/outline]
 `
-    expect(() => assembleOutline(raw)).toThrow(ConvexError)
-    expect(() => assembleOutline(raw)).toThrow(/OUTLINE_EMPTY/)
+    expect(() => assembleOutline(raw, INSTALLED_BLOCK_TYPES)).toThrow(ConvexError)
+    expect(() => assembleOutline(raw, INSTALLED_BLOCK_TYPES)).toThrow(/OUTLINE_EMPTY/)
   })
 
   test("caps the outline at OUTLINE_MAX_BLOCKS", () => {
     const lines = Array.from(
       { length: 15 },
-      (_, i) => `- hero-agency | row ${i}`
+      (_, i) => `- features-icon-grid | row ${i}`
     ).join("\n")
     const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n${lines}\n[/outline]`
-    const o = assembleOutline(raw)
+    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.outline.length).toBe(OUTLINE_MAX_BLOCKS)
   })
 
   test("tolerates em-dash / hyphen as the type|purpose separator", () => {
     const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency — first\n[/outline]`
-    const o = assembleOutline(raw)
+    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.outline.map((r) => r.type)).toEqual(["hero-agency"])
   })
 
   test("falls back to slugified title when [slug] is missing", () => {
     const raw = `[title]Bright New Page[/title][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency | a\n[/outline]`
-    const o = assembleOutline(raw)
+    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toBe("bright-new-page")
   })
 
   test("re-slugifies a model-supplied slug so wonky chars can't leak through", () => {
     const raw = `[title]x[/title][slug]Hello World! / "<page>"[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency | a\n[/outline]`
-    const o = assembleOutline(raw)
+    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toMatch(/^[a-z0-9-]+$/)
     expect(o.slug.startsWith("hello")).toBe(true)
   })
 
   test("rejects outline rows with empty purpose", () => {
     const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero |\n[/outline]`
-    expect(() => assembleOutline(raw)).toThrow(/OUTLINE_EMPTY/)
+    expect(() => assembleOutline(raw, INSTALLED_BLOCK_TYPES)).toThrow(/OUTLINE_EMPTY/)
+  })
+})
+
+
+describe("R3 one-shot Page creator admission", () => {
+  test.each(["missing", "unknown", "duplicate"])("refuses %s instead of discarding admission gaps", (kind) => {
+    const complete = "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]"
+    const raw = kind === "missing" ? "" : kind === "unknown" ? `${complete}\n[invented]copy[/invented]` : `${complete}\n${complete}`
+    expect(() => assembleCompletePageCreatorBlock("hero-agency", raw)).toThrow("INVALID_OUTPUT")
+  })
+  test("allows omitted zero-min lists with no missing-tag repair", () => {
+    expect(assembleCompletePageCreatorBlock("hero-agency", "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]")).toMatchObject({ items: [] })
   })
 })

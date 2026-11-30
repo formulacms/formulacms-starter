@@ -1,10 +1,34 @@
 /// <reference types="vite/client" />
 import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtures"
-import { describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import schema from "./schema"
+import { AGENTS } from "./lib/agents/registry"
+import { resolveOptionalModuleGuardState } from "./lib/modules/state"
+import { INSTALLED_BLOCK_TYPES } from "./lib/blocks"
+import { pageCreatorBlockTypes } from "./lib/agents/contentWriterContract"
 
+import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
+import type { MutationCtx } from "./_generated/server"
+import { beginProviderCheck, finishProviderCheck } from "./lib/providerConnection"
 const modules = import.meta.glob("./**/*.ts")
+/** Explicit API fixture; local subscription-tool tests never call it. */
+async function seedConnectedOpenAiCatalog(t: ReturnType<typeof convexTest>) {
+  await t.run(async (context) => {
+    const ctx: MutationCtx = context
+    const provider = "openai" as const
+    const check = await beginProviderCheck(ctx, provider)
+    if (!check?.keyFingerprint) throw new Error("Missing fixture OpenAI key")
+    await finishProviderCheck(ctx, { provider, ...check, check: { state: "authenticated", method: "api-key" } })
+    const now = Date.now()
+    await ctx.db.insert("openRouterCatalogSync", {
+      key: provider, status: "success", lastAttemptAt: now, lastSuccessAt: now, keyFingerprint: check.keyFingerprint,
+    })
+    for (const entry of BUNDLED_CATALOG_ENTRIES.filter((entry) => entry.provider === provider && entry.capability)) {
+      await ctx.db.insert("aiVendorModels", { provider, modelId: entry.model, name: entry.name, lifecycle: "active", syncedAt: now })
+    }
+  })
+}
 
 async function seed(t: ReturnType<typeof convexTest>) {
   await t.run(async (ctx) => {
@@ -36,10 +60,124 @@ const translationOverride = {
   },
 } as const
 
+describe("content presets", () => {
+  beforeEach(() => {
+    for (const key of ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]) {
+      vi.stubEnv(key, "")
+    }
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  test("returns null with AI off, including after an enabled read", async () => {
+    const t = convexTest(schema, modules)
+    await seed(t)
+    const owner = identity(t, "admin-1")
+    expect(await owner.query(api.cms.agents.getContentPresets, {})).not.toBeNull()
+    await t.run(async (ctx) => {
+      const state = (await ctx.db.query("cmsModuleState").first())!
+      await ctx.db.patch("cmsModuleState", state._id, {
+        configurationVersion: state.configurationVersion + 1,
+        enabledModules: [],
+      })
+    })
+    expect(await owner.query(api.cms.agents.getContentPresets, {})).toBeNull()
+  })
+
+  test("returns default and saved presets with AI on and no ready provider", async () => {
+    const t = convexTest(schema, modules)
+    await seed(t)
+    // No settings or provider credentials; prove the fixture is not ready.
+    expect(
+      await t.run((ctx) => resolveOptionalModuleGuardState(ctx, "ai"))
+    ).toMatchObject({ effective: true, readiness: "needs_setup" })
+    const owner = identity(t, "admin-1")
+    expect(await owner.query(api.cms.agents.getContentPresets, {})).toEqual({
+      writeBriefs: AGENTS.content.defaultWriteBriefs,
+      refinePresets: AGENTS.content.defaultRefinePresets,
+      pageBriefs: AGENTS.content.defaultPageBriefs,
+    })
+    const writeBriefs = [{ label: "Our service", body: "Describe our service." }]
+    const refinePresets = [{ label: "Shorter", body: "Keep the key facts." }]
+    await t.run((ctx) =>
+      ctx.db.insert("agentConfigs", {
+        agent: "content",
+        writeBriefs,
+        refinePresets,
+        updatedAt: 1,
+      })
+    )
+    expect(await owner.query(api.cms.agents.getContentPresets, {})).toEqual({
+      writeBriefs,
+      refinePresets,
+      pageBriefs: AGENTS.content.defaultPageBriefs,
+    })
+  })
+
+  test.each([false, true])(
+    "refuses non-owners before checking AI (enabled: %s)",
+    async (enabled) => {
+      const t = convexTest(schema, modules)
+      await seed(t)
+      if (!enabled) {
+        await t.run(async (ctx) => {
+          const state = (await ctx.db.query("cmsModuleState").first())!
+          await ctx.db.patch("cmsModuleState", state._id, { enabledModules: [] })
+        })
+      }
+      await expect(
+        t.query(api.cms.agents.getContentPresets, {})
+      ).rejects.toThrow("UNAUTHENTICATED")
+      await expect(
+        identity(t, "editor-1").query(api.cms.agents.getContentPresets, {})
+      ).rejects.toThrow("CMS_OWNER_REQUIRED")
+    }
+  )
+})
+
+// fix6: the wizard's block menu is the server's Page creator list.
+describe("Page creator block menu", () => {
+  beforeEach(() => {
+    for (const key of ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]) {
+      vi.stubEnv(key, "")
+    }
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  test("returns the offered list with AI on and no API connection, leaves archived blocks out, and null with AI off", async () => {
+    const t = convexTest(schema, modules)
+    await seed(t)
+    expect(
+      await t.run((ctx) => resolveOptionalModuleGuardState(ctx, "ai"))
+    ).toMatchObject({ effective: true, readiness: "needs_setup" })
+    const owner = identity(t, "admin-1")
+    const menu = api.agents.contentWriter.pageCreatorOfferedBlockTypes
+    expect(await owner.query(menu, {})).toEqual(pageCreatorBlockTypes([]))
+    expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES)
+    const archived = INSTALLED_BLOCK_TYPES[0]!
+    await t.run((ctx) => ctx.db.insert("siteSettings", {
+      siteName: "Site", siteUrl: "", defaultLocale: "en", enabledLocales: ["en"], updatedAt: 1,
+      archivedBlockTypes: [archived],
+    }))
+    expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== archived))
+    await t.run(async (ctx) => {
+      const state = (await ctx.db.query("cmsModuleState").first())!
+      await ctx.db.patch("cmsModuleState", state._id, {
+        configurationVersion: state.configurationVersion + 1,
+        enabledModules: [],
+      })
+    })
+    expect(await owner.query(menu, {})).toBeNull()
+    await expect(t.query(menu, {})).rejects.toThrow("UNAUTHENTICATED")
+    await expect(identity(t, "editor-1").query(menu, {})).rejects.toThrow("CMS_OWNER_REQUIRED")
+  })
+})
+
 describe("typed agent model overrides", () => {
   test("writes require settings:update and round-trip a valid atomic override", async () => {
     const t = convexTest(schema, modules)
     await seed(t)
+    vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")
+    await seedConnectedOpenAiCatalog(t)
     await expect(
       t.mutation(api.cms.agents.updateAgent, {
         agent: "translation",
@@ -99,6 +237,8 @@ describe("typed agent model overrides", () => {
   test("rejects an invalid multi-profile override without partial writes", async () => {
     const t = convexTest(schema, modules)
     await seed(t)
+    vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")
+    await seedConnectedOpenAiCatalog(t)
     await expect(
       identity(t, "admin-1").mutation(api.cms.agents.updateAgent, {
         agent: "translation",
@@ -108,7 +248,7 @@ describe("typed agent model overrides", () => {
             mode: "catalog",
             provider: "openai",
             model: "gpt-5.6-luna",
-            reasoning: { kind: "effort", effort: "low" },
+            reasoning: { kind: "effort", effort: "minimal" },
           },
         },
       })
@@ -121,6 +261,8 @@ describe("typed agent model overrides", () => {
   test("refuses a direct model id outside the committed lists at save", async () => {
     const t = convexTest(schema, modules)
     await seed(t)
+    vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")
+    await seedConnectedOpenAiCatalog(t)
     for (const [provider, model] of [["anthropic", "claude-opus-9-9"], ["openai", "gpt-9-sol"]] as const) {
       await expect(
         identity(t, "admin-1").mutation(api.cms.agents.updateAgent, {
@@ -162,6 +304,8 @@ describe("typed agent model overrides", () => {
   test("clears typed overrides with an empty map while preserving the template", async () => {
     const t = convexTest(schema, modules)
     await seed(t)
+    vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")
+    await seedConnectedOpenAiCatalog(t)
     const admin = identity(t, "admin-1")
     await admin.mutation(api.cms.agents.updateAgent, {
       agent: "translation",

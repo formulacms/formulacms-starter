@@ -12,6 +12,7 @@
 
 import { RateLimiter, MINUTE, HOUR } from "@convex-dev/rate-limiter"
 import { components } from "../_generated/api"
+import type { MutationCtx } from "../_generated/server"
 
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
   // Phase 6 — public contact form. Per-IP token bucket + global ceiling.
@@ -21,6 +22,7 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 10 * MINUTE,
     capacity: 5,
   },
+  contactUnverified: { kind: "fixed window", rate: 20, period: HOUR },
   contactGlobal: { kind: "fixed window", rate: 200, period: HOUR },
   // E04 — owner-derived operational delivery probe. Provider readiness is
   // checked before this budget is consumed; callers never choose a recipient.
@@ -51,3 +53,17 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     capacity: 30,
   },
 })
+
+/** Check every applicable budget before consuming any of them. Proof is required by the caller. */
+export async function limitContactSubmission(ctx: MutationCtx, verifiedIpHash: string | null) {
+  const visitorPolicy = verifiedIpHash ? "contactPerIp" : "contactUnverified"
+  const visitorKey = verifiedIpHash ?? "unverified"
+  const global = await rateLimiter.check(ctx, "contactGlobal", { key: "global" })
+  const visitor = await rateLimiter.check(ctx, visitorPolicy, { key: visitorKey })
+  if (!global.ok || !visitor.ok) {
+    return { ok: false as const, retryAfter: Math.max(global.ok ? 0 : global.retryAfter, visitor.ok ? 0 : visitor.retryAfter) }
+  }
+  await rateLimiter.limit(ctx, "contactGlobal", { key: "global" })
+  await rateLimiter.limit(ctx, visitorPolicy, { key: visitorKey })
+  return { ok: true as const }
+}

@@ -1,3 +1,17 @@
+import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+vi.mock("./page-editor/components/heading-input", async () => {
+  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
+  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
+  // Orchestration seam; heading-batch and header-layout exercise the real island.
+  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
+    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
+      aria-describedby={describedBy} disabled={disabled}
+      value={readPageHeading({ heading: value })}
+      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
+  ) }
+})
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -96,10 +110,14 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => () =>
-    mocks.confirm ? mocks.confirm() : Promise.resolve(true),
-}))
+vi.mock("@/components/providers/confirm-provider", async () => {
+  const { createConfirmProviderMock } = await import(
+    "@/components/admin/page-editor/test-helpers/confirm-provider"
+  )
+  return createConfirmProviderMock(() =>
+    mocks.confirm ? mocks.confirm() : Promise.resolve(true)
+  )
+})
 
 vi.mock("@/components/admin/command-palette", () => ({
   useRegisterAdminCommands: (commands: Array<{ id: string }>) => {
@@ -110,15 +128,15 @@ vi.mock("@/components/admin/command-palette", () => ({
 vi.mock("./content-type-fields-panel", () => ({
   ContentTypeFieldsPanel: () => null,
 }))
-vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => <input id="page-meta-title" aria-label="Meta title" /> }))
+vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => <input id="page-meta-title" aria-label="Title" /> }))
 vi.mock("./page-editor/components/page-readiness", () => ({
   PageReadinessTrigger: ({ onAction }: { onAction: (value: { id: string }) => void }) => <button onClick={() => onAction({ id: "open-seo" })}>ED3 Open SEO</button>,
 }))
-vi.mock("@/lib/rich-text/adopt-hero-titles", async (original) => {
-  const actual = await original<typeof import("@/lib/rich-text/adopt-hero-titles")>()
-  return { ...actual, prepareHeroTitleDraft: (...args: Parameters<typeof actual.prepareHeroTitleDraft>) => {
+vi.mock("@/lib/rich-text/title-write", async (original) => {
+  const actual = await original<typeof import("@/lib/rich-text/title-write")>()
+  return { ...actual, prepareBlockTitleDraft: (...args: Parameters<typeof actual.prepareBlockTitleDraft>) => {
     if (mocks.refuseAdoption && args[1] === "fr") throw new Error("Refused draft conversion")
-    return actual.prepareHeroTitleDraft(...args)
+    return actual.prepareBlockTitleDraft(...args)
   } }
 })
 vi.mock("./page-editor/components/settings-panel", () => ({
@@ -198,7 +216,7 @@ beforeEach(() => {
   window.sessionStorage.clear()
 })
 
-type Content = Record<string, { title: string; blocks: import("@/convex/lib/blocks").Block[] }>
+type Content = Record<string, PageHeadingContent & { title: string; blocks: import("@/convex/lib/blocks").Block[] }>
 
 // A snapshot-authority page as the editor receives it: `slug` is the default
 // language's address (or the legacy base address), `localizedSlugs` the others.
@@ -265,14 +283,14 @@ function liveAddress(view: ReturnType<typeof render>): string {
   return (view.getByTestId("address") as HTMLInputElement).value
 }
 
-const frOnly: Content = { fr: { title: "À propos", blocks: [] } }
+const frOnly: Content = { fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } }
 
 test("Copy into an untouched empty default language supplies the source title and blocks, then saves that language", async () => {
   mocks.defaultLocale = "fr"
   const sourceBlock = INSTALLED_BLOCK_TYPES[0]
     ? createInstalledDefaultBlock(INSTALLED_BLOCK_TYPES[0])
     : undefined
-  const { view, input, save } = mount({ content: { en: { title: "About", blocks: sourceBlock ? [sourceBlock] : [] } }, slug: "about", requestedLocale: "fr" })
+  const { view, input, save } = mount({ content: { en: { title: "About", heading: headingDoc("About"), blocks: sourceBlock ? [sourceBlock] : [] } }, slug: "about", requestedLocale: "fr" })
   fireEvent.click(view.getByTitle(en.editor.page.copyBetweenLocales))
   const copy = await view.findByRole("button", { name: /Copy from EN/ })
   await act(async () => { fireEvent.click(copy) })
@@ -289,7 +307,7 @@ test("Copy into an untouched empty default language supplies the source title an
 
 test("an untouched empty default language is clean and can prepare a transfer", async () => {
   mocks.defaultLocale = "fr"
-  const { save } = mount({ content: { en: { title: "About", blocks: [] } }, slug: "about", requestedLocale: "fr" })
+  const { save } = mount({ content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } }, slug: "about", requestedLocale: "fr" })
   expect(save).toBeDisabled()
   await act(async () => { expect(await mocks.translation!.ensureSaved()).toBe(true) })
   expect(mocks.mutationNames).not.toContain("cms/publication:saveEditorDraft")
@@ -302,27 +320,27 @@ test("copy after saving and caching EN keeps absent FR generation zero, then adv
   const sourceBlock = INSTALLED_BLOCK_TYPES[0]
     ? createInstalledDefaultBlock(INSTALLED_BLOCK_TYPES[0])
     : undefined
-  const { view, input, save } = mount({ content: { en: { title: "About", blocks: sourceBlock ? [sourceBlock] : [] } }, slug: "about", requestedLocale: "en", draftGenerations: { en: 7 } })
+  const { view, input, save } = mount({ content: { en: { title: "About", heading: headingDoc("About"), blocks: sourceBlock ? [sourceBlock] : [] } }, slug: "about", requestedLocale: "en", draftGenerations: { en: 7 } })
   fireEvent.change(input, { target: { value: "About Northline" } })
   await saveAndReadWrites(save)
   fireEvent.click(view.getByRole("tab", { name: /^FR/ }))
-  expect(input).toHaveValue("")
+  expect(view.getByLabelText(en.editor.page.pageTitle)).toHaveValue("")
   fireEvent.click(view.getByTitle(en.editor.page.copyBetweenLocales))
   await act(async () => { fireEvent.click(await view.findByRole("button", { name: /Copy from EN/ })) })
-  expect(input).toHaveValue("About Northline")
+  expect(view.getByLabelText(en.editor.page.pageTitle)).toHaveValue("About Northline")
   await saveAndReadWrites(save)
   const saves = () => mocks.mutationCalls.filter((c) => c.name.endsWith(":saveEditorDraft")).map((c) => c.args[0] as { expectedLifecycleGeneration: number; localized: { locale: string; expectedGeneration: number; draft: { blocks: { id: string }[] } } })
   expect(saves().map((s) => [s.localized.locale, s.localized.expectedGeneration])).toEqual([["en", 7], ["fr", 0]])
   expect(saves()[1].expectedLifecycleGeneration).toBe(3)
   if (sourceBlock) expect(saves()[1].localized.draft.blocks[0].id).not.toBe(sourceBlock.id)
-  fireEvent.change(input, { target: { value: "Mon titre" } })
+  fireEvent.change(view.getByLabelText(en.editor.page.pageTitle), { target: { value: "Mon titre" } })
   await saveAndReadWrites(save)
   expect(saves().at(-1)!.localized).toMatchObject({ locale: "fr", expectedGeneration: 1 })
 })
 
 test("a shared-only save on an empty default language preserves the other language's address", async () => {
   mocks.defaultLocale = "fr"
-  const { view, save } = mount({ content: { en: { title: "About", blocks: [] } }, slug: "about", requestedLocale: "fr" })
+  const { view, save } = mount({ content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } }, slug: "about", requestedLocale: "fr" })
   fireEvent.click(view.getByTitle(en.editor.page.tabs.settings))
   fireEvent.change(view.getByRole("textbox", { name: "Parent" }), { target: { value: "parent-1" } })
   await saveAndReadWrites(save)
@@ -333,7 +351,7 @@ test("a shared-only save on an empty default language preserves the other langua
 })
 
 test("a saved title-only target stays eligible while active and cached target edits remain unsaved", () => {
-  const { view, input } = mount({ content: { en: { title: "About", blocks: [] }, fr: { title: "Mon titre", blocks: [] } }, slug: "about", requestedLocale: "fr" })
+  const { view, input } = mount({ content: { en: { title: "About", heading: headingDoc("About"), blocks: [] }, fr: { title: "Mon titre", heading: headingDoc("Mon titre"), blocks: [] } }, slug: "about", requestedLocale: "fr" })
   expect(mocks.translation!.canTranslateCurrentLocale).toBe(true)
   expect(mocks.translation!.hasUnsavedTranslationTarget("fr")).toBe(false)
   fireEvent.change(input, { target: { value: "Titre modifié" } })
@@ -397,7 +415,7 @@ test("the untranslated default language keeps following the title until the addr
 
 test("a page created in the current default keeps its base address", () => {
   const { view, input } = mount({
-    content: { en: { title: "About us", blocks: [] } },
+    content: { en: { title: "About us", heading: headingDoc("About us"), blocks: [] } },
     slug: "about-us",
     requestedLocale: "en",
   })
@@ -412,8 +430,8 @@ test("a default language that already has its own address keeps it after a defau
   mocks.defaultLocale = "en"
   const { view, input } = mount({
     content: {
-      en: { title: "About", blocks: [] },
-      fr: { title: "À propos", blocks: [] },
+      en: { title: "About", heading: headingDoc("About"), blocks: [] },
+      fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] },
     },
     slug: "company",
     localizedSlugs: { fr: "a-propos" },
@@ -426,8 +444,8 @@ test("a default language that already has its own address keeps it after a defau
 test("a non-default language with no address of its own still generates one from its title", () => {
   const { view, input } = mount({
     content: {
-      en: { title: "My products", blocks: [] },
-      fr: { title: "Mes produits", blocks: [] },
+      en: { title: "My products", heading: headingDoc("My products"), blocks: [] },
+      fr: { title: "Mes produits", heading: headingDoc("Mes produits"), blocks: [] },
     },
     slug: "my-products",
     requestedLocale: "fr",
@@ -465,7 +483,7 @@ test("on a cold load the route's home page id already protects the home address"
   expect(liveAddress(view)).toBe("home")
 })
 
-const bilingual: Content = { en: { title: "English", blocks: [] }, fr: { title: "French", blocks: [] } }
+const bilingual: Content = { en: { title: "English", heading: headingDoc("English"), blocks: [] }, fr: { title: "French", heading: headingDoc("French"), blocks: [] } }
 
 test("A10 accepted locale update replaces only locale and ignores its own route echo", () => {
   window.history.replaceState(null, "", "/admin/pages/page-1?locale=en&keep=yes#field")
@@ -479,14 +497,14 @@ test("A10 accepted locale update replaces only locale and ignores its own route 
   expect(window.location.search).toBe("?locale=fr&keep=yes")
   expect(window.location.hash).toBe("#field")
   expect(replace).toHaveBeenCalledTimes(1)
-  expect(input).toHaveValue("French")
+  expect(view.getByLabelText(en.editor.page.pageTitle)).toHaveValue("French")
   rerenderLocale("fr")
   expect(replace).toHaveBeenCalledTimes(1)
   expect(confirm).not.toHaveBeenCalled()
   expect(toast.error).not.toHaveBeenCalled()
   expect(scroll).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole("tab", { name: /^EN/ }))
-  expect(input).toHaveValue("Unsaved English")
+  expect(view.getByLabelText(en.editor.page.pageTitle)).toHaveValue("Unsaved English")
   replace.mockRestore(); scroll.mockRestore()
 })
 
@@ -512,7 +530,7 @@ test("R10 side panel controls expose pressed state without tab roles", () => {
 test("R11 Open SEO focuses its actual title input after panel commit and locale switch", async () => {
   const { view } = mount({ content: bilingual, slug: "english", requestedLocale: "fr" })
   fireEvent.click(view.getByRole("button", { name: "ED3 Open SEO" }))
-  await waitFor(() => expect(view.getByLabelText("Meta title")).toHaveFocus())
+  await waitFor(() => expect(view.getByLabelText("Title")).toHaveFocus())
 })
 
 test("R20 one Cmd+S listener sees current dirty and saved conditions", async () => {
@@ -523,6 +541,9 @@ test("R20 one Cmd+S listener sees current dirty and saved conditions", async () 
   fireEvent.change(input, { target: { value: "Shortcut draft" } })
   fireEvent.change(input, { target: { value: "Latest shortcut draft" } })
   expect(listeners()).toBe(initial)
+  // Cmd+Shift+S is TipTap Strikethrough; it must not save.
+  await act(async () => { fireEvent.keyDown(window, { key: "S", metaKey: true, shiftKey: true }) })
+  expect(mocks.mutationCalls.some((call) => call.name.endsWith(":saveEditorDraft"))).toBe(false)
   await act(async () => { fireEvent.keyDown(window, { key: "s", metaKey: true }) })
   await waitFor(() => expect(mocks.mutationCalls.some((call) => call.name.endsWith(":saveEditorDraft"))).toBe(true))
   expect(JSON.stringify(mocks.mutationCalls)).toContain("Latest shortcut draft")

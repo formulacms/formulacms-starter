@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { useState } from "react"
-import { toast } from "sonner"
+import { toast } from "@/lib/toast"
 import { replaceSourceImageAction } from "@/app/(sim)/block-sim/[type]/actions"
 import { Button } from "@/components/ui/button"
 import {

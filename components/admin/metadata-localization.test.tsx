@@ -73,6 +73,7 @@ vi.mock("convex/react", () => ({
             label: "Resend",
             description: "Transactional email delivery through Resend.",
             registered: true,
+            moduleEnabled: true,
             bundled: true,
             documentationUrl: "https://resend.com/docs",
           },
@@ -82,6 +83,7 @@ vi.mock("convex/react", () => ({
             description:
               "Register a reviewed provider implementation in this application build.",
             registered: false,
+            moduleEnabled: false,
             bundled: false,
             documentationUrl: "https://example.com",
           },
@@ -90,6 +92,7 @@ vi.mock("convex/react", () => ({
             label: "Owner provider",
             description: "Owner words",
             registered: true,
+            moduleEnabled: true,
             bundled: false,
             documentationUrl: "https://example.com",
           },
@@ -237,11 +240,11 @@ test("inline preview accessible field labels use admin French while keeping owne
       blocks={[
         {
           id: "hero",
-          type: "hero-agency",
+          type: "features-icon-grid",
           enabled: true,
           primary: {
             eyebrow: "Owner eyebrow",
-            title: JSON.stringify({
+            heading: JSON.stringify({
               type: "doc",
               content: [
                 {
@@ -250,7 +253,7 @@ test("inline preview accessible field labels use admin French while keeping owne
                 },
               ],
             }),
-            description: "Owner description",
+            body: "Owner description",
           },
           items: [],
         },
@@ -266,7 +269,7 @@ test("inline preview accessible field labels use admin French while keeping owne
   )
   fireEvent.click(screen.getByText("Owner title"))
   expect(
-    await screen.findByRole("textbox", { name: "Modifier directement Titre" })
+    await screen.findByRole("textbox", { name: "Modifier Titre de section" })
   ).toHaveTextContent("Owner title")
   vi.unstubAllGlobals()
 })

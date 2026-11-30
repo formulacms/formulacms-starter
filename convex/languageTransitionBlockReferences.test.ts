@@ -1,3 +1,4 @@
+import type { Block } from "./lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 /// <reference types="vite/client" />
@@ -9,6 +10,13 @@ import schema from "./schema"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
+
+// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("./lib/blocks/presentations", async (original) => {
+  const actual = await original<typeof import("./lib/blocks/presentations")>()
+  const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
+  return testPresentationReaders(actual, "hero-with-image")
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
@@ -36,6 +44,7 @@ const hero = (id = "hero", presentationIdV1 = "centered") => ({
     itemId: `occurrence-button-${index}`,
   })),
 })
+const section = (id = "section") => ({ ...createSampleBlock("features-icon-grid"), id, presentationIdV1: "default" })
 const article = (id = "article", text = "A normal article.") => ({
   id,
   type: "rich-text-body" as const,
@@ -76,7 +85,7 @@ async function generations(f: Fixture) {
       .unique())!,
   }))
 }
-async function save(f: Fixture, blocks = [hero(), article()]) {
+async function save(f: Fixture, blocks: Block[] = [hero(), article()]) {
   const g = await generations(f)
   return f.owner.mutation(api.cms.publication.saveLocaleDraft, {
     pageId: f.pageId,
@@ -131,7 +140,7 @@ async function maintain(
 }
 
 type T = Fixture["t"]
-const PROFILE = blockProfile(["hero-with-image", "rich-text-body"])
+const PROFILE = blockProfile(["hero-with-image", "features-icon-grid", "rich-text-body"])
 
 async function transitionRow(
   t: T,
@@ -260,8 +269,9 @@ async function sourceState(
 async function seed(f: Fixture, blocks: Parameters<typeof save>[1]) {
   await save(f, blocks)
   await publish(f)
-  // Baseline: two heroes in the one published en snapshot (plus one article).
-  expect(await count(f)).toEqual({ status: "ready", counts: { centered: 2 } })
+  // Both descriptor types are counted exactly once per occurrence in the snapshot.
+  expect(await count(f)).toEqual({ status: "ready", counts: { centered: blocks!.filter((block) => block.type === "hero-with-image").length } })
+  expect(await count(f, "features-icon-grid", ["default"])).toEqual({ status: "ready", counts: { default: blocks!.filter((block) => block.type === "features-icon-grid").length } })
 }
 /** Drives an en -> fr replace_content change up to, not including, prepareTargetPage. */
 async function toPrepare(f: Fixture, blocks: Parameters<typeof save>[1]) {
@@ -310,13 +320,15 @@ async function withdraw(f: Fixture, transitionId: Id<"siteLanguageTransitions">)
     expectedPageGeneration: row.generation,
   })
 }
-// Expected total after a transition: the en snapshot (2 heroes) plus the
-// retained fr snapshot copy (2 heroes) = 4, even after the fr withdrawal.
-async function expectOracleReady(f: Fixture, heroCount: number) {
+// Both immutable snapshots retain their occurrences even after fr withdrawal.
+async function expectOracleReady(f: Fixture, heroCount: number, sectionCount: number) {
   // The live counters must agree with the oracle's own recount.
   const live = await count(f)
+  const sections = await count(f, "features-icon-grid", ["default"])
   await maintain(f, "verify")
   expect(await count(f)).toEqual(live)
+  expect(await count(f, "features-icon-grid", ["default"])).toEqual(sections)
+  expect(sections).toEqual({ status: "ready", counts: { default: sectionCount } })
   expect(await count(f)).toEqual({
     status: "ready",
     counts: { centered: heroCount },
@@ -329,44 +341,44 @@ afterEach(() => vi.useRealTimers())
 describe("a language change on a page with several block types", () => {
   test("prepares the target page and clears the target draft block references", PROFILE, async () => {
     const f = await fixture()
-    const transitionId = await toPrepare(f, [hero(), hero("hero-2"), article()])
+    const transitionId = await toPrepare(f, [hero(), section("section-2"), article()])
     const pre = await sourceState(f, "locale_draft", "fr")
     // Precondition: without these the run proves nothing.
     expect(pre.refCount).toBeGreaterThanOrEqual(2)
-    expect(pre.refTypes).toEqual(["hero-with-image", "rich-text-body"])
+    expect(pre.refTypes).toEqual(["features-icon-grid", "hero-with-image", "rich-text-body"])
     expect(pre.memberCount).toBeGreaterThanOrEqual(1)
     await expect(prepare(f, transitionId)).resolves.toBeDefined()
     expect((await sourceState(f, "locale_draft", "fr")).refCount).toBe(0)
-    await expectOracleReady(f, 4)
+    await expectOracleReady(f, 2, 2)
   })
   test("withdraws a prepared target and clears its published block references", PROFILE, async () => {
     // correct_label prepares fr without a fr draft, so the draft clear does not
     // run first and the published-reference clear is seen alone.
     const f = await fixture()
-    await seed(f, [hero(), hero("hero-2"), article()])
+    await seed(f, [hero(), section("section-2"), article()])
     const transitionId = await start(f, "correct_label")
     await prepare(f, transitionId)
     const pre = await sourceState(f, "current_public", "fr")
     // Precondition: the published fr snapshot holds both block types.
     expect(pre.refCount).toBeGreaterThanOrEqual(2)
-    expect(pre.refTypes).toEqual(["hero-with-image", "rich-text-body"])
+    expect(pre.refTypes).toEqual(["features-icon-grid", "hero-with-image", "rich-text-body"])
     await withdraw(f, transitionId)
     expect((await sourceState(f, "current_public", "fr")).refCount).toBe(0)
-    await expectOracleReady(f, 4)
+    await expectOracleReady(f, 2, 2)
   })
   test("prepares the target page, then withdraws it, keeping the use counts right", PROFILE, async () => {
     const f = await fixture()
-    const transitionId = await toPrepare(f, [hero(), hero("hero-2"), article()])
+    const transitionId = await toPrepare(f, [hero(), section("section-2"), article()])
     await prepare(f, transitionId)
     const pre = await sourceState(f, "current_public", "fr")
     expect(pre.refCount).toBeGreaterThanOrEqual(2)
     await withdraw(f, transitionId)
     expect((await sourceState(f, "current_public", "fr")).refCount).toBe(0)
-    await expectOracleReady(f, 4)
+    await expectOracleReady(f, 2, 2)
   })
   test("does the same with two occurrences of one block type", PROFILE, async () => {
     const f = await fixture()
-    const transitionId = await toPrepare(f, [hero(), hero("hero-2")])
+    const transitionId = await toPrepare(f, [section(), section("section-2")])
     const draftBefore = await sourceState(f, "locale_draft", "fr")
     expect(draftBefore.refCount).toBe(1)
     expect(draftBefore.memberCount).toBeGreaterThanOrEqual(1)
@@ -376,6 +388,6 @@ describe("a language change on a page with several block types", () => {
     expect(currentBefore.refCount).toBe(1)
     await withdraw(f, transitionId)
     expect((await sourceState(f, "current_public", "fr")).refCount).toBe(0)
-    await expectOracleReady(f, 4)
+    await expectOracleReady(f, 0, 4)
   })
 })

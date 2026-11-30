@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
@@ -49,11 +50,11 @@ function mediaLeafValue(leaf: LeafVisit) {
 /** One field leaf of a page, with the locale and path the reference rows use. */
 export type PageLeaf = {
   leaf: LeafVisit
-  locale?: string
   path: string
-  /** Descriptor (shared or localized) field, or a block field. */
-  area: "descriptor" | "block"
-}
+} & (
+  | { area: "descriptor"; locale?: string }
+  | { area: "block"; locale: string; block: Block; fieldPath: string }
+)
 
 /**
  * Walk every field leaf of a page in the order the reference writers rely on:
@@ -63,7 +64,8 @@ export type PageLeaf = {
  */
 export function visitPageLeaves(
   page: Doc<"pages">,
-  visit: (entry: PageLeaf) => void
+  visit: (entry: PageLeaf) => void,
+  { enabledBlocksOnly = false } = {}
 ): void {
   // Plan 029 C10 — descriptor field-map walk. Runs on EVERY arm, including
   // pure-form (`blockBody: false`) types like testimonial whose descriptor-
@@ -107,27 +109,27 @@ export function visitPageLeaves(
 
   for (const [locale, localeContent] of Object.entries(page.content ?? {})) {
     const blocks = localeContent.blocks ?? []
-    blocks.forEach((block: Block, blockIndex) => {
+    blocks.forEach((block: Block, blockIndex: number) => {
+      if (enabledBlocksOnly && !readBlock(block).enabled) return
       const def = readBlockDefinition(readBlock(block).type)
       if (!def) return
 
-      walkValue(def.primary, readBlock(block).primary, (leaf) =>
+      const visitBlockLeaf = (leaf: LeafVisit, fieldPath: string) =>
         visit({
           leaf,
           locale,
-          path: `content.${locale}.blocks[${blockIndex}].primary.${leaf.path}`,
+          block,
+          fieldPath,
+          path: `content.${locale}.blocks[${blockIndex}].${fieldPath}`,
           area: "block",
         })
-      )
 
+      walkValue(def.primary, readBlock(block).primary, (leaf) =>
+        visitBlockLeaf(leaf, `primary.${leaf.path}`)
+      )
       if (!def.items || !("items" in block)) return
       walkValue(def.items as Primitive, readBlock(block).items, (leaf) =>
-        visit({
-          leaf,
-          locale,
-          path: `content.${locale}.blocks[${blockIndex}].items${leaf.path}`,
-          area: "block",
-        })
+        visitBlockLeaf(leaf, `items${leaf.path}`)
       )
     })
   }
@@ -168,12 +170,8 @@ async function mediaByStorageId(
   ctx: QueryCtx | MutationCtx,
   storageId: Id<"_storage">
 ): Promise<Doc<"media"> | null> {
-  return await ctx.db
-    .query("media")
-    .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-    // Two media rows can share one stored file (two `media.create` calls);
-    // either alias names the same object.
-    .first()
+  const aliases = await mediaAliasesByStorageId(ctx, storageId)
+  return aliases.find((media) => media.deletedAt === undefined) ?? aliases[0] ?? null
 }
 
 export async function resolveMediaReference(
@@ -262,5 +260,62 @@ export async function refreshMediaReferencesForPage(
   }
   await Promise.all(
     toInsert.map((row) => ctx.db.insert("mediaReferences", row))
+  )
+}
+
+export const MEDIA_TRASHED = "MEDIA_TRASHED"
+
+/** A stored file may have several library aliases. Prefer a live one. */
+export async function mediaAliasesByStorageId(
+  ctx: QueryCtx,
+  storageId: Id<"_storage">
+): Promise<Doc<"media">[]> {
+  return ctx.db
+    .query("media")
+    .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
+    .take(10)
+}
+
+export async function liveMediaByStorageId(
+  ctx: QueryCtx,
+  storageId: Id<"_storage">
+): Promise<Doc<"media"> | null> {
+  const aliases = await mediaAliasesByStorageId(ctx, storageId)
+  return aliases.find((media) => media.deletedAt === undefined) ?? null
+}
+
+export function assertMediaNotTrashed(media: Doc<"media">): void {
+  if (media.deletedAt !== undefined) throw new ConvexError(MEDIA_TRASHED)
+}
+
+/** Public URLs require a live library row and its stored file. */
+export async function publicMediaUrl(
+  ctx: QueryCtx,
+  ref: { mediaId?: Id<"media">; storageId?: Id<"_storage"> }
+): Promise<string | null> {
+  const media = ref.mediaId
+    ? await ctx.db.get("media", ref.mediaId)
+    : ref.storageId
+      ? await liveMediaByStorageId(ctx, ref.storageId)
+      : null
+  if (
+    !media ||
+    media.deletedAt !== undefined ||
+    (ref.storageId !== undefined && media.storageId !== ref.storageId)
+  )
+    return null
+  return ctx.storage.getUrl(media.storageId)
+}
+
+export async function publicMediaUrls(
+  ctx: QueryCtx,
+  storageIds: readonly Id<"_storage">[]
+): Promise<Record<string, string | null>> {
+  return Object.fromEntries(
+    await Promise.all(
+      [...new Set(storageIds)].map(async (storageId) =>
+        [storageId, await publicMediaUrl(ctx, { storageId })] as const
+      )
+    )
   )
 }

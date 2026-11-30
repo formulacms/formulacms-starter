@@ -1,3 +1,5 @@
+import { useId } from "react"
+import { Trash2 } from "lucide-react"
 import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import {
   usePageAddressMessages,
@@ -20,13 +22,18 @@ import {
   adminContentTypeSingularMessageKey,
   adminContentTypes,
 } from "@/lib/admin/content-types"
+import { contentTypeDefs } from "@/convex/lib/contentTypes"
 import { MultiRelationPicker } from "../../relation-picker"
+import { HeadingInput } from "./heading-input"
 
 type SettingsPanelProps = {
   page: Page
+  isHome?: boolean
   currentLocale: Locale
   defaultLocale: Locale
   title: string
+  /** The rich page Heading when the page owns one; edited with its marks. */
+  heading?: string
   slug: string
   slugLinked: boolean
   slugLocalizes: boolean
@@ -40,9 +47,11 @@ type SettingsPanelProps = {
   addressAvailability?: AddressAvailability
   addressWasTyped?: boolean
   fieldSourceTitle: string
+  fieldSourceHeading?: string
   fieldTranslate: FieldTranslate | undefined
   fieldGenerate: FieldGenerate | undefined
   onTitleChange(value: string): void
+  onHeadingChange?(value: string): void
   onSlugChange(value: string): void
   onParentIdChange(value: string): void
   onAuthorIdsChange(value: Id<"pages">[]): void
@@ -55,9 +64,11 @@ type SettingsPanelProps = {
 
 export function SettingsPanel({
   page,
+  isHome = false,
   currentLocale,
   defaultLocale,
   title,
+  heading,
   slug,
   slugLinked,
   slugLocalizes,
@@ -71,9 +82,11 @@ export function SettingsPanel({
   addressAvailability,
   addressWasTyped,
   fieldSourceTitle,
+  fieldSourceHeading,
   fieldTranslate,
   fieldGenerate,
   onTitleChange,
+  onHeadingChange,
   onSlugChange,
   onParentIdChange,
   onAuthorIdsChange,
@@ -81,6 +94,8 @@ export function SettingsPanel({
   onArchive,
   onDelete,
 }: SettingsPanelProps) {
+  const archiveReasonId = useId()
+  const trashReasonId = useId()
   const addressMessages = usePageAddressMessages(defaultLocale)
   const addressEntry = addressAvailability?.entries.find(
     (entry) => entry.locale === currentLocale
@@ -105,6 +120,13 @@ export function SettingsPanel({
   // storage row still carries an auto-generated internal handle
   // (`pages.slug`) for uniqueness; that's an implementation detail editors
   // don't need to see.
+  const ownsHeading = contentTypeDefs[pageType].capabilities.pageHeading
+  // The page Heading is rich text: this field is the header's Heading editor,
+  // and its AI actions read and write the marked document.
+  const richHeading =
+    ownsHeading && heading !== undefined && onHeadingChange
+      ? { value: heading, onChange: onHeadingChange }
+      : undefined
   const routable =
     adminContentTypes().find((t) => t.type === pageType)?.routable !== false
   const contentTypeMessageKey = adminContentTypeSingularMessageKey(pageType)
@@ -120,7 +142,7 @@ export function SettingsPanel({
               htmlFor="settings-title"
               className="block text-sm font-medium"
             >
-              {t("title")}{" "}
+              {t(ownsHeading ? "title" : "plainTitle")}{" "}
               <span className="text-xs font-normal text-muted-foreground">
                 ({currentLocale.toUpperCase()})
               </span>
@@ -135,25 +157,51 @@ export function SettingsPanel({
                 </span>
               )}
             </label>
-            <FieldLocaleActions
-              label={t("title")}
-              sourceValue={fieldSourceTitle || undefined}
-              currentValue={title}
-              kind="text"
-              translate={fieldTranslate}
-              generate={fieldGenerate}
-              onResult={onTitleChange}
-              locale={currentLocale}
-            />
+            {richHeading !== undefined ? (
+              <FieldLocaleActions
+                label={t("title")}
+                sourceValue={fieldSourceHeading || undefined}
+                currentValue={richHeading.value}
+                kind="richText"
+                profile="inline"
+                translate={fieldTranslate}
+                generate={fieldGenerate}
+                onResult={richHeading.onChange}
+                locale={currentLocale}
+              />
+            ) : (
+              <FieldLocaleActions
+                label={t(ownsHeading ? "title" : "plainTitle")}
+                sourceValue={fieldSourceTitle || undefined}
+                currentValue={title}
+                kind="text"
+                translate={fieldTranslate}
+                generate={fieldGenerate}
+                onResult={onTitleChange}
+                locale={currentLocale}
+              />
+            )}
           </div>
-          <input
-            id="settings-title"
-            type="text"
-            value={title}
-            onChange={(e) => onTitleChange(e.target.value)}
-            placeholder={t("titlePlaceholder")}
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
-          />
+          {richHeading !== undefined ? (
+            <HeadingInput
+              key={currentLocale}
+              id="settings-title"
+              value={richHeading.value}
+              label={`${t("title")} (${currentLocale.toUpperCase()})`}
+              labelHidden
+              locale={currentLocale}
+              onChange={richHeading.onChange}
+            />
+          ) : (
+            <input
+              id="settings-title"
+              type="text"
+              value={title}
+              onChange={(e) => onTitleChange(e.target.value)}
+              placeholder={t(ownsHeading ? "titlePlaceholder" : "plainTitlePlaceholder")}
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+            />
+          )}
         </div>
 
         {routable && (
@@ -172,8 +220,8 @@ export function SettingsPanel({
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
                     slugIsSaved
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-amber-100 text-amber-700"
+                      ? "bg-success/10 text-success"
+                      : "bg-warning/10 text-warning"
                   }`}
                 >
                   {slugIsSaved ? t("saved") : t("notSaved")}
@@ -202,7 +250,7 @@ export function SettingsPanel({
               (slugLocalizes ? (
                 <p
                   className={`text-xs font-medium ${
-                    slugIsSaved ? "text-emerald-600" : "text-amber-600"
+                    slugIsSaved ? "text-success" : "text-warning"
                   }`}
                 >
                   {slugIsSaved
@@ -358,29 +406,36 @@ export function SettingsPanel({
         </div>
 
         {onArchive && onDelete && (
-          <div className="space-y-2 p-4">
-            {page.status === "archived" ? (
+          <div className="flex flex-col items-start gap-2 p-4">
+            {page.status !== "archived" && (
               <button
                 type="button"
-                onClick={onDelete}
-                className="text-sm text-destructive hover:underline"
+                onClick={onArchive}
+                disabled={isHome}
+                title={isHome ? tList("actions.homeNoArchive") : undefined}
+                aria-describedby={isHome ? archiveReasonId : undefined}
+                className="text-sm text-muted-foreground hover:text-foreground hover:underline disabled:cursor-default disabled:opacity-50"
               >
-                {t("moveToTrash")}
+                {t("archive")}
               </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onArchive}
-                  className="text-sm text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {t("archive")}
-                </button>
-                <p className="text-xs text-muted-foreground">
-                  {t("archiveHint")}
-                </p>
-              </>
             )}
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={isHome}
+              title={isHome ? tList("actions.homeNoTrash") : undefined}
+              aria-describedby={isHome ? trashReasonId : undefined}
+              className="inline-flex items-center gap-2 text-sm text-destructive hover:underline disabled:cursor-default disabled:opacity-50"
+            >
+              <Trash2 className="size-4" aria-hidden />
+              {t("moveToTrash")}
+            </button>
+            {isHome && <>
+              {page.status !== "archived" && (
+                <span id={archiveReasonId} className="sr-only">{tList("actions.homeNoArchive")}</span>
+              )}
+              <span id={trashReasonId} className="sr-only">{tList("actions.homeNoTrash")}</span>
+            </>}
           </div>
         )}
       </div>

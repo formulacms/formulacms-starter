@@ -14,15 +14,10 @@ const COPY: Record<string, Record<string, Copy>> = {
       "An independent digital studio in Montréal, working everywhere",
       "Un studio numérique indépendant",
     ],
-    "primary.title": [
-      "Good ideas deserve a great website",
-      "We turn ambitious ideas into websites people remember and enjoy using",
-      "Vos bonnes idées méritent un site remarquable",
-    ],
     "primary.description": [
       "We build clear, useful digital experiences for growing teams.",
       "From the first conversation to the final detail, our designers and developers work together to make your next chapter clearer, faster and easier to share.",
-      "Nous créons des expériences numériques utiles pour accompagner les équipes qui innovent.",
+      "Nous créons des expériences numériques utiles pour accompagner des équipes innovantes.",
     ],
     "items.0.label": [
       "Meet the studio",
@@ -46,15 +41,10 @@ const COPY: Record<string, Record<string, Copy>> = {
       "Get to know the people building with you",
       "Découvrez notre équipe",
     ],
-    "primary.title": [
-      "Make room for better work",
-      "Give your team the space, clarity and confidence to do their best work together",
-      "Faites place à un travail plus agréable",
-    ],
     "primary.description": [
       "Bring your ideas, people and plans together in one calm place.",
       "Keep every project moving with a shared view of the details. Connect your ideas, make space for focused work and help everyone see what comes next.",
-      "Réunissez idées, collègues et projets dans un espace calme et agréable.",
+      "Réunissez idées, collègues et projets dans un espace calme et accueillant.",
     ],
     "items.0.label": [
       "Watch a demo",

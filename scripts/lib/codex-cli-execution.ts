@@ -197,7 +197,7 @@ export async function executeCodexCliGeneration(
     })
   } catch (error) {
     if (error instanceof CodexCliCapabilityError) {
-      throw makeSubscriptionCliError("UNSUPPORTED_CAPABILITY", {
+      throw makeSubscriptionCliError(request.override && !observedCatalog.data.some((entry) => entry.model === request.override!.model) ? "MODEL_UNAVAILABLE" : "UNSUPPORTED_CAPABILITY", {
         selected: selectedFallback,
         attempts: 0,
         phase,

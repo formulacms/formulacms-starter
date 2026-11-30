@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useState, useTransition, type ReactNode } from "react"
-import { useLocale, useTranslations } from "next-intl"
-import { useMutation, useQuery } from "convex/react"
+import { useLocale, useNow, useTranslations } from "next-intl"
+import { useAction, useMutation, useQuery } from "convex/react"
 import type { FunctionArgs, FunctionReturnType } from "convex/server"
 import { ConvexError } from "convex/values"
-import { ArrowUpRight, Check, ChevronsUpDown, Copy, KeyRound, Laptop, RefreshCw, Sparkles, type LucideIcon } from "lucide-react"
+import { ArrowUpRight, Check, ChevronsUpDown, KeyRound, Laptop, RefreshCw, X, Sparkles, Star, Search, CheckCircle2, CirclePlus, CircleAlert, Loader2, type LucideIcon } from "lucide-react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
@@ -16,12 +16,19 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
+import { Steps } from "./setup-steps"
 import { useModuleGate } from "./admin-module-state-provider"
 import { OptionalModuleRoute } from "./optional-module-route"
-import { AiSettingsModelPicker, ModelTag, updatedSinceRefresh, type ListsUpdated, type ModelChoice } from "./ai-settings-model-picker"
+import { AiSettingsModelPicker, AiSettingsEffortPicker, FreeLabel, pickerMenuFocus, pickerMenuKeyDown, focusPickerSelection, ModelTag, updatedSinceRefresh, checkedDate, type ListsUpdated, type ModelChoice } from "./ai-settings-model-picker"
+import { aiRecoveryAction, apiConnectionWord, ConnectionIcon, type ConnectionWord, type ConnectionDetails } from "./ai-connection-status"
+import { useModelFavourites } from "./ai-model-favourites"
+import { cappedModelList, favouriteModelsFirst, isFreeModel, isNewModel } from "@/lib/ai/model-list-search"
+import { checkLocalToolConnection, checkLocalToolModels } from "./contributions/ai-settings.actions"
 import { LOCAL_API_KEY_NAMES, type LocalProviderKeyPresence } from "@/lib/local-api-keys"
 import { localToolModelName } from "@/lib/local-model-names"
+import { SHOWN_ASSISTANT_IDS, ASSISTANT_PROFILES, BLOCK_CREATOR_PROFILES, defaultTupleFor, isApiTupleOffered, needsStructuredOutput } from "@/lib/ai/task-profiles"
 import { resolveBlockCreatorSelection } from "@/lib/blocks/authoring/creator-selection"
+import { ASSISTANT_TIER, defaultModelFor, fallbackEffort } from "@/lib/ai/default-model"
 
 // Settings › AI: approved restore prototype dbd446a6 (owner, 2026-11-22).
 // Provider tabs keep setup actions beside their actual readiness and key
@@ -33,7 +40,8 @@ type Status = NonNullable<FunctionReturnType<typeof api.cms.aiSettings.status>>
 type Assistant = Status["assistants"][number]
 type Provider = Assistant["provider"]
 type Tuple = Assistant["effective"]
-type Draft = { tuple: Tuple; instructions?: string }
+/** `fill`: the provider was just chosen; its first model waits for the live list. */
+type Draft = { tuple?: Tuple; provider?: Provider; instructions?: string; fill?: boolean }
 type Choice = ModelChoice
 type Effort = Choice["efforts"][number]
 type CreatorData = FunctionReturnType<typeof api.cms.aiSettings.blockCreator>
@@ -44,21 +52,21 @@ type BlockCreatorProps = { data: CreatorData; keys: LocalProviderKeyPresence }
 // action, never in Convex; Convex keeps the API service choice.
 export type LocalToolEngine = "claude" | "codex"
 /** The sign-in method only; never the tool's own output. */
-export type LocalToolStatus = "plan" | "api-key" | "unknown" | "signed-out" | "not-installed"
-export type LocalAssistant = "help" | "blockCreator" | "writing" | "translation"
+export type LocalToolStatus = "plan" | "api-key" | "unknown" | "signed-out" | "not-installed" | "unchecked" | "check-failed" | "identity-changed"
+export type LocalAssistant = "pageCreator" | "help" | "blockCreator" | "writing" | "translation"
 export type LocalToolChoice = { engine: LocalToolEngine; model: string; effort: string }
 export type LocalToolChoices = Partial<Record<LocalAssistant, LocalToolChoice>>
 /** A Claude plan Settings names; anything else is "plan not detected". */
 export type ClaudePlan = "pro" | "max" | "ultra" | "team" | "enterprise"
 export type LocalToolsData = {
-  tools: { tool: LocalToolEngine; status: LocalToolStatus }[]
+  tools: ({ tool: LocalToolEngine; status: LocalToolStatus; checkedAt?: number; everConnected?: boolean; modelsReady?: boolean } & import("@/scripts/lib/dev-ai-selection").LocalToolCheckSnapshot)[]
   /** Server action (owner-only, this computer only): saves the changes, returns the saved choices. */
   save: (changes: Partial<Record<LocalAssistant, LocalToolChoice | null>>) => Promise<LocalToolChoices>
   choices: LocalToolChoices
   menus: Record<LocalToolEngine, {
     /** `defaultEffort`: the tool's own default for the model (Codex lists one).
      *  `unavailable`: listed but cannot be chosen (Fable without a Max or Ultra plan). */
-    models: readonly { model: string; name: string; efforts: readonly string[]; defaultEffort?: string; unavailable?: "needsMaxOrUltra" }[]
+    models: readonly { model: string; name: string; efforts: readonly string[]; effortsDeclared: boolean; defaultEffort?: string; unavailable?: "needsMaxOrUltra" }[]
     defaults: Record<LocalAssistant, { model: string; effort: string }>
   }>
   /** The Claude Code plan read with its model list, when current and named. */
@@ -77,20 +85,21 @@ const APIS: Provider[] = ["anthropic", "openai", "openrouter"]
 const TAB_OF: Record<RowProvider, TabId> = { claude: "claude-code", codex: "codex", anthropic: "anthropic-api", openai: "openai-api", openrouter: "openrouter-api" }
 const PROVIDER_OF = Object.fromEntries(Object.entries(TAB_OF).map(([provider, tab]) => [tab, provider])) as Record<TabId, RowProvider>
 const isTool = (provider: RowProvider): provider is LocalToolEngine => provider === "claude" || provider === "codex"
-const toolUsable = (status: LocalToolStatus | undefined) => status === "plan" || status === "api-key" || status === "unknown"
+const toolUsable = (status: LocalToolStatus | undefined) => status === "plan" || status === "api-key"
 type ToolFacts = Pick<LocalToolsData, "tools"> | undefined
 const toolStatus = (local: ToolFacts, tool: LocalToolEngine) => local?.tools.find((t) => t.tool === tool)?.status
-const toolReady = (local: ToolFacts, tool: LocalToolEngine) => toolUsable(toolStatus(local, tool))
+const toolReady = (local: ToolFacts, tool: LocalToolEngine) => toolUsable(toolStatus(local, tool)) && local?.tools.find((entry) => entry.tool === tool)?.modelsReady !== false
 const localTuple = (choice: LocalToolChoice): LocalTuple =>
   ({ mode: "local", provider: choice.engine, model: choice.model, reasoning: { kind: "effort", effort: choice.effort as Effort } })
 /** A tool's menu as picker rows. A greyed Claude Fable row says "plan not detected" when no plan is named. */
 const localChoices = (local: LocalToolsData, tool: LocalToolEngine): Choice[] =>
   local.menus[tool].models.map((m) => ({
-    model: m.model, name: m.name, efforts: [...m.efforts] as Effort[], providerDefault: (m.defaultEffort as Effort | undefined) ?? null,
+    model: m.model, name: m.name, efforts: [...m.efforts] as Effort[], effortsDeclared: m.effortsDeclared, providerDefault: (m.defaultEffort as Effort | undefined) ?? null,
     ...(m.unavailable ? { unavailable: tool === "claude" && !local.claudePlan ? "needsMaxOrUltraPlanUnknown" as const : m.unavailable } : {}),
   }))
 /** Brand names, the same in every language. */
 const nameOf = (t: T, provider: RowProvider) => t(`names.${TAB_OF[provider]}`)
+const nameInSentence = (t: T, provider: RowProvider) => nameOf(t, provider)
 const effortOf = (tuple: RowTuple) => ("reasoning" in tuple ? tuple.reasoning?.effort : undefined)
 // A tool may use a plan, an API key or an unverified method. Provider identity
 // never proves who funds a run; both copy surfaces use the same neutral label.
@@ -99,7 +108,7 @@ const fundingCopyKind = (provider: RowProvider) => isTool(provider) ? "local" : 
 // ---- Status words -----------------------------------------------------------------------
 
 /** One meaning each (GLOSSARY.md "Status words"). */
-export type StatusWord = "ready" | "signedOut" | "notInstalled" | "notSetUp" | "invalidKey"
+export type StatusWord = ConnectionWord
 
 /**
  * A missing program is Not installed; an installed, signed-out one is Signed
@@ -109,14 +118,15 @@ export type StatusWord = "ready" | "signedOut" | "notInstalled" | "notSetUp" | "
  * is never "Active".
  */
 export function statusWord(provider: RowProvider, connections: Status["connections"], local: ToolFacts): StatusWord {
-  if (isTool(provider)) return toolReady(local, provider) ? "ready" : toolStatus(local, provider) === "signed-out" ? "signedOut" : "notInstalled"
-  const state = connections.find((c) => c.provider === provider)?.state ?? "missing"
-  return state === "missing" ? "notSetUp" : state === "refused" ? "invalidKey" : "ready"
+  if (isTool(provider)) {
+    const value = toolStatus(local, provider)
+    return toolUsable(value) ? "ready" : value === "signed-out" ? "signedOut" : value === "not-installed" ? "notInstalled" : value === "unknown" || value === "check-failed" ? "checkFailed" : value === "identity-changed" ? "identityChanged" : "notChecked"
+  }
+  return apiConnectionWord(connections.find((c) => c.provider === provider))
 }
 
 // ---- Shared parts -----------------------------------------------------------------------
 
-const selectCls = "h-9 w-full rounded-md border bg-background px-3 text-sm focus:ring-1 focus:ring-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
 const linkCls = "font-medium text-foreground underline underline-offset-4"
 
 type Tone = "off" | "ok" | "warn" | "bad"
@@ -126,13 +136,13 @@ const TONE: Record<Tone, string> = {
   warn: "border-amber-500/50 bg-amber-500/15 text-amber-900 dark:text-amber-200",
   bad: "border-destructive/40 bg-destructive/10 text-destructive",
 }
-const rowTone = (word: StatusWord): Tone => (word === "ready" ? "ok" : word === "invalidKey" ? "bad" : "off")
+const rowTone = (word: StatusWord): Tone => (word === "ready" ? "ok" : ["invalidKey", "unreachable", "noCredit", "accessRefused", "other", "checkFailed"].includes(word) ? "bad" : ["busy", "spendingLimit"].includes(word) ? "warn" : "off")
 
-function StatusBadge({ tone, text, testId, word }: { tone: Tone; text: string; testId?: string; word?: string }) {
+function StatusBadge({ tone, text, testId, word }: { tone: Tone; text: string; testId?: string; word?: StatusWord }) {
   return (
     <span data-testid={testId} data-tone={tone} data-word={word}
-      className={cn("inline-flex max-w-full shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium", TONE[tone])}>
-      {text}
+      className={cn("inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium", TONE[tone])}>
+      {word && <ConnectionIcon word={word} />}{text}
     </span>
   )
 }
@@ -148,15 +158,21 @@ function TabLink({ to, current, className, testId, children }: { to: Tab; curren
   )
 }
 
+/** The tuple a card fills in for an API provider it has not saved: its tier's
+ *  model at the lowest effort (lib/ai/default-model.ts). Undefined: none fits. */
+function firstTuple(provider: Provider, id: LocalAssistant, models: readonly Choice[]): Tuple | undefined {
+  const first = defaultModelFor(provider, ASSISTANT_TIER[id], models)
+  return first && { mode: "catalog", provider, model: first.choice.model, ...(first.effort ? { reasoning: { kind: "effort", effort: first.effort } } : {}) } as Tuple
+}
+
 function withModel(provider: RowProvider, choice: Choice, effort: Effort | undefined): RowTuple {
+  const efforts = choice.efforts
   // A local tool's model starts at the tool's own default effort (design §3).
-  const toolDefault = isTool(provider) && choice.providerDefault && choice.efforts.includes(choice.providerDefault) ? choice.providerDefault : undefined
-  const nextEffort = toolDefault ? toolDefault
-    : effort && choice.efforts.includes(effort) ? effort
-    : choice.efforts.includes("medium") ? "medium"
-    : choice.providerDefault && choice.efforts.includes(choice.providerDefault) ? choice.providerDefault
-    : choice.efforts[0]
-  return { mode: isTool(provider) ? "local" : "catalog", provider, model: choice.model, ...(choice.efforts.length > 0 && nextEffort ? { reasoning: { kind: "effort", effort: nextEffort } } : {}) } as RowTuple
+  // A model without declared efforts hides Effort, so it never carries the
+  // card's current effort: it keeps the fallback (lib/ai/default-model.ts).
+  const toolDefault = choice.providerDefault && efforts.includes(choice.providerDefault)
+  const nextEffort = !toolDefault && choice.effortsDeclared !== false && effort && efforts.includes(effort) ? effort : fallbackEffort(choice)
+  return { mode: isTool(provider) ? "local" : "catalog", provider, model: choice.model, ...(efforts.length > 0 && nextEffort ? { reasoning: { kind: "effort", effort: nextEffort } } : {}) } as RowTuple
 }
 
 /** The model's choice when the owner can run it: listed and not greyed (a Fable
@@ -166,12 +182,11 @@ function offeredChoice(models: readonly Choice[], model: string) {
   return listed && !listed.unavailable ? listed : undefined
 }
 
-/** The Block creator's tuple before any edit: saved, else the default of the
- *  provider it would run with on this computer, else the first offered default. */
-function creatorBaseTuple({ data, keys }: BlockCreatorProps): Tuple | undefined {
+/** Only the owner's saved provider or tuple supplies the initial fields. */
+function creatorBaseTuple({ data }: BlockCreatorProps): Tuple | undefined {
   if (data.tuple) return data.tuple
-  const provider = resolveBlockCreatorSelection(undefined, keys).provider
-  return (provider ? data.defaults[provider] : null) ?? APIS.map((p) => data.defaults[p]).find((tuple) => tuple !== null) ?? undefined
+  if (data.provider) return { mode: "catalog", provider: data.provider, model: "" } as Tuple
+  return undefined
 }
 
 const isRateLimited = (error: unknown) =>
@@ -180,13 +195,13 @@ const isRateLimited = (error: unknown) =>
 // ---- Assistant card ---------------------------------------------------------------------
 
 /** Grouped provider menu: the closed field shows the name only; an option carries a word only for a problem. */
-function ProviderMenu({ id, label, value, providers, problem, optionDisabled, disabled, onChange }: {
+function ProviderMenu({ id, label, value, providers, problem, disabled, describedBy, onChange }: {
   id: LocalAssistant
   label: string
-  value: RowProvider
+  describedBy: string
+  value: RowProvider | undefined
   providers: RowProvider[]
   problem: (provider: RowProvider) => StatusWord | undefined
-  optionDisabled: (provider: RowProvider) => boolean
   disabled: boolean
   onChange: (provider: RowProvider) => void
 }) {
@@ -198,22 +213,23 @@ function ProviderMenu({ id, label, value, providers, problem, optionDisabled, di
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid={`provider-${id}`} aria-label={`${label} ${t("provider")}`} disabled={disabled}
+        <button type="button" id={`provider-trigger-${id}`} data-testid={`provider-${id}`} aria-label={`${label} ${t("provider")}: ${value ? nameOf(t, value) : t("chooseProvider")}`} aria-describedby={describedBy} disabled={disabled}
           className="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border bg-background px-3 text-left text-sm transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50">
-          <span className="min-w-0 truncate">{nameOf(t, value)}</span>
+          <span className="min-w-0 truncate">{value ? nameOf(t, value) : t("chooseProvider")}</span>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-1" data-testid={`provider-menu-${id}`}>
+      <PopoverContent align="start" aria-label={`${label} ${t("provider")}`} className="w-64 p-1" data-testid={`provider-menu-${id}`} onOpenAutoFocus={focusPickerSelection}>
+        <div role="menu" tabIndex={-1} aria-label={`${label} ${t("provider")}`} onKeyDown={pickerMenuKeyDown} onFocusCapture={pickerMenuFocus}>
         {groups.map(([heading, group]) => (
           <div key={heading} role="group" aria-label={heading}>
             <p className="px-2 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">{heading}</p>
-            <ul>
+            <ul role="none">
               {group.map((p) => {
                 const word = problem(p)
                 return (
-                  <li key={p}>
-                    <button type="button" data-testid={`option-${p}`} disabled={p !== value && optionDisabled(p)}
+                  <li key={p} role="none">
+                    <button type="button" role="menuitemradio" aria-checked={p === value} tabIndex={p === value ? 0 : -1} data-testid={`option-${p}`}
                       onClick={() => { if (p !== value) onChange(p); setOpen(false) }}
                       className={cn("grid w-full grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50", p === value && "bg-muted font-medium")}>
                       <Check className={cn("size-3.5", p !== value && "invisible")} />
@@ -225,6 +241,7 @@ function ProviderMenu({ id, label, value, providers, problem, optionDisabled, di
             </ul>
           </div>
         ))}
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -236,14 +253,26 @@ type CardProps = {
   summary: string
   /** The route the fields show (draft, else saved). */
   route: RowTuple
+  providerRequired?: boolean
+  /** The saved route: the badge follows it, never an unsaved draft. */
+  saved: { route: RowTuple; providerRequired: boolean; localKeyMissing?: boolean }
+  savedModelName?: string
   choices: Partial<Record<RowProvider, Choice[]>>
   /** The providers this card offers, in rail order. */
   providers: RowProvider[]
   /** The provider's problem word; undefined while it is Ready. */
   problem: (provider: RowProvider) => StatusWord | undefined
   /** An option that cannot be chosen (main's rule, AI-LOCAL-2). */
-  optionDisabled: (provider: RowProvider) => boolean
   selectDisabled: boolean
+  localKeyMissing?: boolean
+  connectionCode: (provider: RowProvider) => number | undefined
+  modelPending: (provider: RowProvider) => boolean
+  /** The first model waits for the provider's live list (review 10). */
+  fillPending?: boolean
+  /** The provider's whole model list, as its pane counts it. */
+  totalModels: (provider: RowProvider) => number | undefined
+  /** The pane's text and image count for the provider. */
+  textAndImageModels: (provider: RowProvider) => number | undefined
   onProvider: (provider: RowProvider) => void
   onRoute: (route: RowTuple) => void
   effortLocked: boolean
@@ -252,87 +281,115 @@ type CardProps = {
 }
 
 function AssistantCard(props: CardProps) {
+  const locale = useLocale()
   const t = useTranslations("settings.aiScreen")
   const { id, title, route, choices } = props
+  const providerStateId = `assistant-provider-state-${id}`
   const provider = route.provider
   const models = choices[provider] ?? []
   const listed = models.find((choice) => choice.model === route.model)
   const selected = offeredChoice(models, route.model)
-  // Display only: a saved local-tool model the tool no longer lists keeps its readable name.
-  const modelName = listed?.name ?? (isTool(provider) ? localToolModelName(provider, route.model) : undefined) ?? route.model
+  // Catalog eligibility controls choices, never the saved value's display.
+  const displayName = [selected?.name, listed?.name, props.savedModelName].find(name => name && name !== route.model)
+  const modelName = route.mode === "legacy" && !selected ? t("checks.chooseModel") : !route.model ? "" : displayName ?? localToolModelName(provider === "claude" || route.model.includes("claude-") ? "claude" : "codex", route.model.split("/").at(-1)!) ?? t("recovery.modelUnavailable")
   const effort = effortOf(route)
   // Model and effort wait until the card's provider is Ready.
-  const problem = props.problem(provider)
-  const disabled = problem !== undefined
+  const problem = props.providerRequired ? undefined : props.problem(provider)
+  // Only once a provider is chosen can its models be loading.
+  const pending = !props.providerRequired && (props.modelPending(provider) || props.fillPending === true)
+  const disabled = props.providerRequired === true || problem !== undefined || pending || models.length === 0
   // A saved explicit tuple remains visible even if the active catalog now refuses it.
   // While the model shown is not offered (unlisted or greyed), Save refuses any
   // change to it, so the Effort select is locked and only shows the saved effort.
   const offeredEfforts = selected?.efforts ?? []
-  const efforts = effort && !offeredEfforts.includes(effort) ? [effort, ...offeredEfforts] : offeredEfforts
+  const efforts = offeredEfforts
   const fableNeedsPlan = provider === "claude" && listed?.unavailable !== undefined
-  const badge = problem ? (
-    <span className="flex items-center gap-2">
-      <StatusBadge tone="warn" text={t(`words.${problem}`)} testId={`assistant-status-${id}`} word={problem} />
-      <TabLink to={TAB_OF[provider]} testId={`providers-link-${id}`} className={cn("text-xs", linkCls)}>{nameOf(t, provider)}</TabLink>
-    </span>
-  ) : selected
-    ? <StatusBadge tone="ok" text={t("words.ready")} testId={`assistant-status-${id}`} word="ready" />
-    : <StatusBadge tone="warn" text={t("chooseAnotherModel")} testId={`assistant-status-${id}`} word="chooseAnotherModel" />
+  // One state and one action (coordinator, 2026-11-26). While the fields
+  // differ from the saved route the badge says Unsaved and Save is the action;
+  // the line stays only while the Model field is disabled, because a disabled
+  // field always shows why (review 9). Otherwise the badge is the saved state
+  // and the line its one action; a healthy card needs no action and no line.
+  const unsaved = props.providerRequired !== props.saved.providerRequired || !props.providerRequired && (route.provider !== props.saved.route.provider || route.model !== props.saved.route.model || effort !== effortOf(props.saved.route))
+  // API readiness admits the saved effort as well as the model. Keep the
+  // selected model available so the owner can repair an unavailable effort.
+  const apiTupleUnavailable = route.mode === "catalog" && !isApiTupleOffered(route, models)
+  const modelState = problem || props.localKeyMissing ? undefined : listed?.unavailable ? t(`picker.unavailable.${listed.unavailable}`) : route.model && (!listed || apiTupleUnavailable) && !props.modelPending(provider) ? t("modelUnavailableBadge") : undefined
+  const healthy = !props.providerRequired && !problem && !pending && selected !== undefined && !modelState && !props.localKeyMissing
+  // An unsaved card without a model still needs one: its line says so.
+  const showLine = unsaved ? disabled || !route.model : !healthy
+  const savedProblem = props.saved.providerRequired ? undefined : props.problem(props.saved.route.provider)
+  const badge = unsaved ? <StatusBadge tone="off" text={t("unsavedBadge")} testId={`assistant-status-${id}`} />
+    : props.saved.providerRequired ? <StatusBadge tone="warn" text={t("words.notSetUp")} testId={`assistant-status-${id}`} word="notSetUp" />
+    : savedProblem ? <StatusBadge tone="warn" text={props.saved.localKeyMissing ? t("checks.finishSetup") : t(`words.${savedProblem}`)} testId={`assistant-status-${id}`} word={savedProblem} />
+    // The badge is the assistant's state: never Active without a saved model (owner, 2026-11-26).
+    : !props.saved.route.model ? <StatusBadge tone="warn" text={t("noModelBadge")} testId={`assistant-status-${id}`} word="other" />
+    : modelState ? <StatusBadge tone="warn" text={modelState} testId={`assistant-status-${id}`} word="other" />
+    : <StatusBadge tone="ok" text={t("assistantActive")} testId={`assistant-status-${id}`} word="ready" />
   return (
     <Card role="region" aria-labelledby={`assistant-title-${id}`} aria-describedby={`assistant-summary-${id}`} data-testid={`assistant-${id}`} className="overflow-visible">
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <h3 id={`assistant-title-${id}`} className="font-heading text-base leading-normal font-medium">{title}</h3>
+          <h2 id={`assistant-title-${id}`} className="font-heading text-base leading-normal font-medium">{title}</h2>
           {badge}
         </div>
-        <p data-testid={`top-line-${id}`} className="text-sm text-foreground">
-          {t.rich("redesign.uses", { provider: nameOf(t, provider), billing: t(`redesign.billing.${fundingCopyKind(provider)}`), model: modelName,
-            b: (chunks) => <strong className="font-semibold">{chunks}</strong> })}{effort ? ` · ${effort}` : ""}
-        </p>
+        {!props.providerRequired && <p data-testid={`top-line-${id}`} className="sr-only">
+          {t.rich("redesign.uses", { provider: nameInSentence(t, provider), billing: t(`redesign.billing.${fundingCopyKind(provider)}`), model: modelName,
+            b: (chunks) => <strong className="font-semibold">{chunks}</strong> })}{effort ? ` · ${t(`checks.efforts.${effort}`)}` : ""}
+        </p>}
         <Description id={`assistant-summary-${id}`}>{props.summary}</Description>
-        {disabled && <p id={`assistant-reason-${id}`} data-testid={`assistant-reason-${id}`} className="text-sm text-amber-800 dark:text-amber-200">{t("redesign.disabledReason", { provider: nameOf(t, provider), state: t(`words.${problem}`) })}</p>}
+            {showLine && <span id={providerStateId} data-testid={`assistant-reason-${id}`} className={props.providerRequired ? "sr-only" : "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"}>
+              {props.providerRequired ? t("chooseProvider") : <>
+              {props.localKeyMissing ? <a href="#steps-creator-local" className={linkCls}>{t("recovery.addLocalKey", { provider: nameInSentence(t, provider) })}</a> : problem || pending || selected ? <TabLink to={TAB_OF[provider]} className={linkCls}>{t(`recovery.${aiRecoveryAction(problem, provider, !route.model || !selected, pending)}`, { provider: nameInSentence(t, provider) })}</TabLink>
+                // This page is Settings › AI › Assistants: the action goes to the card's own Model field.
+                : <button type="button" data-testid={`choose-model-${id}`} className={linkCls} onClick={() => document.getElementById(`model-trigger-${id}`)?.focus()}>{t("recovery.chooseModelShort")}</button>}
+              </>}
+            </span>}
+        {props.localKeyMissing && <p className="text-sm text-amber-800 dark:text-amber-200">{t("checks.localKeyMissing", { provider: provider === "anthropic" ? (locale === "fr" ? "API Anthropic" : "Anthropic API") : nameOf(t, provider) })}</p>}
+        {props.localKeyMissing && !isTool(provider) && <Steps testId="steps-creator-local" intro={t("checks.blockCreatorKeyInProject")} code={`${LOCAL_API_KEY_NAMES[provider][0]}=${KEY_EXAMPLES[provider]}`} line
+          after={<>{t("checks.localKeyAfter")}{" "}<TabLink to={TAB_OF[provider]} className={linkCls}>{t("checks.checkConnection")} · {nameOf(t, provider)}</TabLink></>} />}
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1.5 text-sm">
+        <div className="grid gap-3 sm:grid-cols-[minmax(14rem,1.25fr)_minmax(0,1fr)_minmax(0,.75fr)]">
+          <label className="grid min-w-0 gap-1.5 text-sm">
             <span className="font-medium">{t("provider")}</span>
-            <ProviderMenu id={id} label={title} value={provider} providers={props.providers} problem={props.problem}
-              optionDisabled={props.optionDisabled} disabled={props.selectDisabled} onChange={props.onProvider} />
+            <ProviderMenu id={id} describedBy={providerStateId} label={title} value={props.providerRequired ? undefined : provider} providers={props.providers} problem={props.problem}
+              disabled={props.selectDisabled} onChange={props.onProvider} />
+
           </label>
-          <label className="grid gap-1.5 text-sm">
+          <label className="grid min-w-0 gap-1.5 text-sm">
             <span className="font-medium">{t("model")}</span>
             {/* The picker has no disabled look of its own: grey it like the selects. */}
             <div className={cn("min-w-0", disabled && "cursor-not-allowed opacity-50")}>
-              <AiSettingsModelPicker taskLabel={title} models={models} value={route.model} valueName={modelName} disabled={disabled}
-                describedBy={[disabled && `assistant-reason-${id}`, fableNeedsPlan && `fable-description-${id}`].filter(Boolean).join(" ") || undefined}
-                updated={isTool(provider) ? undefined : props.lists(provider)}
-                onChange={(model) => props.onRoute(withModel(provider, models.find((c) => c.model === model)!, effort))} />
+              <AiSettingsModelPicker id={`model-trigger-${id}`} provider={provider} taskLabel={title} models={models} value={route.mode !== "legacy" || selected ? route.model : ""} valueName={modelName} empty={!route.model} disabled={disabled}
+                describedBy={[providerStateId, pending && `assistant-model-pending-${id}`, fableNeedsPlan && `fable-description-${id}`].filter(Boolean).join(" ") || undefined}
+                updated={isTool(provider) ? undefined : props.lists(provider)} total={props.totalModels(provider)}
+                textAndImageTotal={props.textAndImageModels(provider)} rule={needsStructuredOutput(id === "blockCreator" ? BLOCK_CREATOR_PROFILES : ASSISTANT_PROFILES[id]) ? id === "blockCreator" ? "buildBlocks" : "writePages" : undefined}
+                onChange={(model) => {
+                  if (model === route.model) return
+                  props.onRoute(withModel(provider, models.find((c) => c.model === model)!, effort))
+                }} />
             </div>
           </label>
-          <label className="grid gap-1.5 text-sm">
+          {(props.providerRequired || disabled || !route.model || selected?.effortsDeclared !== false && ((route.mode !== "legacy" && effort !== undefined) || efforts.length > 0)) && <label className="grid gap-1.5 text-sm">
             <span className="font-medium">{t("effort")}</span>
-            <select data-testid={`effort-${id}`} className={selectCls} value={effort ?? ""} disabled={disabled || props.effortLocked || !selected || efforts.length === 0}
-              aria-describedby={[disabled && `assistant-reason-${id}`, fableNeedsPlan && `fable-description-${id}`, !disabled && props.effortLocked && `effort-locked-${id}`].filter(Boolean).join(" ") || undefined}
-              onChange={(event) => props.onRoute({ mode: route.mode === "local" ? "local" : "catalog", provider, model: route.model, reasoning: { kind: "effort", effort: event.target.value } } as RowTuple)}>
-              {effort === undefined && offeredEfforts.length > 0 && <option value="" disabled>{t("effortNotSet")}</option>}
-              {efforts.length === 0 ? <option value="">{t("noEffort")}</option> : efforts.map((value) => <option key={value}>{value}</option>)}
-            </select>
-          </label>
+            <AiSettingsEffortPicker id={id} label={title} value={effort} efforts={efforts} providerDefault={selected?.providerDefault} disabled={disabled || !selected || efforts.length === 0} describedBy={providerStateId} empty={!route.model}
+              onChange={(next) => props.onRoute({ mode: route.mode === "local" ? "local" : "catalog", provider, model: route.model, reasoning: { kind: "effort", effort: next } } as RowTuple)} />
+          </label>}
         </div>
+        {pending && <Description id={`assistant-model-pending-${id}`}>{t("checks.checking")}</Description>}
         {fableNeedsPlan && <Description id={`fable-description-${id}`} testId="fable-plan">{t("fableNeedsPlan")}</Description>}
-        {!disabled && props.effortLocked && <Description id={`effort-locked-${id}`}>{t("redesign.effortLocked")}</Description>}
         {props.instructions}
       </CardContent>
     </Card>
   )
 }
 
-function Instructions({ id, value, placeholder, onChange, onReset }: { id: string; value: string; placeholder?: string; onChange: (value: string) => void; onReset?: () => void }) {
+function Instructions({ id, value, onChange, onReset }: { id: string; value: string; onChange: (value: string) => void; onReset?: () => void }) {
   const t = useTranslations("settings.aiScreen")
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={`prompt-${id}`}>{t("instructions")}</Label>
-      <Textarea id={`prompt-${id}`} aria-describedby={`instructions-description-${id}`} rows={2} maxLength={4000} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <Textarea id={`prompt-${id}`} aria-describedby={`instructions-description-${id}`} rows={2} maxLength={4000} value={value} onChange={(event) => onChange(event.target.value)} />
       <Description id={`instructions-description-${id}`}>{t("instructionsNote")}</Description>
       {onReset && <p className="text-xs"><button type="button" className={linkCls} onClick={onReset}>{t("reset")}</button></p>}
     </div>
@@ -365,38 +422,17 @@ function Description({ id, children, testId }: { id: string; children: ReactNode
 
 function Rail({ tab, tools, word }: { tab: Tab; tools: LocalToolEngine[]; word: (provider: RowProvider) => StatusWord }) {
   const t = useTranslations("settings.aiScreen")
-  const item = (to: Tab, Icon: LucideIcon, label: string, state?: StatusWord) => (
-    <TabLink key={to} to={to} current={tab === to} testId={`rail-${to}`}
-      className={cn("flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-        tab === to ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground")}>
-      <Icon className="size-4 shrink-0" aria-hidden />
-      <span className="lg:flex-1">{label}</span>
-      {state && <><span aria-hidden data-testid={`rail-dot-${to}`} className={cn("size-2 shrink-0 rounded-full", state === "ready" ? "bg-emerald-500" : state === "invalidKey" ? "bg-destructive" : "bg-muted-foreground/40")} /><span className="sr-only">{t(`words.${state}`)}</span></>}
-    </TabLink>
-  )
-  return (
-    <aside className="w-full min-w-0 border-b border-border pb-3 lg:w-56 lg:shrink-0 lg:border-r lg:border-b-0 lg:pr-3 lg:pb-0">
-      <nav aria-label={t("rail.label")} data-testid="ai-rail" className="relative flex gap-0.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
-        {item("assistants", Sparkles, t("rail.assistants"))}
-        {tools.length > 0 && <div data-testid="group-subscriptions" className="contents">
-          <span aria-hidden className="mx-1 w-px shrink-0 self-stretch bg-border lg:hidden" />
-          <p className="mt-4 mb-1 hidden px-3 text-xs font-semibold tracking-wider text-muted-foreground uppercase lg:block">{t("redesign.rail.subscriptions")}</p>
-          {tools.map((provider) => item(TAB_OF[provider], Laptop, nameOf(t, provider), word(provider)))}
-        </div>}
-        <div data-testid="group-api-keys" className="contents">
-          <span aria-hidden className="mx-1 w-px shrink-0 self-stretch bg-border lg:hidden" />
-          <p className="mt-4 mb-1 hidden px-3 text-xs font-semibold tracking-wider text-muted-foreground uppercase lg:block">{t("rail.apiKeys")}</p>
-          {APIS.map((provider) => item(TAB_OF[provider], KeyRound, nameOf(t, provider), word(provider)))}
-        </div>
-      </nav>
-    </aside>
-  )
+  return <aside className="w-full min-w-0 border-b pb-3 lg:w-56 lg:shrink-0 lg:border-r lg:border-b-0 lg:pr-3 lg:pb-0"><nav aria-label={t("rail.label")} data-testid="ai-rail" className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+    <TabLink to="assistants" current={tab === "assistants"} testId="rail-assistants" className={cn("flex items-center gap-2 rounded-md px-3 py-2 text-sm", tab === "assistants" && "bg-muted font-medium")}><Sparkles className="size-4" aria-hidden />{t("rail.assistants")}</TabLink>
+    <p className="hidden border-t px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground lg:block">{t("checks.providers")}</p>
+    {[...tools, ...APIS].map((provider) => { const Icon = isTool(provider) ? Laptop : KeyRound; const state = word(provider); return <TabLink key={provider} to={TAB_OF[provider]} current={tab === TAB_OF[provider]} testId={`rail-${TAB_OF[provider]}`} className={cn("flex min-w-40 flex-col gap-1 rounded-md px-3 py-2 text-sm", tab === TAB_OF[provider] ? "bg-muted font-medium" : "text-muted-foreground hover:bg-accent")}><span className="flex items-center gap-2"><Icon className="size-4 shrink-0" aria-hidden />{nameOf(t, provider)}</span>{isTool(provider) && <span className="ml-6 w-fit rounded-full border border-muted-foreground/60 px-1.5 text-[10px] font-normal">{t("checks.computerOnly")}</span>}<span className={cn("ml-auto inline-flex items-center gap-1 text-xs font-normal", rowTone(state) === "bad" && "text-destructive", rowTone(state) === "warn" && "text-amber-700 dark:text-amber-300")}><ConnectionIcon word={state} />{t(`words.${state}`)}</span></TabLink> })}
+  </nav></aside>
 }
 
 function SetupLink({ provider }: { provider: RowProvider }) {
   const t = useTranslations("settings.aiScreen")
   return <a href={SETUP_URLS[provider]} target="_blank" rel="noreferrer" data-testid={`setup-${provider}`} className="inline-flex items-center gap-0.5 text-xs text-foreground underline underline-offset-4">
-    {t("local.setupLink")}<span className="sr-only">: {t("local.setupLinkName", { provider: nameOf(t, provider) })}</span><ArrowUpRight className="size-3" aria-hidden />
+    {t("local.setupLink")}<span className="sr-only">: {t("local.setupLinkName", { provider: nameInSentence(t, provider) })}</span><ArrowUpRight className="size-3" aria-hidden />
   </a>
 }
 
@@ -405,43 +441,6 @@ function KeyLink({ provider }: { provider: Provider }) {
   return <a href={KEY_URLS[provider]} target="_blank" rel="noreferrer" data-testid={`get-key-${TAB_OF[provider]}`} className="inline-flex items-center gap-0.5 text-xs text-foreground underline underline-offset-4">
     {t("getKey")}<ArrowUpRight className="size-3" aria-hidden /><span className="sr-only"> {t("newTab")}</span>
   </a>
-}
-
-function CopyButton({ text, what, testId }: { text: string; what: string; testId: string }) {
-  const t = useTranslations("settings.aiScreen.redesign.steps")
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
-  const [copies, setCopies] = useState(0)
-  useEffect(() => {
-    if (copies === 0) return
-    const timer = window.setTimeout(() => setState((current) => current === "copied" ? "idle" : current), 2000)
-    return () => window.clearTimeout(timer)
-  }, [copies])
-  async function copy() {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable")
-      await navigator.clipboard.writeText(text)
-      setState("copied")
-      setCopies((current) => current + 1)
-    } catch { setState("failed") }
-  }
-  return <>
-    <Button type="button" variant="outline" size="sm" data-testid={testId} data-copy-state={state} onClick={copy}>
-      {state === "copied" ? <><Check aria-hidden data-icon="inline-start" />{t("copied")}</> : <><Copy aria-hidden data-icon="inline-start" />{t("copy")}<span className="sr-only"> {what}</span></>}
-    </Button>
-    <span role="status" className={state === "failed" ? "text-xs text-destructive" : "sr-only"}>{state === "copied" ? t("copied") : state === "failed" ? t("copyFailed") : ""}</span>
-  </>
-}
-
-function Steps({ testId, intro, code, after, link, children, line }: { testId: string; intro: ReactNode; code: string; after?: ReactNode; link?: ReactNode; children?: ReactNode; line?: boolean }) {
-  const t = useTranslations("settings.aiScreen.redesign.steps")
-  return <div role="group" aria-labelledby={`${testId}-intro`} aria-describedby={after ? `${testId}-after` : undefined} data-testid={testId} className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm text-foreground">
-    <p id={`${testId}-intro`}>{intro}</p>
-    <div className="@container/step flex flex-wrap items-center gap-2">
-      <code data-testid={`${testId}-code`} className="block min-w-0 basis-full @md/step:flex-1 overflow-x-auto whitespace-pre rounded-md border bg-background px-2 py-1.5 font-mono text-xs">{code}</code>
-      <CopyButton key={code} text={code} what={t(line ? "line" : "command")} testId={`${testId}-copy`} />{link}
-    </div>
-    {after && <Description id={`${testId}-after`}>{after}</Description>}{children}
-  </div>
 }
 
 /** A real Next server refresh re-runs the owner-gated tool status checks. */
@@ -472,13 +471,13 @@ function Section({ title, testId, action, children }: { title: string; testId: s
 
 function ModelsCheck({ lists }: { lists: ListsUpdated }) {
   const t = useTranslations("settings.aiScreen")
-  const locale = useLocale()
-  const when = lists.at === undefined ? undefined : new Date(lists.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    <Button type="button" variant="ghost" size="sm" data-testid="check-models" disabled={lists.refreshing} aria-describedby="models-checked" onClick={lists.onRefresh}>
-      <RefreshCw aria-hidden data-icon="inline-start" className={cn(lists.refreshing && "animate-spin motion-reduce:animate-none")} />{t(lists.refreshing ? "redesign.modelCheck.checking" : "redesign.modelCheck.check")}
-    </Button>
-    <span id="models-checked" role="status" data-testid="models-checked" className="text-xs text-muted-foreground">{when ? t("redesign.modelCheck.checked", { when }) : t("redesign.modelCheck.never")}</span>
+  // Minutes are shown, so a half-minute tick is enough (perf, 2026-11-26).
+  const now = useNow({ updateInterval: 30_000 })
+  const waiting = !lists.disabled && lists.nextRefreshAt !== undefined && lists.nextRefreshAt > now.getTime()
+  const minutes = waiting ? Math.ceil((lists.nextRefreshAt! - now.getTime()) / 60_000) : 0
+  return <div className="flex flex-wrap items-center gap-2">
+    <Button type="button" variant="outline" size="sm" data-testid="check-models" disabled={lists.disabled || lists.refreshing || waiting} aria-describedby={waiting ? "models-next-check" : undefined} onClick={lists.onRefresh}><RefreshCw aria-hidden className={cn(lists.refreshing && "animate-spin motion-reduce:animate-none")} />{t(lists.refreshing ? "checks.checking" : "checks.checkModels")}</Button>
+    {waiting && <span id="models-next-check" className="text-xs text-muted-foreground">{t("checks.cooldown", { minutes })}</span>}
   </div>
 }
 
@@ -491,70 +490,179 @@ function KeyRow({ name, note, detail, tone, text, testId, children }: { name: st
   </li>
 }
 
-function ProviderPane({ provider, status, localTools, localKeys, models, usedBy, lists, siteFolder, knownModels }: {
+const PROVIDER_LINKS = {
+  openrouter: { status: "https://status.openrouter.ai/", credits: "https://openrouter.ai/settings/credits", limits: "https://openrouter.ai/settings/keys", keys: "https://openrouter.ai/settings/keys" },
+  anthropic: { status: "https://status.claude.com/", credits: "https://platform.claude.com/settings/billing", limits: "https://platform.claude.com/settings/limits", keys: "https://platform.claude.com/settings/keys" },
+  openai: { status: "https://status.openai.com/", credits: "https://platform.openai.com/settings/organization/billing/overview", limits: "https://platform.openai.com/settings/organization/limits", keys: "https://platform.openai.com/api-keys" },
+} as const
+
+/** Both buttons present the same normalized provider error, without Retry-After copy. */
+function ProviderFailure({ provider, details }: { provider: Provider; details: ConnectionDetails }) {
+  const t = useTranslations("settings.aiScreen")
+  const locale = useLocale()
+  const word = apiConnectionWord(details)
+  const short = provider === "openrouter" ? "OpenRouter" : provider === "anthropic" ? "Anthropic" : "OpenAI"
+  const kind = word === "invalidKey" ? "key" : word === "accessRefused" ? "access" : word === "noCredit" ? "credit" : word === "spendingLimit" ? "spending" : word === "busy" ? "busy" : word === "unreachable" ? details.issue === "timeout" ? "timeout" : "network" : "other"
+  const target = kind === "key" || kind === "access" ? "keys" : kind === "credit" ? "credits" : kind === "spending" ? "limits" : kind === "other" ? "report" : "status"
+  const statusName = locale === "fr" ? `${/^[aeiou]/i.test(short) ? "d’" : "de "}${short}` : short
+  return <p role="alert" className="text-sm" data-testid="provider-error">
+    {details.statusCode !== undefined && <>{t("checks.errorCode", { code: details.statusCode })} · </>}
+    {t(`checks.failure.${kind}`, { provider: short })}{" "}
+    <a href={target === "report" ? "https://github.com/formulacms/formulacms-starter/issues/new" : PROVIDER_LINKS[provider][target]} target="_blank" rel="noopener noreferrer" className={linkCls}>{t(`checks.links.${target}`, { provider: target === "status" ? statusName : short })}</a>
+  </p>
+}
+
+function ProviderPane({ provider, status, localTools, models: fallbackModels, localKeys, usedBy, lists, onLocalChecked }: {
   provider: RowProvider; status: Status; localTools?: LocalToolsData; localKeys?: LocalProviderKeyPresence;
-  models: Choice[]; usedBy: string[]; lists?: ListsUpdated; siteFolder: string; knownModels?: string[]
+  models: Choice[]; usedBy: string[]; lists?: ListsUpdated; siteFolder: string; knownModels?: string[];
+  onLocalChecked: (tool: LocalToolEngine, result: Awaited<ReturnType<typeof checkLocalToolConnection>>) => void
 }) {
   const t = useTranslations("settings.aiScreen")
   const locale = useLocale()
-  const word = statusWord(provider, status.connections, localTools)
-  const ready = word === "ready"
+  const now = useNow({ updateInterval: 30_000 })
+  const validate = useAction(api.cms.aiConnections.validateProductionConnection)
+  const [checking, setChecking] = useState(false)
+  const [checked, setChecked] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
+  const [query, setQuery] = useState("")
+  const { favourites, toggle } = useModelFavourites(provider)
   const connection = status.connections.find((entry) => entry.provider === provider)
-  const tool = isTool(provider) ? toolStatus(localTools, provider) ?? "not-installed" : undefined
-  const plan = provider === "codex" ? "chatgpt" : localTools?.claudePlan
-  const badge = tool === "plan" ? (plan ? t("tab.signedIn", { plan }) : t("tab.signedInNoPlan"))
-    : tool ? t(`local.state.${tool}`) : ready ? t("redesign.connected") : t(`words.${word}`)
-  const billing = fundingCopyKind(provider)
+  const word = checking ? "checking" : statusWord(provider, status.connections, localTools)
+  const ready = word === "ready"
+  const catalogReady = isTool(provider) ? localTools?.tools.find((entry) => entry.tool === provider)?.modelsReady !== false : status.catalogSync?.[provider].ready !== false
+  const localFacts = isTool(provider) ? localTools?.tools.find((entry) => entry.tool === provider) : undefined
+  const at = isTool(provider) ? localFacts?.checkedAt : connection?.observedAt
+  const everConnected = isTool(provider) ? Boolean(localFacts?.everConnected || toolReady(localTools, provider)) : Boolean(connection?.everConnected || status.catalogSync?.[provider].lastSuccessAt !== undefined)
+  // API services: the same text and image filter and count as the assistant menus.
+  const total = isTool(provider) ? undefined : fallbackModels.length
+  const models = total === undefined ? fallbackModels : fallbackModels.filter((model) => model.textAndImage !== false && (model as Choice & { selectable?: boolean }).selectable !== false)
+  const searched = query.trim().toLowerCase()
+  const matches = favouriteModelsFirst(models.filter((model) => `${model.name} ${model.model}`.toLowerCase().includes(searched)), favourites)
+  // Favourites plus the first matches, as the Model menu shows them.
+  const shown = cappedModelList(matches, favourites)
   const Icon = isTool(provider) ? Laptop : KeyRound
-  const commands = isTool(provider) ? SUB_COMMANDS[provider] : undefined
-  const installed = tool !== "not-installed"
-  const keyState = connection?.state === "refused" ? "refused" : connection?.state === "missing" ? "missing" : "connected"
-  const at = connection?.observedAt === undefined ? undefined : new Date(connection.observedAt).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" })
-  return <Card role="region" aria-labelledby="provider-title" aria-describedby="provider-description" data-testid="provider-panel" data-provider={TAB_OF[provider]}>
+  const listFailure = !checking && lists?.status === "failed"
+  // Right after Connected the first list read is still running: loading, not failed.
+  const loading = ready && !catalogReady && (isTool(provider) ? localFacts?.running === true : status.catalogSync?.[provider].status === "running")
+  const reason = ready && !catalogReady ? t("checks.updateFailed") : ready ? "" : t(`words.${word}`)
+  async function check() {
+    if (checking) return
+    setChecked(false)
+    setCheckFailed(false)
+    setChecking(true)
+    try {
+      if (isTool(provider)) {
+        const result = await checkLocalToolConnection(provider)
+        onLocalChecked(provider, result)
+      } else await validate({ provider })
+    } catch { setCheckFailed(true); toast.error(t("checks.checkFailed", { provider: nameInSentence(t, provider) })) }
+    finally { setChecking(false); setChecked(true) }
+  }
+  return <Card role="region" aria-labelledby="provider-title" data-testid="provider-panel" data-provider={TAB_OF[provider]}>
     <CardHeader>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="provider-title" className="flex items-center gap-2 font-heading text-base leading-normal font-medium"><Icon className="size-4" aria-hidden />{nameOf(t, provider)}</h2>
-        <StatusBadge tone={rowTone(word)} text={badge} testId="provider-status" word={word} />
+        <StatusBadge tone={rowTone(word)} text={t(`words.${word}`)} testId="provider-status" word={word} />
       </div>
-      <Description id="provider-description">{t(`redesign.sentence.${billing}`)}{isTool(provider) ? ` ${t("local.note")}` : ""}</Description>
-      {!ready && <div><SetupLink provider={provider} /></div>}
-      {connection?.state === "refused" && at && <p data-testid="provider-refused" className="text-sm text-destructive">{t("connection.refused", { provider: nameOf(t, provider), envVar: connection.envVar, at })}</p>}
-      {connection?.state === "unreachable" && at && <p data-testid="provider-unreachable" className="text-sm text-amber-800 dark:text-amber-200">{t("connection.unreachable", { provider: nameOf(t, provider), envVar: connection.envVar, at })}</p>}
-      {commands && !ready && <Steps key={`${provider}-${tool}`} testId="steps-subscription" intro={t(installed ? "redesign.steps.runIn" : "redesign.steps.run", { siteFolder })}
-        code={installed ? commands.signIn : commands.install}
-        after={installed ? t("redesign.steps.afterSignIn") : t.rich("redesign.steps.afterInstall", { siteFolder, command: commands.signIn, c: (chunks) => <code className="font-mono text-xs">{chunks}</code> })}>
-        <CheckAgain />
-      </Steps>}
-      {!isTool(provider) && !ready && <Steps testId="steps-deployment" intro={t(keyState === "refused" ? "redesign.steps.deploymentRefused" : "redesign.steps.deploymentMissing", { siteFolder })}
-        code={`npx convex env set ${connection!.envVar} ${KEY_EXAMPLES[provider]}`} link={<KeyLink provider={provider} />} after={t("redesign.steps.deploymentAfter")} />}
+      {!isTool(provider) && !["ready", "notChecked", "checking", "notSetUp"].includes(word) && connection && <ProviderFailure provider={provider} details={connection} />}
+      {!isTool(provider) && word === "notSetUp" && <Steps testId="steps-deployment" intro={t("checks.addKeyInProject")} code={`npx convex env set ${connection?.envVar ?? LOCAL_API_KEY_NAMES[provider]}`} link={<KeyLink provider={provider} />} />}
+      {!isTool(provider) && word === "invalidKey" && <Steps testId="steps-replace-key" intro={t("checks.replaceKeyInProject")} code={`npx convex env set ${connection?.envVar ?? provider}`} />}
+      {isTool(provider) && ["signedOut", "notInstalled", "checkFailed"].includes(word) && <Steps testId="steps-subscription" intro={t(`checks.local.${word === "signedOut" ? "signedOut" : word === "notInstalled" ? "notInstalled" : "checkFailed"}`, { provider: nameInSentence(t, provider) })}
+        code={word === "notInstalled" ? SUB_COMMANDS[provider].install : word === "checkFailed" ? provider === "claude" ? "claude auth status" : "codex login status" : SUB_COMMANDS[provider].signIn}
+        after={word === "checkFailed" ? t("checks.afterLocalFailure") : word === "notInstalled" ? <>{t("checks.afterInstall", { command: SUB_COMMANDS[provider].signIn })}{" "}{provider === "claude" ? t.rich("checks.claudeSignIn", { c: (chunks) => <code>{chunks}</code> }) : t("checks.localAfter")}</> : provider === "claude" ? t.rich("checks.claudeSignIn", { c: (chunks) => <code>{chunks}</code> }) : t("checks.localAfter")} />}
+      {at !== undefined && <p className="text-xs text-muted-foreground" data-testid="connection-checked">{t("checks.checkedAt", { date: checkedDate(at, locale) })}</p>}
+      <div><Button type="button" variant="outline" size="sm" data-testid="check-again" disabled={checking || word === "checking" || (isTool(provider) && lists?.refreshing)} onClick={check}>
+        {checking && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}{t(checking ? "checks.checking" : "checks.checkConnection")}
+      </Button><span role="status" data-testid="connection-check-result" className="sr-only">{checked && !checking ? checkFailed ? t("checks.checkFailed", { provider: nameInSentence(t, provider) }) : `${t("redesign.steps.checked")} · ${t(`words.${word}`)}` : ""}</span></div>
     </CardHeader>
-    <CardContent className="space-y-5">
-      {!isTool(provider) && <Section title={t("redesign.keys.title")} testId="provider-keys"><ul className="divide-y rounded-md border">
-        <KeyRow name={t("redesign.keys.deployment")} note={t("redesign.keys.deploymentNote")} detail={connection!.envVar} testId="key-deployment" tone={rowTone(word)} text={t(`redesign.keys.${keyState}`)} />
-        {localKeys && <KeyRow name={t("redesign.keys.local")} note={t("redesign.keys.localNote")} detail={LOCAL_API_KEY_NAMES[provider][0]} testId="key-local" tone={localKeys[provider] ? "ok" : "off"} text={t(localKeys[provider] ? "redesign.keys.found" : "redesign.keys.missing")}>
-          {!localKeys[provider] && <Steps testId="steps-local" intro={t("redesign.steps.localMissing", { siteFolder })} code={`${LOCAL_API_KEY_NAMES[provider][0]}=${KEY_EXAMPLES[provider]}`} line />}
-        </KeyRow>}
-      </ul></Section>}
-      <Section title={t("redesign.models")} testId="provider-models" action={lists && <ModelsCheck lists={lists} />}>
-        <ul className="divide-y rounded-md border">{models.map((model) => <li key={model.model} data-unavailable={model.unavailable ? "true" : undefined} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-          <span className={cn(model.unavailable && "text-muted-foreground opacity-60")}>{model.name ?? model.model}</span>
-          {knownModels && !knownModels.includes(model.model) ? <span className="shrink-0 rounded-sm border bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground">{t("redesign.modelCheck.new")}</span> : <ModelTag model={model} />}
-        </li>)}</ul>
-      </Section>
-      <Section title={t("redesign.usedBy")} testId="used-by">{usedBy.length ? <p className="text-sm"><span data-testid="used-by-names">{usedBy.join(", ")}</span> · <TabLink to="assistants" className={cn("text-xs", linkCls)}>{t("redesign.changeInAssistants")}</TabLink></p> : <p data-testid="used-by-names" className="text-sm text-muted-foreground">{t("redesign.none")}</p>}</Section>
+    <CardContent className="flex flex-col gap-6">
+      {!isTool(provider) && localKeys && <details data-testid="provider-keys" className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">{t("redesign.keys.title")}</summary><ul className="mt-2 divide-y">
+        <KeyRow name={t("redesign.keys.deployment")} note={t("redesign.keys.deploymentNote")} detail={connection?.envVar ?? provider} testId="key-deployment" tone={rowTone(word)} text={t(word === "notSetUp" ? "redesign.keys.missing" : "redesign.keys.found")} />
+        <KeyRow name={t("redesign.keys.local")} note={t("redesign.keys.localNote")} detail={LOCAL_API_KEY_NAMES[provider][0]} testId="key-local" tone={localKeys[provider] ? "ok" : "off"} text={t(localKeys[provider] ? "redesign.keys.found" : "redesign.keys.missing")}>
+          {!localKeys[provider] && <Steps testId="steps-local" intro={t("checks.localKeyInProject")} code={`${LOCAL_API_KEY_NAMES[provider][0]}=${KEY_EXAMPLES[provider]}`} line />}
+        </KeyRow>
+      </ul></details>}
+      {everConnected && <section aria-labelledby="provider-models-title" data-testid="provider-models" className={cn("flex flex-col gap-2 rounded-md", !ready && "bg-muted/30")}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="provider-models-title" className="text-sm font-medium">{t("redesign.models")}</h3>{lists && <ModelsCheck lists={{ ...lists, refreshing: lists.refreshing || checking, disabled: !ready }} />}</div>
+        {loading ? <p id="models-disabled-reason" role="status" data-testid="models-loading" className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />{t("checks.loadingModels")}</p>
+          : (!ready || !catalogReady) && <p id="models-disabled-reason" className="text-xs text-muted-foreground">{reason}{" "}<button type="button" className={linkCls} disabled={checking || lists?.refreshing} onClick={ready ? lists?.onRefresh : check}>{t(ready ? "checks.checkModels" : "checks.checkConnection")} · {nameOf(t, provider)}</button></p>}
+        {ready && !lists?.refreshing && listFailure && !isTool(provider) && <ProviderFailure provider={provider} details={{ state: "unreachable", issue: lists?.issue, statusCode: lists?.statusCode }} />}
+        {ready && !checking && !lists?.refreshing && listFailure && isTool(provider) && <p role="alert" className="text-sm" data-testid="local-model-error">{t("checks.localModelsFailed", { provider: nameInSentence(t, provider) })}</p>}
+        {ready && !checking && !lists?.refreshing && lists && (!isTool(provider) || localFacts?.modelCheck !== undefined) && <p role="status" data-testid="model-list-result" className="flex items-center gap-1 text-xs text-muted-foreground">{listFailure ? <CircleAlert className="size-3.5 text-destructive" aria-hidden /> : lists.justUpdated ? <CirclePlus className="size-3.5" aria-hidden /> : <CheckCircle2 className="size-3.5" aria-hidden />}{t(listFailure ? "checks.updateFailed" : lists.justUpdated ? "picker.updated" : "checks.upToDate")}</p>}
+        {lists?.at !== undefined && <p className="text-xs text-muted-foreground" data-testid="models-checked">{t("checks.lastUpdated", { date: checkedDate(lists.at, locale) })}</p>}
+        {!loading && <fieldset disabled={!ready || !catalogReady || checking || lists?.refreshing} aria-describedby={!ready || !catalogReady ? "models-disabled-reason" : undefined} className="flex min-w-0 flex-col gap-2 disabled:opacity-60">
+          {total !== undefined && <p data-testid="provider-model-count" className="text-xs text-muted-foreground">{t("picker.paneCount", { count: models.length, total })}</p>}
+          <div className="flex items-center gap-2 rounded-md border px-3"><Search aria-hidden className="size-4 shrink-0 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("picker.searchPlaceholder", {count: models.length})} placeholder={t("picker.searchPlaceholder", {count: models.length})} className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />{query && <button type="button" aria-label={t("picker.clearSearch")} title={t("picker.clearSearch")} onClick={() => setQuery("")} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden className="size-4" /></button>}</div>
+          <ul className="max-h-80 overflow-y-auto rounded-md border px-4" data-testid="provider-model-list">{shown.map((model) => <li key={model.model} className="flex min-h-12 items-center justify-between gap-3 border-b py-2 last:border-b-0"><span className="min-w-0 text-sm">{model.name}<span className="ml-2 inline-flex flex-wrap items-center gap-1"><FreeLabel model={model} />{isFreeModel(model) && <span className="sr-only">{t("picker.freeLimits")}</span>}<ModelTag model={model} />{isNewModel(model.releasedAt, now.getTime()) && <span className="rounded border bg-muted px-1 text-xs">{t("redesign.modelCheck.new")}</span>}</span></span><button type="button" aria-label={t(favourites.includes(model.model) ? "checks.removeFavourite" : "checks.addFavourite", {model: model.name})} aria-pressed={favourites.includes(model.model)} onClick={() => toggle(model.model)} className="shrink-0 rounded-md border p-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Star className={cn("size-4", favourites.includes(model.model) && "fill-current")} aria-hidden /></button></li>)}{matches.length === 0 && query.trim() !== "" && <li className="py-4 text-center text-sm text-muted-foreground">{t("picker.noneMatch", {query})}</li>}</ul>
+          {shown.length < matches.length && <p data-testid="provider-model-cap" className="text-xs text-muted-foreground">{t("picker.capped", { shown: shown.length, count: matches.length })}</p>}
+        </fieldset>}
+      </section>}
+      {usedBy.length > 0 && <Section title={t("redesign.usedBy")} testId="provider-used-by"><p data-testid="used-by" className="text-sm">{usedBy.join(" · ")} · <TabLink to="assistants" className={linkCls}>{t("redesign.changeInAssistants")}</TabLink></p></Section>}
     </CardContent>
   </Card>
 }
 
 // ---- Screen -----------------------------------------------------------------------------
 
+type ModelRows = FunctionReturnType<typeof api.cms.aiSettings.providerModels>
+const MENU_IDS: readonly LocalAssistant[] = [...SHOWN_ASSISTANT_IDS, "blockCreator"]
+
+/** Each card's menu rows from one provider list, in one pass. */
+function choicesByAssistant(rows: ModelRows | undefined): Partial<Record<LocalAssistant, Choice[]>> | undefined {
+  if (!rows) return undefined
+  const byAssistant: Partial<Record<LocalAssistant, Choice[]>> = {}
+  for (const row of rows) {
+    for (const id of MENU_IDS) {
+      const choice = row.assistantChoices ? row.assistantChoices[id] : row
+      if (choice) (byAssistant[id] ??= []).push(choice)
+    }
+  }
+  return byAssistant
+}
+
+type CheckedTool = Omit<LocalToolsData["tools"][number], "tool"> & {
+  menu: LocalToolsData["menus"][LocalToolEngine]
+  claudePlan?: ClaudePlan
+}
+type CheckedTools = Partial<Record<LocalToolEngine, CheckedTool>>
+
+function newestToolSnapshot(current: CheckedTool | undefined, incoming: CheckedTool): CheckedTool {
+  if (!current) return incoming
+  const revision = incoming.revision ?? -1
+  const acceptedRevision = current.revision ?? -1
+  if (revision > acceptedRevision || revision === acceptedRevision && (incoming.observedAt ?? -1) > (current.observedAt ?? -1)) return incoming
+  return current
+}
+
+/** Server observations and both explicit actions share the same revision fence. */
+function observeTools(current: CheckedTools, source: LocalToolsData | undefined): CheckedTools {
+  if (!source) return current
+  const next = { ...current }
+  for (const { tool, ...facts } of source.tools) {
+    next[tool] = newestToolSnapshot(current[tool], {
+      ...facts, checkedAt: facts.checkedAt, everConnected: facts.everConnected === true,
+      modelsReady: facts.modelsReady === true, genuine: facts.genuine === true, running: facts.running === true,
+      menu: source.menus[tool], ...(tool === "claude" ? { claudePlan: source.claudePlan } : {}),
+    })
+  }
+  return next
+}
+
 export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools, siteFolder }: { isLocal: boolean; localKeys?: LocalProviderKeyPresence; localTools?: LocalToolsData; siteFolder: string }) {
   const t = useTranslations("settings.aiScreen")
-  const common = useTranslations("settings.common")
-  const errors = useTranslations("common")
   const searchParams = useSearchParams()
-  const localTools = isLocal ? offeredTools : undefined
+  const [checkedTools, setCheckedTools] = useState<CheckedTools>(() => observeTools({}, offeredTools))
+  const [toolsSource, setToolsSource] = useState(offeredTools)
+  if (toolsSource !== offeredTools) { setToolsSource(offeredTools); setCheckedTools(current => observeTools(current, offeredTools)) }
+  const [checkingLocalModels, setCheckingLocalModels] = useState<Partial<Record<LocalToolEngine, boolean>>>({})
+  // Keep the winning complete snapshot, including its menu and discovery facts.
+  const acceptedTools = checkedTools
+  function acceptLocalCheck(tool: LocalToolEngine, incoming: CheckedTool) {
+    setCheckedTools(current => ({ ...current, [tool]: newestToolSnapshot(current[tool], incoming) }))
+  }
+  const localTools = isLocal && offeredTools ? { ...offeredTools, tools: offeredTools.tools.map((entry) => ({ ...entry, ...acceptedTools[entry.tool] })), menus: { claude: acceptedTools.claude?.menu ?? offeredTools.menus.claude, codex: acceptedTools.codex?.menu ?? offeredTools.menus.codex }, claudePlan: acceptedTools.claude ? acceptedTools.claude.claudePlan : offeredTools.claudePlan } : undefined
   const status = useQuery(api.cms.aiSettings.status, {})
+
   // The Block creator exists only in local development, where the server passes key presence.
   const keys = isLocal ? localKeys : undefined
   const creatorData = useQuery(api.cms.aiSettings.blockCreator, keys ? {} : "skip")
@@ -567,11 +675,50 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
   const [localDrafts, setLocalDrafts] = useState<LocalDrafts>({})
   const [savedLocal, setSavedLocal] = useState<LocalToolChoices>(() => localTools?.choices ?? {})
   const [saving, setSaving] = useState(false)
+  // "Saved" sits beside Save for two seconds, in the place of "Unsaved changes":
+  // a floating toast covered a card badge or a settings link (owner run, 2026-11-26).
+  const [saves, setSaves] = useState(0)
+  const [justSaved, setJustSaved] = useState(false)
+  useEffect(() => {
+    if (saves === 0) return
+    const timer = window.setTimeout(() => setJustSaved(false), 2000)
+    return () => window.clearTimeout(timer)
+  }, [saves])
   // Each list's own time when the owner last pressed Refresh (null: never
   // read), and whether that call is in flight.
   const [listsBefore, setListsBefore] = useState<Partial<Record<Provider, number | null>>>()
   const [knownModels, setKnownModels] = useState<Partial<Record<Provider, string[]>>>()
-  const [refreshing, setRefreshing] = useState(false)
+  const [refreshing, setRefreshing] = useState<Provider | null>(null)
+  const [savedThisVisit, setSavedThisVisit] = useState<LocalAssistant[]>([])
+  // One read per provider needed by the visible pane. Share it across cards;
+  // unshown provider panes never subscribe, and local choices need no API list.
+  const activeTab = searchParams.get("tab")
+  const pane = activeTab && Object.hasOwn(PROVIDER_OF, activeTab) ? PROVIDER_OF[activeTab as TabId] : undefined
+  const needed = new Set<Provider>()
+  if (pane && !isTool(pane)) needed.add(pane)
+  else if (!pane) {
+    for (const assistant of status?.assistants ?? []) {
+      const local = Object.hasOwn(localDrafts, assistant.id) ? localDrafts[assistant.id] : savedLocal[assistant.id]
+      const provider = drafts[assistant.id]?.tuple?.provider ?? drafts[assistant.id]?.provider ?? assistant.provider
+      // A provider that is not Ready offers no choice: its card shows the saved
+      // name from the status read, so the long list is not read (perf, 2026-11-26).
+      if (assistant.available && !local && status && statusWord(provider, status.connections, localTools) === "ready") needed.add(provider)
+    }
+    if (keys && creatorData && !(Object.hasOwn(localDrafts, "blockCreator") ? localDrafts.blockCreator : savedLocal.blockCreator)) needed.add(creatorDraft?.tuple?.provider ?? creatorDraft?.provider ?? creatorData.provider ?? creatorData.tuple?.provider ?? resolveBlockCreatorSelection(undefined, keys).provider ?? "anthropic")
+  }
+  const anthropicModels = useQuery(api.cms.aiSettings.providerModels, needed.has("anthropic") ? { provider: "anthropic" } : "skip")
+  const openaiModels = useQuery(api.cms.aiSettings.providerModels, needed.has("openai") ? { provider: "openai" } : "skip")
+  const openrouterModels = useQuery(api.cms.aiSettings.providerModels, needed.has("openrouter") ? { provider: "openrouter" } : "skip")
+  const providerModels = { anthropic: anthropicModels, openai: openaiModels, openrouter: openrouterModels }
+  // One pass per provider list, shared by every card (not one pass per card).
+  const choicesOf = { anthropic: choicesByAssistant(anthropicModels), openai: choicesByAssistant(openaiModels), openrouter: choicesByAssistant(openrouterModels) }
+  function menuChoices(id: LocalAssistant, facts: Record<Provider, Choice[]>) {
+    return Object.fromEntries(APIS.map((provider) => [provider, choicesOf[provider] ? choicesOf[provider]?.[id] ?? [] : facts[provider]])) as Record<Provider, Choice[]>
+  }
+  function menuDefaults(id: LocalAssistant, choices: Record<Provider, Choice[]>) {
+    const profile = id === "blockCreator" ? BLOCK_CREATOR_PROFILES[0] : ASSISTANT_PROFILES[id][0]
+    return Object.fromEntries(APIS.map((provider) => [provider, defaultTupleFor(provider, profile, choices[provider])])) as Assistant["defaults"]
+  }
   // null: the AI module is off; the route shows its own AI-off state.
   if (status === undefined || status === null || (keys && creatorData === undefined)) return null
 
@@ -582,8 +729,13 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
   const tab: Tab = requestedTab === "providers" ? (tools.length ? "claude-code" : "anthropic-api")
     : requestedProvider && (!isTool(requestedProvider) || localTools) ? requestedTab as TabId : "assistants"
 
-  const creator = keys && creatorData ? { data: creatorData, keys } : undefined
-  const assistants = status.assistants.filter((assistant) => assistant.available)
+  const creatorChoices = creatorData && menuChoices("blockCreator", creatorData.choices)
+  const creator = keys && creatorData && creatorChoices ? { data: { ...creatorData, choices: creatorChoices, defaults: menuDefaults("blockCreator", creatorChoices) }, keys } : undefined
+  const assistants = status.assistants.filter((assistant) => assistant.available).map((assistant) => {
+    const choices = menuChoices(assistant.id, assistant.choices)
+    const defaults = menuDefaults(assistant.id, choices)
+    return { ...assistant, choices, defaults, effective: assistant.usesDefault ? defaults[assistant.provider] ?? assistant.effective : assistant.effective }
+  })
   const word = (provider: RowProvider) => statusWord(provider, status.connections, localTools)
   const problem = (provider: RowProvider) => {
     const value = word(provider)
@@ -591,50 +743,95 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
   }
   const usable = (provider: RowProvider) => problem(provider) === undefined
   const creatorBase = creator && creatorBaseTuple(creator)
-  const localRoute = (id: LocalAssistant) => (localTools ? (Object.hasOwn(localDrafts, id) ? localDrafts[id] : savedLocal[id]) : undefined)
-  const setLocal = (id: LocalAssistant, choice: LocalToolChoice | null) => setLocalDrafts((current) => ({ ...current, [id]: choice }))
+  const localRoute = (id: LocalAssistant): LocalDraft | null | undefined => (localTools ? (Object.hasOwn(localDrafts, id) ? localDrafts[id] : savedLocal[id]) : undefined)
+  const setLocal = (id: LocalAssistant, choice: LocalDraft | null) => setLocalDrafts((current) => ({ ...current, [id]: choice }))
   const clearLocal = (id: LocalAssistant) => setLocalDrafts((current) => {
     const next = { ...current }
     delete next[id]
     return next
   })
-  /** Choosing a local tool restores its saved choice for this card, else the tool's default for it. */
+  /** Restore a saved choice, else wait for the accepted menu to fill this
+   *  card's tier. A running check must not fill from the previous menu. */
   const chooseTool = (id: LocalAssistant, tool: LocalToolEngine) => {
-    if (savedLocal[id]?.engine === tool) clearLocal(id)
-    else setLocal(id, { engine: tool, ...localTools!.menus[tool].defaults[id] })
+    // Leaving an API fill cancels its routing intent, preserving instructions.
+    // Otherwise that abandoned fill would keep Save disabled under a local route.
+    if (id === "blockCreator") {
+      setCreatorDraft((current) => current?.fill && !current.tuple ? { tuple: creatorBase, instructions: current.instructions } : current)
+    } else setDrafts((current) => {
+      const draft = current[id]
+      if (!draft?.fill || draft.tuple) return current
+      const next = { ...current }
+      if (draft.instructions !== undefined) next[id] = { instructions: draft.instructions }
+      else delete next[id]
+      return next
+    })
+    // A saved tool without a model is not a choice: it fills like a new one (review 10).
+    const saved = savedLocal[id]?.engine === tool ? savedLocal[id] : undefined
+    if (saved?.model) return clearLocal(id)
+    setLocal(id, { engine: tool, model: "", effort: "", ...(usable(tool) ? { fill: true } : {}) })
   }
   /** Leaving a local tool for an API service removes the saved local choice. */
   const leaveTool = (id: LocalAssistant) => (savedLocal[id] ? setLocal(id, null) : clearLocal(id))
   const lists = (provider: Provider): ListsUpdated => {
     const at = status.catalogSync?.[provider].lastSuccessAt
-    return { at, justUpdated: updatedSinceRefresh(at, listsBefore?.[provider]), refreshing, onRefresh: refreshLists }
+    const sync = status.catalogSync?.[provider]
+    return { at, justUpdated: updatedSinceRefresh(at, listsBefore?.[provider]) && (providerModels[provider] ?? []).some((model) => knownModels?.[provider] && !knownModels[provider]!.includes(model.model)), refreshing: refreshing === provider || sync?.status === "running", status: sync?.status, nextRefreshAt: sync?.nextRefreshAt, issue: sync?.issue, statusCode: sync?.statusCode, onRefresh: () => refreshLists(provider) }
+  }
+  const localLists = (tool: LocalToolEngine): ListsUpdated => {
+    const facts = localTools?.tools.find((entry) => entry.tool === tool)
+    const check = facts?.modelCheck
+    return {
+      at: facts?.lastSuccessAt === undefined ? check?.lastSuccessAt : Math.max(facts.lastSuccessAt, check?.lastSuccessAt ?? 0),
+      justUpdated: check?.result === "found",
+      status: check?.result === "failed" ? "failed" : undefined,
+      refreshing: checkingLocalModels[tool] === true || facts?.running === true,
+      nextRefreshAt: check?.nextRefreshAt,
+      onRefresh: () => refreshLocalModels(tool),
+    }
+  }
+  function refreshLocalModels(tool: LocalToolEngine) {
+    if (checkingLocalModels[tool]) return
+    setCheckingLocalModels((current) => ({ ...current, [tool]: true }))
+    void checkLocalToolModels(tool).then((result) => {
+      if (result.snapshot) acceptLocalCheck(tool, result.snapshot)
+      // The status probe gave no answer (or the tool is not usable): nothing
+      // was recorded, so say which check to run.
+      if (result.outcome === "unavailable") toast.error(t("recovery.check", { provider: nameOf(t, tool) }))
+      else if (!result.snapshot && result.outcome === "failed") toast.error(t("checks.localModelsFailed", { provider: nameOf(t, tool) }))
+    }).catch(() => toast.error(t("checks.localModelsFailed", { provider: nameOf(t, tool) }))).finally(() => {
+      setCheckingLocalModels((current) => ({ ...current, [tool]: false }))
+    })
   }
   const toolChoices = (assistant: LocalAssistant, apiChoices: Record<Provider, Choice[]>) => {
     const all: Partial<Record<RowProvider, Choice[]>> = { ...apiChoices }
     if (localTools) for (const tool of TOOLS) all[tool] = localChoices(localTools, tool)
     return { all, providers: [...tools, ...APIS] as RowProvider[], hasDefault: (p: LocalToolEngine) => Boolean(localTools?.menus[p].defaults[assistant]) }
   }
-  const shared = { problem, lists }
+  const shared = { problem, lists, totalModels: (provider: RowProvider) => isTool(provider) ? undefined : providerModels[provider]?.length,
+    textAndImageModels: (provider: RowProvider) => isTool(provider) ? undefined : providerModels[provider]?.filter((row) => row.textAndImage && row.selectable).length, modelPending: (provider: RowProvider) => isTool(provider) ? checkingLocalModels[provider] === true || localTools?.tools.find((entry) => entry.tool === provider)?.modelsReady === false || localTools?.tools.find((entry) => entry.tool === provider)?.running === true : status.catalogSync?.[provider].status === "running" || status.catalogSync?.[provider].ready === false, connectionCode: (provider: RowProvider) => (status.connections.find((entry) => entry.provider === provider) as ConnectionDetails | undefined)?.statusCode }
 
   // The call only schedules the reads: each list says "Updated" once its own
   // read succeeds (its lastSuccessAt moves past the one seen at the click),
   // else Refresh stays.
-  async function refreshLists() {
-    setKnownModels((current) => current ?? Object.fromEntries(APIS.map((provider) => [provider, paneModels(provider).map((model) => model.model)])))
-    setListsBefore(Object.fromEntries(APIS.map((p) => [p, status?.catalogSync?.[p].lastSuccessAt ?? null])))
-    setRefreshing(true)
+  async function refreshLists(provider: Provider) {
+    setKnownModels((current) => ({ ...current, [provider]: (providerModels[provider] ?? []).map((model) => model.model) }))
+    setListsBefore((current) => ({ ...current, [provider]: status?.catalogSync?.[provider].lastSuccessAt ?? null }))
+    setRefreshing(provider)
     try {
-      await refreshCatalogs({})
+      await refreshCatalogs({ provider })
     } catch (error) {
       // The existing deployment-wide five-minute limit keeps the provider's
       // last successful check time visible; it is not a new failure.
-      if (!isRateLimited(error)) toast.error(errors("error"))
+      if (!isRateLimited(error)) toast.error(t("checks.localModelsFailed", { provider: nameInSentence(t, provider) }))
     } finally {
-      setRefreshing(false)
+      setRefreshing(null)
     }
   }
 
   async function save() {
+    // The button and handler share the same all-card guard: never persist
+    // part of a provider-selection draft or clear its unresolved fill intent.
+    if (fillPending) return
     const pending = Object.entries(drafts) as [Assistant["id"], Draft][]
     const pendingCreator = creatorDraft
     const pendingLocal = localDrafts
@@ -643,7 +840,8 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
     try {
       for (const [id, draft] of pending) {
         const args: FunctionArgs<typeof api.cms.aiSettings.setAssistant> = { id }
-        if (draft.tuple.mode === "catalog") args.tuple = draft.tuple
+        if (draft.tuple?.mode === "catalog") args.tuple = draft.tuple
+        else if (draft.provider) args.provider = draft.provider
         if (draft.instructions !== undefined) args.instructions = draft.instructions
         await saveAssistant(args)
         setDrafts((current) => {
@@ -654,9 +852,10 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         })
       }
       if (pendingCreator) {
-        // setBlockCreator replaces the stored entry, so both values travel together.
+        // Omitted routing preserves the saved tuple without revalidating it.
         const args: FunctionArgs<typeof api.cms.aiSettings.setBlockCreator> = {}
-        if (pendingCreator.tuple.mode === "catalog") args.tuple = pendingCreator.tuple
+        if (pendingCreator.tuple?.mode === "catalog") args.tuple = pendingCreator.tuple
+        else if (pendingCreator.provider) args.provider = pendingCreator.provider
         if (pendingCreator.instructions.trim() !== "") args.instructions = pendingCreator.instructions
         await saveCreator(args)
         setCreatorDraft((current) => (current === pendingCreator ? undefined : current))
@@ -666,109 +865,164 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         setSavedLocal(await saveLocal(pendingLocal))
         setLocalDrafts((current) => (current === pendingLocal ? {} : current))
       }
-      toast.success(t("saved"))
+      setSavedThisVisit((current) => [...new Set([...current, ...pending.map(([id]) => id), ...(pendingCreator ? ["blockCreator" as const] : []), ...Object.keys(pendingLocal) as LocalAssistant[]])])
+      setJustSaved(true)
+      setSaves((current) => current + 1)
     } catch {
-      toast.error(common("failedSave"))
+      toast.error(t("saveFailed"))
     } finally {
       setSaving(false)
     }
   }
 
+  // Review 10: a card's first model comes from the provider's live list, never
+  // from the status read's short list. Choosing the provider marks the draft
+  // `fill`; once that list is read and not refreshing, a draft still without a
+  // model takes its tier's model. The list arrives as a query result, not an
+  // event, so this adjusts state while rendering (react.dev, "You Might Not
+  // Need an Effect"); the condition clears itself.
+  const listReady = (p: Provider) => providerModels[p] !== undefined && !shared.modelPending(p)
+  const fills = assistants.flatMap(({ id, choices }) => {
+    const draft = drafts[id]
+    return draft?.fill && draft.provider && !draft.tuple && !localRoute(id) && listReady(draft.provider) ? [{ id, tuple: firstTuple(draft.provider, id, choices[draft.provider] ?? []) }] : []
+  })
+  if (fills.length > 0) setDrafts((current) => {
+    const next = { ...current }
+    for (const { id, tuple } of fills) if (next[id]?.fill && !next[id].tuple) next[id] = { ...next[id], fill: false, tuple }
+    return next
+  })
+  if (creator && creatorDraft?.fill && creatorDraft.provider && !creatorDraft.tuple && !localRoute("blockCreator") && listReady(creatorDraft.provider)) {
+    const tuple = firstTuple(creatorDraft.provider, "blockCreator", creator.data.choices[creatorDraft.provider] ?? [])
+    setCreatorDraft((current) => current?.fill && !current.tuple ? { ...current, fill: false, tuple } : current)
+  }
+  // The same render-time adjustment for local menus: only the accepted snapshot
+  // after checking/running ends may fill. Consume even an empty result once;
+  // an explicit owner choice replaces the draft and therefore cancels its fill.
+  if (localTools) {
+    const localFills = (Object.entries(localDrafts) as [LocalAssistant, LocalDraft | null][]).flatMap(([id, draft]) =>
+      draft?.fill && !draft.model && toolReady(localTools, draft.engine) && !shared.modelPending(draft.engine)
+        ? [{ id, first: defaultModelFor(draft.engine, ASSISTANT_TIER[id], localChoices(localTools, draft.engine)) }] : [])
+    if (localFills.length > 0) setLocalDrafts((current) => {
+      const next = { ...current }
+      for (const { id, first } of localFills) {
+        const draft = next[id]
+        if (draft?.fill && !draft.model) next[id] = first?.effort ? { engine: draft.engine, model: first.choice.model, effort: first.effort } : { engine: draft.engine, model: "", effort: "" }
+      }
+      return next
+    })
+  }
+
   // ---- The cards' data
   const cards = assistants.map((assistant) => {
     const { id } = assistant
-    const draft = drafts[id] ?? { tuple: assistant.effective, instructions: assistant.instructions }
+    // Only an explicit model/provider/effort edit supplies a tuple to Save.
+    // An instructions draft must not freeze and later persist an app default.
+    const draft: Draft = drafts[id] ?? { instructions: assistant.instructions }
     const local = localRoute(id)
-    const route: RowTuple = local ? localTuple(local) : draft.tuple
+    const route: RowTuple = local ? localTuple(local) : draft.tuple ?? (draft.provider ? { mode: "catalog", provider: draft.provider, model: "" } : assistant.effective)
     const set = (patch: Partial<Draft>) => setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? draft), ...patch } }))
-    const { all, providers, hasDefault } = toolChoices(id, assistant.choices)
+    const { all, providers } = toolChoices(id, assistant.choices)
     return (
-      <AssistantCard key={id} id={id} title={t(`tasks.${id}.title`)} summary={t(`tasks.${id}.summary`)} route={route} choices={all} providers={providers} {...shared}
+      <AssistantCard key={id} id={id} title={t(`tasks.${id}.title`)} summary={t(`tasks.${id}.summary`)} route={route} providerRequired={!local && !draft.provider && !draft.tuple && assistant.providerRequired === true}
+        saved={savedLocal[id] && localTools ? { route: localTuple(savedLocal[id]!), providerRequired: false } : { route: assistant.effective, providerRequired: assistant.providerRequired === true }} savedModelName={route.provider === assistant.effective.provider && route.model === assistant.effective.model ? assistant.effectiveName : undefined} choices={all} providers={providers} {...shared}
         // With the local tools (this computer), an API service stays selectable without a key, so the owner can leave a tool.
-        optionDisabled={(p) => isTool(p) ? !usable(p) || !hasDefault(p) : tools.length > 0 ? !assistant.defaults[p] : !usable(p) || !assistant.defaults[p]}
-        selectDisabled={tools.length === 0 && !APIS.some(usable)}
+        selectDisabled={false}
+        fillPending={Boolean(local?.fill || draft.fill && !draft.tuple)}
         onProvider={(p) => {
           if (isTool(p)) return chooseTool(id, p)
           leaveTool(id)
           // The saved choice for this service, else the assistant's default for it.
-          if (p === assistant.effective.provider) {
+          // A saved provider without a model is not a choice: it fills like a new one.
+          if (p === assistant.effective.provider && !assistant.providerRequired && (assistant.effective.model || !usable(p))) {
             if (drafts[id]) set({ tuple: assistant.effective })
-          } else set({ tuple: assistant.defaults[p]! })
+          } else set({ provider: p, tuple: undefined, fill: usable(p) })
         }}
         onRoute={(next) => next.mode === "local" ? setLocal(id, { engine: next.provider, model: next.model, effort: next.reasoning.effort }) : set({ tuple: next })}
-        effortLocked={id === "translation"}
+        effortLocked={false}
         instructions={<Instructions id={id} value={draft.instructions ?? t(`tasks.${id}.prompt`)} onChange={(instructions) => set({ instructions })}
           onReset={draft.instructions !== undefined ? () => set({ instructions: undefined }) : undefined} />} />
     )
   })
 
-  if (creator && creatorBase) {
+  if (creator) {
     const { data, keys: fileKeys } = creator
     const local = localRoute("blockCreator")
     const instructions = creatorDraft ? creatorDraft.instructions : data.instructions ?? ""
     const apiTuple = creatorDraft?.tuple ?? creatorBase
-    const route: RowTuple = local ? localTuple(local) : apiTuple
-    const set = (patch: Partial<CreatorDraft>) => setCreatorDraft((current) => ({ tuple: apiTuple, instructions, ...current, ...patch }))
-    const { all, providers, hasDefault } = toolChoices("blockCreator", data.choices)
+    const route: RowTuple = local ? localTuple(local) : creatorDraft?.provider && !creatorDraft.tuple ? { mode: "catalog", provider: creatorDraft.provider, model: "" } : apiTuple ?? { mode: "catalog", provider: "anthropic", model: "" }
+    const set = (patch: Partial<CreatorDraft>) => setCreatorDraft((current) => ({ instructions, ...current, ...patch }))
+    const { all, providers } = toolChoices("blockCreator", data.choices)
+    const savedRoute: RowTuple = savedLocal.blockCreator && localTools ? localTuple(savedLocal.blockCreator) : creatorBase ?? { mode: "catalog", provider: "anthropic", model: "" }
     cards.push(
-      <AssistantCard key="blockCreator" id="blockCreator" title={t("blockCreator.title")} summary={t("blockCreator.summary")} route={route} choices={all} providers={providers} {...shared}
+      <AssistantCard key="blockCreator" id="blockCreator" title={t("blockCreator.title")} summary={t("blockCreator.summary")} route={route} providerRequired={!local && !creatorDraft?.provider && !creatorDraft?.tuple && !data.provider && !data.tuple}
+        saved={{ route: savedRoute, providerRequired: !(savedLocal.blockCreator && localTools) && !data.provider && !data.tuple,
+          localKeyMissing: Boolean(((savedLocal.blockCreator && localTools) || data.provider || data.tuple) && !isTool(savedRoute.provider) && !fileKeys[savedRoute.provider as Provider] && !problem(savedRoute.provider)) }} savedModelName={data.catalog?.find((entry) => entry.provider === route.provider && entry.model === route.model)?.name} choices={all} providers={providers} {...shared}
         // The Block creator runs on its own .env.local key, not the Convex one: an API key's word follows that file.
         // Nothing records a refused file key, so it has no Invalid key.
-        problem={(p) => isTool(p) ? problem(p) : fileKeys[p] ? undefined : "notSetUp"}
-        optionDisabled={(p) => isTool(p) ? !toolReady(localTools, p) || !hasDefault(p) : data.defaults[p] === null}
+        localKeyMissing={Boolean((local || creatorDraft?.provider || creatorDraft?.tuple || data.provider || data.tuple) && !isTool(route.provider) && !fileKeys[route.provider as Provider] && !problem(route.provider))}
+        problem={(p) => isTool(p) ? problem(p) : fileKeys[p] ? problem(p) : "notSetUp"}
         selectDisabled={false}
+        fillPending={Boolean(local?.fill || creatorDraft?.fill && !creatorDraft.tuple)}
         onProvider={(p) => {
           if (isTool(p)) return chooseTool("blockCreator", p)
           leaveTool("blockCreator")
-          if (p === creatorBase.provider) {
+          if (creatorBase && p === creatorBase.provider && (creatorBase.model || !(fileKeys[p] && usable(p)))) {
             if (creatorDraft) set({ tuple: creatorBase })
-          } else set({ tuple: data.defaults[p]! })
+          } else set({ provider: p, tuple: undefined, fill: Boolean(fileKeys[p] && usable(p)) })
         }}
         onRoute={(next) => next.mode === "local" ? setLocal("blockCreator", { engine: next.provider, model: next.model, effort: next.reasoning.effort }) : set({ tuple: next })}
         effortLocked={false}
-        instructions={<Instructions id="blockCreator" value={instructions} placeholder={t("blockCreator.prompt")} onChange={(value) => set({ instructions: value })}
+        // Empty means no instructions; a greyed default sentence read as a
+        // disabled field (owner run, 2026-11-26) and is never sent.
+        instructions={<Instructions id="blockCreator" value={instructions} onChange={(value) => set({ instructions: value })}
           onReset={instructions !== "" ? () => set({ instructions: "" }) : undefined} />} />
     )
   }
 
   const dirty = assistants.some((assistant) => drafts[assistant.id] !== undefined) || creatorDraft !== undefined || Object.keys(localDrafts).length > 0
-  const savedAssistants = assistants.map((assistant) => [t(`tasks.${assistant.id}.title`), localTools && savedLocal[assistant.id] ? savedLocal[assistant.id]!.engine : assistant.effective.provider] as [string, RowProvider])
+  const fillPending = Object.values(drafts).some((draft) => draft?.fill && !draft.tuple)
+    || Boolean(creatorDraft?.fill && !creatorDraft.tuple) || Object.values(localDrafts).some((draft) => draft?.fill)
+  const savedAssistants = assistants.filter((assistant) => (!assistant.providerRequired && (savedThisVisit.includes(assistant.id) || assistant.saved)) || savedLocal[assistant.id]).map((assistant) => [t(`tasks.${assistant.id}.title`), localTools && savedLocal[assistant.id] ? savedLocal[assistant.id]!.engine : assistant.effective.provider] as [string, RowProvider])
   const savedProvider: [string, RowProvider | undefined][] = [
     ...savedAssistants,
-    ...(creator ? [[t("blockCreator.title"), (localTools && savedLocal.blockCreator?.engine) || creatorBase?.provider] as [string, RowProvider | undefined]] : []),
+    ...(creator && (savedThisVisit.includes("blockCreator") || (creator.data as CreatorData & {saved?: boolean}).saved || savedLocal.blockCreator) ? [[t("blockCreator.title"), (localTools && savedLocal.blockCreator?.engine) || creatorBase?.provider] as [string, RowProvider | undefined]] : []),
   ]
+  const lastConnectedProvider = status.connections.find(connection => (connection as ConnectionDetails).everConnected)?.provider
   const paneProvider = tab === "assistants" ? undefined : PROVIDER_OF[tab]
   const paneModels = (provider: RowProvider): Choice[] => {
     if (isTool(provider)) return localChoices(localTools!, provider)
+    if (providerModels[provider]) return providerModels[provider]!
     const seen = new Map<string, Choice>()
     for (const list of [...assistants.map((assistant) => assistant.choices[provider]), creator?.data.choices[provider] ?? []])
       for (const model of list) if (!seen.has(model.model)) seen.set(model.model, model)
     return [...seen.values()]
   }
-  // As in the approved prototype, the page badge names keys needed by the
-  // saved assistant routes. Local routes and the Block creator are excluded.
-  const neededApis = savedAssistants.map(([, provider]) => provider).filter((provider): provider is Provider => !isTool(provider))
-  const refused = neededApis.find((provider) => word(provider) === "invalidKey")
-  const missing = neededApis.some((provider) => word(provider) === "notSetUp")
-  const pageText = refused ? t("refusedCard", { provider: nameOf(t, refused) }) : missing ? t("missingCard") : t("active")
   return (
-    <section aria-labelledby="ai-title" aria-describedby="ai-description" className="space-y-6">
-      <div>
-        <div className="flex flex-wrap items-center gap-2"><h1 id="ai-title" className="text-2xl font-semibold">{t("title")}</h1><StatusBadge tone={refused ? "bad" : missing ? "warn" : "ok"} text={pageText} testId="ai-page-status" /></div>
+    <section aria-labelledby="ai-title" aria-describedby="ai-description" className="flex h-[calc(100dvh-3rem)] min-h-0 flex-col gap-6">
+      {/* As in PageEditor, identity and actions have separate rows. The action
+          row stays clear of the shared fixed development-instance chip. */}
+      <header data-testid="ai-header" className="flex shrink-0 flex-col items-stretch gap-3 border-b bg-background pb-3">
+        <h1 id="ai-title" className="text-2xl font-semibold">{t("title")}</h1>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {dirty && !saving && <span id="ai-unsaved" data-testid="ai-unsaved" className="text-xs text-amber-600">{t("unsavedChanges")}</span>}
+          <span role="status" data-testid="ai-saved" className="inline-flex items-center gap-1 text-xs text-muted-foreground">{justSaved && !dirty ? <><Check aria-hidden className="size-3.5" />{t("saved")}</> : ""}</span>
+          <Button disabled={!dirty || saving || fillPending} aria-describedby={dirty && !saving ? "ai-unsaved" : undefined} onClick={save}><Check aria-hidden /> {t("save")}</Button>
+        </div>
         <Description id="ai-description">{t("description")}</Description>
-      </div>
-      <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-0">
+      </header>
+      <div data-testid="ai-scroller" className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto pb-20 lg:flex-row lg:gap-0">
         <Rail tab={tab} tools={tools} word={word} />
         <div className="min-w-0 flex-1 lg:pl-6" data-testid="ai-pane">
           {paneProvider ? (
             <ProviderPane key={paneProvider} provider={paneProvider} status={status} localTools={localTools} localKeys={keys} models={paneModels(paneProvider)}
               usedBy={savedProvider.filter(([, provider]) => provider === paneProvider).map(([name]) => name)}
-              lists={isTool(paneProvider) ? undefined : lists(paneProvider)} knownModels={isTool(paneProvider) ? undefined : knownModels?.[paneProvider]} siteFolder={siteFolder} />
+              lists={isTool(paneProvider) ? localLists(paneProvider) : lists(paneProvider)} knownModels={isTool(paneProvider) ? undefined : knownModels?.[paneProvider]} siteFolder={siteFolder} onLocalChecked={acceptLocalCheck} />
           ) : (
             <section aria-label={t("rail.assistants")} aria-describedby="assistants-description" className="space-y-4" data-testid="assistants">
               <Description id="assistants-description">{t(isLocal ? "assistantsLocal" : "assistantsLive")}</Description>
+              {lastConnectedProvider && ![...tools, ...APIS].some(usable) && <p className="text-sm text-muted-foreground" data-testid="no-provider-connected">{t("checks.noneConnected")}{" "}<TabLink to={TAB_OF[lastConnectedProvider]} className={linkCls}>{t("checks.fixIn", { provider: nameOf(t, lastConnectedProvider) })}</TabLink></p>}
               {cards}
-              <div className="flex justify-end border-t pt-4"><Button disabled={!dirty || saving} onClick={save}><Check /> {t("save")}</Button></div>
+
             </section>
           )}
         </div>
@@ -777,10 +1031,11 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
   )
 }
 
-/** "" means no instructions: the default text is only a placeholder and is never sent. */
-type CreatorDraft = { tuple: Tuple; instructions: string }
+/** "" means no instructions. */
+type CreatorDraft = { tuple?: Tuple; provider?: Provider; instructions: string; fill?: boolean }
 /** `undefined`: unchanged; `null`: the assistant goes back to its API service. */
-type LocalDrafts = Partial<Record<LocalAssistant, LocalToolChoice | null>>
+type LocalDraft = LocalToolChoice & { fill?: boolean }
+type LocalDrafts = Partial<Record<LocalAssistant, LocalDraft | null>>
 
 export function AiSettingsRoute({ isLocal, localKeys, localTools, siteFolder }: { isLocal: boolean; localKeys?: LocalProviderKeyPresence; localTools?: LocalToolsData; siteFolder: string }) {
   const t = useTranslations("settings.aiScreen")

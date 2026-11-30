@@ -17,7 +17,7 @@ import {
 
 describe("system-owned-fields", () => {
   it("covers title/metaTitle/metaDescription — every registered localized panel", () => {
-    for (const key of ["title", "metaTitle", "metaDescription"]) {
+    for (const key of ["title", "heading", "metaTitle", "metaDescription"]) {
       expect(isSystemOwnedLocalizedField(key)).toBe(true)
     }
     expect(isSystemOwnedLocalizedField("roleTitle")).toBe(false)

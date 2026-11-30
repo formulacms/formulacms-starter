@@ -37,7 +37,6 @@ const ERROR_CODES: ReadonlyArray<readonly [string, LanguagesErrorKey]> = [
   ["DEFAULT_MIGRATION_SUPERSEDED", "stale"],
   ["LANGUAGE_OPERATION_REQUIRES_SNAPSHOT_AUTHORITY", "notReady"],
   ["LOCALE_NOT_ENABLED", "notLastExtra"],
-  ["LOCALE_IS_DEFAULT", "notLastExtra"],
   ["DEFAULT_MIGRATION_MENU_TEXT_MISSING", "menuText"],
   ["DEFAULT_MIGRATION_ROUTE_PATH_TOO_LONG", "addressTooLong"],
   ["LOCALE_ALREADY_ENABLED", "alreadyAdded"],
@@ -49,8 +48,35 @@ const ERROR_CODES: ReadonlyArray<readonly [string, LanguagesErrorKey]> = [
   ["SITE_LANGUAGE_AUTHORITY_INVALID", "invalid"],
 ]
 
-export function languagesErrorMessage(t: Translate, error: unknown): string {
+export function languageMessageValues(locale: string, adminLocale: string) {
+  return {
+    locale,
+    language: new Intl.DisplayNames([adminLocale], { type: "language" }).of(locale) ?? locale,
+  }
+}
+
+/** Per-language phrases keep French articles correct without string surgery. */
+export function removalMessageValues(t: Translate, locale: string, adminLocale: string) {
+  const values = languageMessageValues(locale, adminLocale)
+  const supportKey = `remove.support.${locale}` as Parameters<Translate>[0]
+  const publicationKey = `remove.publicationLanguage.${locale}` as Parameters<Translate>[0]
+  return {
+    ...values,
+    support: t.has(supportKey) ? t(supportKey) : t("remove.support.other", values),
+    publicationLanguage: t.has(publicationKey) ? t(publicationKey) : t("remove.publicationLanguage.other", values),
+  }
+}
+
+export function languagesErrorMessage(
+  t: Translate,
+  error: unknown,
+  language?: ReturnType<typeof removalMessageValues>
+): string {
   const code = errorCode(error) ?? ""
+  if (code.includes("LOCALE_IS_DEFAULT")) return t("list.removeDefaultFirst")
+  if (code.includes("LANGUAGE_LOCALE_OBLIGATIONS_PRESENT") && language) {
+    return t("errors.removalScheduledWork", language)
+  }
   const match = ERROR_CODES.find(([fragment]) => code.includes(fragment))
   return t(`errors.${match ? match[1] : "generic"}`)
 }
@@ -59,7 +85,7 @@ export function languagesErrorMessage(t: Translate, error: unknown): string {
 export function isLanguageDomainRefusal(error: unknown): boolean {
   const code = errorCode(error)
   return (
-    code !== null && ERROR_CODES.some(([fragment]) => code.includes(fragment))
+    code !== null && (code.includes("LOCALE_IS_DEFAULT") || ERROR_CODES.some(([fragment]) => code.includes(fragment)))
   )
 }
 

@@ -10,9 +10,6 @@ import {
   blockAuthoringContractState,
 } from "../lib/blocks/authoringState"
 import { REGISTERED_BLOCK_TYPES } from "../lib/blocks"
-// @starter-projection:hero-presentations:start
-import { HERO_PRESENTATION_DEFINITIONS } from "../lib/blocks/heroPresentationDefinitions"
-// @starter-projection:hero-presentations:end
 import {
   readEffectiveBlockPresentationCatalog,
   readBlockPresentationCatalog,
@@ -22,10 +19,6 @@ import {
   BLOCK_PRESENTATION_CATALOG_VERSION,
 } from "../lib/blocks/presentations"
 import { hasOwnedBlockPresentationRenderer } from "../lib/blocks/presentationRendererInventory"
-
-// @starter-projection:hero-presentations:start
-const registeredBlockTypes: readonly string[] = REGISTERED_BLOCK_TYPES
-// @starter-projection:hero-presentations:end
 
 const presentationFields = {
   label: v.string(),
@@ -45,26 +38,11 @@ const presentationCatalogValidator = v.object({
   installedTypes: v.array(v.string()),
   contractDigests: v.record(v.string(), v.string()),
   entries: v.array(
-    v.union(
-      v.object({
-        ...presentationFields,
-        type: v.union(...REGISTERED_BLOCK_TYPES.map((type) => v.literal(type))),
-        id: v.literal("default"),
-      }),
-      // @starter-projection:hero-presentations:start
-      ...(registeredBlockTypes.includes("hero-with-image")
-        ? [
-            v.object({
-              ...presentationFields,
-              type: v.literal("hero-with-image"),
-              id: v.union(
-                ...HERO_PRESENTATION_DEFINITIONS.map(({ id }) => v.literal(id))
-              ),
-            }),
-          ]
-        : [])
-      // @starter-projection:hero-presentations:end
-    )
+    v.object({
+      ...presentationFields,
+      type: v.union(...REGISTERED_BLOCK_TYPES.map((type) => v.literal(type))),
+      id: v.string(),
+    })
   ),
 })
 
