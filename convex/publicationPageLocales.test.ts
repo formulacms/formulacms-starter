@@ -40,7 +40,7 @@ async function fixture() {
 
 function createPage(owner: Owner, slug: string, locales: string[]) {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: `T ${slug}`,
@@ -247,12 +247,12 @@ describe("per-language page states", () => {
     expect(edit2?.publication?.locales).toEqual(inArchive.locales)
   })
 
-  test("listSummaries still returns its existing shape", async () => {
+  test("listSummaries adds livePaths while preserving its existing shape", async () => {
     const { owner } = await fixture()
     const pageId = await createPage(owner, "about", ["en"])
     const rows = await owner.query(api.cms.pages.listSummaries, {})
     const found = rows.find((r) => r._id === pageId)
-    expect(found).toMatchObject({ slug: "about", status: "draft" })
+    expect(found).toMatchObject({ slug: "about", status: "draft", livePaths: {} })
     expect(found).not.toHaveProperty("locales")
   })
 })
@@ -465,7 +465,7 @@ describe("home page lifecycle guard", () => {
     }
   })
 
-  test("a non-home Landing page can still be unpublished, archived and trashed", async () => {
+  test("a non-home Page can still be unpublished, archived and trashed", async () => {
     const { owner } = await fixture()
     const other = await createPage(owner, "other", ["en"])
     const published = await publish(owner, other, "en")
@@ -487,4 +487,140 @@ describe("home page lifecycle guard", () => {
       })
     ).resolves.toMatchObject({ pageId: other })
   })
+})
+
+describe("PR1 reachable live paths", () => {
+  test.each(["en", "fr"])("%s live path stays published through pending changes and clears on withdrawal", async (locale) => {
+    const { owner } = await fixture(), id = await createPage(owner, "about", ["en", "fr"])
+    const read = async () => {
+      const edit = (await owner.query(api.cms.pages.getForEdit, { id, liveLocale: locale }))!
+      const summary = (await owner.query(api.cms.pages.listSummaries, {})).find((r) => r._id === id)!
+      const picker = (await owner.query(api.cms.pages.listLinkablePages, { locale })).find((r) => r._id === id)!
+      return { entry: byLocale(edit.publication!.locales, locale)!, summary, picker }
+    }
+    expect((await read()).entry).not.toHaveProperty("livePath")
+    expect((await read()).summary).toHaveProperty("livePaths", {})
+    const published = await publish(owner, id, locale)
+    const live = await read()
+    expect(live.entry).toHaveProperty("livePath", "/about")
+    expect(live.summary).toHaveProperty("livePaths", { [locale]: "/about" })
+    expect(live.picker).toHaveProperty("livePaths", { [locale]: "/about" })
+    await owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: id, expectedLifecycleGeneration: 1,
+      localized: { locale, slug: "pending", expectedGeneration: 1, draft: { pageType: "page", localized: { title: "Pending" }, blocks: [] } },
+    })
+    expect((await read()).entry).toMatchObject({ path: "/about", livePath: "/about" })
+    await owner.mutation(api.cms.publication.withdrawLocale, {
+      pageId: id, locale, expectedSnapshotId: published.snapshotId, expectedPublicGeneration: 1, expectedLifecycleGeneration: 1,
+    })
+    const withdrawn = await read()
+    expect(withdrawn.entry).not.toHaveProperty("livePath")
+    expect(withdrawn.summary).toHaveProperty("livePaths", {})
+    expect(withdrawn.picker).toHaveProperty("livePaths", {})
+  })
+  test.each(["archived", "disabled", "hidden", "invalid-route", "invalid-generation"] as const)("%s uses full reachability in the editor and the approved cheap list predicate", async (state) => {
+    const { t, owner } = await fixture(), id = await createPage(owner, "about", ["en", "fr"])
+    await publish(owner, id, "fr")
+    if (state === "archived") await owner.mutation(api.cms.publication.archivePage, { pageId: id, expectedLifecycleGeneration: 1 })
+    else await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").unique())!
+      if (state === "disabled") await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en"] })
+      if (state === "hidden") await ctx.db.patch("siteSettings", settings._id, { untranslatedContentTypes: [{ pageType: "page", locale: "en" }] })
+      if (state === "invalid-route" || state === "invalid-generation") {
+        const published = (await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", id).eq("locale", "fr")).unique())!
+        await ctx.db.patch("pageLocalePublicationStates", published._id, state === "invalid-route"
+          ? { currentPath: "/not-the-snapshot-route" }
+          : { publicGeneration: published.publicGeneration + 1 })
+      }
+    })
+    const edit = (await owner.query(api.cms.pages.getForEdit, { id, liveLocale: "fr" }))!
+    expect(byLocale(edit.publication!.locales, "fr")).not.toHaveProperty("livePath")
+    const listPaths = state === "hidden" || state === "invalid-generation" ? { fr: "/about" }
+      : state === "invalid-route" ? { fr: "/not-the-snapshot-route" } : {}
+    expect((await owner.query(api.cms.pages.listSummaries, {})).find((r) => r._id === id)).toHaveProperty("livePaths", listPaths)
+    const picker = (await owner.query(api.cms.pages.listLinkablePages, { locale: "fr" })).find((r) => r._id === id)
+    // Lists intentionally use current snapshot + own lifecycle + enabled language.
+    if (state === "archived") expect(picker).toBeUndefined()
+    else expect(picker).toHaveProperty("livePaths", listPaths)
+  })
+  test("published home paths are unprefixed / in both languages", async () => {
+    const { owner, homeId } = await fixture()
+    for (const locale of ["en", "fr"]) await publish(owner, homeId, locale)
+    for (const locale of ["en", "fr"]) {
+      const edit = (await owner.query(api.cms.pages.getForEdit, { id: homeId, liveLocale: locale }))!
+      expect(byLocale(edit.publication!.locales, locale)).toHaveProperty("livePath", "/")
+    }
+    expect((await owner.query(api.cms.pages.listSummaries, {})).find((r) => r._id === homeId)).toHaveProperty("livePaths", { en: "/", fr: "/" })
+  })
+  test.each(["archive", "hidden"] as const)("%s ancestry suppresses only the edited URL; list paths retain their cheaper meaning", async (state) => {
+    const { t, owner } = await fixture()
+    const parent = await createPage(owner, "parent", ["en", "fr"])
+    await publish(owner, parent, "fr")
+    const child = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", slug: "child", parentId: parent, title: "Child",
+      content: { fr: { title: "Child", blocks: [] } },
+    })
+    await publish(owner, child, "fr")
+    expect(byLocale((await owner.query(api.cms.pages.getForEdit, { id: child, liveLocale: "fr" }))!.publication!.locales, "fr")).toHaveProperty("livePath", "/parent/child")
+    await owner.mutation(api.cms.publication.saveEditorDraft, { pageId: child, expectedLifecycleGeneration: 1, shared: { expectedGeneration: 1, clearParent: true } })
+    if (state === "archive") await owner.mutation(api.cms.publication.archivePage, { pageId: parent, expectedLifecycleGeneration: 1 })
+    else await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").unique())!
+      await ctx.db.patch("siteSettings", settings._id, { untranslatedContentTypes: [{ pageType: "page", locale: "en" }] })
+    })
+    const edit = (await owner.query(api.cms.pages.getForEdit, { id: child, liveLocale: "fr" }))!
+    expect(byLocale(edit.publication!.locales, "fr")).not.toHaveProperty("livePath")
+    expect((await owner.query(api.cms.pages.listSummaries, {})).find((r) => r._id === child)).toHaveProperty("livePaths", { fr: "/parent/child" })
+    expect((await owner.query(api.cms.pages.listLinkablePages, { locale: "fr" })).find((r) => r._id === child)).toHaveProperty("livePaths", { fr: "/parent/child" })
+  })
+})
+
+test("PR1 list live paths add no reads after the caller supplied lifecycle, settings and locale rows", async () => {
+  const { t, owner } = await fixture()
+  const id = await createPage(owner, "about", ["en", "fr"])
+  for (const locale of ["en", "fr"]) await publish(owner, id, locale)
+  const { projectAdminPageLocales } = await import("./cms/publication")
+  await t.run(async (ctx) => {
+    const localeStates = await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId", (q) => q.eq("pageId", id)).collect()
+    const query = vi.spyOn(ctx.db, "query")
+    const get = vi.spyOn(ctx.db, "get")
+    try {
+      const locales = await projectAdminPageLocales(ctx, {
+        page: { _id: id, pageType: "page" }, lifecycleState: "active",
+        enabledLocales: ["en", "fr"], localeStates, sources: new Map(),
+      })
+      expect(locales.map((row) => row.livePath)).toEqual(["/about", "/about"])
+      expect(query).not.toHaveBeenCalled()
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      query.mockRestore()
+      get.mockRestore()
+    }
+  })
+})
+
+
+test("PR1 getForEdit defaults to cheap paths and verifies only the explicitly selected liveLocale", async () => {
+  const { t, owner } = await fixture()
+  const id = await createPage(owner, "about", ["en", "fr"])
+  for (const locale of ["en", "fr"]) await publish(owner, id, locale)
+  await t.run(async (ctx) => {
+    const settings = (await ctx.db.query("siteSettings").unique())!
+    await ctx.db.patch("siteSettings", settings._id, {
+      untranslatedContentTypes: [{ pageType: "page", locale: "en" }],
+    })
+  })
+  const read = (liveLocale?: string) => owner.query(api.cms.pages.getForEdit, {
+    id, ...(liveLocale === undefined ? {} : { liveLocale }),
+  })
+  const ordinary = (await read())!
+  expect(byLocale(ordinary.publication!.locales, "en")).toHaveProperty("livePath", "/about")
+  expect(byLocale(ordinary.publication!.locales, "fr")).toHaveProperty("livePath", "/about")
+  const english = (await read("en"))!
+  expect(byLocale(english.publication!.locales, "en")).toHaveProperty("livePath", "/about")
+  expect(byLocale(english.publication!.locales, "fr")).toHaveProperty("livePath", "/about")
+  const french = (await read("fr"))!
+  expect(byLocale(french.publication!.locales, "en")).toHaveProperty("livePath", "/about")
+  expect(byLocale(french.publication!.locales, "fr")).not.toHaveProperty("livePath")
 })

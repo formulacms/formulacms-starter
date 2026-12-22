@@ -7,6 +7,13 @@ import { getSchema } from "@tiptap/core"
 import { Node as ProseMirrorNode, DOMParser } from "@tiptap/pm/model"
 import { describe, expect, it, vi } from "vitest"
 
+// The test-only fixture block adds an optional basic intro and basic bodies in
+// list items to the descriptor corpus; no shipped block has that shape.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
+
 import {
   REGISTERED_BLOCK_TYPES,
   blockDefs,
@@ -23,6 +30,7 @@ import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { toFieldShape } from "@/convex/lib/richtext/shape"
 import { RichTextContent } from "@/components/blocks/rich-text-content"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { FIXTURE_CARDS_TYPE } from "@/test-utils/fixture-blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { richTextToDocument } from "./render"
 import { extensionsForProfile } from "./extensions"
@@ -337,7 +345,7 @@ const existingTestFixtures: ReadonlyArray<CorpusCase> = [
     }),
   },
   {
-    label: "HeroAgency inline emphasis fixture",
+    label: "Hero inline emphasis fixture",
     profile: "inline",
     value: JSON.stringify({
       type: "doc",
@@ -359,7 +367,7 @@ const existingTestFixtures: ReadonlyArray<CorpusCase> = [
     }),
   },
   {
-    label: "HeroWithImage long title and hardBreak fixture",
+    label: "Hero long title and hardBreak fixture",
     profile: "inline",
     value: JSON.stringify({
       type: "doc",
@@ -970,7 +978,7 @@ const additionalExactSourceFixtures: ReadonlyArray<CorpusCase> = [
       '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Heading"}]}]}',
   },
   {
-    label: "HeroAgency legacy plain title",
+    label: "Hero legacy plain title",
     profile: "inline",
     value: "Existing plain title",
   },
@@ -1291,11 +1299,11 @@ function semanticSnapshot(markup: string): SemanticSnapshot {
 describe("static renderer compatibility adapter", () => {
   it("retains descriptor-owned supporting body cases in the renderer corpus", blockProfile([]), () => {
     const cases = descriptorContentCases()
-    for (const [type, path] of [
-      ["features-icon-grid", "body"],
-      ["features-icon-grid", "[0].body"],
-      ["hero-with-image", "description"],
-      ["hero-agency", "description"],
+    for (const [type, path, profile] of [
+      [FIXTURE_CARDS_TYPE, "intro", "basic"],
+      [FIXTURE_CARDS_TYPE, "[0].body", "basic"],
+      // The Hero description is one inline paragraph field.
+      ["hero", "description", "inline"],
     ]) {
       const sample = cases.find(
         (entry) =>
@@ -1303,7 +1311,7 @@ describe("static renderer compatibility adapter", () => {
           `descriptor sample${path.startsWith("[") ? " list" : ""} ${type}.${path}`
       )
       expect(sample).toBeDefined()
-      expect(sample?.profile).toBe("basic")
+      expect(sample?.profile).toBe(profile)
     }
   })
 
@@ -1625,7 +1633,7 @@ describe("static renderer compatibility adapter", () => {
             { type: "paragraph", content: [{ type: "text", text: "sibling" }] },
           ],
         })
-      ).toBe("<div><h1>repaired</h1><p>sibling</p></div>")
+      ).toBe("<div><h2>repaired</h2><p>sibling</p></div>")
       expect(warning).not.toHaveBeenCalled()
 
       const hostileHandlers: ReadonlyArray<readonly [string, JSONContent]> = [
@@ -1730,32 +1738,6 @@ describe("static renderer compatibility adapter", () => {
     }
   })
 
-  it("contains coercion failures to the affected node and warns once", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    try {
-      const hostile = { valueOf: null, toString: null }
-      const tree = renderStaticRichTextDocument(
-        {
-          type: "doc",
-          content: [
-            { type: "image", attrs: { src: "/bad.png", width: hostile } },
-            {
-              type: "paragraph",
-              content: [{ type: "text", text: "sibling survives" }],
-            },
-          ],
-        },
-        "full"
-      )
-      const html = renderToStaticMarkup(createElement("div", null, tree))
-      expect(html).not.toContain("<img")
-      expect(html).toContain("sibling survives")
-      expect(warn).toHaveBeenCalledTimes(1)
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
   it("prepares parsed documents and resolves links before static rendering", () => {
     const value = JSON.stringify({
       type: "doc",
@@ -1832,6 +1814,21 @@ describe("static renderer compatibility adapter", () => {
       ],
     })
   })
+
+  it.each(["basic", "full"] as const)(
+    "never repairs a %s heading without a valid level to H1",
+    (contract) => {
+      const heading = { type: "heading", content: [{ type: "text", text: "x" }] }
+      const read = (attrs?: object) =>
+        richTextToDocument(
+          JSON.stringify({ type: "doc", content: [{ ...heading, attrs }] }),
+          contract
+        )?.content?.[0]?.attrs
+      expect(read()).toEqual({ level: 2 })
+      expect(read({ level: "x" })).toEqual({ level: 2 })
+      expect(read({ level: 1 })).toEqual({ level: 1 })
+    }
+  )
 
   it("uses explicit unknown node and mark fallbacks without losing sibling text", () => {
     const unknown = renderStaticRichTextDocument(

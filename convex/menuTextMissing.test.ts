@@ -83,7 +83,7 @@ test("status ignores untranslated optional headings but counts a lost featured n
       { id: "group", kind: "linkGroup", heading: { fr: "Groupe" }, links: [
         { id: "link", label: { en: "Link" }, target: { type: "anchor", anchor: "#link" } },
       ] },
-      { id: "list", kind: "dynamicList", heading: { fr: "Liste" }, source: { pageType: "landing-page", limit: 3 } },
+      { id: "list", kind: "dynamicList", heading: { fr: "Liste" }, source: { pageType: "page", limit: 3 } },
     ], footer: { sections: [{ id: "feature", kind: "featured", heading: { fr: "À la une" },
       image: { url: "https://example.com/image.jpg", alt: { fr: "" } }, target: { type: "anchor", anchor: "#feature" } }] } } }],
   }))

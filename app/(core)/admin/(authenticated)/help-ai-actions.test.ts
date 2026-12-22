@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { getFunctionName } from "convex/server"
 import { ConvexError } from "convex/values"
-import { AGENTS } from "@/convex/lib/agents/registry"
 
 const mocks = vi.hoisted(() => ({
   requireInstallationOwner: vi.fn(async () => ({ authId: "owner-auth" })),
@@ -85,7 +84,7 @@ describe("answerHelpQuestion", () => {
     mocks.fetchAuthAction.mockResolvedValue({
       profile: "grounded-help",
       phase: "help-answer",
-      userPromptTemplate: AGENTS["help-assistant"].defaultUserPromptTemplate,
+      userPromptTemplate: "Current screen: {route}\n\nContext you may use to answer:\n{context}\n\nQuestion: {question}",
       brandVoice: null,
     })
     mocks.fetchAuthMutation.mockResolvedValue(null)
@@ -124,7 +123,7 @@ describe("answerHelpQuestion", () => {
     mocks.fetchAuthAction.mockResolvedValue({
       profile: "grounded-help",
       phase: "help-answer",
-      userPromptTemplate: AGENTS["help-assistant"].defaultUserPromptTemplate,
+      userPromptTemplate: "Current screen: {route}\n\nContext you may use to answer:\n{context}\n\nQuestion: {question}",
       brandVoice: null,
       assistantInstructions: saved,
     })
@@ -498,7 +497,7 @@ describe("askHelp (the Help chat's call in local development)", () => {
     mocks.fetchAuthAction.mockResolvedValue({
       profile: "grounded-help",
       phase: "help-answer",
-      userPromptTemplate: AGENTS["help-assistant"].defaultUserPromptTemplate,
+      userPromptTemplate: "Current screen: {route}\n\nContext you may use to answer:\n{context}\n\nQuestion: {question}",
       brandVoice: null,
     })
     mocks.generate.mockResolvedValue({
@@ -583,7 +582,7 @@ describe("Help audit after the session token expired during the run", () => {
     mocks.fetchAuthAction.mockResolvedValue({
       profile: "grounded-help",
       phase: "help-answer",
-      userPromptTemplate: AGENTS["help-assistant"].defaultUserPromptTemplate,
+      userPromptTemplate: "Current screen: {route}\n\nContext you may use to answer:\n{context}\n\nQuestion: {question}",
       brandVoice: null,
     })
     mocks.fetchAuthMutation.mockResolvedValue(null)

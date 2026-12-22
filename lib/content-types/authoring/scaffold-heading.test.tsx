@@ -214,7 +214,7 @@ describe("factory page-owned Heading", () => {
             id: "opener",
           } : undefined
           const section = {
-            ...createSampleBlock("rich-text-body"),
+            ...createSampleBlock("rich-text"),
             id: "section",
           }
           const scenarios: { blocks: Block[]; uninstalled?: boolean }[] =
@@ -255,7 +255,6 @@ describe("factory page-owned Heading", () => {
               locale,
               renderLocale: locale,
               defaultLocale: "en",
-              bylines: [],
               ctx: {
                 locale,
                 defaultLocale: "en",

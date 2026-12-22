@@ -11,7 +11,7 @@ import {
   TriangleAlert,
   Undo2,
 } from "lucide-react"
-import { useId, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode } from "react"
 import { useTranslations } from "next-intl"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { SnapshotAdminPageRow } from "@/convex/cms/publication"
@@ -40,6 +40,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { contentTypeDefs } from "@/convex/lib/contentTypes"
+import { pageAncestorAvailability } from "@/lib/admin/menu-membership"
+import { useResilientQuery } from "./use-resilient-query"
+import { toast } from "@/lib/toast"
+import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import {
+  usePageLifecycleDialogs,
+  type UnpublishRequest,
+} from "@/lib/admin/page-lifecycle-dialogs"
 import { RowTitle, RowUrlName, WrappingBadge } from "./list-row-text"
 import {
   firstTitle,
@@ -48,6 +57,7 @@ import {
   rowShownLanguage,
   rowStatus,
   rowTitle,
+  rowUnavailable,
   type RowStatus,
 } from "./pages-list-locales"
 import {
@@ -84,7 +94,7 @@ export type RowActions = {
   publish(page: SnapshotListPage, locale: string): void
   unpublish(page: SnapshotListPage, locale: string): void
   translate(page: SnapshotListPage, locale: string): void
-  archive(page: SnapshotListPage): void
+  archive(page: SnapshotListPage, title: string): void
   unarchive(page: SnapshotListPage, title: string): void
   trash(page: SnapshotListPage, title: string): void
 }
@@ -216,7 +226,7 @@ function RowMenu({
             </DropdownMenuLabel>
           </>
         )}
-        {!archived && page.lifecycleState === "active" && (page.pageType === "page" || page.pageType === "landing-page") && (
+        {!archived && page.lifecycleState === "active" && contentTypeDefs[page.pageType]?.capabilities.duplicate && (
           <DuplicatePageMenuItem disabled={busy || duplicating} onDuplicate={() => actions.duplicate(page, locale)} />
         )}
         {archived ? (
@@ -233,7 +243,7 @@ function RowMenu({
             reason={t("actions.homeNoArchive")}
           />
         ) : (
-          <DropdownMenuItem onSelect={() => actions.archive(page)}>
+          <DropdownMenuItem onSelect={() => actions.archive(page, title)}>
             <Archive className="mr-2 size-4" />
             {t("actions.archive")}
           </DropdownMenuItem>
@@ -265,6 +275,8 @@ function useRowParts(
 ) {
   const t = useTranslations("pages.list")
   const archived = page.status === "archived"
+  const needsAvailability = page.lifecycleState === "active" &&
+    page.locales.some((entry) => entry.state === "published")
   const status: RowStatus | "archived" = archived
     ? "archived"
     : rowStatus(page, locale)
@@ -292,6 +304,7 @@ function useRowParts(
   return {
     t,
     status,
+    needsAvailability,
     missing,
     borrowed,
     shownTitle,
@@ -357,16 +370,37 @@ function AddressLine({
   )
 }
 
-function StatusBadge({ status }: { status: RowStatus | "archived" }) {
+function StatusBadge({ status, unavailable }: { status: RowStatus | "archived"; unavailable: boolean }) {
   const t = useTranslations("pages.list")
-  return (
-    <Badge
-      variant={status === "published" ? "default" : "secondary"}
-      className="text-xs"
-    >
-      {statusLabel(t, status)}
-    </Badge>
+  const badge = (
+      <Badge
+        variant={status === "published" && !unavailable ? "default" : "secondary"}
+        className="text-xs"
+      >
+        {unavailable ? t("rowStatus.unavailable") : statusLabel(t, status)}
+      </Badge>
   )
+  return unavailable ? (
+    <div className="min-w-0 max-w-40">
+      {badge}
+      <p className="text-xs text-muted-foreground">{t("unavailableReason")}</p>
+    </div>
+  ) : badge
+}
+
+/** Unmount the reader when its fact is no longer needed, dropping kept data. */
+function CheckedStatus({ page, locale, status }: {
+  page: SnapshotListPage
+  locale: string
+  status: RowStatus | "archived"
+}) {
+  // A cleared Working Draft parent does not clear the published ancestry.
+  // This child never skips: restoring a row starts with a fresh answer.
+  const availability = useResilientQuery(pageAncestorAvailability, { pageId: page._id })
+  if (status === "published" && (availability.error || availability.data === undefined)) return null
+  return <StatusBadge status={status} unavailable={
+    status === "published" && !availability.error && rowUnavailable(page, locale, availability.data)
+  } />
 }
 
 /** One page, one language: the single-language view. */
@@ -385,7 +419,9 @@ function SingleRow({
         </div>
       </div>
       <div className="ms-auto flex shrink-0 items-start gap-2 sm:-mt-0.5">
-        <StatusBadge status={parts.status} />
+        {parts.needsAvailability
+          ? <CheckedStatus page={page} locale={locale} status={parts.status} />
+          : <StatusBadge status={parts.status} unavailable={false} />}
         <RowMenu
           page={page}
           locale={locale}
@@ -424,7 +460,9 @@ function GroupRow({
         <AddressLine parts={parts} />
       </div>
       <div className="ms-auto flex shrink-0 items-center gap-2">
-        <StatusBadge status={parts.status} />
+        {parts.needsAvailability
+          ? <CheckedStatus page={page} locale={locale} status={parts.status} />
+          : <StatusBadge status={parts.status} unavailable={false} />}
         <RowMenu
           page={page}
           locale={locale}
@@ -492,43 +530,6 @@ function PageGroup({ page, ...common }: Common & { page: SnapshotListPage }) {
   )
 }
 
-export type UnpublishRequest = {
-  title: string
-  /** Absent when the page has no public address to name. */
-  body?: string
-  warning: boolean
-  confirm: string
-  cancel: string
-}
-
-/**
- * The question asked before one language of a page is unpublished. The Pages
- * list and the page editor both ask it, so its wording has this one owner.
- */
-export function unpublishRequest(
-  t: ReturnType<typeof useTranslations<"pages.list">>,
-  {
-    path,
-  }: {
-    locale: string
-    /** This language's address before its language prefix; null when none. */
-    path: string | null | undefined
-    defaultLocale: string
-  }
-): UnpublishRequest {
-  return {
-    confirm: t("unpublish.confirm"),
-    cancel: t("unpublish.cancel"),
-    title: t("unpublish.title"),
-    warning: false,
-    ...(path == null
-      ? {}
-      : {
-          body: t("unpublish.notFound"),
-        }),
-  }
-}
-
 /** The confirmation before unpublishing one language of a page. */
 export function UnpublishDialog({
   request,
@@ -539,6 +540,9 @@ export function UnpublishDialog({
   onCancel(): void
   onConfirm(): void
 }) {
+  // A confirm keeps Radix focus; Cancel and Escape go back to the button
+  // that opened the action (WCAG 2.4.3).
+  const confirmedRef = useRef(false)
   return (
     <AlertDialog
       open={request !== null}
@@ -550,6 +554,15 @@ export function UnpublishDialog({
         <AlertDialogContent
           className="data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md"
           {...(request.body ? {} : { "aria-describedby": undefined })}
+          onOpenAutoFocus={() => {
+            confirmedRef.current = false
+          }}
+          onCloseAutoFocus={(event) => {
+            const target = request.returnFocusTo
+            if (confirmedRef.current || !target?.isConnected) return
+            event.preventDefault()
+            target.focus()
+          }}
         >
           <AlertDialogHeader className="place-items-start text-left">
             <AlertDialogTitle className="text-sm leading-none">
@@ -571,7 +584,10 @@ export function UnpublishDialog({
             <AlertDialogCancel>{request.cancel}</AlertDialogCancel>
             <AlertDialogAction
               variant={request.warning ? "destructive" : "default"}
-              onClick={onConfirm}
+              onClick={() => {
+                confirmedRef.current = true
+                onConfirm()
+              }}
             >
               {request.confirm}
             </AlertDialogAction>
@@ -603,11 +619,13 @@ export function SnapshotPagesBody({
   languages: readonly string[]
   defaultLocale: string
   homePageId: Id<"pages"> | null | undefined
-  onArchive(page: SnapshotListPage): void
+  onArchive(page: SnapshotListPage, title: string): void
   onUnarchive(page: SnapshotListPage, title: string): void
   onTrash(page: SnapshotListPage, title: string): void
 }) {
   const t = useTranslations("pages.list")
+  const displayError = useCaughtError()
+  const lifecycleDialogs = usePageLifecycleDialogs()
   const rowActions = usePageRowActions()
   const [unpublishAsk, setUnpublishAsk] = useState<{
     request: UnpublishRequest
@@ -624,14 +642,19 @@ export function SnapshotPagesBody({
       const entry = localeEntry(page, locale)
       const target = entry && unpublishTargetFor(page, entry)
       if (!entry || !target) return
-      setUnpublishAsk({
-        target,
-        request: unpublishRequest(t, {
+      lifecycleDialogs
+        .unpublish({
+          pageId: page._id,
           locale,
           path: entry.path,
-          defaultLocale,
-        }),
-      })
+          languages,
+          locales: page.locales,
+        })
+        .then(
+          (request) => setUnpublishAsk({ target, request }),
+          (error: unknown) =>
+            toast.error(displayError(error, t("toast.unpublishFailed")))
+        )
     },
     translate: (page, locale) => rowActions.openEditor(page._id, locale),
     archive: onArchive,

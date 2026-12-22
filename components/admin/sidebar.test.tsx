@@ -6,6 +6,7 @@ import {
   fireEvent,
   render as renderWithTestingLibrary,
   screen,
+  within,
 } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { NextIntlClientProvider } from "next-intl"
@@ -16,6 +17,7 @@ import { AdminSidebar } from "./sidebar"
 
 const mocks = vi.hoisted(() => ({
   archived: undefined as string[] | undefined,
+  pathname: "/admin",
   owner: null as {
     ownerId: string
     authId: string
@@ -34,7 +36,7 @@ vi.mock("convex/react", () => ({
 }))
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/admin",
+  usePathname: () => mocks.pathname,
   useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }),
   useSearchParams: () => ({ get: () => null }),
 }))
@@ -48,6 +50,7 @@ describe("AdminSidebar submission authorization", () => {
     vi.clearAllMocks()
     moduleTestGate.state = "on"
     mocks.archived = undefined
+    mocks.pathname = "/admin"
     mocks.owner = {
       ownerId: "owner-1",
       authId: "owner-1",
@@ -130,6 +133,32 @@ describe("AdminSidebar submission authorization", () => {
 
     expect(screen.queryByText("Admin")).not.toBeInTheDocument()
   })
+
+  test.each([
+    ["en", "/admin/menus", "Menus", "page", "formulacms", "Admin navigation"],
+    ["fr", "/admin", "Tableau de bord", "page", "formulacms", "Navigation de l’administration"],
+    ["en", "/admin/pages/123", "Content", "true", "formulacms", "Admin navigation"],
+  ] as const)(
+    "B400: the current link is marked for screen readers and the two landmarks have distinct names (%s %s)",
+    (locale, pathname, current, token, asideName, navName) => {
+      mocks.pathname = pathname
+      renderSidebar(locale)
+
+      expect(screen.getByRole("complementary", { name: asideName })).toBeInTheDocument()
+      const nav = screen.getByRole("navigation", { name: navName })
+      expect(asideName).not.toBe(navName)
+      // The site's own menu is called "Main navigation" on the Menus screen.
+      expect(navName).not.toMatch(/^(Main navigation|Navigation principale)$/)
+      const links = within(nav).getAllByRole("link")
+      expect(links.length).toBeGreaterThan(1)
+      for (const link of links) {
+        if (link.textContent === current)
+          expect(link).toHaveAttribute("aria-current", token)
+        else expect(link).not.toHaveAttribute("aria-current")
+      }
+      expect(within(nav).getByRole("link", { name: current })).toHaveAttribute("aria-current", token)
+    }
+  )
 
   test("renders the fixed identity and navigation in French", () => {
     renderSidebar("fr")

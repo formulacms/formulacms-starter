@@ -12,7 +12,7 @@ type PageRow = {
   path?: string
   localizedTitles: Record<string, string>
   status: "draft" | "published" | "archived"
-  pageType: "page" | "landing-page"
+  pageType: "page"
 }
 
 type Selection =
@@ -90,11 +90,11 @@ describe("LinkPagePicker", () => {
   })
 
   it.each([
-    { adminLocale: "en", page: "Page", landingPage: "Landing page" },
-    { adminLocale: "fr", page: "Page", landingPage: "Page d'atterrissage" },
+    { adminLocale: "en", page: "Page" },
+    { adminLocale: "fr", page: "Page" },
   ] as const)(
     "labels each row with its content type ($adminLocale admin)",
-    ({ adminLocale, page, landingPage }) => {
+    ({ adminLocale, page }) => {
       mocks.pages = [
         mocks.pages![0],
         {
@@ -102,7 +102,7 @@ describe("LinkPagePicker", () => {
           slug: "offer",
           localizedTitles: { en: "Offer" },
           status: "published",
-          pageType: "landing-page",
+          pageType: "page",
         },
       ]
       render(
@@ -115,7 +115,7 @@ describe("LinkPagePicker", () => {
       expect(within(servicesRow).getByText(page)).toBeInTheDocument()
       expect(within(servicesRow).getByText("/services")).toBeInTheDocument()
       const offerRow = screen.getByRole("button", { name: /^offer/i })
-      expect(within(offerRow).getByText(landingPage)).toBeInTheDocument()
+      expect(within(offerRow).getByText(page)).toBeInTheDocument()
     }
   )
 

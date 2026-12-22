@@ -11,6 +11,7 @@ import {
   occurrenceUsageMutation as mutation,
 } from "../lib/publishing/staging"
 import { ConvexError, v } from "convex/values"
+import { isValidTimeZone } from "../../lib/i18n/time-zone"
 import { recordPublicChange } from "../lib/language/freshness"
 import { query } from "../_generated/server"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
@@ -19,7 +20,6 @@ import type { Doc, Id } from "../_generated/dataModel"
 import { internal } from "../_generated/api"
 import { requireOperationAccess } from "../lib/access/policy"
 import { assertBoundedPilotCanCreate } from "../lib/pilotEnvelope"
-import { resolveEffectiveHomePageId } from "../lib/pages/home"
 import {
   assertLegacyPublicationWriterBlocked,
   readPublicationAuthority,
@@ -147,7 +147,7 @@ export const getSiteConfig = query({
     enabledLocales: v.array(v.string()),
     homePageId: v.union(v.id("pages"), v.null()),
     siteUrl: v.string(),
-    timezone: v.string(),
+    timezone: v.union(v.string(), v.null()),
     languageVersion: v.number(),
   }),
   handler: async (ctx) => {
@@ -159,11 +159,9 @@ export const getSiteConfig = query({
     // mutable Page status/content fields. An explicitly configured home is
     // still only renderable once its locale snapshot is selected by readers.
     const homePageId =
-      authority === "snapshot_active"
+      authority === "snapshot_active" || authority === "legacy"
         ? (settings?.homePageId ?? null)
-        : authority === "legacy"
-          ? await resolveEffectiveHomePageId(ctx, settings?.homePageId)
-          : null
+        : null
     return {
       onboardingCompletedAt: settings?.onboardingCompletedAt ?? null,
       defaultLocale: settings?.defaultLocale ?? FALLBACK_LOCALE,
@@ -179,7 +177,7 @@ export const getSiteConfig = query({
       // Absolute site origin for metadataBase / canonical / hreflang. Empty
       // until onboarding sets it; the public layer falls back to env then host.
       siteUrl: settings?.siteUrl ?? "",
-      timezone: settings?.timezone ?? "UTC",
+      timezone: settings?.timezone ?? null,
       languageVersion: languageState.version,
     }
   },
@@ -249,6 +247,9 @@ export const bootstrapInstallation = mutation({
     const defaultLocale = args.defaultLocale.trim()
     if (!siteName) throw new ConvexError("SITE_NAME_REQUIRED")
     validateLocales(defaultLocale, [defaultLocale])
+    if (!isValidTimeZone(args.timezone)) {
+      throw new ConvexError({ code: "TIME_ZONE_INVALID" })
+    }
 
     const settingsRows = await ctx.db.query("siteSettings").take(2)
     if (settingsRows.length > 1) {
@@ -311,7 +312,7 @@ export const bootstrapInstallation = mutation({
     await assertBoundedPilotCanCreate(ctx, false)
     const homePageId = await occurrenceUsageWrites(ctx).insert("pages", {
       slug: "home",
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       createdAt: now,
       updatedAt: now,
@@ -399,6 +400,9 @@ export const updateSettings = mutation({
       await assertLegacyPublicationWriterBlocked(ctx, "settings.updateSettings")
     }
 
+    if (args.timezone !== undefined && !isValidTimeZone(args.timezone)) {
+      throw new ConvexError({ code: "TIME_ZONE_INVALID" })
+    }
     const existing = await getSingleSettings(ctx)
     if (!existing) {
       throw new ConvexError("Site settings not initialized yet.")

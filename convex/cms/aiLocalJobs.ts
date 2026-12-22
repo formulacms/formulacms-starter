@@ -21,7 +21,8 @@ import { ConvexError, v, type Infer } from "convex/values"
 import { internalMutation, mutation, query } from "../_generated/server"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import type { Id } from "../_generated/dataModel"
-import { assertPageJobEligible, isPageJobEligibilityRefusal } from "../lib/ai/pageJobEligibility"
+import { assertPageJobEligible, pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
+import { expire, stop, unitsFor } from "../lib/ai/pageJobLifecycle"
 import { enforceAiRateLimit } from "../lib/aiRateLimit"
 import {
   equalOwnerClaimHashes,
@@ -46,7 +47,6 @@ import { assistantInstructionsForProfile } from "../../lib/ai/task-profiles"
 import {
   active,
   advance,
-  expire,
   expired,
   finish,
   jobGenerationInput,
@@ -54,13 +54,12 @@ import {
   writeUnitResult,
   jobModulesAvailable,
   noOtherActive,
+  outstandingUnitsWritable,
   ownedJobNoTaskGate,
   pageJobInputValidator,
   renewRunnerLease,
   startJobCore,
-  stop,
   taskGate,
-  unitsFor,
   type Job,
   type Unit,
 } from "./aiJobs"
@@ -192,6 +191,7 @@ export const localPageJobRoute = query({
   handler: async (ctx, { jobId, kind }) => {
     const job = await ownedJobNoTaskGate(ctx, jobId)
     if (!job.localRoute || job.kind !== kind) throw new ConvexError("AI_JOB_NOT_RESUMABLE")
+    if (!pageJobOutputContractSupported(job)) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
     await taskGate(ctx, job.kind, false)
     return { ...job.localRoute, ...(job.outputContract ? { outputContract: job.outputContract } : {}) }
   },
@@ -214,6 +214,7 @@ export const resumeLocalPageJob = mutation({
     const job = await ownedJobNoTaskGate(ctx, jobId)
     if (!job.localRoute) throw new ConvexError("AI_JOB_NOT_LOCAL")
     if (job.kind !== kind) throw new ConvexError("AI_JOB_NOT_RESUMABLE")
+    if (!pageJobOutputContractSupported(job)) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
     await taskGate(ctx, job.kind, false)
     if (!SECRET_HASH.test(runnerSecretHash))
       throw new ConvexError("AI_JOB_INPUT_INVALID")
@@ -226,6 +227,8 @@ export const resumeLocalPageJob = mutation({
     // Before unit resets or secret rotation: the live target must allow work.
     await assertPageJobEligible(ctx, job)
     const units = await unitsFor(ctx, jobId)
+    if (!outstandingUnitsWritable(job, units))
+      throw new ConvexError("AI_JOB_INPUT_INVALID")
     // A local unit has no spending attempt; a unit still in progress is settling.
     if (units.some((unit) => unit.state === "inProgress"))
       throw new ConvexError("AI_JOB_STILL_SETTLING")
@@ -280,6 +283,7 @@ export const localClaimUnit = mutation({
   handler: async (ctx, { jobId, runnerSecret }) => {
     const job = await authorizeRunner(ctx, jobId, runnerSecret)
     if (!job) return { kind: "refused" as const }
+    if (!pageJobOutputContractSupported(job)) return { kind: "refused" as const }
     if (job.state !== "running") return { kind: "stop" as const }
     // The AI module must still be on (an API connection is not needed), and
     // Multilingual for a translation. A change stops the job as for an API job.
@@ -304,6 +308,12 @@ export const localClaimUnit = mutation({
       return { kind: "stop" as const }
     }
     if (inProgress >= CONCURRENCY[job.kind]) return { kind: "wait" as const }
+    // A block type edited deeper than the writer's list levels: no prompt.
+    if (!outstandingUnitsWritable(job, [next])) {
+      await stop(ctx, job, "failed")
+      await advance(ctx, await reread(ctx, job))
+      return { kind: "stop" as const }
+    }
     const claimToken = crypto.randomUUID()
     await ctx.db.patch("aiJobUnits", next._id, {
       state: "inProgress",
@@ -345,17 +355,11 @@ export const localHeartbeat = mutation({
   returns: v.object({ keepGoing: v.boolean() }),
   handler: async (ctx, { jobId, runnerSecret }) => {
     const job = await authorizeRunner(ctx, jobId, runnerSecret)
-    if (!job || !active(job)) return { keepGoing: false }
-    if (job.state === "running") {
-      try {
-        await assertPageJobEligible(ctx, job)
-      } catch (error) {
-        if (!isPageJobEligibilityRefusal(error)) throw error
-        await stop(ctx, job, "canceled")
-        await advance(ctx, await reread(ctx, job))
-        // stop keeps the existing lease check while claimed units drain.
-        return { keepGoing: false }
-      }
+    if (!job || !pageJobOutputContractSupported(job) || !active(job)) return { keepGoing: false }
+    if (job.state === "running" && !(await jobModulesAvailable(ctx, job, false))) {
+      await stop(ctx, job, "canceled")
+      await advance(ctx, await reread(ctx, job))
+      return { keepGoing: false }
     }
     await renewRunnerLease(ctx, job)
     return { keepGoing: job.state === "running" }
@@ -375,13 +379,8 @@ export const localJobState = query({
   returns: v.object({ keepGoing: v.boolean() }),
   handler: async (ctx, { jobId, runnerSecret }) => {
     const job = await runnerJob(ctx, jobId, runnerSecret)
-    if (job?.state !== "running") return { keepGoing: false }
-    try {
-      await assertPageJobEligible(ctx, job)
-    } catch (error) {
-      if (!isPageJobEligibilityRefusal(error)) throw error
-      return { keepGoing: false }
-    }
+    if (!job || !pageJobOutputContractSupported(job) || job.state !== "running") return { keepGoing: false }
+    if (!(await jobModulesAvailable(ctx, job, false))) return { keepGoing: false }
     return { keepGoing: true }
   },
 })
@@ -497,9 +496,9 @@ export const localFailUnit = mutation({
 
 /**
  * The runner gives a claimed unit back after it aborted the tool (the job is
- * canceling, or the runner is shutting down). The unit waits again, and a
- * canceling job with nothing in progress ends. No audit row: the unit's result
- * was never produced.
+ * canceling, modules became unavailable, or the runner is shutting down).
+ * The unit waits again, and a canceling job with nothing in progress ends.
+ * No audit row: the unit's result was never produced.
  */
 export const localReleaseUnit = mutation({
   args: unitArgs,
@@ -514,6 +513,8 @@ export const localReleaseUnit = mutation({
       claimToken: undefined,
     })
     await renewRunnerLease(ctx, job)
+    if (job.state === "running" && !(await jobModulesAvailable(ctx, job, false)))
+      await stop(ctx, job, "canceled")
     await advance(ctx, await reread(ctx, job))
     return { kind: "released" as const }
   },
@@ -522,9 +523,9 @@ export const localReleaseUnit = mutation({
 /**
  * The scheduled lease check (one pending per job). When the runner has gone
  * silent past its lease, every unit in progress waits again and the job ends:
- * a running job as `failed` with the detail `local-app-stopped`, a canceling
- * job with its own reason. A fresh lease means a newer check is scheduled, so
- * this one does nothing.
+ * a running job as `canceled` if its modules are unavailable, otherwise as
+ * `failed` with the detail `local-app-stopped`; a canceling job keeps its own
+ * reason. A fresh lease means a newer check is scheduled, so this one does nothing.
  */
 export const checkLocalRunner = internalMutation({
   args: { jobId: v.id("aiJobs") },
@@ -549,8 +550,12 @@ export const checkLocalRunner = internalMutation({
           claimToken: undefined,
         })
     if (job.state === "running") {
-      await finish(ctx, fresh, "failed")
-      await ctx.db.patch("aiJobs", jobId, { stopDetail: "local-app-stopped" })
+      if (!(await jobModulesAvailable(ctx, fresh, false)))
+        await finish(ctx, fresh, "canceled")
+      else {
+        await finish(ctx, fresh, "failed")
+        await ctx.db.patch("aiJobs", jobId, { stopDetail: "local-app-stopped" })
+      }
     } else await finish(ctx, fresh, job.stopReason ?? "canceled")
     return null
   },

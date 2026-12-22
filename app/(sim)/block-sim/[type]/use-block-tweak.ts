@@ -16,7 +16,10 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { useVisualTweak } from "./visual-tweak-store"
+import { CORNER_AXES, type CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { cornerProperties, isCorner, findExpectedSpacingUtility, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { currentSimBridge } from "./sim-frame-bridge"
+import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
 import {
   TYPOGRAPHY_ROLES,
   type TypographyRole,
@@ -24,10 +27,10 @@ import {
 } from "@/lib/blocks/visual-tweak/capabilities"
 import type { ClassAnchorVerdict } from "@/lib/blocks/visual-tweak/class-anchor"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
+import { hasUnambiguousAutoMargin } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import {
   nextSignedSuffix,
   signedSpacingSuffixToRem,
-  snapRemToSpacingSuffix,
 } from "@/lib/blocks/visual-tweak/scale"
 import {
   metricForAxis,
@@ -35,9 +38,10 @@ import {
   type LinkedTones,
   type ToolbarCapabilities,
   type ToolbarMetrics,
-  type ToolbarSpacingAxis,
+  type ToolbarSpacingAxis as SideAxis,
   type ToolbarTypographyProperty,
 } from "./block-tweak-toolbar-types"
+import type { ToolbarSpacingAxis } from "./visual-tweak-reducer"
 
 /** The selected target the tweak controls act on — a structural subset of the
  *  preview's `TargetInfo` (path + role + measured box). */
@@ -46,13 +50,14 @@ export interface TweakTarget {
   tag: string
   sourceHash: string
   sourceClassTokens: string[]
+  originalSourceClassTokens?: string[]
   editable: boolean
   templateWide: boolean
   label: string
   path: string
   classAnchor: ClassAnchorVerdict
   role?: string | null
-  isList?: boolean
+  gapAxes?: ("gap-x" | "gap-y")[]
   metrics?: ToolbarMetrics
 }
 
@@ -65,10 +70,11 @@ function computedPxToRem(value: string | undefined): number {
 
 /** Current on-scale spacing suffix for an axis, derived from the measured box. */
 function measuredSuffix(
-  axis: ToolbarSpacingAxis,
+  axis: SideAxis,
   metrics: ToolbarMetrics
 ): string {
-  return snapRemToSpacingSuffix(computedPxToRem(metricForAxis(axis, metrics)))
+  const rem = computedPxToRem(metricForAxis(axis, metrics))
+  return String(rem * 4)
 }
 
 /** `px` display string for an on-token suffix (`"2"` → `"8"`), matching the
@@ -82,20 +88,108 @@ function suffixToDisplay(suffix: string): string {
   return rem === null ? suffix : String(Math.round(rem * 16 * 10) / 10)
 }
 
+function canvasFrame(loc: string): HTMLIFrameElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe")).find((frame) => {
+    const bridge = currentSimBridge(frame.contentWindow)
+    return bridge?.current() && bridge.targets.some((target) => target.loc === loc)
+  })
+}
+
+/** Resolve fluid design tokens in the canvas's own viewport and theme. */
+export function previewSpacingRem(suffix: string, loc: string): number {
+  const fallback = signedSpacingSuffixToRem(suffix) ?? 0
+  if (!["stack", "section"].includes(suffix)) return fallback
+  const frame = canvasFrame(loc)
+  const doc = frame?.contentDocument
+  const win = frame?.contentWindow
+  if (!doc?.body || !win) return fallback
+  // An undefined var() computes padding to 0px, which is finite but not a token.
+  if (!win.getComputedStyle(doc.documentElement).getPropertyValue(`--spacing-${suffix}`).trim()) return fallback
+  const probe = doc.createElement("div")
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;padding-top:var(--spacing-${suffix});`
+  doc.body.append(probe)
+  const px = Number.parseFloat(win.getComputedStyle(probe).paddingTop)
+  probe.remove()
+  return Number.isFinite(px) ? px / 16 : fallback
+}
+
+const SIDE_PROPERTIES = { ...cornerProperties, pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gap: "gap", "gap-x": "column-gap", "gap-y": "row-gap" } as const
+function cornerValues(target: TweakTarget, scope: TweakScope) {
+  const frame = canvasFrame(target.loc)
+  const element = Array.from(frame?.contentDocument?.querySelectorAll<HTMLElement>("[data-tweak-loc]") ?? [])
+    .find((node) => node.dataset.tweakLoc === target.loc)
+  const style = element && frame?.contentWindow?.getComputedStyle(element)
+  const baseline = element && cornerBaselines.get(element)
+  const values: Partial<Record<CornerAxis, number>> = {}
+  for (const axis of CORNER_AXES) {
+    const token = findExpectedSpacingUtility(target.sourceClassTokens, axis, scope)
+    const suffix = token && scopedSpacingSuffix(token, axis, scope)
+    const property = cornerProperties[axis]
+    values[axis] = suffix ? Number(suffix) / 4 : computedPxToRem(baseline?.get(property) ?? style?.getPropertyValue(property))
+  }
+  return values
+}
+
+function baselineValues(target: TweakTarget, scope: TweakScope) {
+  const current = Object.fromEntries(Object.keys(SIDE_PROPERTIES).filter((axis) => !isCorner(axis)).map((axis) => [axis, computedPxToRem(metricForAxis(axis as SideAxis, target.metrics!))]))
+  Object.assign(current, cornerValues(target, scope))
+  const frame = canvasFrame(target.loc)
+  const doc = frame?.contentDocument
+  const win = frame?.contentWindow
+  const element = Array.from(doc?.querySelectorAll<HTMLElement>("[data-tweak-loc]") ?? []).find((element) => element.dataset.tweakLoc === target.loc)
+  if (!target.originalSourceClassTokens || !element || !win) return { baselineValues: current }
+  const classes = element.getAttribute("class")
+  const inline = element.getAttribute("style")
+  try {
+    for (const token of target.sourceClassTokens) if (!target.originalSourceClassTokens.includes(token)) element.classList.remove(token)
+    for (const token of target.originalSourceClassTokens) if (!target.sourceClassTokens.includes(token)) element.classList.add(token)
+    for (const property of Object.values(SIDE_PROPERTIES)) element.style.removeProperty(property)
+    const style = win.getComputedStyle(element)
+    const sourceValues = Object.fromEntries(Object.entries(SIDE_PROPERTIES).map(([axis, property]) => [axis, computedPxToRem(style.getPropertyValue(property))]))
+    // Judge the original by what it was: the same two tests as the canvas
+    // (computedStyleMap keyword, else the class), with the original classes on.
+    const keywords = element.computedStyleMap?.()
+    const sourceAutoMargins = MARGIN_AXES.filter((axis) => {
+      const side = MARGIN_SIDES[axis]
+      return keywords
+        ? keywords.get(`margin-${side}`)?.toString() === "auto"
+        : hasUnambiguousAutoMargin(target.originalSourceClassTokens!, axis, scope)
+    })
+    return { baselineValues: current, sourceValues, sourceAutoMargins }
+  } finally {
+    if (classes === null) element.removeAttribute("class"); else element.setAttribute("class", classes)
+    if (inline === null) element.removeAttribute("style"); else element.setAttribute("style", inline)
+  }
+}
+
+const MARGIN_SIDES = { mt: "top", mr: "right", mb: "bottom", ml: "left" } as const
+
+/** The margin axes that show "auto" now: the same test the toolbar uses. */
+function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
+  const metrics = target.metrics!
+  return MARGIN_AXES.filter((axis) => {
+    const side = MARGIN_SIDES[axis]
+    return metricForAxis(axis, metrics) === "auto" ||
+      (metrics.autoMargins === undefined
+        ? hasUnambiguousAutoMargin(target.sourceClassTokens, axis, scope)
+        : metrics.autoMargins.includes(side))
+  })
+}
+
 /** The four padding-side axes tied together by the padding link toggle. */
-const PADDING_AXES: readonly ToolbarSpacingAxis[] = ["pt", "pr", "pb", "pl"]
+const PADDING_AXES: readonly SideAxis[] = ["pt", "pr", "pb", "pl"]
 /** The four margin-side axes tied together by the margin link toggle. */
-const MARGIN_AXES: readonly ToolbarSpacingAxis[] = ["mt", "mr", "mb", "ml"]
+const MARGIN_AXES = ["mt", "mr", "mb", "ml"] as const
 
 /** Which tone (if any) an axis belongs to for linked stepping. Gap is its own
  *  control and never participates in a link. */
 function toneAxes(
-  axis: ToolbarSpacingAxis
-): readonly ToolbarSpacingAxis[] | null {
-  if ((PADDING_AXES as readonly ToolbarSpacingAxis[]).includes(axis)) {
+  axis: SideAxis
+): readonly SideAxis[] | null {
+  if ((PADDING_AXES as readonly SideAxis[]).includes(axis)) {
     return PADDING_AXES
   }
-  if ((MARGIN_AXES as readonly ToolbarSpacingAxis[]).includes(axis)) {
+  if ((MARGIN_AXES as readonly SideAxis[]).includes(axis)) {
     return MARGIN_AXES
   }
   return null
@@ -108,12 +202,13 @@ export interface UseBlockTweak {
    *  unsaved batch), shown in place of the measured value. */
   values: Partial<Record<ToolbarSpacingAxis, string>>
   onSpacingStep: (axis: ToolbarSpacingAxis, direction: "up" | "down") => void
-  /** Commit a typed value on an axis: the caller passes rem (the input's
-   *  parsed px / 16) and the hook snaps to the nearest on-token spacing suffix,
-   *  keeping the emitted className on-scale (ADR-0020 drift guard). Same linked
+  /** Commit a custom px value, supplied as px / 16 in rem. Same linked
    *  routing as `onSpacingStep`: in linked mode a typed value on any linkable
-   *  side sets all eight padding+margin axes. Gap is exempt. */
+   *  side sets the linked sides of that tone. Gap is exempt. */
   onSpacingSet: (axis: ToolbarSpacingAxis, remValue: number) => void
+  /** A spacing field reports whether it holds a typed value that is valid, would
+   *  change something and is not committed yet. It only enables Save early. */
+  onTypedPending: (axis: ToolbarSpacingAxis, pending: boolean) => void
   onTypographyStep: (
     property: ToolbarTypographyProperty,
     direction: "up" | "down"
@@ -124,12 +219,13 @@ export function useBlockTweak({
   target,
   onPreview,
   linked = UNLINKED,
+  cornersLinked = false,
 }: {
   target: TweakTarget | null
   /** Reflect a spacing nudge instantly as an inline style in the preview iframe
    *  (dev/edit-time only, never persisted). */
   onPreview: (
-    axis: ToolbarSpacingAxis,
+    axis: SideAxis,
     valueRem: number,
     loc: string,
     scope: TweakScope
@@ -137,6 +233,7 @@ export function useBlockTweak({
   /** Per-tone link toggles. When `padding` is on, a step/set on any padding
    *  side moves all four padding sides together; same for `margin`. Gap is
    *  independent and never linked. */
+  cornersLinked?: boolean
   linked?: LinkedTones
 }): UseBlockTweak {
   const store = useVisualTweak()
@@ -147,6 +244,7 @@ export function useBlockTweak({
       tag: current.tag,
       sourceHash: current.sourceHash,
       sourceClassTokens: current.sourceClassTokens,
+      ...(current.originalSourceClassTokens ? { originalSourceClassTokens: current.originalSourceClassTokens } : {}),
       editable: current.editable,
       templateWide: current.templateWide,
       label: current.label,
@@ -156,7 +254,7 @@ export function useBlockTweak({
 
   /** The linked tone's axis set for `axis`, or null when the axis is not part
    *  of a currently-linked tone (unlinked, or the axis is gap). */
-  function linkedAxesFor(axis: ToolbarSpacingAxis) {
+  function linkedAxesFor(axis: SideAxis) {
     const axes = toneAxes(axis)
     if (!axes) return null
     const mode = axes === PADDING_AXES ? linked.padding : linked.margin
@@ -170,8 +268,23 @@ export function useBlockTweak({
     return null
   }
 
+  function setCorner(axis: CornerAxis, valueRem: number) {
+    if (!target?.metrics || valueRem < 0 || !Number.isSafeInteger(valueRem * 16)) return
+    store.setEdits(target.loc, cornersLinked ? CORNER_AXES : [axis], {
+      suffix: String(valueRem * 4), valueRem,
+      ...baselineValues(target, store.scope),
+      target: pendingTarget(target),
+    })
+  }
+
   function onSpacingStep(axis: ToolbarSpacingAxis, direction: "up" | "down") {
-    if (!target?.metrics || (axis === "gap" && !target.isList)) return
+    if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
+    if (isCorner(axis)) {
+      const current = store.edits[target.loc]?.[axis]?.valueRem ?? cornerValues(target, store.scope)[axis] ?? 0
+      const next = nextSignedSuffix(String(current * 4), direction, false)
+      if (next) setCorner(axis, Number(next) / 4)
+      return
+    }
     const path = target.loc
     // Only margins may step past 0 into the negative ramp (ADR-0030 addendum:
     // Tailwind has no negative padding/gap). The sign is plumbed here, at the
@@ -183,44 +296,54 @@ export function useBlockTweak({
     // regardless of which corner the designer touched.
     if (axes) {
       const current =
-        store.edits[path]?.[axis]?.suffix ??
-        measuredSuffix(axis, target.metrics)
+        store.edits[path]?.[axis]
+          ? String(store.edits[path][axis]!.valueRem * 4)
+          : measuredSuffix(axis, target.metrics)
       const suffix = nextSignedSuffix(current, direction, allowNegative)
       if (!suffix) return
-      const valueRem = signedSpacingSuffixToRem(suffix) ?? 0
+      const valueRem = previewSpacingRem(suffix, target.loc)
       for (const a of axes) onPreview(a, valueRem, target.loc, store.scope)
       store.setEdits(path, axes, {
         suffix,
         valueRem,
+        ...baselineValues(target, store.scope),
+        baselineValueRem: computedPxToRem(metricForAxis(axis, target.metrics)),
+        autoMargins: autoMarginAxes(target, store.scope),
         target: pendingTarget(target),
       })
       return
     }
     const current =
-      store.edits[path]?.[axis]?.suffix ?? measuredSuffix(axis, target.metrics)
+      store.edits[path]?.[axis]
+        ? String(store.edits[path][axis]!.valueRem * 4)
+        : measuredSuffix(axis, target.metrics)
     const suffix = nextSignedSuffix(current, direction, allowNegative)
     if (!suffix) return // at the edge of the scale — no-op
-    const valueRem = signedSpacingSuffixToRem(suffix) ?? 0
+    const valueRem = previewSpacingRem(suffix, target.loc)
     // 1. Instant, persistent inline preview (no reload wipes it — no write here).
     onPreview(axis, valueRem, target.loc, store.scope)
     // 2. Accumulate in the client batch; Save flushes it later in one write.
     store.setEdit(path, axis, {
       suffix,
       valueRem,
+      ...baselineValues(target, store.scope),
+      baselineValueRem: computedPxToRem(metricForAxis(axis, target.metrics)),
+      autoMargins: autoMarginAxes(target, store.scope),
       target: pendingTarget(target),
     })
   }
 
   function onSpacingSet(axis: ToolbarSpacingAxis, remValue: number) {
-    if (!target?.metrics || (axis === "gap" && !target.isList)) return
+    if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
     if (!Number.isFinite(remValue)) return
+    if (isCorner(axis)) return setCorner(axis, remValue)
     // Negative typed values are accepted on margin axes only; padding clamps by
     // rejecting them (the SideInput reverts its draft to the last good value).
     const allowNegative = canAxisGoNegative(axis)
     if (remValue < 0 && !allowNegative) return
     const path = target.loc
     const negative = remValue < 0
-    const magnitude = snapRemToSpacingSuffix(Math.abs(remValue))
+    const magnitude = String(Number((Math.abs(remValue) * 4).toFixed(4)))
     const suffix = negative ? `-${magnitude}` : magnitude
     const snappedRem = signedSpacingSuffixToRem(suffix) ?? remValue
     const axes = linkedAxesFor(axis)
@@ -229,6 +352,9 @@ export function useBlockTweak({
       store.setEdits(path, axes, {
         suffix,
         valueRem: snappedRem,
+        ...baselineValues(target, store.scope),
+        baselineValueRem: computedPxToRem(metricForAxis(axis, target.metrics)),
+        autoMargins: autoMarginAxes(target, store.scope),
         target: pendingTarget(target),
       })
       return
@@ -237,6 +363,9 @@ export function useBlockTweak({
     store.setEdit(path, axis, {
       suffix,
       valueRem: snappedRem,
+      ...baselineValues(target, store.scope),
+      baselineValueRem: computedPxToRem(metricForAxis(axis, target.metrics)),
+      autoMargins: autoMarginAxes(target, store.scope),
       target: pendingTarget(target),
     })
   }
@@ -274,7 +403,7 @@ export function useBlockTweak({
   const spacingEditable = Boolean(target?.editable)
   const capabilities: ToolbarCapabilities = {
     spacing: spacingEditable,
-    gap: spacingEditable && Boolean(target?.isList),
+    gapAxes: spacingEditable ? target?.gapAxes ?? [] : [],
     typography: Boolean(target?.role),
     role: target?.role ?? null,
     spacingScope: target?.templateWide ? "All repeated instances" : null,
@@ -286,8 +415,26 @@ export function useBlockTweak({
   const path = target?.loc ?? ""
   const forPath = store.edits[path] ?? {}
   const values: Partial<Record<ToolbarSpacingAxis, string>> = {}
+  if (target) {
+    const corners = cornerValues(target, store.scope)
+    for (const axis of CORNER_AXES) values[axis] = String(Math.round((corners[axis] ?? 0) * 160) / 10)
+  }
+  if (target && target.metrics?.autoMargins === undefined) {
+    for (const axis of MARGIN_AXES) {
+      if (hasUnambiguousAutoMargin(target.sourceClassTokens, axis, store.scope)) {
+        values[axis] = "auto"
+      }
+    }
+  }
   for (const [axis, edit] of Object.entries(forPath)) {
-    if (edit) values[axis as ToolbarSpacingAxis] = suffixToDisplay(edit.suffix)
+    if (edit) {
+      const a = axis as ToolbarSpacingAxis
+      values[a] = isCorner(a) ? String(edit.valueRem * 16) : suffixToDisplay(edit.suffix)
+      if (["stack", "section"].includes(edit.suffix)) {
+        // Named section is fluid: once preview applies it, use its resolved measurement.
+        values[a] = String(Math.round(edit.valueRem * 160) / 10)
+      }
+    }
   }
 
   return {
@@ -296,6 +443,7 @@ export function useBlockTweak({
     values,
     onSpacingStep,
     onSpacingSet,
+    onTypedPending: store.setTypedPending,
     onTypographyStep,
   }
 }

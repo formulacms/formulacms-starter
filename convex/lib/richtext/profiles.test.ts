@@ -66,11 +66,11 @@ describe("validateDoc — rejects out-of-profile content", () => {
     expect(result.ok).toBe(false)
   })
 
-  test("H1 is rejected in basic (levels limited to 2,3)", () => {
+  test("H4 is rejected in basic (levels limited to 1,2,3)", () => {
     const json = doc([
       {
         type: "heading",
-        attrs: { level: 1 },
+        attrs: { level: 4 },
         content: [{ type: "text", text: "h" }],
       },
     ])

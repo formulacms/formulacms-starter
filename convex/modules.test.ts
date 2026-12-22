@@ -74,6 +74,9 @@ async function withResendApiKey<T>(
 
 async function makeOwnerTest() {
   const t = makeTest()
+  await t.run((ctx) => ctx.db.insert("siteSettings", {
+    siteName: "Modules test", siteUrl: "https://example.test", defaultLocale: "en", enabledLocales: ["en"], updatedAt: 1,
+  }))
   await t.run((ctx) =>
     ctx.db.insert("cmsOwner", {
       key: "owner",

@@ -1,12 +1,13 @@
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { ConvexError } from "convex/values"
 import { toast } from "@/lib/toast"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { MODULE_PARTICIPATION_FAILED } from "@/lib/modules/containment"
 import { render } from "@/test-utils/admin-i18n"
+import { ConfirmProvider } from "@/components/providers/confirm-provider"
 
 // M01c-P5, client half (recovery design B5): the real Redirects route. A Convex
 // hook call counts as a mounted reader or bound mutation.
@@ -97,12 +98,14 @@ function renderInShell(locale: "en" | "fr" = "en") {
 
 function shellElement() {
   return (
-    <div>
-      <nav aria-label="Admin shell">Shell</nav>
-      <main>
-        <RedirectsPage />
-      </main>
-    </div>
+    <ConfirmProvider>
+      <div>
+        <nav aria-label="Admin shell">Shell</nav>
+        <main>
+          <RedirectsPage />
+        </main>
+      </div>
+    </ConfirmProvider>
   )
 }
 
@@ -126,10 +129,14 @@ function submitCreate(fromPath = "/retired", locale: "en" | "fr" = "en") {
   )
 }
 
-function submitRemove() {
+async function submitRemove() {
   fireEvent.click(
     screen.getByRole("button", { name: "Delete redirect /retired" })
   )
+  const dialog = await screen.findByRole("dialog", {
+    name: "Delete redirect /retired → /replacement?",
+  })
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }))
 }
 
 function managerCalls() {
@@ -160,7 +167,6 @@ describe("admin Redirects route (M01c)", () => {
     Element.prototype.scrollIntoView = vi.fn()
     vi.mocked(toast.error).mockClear()
     vi.mocked(toast.success).mockClear()
-    vi.spyOn(window, "confirm").mockReturnValue(true)
     consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
   })
 
@@ -475,7 +481,7 @@ describe("admin Redirects route (M01c)", () => {
       mocks.mutationFailures.set("cms/redirects:remove", failure)
       renderInShell()
 
-      submitRemove()
+      await submitRemove()
 
       await waitFor(() =>
         expect(mocks.replace).toHaveBeenCalledWith("/admin/settings/modules")
@@ -508,7 +514,7 @@ describe("admin Redirects route (M01c)", () => {
       mocks.mutationFailures.set(functionName, new Error("network lost"))
       renderInShell()
 
-      submit()
+      await submit()
 
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith("Something went wrong")
@@ -523,6 +529,32 @@ describe("admin Redirects route (M01c)", () => {
       expect(signals()).toEqual([])
     }
   )
+
+  test("B399: delete asks in the shared confirm; Cancel keeps the redirect, Delete removes it", async () => {
+    const browserConfirm = vi.spyOn(window, "confirm")
+    mocks.status = { enabled: true }
+    mocks.redirects = [
+      { _id: "redirect-1", fromPath: "/retired", toLabel: "/replacement", locale: "en", statusCode: 301 },
+    ]
+    renderInShell()
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete redirect /retired" }))
+    let dialog = await screen.findByRole("dialog", { name: "Delete redirect /retired → /replacement?" })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    expect(mocks.mutationCalls.filter((call) => call.name === "cms/redirects:remove")).toEqual([])
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete redirect /retired" }))
+    dialog = await screen.findByRole("dialog", { name: "Delete redirect /retired → /replacement?" })
+    const remove = within(dialog).getByRole("button", { name: "Delete" })
+    expect(remove).toHaveClass("bg-destructive")
+    fireEvent.click(remove)
+    await waitFor(() =>
+      expect(mocks.mutationCalls).toContainEqual({ name: "cms/redirects:remove", args: { id: "redirect-1" } })
+    )
+    expect(toast.success).toHaveBeenCalledWith("Redirect deleted")
+    expect(browserConfirm).not.toHaveBeenCalled()
+  })
 
   test("P5: an ordinary duplicate-path create error containing the disabled code keeps the actionable toast path", async () => {
     mocks.status = { enabled: true }

@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values"
 import fr from "@/messages/admin/fr.json"
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { getFunctionName, type FunctionArgs } from "convex/server"
 import type { api } from "@/convex/_generated/api"
@@ -15,6 +15,7 @@ import { toast } from "@/lib/toast"
 
 const mocks = vi.hoisted(() => ({
   nav: [] as NavItem[],
+  file: { _id: "file", kind: "icon", filename: "leaf.png" },
   siteConfig: { enabledLocales: ["en", "fr"], defaultLocale: "en" } as { enabledLocales: string[]; defaultLocale: string } | undefined,
   configuredSiteUrl: "" as string | undefined,
   menuLoaded: true,
@@ -39,6 +40,10 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 vi.mock("convex/react", () => ({
   useQuery: mocks.useQuery,
+  useQueries: (requests: import("convex/react").RequestForQueries) =>
+    Object.fromEntries(Object.entries(requests).map(([key, { query, args }]) =>
+      [key, mocks.useQuery(query, args)])),
+  usePaginatedQuery: () => ({ results: [{ _id: "file", storageId: "leaf", filename: "leaf.png", url: "/old.png", kind: "icon", mimeType: "image/png" }], status: "Exhausted", loadMore: vi.fn() }),
   useMutation: vi.fn((reference) => {
     expect(getFunctionName(reference)).toBe("cms/menus:saveCanonical")
     return mocks.save
@@ -60,6 +65,7 @@ beforeEach(() => {
   mocks.navigate.mockReset()
   mocks.siteConfig = { enabledLocales: ["en", "fr"], defaultLocale: "en" }
   mocks.configuredSiteUrl = ""
+  mocks.file = { _id: "file", kind: "icon", filename: "leaf.png" }
   mocks.menuLoaded = true
   mocks.updatedAt = 1
   mocks.nav = [
@@ -74,9 +80,16 @@ beforeEach(() => {
   }
   mocks.useQuery.mockReset().mockImplementation((reference, args) => {
     const name = getFunctionName(reference)
+    if (args !== "skip" && name === "cms/media:iconFileByStorageId") return args.storageId === "leaf" ? mocks.file : null
+    if (args !== "skip" && name === "cms/media:getStorageUrls") return { leaf: "https://test.convex.cloud/api/storage/leaf" }
+    if (args !== "skip" && name === "cms/media:getById") return { iconColour: { one: true, light: "#eeeeee" } }
+    if (name === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+      expect(args).toMatchObject({ slug: "primary", languageVersion: 7 })
+      return { nav: localizeCanonicalNav(mocks.nav, args.locale) }
+    }
     if (name === "cms/owner:getOwnerSession") return mocks.owner
     if (name === "cms/settings:getSiteConfig") {
-      return mocks.siteConfig
+      return mocks.siteConfig && { ...mocks.siteConfig, languageVersion: 7 }
     }
     if (name === "cms/menus:getConfiguredSiteUrl") {
       return args === "skip" ? undefined : mocks.configuredSiteUrl
@@ -894,7 +907,7 @@ for (const region of ["main", "footer"] as const) {
             ? {
                 id: "bad-section",
                 kind,
-                source: { pageType: "post" as const, limit: 3 },
+                source: { pageType: "page" as const, limit: 3 },
                 seeAll: { label: { en: "All" }, target: badTarget },
               }
             : {
@@ -971,7 +984,7 @@ test("leaving Panneau confirms and cancellation retains its sections", async () 
           {
             id: "list",
             kind: "dynamicList",
-            source: { pageType: "post", limit: 3 },
+            source: { pageType: "page", limit: 3 },
           },
         ],
       },
@@ -1034,7 +1047,7 @@ test("empty secondary-locale icons distinguish every field type and authored emp
             id: "list",
             kind: "dynamicList",
             heading: { fr: "Liste" },
-            source: { pageType: "post", limit: 3 },
+            source: { pageType: "page", limit: 3 },
             seeAll: {
               label: { fr: "Tout voir" },
               target: { type: "external", url: "https://example.com" },
@@ -1470,3 +1483,252 @@ test.each(["MEDIA_TRASHED", "MENU_TARGET_UNAVAILABLE"] as const)(
 vi.mock("@/lib/toast", async () => ({
   toast: (await import("sonner")).toast,
 }))
+
+test("B401: menu expand and collapse buttons announce their state", () => {
+  mocks.nav = [{
+    id: "products", label: { en: "Products", fr: "Produits" },
+    panel: {
+      columns: 1,
+      sections: [{
+        id: "group", kind: "linkGroup", heading: { en: "Group" },
+        links: [{ id: "launches", label: { en: "Launches" }, target: { type: "external", url: "/launches" } }],
+      }],
+    },
+  }]
+  renderEditor()
+
+  const item = screen.getByRole("button", { name: "Expand item" })
+  expect(item).toHaveAttribute("aria-expanded", "false")
+  expect(item).not.toHaveAttribute("aria-controls")
+  fireEvent.click(item)
+  expect(item).toHaveAttribute("aria-expanded", "true")
+  expect(document.getElementById(item.getAttribute("aria-controls")!)).toContainElement(
+    screen.getByRole("button", { name: "Collapse section" })
+  )
+
+  const section = screen.getByRole("button", { name: "Collapse section" })
+  expect(section).toHaveAttribute("aria-expanded", "true")
+  expect(document.getElementById(section.getAttribute("aria-controls")!)).not.toBeNull()
+  fireEvent.click(section)
+  expect(section).toHaveAttribute("aria-expanded", "false")
+  expect(section).not.toHaveAttribute("aria-controls")
+
+  fireEvent.click(item)
+  expect(item).toHaveAttribute("aria-expanded", "false")
+
+  // A translated language uses the localized item row.
+  fireEvent.click(screen.getByRole("tab", { name: /^FR —/ }))
+  const localized = screen.getByRole("button", { name: en.menus.navigationItem.expand })
+  expect(localized).toHaveAttribute("aria-expanded", "false")
+  fireEvent.click(localized)
+  expect(localized).toHaveAttribute("aria-expanded", "true")
+})
+
+function openContact(fields: Partial<NavItem> = {}) {
+  mocks.nav = [{ id: "contact", label: { en: "Contact", fr: "Écrire" },
+    target: { type: "external", url: "https://example.com" }, ...fields }]
+  const view = renderEditor()
+  fireEvent.click(screen.getByRole("button", { name: "Expand item" }))
+  return view
+}
+
+test.each(["System", "Media"])("D2 saves %s and previews both themes", async (kind) => {
+  const { container } = openContact()
+  fireEvent.click(screen.getByRole("button", { name: "Choose icon" }))
+  const dialog = within(screen.getByRole("dialog"))
+  if (kind === "System") {
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Mail" } })
+    fireEvent.click(dialog.getByRole("button", { name: "Mail" }))
+    expect(screen.getByRole("button", { name: "Left" })).toHaveAttribute("aria-pressed", "true")
+    expect(container.querySelectorAll("header svg:first-child")).toHaveLength(2)
+  } else {
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "My icons" }), { button: 0, ctrlKey: false })
+    fireEvent.click(dialog.getByRole("button", { name: /^leaf PNG/i }))
+    fireEvent.click(screen.getByRole("button", { name: "Right" }))
+    expect(container.querySelector("header img")?.parentElement?.previousElementSibling).toHaveTextContent("Contact")
+    expect(container.querySelector("header img")).toHaveAttribute("src", "https://test.convex.cloud/api/storage/leaf")
+    expect(container.querySelector("header.dark [style]")?.getAttribute("style")).toContain("mask")
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  expect(mocks.save.mock.calls[0][0].nav[0]).toMatchObject(kind === "System"
+    ? { icon: "Mail", iconPlacement: "left" }
+    : { icon: { storageId: "leaf" }, iconPlacement: "right" })
+})
+
+test.each(["leaf", "missing"])("D2 reopens and removes %s without stale artwork", async (id) => {
+  const { container } = openContact({ icon: { storageId: id as import("@/convex/_generated/dataModel").Id<"_storage">, url: "/stale.png" }, iconPlacement: "right" })
+  expect(container.querySelector('[src="/stale.png"]')).toBeNull()
+  if (id === "leaf") expect(screen.getByRole("button", { name: "Right" })).toHaveAttribute("aria-pressed", "true")
+  else expect(container.querySelector("img")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+  expect(screen.queryByRole("group", { name: "Position" })).toBeNull()
+  expect(container.querySelector("header img")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  const row = mocks.save.mock.calls[0][0].nav[0]
+  expect(row).not.toHaveProperty("icon")
+  expect(row).not.toHaveProperty("iconPlacement")
+})
+
+test.each(["Music", "HelpCircle", "AlertCircle", "CheckCircle", "Home", "Unlock"])("D2 opens %s as selected and preserves raw value", async (icon) => {
+  openContact({ icon })
+  expect(screen.getByRole("button", { name: "Change" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Right" }))
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  expect(mocks.save.mock.calls[0][0].nav[0]).toMatchObject({ icon, iconPlacement: "right" })
+})
+
+test("D2 translated preview follows the label without shared controls", async () => {
+  const { container } = openContact({ icon: "Mail" })
+  fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
+  await waitFor(() => expect(container.querySelector("header")).toHaveTextContent("Écrire"))
+  expect(container.querySelectorAll("header svg")).toHaveLength(2)
+  expect(screen.queryByRole("group", { name: "Position" })).toBeNull()
+})
+
+test.each(["retagged", "trashed with live Image alias"])("D2 picker and previews reject %s Media", async (state) => {
+  const view = openContact()
+  fireEvent.click(screen.getByRole("button", { name: "Choose icon" }))
+  const dialog = within(screen.getByRole("dialog"))
+  fireEvent.mouseDown(dialog.getByRole("tab", { name: "My icons" }), { button: 0, ctrlKey: false })
+  fireEvent.click(dialog.getByRole("button", { name: /^leaf PNG/i }))
+  fireEvent.click(screen.getByRole("button", { name: "Right" }))
+  expect(screen.getByRole("group", { name: "Position" })).toBeInTheDocument()
+  expect(view.container.querySelector("header img")).toBeTruthy()
+  expect(view.container.querySelector("header.dark [style]")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  const [saved] = mocks.save.mock.calls[0][0].nav
+  view.unmount()
+  // The lookup returns the same row after retagging, or a different surviving alias.
+  mocks.file = { ...mocks.file, kind: "image", _id: state === "retagged" ? "file" : "alias" }
+  const { container } = openContact(saved)
+  expect(container.querySelector("img, header [style], header svg")).toBeNull()
+  expect(screen.queryByRole("group", { name: "Position" })).toBeNull()
+  expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+  expect(container.querySelectorAll("header")).toHaveLength(2)
+  for (const header of container.querySelectorAll("header")) expect(header).toHaveTextContent("Contact")
+})
+
+test.each([false, true])("D2 panel parent decorates only the destination, populated=%s", (populated) => {
+  const { container } = openContact({
+    icon: "Mail", iconPlacement: "right",
+    panel: { columns: 1, sections: populated ? [{
+      id: "group", kind: "linkGroup", links: [{
+        id: "child", label: { en: "Child" }, target: { type: "external", url: "/child" },
+      }],
+    }] : [] },
+  })
+  expectPlacement(container, "Contact", populated)
+})
+
+function expectPlacement(container: HTMLElement, label: string, populated: boolean) {
+  expect(container.querySelectorAll("header")).toHaveLength(2)
+  for (const header of container.querySelectorAll("header")) {
+    const labels = within(header).getAllByText(label)
+    expect(labels).toHaveLength(populated ? 2 : 1)
+    expect(header.querySelectorAll("svg")).toHaveLength(1)
+    expect(labels.at(-1)?.nextElementSibling?.tagName).toBe("svg")
+    if (populated) expect(labels[0].querySelector("svg")).toBeNull()
+  }
+}
+
+test.each([false, true])("D2 dynamic panel follows published cards in both previews, populated=%s", (populated) => {
+  const base = mocks.useQuery.getMockImplementation()!
+  const source = { pageType: "page", limit: 3 } as const
+  mocks.useQuery.mockImplementation((query, args) => {
+    if (getFunctionName(query) === "cms/pages:listRecentPublicRelationCards") {
+      expect(args).toEqual({ ...source, locale: "en", languageVersion: 7 })
+      return populated ? [{ title: "Published" }] : []
+    }
+    return base(query, args)
+  })
+  const { container } = openContact({
+    icon: "Mail", iconPlacement: "right",
+    panel: { columns: 1, sections: [{ id: "recent", kind: "dynamicList", source }] },
+  })
+  expectPlacement(container, "Contact", populated)
+})
+
+test("D2 both previews collapse a group only in the language without a published destination", () => {
+  const base = mocks.useQuery.getMockImplementation()!
+  mocks.useQuery.mockImplementation((query, args) => {
+    if (getFunctionName(query) !== "cms/menus:getWithResolvedLinks" || args === "skip") return base(query, args)
+    const result = base(query, args)
+    const child = result.nav[0].panel.sections[0].links[0]
+    child.target = { type: "internal", url: args.locale === "en" ? "/child" : undefined }
+    return result
+  })
+  const { container } = openContact({
+    icon: "Mail", iconPlacement: "right",
+    panel: { columns: 1, sections: [{
+      id: "group", kind: "linkGroup", links: [{
+        id: "child", label: { en: "Child", fr: "Enfant" },
+        target: { type: "internal", pageId: "child" as import("@/convex/_generated/dataModel").Id<"pages"> },
+      }],
+    }] },
+  })
+  expectPlacement(container, "Contact", true)
+  fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
+  expectPlacement(container, "Écrire", false)
+})
+
+test("D2 both previews place resolved panel child icons beside their labels", () => {
+  const url = "https://test.convex.cloud/api/storage/leaf"
+  const base = mocks.useQuery.getMockImplementation()!
+  mocks.useQuery.mockImplementation((query, args) => {
+    const result = base(query, args)
+    if (getFunctionName(query) === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+      result.nav[0].panel.sections[0].links[1].icon = { url }
+    }
+    return result
+  })
+  const { container } = openContact({
+    panel: { columns: 1, sections: [{
+      id: "group", kind: "linkGroup", links: [
+        { id: "mail", label: { en: "Email" }, target: { type: "external", url: "/email" },
+          icon: "Mail", iconPlacement: "right" },
+        { id: "leaf", label: { en: "Nature" }, target: { type: "external", url: "/nature" },
+          icon: { storageId: "leaf" as import("@/convex/_generated/dataModel").Id<"_storage"> }, iconPlacement: "left" },
+      ],
+    }] },
+  })
+  expect(container.querySelectorAll("header")).toHaveLength(2)
+  for (const header of container.querySelectorAll("header")) {
+    expect(within(header).getByText("Email").nextElementSibling?.tagName).toBe("svg")
+    expect(within(header).getByText("Nature").previousElementSibling?.querySelector("img")).toHaveAttribute("src", url)
+  }
+})
+
+test.each([true, false])("D2 hides unpublished French destinations in both previews, panel=%s", (panel) => {
+  const base = mocks.useQuery.getMockImplementation()!
+  mocks.useQuery.mockImplementation((query, args) => {
+    const result = base(query, args)
+    if (getFunctionName(query) === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+      const parent = result.nav[0]
+      parent.target = { type: "internal", url: args.locale === "en" ? "/contact" : undefined }
+      if (panel) parent.panel.sections[0].links[0].target = { type: "internal", url: "/child" }
+    }
+    return result
+  })
+  const { container } = openContact({
+    icon: "Mail", iconPlacement: "right",
+    target: { type: "internal", pageId: "parent" as import("@/convex/_generated/dataModel").Id<"pages"> },
+    panel: panel ? { columns: 1, sections: [{
+      id: "group", kind: "linkGroup", links: [{
+        id: "child", label: { en: "Child", fr: "Enfant" },
+        target: { type: "internal", pageId: "child" as import("@/convex/_generated/dataModel").Id<"pages"> },
+      }],
+    }] } : undefined,
+  })
+  expectPlacement(container, "Contact", panel)
+  fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
+  expect(container.querySelectorAll("header")).toHaveLength(2)
+  for (const header of container.querySelectorAll("header")) {
+    expect(within(header).queryAllByText("Écrire")).toHaveLength(panel ? 1 : 0)
+    expect(header.querySelector("svg")).toBeNull()
+    if (panel) expect(within(header).getByText("Enfant")).toBeVisible()
+  }
+})

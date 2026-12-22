@@ -6,6 +6,7 @@ import { ConvexError } from "convex/values"
 import { ArrowRight, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { useConfirm } from "@/components/providers/confirm-provider"
 import { toast } from "@/lib/toast"
 
 import { api } from "@/convex/_generated/api"
@@ -70,6 +71,8 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
   const toErrorId = `${toId}-error`
   const displayError = useCaughtError()
   const t = useTranslations("inventory.redirects")
+  const tCommon = useTranslations("common")
+  const confirm = useConfirm()
   const paginatedRedirects = usePaginatedQuery(
     api.cms.redirects.listPaginated,
     {},
@@ -196,7 +199,16 @@ export function RedirectsManager({ onModuleDisabled }: RedirectsManagerProps) {
   }
 
   async function handleDelete(id: Id<"redirects">, label: string) {
-    if (!confirm(t("deleteConfirm", { label }))) return
+    // A redirect delete is permanent (no Trash), so the filled red confirm
+    // of admin UI pattern 6, like the Trash permanent delete.
+    const ok = await confirm({
+      title: t("deleteConfirm", { label }),
+      confirmText: tCommon("delete"),
+      destructive: true,
+      filled: true,
+      icon: <Trash2 data-icon="inline-start" />,
+    })
+    if (!ok) return
     setPendingDeleteId(id)
     try {
       await removeRedirect({ id })

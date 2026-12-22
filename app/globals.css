@@ -1,3 +1,5 @@
+@layer theme, base, base-tokens, admin-tokens, admin-base, public-tokens, public-base, public-tokens-overrides, components, site-public, utilities, motion, site-blocks;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -8,6 +10,13 @@
 @source not "../.formulacms";
 @source not "../.nextcms";
 @source not "../.convex";
+@source not "../site/.formulacms";
+/* Documents and agent work files are not class sources. */
+@source not "../docs";
+@source not "../archive";
+@source not "../.agents";
+@source not "../.handoffs";
+@source not "../CHANGELOG.md";
 
 @plugin "@tailwindcss/typography";
 
@@ -18,7 +27,6 @@
  * shared UI primitives consume; `admin-tokens` holds admin-only roles
  * (sidebar, etc.); `public-tokens` holds the ADR-0020 design system; client
  * forks override public tokens by appending to `public-tokens-overrides`. */
-@layer base-tokens, admin-tokens, admin-base, public-tokens, public-base, public-tokens-overrides, components, utilities;
 
 /* rich-text-quotes:start */
 /* Typography's prose defaults add English quotes. Keep owner punctuation in
@@ -30,6 +38,20 @@
   }
 }
 /* rich-text-quotes:end */
+
+/* rich-text-empty-paragraph:start */
+/* An empty paragraph (Enter twice) keeps one line, as in the editor, where
+ * ProseMirror puts a trailing <br> in it; the renderer emits <p></p>, which
+ * would take no height and let its margins collapse. 1lh is the paragraph's
+ * own line height, so the prose line-height and spacing stay the source.
+ * Docs: https://developer.mozilla.org/en-US/docs/Web/CSS/length#lh ;
+ *   prosemirror-view addTextblockHacks (trailing break in an empty textblock). */
+@layer utilities {
+  .prose :where(p:empty):not(:where(.not-prose, .not-prose *)) {
+    min-height: 1lh;
+  }
+}
+/* rich-text-empty-paragraph:end */
 
 @theme inline {
   --font-heading: var(--font-inter);
@@ -87,6 +109,8 @@
 
   /* Color roles — brand/accent + layered surfaces (utilities: bg-brand,
      * text-brand, bg-surface-2, text-on-surface-muted, …). */
+  --color-mark-background: var(--public-mark-background);
+  --color-mark-foreground: var(--public-mark-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-accent-brand: var(--accent-brand);
@@ -122,8 +146,7 @@
   --text-caption--letter-spacing: inherit;
 
   /* Spacing / rhythm — 8pt-based, responsive section padding (utilities:
-     * py-section, px-gutter, gap-stack). */
-  --spacing-gutter: 1.5rem;
+     * py-section, gap-stack). */
   --spacing-stack: 1rem;
   --spacing-section: clamp(3rem, 2rem + 5vw, 6rem);
   --spacing-228: 57rem;
@@ -138,6 +161,7 @@
   /* shadcn Neutral defaults — consumed by admin shell AND public UI primitives
    * (Button, Dialog, Toaster, etc.). Both surfaces may reference these. */
   :root {
+    --public-paragraph-gap: 0.75em;
     color-scheme: light;
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -236,6 +260,7 @@
    * [data-public-ui] { --brand: ...; --brand-foreground: ...; }
    * Tailwind's @theme above only defines the shared utility vocabulary. */
   [data-public-ui] {
+    --public-paragraph-gap: 0.75em;
     --public-heading-family: var(--font-inter);
     /* Opaque CTA focus in both themes; owners may override public tokens. */
     --public-cta-focus: #737373;
@@ -251,61 +276,79 @@
     --brand-foreground: oklch(0.205 0 0);
     --accent-brand: oklch(0.269 0 0);
   }
-
-  /* Demo colors belong to rendered public regions, never simulator chrome. */
-  .sim-demo-brand [data-public-ui],
-  [data-public-ui].sim-demo-brand,
-  [data-public-ui] .sim-demo-brand {
-    --brand: oklch(0.42 0.16 268);
-    --brand-foreground: oklch(0.985 0 0);
-    --accent-brand: oklch(0.42 0.16 268);
-  }
-
-  .dark .sim-demo-brand [data-public-ui],
-  .sim-demo-brand.dark [data-public-ui],
-  .sim-demo-brand .dark [data-public-ui],
-  .sim-demo-brand [data-public-ui].dark,
-  .sim-demo-brand [data-public-ui] .dark,
-  .dark [data-public-ui].sim-demo-brand,
-  [data-public-ui].sim-demo-brand.dark,
-  [data-public-ui].sim-demo-brand .dark,
-  .dark [data-public-ui] .sim-demo-brand,
-  [data-public-ui].dark .sim-demo-brand,
-  [data-public-ui] .dark .sim-demo-brand,
-  [data-public-ui] .sim-demo-brand.dark,
-  [data-public-ui] .sim-demo-brand .dark {
-    --brand: oklch(0.78 0.13 268);
-    --brand-foreground: oklch(0.205 0 0);
-    --accent-brand: oklch(0.78 0.13 268);
-  }
 }
 
 @layer public-base {
-  /* Public shadcn controls consume the site's brand. Owner-approved parity
-   * exceptions (2026-10-17): retain neutral simulator primary controls.
+  /* Public shadcn controls consume the site's brand.
    * Shared focus rings strengthened for WCAG 1.4.11 on 2026-11-26. No new palette or layout is introduced.
    * CTA-only amendment (owner 2026-10-29, C1): rendered block CTAs use
    * --public-cta-focus; shared rings follow the strengthened kit tokens. */
-  [data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *),
-  [data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *)
-    .dark {
+  [data-public-ui],
+  [data-public-ui] .dark {
     --primary: var(--brand);
     --primary-foreground: var(--brand-foreground);
   }
+}
 
-  /* In public-base so it follows utilities and admin-base in compiled layer order; owners may still override the token in public-tokens-overrides. */
+/* The CTA focus outline sits in utilities, after the generated utilities, so it
+ * beats the button's own outline-none and focus-visible ring utilities (the
+ * layer order puts utilities after public-base). Its specificity (0,3,0) wins
+ * over them; owners may still override the token in public-tokens-overrides
+ * and the rule in site-blocks, the last layer. */
+@layer utilities {
   [data-public-ui] .public-cta-focus:focus-visible {
     @apply ring-0 outline-solid outline-2 outline-offset-2 outline-(--public-cta-focus);
   }
 }
 
 /* shadcn's border and page-colour reset lives in Tailwind's own `base` layer.
- * Tailwind declares `base` before `utilities`; the layers this file declares
- * at the top come after `utilities`, so a reset there would beat every border,
- * outline and background utility (for example a checked checkbox border). */
+ * Tailwind declares `base` before `utilities`; the formulacms layers declared
+ * at the top also precede `utilities`, except `motion` and `site-blocks`. */
 @layer base {
+  /* Mark defaults live in base so block utilities win on the same element.
+   * Exception to ADR-0025 until Ownership boundary C4. */
+  :root {
+    --public-mark-background: oklch(0.9219060168 0 0);
+    --public-mark-foreground: var(--foreground);
+  }
+  .dark {
+    --public-mark-background: oklch(0.3406970569 0 0);
+    --public-mark-foreground: var(--foreground);
+  }
+  [data-public-ui] {
+    --public-mark-background: oklch(0.9219060168 0 0);
+    --public-mark-foreground: var(--foreground);
+  }
+  .dark [data-public-ui],
+  [data-public-ui].dark,
+  [data-public-ui] .dark {
+    --public-mark-background: oklch(0.3406970569 0 0);
+    --public-mark-foreground: var(--foreground);
+  }
+
+  /* Low-specificity defaults leave block-local mark styles in control. */
+  :where([data-public-ui] mark, .ProseMirror mark) {
+    background-color: var(--public-mark-background);
+    color: var(--public-mark-foreground);
+  }
+  /* The one place a block's outer space comes from. formulacms puts no padding
+   * or margin class on a block's outer element; this rule reads these two
+   * values, so a value saved in the block editor (a utility) wins. Zero
+   * specificity: `:where()` and the `base` layer keep it below every utility.
+   * It reaches the outer element whatever its tag, never the preview controls
+   * (`data-preview-chrome`). `[data-block-space]` is the block's wrapper div in
+   * `BlockList`, or the page preview's block occurrence div. */
+  :root {
+    --public-block-padding: 1.5rem;
+    --public-block-margin: 0;
+  }
+  :where([data-block-space] > :not([data-preview-chrome])) {
+    padding: var(--public-block-padding);
+    margin: var(--public-block-margin);
+  }
   * {
-    @apply border-border outline-ring;
+    border-color: var(--block-border-colour, var(--border));
+    @apply outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -369,25 +412,34 @@
   /* hand-cursor:end */
   html {
     @apply font-sans;
-    /* Linux browsers reserve physical scrollbar width. Keep that gutter
+    /* Linux browsers reserve physical scrollbar width. Keep that width
      * present before hydration so route content cannot shift the page shell. */
     scrollbar-gutter: stable;
   }
+}
 
+@layer motion {
   /* Respect users who ask their OS for reduced motion (WCAG 2.3.3). Neutralizes
    * the tw-animate-css / Tailwind enter-exit animations and CSS transitions used
    * across the admin + public UI for anyone with `prefers-reduced-motion: reduce`
-   * (vestibular-disorder, motion-sickness, and focus-sensitivity accommodations). */
+   * (vestibular-disorder, motion-sickness, and focus-sensitivity accommodations).
+   * Inline style attributes are a known limit. */
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
+      animation-duration: 0.01ms;
+      animation-iteration-count: 1;
+      transition-duration: 0.01ms;
+      scroll-behavior: auto;
     }
   }
+}
+
+/* Unlayered on purpose: beats unlayered library CSS (Sonner) */
+[data-sonner-toaster] [data-sonner-toast] button[data-close-button] {
+  width: 24px;
+  height: 24px;
 }
 
 /* admin-disabled:start */
@@ -396,7 +448,7 @@
  * so menus and dialogs, which mount under the body, are covered too. Public
  * pages share components/ui, but never carry this attribute, so they keep the
  * library default. Unlayered, so it wins over the utility classes without
- * !important. Read-only fields are not :disabled and stay readable. */
+ * an important declaration. Read-only fields are not :disabled and stay readable. */
 [data-admin-ui] button:disabled,
 [data-admin-ui] [data-slot="button"]:disabled,
 [data-admin-ui] [data-slot="select-trigger"]:disabled,
@@ -423,6 +475,11 @@
   cursor: not-allowed;
 }
 /* admin-disabled:end */
+
+/* Unlayered, so it wins over the utility classes without an important declaration. */
+[data-admin-ui] .go-to-field-ring {
+  --tw-ring-color: oklch(59.6% 0.145 163.225);
+}
 
 /* admin-help-launcher:start */
 /* Room for the floating Help button (components/admin/ai-help/help-chat.tsx).
@@ -460,35 +517,6 @@ body:has([data-development-badge]) [data-pinned-page-header] {
   scroll-padding-top: 11.5625rem;
 }
 /* pinned-header-focus-clearance:end */
-
-/* Hero background-mode: dark overlay + white text are CSS concerns, not
- * stored on the block (presentation layer = CSS only). The renderer emits
- * `.hero--has-bg` only when the image is actively used as background.
- */
-.hero--has-bg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  pointer-events: none;
-}
-.hero--has-bg > div {
-  color: #fff;
-}
-
-/* Testimonial overlay on hero images — dark tint is CSS-only so the renderer
- * stays token-bound. Text is always white because the overlay is always dark
- * (this is a design invariant, not a mode-sensitive choice). */
-.hero-overlay {
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
-}
-.hero-overlay__text {
-  color: #fff;
-}
-.hero-overlay__text--muted {
-  color: rgba(255, 255, 255, 0.75);
-}
 
 @layer components {
   .aspect-portrait {

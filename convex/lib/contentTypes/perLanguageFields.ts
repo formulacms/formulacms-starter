@@ -1,5 +1,9 @@
 import { v, type ObjectType } from "convex/values"
-import { richText } from "../blocks/primitives"
+import {
+  isPrimitiveValueEmpty,
+  richText,
+  type Primitive,
+} from "../blocks/primitives"
 
 /** Page Heading is stored optionally; publication requires meaningful text. */
 export const pageHeadingFields = {
@@ -226,6 +230,50 @@ export function stripMovedSharedValues(shared: PayloadLike["shared"]): {
     else delete system.seo
   }
   return { system, descriptor }
+}
+
+/** The record without blank values, at any depth: `undefined`, `null`, `""`, `[]`, `{}`. */
+function withoutBlankValues(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(record)) {
+    const next = isRecord(value) ? withoutBlankValues(value) : value
+    if (
+      isBlank(next) ||
+      (Array.isArray(next) && next.length === 0) ||
+      (isRecord(next) && Object.keys(next).length === 0)
+    )
+      continue
+    out[key] = next
+  }
+  return out
+}
+
+/**
+ * The shared values of a Shared Draft or of a snapshot's shared blocks, reduced
+ * to what a Publish of them would carry today, so that two sides compare equal
+ * when the owner could not tell them apart: the moved per-language values are
+ * dropped, only the descriptor fields that the content type has now are kept,
+ * and an empty value counts as absent (a value that was set and then cleared).
+ * The caller serializes both sides with `canonicalJson` and compares them
+ * (`sharedValuesDiffer` in `publishing/localeCandidate`, which cannot be
+ * imported here: it would close an import cycle through the content types).
+ */
+export function comparableSharedValues(
+  shared: PayloadLike["shared"],
+  sharedFields: Readonly<Record<string, Primitive>>
+): {
+  system: Record<string, unknown>
+  descriptor: Record<string, unknown>
+} {
+  const owned = stripMovedSharedValues(shared)
+  const descriptor: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(sharedFields)) {
+    const value = owned.descriptor[key]
+    if (!isPrimitiveValueEmpty(field, value)) descriptor[key] = value
+  }
+  return { system: withoutBlankValues(owned.system), descriptor }
 }
 
 /** What a Localized Content stores of the moved fields, from a seo patch. */

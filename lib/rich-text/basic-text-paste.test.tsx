@@ -50,7 +50,7 @@ function tokens(pmSlice: PmSlice) {
 
 describe("basic paste policy", () => {
   test("pins the approved basic paragraph gap", () => {
-    expect(BASIC_PARAGRAPH_GAP).toBe("[&>p]:m-0 [&>p+p]:mt-[0.75em]")
+    expect(BASIC_PARAGRAPH_GAP).toBe("[&>p]:m-0 [&>p+p]:mt-[var(--public-paragraph-gap)]")
   })
 
   test.each([

@@ -247,10 +247,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The legacy CTA band is excluded from field coverage as a whole (its named
-// CTA migration is separate) and still matches clicks by guessing text; it
-// has no field hosts, so it is skipped. Its type name is read from the
-// exclusion list: a starter that leaves it out may not name it in a test.
+// No block may skip field coverage as a whole (verify-coverage refuses a "*"
+// exclusion), so no registered block is skipped here.
 const WHOLE_BLOCK_EXCLUSIONS = COVERAGE_EXCLUSIONS.filter(
   (entry) => entry.path === "*"
 )
@@ -258,11 +256,10 @@ const SKIPPED_BLOCK_TYPES = new Set<string>(
   WHOLE_BLOCK_EXCLUSIONS.map((entry) => entry.type)
 )
 
-it("lets no block but the legacy CTA band skip field coverage as a whole", () => {
-  // A second whole-block exclusion would let a factory block skip these
-  // click guarantees silently.
-  expect(WHOLE_BLOCK_EXCLUSIONS).toHaveLength(1)
-  expect(WHOLE_BLOCK_EXCLUSIONS[0]).toMatchObject({ status: "legacy" })
+it("lets no block skip field coverage as a whole", () => {
+  // A whole-block exclusion would let a factory block skip these click
+  // guarantees silently.
+  expect(WHOLE_BLOCK_EXCLUSIONS).toEqual([])
 })
 
 async function registeredCases() {
@@ -396,6 +393,66 @@ describe("every registered block presentation", () => {
       fieldPath: earlier,
     })
   })
+})
+
+it("selects uploaded required, optional and list icons and keeps system and empty hosts", async () => {
+  const modules = await freshModules()
+  const { group, icon, list } = primitiveFactories
+  const type = "icon-click-probe"
+  const def = {
+    type,
+    primary: group({
+      badge: icon(),
+      mark: icon().optional(),
+      cards: list(group({ glyph: icon() })),
+      system: icon(),
+      missing: icon(),
+    }),
+  }
+  const upload = { storageId: "storage-1", url: "/flower.png", width: 48, height: 24 }
+  const block = {
+    id: "icons", type, enabled: true,
+    primary: { badge: upload, mark: upload, cards: [{ glyph: upload }], system: "Mail", missing: "" },
+  }
+  const paths = ["primary.badge", "primary.mark", "primary.cards[0].glyph", "primary.system", "primary.missing"] as const
+  const { KitIcon, bindBlockFields } = modules.kit
+  const registry = {}
+  Reflect.set(registry, type, (entry: Block, ctx: BlockRenderContext) => (
+      <div>{paths.map((path) => (
+        <KitIcon key={path} fields={bindBlockFields(def, entry)} fieldPath={path} place="tile" ctx={ctx} />
+      ))}</div>
+  ))
+  Reflect.set(modules.blockDefs, type, def)
+  try {
+    const { view, onSelectField } = mountCanvas(modules.Canvas, modules.render, [block as unknown as Block], {
+      enabled: true,
+      catalog: await readRegisteredVerificationCatalog(),
+      renderPage: (blocks, ctx) => (
+        <modules.BlockList
+          blocks={blocks}
+          ctx={{ ...ctx, presentationCatalog: undefined }}
+          outline={modules.resolvePageOutline({ blocks, locale: ctx.locale, mode: modules.pageHeadingModeFor("page") })}
+          registry={registry}
+        />
+      ),
+    })
+    for (const path of paths.slice(0, 3)) {
+      const fieldPath = canonical(path)
+      const host = hostOf(view.container, fieldPath)!
+      expect(host).not.toHaveAttribute("data-preview-required")
+      const glyph = host.querySelector('img[src="/flower.png"]')!
+      expect(glyph).toBeVisible()
+      fireEvent.click(glyph)
+      expect(lastSelection(onSelectField)?.[0]).toMatchObject({ blockId: block.id, fieldPath })
+    }
+    const system = hostOf(view.container, "primary.system")!
+    expect(system.querySelector("svg")).toBeVisible()
+    fireEvent.click(system)
+    expect(lastSelection(onSelectField)?.[0]).toMatchObject({ blockId: block.id, fieldPath: "primary.system" })
+    expect(hostOf(view.container, "primary.missing")).toHaveAttribute("data-preview-required")
+  } finally {
+    Reflect.deleteProperty(modules.blockDefs, type)
+  }
 })
 
 const SCAFFOLD_TYPE = "factory-click-probe"
@@ -566,7 +623,11 @@ describe("opening a field in place while the editor's code loads", () => {
   const sources = ["registered", "scaffolded"] as const
   const modes = ["in-place title", "in-place basic", "in-place full", "in-place plain"] as const
 
-  it.each(sources.flatMap((source) => modes.flatMap((mode) => (mode === "in-place full" ? [false, true] : [false]).flatMap((selected) => counts.map((count) => ({ source, mode, selected, ...count }))))))(
+  // No shipped block has a basic field (the Hero description is inline); the
+  // scaffolded block keeps the basic case.
+  const covered = (source: (typeof sources)[number], mode: (typeof modes)[number]) =>
+    !(source === "registered" && mode === "in-place basic")
+  it.each(sources.flatMap((source) => modes.filter((mode) => covered(source, mode)).flatMap((mode) => (mode === "in-place full" ? [false, true] : [false]).flatMap((selected) => counts.map((count) => ({ source, mode, selected, ...count }))))))(
     "$source block, $mode, selected=$selected, $detail click(s): the host keeps its text, then the editor selects it",
     async ({ source, mode, detail, selected: blockSelected, selection }) => {
       const modules = await freshModules()

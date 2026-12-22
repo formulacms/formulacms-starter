@@ -60,7 +60,7 @@ describe("generated title conversion proof", () => {
   it("passes generated text through the real shape converter without link reports", blockProfile([]), () => {
     const generatedText =
       '[guide](https://example.test) <a href="https://example.test">HTML</a> {"url":"https://example.test"} **bold** *italic*\nsecond line'
-    const hero = createSampleBlock("features-icon-grid")
+    const hero = createSampleBlock("contact-form")
     const fixture = {
       ...hero,
       primary: {
@@ -133,8 +133,8 @@ describe("generated title conversion proof", () => {
       fixture.primary.heading = canonicalBytes
       const written = writeBlockFields(fixture, "en")
       const writtenValue = written.value
-      expect(writtenValue.type).toBe("features-icon-grid")
-      if (writtenValue.type !== "features-icon-grid")
+      expect(writtenValue.type).toBe("contact-form")
+      if (writtenValue.type !== "contact-form")
         throw new Error("Expected the written section fixture")
       expect(writtenValue.primary.heading).toBe(canonicalBytes)
       expect(written.reports).toEqual([])

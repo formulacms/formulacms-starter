@@ -140,13 +140,13 @@ describe("resolveAdminLocale", () => {
   }
 
   test("a saved French preference wins over an English site", async () => {
-    mocks.fetchAuthQuery.mockResolvedValue("fr")
+    mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "fr", siteLocale: "en", siteTimeZone: "America/Toronto" })
     mocks.getCachedSiteConfig.mockResolvedValue({ defaultLocale: "en" })
     await expect(resolve()).resolves.toBe("fr")
   })
 
   test("a saved English preference wins over a French site", async () => {
-    mocks.fetchAuthQuery.mockResolvedValue("en")
+    mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "en", siteLocale: "en", siteTimeZone: "America/Toronto" })
     mocks.getCachedSiteConfig.mockResolvedValue({ defaultLocale: "fr" })
     await expect(resolve()).resolves.toBe("en")
   })
@@ -166,7 +166,7 @@ describe("resolveAdminLocale", () => {
   test.each(["en", "fr", "es"])(
     "an older unsupported saved preference stays effectively English on a %s site",
     async (siteLocale) => {
-      mocks.fetchAuthQuery.mockResolvedValue("es")
+      mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "es", siteLocale: "en", siteTimeZone: "America/Toronto" })
       mocks.getCachedSiteConfig.mockResolvedValue({ defaultLocale: siteLocale })
       await expect(resolve()).resolves.toBe("en")
       expect(mocks.getCachedSiteConfig).not.toHaveBeenCalled()
@@ -174,8 +174,35 @@ describe("resolveAdminLocale", () => {
   )
 
   test("an unknown saved preference also stays independent of the site", async () => {
-    mocks.fetchAuthQuery.mockResolvedValue("zz")
+    mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "zz", siteLocale: "en", siteTimeZone: "America/Toronto" })
     mocks.getCachedSiteConfig.mockResolvedValue({ defaultLocale: "fr" })
     await expect(resolve()).resolves.toBe("en")
   })
+})
+
+test("combined request lookup supplies locale and time preferences without a second query", async () => {
+  const { resolveAdminPreferences } = await import("./admin-locale")
+  mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "fr", siteLocale: "en", siteTimeZone: "America/Toronto", timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long" })
+  await expect(resolveAdminPreferences()).resolves.toMatchObject({ locale: "fr", timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long" })
+  expect(mocks.fetchAuthQuery).toHaveBeenCalledTimes(1)
+  expect(mocks.getCachedSiteConfig).not.toHaveBeenCalled()
+})
+test("a malformed old zone is shown as the site default in Account", async () => {
+  const { resolveAdminPreferences } = await import("./admin-locale")
+  mocks.fetchAuthQuery.mockResolvedValue({ adminLocale: "en", siteLocale: "en", siteTimeZone: "America/Toronto", timeZone: "bad/zone" })
+  await expect(resolveAdminPreferences()).resolves.toMatchObject({ timeZone: "America/Toronto", savedTimeZone: null })
+})
+
+test("the combined lookup keeps the 750 ms site fallback", async () => {
+  vi.useFakeTimers()
+  try {
+    const { resolveAdminPreferences } = await import("./admin-locale")
+    mocks.fetchAuthQuery.mockReturnValue(new Promise(() => {}))
+    mocks.getCachedSiteConfig.mockResolvedValue({ defaultLocale: "fr", timezone: "Europe/Paris" })
+    const result = resolveAdminPreferences()
+    await vi.advanceTimersByTimeAsync(750)
+    await expect(result).resolves.toMatchObject({ locale: "fr", timeZone: "Europe/Paris", clock: "h23", dateStyle: "medium" })
+  } finally {
+    vi.useRealTimers()
+  }
 })

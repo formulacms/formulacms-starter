@@ -2,16 +2,21 @@
 
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 
-import { useState } from "react"
-import { useTranslations } from "next-intl"
+import { useId, useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { FileDown, GripVertical, Plus, Trash2 } from "lucide-react"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import type { ButtonField, CMSLinkField } from "@/convex/lib/blocks"
 import type { Id } from "@/convex/_generated/dataModel"
-import { ImageFieldEditor } from "./image-field-editor"
+import { hasSelectedIcon, IconWidget } from "./field-editor"
+import { Button } from "@/components/ui/button"
 import { MediaPicker } from "../media-picker"
+import { isSiteRelativeAddress } from "@/lib/blocks/links"
+import { displayPath } from "@/lib/admin/page-address-messages"
+import { adminBlockFieldLabel } from "@/lib/i18n/admin-metadata"
+import { useResilientQuery } from "../use-resilient-query"
 
 const VARIANTS = ["primary", "secondary", "outline", "ghost", "link"] as const
 const LINK_TYPES = ["internal", "external", "anchor", "media", "none"] as const
@@ -69,20 +74,38 @@ export function ButtonsEditor({
   onChange,
   basePath = "items",
   locale = "en",
+  blockType,
+  max,
 }: {
   value: ButtonField[]
   onChange: (next: ButtonField[]) => void
   basePath?: string
   locale?: string
+  /** The block whose declared field labels name the controls. */
+  blockType?: string
+  max?: number
 }) {
   const t = useTranslations("editor.buttons")
+  const siteAddressHintId = useId()
+  const adminLocale = useLocale()
+  const settingsT = useTranslations("editor.settings")
+  // The block's declared label for a button field, else the editor's copy.
+  const fieldLabel = (field: "label" | "link" | "icon", fallback: string) =>
+    (blockType &&
+      adminBlockFieldLabel({ blockType, path: `${basePath}[].${field}` }, adminLocale)) ||
+    fallback
+  // Named like `Field` names a group, when the block declares a link label.
+  const linkGroupLabel = fieldLabel("link", "") || undefined
   const buttons = value
   const renderKeys = buttonRenderKeys(buttons, basePath)
   const [mediaPickerIndex, setMediaPickerIndex] = useState<number | null>(null)
   const pages =
     useQuery(api.cms.pages.listLinkablePages, {
       limit: 100,
+      locale,
     }) ?? []
+  const siteConfig = useResilientQuery(api.cms.settings.getSiteConfig, {}).data
+  const defaultLocale = siteConfig?.defaultLocale ?? "en"
   const { dragHandlers } = useDragReorder((from, to) =>
     onChange(moveItem(normalizeButtonIds(buttons), from, to))
   )
@@ -91,7 +114,11 @@ export function ButtonsEditor({
     const normalized = normalizeButtonIds(buttons)
     onChange(
       normalized.map((button, i) =>
-        i === index ? { ...button, ...patch } : button
+        i === index ? Object.fromEntries(
+          Object.entries({ ...button, ...patch }).filter(([key, value]) =>
+            value !== undefined || !Object.hasOwn(patch, key)
+          )
+        ) as ButtonField : button
       )
     )
   }
@@ -102,6 +129,7 @@ export function ButtonsEditor({
   }
 
   function addButton() {
+    if (max !== undefined && buttons.length >= max) return
     onChange(normalizeButtonIds([...buttons, newButton(locale)]))
   }
 
@@ -116,6 +144,7 @@ export function ButtonsEditor({
         <button
           type="button"
           onClick={addButton}
+          disabled={max !== undefined && buttons.length >= max}
           className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
         >
           <Plus className="size-3.5" />
@@ -141,7 +170,7 @@ export function ButtonsEditor({
                 value={button.label}
                 onChange={(e) => update(i, { label: e.target.value })}
                 placeholder={t("labelPlaceholder")}
-                aria-label={t("label")}
+                aria-label={fieldLabel("label", t("label"))}
                 data-block-field-path={`${basePath}.${i}.label`}
                 className="min-w-[120px] flex-1 rounded border bg-background px-2 py-1 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
               />
@@ -175,6 +204,8 @@ export function ButtonsEditor({
 
             <div
               data-block-field-path={`${basePath}.${i}.link`}
+              role={linkGroupLabel ? "group" : undefined}
+              aria-label={linkGroupLabel}
               className="flex flex-wrap items-center gap-2 pl-6"
             >
               <select
@@ -209,7 +240,10 @@ export function ButtonsEditor({
                   <option value="">{t("selectPage")}</option>
                   {pages.map((p) => (
                     <option key={p._id} value={p._id}>
-                      /{p.slug}
+                      {p.localizedTitles?.[locale] || p.localizedTitles?.[defaultLocale] || p.slug}{" "}
+                      {p.livePaths?.[locale] === undefined
+                        ? settingsT("notPublished")
+                        : displayPath(locale, p.livePaths[locale], defaultLocale)}
                     </option>
                   ))}
                 </select>
@@ -218,10 +252,17 @@ export function ButtonsEditor({
               {button.link.type === "external" && (
                 <input
                   type="text"
+                  // The control a field focus (Edit text) lands on, not the type select.
+                  data-field-focus=""
                   value={button.link.url ?? ""}
                   onChange={(e) => updateLink(i, { url: e.target.value })}
                   placeholder={t("externalPlaceholder")}
-                  aria-label={t("externalUrl")}
+                  aria-label={t("externalUrl", { index: i + 1 })}
+                  aria-describedby={
+                    isSiteRelativeAddress(button.link.url ?? "")
+                      ? `${siteAddressHintId}-${i}`
+                      : undefined
+                  }
                   className="min-w-0 flex-[1_1_160px] rounded border bg-background px-2 py-1 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
                 />
               )}
@@ -232,7 +273,7 @@ export function ButtonsEditor({
                   value={button.link.anchor ?? ""}
                   onChange={(e) => updateLink(i, { anchor: e.target.value })}
                   placeholder={t("anchorPlaceholder")}
-                  aria-label={t("anchorTarget")}
+                  aria-label={t("anchorTarget", { index: i + 1 })}
                   className="min-w-0 flex-[1_1_160px] rounded border bg-background px-2 py-1 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
                 />
               )}
@@ -241,6 +282,7 @@ export function ButtonsEditor({
                 <div className="flex flex-1 items-center gap-2">
                   <button
                     type="button"
+                    data-field-focus=""
                     onClick={() => setMediaPickerIndex(i)}
                     className="inline-flex items-center gap-1.5 rounded border bg-background px-2 py-1 text-sm hover:bg-accent/50"
                   >
@@ -255,6 +297,16 @@ export function ButtonsEditor({
                 </div>
               )}
             </div>
+
+            {button.link.type === "external" &&
+              isSiteRelativeAddress(button.link.url ?? "") && (
+                <p
+                  id={`${siteAddressHintId}-${i}`}
+                  className="pl-6 text-xs text-amber-700 dark:text-amber-300"
+                >
+                  {t("siteAddressHint")}
+                </p>
+              )}
 
             {(button.link.type === "external" ||
               button.link.type === "internal") && (
@@ -305,26 +357,35 @@ export function ButtonsEditor({
             )}
 
             <div className="space-y-2 pl-6">
-              <label className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={button.withIcon ?? false}
-                  onChange={(e) =>
-                    update(i, {
-                      withIcon: e.target.checked,
-                      ...(!e.target.checked && { icon: undefined }),
-                    })
-                  }
-                />
-                {t("showIcon")}
-              </label>
-              {button.withIcon === true && (
-                <div data-block-field-path={`${basePath}.${i}.icon`}>
-                  <ImageFieldEditor
-                    label={t("icon")}
-                    value={button.icon}
-                    onChange={(icon) => update(i, { icon })}
-                  />
+              <IconWidget
+                label={fieldLabel("icon", t("icon"))}
+                fieldPath={`${basePath}.${i}.icon`}
+                value={button.withIcon === true ? button.icon : undefined}
+                legacyImage={button.withIcon === true && typeof button.icon === "object" ? button.icon : undefined}
+                optional
+                onChange={(value) => update(i, value ? {
+                  withIcon: true,
+                  icon: value as ButtonField["icon"],
+                  iconPlacement: button.iconPlacement ?? "left",
+                } : { withIcon: false, icon: undefined, iconPlacement: undefined })}
+              />
+              {button.withIcon === true && hasSelectedIcon(button.icon) && (
+                <div className="space-y-1">
+                  <div className="text-sm font-medium">{t("position")}</div>
+                  <div role="group" aria-label={t("position")} className="inline-flex rounded-md border p-1">
+                    {(["left", "right"] as const).map((placement) => (
+                      <Button
+                        key={placement}
+                        type="button"
+                        size="sm"
+                        variant={(button.iconPlacement ?? "left") === placement ? "secondary" : "ghost"}
+                        aria-pressed={(button.iconPlacement ?? "left") === placement}
+                        onClick={() => update(i, { iconPlacement: placement })}
+                      >
+                        {t(placement)}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

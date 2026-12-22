@@ -8,29 +8,30 @@ import {
   savedChecklistFieldMatches,
 } from "./checklist-target"
 import { blockDefs, installedBlockDefs } from "@/convex/lib/blocks"
-import { group, list, text } from "@/convex/lib/blocks/primitives"
+import { group, list, text, type Primitive } from "@/convex/lib/blocks/primitives"
+import { button } from "@/convex/lib/blocks/fields"
 import { blockProfile, createInstalledSampleBlock } from "@/test-utils/block-profile"
 import { translateChecklistItem, checklistItemKey } from "./checklist"
 import type { PrePublishChecklistItem } from "./types"
 import { hasChecklistBlockField, isChecklistHeading } from "./readiness"
 
 const blocker: PrePublishChecklistItem = {
-  code: "missing_required_block_field", severity: "blocker", message: "RAW hero-with-image image",
-  params: { blockType: "hero-with-image", blockId: "hero-2", fieldName: "image", variant: "image" },
-  field: "content.fr.blocks.hero-with-image.primary.image", locales: ["fr"],
+  code: "missing_required_block_field", severity: "blocker", message: "RAW hero image",
+  params: { blockType: "hero", blockId: "hero-2", fieldName: "image", variant: "image" },
+  field: "content.fr.blocks.hero.primary.image", locales: ["fr"],
 }
 describe.each([
-  ["en", en, "Hero with Image › Image"],
-  ["fr", fr, "Bannière avec image › Image"],
+  ["en", en, "Hero › Image"],
+  ["fr", fr, "Bannière › Image"],
 ] as const)("blocker targets in %s", (locale, messages, label) => {
   it("uses descriptor metadata and keeps locale/occurrence identity separate", () => {
     const metadata = createTranslator({ locale, messages: messages.metadata })
-    const target = resolveChecklistTarget(blocker, metadata, "en", "Field")
+    const target = resolveChecklistTarget(blocker, metadata, locale, "en", "Field")
     expect(target).toEqual({ locale: "fr", blockId: "hero-2", fieldPath: "primary.image", label, fieldLabel: label })
     const t = createTranslator({ locale, messages: messages.editor.prePublish.items })
     const message = translateChecklistItem(blocker, t, { block: () => target.fieldLabel })
-    expect(message).toBe(locale === "fr" ? `${label} : remplacez l’image provisoire.` : `${label}: replace the placeholder image.`)
-    expect(message).not.toContain("hero-with-image")
+    expect(message).toBe(locale === "fr" ? `${label} : ajoutez une image.` : `${label}: add an image.`)
+    expect(message).not.toContain("hero")
     expect(message).not.toContain("primary.image")
   })
 
@@ -40,18 +41,129 @@ it("two occurrences of the same block and field have distinct checklist keys", (
 })
 it("does not invent a focus address for a legacy blocker without an occurrence id", () => {
   const metadata = createTranslator({ locale: "en", messages: en.metadata })
-  expect(resolveChecklistTarget({ ...blocker, params: { blockType: "hero-with-image" } }, metadata, "en", "Field").blockId).toBeUndefined()
+  expect(resolveChecklistTarget({ ...blocker, params: { blockType: "hero" } }, metadata, "en", "en", "Field").blockId).toBeUndefined()
 })
 
 it("normalizes indexed server addresses for the existing form-focus path", () => {
   const metadata = createTranslator({ locale: "en", messages: en.metadata })
-  const target = resolveChecklistTarget({ ...blocker, field: "content.fr.blocks.hero-with-image.items.[0].label" }, metadata, "en", "Field")
+  const target = resolveChecklistTarget({ ...blocker, field: "content.fr.blocks.hero.items.[0].label" }, metadata, "en", "en", "Field")
   expect(target.fieldPath).toBe("items.0.label")
-  expect(target.label).toBe("Hero with Image › Label")
+  expect(target.label).toBe("Hero › Button 1 › Label")
 })
 
-it("matches the saved nested primary path and refuses a different or ambiguous row", blockProfile(["features-icon-grid"]), () => {
-  const type = "features-icon-grid"
+// A2 walk 3, fix 2: two Hero buttons with sample links read as two warnings
+// that name their button, not two identical "Hero › Link" lines.
+describe.each([
+  ["en", en, ["Hero › Button 1 › Link", "Hero › Button 2 › Link"], "Eyebrow Link", "Hero › Button 2 › Link still links to a sample address (such as example.com). Replace it with your own link."],
+  ["fr", fr, ["Bannière › Bouton 1 › Lien", "Bannière › Bouton 2 › Lien"], "Lien du surtitre", "Bannière › Bouton 2 › Lien\u202f: un lien pointe encore vers une adresse d’exemple (comme example.com). Remplacez-le par votre propre lien."],
+] as const)("sample-link warnings in %s", (locale, messages, names, eyebrow, second) => {
+  it("name each Hero button's link; the eyebrow link keeps its name", blockProfile(["hero"]), () => {
+    const metadata = createTranslator({ locale, messages: messages.metadata })
+    const t = createTranslator({ locale, messages: messages.editor.prePublish.items })
+    const warning = (row: number): PrePublishChecklistItem => ({
+      code: "sample_link", severity: "warning", message: "RAW", locales: ["en"],
+      params: { blockType: "hero", blockId: "hero-1", fieldName: `[${row}].link` },
+      field: `content.en.blocks.hero.items[${row}].link`,
+    })
+    const targets = [0, 1].map((row) => resolveChecklistTarget(warning(row), metadata, locale, "en", "Field"))
+    expect(targets.map((target) => target.fieldLabel)).toEqual(names)
+    expect(targets.map((target) => target.fieldPath)).toEqual(["items.0.link", "items.1.link"])
+    expect(translateChecklistItem(warning(1), t, { block: () => targets[1]!.fieldLabel })).toBe(second)
+    const block = locale === "fr" ? "Bannière" : "Hero"
+    expect(resolveChecklistTarget({ ...warning(0), params: { blockType: "hero", blockId: "hero-1", fieldName: "eyebrowLink" }, field: "content.en.blocks.hero.primary.eyebrowLink" }, metadata, locale, "en", "Field").fieldLabel)
+      .toBe(`${block} › ${eyebrow}`)
+  })
+  // Other repeated items keep the field's own label with its row number.
+  it("names a row of another repeated item by its field and number", blockProfile(["rich-text"]), () => {
+    const original = blockDefs["rich-text"]
+    Reflect.set(blockDefs, "rich-text", { ...original, items: list(group({ label: text() })), fieldLabels: { ...original.fieldLabels, "items[].label": { en: "Label", fr: "Libellé" } } })
+    try {
+      const metadata = createTranslator({ locale, messages: messages.metadata })
+      expect(resolveChecklistTarget({ code: "sample_link", severity: "warning", message: "RAW", locales: ["en"], params: { blockType: "rich-text", blockId: "rich-text-1", fieldName: "[1].label" }, field: "content.en.blocks.rich-text.items[1].label" }, metadata, locale, "en", "Field").fieldLabel)
+        .toBe(locale === "fr" ? "Texte enrichi › Libellé 2" : "Rich text › Label 2")
+    } finally {
+      Reflect.set(blockDefs, "rich-text", original)
+    }
+  })
+})
+
+// A2 walk 3, fix 6: French puts a narrow no-break space (U+202F) before a colon.
+it("A2's French notices put a narrow no-break space before the colon", () => {
+  for (const text of [
+    fr.editor.prePublish.items.sampleLink,
+    fr.editor.prePublish.items.sampleLinkResolved,
+  ]) {
+    expect(text).toContain("\u202f:")
+    expect(text).not.toMatch(/[ \u00a0]:/)
+  }
+})
+
+// The shared `button` field object sits in both blocks; each label comes from
+// the block that owns the occurrence, not from whichever block registered first.
+it("two blocks sharing the button field each name their own field", blockProfile(["hero", "rich-text"]), () => {
+  const original = blockDefs["rich-text"]
+  Reflect.set(blockDefs, "rich-text", {
+    ...original,
+    items: blockDefs["hero"].items,
+    fieldLabels: {
+      ...original.fieldLabels,
+      items: { en: "Actions", fr: "Actions" },
+      "items[].label": { en: "Action", fr: "Action du bouton" },
+    },
+  })
+  try {
+    for (const [locale, messages, hero, richText] of [
+      ["en", en, "Hero › Button 1 › Label", "Rich text › Button 1 › Action"],
+      ["fr", fr, "Bannière › Bouton 1 › Libellé", "Texte enrichi › Bouton 1 › Action du bouton"],
+    ] as const) {
+      const metadata = createTranslator({ locale, messages: messages.metadata })
+      const label = (type: string) => resolveChecklistTarget({
+        ...blocker,
+        params: { blockType: type, blockId: `${type}-1`, fieldName: "[0].label" },
+        field: `content.fr.blocks.${type}.items[0].label`,
+      }, metadata, locale, "en", "Field").fieldLabel
+      expect(label("hero")).toBe(hero)
+      expect(label("rich-text")).toBe(richText)
+    }
+  } finally {
+    Reflect.set(blockDefs, "rich-text", original)
+  }
+})
+
+// One block can use the shared `button` at two paths; the second row, both
+// address spellings and a French admin over English content all resolve.
+it("one block names the same field object differently at two paths and on any row", blockProfile(["rich-text"]), () => {
+  const original = blockDefs["rich-text"]
+  Reflect.set(blockDefs, "rich-text", {
+    ...original,
+    primary: group({ ...(original.primary.config.fields as Record<string, Primitive>), cta: button }),
+    items: list(button),
+    fieldLabels: {
+      ...original.fieldLabels,
+      "primary.cta": { en: "Main action", fr: "Action principale" },
+      "primary.cta.label": { en: "Main action text", fr: "Texte de l’action principale" },
+      items: { en: "Actions", fr: "Actions" },
+      "items[].label": { en: "Action text", fr: "Texte de l’action" },
+    },
+  })
+  try {
+    const metadata = createTranslator({ locale: "fr", messages: fr.metadata })
+    const label = (field: string) => resolveChecklistTarget({
+      ...blocker,
+      params: { blockType: "rich-text", blockId: "rich-text-1", fieldName: "label" },
+      field: `content.en.blocks.rich-text.${field}`,
+      locales: ["en"],
+    }, metadata, "fr", "en", "Champ")
+    expect(label("primary.cta.label")).toMatchObject({ locale: "en", fieldLabel: "Texte enrichi › Texte de l’action principale" })
+    expect(label("items[1].label")).toMatchObject({ fieldPath: "items.1.label", fieldLabel: "Texte enrichi › Bouton 2 › Texte de l’action" })
+    expect(label("items.[1].label").fieldLabel).toBe("Texte enrichi › Bouton 2 › Texte de l’action")
+  } finally {
+    Reflect.set(blockDefs, "rich-text", original)
+  }
+})
+
+it("matches the saved nested primary path and refuses a different or ambiguous row", blockProfile(["hero"]), () => {
+  const type = "hero"
   const original = blockDefs[type]
   const installed = installedBlockDefs[type]
   const sample = createInstalledSampleBlock(type)
@@ -90,26 +202,26 @@ it("matches the saved nested primary path and refuses a different or ambiguous r
 // Current refusals preserve the saved field address. Legacy payloads can omit it;
 // preserve the existing report fallback for those payloads.
 describe.each([["en", en], ["fr", fr]] as const)("merged server blocker coverage in %s", (locale, messages) => {
-  it("resolves every server variant to an address or the existing Heading/report fallback", blockProfile(["hero-with-image", "rich-text-body"]), () => {
+  it("resolves every server variant to an address or the existing Heading/report fallback", blockProfile(["hero", "rich-text"]), () => {
     const metadata = createTranslator({ locale, messages: messages.metadata })
     const t = createTranslator({ locale, messages: messages.editor.prePublish.items })
     const cases: Array<{ item: PrePublishChecklistItem; destination: "field" | "heading" | "report" }> = [
       { item: { ...blocker, params: { ...blocker.params, variant: undefined } }, destination: "field" },
       { item: blocker, destination: "field" },
       { item: { ...blocker, params: { ...blocker.params, variant: "relation" } }, destination: "field" },
-      { item: { ...blocker, params: { variant: "image", blockType: "rich-text-body", blockId: "body-1", fieldName: "body" }, field: "content.fr.blocks.rich-text-body.primary.body" }, destination: "field" },
+      { item: { ...blocker, params: { variant: "image", blockType: "rich-text", blockId: "body-1", fieldName: "body" }, field: "content.fr.blocks.rich-text.primary.body" }, destination: "field" },
       // Legacy server refusal envelope omits field; keep the report fallback.
       { item: { ...blocker, field: undefined }, destination: "report" },
       ...["missing_heading", "missing_default_locale_title"].map((code) => ({ item: { code, severity: "blocker" as const, message: "RAW" }, destination: "heading" as const })),
-      { item: { code: "missing_required_field", severity: "blocker", message: "RAW", params: { contentType: "post", fieldName: "name" } }, destination: "report" },
+      { item: { code: "missing_required_field", severity: "blocker", message: "RAW", params: { contentType: "page", fieldName: "name" } }, destination: "report" },
       { item: { code: "missing_required_field", severity: "blocker", message: "RAW", params: { variant: "body" }, field: "body" }, destination: "report" },
-      { item: { code: "missing_required_field", severity: "blocker", message: "RAW", params: { variant: "image", contentType: "post", fieldName: "heading" } }, destination: "report" },
+      { item: { code: "missing_required_field", severity: "blocker", message: "RAW", params: { variant: "image", contentType: "page", fieldName: "heading" } }, destination: "report" },
       ...[undefined, "missing_link_target", "disallowed_type"].map((variant) => ({ item: { code: "broken_internal_link", severity: "blocker" as const, message: "RAW", params: variant ? { variant: variant as "missing_link_target" | "disallowed_type" } : undefined }, destination: "report" as const })),
-      ...[false, true].flatMap((localeSpecific) => [undefined, "post"].map((contentType) => ({ item: { code: "archived_relation_target", severity: "blocker" as const, message: "RAW", params: { localeSpecific, contentType, targetTitle: "Destination" } }, destination: "report" as const }))),
+      ...[false, true].flatMap((localeSpecific) => [undefined, "page"].map((contentType) => ({ item: { code: "archived_relation_target", severity: "blocker" as const, message: "RAW", params: { localeSpecific, contentType, targetTitle: "Destination" } }, destination: "report" as const }))),
       { item: { ...blocker, code: "broken_internal_link", params: { ...blocker.params, variant: "missing_link_target" } }, destination: "field" },
     ]
     for (const { item, destination } of cases) {
-      const target = resolveChecklistTarget(item, metadata, locale, "Field.")
+      const target = resolveChecklistTarget(item, metadata, locale, locale, "Field.")
       const actualDestination = isChecklistHeading(item) ? "heading"
         : hasChecklistBlockField(item) && target.blockId && target.fieldPath ? "field" : "report"
       expect(actualDestination, item.code + ":" + (item.params?.variant ?? "default")).toBe(destination)

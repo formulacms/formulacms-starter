@@ -18,11 +18,9 @@ import {
   mkdtemp,
   readFile,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises"
 import { createServer } from "node:net"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
@@ -41,7 +39,7 @@ assert(
 // https://github.com/vercel/next.js/issues/94745
 // The IP option retains the original failing reproduction for diagnosis.
 const hostname = args[1] ?? "localhost"
-const fixture = await mkdtemp(join(tmpdir(), "formulacms-public-routing-"))
+const fixture = await mkdtemp(join(root, ".formulacms-public-routing-"))
 const next = join(root, "node_modules/next/dist/bin/next")
 const nextVersion = JSON.parse(
   await readFile(join(root, "node_modules/next/package.json"), "utf8")
@@ -59,8 +57,8 @@ let output = ""
 // Each site is selected at `next start` time through the fixture's stubbed
 // configuration reader; one build serves both.
 const SITES = [
-  { defaultLocale: "en", enabledLocales: ["en", "fr"], disabled: "de" },
-  { defaultLocale: "fr", enabledLocales: ["fr", "en"], disabled: "de" },
+  { defaultLocale: "en", enabledLocales: ["en", "fr"], disabled: "es" },
+  { defaultLocale: "fr", enabledLocales: ["fr", "en"], disabled: "es" },
 ]
 
 function start(commandArgs, extraEnv = {}) {
@@ -211,18 +209,14 @@ const deadline = setTimeout(
 controller.signal.addEventListener("abort", () => void stop(), { once: true })
 
 try {
-  await symlink(
-    join(root, "node_modules"),
-    join(fixture, "node_modules"),
-    "dir"
-  )
   const fixtures = {
+    "instrumentation.ts": `export function register() {}`,
     "package.json": JSON.stringify({ private: true, type: "module" }),
     "next.config.mjs": `import { join } from "node:path"
 export default {
-  webpack(config) {
-    config.resolve.alias["convex/nextjs$"] = join(process.cwd(), "stubs/convex-nextjs.js")
-    return config
+  turbopack: {
+    root: join(process.cwd(), ".."),
+    resolveAlias: { "convex/nextjs": "./stubs/convex-nextjs.js" },
   },
 }
 `,
@@ -241,10 +235,11 @@ export default {
       if (name === "cms.redirects.resolve") return null
       throw new Error("Unexpected fixture query " + name)
     }`,
+    "lib/auth/convexAuth.ts": `export const convexAuthNextjsProxy = handler => handler`,
     "lib/cms/cache.ts": `export function isSiteLanguageVersionChanged() { return false }`,
     "lib/modules/containment.ts": `export function reportContainedModuleFailure() {}`,
     "jsconfig.json": JSON.stringify({
-      compilerOptions: { baseUrl: ".", paths: { "@/*": ["./*"] } },
+      compilerOptions: { baseUrl: ".", paths: { "@/convex/lib/*": ["../convex/lib/*"], "@/*": ["./*"] } },
     }),
     "lib/i18n/site-config.ts": `export async function getSiteConfigState() {
       const site = JSON.parse(process.env.ROUTING_FIXTURE_SITE)
@@ -284,6 +279,8 @@ export default {
   }
   for (const name of [
     "proxy.ts",
+    "config/block-simulator.ts",
+    "lib/navigation/safe-href.ts",
     "lib/pages/home-aliases.ts",
     "lib/i18n/config.ts",
   ]) {
@@ -293,7 +290,7 @@ export default {
   const proxySha256 = createHash("sha256")
     .update(await readFile(join(fixture, "proxy.ts")))
     .digest("hex")
-  const build = await start(["build", "--webpack"])
+  const build = await start(["build"])
   controller.signal.throwIfAborted()
   assert.equal(build.code, 0, `Production fixture build failed: ${output}`)
 

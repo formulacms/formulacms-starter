@@ -7,15 +7,19 @@ export type TweakTargetMetadata = {
   tag: string
   sourceHash: string
   sourceClassTokens: string[]
+  originalSourceClassTokens?: string[]
   editable: boolean
   templateWide: boolean
 }
 export function tweakTargetsForSource(
   source: string,
-  file: string
+  file: string,
+  originalSource = source
 ): TweakTargetMetadata[] {
   const sourceHash = createHash("sha256").update(source).digest("hex")
-  return enumerateTweakLocations(source, file).map((entry, index) => {
+  const originals = originalSource === source ? null : tweakTargetsForSource(originalSource, file)
+  const locations = enumerateTweakLocations(source, file)
+  return locations.map((entry, index) => {
     const literals =
       entry.className.kind === "literal"
         ? [entry.className.literal]
@@ -30,6 +34,8 @@ export function tweakTargetsForSource(
       sourceClassTokens: literals.flatMap((literal) =>
         literal.value.trim() ? literal.value.trim().split(/\s+/) : []
       ),
+      ...(originals?.length === locations.length && originals[index]?.tag === entry.tag
+        ? { originalSourceClassTokens: originals[index].sourceClassTokens } : {}),
       editable: entry.className.kind !== "unsupported",
       templateWide: entry.templateWide,
     }

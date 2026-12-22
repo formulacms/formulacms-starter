@@ -398,10 +398,8 @@ test("a resend gesture guard belongs only to its Inbox message", async () => {
   expect(mocks.sendAgain).toHaveBeenLastCalledWith({ id: "second", expectedResendCount: 0 })
 })
 
-// B302: the server runs in UTC and cannot know the viewer's zone. The message
-// page and the Inbox list must both show the browser's zone, with no
-// hydration mismatch. The owner's approved format (2B) is 24-hour with no
-// seconds in both languages, so the expected strings are written out here.
+// B303: server and browser use the request zone, independent of either host.
+// The default clock is 24-hour, with no seconds in either admin language.
 const MONTREAL = "America/Montreal"
 const receivedAt = Date.UTC(2026, 10, 26, 20, 0) // 15:00 in Montreal
 const notifiedAt = Date.UTC(2026, 10, 26, 20, 1)
@@ -447,6 +445,7 @@ test.each(["en", "fr"] as const)("%s message times hydrate without a server/brow
   try {
     vi.stubEnv("TZ", "UTC")
     container.innerHTML = renderToString(tree)
+    expect(container.textContent).toContain(VIEWER_TIME[locale].notified)
     vi.stubEnv("TZ", MONTREAL)
     const root = await act(async () => hydrateRoot(container, tree, { onRecoverableError: (error) => errors.push(error) }))
     expect(errors).toEqual([])

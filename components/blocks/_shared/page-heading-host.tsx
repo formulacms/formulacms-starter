@@ -3,7 +3,7 @@ import type { BlockFieldOutline } from "@/lib/blocks/page-outline"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
 /** Public wrapper classes for the standalone page Heading (design tokens). */
-export const PAGE_HEADING_HOST_CLASS = "mx-auto max-w-content px-gutter pt-gutter"
+export const PAGE_HEADING_HOST_CLASS = "mx-auto max-w-content px-6 pt-6"
 
 /**
  * The standalone page Heading host used by the public page and the admin

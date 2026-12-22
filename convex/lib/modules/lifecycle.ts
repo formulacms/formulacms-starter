@@ -14,7 +14,7 @@ export type ModuleTransitionRequest = Readonly<{
 }>
 
 export type ModuleTransitionBlocker = Readonly<{
-  code: "DEPENDENCY_NOT_LISTED" | "DEPENDANT_ENABLED" | "REQUIRED_MODULE"
+  code: "DEPENDENCY_NOT_LISTED" | "REQUIRED_MODULE"
   moduleId: string
   relatedModuleId: string
 }>
@@ -23,6 +23,8 @@ export type ModuleTransitionChange = Readonly<{
   moduleId: string
   fromEnabled: boolean
   toEnabled: boolean
+  /** Requested module whose switch-off also switches this module off. */
+  cascadeFromModuleId?: string
 }>
 
 export type ModuleTransitionPreview = Readonly<{
@@ -56,8 +58,8 @@ function enabledSetFromSnapshot(
 
 /**
  * Computes a deterministic, storage-free transition. It deliberately knows
- * only static dependency rules: module-owned retained-data blockers are added
- * by the concrete module that owns that data (Redirects in M01).
+ * static dependency rules and the transitive switch-off cascade. Only strategic
+ * modules add module-owned blockers at the server boundary.
  */
 export function previewModuleTransition(
   current: EffectiveModuleStateSnapshot,
@@ -94,50 +96,31 @@ export function previewModuleTransition(
     }
   }
 
+  // Only explicit switch-offs cascade. An explicit on remains in the target
+  // so contradictory requests are refused by the normal dependency blocker.
+  const explicitlyOn = new Set(requests.filter((r) => r.enabled).map((r) => r.moduleId))
+  const offOrigins = new Map(
+    requests.filter((r) => !r.enabled && !CATALOG_BY_ID.get(r.moduleId)!.required)
+      .map((r) => [r.moduleId, r.moduleId] as const).sort(([a], [b]) => a.localeCompare(b))
+  )
+  const cascades = new Map<string, string>()
+  for (const [offId, origin] of offOrigins) {
+    for (const dependant of MODULE_CATALOG) {
+      if (!dependant.required && targetEnabled.has(dependant.id) &&
+          !explicitlyOn.has(dependant.id) && dependant.dependencies.includes(offId)) {
+        targetEnabled.delete(dependant.id)
+        offOrigins.set(dependant.id, origin)
+        cascades.set(dependant.id, origin)
+      }
+    }
+  }
   for (const descriptor of MODULE_CATALOG) {
     if (!targetEnabled.has(descriptor.id)) continue
     for (const dependencyId of descriptor.dependencies) {
       const dependency = CATALOG_BY_ID.get(dependencyId)
-      if (!dependency) {
-        invalidTransition(
-          `Module "${descriptor.id}" has an unknown dependency "${dependencyId}".`
-        )
-      }
-      // A dependency this transition turns off is reported once, below, as
-      // DEPENDANT_ENABLED; this rule covers a dependency that stays off.
-      if (
-        !dependency.required &&
-        !targetEnabled.has(dependencyId) &&
-        !currentEnabled.has(dependencyId)
-      ) {
-        blockers.push({
-          code: "DEPENDENCY_NOT_LISTED",
-          moduleId: descriptor.id,
-          relatedModuleId: dependencyId,
-        })
-      }
-    }
-  }
-
-  for (const descriptor of MODULE_CATALOG) {
-    // Only a module this transition turns off can be blocked by a dependant.
-    if (
-      descriptor.required ||
-      targetEnabled.has(descriptor.id) ||
-      !currentEnabled.has(descriptor.id)
-    ) {
-      continue
-    }
-    for (const dependant of MODULE_CATALOG) {
-      if (
-        targetEnabled.has(dependant.id) &&
-        (dependant.dependencies as readonly string[]).includes(descriptor.id)
-      ) {
-        blockers.push({
-          code: "DEPENDANT_ENABLED",
-          moduleId: descriptor.id,
-          relatedModuleId: dependant.id,
-        })
+      if (!dependency) invalidTransition(`Module "${descriptor.id}" has an unknown dependency "${dependencyId}".`)
+      if (!dependency.required && !targetEnabled.has(dependencyId)) {
+        blockers.push({ code: "DEPENDENCY_NOT_LISTED", moduleId: descriptor.id, relatedModuleId: dependencyId })
       }
     }
   }
@@ -163,6 +146,7 @@ export function previewModuleTransition(
         moduleId: moduleState.moduleId,
         fromEnabled: before.enabled,
         toEnabled: moduleState.enabled,
+        ...(cascades.has(moduleState.moduleId) ? { cascadeFromModuleId: cascades.get(moduleState.moduleId)! } : {}),
       })
     }
   }

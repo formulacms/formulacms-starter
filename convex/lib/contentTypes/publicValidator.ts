@@ -82,12 +82,7 @@ export type PublicPageOf<T extends ContentType> = {
   >
 } & ObjectType<PublicValidators<Defs[T]["sharedFields"]>>
 
-export type PublicLandingPage = PublicPageOf<"landing-page">
 export type PublicGenericPage = PublicPageOf<"page">
-export type PublicPostPage = PublicPageOf<"post">
-export type PublicAuthorPage = PublicPageOf<"author">
-export type PublicTestimonialPage = PublicPageOf<"testimonial">
-export type PublicJobPage = PublicPageOf<"job">
 
 /** The only page shape that may leave an anonymous page-read function. */
 export type PublicPage = { [T in ContentType]: PublicPageOf<T> }[ContentType]

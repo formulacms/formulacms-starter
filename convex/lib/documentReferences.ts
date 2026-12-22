@@ -5,9 +5,8 @@ import type { MutationCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { type Primitive, type Block } from "./blocks"
 import { walkDef, walkFieldMap, walkValue } from "./blocks/walk"
-import { contentTypeDefs, type ContentType } from "./contentTypes"
-import type { ContentTypeDescriptor } from "./contentTypes/types"
-import { visitPageLeaves } from "./mediaReferences"
+import { contentTypeDefs } from "./contentTypes"
+import { type DescriptorFieldMaps, visitPageLeaves } from "./mediaReferences"
 import { hasBlockBody } from "./pages/blockBodyContent"
 
 /**
@@ -24,12 +23,10 @@ import { hasBlockBody } from "./pages/blockBodyContent"
  * column with its own indexes + cycle semantics, not a descriptor-declared
  * `relation()` field. Routing hierarchy stays a distinct concern.
  *
- * Today none of the three registered descriptors (`page`, `landing-page`,
- * `post`) declares a `relation()` field, so this scanner is dormant on
- * existing content. It becomes load-bearing when C5 wires post's byline as
- * `relation({ pageTypes: ["author"] })` (and other C5 types add their own
- * pickers). The write-path still calls it every save so a future descriptor
- * that opts into `relation()` gets fan-out maintained automatically.
+ * Any descriptor that declares a `relation()` field (directly, in a group or
+ * in a list) gets its references fanned out here. The write-path calls it
+ * every save, so a new descriptor that opts into `relation()` gets fan-out
+ * maintained automatically.
  */
 
 export type DocumentReferenceSource =
@@ -109,10 +106,7 @@ function collectFromFieldMap(
  */
 export function referrerContentTypes(
   targetType: string,
-  defs: Record<
-    string,
-    Pick<ContentTypeDescriptor, "sharedFields" | "localizedFields">
-  > = contentTypeDefs
+  defs: DescriptorFieldMaps = contentTypeDefs
 ): Set<string> {
   const referrers = new Set<string>()
   for (const [type, descriptor] of Object.entries(defs)) {
@@ -134,10 +128,11 @@ export function referrerContentTypes(
 }
 
 export function collectDocumentReferences(
-  page: Doc<"pages">
+  page: Doc<"pages">,
+  defs: DescriptorFieldMaps = contentTypeDefs
 ): CollectedDocumentReference[] {
   const refs: CollectedDocumentReference[] = []
-  const descriptor = contentTypeDefs[page.pageType as ContentType]
+  const descriptor = defs[page.pageType]
   if (!descriptor) return refs
 
   // 1. Shared (row-level) fields.

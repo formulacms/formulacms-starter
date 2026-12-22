@@ -1,10 +1,13 @@
+import { applySiteContentTypeLabels } from "@/lib/admin/content-types";
 import { getRequestConfig } from "next-intl/server";
-import { resolveAdminLocale } from "@/lib/i18n/admin-locale";
+import { resolveAdminPreferences } from "@/lib/i18n/admin-locale";
 import {
   ADMIN_DICTIONARY_LOCALES,
   hasAdminDictionary,
 } from "@/lib/i18n/admin-dictionaries";
 import { FALLBACK_LOCALE } from "@/lib/i18n/config";
+
+import { adminDateTimeFormats, resolveTimePreferences } from "@/lib/i18n/time-preferences";
 
 type AdminDictionaryLocale = (typeof ADMIN_DICTIONARY_LOCALES)[number];
 
@@ -36,11 +39,14 @@ async function loadAdminMessages(
 // If/when a public dictionary lands, this resolver will need to branch on the
 // request path (admin vs public) rather than always returning the admin bundle.
 export default getRequestConfig(async () => {
+  let preferences;
   let locale: string;
   try {
-    locale = await resolveAdminLocale();
+    preferences = await resolveAdminPreferences();
+    locale = preferences.locale;
   } catch {
     locale = FALLBACK_LOCALE;
+    preferences = resolveTimePreferences(null, null);
   }
   locale = hasAdminDictionary(locale) ? locale : FALLBACK_LOCALE;
 
@@ -54,7 +60,10 @@ export default getRequestConfig(async () => {
 
   return {
     locale,
-    messages,
+    messages: applySiteContentTypeLabels(messages, locale),
+    ...(preferences.timeZone ? { timeZone: preferences.timeZone } : {}),
+    formats: adminDateTimeFormats(preferences),
+    now: new Date(),
     onError(error) {
       if (process.env.NODE_ENV === "development") {
         console.warn("[next-intl]", error.message);

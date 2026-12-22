@@ -1,5 +1,6 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, unlink } from "node:fs/promises"
 import { dirname } from "node:path"
+import { restoreFileAtomically } from "../blocks/authoring/write-lock"
 import { assertAuthoringPath, rootFile } from "../blocks/authoring/paths"
 
 type FileSnapshot = {
@@ -64,7 +65,7 @@ async function restoreFiles(
     }
     await mkdir(dirname(target), { recursive: true })
     assertAuthoringPath(root, target)
-    await writeFile(target, snapshot.contents)
+    restoreFileAtomically(root, snapshot.path, snapshot.contents)
   }
 }
 

@@ -20,9 +20,11 @@ import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Page } from "./page-editor/lib/types"
+import { GO_TO_FIELD_RING } from "./page-editor/lib/readiness"
 
-// Mounted editor: a blank title refuses Save before any mutation, keeps the
-// title marked until one is typed, and a blank address refuses with a toast.
+// Mounted editor: Save accepts an empty Heading (owner 2026-11-28, B293) and
+// the Heading shows its Required line while it is empty; a blank address
+// still refuses Save with a toast.
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   duplicate: vi.fn(),
@@ -34,6 +36,11 @@ const mocks = vi.hoisted(() => ({
   // Whether each editor close-autofocus call took over focus (prevented the
   // default return to the opener).
   closeCalls: [] as boolean[],
+  checklist: { canPublish: true, blockers: [], warnings: [] } as {
+    canPublish: boolean
+    blockers: Array<{ code: string; severity: "blocker"; message: string; field?: string; locales?: string[] }>
+    warnings: never[]
+  },
 }))
 
 function recordCloseAutoFocus(
@@ -45,7 +52,7 @@ function recordCloseAutoFocus(
   }
 }
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) => {
@@ -66,7 +73,7 @@ vi.mock("convex/react", () => ({
       return { defaultLocale: "en", enabledLocales: mocks.locales, timezone: "UTC" }
     }
     if (name === "cms/pages:getPrePublishChecklist") {
-      return { canPublish: true, blockers: [], warnings: [] }
+      return mocks.checklist
     }
     if (name === "cms/pages:listActiveEditors") return []
     if (name === "cms/pages:getPageEditorLock") return { status: "available" }
@@ -74,7 +81,7 @@ vi.mock("convex/react", () => ({
   },
   useQueries: (queries: Record<string, unknown>) =>
     Object.keys(queries).length
-      ? { checklist: { canPublish: true, blockers: [], warnings: [] } }
+      ? { checklist: mocks.checklist }
       : {},
 }))
 
@@ -125,6 +132,7 @@ vi.mock("./page-editor/components/settings-panel", () => ({
     onSlugChange(value: string): void
   }) => (
     <input
+      id="page-slug"
       data-testid="address"
       value={slug}
       onChange={(e) => onSlugChange(e.target.value)}
@@ -166,6 +174,7 @@ beforeEach(() => {
   mocks.locales = ["en"]
   mocks.closeCalls.length = 0
   mocks.confirm = null
+  mocks.checklist = { canPublish: true, blockers: [], warnings: [] }
   mocks.duplicate.mockReset().mockResolvedValue({ pageId: "page-copy", locale: "en" })
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -182,7 +191,9 @@ function mount(
   locale: "en" | "fr" = "en",
   savedSlug = "about-us",
   twoLocales = false,
-  savedTitle = "About us"
+  savedTitle = "About us",
+  frenchTitle = "À propos",
+  publicGeneration = 1
 ) {
   if (twoLocales) mocks.locales = ["en", "fr"]
   const page = {
@@ -196,9 +207,10 @@ function mount(
     updatedAt: 100,
     content: {
       en: { title: savedTitle, heading: headingDoc(savedTitle), blocks: [] },
-      ...(twoLocales ? { fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } } : {}),
+      ...(twoLocales ? { fr: {
+        title: frenchTitle, heading: headingDoc(frenchTitle), metaDescription: "Une page.", blocks: [],
+      } } : {}),
     },
-    tags: [],
     createdBy: "owner-1",
   } as Page
   const view = render(
@@ -213,7 +225,7 @@ function mount(
         locales: (twoLocales ? ["en", "fr"] : ["en"]).map((entry) => ({
           locale: entry,
           draftGeneration: 2,
-          publicGeneration: 1,
+          publicGeneration,
           releaseGeneration: 1,
         })),
       }}
@@ -237,43 +249,49 @@ const saveCalls = () =>
     (n) => n.endsWith(":saveEditorDraft")
   )
 
+/** Type an address of the owner's own, so it no longer follows the Heading. */
+function typeAddress(view: ReturnType<typeof render>, copy: typeof en.editor.page, value = "typed-address") {
+  fireEvent.click(view.getByTitle(copy.tabs.settings))
+  fireEvent.change(view.getByTestId("address"), { target: { value } })
+}
+
 test.each(["en", "fr"] as const)(
-  "a blank title refuses Save, marks the title, and recovers on typing: %s",
+  "an empty Heading saves, shows its Required line while empty, and clears it on typing: %s",
   async (locale) => {
     const { view, input, save, saveCopy, copy } = mount(locale)
+    expect(input).not.toHaveAttribute("aria-invalid")
+    expect(view.queryByText(saveCopy.titleRequired)).toBeNull()
+    typeAddress(view, copy)
     fireEvent.change(input, { target: { value: "   " } })
-    await act(async () => {
-      fireEvent.click(save)
-    })
 
-    expect(toast.error).toHaveBeenCalledWith(saveCopy.titleRequired)
-    expect(saveCalls()).toEqual([])
-    await waitFor(() => expect(input).toHaveFocus())
+    // The Required line shows at once, before any Save.
     expect(input).toHaveAttribute("aria-invalid", "true")
     const message = view.getByText(saveCopy.titleRequired)
     expect(message.closest("[id]")).toHaveAttribute("id")
-    expect(input.getAttribute("aria-describedby")).toBe(
-      message.closest("[id]")!.id
-    )
+    expect(input.getAttribute("aria-describedby")).toBe(message.closest("[id]")!.id)
     // The slug line is replaced, not duplicated.
     expect(view.queryByText(/^\/$/)).toBeNull()
-
-    fireEvent.change(input, { target: { value: "Fresh title" } })
-    expect(input).not.toHaveAttribute("aria-invalid")
-    expect(input).not.toHaveAttribute("aria-describedby")
-    expect(view.queryByText(saveCopy.titleRequired)).toBeNull()
-    // The address being typed follows the new title.
-    fireEvent.click(view.getByTitle(copy.tabs.settings))
-    expect((view.getByTestId("address") as HTMLInputElement).value).toBe(
-      "fresh-title"
-    )
 
     await act(async () => {
       fireEvent.click(save)
     })
     await waitFor(() => expect(saveCalls().length).toBeGreaterThan(0))
+    expect(toast.error).not.toHaveBeenCalled()
+    expect((view.getByTestId("address") as HTMLInputElement).value).toBe("typed-address")
+
+    fireEvent.change(input, { target: { value: "Fresh title" } })
+    expect(input).not.toHaveAttribute("aria-invalid")
+    expect(input).not.toHaveAttribute("aria-describedby")
+    expect(view.queryByText(saveCopy.titleRequired)).toBeNull()
   }
 )
+
+test("a page saved with an empty Heading opens with its Required line shown", async () => {
+  const { view, input, saveCopy } = mount("en", "about-us", false, "")
+  expect(input.value).toBe("")
+  expect(input).toHaveAttribute("aria-invalid", "true")
+  expect(view.getByText(saveCopy.titleRequired)).toBeInTheDocument()
+})
 
 test("clearing the address refuses with a toast and no title marking", async () => {
   const { view, input, save, saveCopy, copy } = mount("en")
@@ -290,7 +308,7 @@ test("clearing the address refuses with a toast and no title marking", async () 
 })
 
 test("a title with no Latin letters gets a page-<hash> address, so Save is not refused", async () => {
-  const { input, save, saveCopy, view } = mount("en")
+  const { input, save, saveCopy, view } = mount("en", "about-us", false, "About us", "À propos", 0)
   fireEvent.change(input, { target: { value: "Иван" } })
   expect(liveAddress(view)).toBe("page-114d4170")
   await act(async () => {
@@ -327,21 +345,16 @@ async function openCopyFrom(view: ReturnType<typeof mount>["view"], copy: typeof
   return view.findByRole("button", { name: /FR/ })
 }
 
-test("Copy from: a blank-title refusal closes the popover and puts the cursor in the title", async () => {
-  const { view, input, copy, saveCopy } = mount("en", "about-us", true)
+test("Copy from works with an empty Heading: it saves, then copies the other language", async () => {
+  const { view, input, copy } = mount("en", "about-us", true)
+  typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
   fireEvent.click(await openCopyFrom(view, copy))
   await act(async () => {})
 
-  expect(toast.error).toHaveBeenCalledWith(saveCopy.titleRequired)
-  await waitFor(() =>
-    expect(view.queryByText(en.editor.transfer.fillFrom.replace("{locale}", "EN"))).toBeNull()
-  )
-  // Radix returns focus to the trigger on the next timer tick; the title wins.
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
-  expect(input).toHaveFocus()
+  await waitFor(() => expect(input.value).toBe("À propos"))
+  expect(saveCalls().length).toBeGreaterThan(0)
+  expect(toast.error).not.toHaveBeenCalled()
 })
 
 test("Copy from: a refusal that is not about the title reopens a popover that closed", async () => {
@@ -363,11 +376,11 @@ test("Copy from: a refusal that is not about the title reopens a popover that cl
   expect(await view.findByText(fillFrom)).toBeInTheDocument()
 })
 
-test("Copy from: a title refusal after the popover already closed leaves no stale focus request", async () => {
+test("Copy from with an empty Heading copies after a confirm that closed the popover; a later close returns focus to its trigger", async () => {
   const { view, input, copy } = mount("en", "about-us", true)
+  typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
-  // The replace confirm is still pending; focus moving into it dismisses the
-  // popover, whose close handler runs before the refusal.
+  // The replace confirm is still pending; focus moving into it dismisses the popover.
   let answer!: (ok: boolean) => void
   mocks.confirm = () => new Promise<boolean>((resolve) => (answer = resolve))
   const trigger = view.getByTitle(copy.copyBetweenLocales)
@@ -379,16 +392,11 @@ test("Copy from: a title refusal after the popover already closed leaves no stal
   await act(async () => {
     answer(true)
   })
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
-  expect(input).toHaveFocus()
-  // The popover had closed before the refusal: no focus request is left over.
-  expect(mocks.closeCalls.every((took) => !took)).toBe(true)
+  await waitFor(() => expect(input.value).toBe("À propos"))
+  expect(toast.error).not.toHaveBeenCalled()
 
   // A later, unrelated close of the popover returns focus to its trigger.
   mocks.confirm = null
-  mocks.duplicate.mockReset().mockResolvedValue({ pageId: "page-copy", locale: "en" })
   fireEvent.click(trigger)
   await view.findByRole("button", { name: /FR/ })
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
@@ -396,7 +404,6 @@ test("Copy from: a title refusal after the popover already closed leaves no stal
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
   expect(trigger).toHaveFocus()
-  expect(mocks.closeCalls.length).toBeGreaterThan(1)
   expect(mocks.closeCalls.every((took) => !took)).toBe(true)
 })
 
@@ -414,12 +421,95 @@ test("editor More duplicates once, directly above Archive, then opens the copy",
   expect(toast.success).toHaveBeenCalledWith("Copy created")
 })
 
-test("editor Duplicate waits for its existing Save and stops on a blank-title refusal", async () => {
-  const { view, input, saveCopy } = mount()
+test("editor Duplicate with an empty Heading saves first, then duplicates", async () => {
+  const { view, input, copy } = mount()
+  typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
   fireEvent.keyDown(view.getByRole("button", { name: en.editor.page.moreActions }), { key: "Enter" })
   fireEvent.click(await view.findByRole("menuitem", { name: "Duplicate" }))
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(saveCopy.titleRequired))
-  expect(mocks.duplicate).not.toHaveBeenCalled()
-  expect(mocks.push).not.toHaveBeenCalled()
+  await waitFor(() => expect(mocks.duplicate).toHaveBeenCalledOnce())
+  expect(saveCalls().length).toBeGreaterThan(0)
+  expect(mocks.duplicate).toHaveBeenCalledWith({ pageId: "page-1", locale: "en" })
+  expect(toast.error).not.toHaveBeenCalled()
 })
+
+// Q4 (recommended option A, its own commit): clearing the Heading keeps the
+// address that follows it, so Save is not refused for a missing address.
+test.each(["en", "fr"] as const)(
+  "clearing a Heading keeps its linked address, Save succeeds, and the address follows the next Heading: %s",
+  async (locale) => {
+    const { view, input, save, copy } = mount(locale, "about-us", false, "About us", "À propos", 0)
+    fireEvent.click(view.getByTitle(copy.tabs.settings))
+    const address = () => (view.getByTestId("address") as HTMLInputElement).value
+    expect(address()).toBe("about-us")
+    fireEvent.change(input, { target: { value: "" } })
+    expect(address()).toBe("about-us")
+
+    await act(async () => {
+      fireEvent.click(save)
+    })
+    await waitFor(() => expect(saveCalls().length).toBeGreaterThan(0))
+    expect(toast.error).not.toHaveBeenCalled()
+    const written = mocks.mutationCalls
+      .filter((call) => call.name.endsWith(":saveEditorDraft"))
+      .map((call) => JSON.stringify(call.args))
+      .join(" ")
+    expect(written).toContain("about-us")
+
+    fireEvent.change(input, { target: { value: "Our team" } })
+    expect(address()).toBe("our-team")
+  }
+)
+
+test("Copy from a language whose Heading is empty keeps this language's address", async () => {
+  const { view, input, copy } = mount("en", "about-us", true, "About us", "", 0)
+  fireEvent.click(await openCopyFrom(view, copy))
+  await act(async () => {})
+  await waitFor(() => expect(input.value).toBe(""))
+  expect(liveAddress(view)).toBe("about-us")
+  expect(toast.error).not.toHaveBeenCalled()
+  // The address follows the Heading again once one is typed.
+  fireEvent.change(input, { target: { value: "Our team" } })
+  expect((view.getByTestId("address") as HTMLInputElement).value).toBe("our-team")
+})
+
+test.each(["en", "fr"] as const)("Go to field for an empty address opens Settings and focuses the URL identifier: %s", async (locale) => {
+  mocks.checklist = { canPublish: false, warnings: [], blockers: [
+    { code: "missing_address", severity: "blocker", message: "raw", field: "content.slug", locales: ["en"] },
+  ] }
+  const { view } = mount(locale)
+  const messages = locale === "fr" ? fr : en
+  expect(view.queryByTestId("address")).toBeNull()
+  // The header names the checklist reason, never the Save wording.
+  expect(document.body).toHaveTextContent(messages.editor.prePublish.items.missingAddress.replace(/\.$/u, ""))
+  expect(document.body).not.toHaveTextContent(messages.editor.pageSave.slugRequired)
+  fireEvent.click(view.getByRole("button", { name: messages.editor.prePublish.goToField }))
+  await waitFor(() => expect(view.getByTestId("address")).toHaveFocus())
+  expect(view.getByTestId("address")).toHaveClass(...GO_TO_FIELD_RING)
+})
+
+test.each(["en", "fr"] as const)(
+  "readiness and Publish follow the unsaved Heading before Save, both ways: %s admin",
+  async (locale) => {
+    const { view, input, copy } = mount(locale)
+    const messages = locale === "fr" ? fr : en
+    const reason = messages.editor.prePublish.items.missingHeading
+      .replace("{locale}", "EN")
+      .replace(/\.$/u, "")
+    const publish = () => view.getAllByRole("button", { name: copy.publish })[0]
+    typeAddress(view, copy)
+    // The saved Heading is filled, so the server reports no Heading blocker.
+    expect(document.body).not.toHaveTextContent(reason)
+    expect(publish()).toBeEnabled()
+
+    fireEvent.change(input, { target: { value: "" } })
+    expect(document.body).toHaveTextContent(reason)
+    expect(publish()).toBeDisabled()
+    expect(publish()).toHaveAttribute("title", copy.commands.resolveBlockers)
+
+    fireEvent.change(input, { target: { value: "Fresh title" } })
+    expect(document.body).not.toHaveTextContent(reason)
+    expect(publish()).toBeEnabled()
+    expect(saveCalls()).toHaveLength(0)
+  }
+)

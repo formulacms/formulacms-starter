@@ -18,6 +18,7 @@ import {
   type AbstractIntlMessages,
 } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { getTimeZones, isValidTimeZone } from "@/lib/i18n/time-zone"
 import { siteAddressError } from "@/lib/site-address"
 import { api } from "@/convex/_generated/api"
 import { useSignOut, useUsernamePasswordSignIn } from "@/lib/auth/client"
@@ -87,27 +88,7 @@ function detectTimezone(): string {
   }
 }
 
-function getTimezones(): string[] {
-  try {
-    const supported = (
-      Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
-    ).supportedValuesOf?.("timeZone")
-    if (supported && supported.length > 0) return supported
-  } catch {
-    /* fall through */
-  }
-  return [
-    "UTC",
-    "America/New_York",
-    "America/Toronto",
-    "Europe/London",
-    "Europe/Paris",
-    "Asia/Dubai",
-    "Asia/Tokyo",
-  ]
-}
-
-const TIMEZONES = getTimezones()
+const TIMEZONES = getTimeZones()
 
 function matchSupportedLocale(tag: string): string | null {
   const lower = tag.toLowerCase()
@@ -143,6 +124,41 @@ function useBrowserRegion() {
     locale: matchSupportedLocale(language) ?? "en",
     timezone: snapshot.slice(separator + 1) || "UTC",
   }
+}
+
+// Only non-secret region choices survive reloads. Saved settings and the CLI
+// handoff remain prefills; no installation is written early.
+export const SETUP_REGION_STORAGE_KEY = "formulacms:setup-region:v1"
+function regionDraftSnapshot(): string {
+  try {
+    return window.sessionStorage.getItem(SETUP_REGION_STORAGE_KEY) ?? ""
+  } catch {
+    return ""
+  }
+}
+function emptyRegionDraftSnapshot() { return "" }
+function readRegionDraft(raw: string): { defaultLocale: string; timezone: string } | null {
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (!value || typeof value !== "object") return null
+    const draft = value as Record<string, unknown>
+    return typeof draft.defaultLocale === "string" &&
+      (SUPPORTED_LOCALES as readonly string[]).includes(draft.defaultLocale) &&
+      isValidTimeZone(draft.timezone)
+      ? { defaultLocale: draft.defaultLocale, timezone: draft.timezone } : null
+  } catch {
+    return null
+  }
+}
+function saveRegionDraft(defaultLocale: string, timezone: string) {
+  try {
+    window.sessionStorage.setItem(SETUP_REGION_STORAGE_KEY, JSON.stringify({ defaultLocale, timezone }))
+  } catch {
+    // Storage can be disabled; the in-memory choices still work.
+  }
+}
+function clearRegionDraft() {
+  try { window.sessionStorage.removeItem(SETUP_REGION_STORAGE_KEY) } catch { /* unavailable */ }
 }
 
 // The address setup was opened on, as an editable suggestion for the Site
@@ -367,16 +383,21 @@ export function SetupWizard({
     ownerSession?.role === "admin" ? {} : "skip"
   )
   const browser = useBrowserRegion()
-  const [localeDraft, setLocale] = useState<string | null>(
-    initialSetup?.defaultLocale ?? null
-  )
-  const [timezoneDraft, setTimezone] = useState<string | null>(
-    initialSetup?.timezone ?? null
-  )
-  // Saved settings (a resumed owner) win over what the browser suggests.
-  const locale = localeDraft ?? savedSettings?.defaultLocale ?? browser.locale
-  const timezone =
-    timezoneDraft ?? savedSettings?.timezone ?? browser.timezone
+  const [localeDraft, setLocaleDraft] = useState<string | null>(null)
+  const [timezoneDraft, setTimezoneDraft] = useState<string | null>(null)
+  const storedRegion = useSyncExternalStore(subscribeNever, regionDraftSnapshot, emptyRegionDraftSnapshot)
+  const draft = readRegionDraft(storedRegion)
+  // An explicit choice survives a reload ahead of the original prefills.
+  const locale = localeDraft ?? draft?.defaultLocale ?? initialSetup?.defaultLocale ?? savedSettings?.defaultLocale ?? browser.locale
+  const timezone = timezoneDraft ?? draft?.timezone ?? initialSetup?.timezone ?? savedSettings?.timezone ?? browser.timezone
+  function setLocale(value: string) {
+    setLocaleDraft(value)
+    saveRegionDraft(value, timezone)
+  }
+  function setTimezone(value: string) {
+    setTimezoneDraft(value)
+    saveRegionDraft(locale, value)
+  }
   const wizardLocale = hasAdminDictionary(locale) ? locale : "en"
 
   useEffect(() => {
@@ -734,6 +755,7 @@ function SetupWizardBody({
           defaultLocale,
         })
       )
+      clearRegionDraft()
       // A hard navigation: /setup and /admin share a layout that Next.js does
       // not re-render on client navigation, so only a full load picks up the
       // interface language saved during setup.

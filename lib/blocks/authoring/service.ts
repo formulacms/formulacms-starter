@@ -1,5 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import type { HeadingWarning } from "./admission-feedback"
+import { blockPaths, assertSiteBlockWritable, isSiteBlockSource } from "../../site/paths"
+import { readListSource } from "../../site/list-source"
+import { restoreFileAtomically } from "./write-lock"
+import { withBlockWrite } from "./write-lock"
+import { readFile } from "node:fs/promises"
+import { join, relative } from "node:path"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import type { BlockUsageDetail } from "./usage-types"
 import { assertAuthoringPath, assertAuthoringPaths } from "./paths"
@@ -78,11 +83,11 @@ export class BlockSourceConflictError extends Error {
  * Callers enforce local/owner/installation authority before entering this
  * source-only service; these callbacks are not an authorization bypass. */
 export type BlockModelAdapters = {
-  /** `usageCount` is the live uses; `hasHistory` is retained publish history. */
+  /** `usageCount` is the live uses; `hasHistory` includes first use and retained publication history. */
   readUsage: (
     type: string
   ) => Promise<{ usageCount: number; hasHistory: boolean }>
-  runModelGate: (type: string, root: string) => Promise<void>
+  runModelGate: (type: string, root: string) => Promise<void | HeadingWarning[]>
 }
 
 export type BlockRetirementAdapters = {
@@ -127,7 +132,7 @@ async function restoreFiles(
       // null entries rather than manufacture files absent at the baseline.
       if (content !== null) {
         assertAuthoringPath(root, path)
-        await writeFile(path, content)
+        restoreFileAtomically(root, relative(root, path), content)
       }
     })
   )
@@ -170,40 +175,49 @@ export async function updateBlockModel(
   adapters: BlockModelAdapters,
   root = process.cwd()
 ): Promise<UpdatedBlock | { status: "refused"; reason: "stale_source" }> {
-  const spec = parseBlockSpecJson(request.specJson)
-  const camel = spec.type.replace(/-([a-z])/g, (_, char: string) =>
-    char.toUpperCase()
-  )
-  const paths = [
-    join(root, "convex/lib/blocks", `${camel}.ts`),
-    join(root, "components/blocks", `${spec.type}.tsx`),
-    join(root, "lib/blocks/builder.ts"),
-    join(root, "lib/blocks/blocks.manifest.json"),
-  ]
-  assertAuthoringPaths(root, paths)
-  const refusal = { status: "refused", reason: "stale_source" } as const
-  if (!(await reviewedSourceIsCurrent(request, spec.type, root))) return refusal
-  // Decision U: a breaking change needs no live use AND no retained history.
-  const { usageCount: liveCount, hasHistory } = await adapters.readUsage(
-    spec.type
-  )
-  const usageCount = liveCount + (hasHistory ? 1 : 0)
-  const snapshots = await snapshotFiles(
+  assertSiteBlockWritable(request.expectedType, root)
+  return withBlockWrite(
     root,
-    paths.filter((path) => !path.endsWith(`/${spec.type}.tsx`))
+    { block: request.expectedType, source: "updateBlockModel" },
+    async () => {
+      const spec = parseBlockSpecJson(request.specJson)
+      const modules = blockPaths(spec.type, root)
+      const paths = [modules.descriptor, modules.renderer, "lib/blocks/builder.ts", readListSource(root).blocks].map((path) => join(/* turbopackIgnore: true */ root, path))
+      assertAuthoringPaths(root, paths)
+      const refusal = { status: "refused", reason: "stale_source" } as const
+      if (!(await reviewedSourceIsCurrent(request, spec.type, root)))
+        return refusal
+      // Structural edits need both zero live uses and no recorded first use or history.
+      const { usageCount: liveCount, hasHistory } = await adapters.readUsage(
+        spec.type
+      )
+      const usageCount = liveCount + (hasHistory ? 1 : 0)
+      const snapshots = await snapshotFiles(
+        root,
+        paths.filter((path) => path !== join(/* turbopackIgnore: true */ root, modules.renderer))
+      )
+      // Outside rollback: a stale review must not restore over current owner work.
+      // No backend call intervenes between this final reread and the writer.
+      if (!(await reviewedSourceIsCurrent(request, spec.type, root)))
+        return refusal
+      assertAuthoringPaths(root, paths)
+      try {
+        const result = await updateBlockType(spec, { usageCount }, root)
+        const headingWarnings = await adapters.runModelGate(spec.type, root)
+        // The source lock cannot serialize a Convex draft. Roll back a first
+        // use observed during the write or gate, including retained history.
+        if (usageCount === 0) {
+          const latest = await adapters.readUsage(spec.type)
+          if (latest.usageCount !== 0 || latest.hasHistory)
+            throw new Error("Block use changed during the update. Review the fields again.")
+        }
+        return headingWarnings?.length ? { ...result, headingWarnings } : result
+      } catch (error) {
+        await restoreFiles(root, snapshots)
+        throw error
+      }
+    }
   )
-  // Outside rollback: a stale review must not restore over current owner work.
-  // No asynchronous backend operation follows this final source reread.
-  if (!(await reviewedSourceIsCurrent(request, spec.type, root))) return refusal
-  assertAuthoringPaths(root, paths)
-  try {
-    const result = await updateBlockType(spec, { usageCount }, root)
-    await adapters.runModelGate(spec.type, root)
-    return result
-  } catch (error) {
-    await restoreFiles(root, snapshots)
-    throw error
-  }
 }
 
 /** Developer CLI entry point: a reviewed Type and source revision are required. */
@@ -228,94 +242,107 @@ export async function deleteBlockModelForCurrentRequest(
   root = process.cwd(),
   reviewedSource?: ReviewedBlockSource
 ): Promise<DeleteBlockResult> {
-  if (!(REGISTERED_BLOCK_TYPES as readonly string[]).includes(type))
-    throw new Error(`Unknown Block Type "${type}".`)
-  if (REGISTERED_BLOCK_TYPES.length <= 1)
-    throw new Error("Create another block before deleting the last one.")
-  // Before any backend call or file work: an absent origin means "system".
-  const entry = (await readManifest(root)).find((e) => e.type === type)
-  if ((entry?.origin ?? "system") === "system")
-    throw new SystemBlockDeletionError(type)
-  if (
-    reviewedSource &&
-    !(await reviewedSourceIsCurrent(reviewedSource, type, root))
-  )
-    throw new BlockSourceConflictError()
-  await assertSeedFreeRetirement(root)
-  await adapters.assertRetirementAllowed(type)
-  const paths = blockDeletionSnapshotPaths(type).map((path) => join(root, path))
-  assertAuthoringPaths(root, paths)
-  const snapshots = await snapshotFiles(root, paths)
-  // This is the final asynchronous backend operation before source deletion.
-  const usage = await adapters.readRetirementUsage(type)
-  const blockerBase = {
-    archived: usage.archived,
-    usageCount: usage.usageCount,
-    complete: usage.complete,
-    hasHistory: usage.hasHistory,
-    pageCount: usage.pageCount,
-    deletedPageCount: usage.deletedPageCount,
-    pages: usage.pages,
+  if (isSiteBlockSource(root)) {
+    const entry = (await readManifest(root)).find((item) => item.type === type)
+    if (!entry || entry.origin === "system") throw new SystemBlockDeletionError(type)
+    assertSiteBlockWritable(type, root)
   }
-  if (!usage.archived)
-    return {
-      ...blockerBase,
-      status: "blocked",
-      reason: "active",
-      message: "Archive this Block Type before deleting it.",
-    }
-  if (!usage.complete)
-    return {
-      ...blockerBase,
-      status: "blocked",
-      reason: "in_use",
-      message:
-        "The backend could not finish checking where this Block Type is used (too many pages or AI jobs). Nothing was deleted.",
-    }
-  if (usage.usageCount > 0) {
-    const trashedNote =
-      usage.deletedPageCount > 0
-        ? ` (${usage.deletedPageCount} in Trash or being erased)`
-        : ""
-    return {
-      ...blockerBase,
-      status: "blocked",
-      reason: "in_use",
-      message: `This Block Type is still used ${usage.usageCount} time${usage.usageCount === 1 ? "" : "s"} on ${usage.pageCount} Page${usage.pageCount === 1 ? "" : "s"}${trashedNote}: in drafts, published versions, withdrawn versions, Trash or unreviewed AI suggestions. Remove each use before deleting the type.`,
-    }
-  }
-  // Local preflights stay outside rollback and after the final backend read.
-  // They may refuse newer source/seed work but may never overwrite it.
-  await assertSeedFreeRetirement(root)
-  assertAuthoringPaths(root, paths)
-  if (
-    !(await snapshotIsCurrent(snapshots)) ||
-    (reviewedSource &&
-      !(await reviewedSourceIsCurrent(reviewedSource, type, root)))
-  )
-    throw new BlockSourceConflictError()
-  let result: DeletedBlock
-  try {
-    result = await deleteBlockType(type, root)
-    if (adapters.forceGateFailure?.())
-      throw new Error(
-        "Verification fixture forced the post-delete typecheck gate to fail."
+  return withBlockWrite(
+    root,
+    { block: type, source: "deleteBlockModelForCurrentRequest" },
+    async () => {
+      if (!(REGISTERED_BLOCK_TYPES as readonly string[]).includes(type))
+        throw new Error(`Unknown Block Type "${type}".`)
+      if (REGISTERED_BLOCK_TYPES.length <= 1)
+        throw new Error("Create another block before deleting the last one.")
+      // Before any backend call or file work, require explicit provenance.
+      const entry = (await readManifest(root)).find((e) => e.type === type)
+      if (!entry || entry.origin === "system")
+        throw new SystemBlockDeletionError(type)
+      if (
+        reviewedSource &&
+        !(await reviewedSourceIsCurrent(reviewedSource, type, root))
       )
-    await adapters.runDeletionGate(root)
-  } catch (error) {
-    if (error instanceof SeedFreeRetirementError) throw error
-    await restoreFiles(root, snapshots)
-    throw error
-  }
-  try {
-    await adapters.cleanupArchive(type)
-  } catch {
-    return {
-      ...result,
-      status: "cleanup_pending",
-      message:
-        "The Block Type code was deleted, but its archived catalog state still needs cleanup. Retry cleanup to finish.",
+        throw new BlockSourceConflictError()
+      await assertSeedFreeRetirement(root)
+      await adapters.assertRetirementAllowed(type)
+      const paths = blockDeletionSnapshotPaths(type, root).map((path) =>
+        join(/* turbopackIgnore: true */ root, path)
+      )
+      assertAuthoringPaths(root, paths)
+      const snapshots = await snapshotFiles(root, paths)
+      // This is the final asynchronous backend operation before source deletion.
+      const usage = await adapters.readRetirementUsage(type)
+      const blockerBase = {
+        archived: usage.archived,
+        usageCount: usage.usageCount,
+        complete: usage.complete,
+        hasHistory: usage.hasHistory,
+        pageCount: usage.pageCount,
+        deletedPageCount: usage.deletedPageCount,
+        pages: usage.pages,
+      }
+      if (!usage.archived)
+        return {
+          ...blockerBase,
+          status: "blocked",
+          reason: "active",
+          message: "Archive this Block Type before deleting it.",
+        }
+      if (!usage.complete)
+        return {
+          ...blockerBase,
+          status: "blocked",
+          reason: "in_use",
+          message:
+            "The backend could not finish checking where this Block Type is used (too many pages or AI jobs). Nothing was deleted.",
+        }
+      if (usage.usageCount > 0) {
+        const trashedNote =
+          usage.deletedPageCount > 0
+            ? ` (${usage.deletedPageCount} in Trash or being erased)`
+            : ""
+        return {
+          ...blockerBase,
+          status: "blocked",
+          reason: "in_use",
+          message: `This Block Type is still used ${usage.usageCount} time${usage.usageCount === 1 ? "" : "s"} on ${usage.pageCount} Page${usage.pageCount === 1 ? "" : "s"}${trashedNote}: in drafts, published versions, withdrawn versions, Trash or unreviewed AI suggestions. Remove each use before deleting the type.`,
+        }
+      }
+      // Local preflights stay outside rollback and after the final backend read.
+      // They may refuse newer source/seed work but may never overwrite it.
+      await assertSeedFreeRetirement(root)
+      assertAuthoringPaths(root, paths)
+      if (
+        !(await snapshotIsCurrent(snapshots)) ||
+        (reviewedSource &&
+          !(await reviewedSourceIsCurrent(reviewedSource, type, root)))
+      )
+        throw new BlockSourceConflictError()
+      let result: DeletedBlock
+      try {
+        result = await deleteBlockType(type, root)
+        if (adapters.forceGateFailure?.())
+          throw new Error(
+            "Verification fixture forced the post-delete typecheck gate to fail."
+          )
+        await adapters.runDeletionGate(root)
+      } catch (error) {
+        if (error instanceof SeedFreeRetirementError) throw error
+        await restoreFiles(root, snapshots)
+        throw error
+      }
+      try {
+        await adapters.cleanupArchive(type)
+      } catch {
+        return {
+          ...result,
+          status: "cleanup_pending",
+          message:
+            "The Block Type code was deleted, but its archived catalog state still needs cleanup. Retry cleanup to finish.",
+        }
+      }
+      return { ...result, status: "deleted" }
     }
-  }
-  return { ...result, status: "deleted" }
+  )
 }

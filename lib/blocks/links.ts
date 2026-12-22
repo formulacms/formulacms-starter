@@ -1,9 +1,12 @@
 import {
+  anchorHref,
   hasUnsafeUrlCharacters,
   safeMailtoHref,
   safeTelHref,
-} from "@/convex/lib/linkSchemes"
-export { safeMailtoHref, safeTelHref } from "@/convex/lib/linkSchemes"
+  safeExternalHref,
+  safeMediaHref,
+} from "@/convex/lib/blocks/primitives"
+export { safeMailtoHref, safeTelHref, safeExternalHref, safeMediaHref, isSiteRelativeAddress } from "@/convex/lib/blocks/primitives"
 import type { ReactNode } from "react"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 import type { Block, CMSLinkField } from "@/convex/lib/blocks"
@@ -65,63 +68,22 @@ export type BlockRenderContext = {
     headingFloor?: number
     className: string
     rendered: ReactNode
+    /** A required field the owner has not filled yet: the kit kept its empty
+     * host in the preview so the editor can mark it and write into it. */
+    emptyRequired?: boolean
   }) => ReactNode
+  /** Block editor only. Keep labels editable before the page editor supplies links. */
+  previewLinklessButtons?: boolean
   /** Admin-only interception for exact, descriptor-bound non-rich-text fields. */
   previewField?: (field: {
     fieldPath: string
     kind: string
     rendered: ReactNode
+    /** As in `previewRichText`. */
+    emptyRequired?: boolean
   }) => ReactNode
   /** Marks an occurrence whose renderer is bound to descriptor field paths. */
   previewKitBlock?: (rendered: ReactNode) => ReactNode
-}
-
-const URL_SCHEME = /^([a-z][a-z\d+.-]*):/i
-// Reserved origin used only to classify app-relative media references.
-const MEDIA_RELATIVE_BASE = new URL("https://formulacms.invalid/")
-
-function safeHttpHref(value: string): string | undefined {
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol === "http:" || parsed.protocol === "https:"
-      ? value
-      : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function safeExternalHref(value: string): string | undefined {
-  if (hasUnsafeUrlCharacters(value)) return undefined
-  const scheme = URL_SCHEME.exec(value)?.[1]?.toLowerCase()
-  switch (scheme) {
-    case "http":
-    case "https":
-      return safeHttpHref(value)
-    case "mailto":
-      return safeMailtoHref(value)
-    case "tel":
-      return safeTelHref(value)
-    default:
-      return undefined
-  }
-}
-
-function safeMediaHref(value: string): string | undefined {
-  // A protocol-relative URL names another host, so it is not app-relative.
-  if (hasUnsafeUrlCharacters(value) || value.startsWith("//")) return undefined
-  const scheme = URL_SCHEME.exec(value)?.[1]?.toLowerCase()
-  if (scheme) {
-    return scheme === "http" || scheme === "https"
-      ? safeHttpHref(value)
-      : undefined
-  }
-  try {
-    const parsed = new URL(value, MEDIA_RELATIVE_BASE)
-    return parsed.origin === MEDIA_RELATIVE_BASE.origin ? value : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function safeInternalHref(value: string | undefined): string | undefined {
@@ -145,11 +107,8 @@ export function linkToHref(
   switch (link.type) {
     case "external":
       return link.url ? safeExternalHref(link.url) : undefined
-    case "anchor": {
-      if (!link.anchor || hasUnsafeUrlCharacters(link.anchor)) return undefined
-      const anchor = link.anchor.replace(/^#/, "")
-      return anchor ? `#${anchor}` : undefined
-    }
+    case "anchor":
+      return anchorHref(link.anchor)
     case "media":
       return link.url ? safeMediaHref(link.url) : undefined
     case "internal": {

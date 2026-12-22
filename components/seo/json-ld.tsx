@@ -38,7 +38,6 @@ export function PageJsonLd({
   ogImage,
   breadcrumb,
   customStructuredData,
-  authors,
 }: {
   siteUrl: string;
   canonicalPath: string;
@@ -50,14 +49,6 @@ export function PageJsonLd({
   ogImage?: string;
   breadcrumb: Crumb[];
   customStructuredData?: string;
-  /**
-   * Resolved public byline (plan 029 C10 §Q6) — post's `authorIds` in
-   * byline order. Emits `author` as a `Person` array, never a bare
-   * object, so a single-author post stays consistent with a multi-author
-   * one. Omitted entirely when empty (non-post types, or a post with no
-   * publicly resolvable author).
-   */
-  authors?: { name: string }[];
 }) {
   const abs = (p: string) => {
     try {
@@ -79,14 +70,6 @@ export function PageJsonLd({
       ? { datePublished: new Date(publishedAt).toISOString() }
       : {}),
     ...(updatedAt ? { dateModified: new Date(updatedAt).toISOString() } : {}),
-    ...(authors && authors.length > 0
-      ? {
-          author: authors.map((a) => ({
-            "@type": "Person",
-            name: a.name,
-          })),
-        }
-      : {}),
   };
 
   const graph: Record<string, unknown>[] = [primary];

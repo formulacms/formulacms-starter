@@ -1,3 +1,4 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, useLayoutEffect } from "react"
@@ -14,6 +15,7 @@ import {
 
 const mocks = vi.hoisted(() => ({ apply: vi.fn(), undo: vi.fn() }))
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: mocks.apply,
   undoSpacingBatchAction: mocks.undo,
 }))
@@ -46,7 +48,7 @@ function harness() {
     return null
   }
   render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <Probe />
     </VisualTweakProvider>
   )
@@ -56,7 +58,7 @@ function harness() {
 test("flushes the pending native sample before typography and uses latest queued preview state", blockProfile([]), () => {
   const current = harness()
   const bridge = installSimTestBridge(window)
-  const field = sampleFields(createSampleBlock("hero-agency")).find(
+  const field = sampleFields(createSampleBlock("hero")).find(
     (entry) => entry.contract === "plain"
   )!
   bridge.fields = [field]

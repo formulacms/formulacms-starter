@@ -1,3 +1,4 @@
+import { readAiValue } from "../../lib/ai/saved-values"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import { assertTranslationInput } from "../lib/agents/translationWorkflow"
@@ -51,7 +52,6 @@ import {
   type TranslationTraversal,
 } from "../lib/agents/translationWorkflow"
 import {
-  AGENTS,
   buildTranslationSystemPrompt,
   renderTemplate,
 } from "../lib/agents/registry"
@@ -219,7 +219,6 @@ export async function readTranslationConfig(
     .query("agentConfigs")
     .withIndex("by_agent", (q) => q.eq("agent", "translation"))
     .unique()
-  const def = AGENTS.translation
   const assistant = await resolveRuntimeAssistant(
     ctx,
     "mechanical-translation",
@@ -247,7 +246,7 @@ export async function readTranslationConfig(
     // so a bad override corrupted translations silently — that is the hole
     // this closes.
     userPromptTemplate:
-      agentConfig?.userPromptTemplate ?? def.defaultUserPromptTemplate,
+      readAiValue(agentConfig?.userPromptTemplate, ""),
     authId,
   }
 }

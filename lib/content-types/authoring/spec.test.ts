@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest"
-import { generateContentType } from "./generate"
 import { parseContentTypeSpecJson } from "./spec"
 
 describe("parseContentTypeSpecJson", () => {
@@ -189,6 +188,36 @@ describe("parseContentTypeSpecJson", () => {
     expect(generated.metaDescription).toMatchObject({ optional: true, public: true })
   })
 
+  test("a duplicable spec needs routing and no shared fields", () => {
+    const duplicable = (parts: Record<string, unknown>) =>
+      JSON.stringify({
+        type: "event",
+        labels: { en: { singular: "Event", plural: "Events" } },
+        routing: { pathPrefix: "events" },
+        capabilities: {
+          blockBody: true,
+          revisions: true,
+          scheduling: false,
+          presence: true,
+          requiresBodyContent: false,
+          duplicate: true,
+        },
+        sharedFields: {},
+        localizedFields: { title: { kind: "text", public: true } },
+        referenceCard: { title: { scope: "localized", field: "title" } },
+        ...parts,
+      })
+    expect(parseContentTypeSpecJson(duplicable({})).capabilities.duplicate).toBe(true)
+    expect(() =>
+      parseContentTypeSpecJson(
+        duplicable({ sharedFields: { venue: { kind: "text", public: true } } })
+      )
+    ).toThrow("capabilities.duplicate requires empty sharedFields")
+    expect(() =>
+      parseContentTypeSpecJson(duplicable({ routing: undefined }))
+    ).toThrow("capabilities.duplicate requires routing")
+  })
+
   describe("reserved storage names", () => {
     function specWith(
       sharedFields: Record<string, unknown>,
@@ -229,32 +258,6 @@ describe("parseContentTypeSpecJson", () => {
           specWith({}, { blocks: { kind: "text", public: true } })
         )
       ).toThrow("localizedFields.blocks conflicts")
-    })
-
-    test("refuses a shared field the admin editor supports only on post", () => {
-      for (const field of ["tags", "authorIds"]) {
-        expect(() =>
-          parseContentTypeSpecJson(
-            specWith({ [field]: { kind: "text", public: true } }, {})
-          )
-        ).toThrow(
-          `Invalid content-type spec: sharedFields.${field}: the admin editor supports this field only on "post"; rename the field.`
-        )
-      }
-    })
-
-    test("a dry run refuses a post-only field too and returns no plan", async () => {
-      // The order of `scripts/generate-content-type.ts`: parse, then plan.
-      const dryRun = async () =>
-        generateContentType(
-          parseContentTypeSpecJson(
-            specWith({ tags: { kind: "text", public: true } }, {})
-          ),
-          { dryRun: true }
-        )
-      await expect(dryRun()).rejects.toThrow(
-        'sharedFields.tags: the admin editor supports this field only on "post"'
-      )
     })
   })
 })

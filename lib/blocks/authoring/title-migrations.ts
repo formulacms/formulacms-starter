@@ -9,58 +9,15 @@ type TitleMigration = {
   role: "blockTitle" | "itemTitle"
   parent?: string
 }
+// Form module: these rows record the contact form's own past adoption.
 export const TITLE_MIGRATIONS: readonly TitleMigration[] = [
   {
-    type: "site-search",
-    path: "primary.heading",
-    from: "inline",
-    role: "blockTitle",
-  },
-  {
-    type: "hero-agency",
-    path: "primary.title",
-    from: "inline",
-    role: "blockTitle",
-  },
-  {
-    type: "features-icon-grid",
-    path: "primary.heading",
-    from: "inline",
-    role: "blockTitle",
-  },
-  {
-    type: "features-icon-grid",
-    path: "items.title",
-    from: "inline",
-    role: "itemTitle",
-    parent: "primary.heading",
-  },
-  {
     type: "contact-form",
     path: "primary.heading",
     from: "inline",
     role: "blockTitle",
   },
-  {
-    type: "contact-form",
-    path: "items.label",
-    from: "inline",
-    role: "itemTitle",
-    parent: "primary.heading",
-  },
-  {
-    type: "faq-simple",
-    path: "primary.heading",
-    from: "inline",
-    role: "blockTitle",
-  },
-  {
-    type: "faq-simple",
-    path: "items.question",
-    from: "text",
-    role: "itemTitle",
-    parent: "primary.heading",
-  },
+
 ]
 
 export function isRegisteredTitleMigration(

@@ -3,7 +3,10 @@ import { Fragment, Slice as PmSlice, type Node as PMNode } from "@tiptap/pm/mode
 import { Plugin } from "@tiptap/pm/state"
 
 /** Shared by the sidebar, preview island and public basic-field renderer. */
-export const BASIC_PARAGRAPH_GAP = "[&>p]:m-0 [&>p+p]:mt-[0.75em]"
+export const RICH_TEXT_PROSE_CLASSES =
+  "prose max-w-none prose-neutral prose-p:my-[var(--public-paragraph-gap)] dark:prose-invert"
+
+export const BASIC_PARAGRAPH_GAP = "[&>p]:m-0 [&>p+p]:mt-[var(--public-paragraph-gap)]"
 
 /** Tidy only top-level pasted paragraphs; other nodes retain their content. */
 export function tidyBasicPaste(

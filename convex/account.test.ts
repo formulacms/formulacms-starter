@@ -206,7 +206,7 @@ describe("display name (ADR-0056 rule 8)", () => {
     })
     await asOwner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
     const pageId = await asOwner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       title: "Presence page",
     })

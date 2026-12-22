@@ -22,6 +22,26 @@
  * declarations, no event handlers) live in `persist.ts`.
  */
 
+/**
+ * Animation, carousel and 3D packages that public block code never imports.
+ * One list: the renderer quality check (`renderer-source-lint.ts`) and the
+ * `site/` import list (`lib/site/import-allowlist.ts`) both read it.
+ * An entry names the package or a sub-path, for example `motion/react`.
+ */
+export const HEAVY_INTERACTION_PACKAGES: readonly string[] = [
+  "framer-motion",
+  "motion/react",
+  "gsap",
+  "@gsap/react",
+  "animejs",
+  "swiper",
+  "swiper/react",
+  "embla-carousel-react",
+  "react-slick",
+  "three",
+  "@react-three/fiber",
+]
+
 export interface RendererRule {
   re: RegExp
   msg: string

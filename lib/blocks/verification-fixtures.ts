@@ -1,5 +1,6 @@
 import { extractAuthorResult } from "./authoring/author-result"
 import type { BlockVerificationScenario } from "./verification"
+import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 
 const MODEL_ID = "deterministic-verification-fixture"
 
@@ -28,18 +29,21 @@ export const BLOCK_VERIFICATION_DISPOSABLE_SPEC_JSON = JSON.stringify({
   },
 })
 
-const DECOMPOSITION = [
+function decomposition() {
+  const existing = INSTALLED_BLOCK_TYPES[0]
+  if (!existing) throw new Error("Verification requires an installed block.")
+  return [
   {
     slug: "existing-body",
-    purpose: "Reuse the existing rich-text article body contract.",
+    purpose: "Reuse an existing block contract.",
     order: 0,
-    triage: { decision: "reuse", type: "rich-text-body" },
+    triage: { decision: "reuse", type: existing },
   },
   {
-    slug: "structural-hero-sibling",
-    purpose: "Author a structurally distinct hero sibling.",
+    slug: "structural-sibling",
+    purpose: "Author a structurally distinct sibling.",
     order: 1,
-    triage: { decision: "new-sibling", family: "hero" },
+    triage: { decision: "new-sibling", family: existing },
   },
   {
     slug: "standalone-proof-points",
@@ -53,7 +57,8 @@ const DECOMPOSITION = [
     order: 3,
     triage: { decision: "app-shell" },
   },
-]
+  ]
+}
 
 export type BlockVerificationProposal = {
   proposal: string
@@ -64,7 +69,7 @@ export type BlockVerificationProposal = {
 
 function parseDecomposition() {
   const parsed = extractAuthorResult(
-    "```json\n" + JSON.stringify({ sections: DECOMPOSITION }) + "\n```"
+    "```json\n" + JSON.stringify({ sections: decomposition() }) + "\n```"
   )
   if (parsed?.kind !== "decomposition")
     throw new Error("Invalid verification decomposition fixture.")

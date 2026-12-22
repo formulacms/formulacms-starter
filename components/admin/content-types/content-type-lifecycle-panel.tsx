@@ -27,12 +27,15 @@ export function ContentTypeLifecyclePanel({
   type,
   label,
   archived,
+  lastActive,
   starter,
 }: {
   type: string
   label: string
   /** `null` means the authoritative lifecycle query is still loading. */
   archived: boolean | null
+  /** Archiving the last active content type blocks every new page. */
+  lastActive: boolean
   /** Only exact built-in admin on the local engine receives this control. */
   starter: { included: boolean } | null
 }) {
@@ -51,8 +54,10 @@ export function ContentTypeLifecyclePanel({
     if (!archived) {
       const confirmed = await confirm({
         title: t("confirmTitle", { label }),
-        description: t("confirmDescription"),
-        confirmText: t("archive"),
+        description: lastActive
+          ? `${t("confirmDescription")}\n${t("lastTypeWarning")}`
+          : t("confirmDescription"),
+        confirmText: lastActive ? t("archiveAnyway") : t("archive"),
       })
       if (!confirmed) return
     }

@@ -3,15 +3,23 @@ import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtur
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import schema from "./schema"
-import { AGENTS } from "./lib/agents/registry"
 import { resolveOptionalModuleGuardState } from "./lib/modules/state"
-import { INSTALLED_BLOCK_TYPES } from "./lib/blocks"
+import { INSTALLED_BLOCK_TYPES, readBlockDefinition } from "./lib/blocks"
 import { pageCreatorBlockTypes } from "./lib/agents/contentWriterContract"
 
 import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
 import type { MutationCtx } from "./_generated/server"
 import { beginProviderCheck, finishProviderCheck } from "./lib/providerConnection"
 const modules = import.meta.glob("./**/*.ts")
+
+/** Pins only `Date` to a day before the bundled `gpt-5.6-sol` price ends
+ *  (2026-12-01), so these tests prove settings behavior on any later date.
+ *  The suite restores real timers after each test. */
+function pinClockBeforePriceEnd() {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(Date.UTC(2026, 10, 25))
+}
+
 /** Explicit API fixture; local subscription-tool tests never call it. */
 async function seedConnectedOpenAiCatalog(t: ReturnType<typeof convexTest>) {
   await t.run(async (context) => {
@@ -83,7 +91,7 @@ describe("content presets", () => {
     expect(await owner.query(api.cms.agents.getContentPresets, {})).toBeNull()
   })
 
-  test("returns default and saved presets with AI on and no ready provider", async () => {
+  test("returns empty or saved presets with AI on and no ready provider", async () => {
     const t = convexTest(schema, modules)
     await seed(t)
     // No settings or provider credentials; prove the fixture is not ready.
@@ -92,9 +100,9 @@ describe("content presets", () => {
     ).toMatchObject({ effective: true, readiness: "needs_setup" })
     const owner = identity(t, "admin-1")
     expect(await owner.query(api.cms.agents.getContentPresets, {})).toEqual({
-      writeBriefs: AGENTS.content.defaultWriteBriefs,
-      refinePresets: AGENTS.content.defaultRefinePresets,
-      pageBriefs: AGENTS.content.defaultPageBriefs,
+      writeBriefs: [],
+      refinePresets: [],
+      pageBriefs: [],
     })
     const writeBriefs = [{ label: "Our service", body: "Describe our service." }]
     const refinePresets = [{ label: "Shorter", body: "Keep the key facts." }]
@@ -109,7 +117,7 @@ describe("content presets", () => {
     expect(await owner.query(api.cms.agents.getContentPresets, {})).toEqual({
       writeBriefs,
       refinePresets,
-      pageBriefs: AGENTS.content.defaultPageBriefs,
+      pageBriefs: [],
     })
   })
 
@@ -151,7 +159,17 @@ describe("Page creator block menu", () => {
     ).toMatchObject({ effective: true, readiness: "needs_setup" })
     const owner = identity(t, "admin-1")
     const menu = api.agents.contentWriter.pageCreatorOfferedBlockTypes
-    expect(await owner.query(menu, {})).toEqual(pageCreatorBlockTypes([]))
+    // A2 walk J7: with Form off (the default), its block is never offered.
+    const moduleFree = INSTALLED_BLOCK_TYPES.filter((type) => !readBlockDefinition(type).requiresModule)
+    expect(await owner.query(menu, {})).toEqual(pageCreatorBlockTypes([], {}))
+    expect(await owner.query(menu, {})).toEqual(moduleFree)
+    await t.run(async (ctx) => {
+      const state = (await ctx.db.query("cmsModuleState").first())!
+      await ctx.db.patch("cmsModuleState", state._id, {
+        configurationVersion: state.configurationVersion + 1,
+        enabledModules: ["ai", "email", "inbox", "form"].map((moduleId) => ({ moduleId, configVersion: 1 })),
+      })
+    })
     expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES)
     const archived = INSTALLED_BLOCK_TYPES[0]!
     await t.run((ctx) => ctx.db.insert("siteSettings", {
@@ -173,7 +191,10 @@ describe("Page creator block menu", () => {
 })
 
 describe("typed agent model overrides", () => {
+  afterEach(() => vi.useRealTimers())
+
   test("writes require settings:update and round-trip a valid atomic override", async () => {
+    pinClockBeforePriceEnd()
     const t = convexTest(schema, modules)
     await seed(t)
     vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")
@@ -207,31 +228,6 @@ describe("typed agent model overrides", () => {
       "brand-translation",
     ])
     expect(translation.userPromptTemplate).toBe("Translate faithfully:\n{text}")
-  })
-
-  test.skip("legacy Team role read-only settings behavior is re-homed to F04", async () => {
-    const t = convexTest(schema, modules)
-    await seed(t)
-    // Regression: reads used to require settings:update, so an editor — who has
-    // settings:view and sees the nav entry — hit UNAUTHORIZED on every query and
-    // the page never rendered anything usable.
-    const agents = await identity(t, "editor-1").query(
-      api.cms.agents.listAgents,
-      {}
-    )
-    expect(agents.map((agent) => agent.id)).toContain("translation")
-
-    const asEditor = await identity(t, "editor-1").query(
-      api.cms.ai.getModelsSettings,
-      {}
-    )
-    expect(asEditor.canEdit).toBe(false)
-
-    const asAdmin = await identity(t, "admin-1").query(
-      api.cms.ai.getModelsSettings,
-      {}
-    )
-    expect(asAdmin.canEdit).toBe(true)
   })
 
   test("rejects an invalid multi-profile override without partial writes", async () => {
@@ -292,16 +288,17 @@ describe("typed agent model overrides", () => {
       await t.run((ctx) => ctx.db.query("agentConfigs").first())
     ).toBeNull()
 
-    // "" is not a broken template — it clears the override back to the default.
-    await identity(t, "admin-1").mutation(api.cms.agents.updateAgent, {
+    // A blank template refuses before writing anything.
+    await expect(identity(t, "admin-1").mutation(api.cms.agents.updateAgent, {
       agent: "translation",
       userPromptTemplate: "",
-    })
+    })).rejects.toThrow("INVALID_AGENT_TEMPLATE")
     const row = await t.run((ctx) => ctx.db.query("agentConfigs").first())
     expect(row?.userPromptTemplate).toBeUndefined()
   })
 
   test("clears typed overrides with an empty map while preserving the template", async () => {
+    pinClockBeforePriceEnd()
     const t = convexTest(schema, modules)
     await seed(t)
     vi.stubEnv("OPENAI_API_KEY", "fake-agent-key")

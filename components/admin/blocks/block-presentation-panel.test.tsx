@@ -37,11 +37,11 @@ let sourceRevision: string
 let archivedRevision: string
 beforeAll(async () => {
   const live = await readBlockPresentationCatalog()
-  const entry = live.entries.find((entry) => entry.type === "hero-with-image" && entry.id === "default")!
+  const entry = live.entries.find((entry) => entry.type === "hero" && entry.id === "default")!
   const synthetic = { ...live, entries: [...live.entries, { ...entry, id: "centered", label: "Test style" }] }
   sourceCatalog = { ...synthetic, revision: await blockPresentationCatalogRevision(synthetic) }
   archivedCatalog = await blockPresentationCatalogWithArchives(sourceCatalog, [
-    { type: "hero-with-image", presentationId: "centered" },
+    { type: "hero", presentationId: "centered" },
   ])
   sourceRevision = sourceCatalog.revision
   archivedRevision = archivedCatalog.revision
@@ -56,7 +56,7 @@ let usage:
   | { status: "unavailable" }
   | undefined
 let countError = false
-const panel = <BlockPresentationPanel type="hero-with-image" />
+const panel = <BlockPresentationPanel type="hero" />
 function actionFailureStatus() {
   const status = screen
     .getAllByRole("status")
@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.action.mockResolvedValue(makeCatalog(true))
 })
 
-it("does not render for a Type with just Default, including today's Hero", blockProfile(["hero-with-image"]), async () => {
+it("does not render for a Type with just Default, including today's Hero", blockProfile(["hero"]), async () => {
   catalog = await readBlockPresentationCatalog()
   render(panel)
   expect(screen.queryByRole("region")).not.toBeInTheDocument()
@@ -97,7 +97,7 @@ it("does not render for a Type with just Default, including today's Hero", block
 })
 
 describe("presentation curation", () => {
-  it("protects Default and shows truthful loading in the Active description slot", blockProfile(["hero-with-image"]), () => {
+  it("protects Default and shows truthful loading in the Active description slot", blockProfile(["hero"]), () => {
     render(panel)
     const locked = screen.getByRole("button", {
       name: "The Default style can’t be archived.",
@@ -118,7 +118,7 @@ describe("presentation curation", () => {
       screen.getByText("Required fallback · stays active")
     ).toBeInTheDocument()
   })
-  it("opens inline consent and cancel performs no action", blockProfile(["hero-with-image"]), () => {
+  it("opens inline consent and cancel performs no action", blockProfile(["hero"]), () => {
     render(panel)
     fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     expect(
@@ -135,7 +135,7 @@ describe("presentation curation", () => {
     expect(mocks.action).not.toHaveBeenCalled()
     expect(mocks.refresh).not.toHaveBeenCalled()
   })
-  it("confirms exact identity and trusted revision, without synthesizing catalog state", blockProfile(["hero-with-image"]), async () => {
+  it("confirms exact identity and trusted revision, without synthesizing catalog state", blockProfile(["hero"]), async () => {
     render(panel)
     fireEvent.click(screen.getByRole("button", { name: "Archive Test style" }))
     fireEvent.click(
@@ -143,7 +143,7 @@ describe("presentation curation", () => {
     )
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
     expect(mocks.action).toHaveBeenCalledExactlyOnceWith({
-      type: "hero-with-image",
+      type: "hero",
       presentationId: "centered",
       archived: true,
       expectedCatalogRevision: sourceRevision,
@@ -152,7 +152,7 @@ describe("presentation curation", () => {
     expect(screen.queryByText("Archived")).not.toBeInTheDocument()
   })
   it.each(["en", "fr"] as const)(
-    "Restore confirmation Cancel (%s) writes nothing", blockProfile(["hero-with-image"]),
+    "Restore confirmation Cancel (%s) writes nothing", blockProfile(["hero"]),
     (locale) => {
       catalog = makeCatalog(true)
       render(panel, { locale })
@@ -179,7 +179,7 @@ describe("presentation curation", () => {
     }
   )
   it.each(["en", "fr"] as const)(
-    "Restore confirmation (%s) renders approved copy and commits exactly once", blockProfile(["hero-with-image"]),
+    "Restore confirmation (%s) renders approved copy and commits exactly once", blockProfile(["hero"]),
     async (locale) => {
       catalog = makeCatalog(true)
       render(panel, { locale })
@@ -220,7 +220,7 @@ describe("presentation curation", () => {
       )
       await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
       expect(mocks.action).toHaveBeenCalledExactlyOnceWith({
-        type: "hero-with-image",
+        type: "hero",
         presentationId: "centered",
         archived: false,
         expectedCatalogRevision: archivedRevision,
@@ -256,11 +256,11 @@ describe("presentation curation", () => {
         installed: false,
       })),
     }
-    view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+    view.rerender(<BlockPresentationPanel type="hero" />)
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
   it.each([false, true])(
-    "invalidates open consent on a live revision change (archived=%s)", blockProfile(["hero-with-image"]),
+    "invalidates open consent on a live revision change (archived=%s)", blockProfile(["hero"]),
     (archived) => {
       catalog = makeCatalog(archived)
       const view = render(panel)
@@ -273,7 +273,7 @@ describe("presentation curation", () => {
       )
       expect(mocks.action).not.toHaveBeenCalled()
       catalog = makeCatalog(!archived)
-      view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+      view.rerender(<BlockPresentationPanel type="hero" />)
       expect(
         screen.queryByRole("button", {
           name: archived
@@ -285,7 +285,7 @@ describe("presentation curation", () => {
     }
   )
   it.each([false, true])(
-    "shows archive/restore refusal without refresh or fabricated membership (archived=%s)", blockProfile(["hero-with-image"]),
+    "shows archive/restore refusal without refresh or fabricated membership (archived=%s)", blockProfile(["hero"]),
     async (archived) => {
       catalog = makeCatalog(archived)
       mocks.action.mockRejectedValue(
@@ -326,7 +326,7 @@ describe("presentation curation", () => {
     ["fr", false],
     ["fr", true],
   ] as const)(
-    "never claims rollback after a committed change with failed acknowledgement (%s, previously archived=%s)", blockProfile(["hero-with-image"]),
+    "never claims rollback after a committed change with failed acknowledgement (%s, previously archived=%s)", blockProfile(["hero"]),
     async (locale, archived) => {
       catalog = makeCatalog(archived)
       mocks.action.mockImplementation(async () => {
@@ -358,13 +358,13 @@ describe("presentation curation", () => {
         })
       )
       await waitFor(() => expect(actionFailureStatus()).toBeInTheDocument())
-      view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+      view.rerender(<BlockPresentationPanel type="hero" />)
 
       expect(
         screen.getByText(archived ? "Active" : french ? "Archivée" : "Archived")
       ).toBeInTheDocument()
       expect(mocks.action).toHaveBeenCalledExactlyOnceWith({
-        type: "hero-with-image",
+        type: "hero",
         presentationId: "centered",
         archived: !archived,
         expectedCatalogRevision: archived ? archivedRevision : sourceRevision,
@@ -381,7 +381,7 @@ describe("presentation curation", () => {
       )
     }
   )
-  it("keeps same-Type actions disabled during a mutation across revisions", blockProfile(["hero-with-image"]), async () => {
+  it("keeps same-Type actions disabled during a mutation across revisions", blockProfile(["hero"]), async () => {
     let finish!: (value: BlockPresentationCatalog) => void
     mocks.action.mockImplementation(
       () =>
@@ -398,13 +398,13 @@ describe("presentation curation", () => {
       screen.getByRole("button", { name: "Archive Test style" })
     ).toBeDisabled()
     catalog = makeCatalog(true)
-    view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+    view.rerender(<BlockPresentationPanel type="hero" />)
     expect(
       screen.getByRole("button", { name: "Restore Test style for new choices" })
     ).toBeDisabled()
     await act(async () => finish(makeCatalog(true)))
   })
-  it("ignores a late previous-Type completion", blockProfile(["hero-with-image"]), async () => {
+  it("ignores a late previous-Type completion", blockProfile(["hero"]), async () => {
     let finish!: (value: BlockPresentationCatalog) => void
     mocks.action.mockImplementation(
       () =>
@@ -422,7 +422,7 @@ describe("presentation curation", () => {
     expect(mocks.refresh).not.toHaveBeenCalled()
     expect(screen.queryByRole("region")).not.toBeInTheDocument()
   })
-  it("renders French labels and inline consent", blockProfile(["hero-with-image"]), () => {
+  it("renders French labels and inline consent", blockProfile(["hero"]), () => {
     render(panel, { locale: "fr" })
     expect(
       screen.getByRole("region", { name: "Présentations" })
@@ -444,7 +444,7 @@ describe("presentation curation", () => {
 describe("occurrence counts on every Active non-Default card", () => {
   function twoActiveChoices() {
     const centered = sourceCatalog.entries.find(
-      (entry) => entry.type === "hero-with-image" && entry.id === "centered"
+      (entry) => entry.type === "hero" && entry.id === "centered"
     )!
     catalog = {
       ...sourceCatalog,
@@ -455,7 +455,7 @@ describe("occurrence counts on every Active non-Default card", () => {
     } as unknown as BlockPresentationCatalog
   }
   it.each(["en", "fr"] as const)(
-    "renders all approved count states on both cards (%s)", blockProfile(["hero-with-image"]),
+    "renders all approved count states on both cards (%s)", blockProfile(["hero"]),
     (locale) => {
       twoActiveChoices()
       const french = locale === "fr"
@@ -476,7 +476,7 @@ describe("occurrence counts on every Active non-Default card", () => {
         ).toBeInTheDocument()
       for (const n of [0, 1, 12800]) {
         usage = { status: "ready", counts: { centered: n, split: n } }
-        view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+        view.rerender(<BlockPresentationPanel type="hero" />)
         const number = new Intl.NumberFormat(locale).format(n)
         const copy = french
           ? `${number} ${n === 1 ? "occurrence existante" : "occurrences existantes"}`
@@ -489,7 +489,7 @@ describe("occurrence counts on every Active non-Default card", () => {
           ).toBeInTheDocument()
       }
       usage = { status: "unavailable" }
-      view.rerender(<BlockPresentationPanel type="hero-with-image" />)
+      view.rerender(<BlockPresentationPanel type="hero" />)
       for (const card of cards()) {
         expect(
           within(card).getByText(
@@ -510,7 +510,7 @@ describe("occurrence counts on every Active non-Default card", () => {
     }
   )
   it.each(["en", "fr"] as const)(
-    "count error boundary preserves cards and Archive consent (%s)", blockProfile(["hero-with-image"]),
+    "count error boundary preserves cards and Archive consent (%s)", blockProfile(["hero"]),
     (locale) => {
       twoActiveChoices()
       countError = true
@@ -542,13 +542,13 @@ describe("occurrence counts on every Active non-Default card", () => {
       }
     }
   )
-  it("does not guess zero from a ready reply missing the requested bucket", blockProfile(["hero-with-image"]), () => {
+  it("does not guess zero from a ready reply missing the requested bucket", blockProfile(["hero"]), () => {
     usage = { status: "ready", counts: {} }
     render(panel)
     expect(screen.getByText("Occurrence count unavailable")).toBeInTheDocument()
     expect(screen.queryByText("0 existing occurrences")).not.toBeInTheDocument()
   })
-  it("Archived copy remains unchanged and makes no count subscription", blockProfile(["hero-with-image"]), () => {
+  it("Archived copy remains unchanged and makes no count subscription", blockProfile(["hero"]), () => {
     catalog = makeCatalog(true)
     render(panel)
     expect(
@@ -564,8 +564,8 @@ describe("occurrence counts on every Active non-Default card", () => {
   })
 })
 
-it.each(["en", "fr"] as const)("shows the Default archive reason without hovering in %s", blockProfile(["hero-with-image"]), (locale) => {
-  render(<BlockPresentationPanel type="hero-with-image" />, { locale })
+it.each(["en", "fr"] as const)("shows the Default archive reason without hovering in %s", blockProfile(["hero"]), (locale) => {
+  render(<BlockPresentationPanel type="hero" />, { locale })
   const reason = locale === "en"
     ? "The Default style can’t be archived."
     : "Le style par défaut ne peut pas être archivé."

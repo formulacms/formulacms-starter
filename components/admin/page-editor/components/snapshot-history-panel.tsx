@@ -12,6 +12,7 @@ import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { useResilientQuery } from "@/components/admin/use-resilient-query"
 
 /** Published Snapshot history is part of core Publication, independently of M06. */
 export function SnapshotHistoryPanelSlot(props: AdminPageHistoryHostProps) {
@@ -43,7 +44,10 @@ function SnapshotHistoryPanel({
     locale: snapshotRestore.locale,
   })
   const restore = useMutation(api.cms.publication.restoreSnapshotAsDraft)
-  const site = useQuery(api.cms.settings.getSiteConfig)
+  // The editor reads the same query through useResilientQuery; its "Try
+  // again" must drop this subscription too. Until it loads, or while it
+  // fails (the editor shows that error), address messages use English.
+  const site = useResilientQuery(api.cms.settings.getSiteConfig, {}).data
   const addressMessages = usePageAddressMessages(site?.defaultLocale ?? "en")
   const [restoring, setRestoring] = useState(false)
   async function handleRestore(snapshotId: Id<"pagePublishedSnapshots">) {

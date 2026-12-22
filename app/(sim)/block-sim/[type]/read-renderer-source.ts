@@ -1,10 +1,35 @@
 "use server"
 
-import { readFile, writeFile } from "node:fs/promises"
+import { blockPaths, assertSiteBlockWritable } from "@/lib/site/paths"
+
+import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
+import {
+  writeBlockFileAtomically,
+  withBlockWrite,
+} from "@/lib/blocks/authoring/write-lock"
+import { blockWriteAdminMessage } from "@/lib/blocks/authoring/write-action"
 import { revalidatePath } from "next/cache"
+import { asBlockWriteRefusal } from "@/lib/place"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import { DESIGN_SYSTEM_ROUTE } from "@/config/block-simulator"
+import {
+  sampleDefinitionFile,
+  sampleValueChanges,
+  type SampleValueBatch,
+} from "@/lib/blocks/authoring/sample-values"
+import { hashTweakSource } from "@/lib/blocks/visual-tweak/class-operations"
+import { readBlockDefinition } from "@/convex/lib/blocks"
+import { blockDefinitionProblems } from "@/convex/lib/definitions/blocks"
+import { createSampleBlock } from "@/lib/blocks/sample"
+import { walkValue } from "@/convex/lib/blocks/walk"
+import { isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
+import {
+  resolveFieldContract,
+  type RichTextContractConfig,
+} from "@/convex/lib/richtext/contracts"
+import { validateStrict } from "@/convex/lib/richtext/strict"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import {
   applySpacingTweak,
@@ -27,6 +52,7 @@ import {
 } from "@/lib/blocks/visual-tweak/diff"
 import {
   applyClassOperationFileBatch,
+  readOriginalClassSource,
   undoClassOperationCheckpoint,
 } from "@/lib/blocks/visual-tweak/class-operation-files"
 import type { ClassTweakDiff } from "@/lib/blocks/visual-tweak/class-operations"
@@ -37,9 +63,9 @@ async function freshTweakTargets(
   type: string,
   expectedHash: string
 ): Promise<TweakTargetMetadata[]> {
-  const file = `components/blocks/${type}.tsx`
-  const source = await readFile(path.join(process.cwd(), file), "utf8")
-  const targets = tweakTargetsForSource(source, file)
+  const file = blockPaths(type).renderer
+  const source = await readFile(path.join(/* turbopackIgnore: true */ process.cwd(), file), "utf8")
+  const targets = tweakTargetsForSource(source, file, await readOriginalClassSource(process.cwd(), type, source))
   return targets.every((target) => target.sourceHash === expectedHash)
     ? targets
     : []
@@ -144,53 +170,67 @@ export async function applyVisualTweakAction(
       return { ok: false, error: "Invalid spacing input." }
     }
 
-    const target = {
-      file: path.join("components", "blocks", `${input.type}.tsx`),
-    }
-    const absolute = path.join(process.cwd(), target.file)
-    const source = await readFile(absolute, "utf-8")
+    const root = process.cwd()
+    assertSiteBlockWritable(input.type, root)
+    return await withBlockWrite(
+      root,
+      { block: input.type, source: "block-lab:spacing" },
+      async () => {
+        const target = {
+          file: blockPaths(input.type, root).renderer,
+        }
+        const absolute = path.join(/* turbopackIgnore: true */ process.cwd(), target.file)
+        const source = await readFile(absolute, "utf-8")
 
-    const diff = describeSpacingTweak(
-      source,
-      target.file,
-      input.path,
-      input.axis,
-      input.suffix
-    )
-    if (!diff) {
-      return {
-        ok: false,
-        error:
-          "No change to apply — the target couldn't be located, its className " +
-          "is dynamic, or the value already matches.",
+        const diff = describeSpacingTweak(
+          source,
+          target.file,
+          input.path,
+          input.axis,
+          input.suffix
+        )
+        if (!diff) {
+          return {
+            ok: false,
+            error:
+              "No change to apply — the target couldn't be located, its className " +
+              "is dynamic, or the value already matches.",
+          }
+        }
+
+        const next = applySpacingTweak(
+          source,
+          input.path,
+          input.axis,
+          input.suffix
+        )
+        if (next === null || next === source) {
+          return { ok: false, error: "No change to apply." }
+        }
+
+        writeBlockFileAtomically(root, target.file, next)
+        // Spacing = surgical utility swap → skip verification (see docstring). The
+        // site-wide token path that used to run an async typecheck + rollback here
+        // is gone; `/admin/design-system` owns that work and its own recovery.
+
+        revalidatePath(`/block-sim/${input.type}`)
+        revalidatePath(`/admin/blocks/${input.type}`)
+        return {
+          ok: true,
+          diff,
+          files: [target.file],
+          version: Date.now(),
+        }
       }
-    }
-
-    const next = applySpacingTweak(source, input.path, input.axis, input.suffix)
-    if (next === null || next === source) {
-      return { ok: false, error: "No change to apply." }
-    }
-
-    await writeFile(absolute, next)
-    // Spacing = surgical utility swap → skip verification (see docstring). The
-    // site-wide token path that used to run an async typecheck + rollback here
-    // is gone; `/admin/design-system` owns that work and its own recovery.
-
-    revalidatePath(`/block-sim/${input.type}`)
-    revalidatePath(`/admin/blocks/${input.type}`)
-    return {
-      ok: true,
-      diff,
-      files: [target.file],
-      version: Date.now(),
-    }
+    )
   } catch (error) {
     return {
       ok: false,
       error:
-        error instanceof Error
+        (await blockWriteAdminMessage(error)) ??
+        (error instanceof Error
           ? error.message
-          : `Could not apply visual tweak for ${input.type}`,
+          : `Could not apply visual tweak for ${input.type}`),
     }
   }
 }
@@ -205,6 +245,8 @@ export type ApplySpacingBatchResult =
       version: number
       checkpointId: string
       sourceHash: string
+      sampleSourceHash?: string
+      picturesRestored?: boolean
       targets: TweakTargetMetadata[]
       diffs: ClassTweakDiff[]
     }
@@ -215,80 +257,209 @@ export type ApplySpacingBatchResult =
       results?: SpacingBatchRowResult[]
     }
 
-/**
- * Persist a whole batch of spacing tweaks in **one** file write (ADR-0030 +
- * 2026-07-06 perf addendum). The editor accumulates nudges in client state and
- * only calls this on an explicit Save, so a session of edits triggers exactly
- * ONE dev recompile / Fast Refresh instead of one per nudge — the fix for the
- * per-press "Compiling…" stall.
- *
- * All spacing edits in a block-sim session target the same renderer file
- * (`components/blocks/<type>.tsx`), so we read it once, chain `applySpacingTweak`
- * over the accumulating source (each call re-resolves spans on fresh text, so
- * offset shifts from earlier edits don't matter), and write once. No gate: a
- * surgical utility swap can't break `tsc` (see `applyVisualTweakAction`), and
- * `applySpacingTweak` returns the source unchanged when an edit can't be located,
- * so a bad target is skipped rather than corrupting the file. Dev-only +
- * block-author-gated like the other renderer writes.
- */
+/** Fresh file revision for the write race; drafted fields retain their own expected values. */
+export async function readSampleSourceAction(
+  type: string
+): Promise<{ ok: true; sourceHash: string } | { ok: false; error: string; code?: string }> {
+  try {
+    await requireAppearanceOwner(
+      "Only the installation owner can edit block samples."
+    )
+    if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type))
+      return { ok: false, error: "Unknown block type." }
+    return {
+      ok: true,
+      sourceHash: hashTweakSource(
+        await readFile(
+          path.join(/* turbopackIgnore: true */ process.cwd(), sampleDefinitionFile(type)),
+          "utf8"
+        )
+      ),
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: appearanceFailureCode(error),
+      error:
+        (await blockWriteAdminMessage(error)) ??
+        "Could not read block samples.",
+    }
+  }
+}
+
+class AppearanceWriteError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message)
+  }
+}
+
+async function requireAppearanceOwner(message: string) {
+  if (process.env.NODE_ENV === "production")
+    throw new AppearanceWriteError("local-only", "Renderer edits are only available in local development.")
+  try {
+    await requireInstallationOwner(message)
+  } catch (error) {
+    if (error instanceof Error && error.message === message)
+      throw new AppearanceWriteError("owner", message)
+    throw error
+  }
+}
+
+function appearanceFailureCode(error: unknown) {
+  return error instanceof AppearanceWriteError
+    ? error.code
+    : asBlockWriteRefusal(error)?.problem.kind
+}
+
+async function validateSampleBatch(type: string, samples: SampleValueBatch): Promise<void> {
+  if (typeof samples.sourceHash !== "string" || !Array.isArray(samples.edits))
+    throw new Error("Invalid sample batch.")
+  const definition = readBlockDefinition(type)
+  if (!definition) throw new Error("Unknown block type.")
+  if (definition.validator.kind !== "object") throw new Error("Invalid sample value.")
+  const checkedDefinition = { ...definition, validator: definition.validator }
+  const bases = new Map<string, unknown>()
+  for (const edit of samples.edits) {
+    if (!["en", "fr"].includes(edit.locale) || typeof edit.value !== "string" || typeof edit.expected !== "string")
+      throw new Error("Invalid sample value.")
+    const sample = createSampleBlock(
+      type as Parameters<typeof createSampleBlock>[0],
+      { locale: edit.locale }
+    )
+    let found = false
+    const visit: Parameters<typeof walkValue>[2] = ({
+      def,
+      path: fieldPath,
+      value,
+    }) => {
+      if (
+        fieldPath.replace(/\[(\d+)\]/g, ".$1") !== edit.path ||
+        !isEditorialTextPrimitive(def)
+      )
+        return
+      found = true
+      bases.set(JSON.stringify([edit.locale, edit.path]), value)
+      if (def.kind === "richText") {
+        const result = validateStrict(
+          resolveFieldContract(def.config as RichTextContractConfig),
+          edit.value
+        )
+        if (!result.ok) throw new Error(result.error)
+      }
+    }
+    walkValue(definition.primary, sample.primary, visit, "primary")
+    if ("items" in definition && definition.items)
+      walkValue(
+        definition.items,
+        (sample as { items?: unknown }).items,
+        visit,
+        "items"
+      )
+    if (!found) throw new Error("This field is not editable sample text.")
+  }
+  const source = await readFile(path.join(/* turbopackIgnore: true */ process.cwd(), sampleDefinitionFile(type)), "utf8")
+  if (hashTweakSource(source) !== samples.sourceHash)
+    throw new AppearanceWriteError("hash-mismatch", "The sample source changed. Reload before saving.")
+  const { insertions, localizedValues } = sampleValueChanges(source, samples.edits)
+  for (const edit of insertions)
+    if (bases.get(JSON.stringify([edit.locale, edit.path])) !== edit.expected)
+      throw new AppearanceWriteError("hash-mismatch", "The sample source changed. Reload before saving.")
+  const localizedSample = { ...definition.localizedSample }
+  for (const { locale, key, value } of localizedValues)
+    localizedSample[locale] = { ...localizedSample[locale], [key]: value }
+  // Reuse the registry's pure definition check, without importing its storage
+  // leaf. Compare with the current definition so unrelated problems do not
+  // prevent a Save; only a new problem caused by these writes refuses it.
+  const existing = new Set(
+    blockDefinitionProblems({ definitions: { [type]: checkedDefinition } }).map(problem => JSON.stringify(problem))
+  )
+  if (blockDefinitionProblems({ definitions: { [type]: { ...checkedDefinition, localizedSample } } })
+    .some(problem => !existing.has(JSON.stringify(problem))))
+    throw new Error("Invalid sample value.")
+}
+
+/** Persist the complete draft with one atomic renderer and sample checkpoint. */
 export async function applySpacingBatchAction({
   type,
   edits,
+  samples,
 }: {
   type: string
   edits: SpacingBatchEdit[]
+  samples?: SampleValueBatch
 }): Promise<ApplySpacingBatchResult> {
   try {
-    assertLocalRendererWrite()
-    await requireInstallationOwner(
+    await requireAppearanceOwner(
       "Only the installation owner can edit block styling."
     )
     if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type)) {
       return { ok: false, error: `Unknown block type: ${type}` }
     }
-    if (edits.length === 0) return { ok: false, error: "No changes to save." }
-
-    const applied = await applyClassOperationFileBatch({
-      root: process.cwd(),
-      type,
-      operations: edits,
-    })
-    if (!applied.ok) {
-      return {
-        ok: false,
-        code: applied.code,
-        error: applied.error,
-        results: edits.map((edit) => ({
-          id: spacingBatchEditId(edit),
-          status: "skipped" as const,
-          reason: applied.error,
-        })),
+    if (samples) {
+      try {
+        await validateSampleBatch(type, samples)
+      } catch (error) {
+        if (error instanceof AppearanceWriteError || !(error instanceof Error) || "code" in error) throw error
+        throw new AppearanceWriteError("invalid-sample", error.message)
       }
     }
-    revalidatePath(`/block-sim/${type}`)
-    revalidatePath(`/admin/blocks/${type}`)
-    return {
-      ok: true,
-      applied: applied.applied,
-      skipped: 0,
-      results: edits.map((edit) => ({
-        id: spacingBatchEditId(edit),
-        status: "applied" as const,
-      })),
-      files: [applied.file],
-      version: Date.now(),
-      checkpointId: applied.checkpointId,
-      sourceHash: applied.sourceHash,
-      targets: await freshTweakTargets(type, applied.sourceHash),
-      diffs: applied.diffs,
-    }
+    if (edits.length === 0 && !samples?.edits.length)
+      return { ok: false, code: "no-change", error: "No changes to save." }
+
+    // The file/checkpoint helper owns the lock through promotion and rollback.
+    return await (async () => {
+      const applied = await applyClassOperationFileBatch({
+        root: process.cwd(),
+        type,
+        operations: edits,
+        screenSizes: () => readSpacingScreenSizes(process.cwd()),
+        samples,
+      })
+      if (!applied.ok) {
+        return {
+          ok: false,
+          code: applied.code,
+          error: applied.error,
+          results: edits.map((edit) => ({
+            id: spacingBatchEditId(edit),
+            status: "skipped" as const,
+            reason: applied.error,
+          })),
+        }
+      }
+      revalidatePath(`/block-sim/${type}`)
+      revalidatePath(`/admin/blocks/${type}`)
+      return {
+        ok: true,
+        applied: applied.applied,
+        skipped: 0,
+        results: edits.map((edit) => ({
+          id: spacingBatchEditId(edit),
+          status: "applied" as const,
+        })),
+        files: [
+          applied.file,
+          ...(samples?.edits.length ? [sampleDefinitionFile(type)] : []),
+        ],
+        version: Date.now(),
+        checkpointId: applied.checkpointId,
+        sourceHash: applied.sourceHash,
+        ...(applied.sampleSourceHash
+          ? { sampleSourceHash: applied.sampleSourceHash }
+          : {}),
+        targets: await freshTweakTargets(type, applied.sourceHash),
+        diffs: applied.diffs,
+      }
+    })()
   } catch (error) {
     return {
       ok: false,
+      code: appearanceFailureCode(error),
       error:
-        error instanceof Error
+        (await blockWriteAdminMessage(error)) ??
+        (error instanceof Error
           ? error.message
-          : `Could not save spacing changes for ${type}`,
+          : `Could not save spacing changes for ${type}`),
     }
   }
 }
@@ -299,9 +470,13 @@ export type UndoSpacingBatchResult =
       files: string[]
       version: number
       sourceHash: string
+      previousSourceHash: string
+      sampleSourceHash?: string
+      picturesRestored?: boolean
+      picturesBefore?: { desktop: boolean; mobile: boolean }
       targets: TweakTargetMetadata[]
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; code?: string }
 
 export async function undoSpacingBatchAction({
   type,
@@ -311,32 +486,43 @@ export async function undoSpacingBatchAction({
   checkpointId: string
 }): Promise<UndoSpacingBatchResult> {
   try {
-    assertLocalRendererWrite()
-    await requireInstallationOwner(
+    await requireAppearanceOwner(
       "Only the installation owner can undo saved block styling."
     )
     if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type)) {
       return { ok: false, error: `Unknown block type: ${type}` }
     }
-    const result = await undoClassOperationCheckpoint({
-      root: process.cwd(),
-      type,
-      checkpointId,
-    })
-    if (!result.ok) return { ok: false, error: result.error }
-    revalidatePath(`/block-sim/${type}`)
-    revalidatePath(`/admin/blocks/${type}`)
-    return {
-      ok: true,
-      files: [result.file],
-      version: Date.now(),
-      sourceHash: result.sourceHash,
-      targets: await freshTweakTargets(type, result.sourceHash),
-    }
+    // The file/checkpoint helper owns the lock through promotion and rollback.
+    return await (async () => {
+      const result = await undoClassOperationCheckpoint({
+        root: process.cwd(),
+        type,
+        checkpointId,
+      })
+      if (!result.ok) return { ok: false, code: result.code, error: result.error }
+      revalidatePath(`/block-sim/${type}`)
+      revalidatePath(`/admin/blocks/${type}`)
+      return {
+        ok: true,
+        files: [result.file],
+        picturesRestored: result.picturesRestored,
+        picturesBefore: result.picturesBefore,
+        version: Date.now(),
+        sourceHash: result.sourceHash,
+        previousSourceHash: result.previousSourceHash,
+        ...(result.sampleSourceHash
+          ? { sampleSourceHash: result.sampleSourceHash }
+          : {}),
+        targets: await freshTweakTargets(type, result.sourceHash),
+      }
+    })()
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      code: appearanceFailureCode(error),
+      error:
+        (await blockWriteAdminMessage(error)) ??
+        (error instanceof Error ? error.message : String(error)),
     }
   }
 }

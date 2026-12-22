@@ -31,7 +31,7 @@ const unexpectedFetch = vi.fn(() => {
 
 function draftContent(title: string) {
   return {
-    pageType: "landing-page" as const,
+    pageType: "page" as const,
     localized: { title },
     blocks: [],
   }
@@ -49,7 +49,7 @@ async function makeFixture(): Promise<Fixture> {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -66,7 +66,7 @@ async function makeFixture(): Promise<Fixture> {
     })
   )
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "unit3-proof",
     title: "Initial draft",
@@ -253,7 +253,7 @@ describe("Unit3 selected publication and write authorization", () => {
       expect(beforePublic).toMatchObject({ content: { en: { title: "Published title" } } })
 
       await expect(actor.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         slug: "valid-denied-create",
         title: "Denied creation",

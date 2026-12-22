@@ -1,18 +1,19 @@
+import { SPACING_SCOPES, unsafeSpacingOverride, type SpacingScreenSizes } from "./responsive-spacing"
+import { operationGroup, scopedSpacingSuffix } from "./spacing-operation"
 import { createHash } from "node:crypto"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
 import { lintRendererSourceText } from "@/lib/blocks/authoring/renderer-source-lint"
-import { isSpacingSuffix } from "./write"
-import { SPACING_AXES, type SpacingAxis } from "./map-target"
+import { SPACING_AXES, CORNER_AXES, type StyleAxis } from "./map-target"
 import {
   enumerateTweakLocations,
   type TweakClassLiteral,
   type TweakLocationEntry,
 } from "./tweak-loc-core.cjs"
 
-export const TWEAK_SCOPES = ["all", "below-sm", "sm-and-up"] as const
+export const TWEAK_SCOPES = SPACING_SCOPES
 export type TweakScope = (typeof TWEAK_SCOPES)[number]
 
-export type ClassOperationGroup = `spacing:${SpacingAxis}`
+export type ClassOperationGroup = ReturnType<typeof operationGroup>
 
 export type ClassReplaceOperation = {
   kind: "class.replace"
@@ -66,6 +67,7 @@ export type ApplyClassOperationBatchResult =
         | "overlapping-spans"
         | "renderer-lint"
         | "merge-conflict"
+        | "unsafe-spacing"
         | "postcondition-mismatch"
       error: string
       targets?: string[]
@@ -75,30 +77,12 @@ export function hashTweakSource(source: string): string {
   return createHash("sha256").update(source).digest("hex")
 }
 
-function operationAxis(group: string): SpacingAxis | null {
-  const match = /^spacing:(.+)$/.exec(group)
-  if (!match) return null
-  return (SPACING_AXES as readonly string[]).includes(match[1])
-    ? (match[1] as SpacingAxis)
-    : null
+function operationAxis(group: string): StyleAxis | null {
+  return [...SPACING_AXES, ...CORNER_AXES].find((axis) => operationGroup(axis) === group) ?? null
 }
 
-function scopePrefix(scope: TweakScope): string {
-  if (scope === "below-sm") return "max-sm:"
-  if (scope === "sm-and-up") return "sm:"
-  return ""
-}
-
-function scopedAxisToken(
-  token: string,
-  scope: TweakScope,
-  axis: SpacingAxis
-): boolean {
-  const prefix = scopePrefix(scope)
-  if (typeof token !== "string" || !token.startsWith(prefix)) return false
-  const utility = token.slice(prefix.length)
-  const match = new RegExp(`^-?${axis}-(.+)$`).exec(utility)
-  return Boolean(match && isSpacingSuffix(match[1]))
+function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
+  return typeof token === "string" && scopedSpacingSuffix(token, axis, scope) !== null
 }
 
 function validateOperation(
@@ -182,19 +166,33 @@ type SpanPlan = {
   diffs: ClassTweakDiff[]
 }
 
+function patchClassValue(value: string, operation: ClassTweakOperation): string {
+  const next = operation.kind === "class.replace" ? operation.next : ""
+  if (operation.expected === null) return `${value}${/\S$/.test(value) ? " " : ""}${next}`
+
+  const token = [...value.matchAll(/\S+/g)].find((match) => match[0] === operation.expected)!
+  const start = token.index
+  const end = start + token[0].length
+  if (next) return value.slice(0, start) + next + value.slice(end)
+
+  // Consume one separator, keeping the rest of the author's formatting.
+  if (/\s/.test(value[end] ?? "")) return value.slice(0, start) + value.slice(end + 1)
+  if (/\s/.test(value[start - 1] ?? "")) return value.slice(0, start - 1) + value.slice(end)
+  return value.slice(0, start) + value.slice(end)
+}
+
 function planLiteralSpan(
-  source: string,
   entry: TweakLocationEntry,
   literal: TweakClassLiteral,
   operations: ClassTweakOperation[]
 ): SpanPlan | ApplyClassOperationBatchResult {
-  let classTokens = tokens(literal.value)
+  let after = literal.value
   const before = literal.value
   const diffs: ClassTweakDiff[] = []
 
   for (const operation of operations) {
     const axis = operationAxis(operation.group)!
-    const matching = classTokens.filter((token) =>
+    const matching = tokens(after).filter((token) =>
       scopedAxisToken(token, operation.scope, axis)
     )
     if (
@@ -208,36 +206,15 @@ function planLiteralSpan(
         [operation.target]
       )
     }
-    const insertAt =
-      operation.expected === null
-        ? classTokens.length
-        : classTokens.indexOf(operation.expected)
-    classTokens = classTokens.filter(
-      (token) => !scopedAxisToken(token, operation.scope, axis)
-    )
-    if (operation.kind === "class.replace")
-      classTokens.splice(
-        Math.min(insertAt, classTokens.length),
-        0,
-        operation.next
-      )
+    after = patchClassValue(after, operation)
     diffs.push({
       target: operation.target,
       tag: operation.tag,
       scope: operation.scope,
       group: operation.group,
       before,
-      after: classTokens.join(" "),
+      after,
     })
-  }
-
-  const after = classTokens.join(" ")
-  if (!mergedIsClean(after)) {
-    return failure(
-      "merge-conflict",
-      `The final class list at ${entry.loc} contains conflicting utilities.`,
-      [entry.loc]
-    )
   }
   return { start: literal.start, end: literal.end, replacement: after, diffs }
 }
@@ -254,7 +231,7 @@ function planCnSpan(
     )
   }
   const shape = entry.className
-  const values = shape.literals.map((literal) => tokens(literal.value))
+  const values = shape.literals.map((literal) => literal.value)
   const before = shape.literals.map((literal) => literal.value).join(" | ")
   const appended: string[] = []
   const diffs: ClassTweakDiff[] = []
@@ -263,13 +240,12 @@ function planCnSpan(
     const axis = operationAxis(operation.group)!
     const matches: Array<{
       literalIndex: number
-      tokenIndex: number
       token: string
     }> = []
-    values.forEach((literalTokens, literalIndex) => {
-      literalTokens.forEach((token, tokenIndex) => {
+    values.forEach((value, literalIndex) => {
+      tokens(value).forEach((token) => {
         if (scopedAxisToken(token, operation.scope, axis)) {
-          matches.push({ literalIndex, tokenIndex, token })
+          matches.push({ literalIndex, token })
         }
       })
     })
@@ -294,10 +270,8 @@ function planCnSpan(
           [entry.loc]
         )
       }
-      if (operation.kind === "class.remove")
-        values[matches[0].literalIndex].splice(matches[0].tokenIndex, 1)
-      else
-        values[matches[0].literalIndex][matches[0].tokenIndex] = operation.next
+      const { literalIndex } = matches[0]
+      values[literalIndex] = patchClassValue(values[literalIndex], operation)
     }
     diffs.push({
       target: operation.target,
@@ -316,13 +290,13 @@ function planCnSpan(
   if (
     appended.length &&
     last &&
-    values.at(-1)?.length === 0 &&
+    values.at(-1) === "" &&
     source.slice(last.end + 1, shape.callClose).trim() === ""
   ) {
-    values[values.length - 1].push(...appended)
+    values[values.length - 1] = appended.join(" ")
     appended.length = 0
   }
-  const combined = values.flat().concat(appended).join(" ")
+  const combined = values.flatMap(tokens).concat(appended).join(" ")
   if (!mergedIsClean(combined)) {
     return failure(
       "merge-conflict",
@@ -338,14 +312,14 @@ function planCnSpan(
     const close = shape.callClose - shape.attributeStart
     replacement =
       replacement.slice(0, close) +
-      `${shape.literals.length > 0 ? ", " : ""}${quoteLiteral(appended.join(" "), '"')}` +
+      `${shape.needsComma ? ", " : " "}${quoteLiteral(appended.join(" "), '"')}` +
       replacement.slice(close)
   }
   const edits = shape.literals
     .map((literal, index) => ({
       start: literal.start - shape.attributeStart,
       end: literal.end - shape.attributeStart,
-      value: values[index].join(" "),
+      value: values[index],
     }))
     .sort((a, b) => b.start - a.start)
   for (const edit of edits) {
@@ -355,7 +329,6 @@ function planCnSpan(
       replacement.slice(edit.end)
   }
   const after = values
-    .map((value) => value.join(" "))
     .concat(appended.length > 0 ? [appended.join(" ")] : [])
     .join(" | ")
   for (const diff of diffs) diff.after = after
@@ -373,7 +346,7 @@ function planEntrySpan(
   operations: ClassTweakOperation[]
 ): SpanPlan | ApplyClassOperationBatchResult {
   if (entry.className.kind === "literal") {
-    return planLiteralSpan(source, entry, entry.className.literal, operations)
+    return planLiteralSpan(entry, entry.className.literal, operations)
   }
   if (entry.className.kind === "cn") {
     return planCnSpan(source, entry, operations)
@@ -427,14 +400,26 @@ function entryTokens(entry: TweakLocationEntry): string[] {
   return []
 }
 
+function validateSourceHash(source: string, operations: readonly ClassTweakOperation[]) {
+  const sourceHash = hashTweakSource(source)
+  if (operations.some((operation) => operation.sourceHash !== sourceHash)) {
+    return failure(
+      "hash-mismatch",
+      "The renderer changed after this tweak was prepared."
+    )
+  }
+}
+
 export function applyClassOperationBatch({
   source,
   file,
   operations,
+  screenSizes,
 }: {
   source: string
   file: string
   operations: ClassTweakOperation[]
+  screenSizes?: SpacingScreenSizes
 }): ApplyClassOperationBatchResult {
   if (operations.length === 0) {
     return failure("invalid-operation", "No class operations were provided.")
@@ -443,13 +428,8 @@ export function applyClassOperationBatch({
     const invalid = validateOperation(operation)
     if (invalid) return invalid
   }
-  const sourceHash = hashTweakSource(source)
-  if (operations.some((operation) => operation.sourceHash !== sourceHash)) {
-    return failure(
-      "hash-mismatch",
-      "The renderer changed after this tweak was prepared."
-    )
-  }
+  const invalidHash = validateSourceHash(source, operations)
+  if (invalidHash) return invalidHash
 
   const unique = [
     ...new Map(operations.map((op) => [operationKey(op), op])).values(),
@@ -491,6 +471,25 @@ export function applyClassOperationBatch({
 
   const plans: SpanPlan[] = []
   for (const [entry, entryOperations] of byEntry) {
+    const replacements = entryOperations.filter((operation) => operation.kind === "class.replace")
+    const existing = entryTokens(entry)
+    const conditional = entry.className.kind === "cn"
+      ? entry.className.conditionalClassValues.flatMap(tokens)
+      : []
+    if (entryOperations.some((operation) =>
+      conditional.some((token) => scopedAxisToken(token, operation.scope, operationAxis(operation.group)!))
+    )) {
+      return failure("unsafe-spacing", "A conditional spacing rule prevents a safe edit.", [entry.loc])
+    }
+    for (const operation of replacements) {
+      const axis = operationAxis(operation.group)!
+      const incoming = replacements
+        .filter((row) => row !== operation && row.scope === operation.scope)
+        .map((row) => row.next)
+      if (unsafeSpacingOverride([...existing, ...conditional, ...incoming], axis, operation.scope, screenSizes)) {
+        return failure("unsafe-spacing", "A competing spacing rule prevents a safe edit.", [entry.loc])
+      }
+    }
     const plan = planEntrySpan(source, entry, entryOperations)
     if ("ok" in plan) return plan
     plans.push(plan)

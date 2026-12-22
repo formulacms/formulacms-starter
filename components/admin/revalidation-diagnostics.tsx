@@ -4,6 +4,8 @@ import { useRef, useState } from "react"
 import { useAction, useQuery } from "convex/react"
 import { useTranslations } from "next-intl"
 import { api } from "@/convex/_generated/api"
+import { PartLoadError } from "./part-load-error"
+import { useResilientQuery } from "./use-resilient-query"
 import { issueContactIpProofPairingForSettings } from "@/app/(core)/admin/(authenticated)/settings/actions"
 import { Button } from "@/components/ui/button"
 
@@ -30,10 +32,11 @@ export function RevalidationDiagnostics() {
   const owner = useQuery(api.cms.owner.getOwnerSession)
   const canView = owner !== undefined && owner !== null
   const canUpdate = canView
-  const health = useQuery(
+  const healthQuery = useResilientQuery(
     api.cms.revalidate.getRevalidationHealth,
     canView ? {} : "skip"
   )
+  const health = healthQuery.data
   const runSelfTest = useAction(api.cms.revalidate.runRevalidationSelfTest)
   const verifyPairing = useAction(
     api.cms.revalidate.verifyContactIpProofPairing
@@ -80,6 +83,18 @@ export function RevalidationDiagnostics() {
     }
     pairingLock.current = false
     setPairingPending(false)
+  }
+
+  const healthError = canView && healthQuery.error && (
+    <PartLoadError onRetry={healthQuery.retry} showChangesSafe={false} />
+  )
+  if (healthError && health === undefined) {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <h2 className="mb-2 text-sm font-medium">{t("heading")}</h2>
+        {healthError}
+      </section>
+    )
   }
 
   if (owner === undefined || (canView && health === undefined)) {
@@ -129,6 +144,7 @@ export function RevalidationDiagnostics() {
           {t("description")}
         </p>
       </div>
+      {healthError && <div className="p-4">{healthError}</div>}
       <div className="space-y-3 p-4 text-sm">
         <div>
           <p className="font-medium">{t("health.label")}</p>

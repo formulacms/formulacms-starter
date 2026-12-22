@@ -1,21 +1,39 @@
+import { asFixtureCards, fixtureCardsDef, fixtureAsBlock, type FixtureCardsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
+import { vi } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
 import { expect, test } from "vitest"
 import {
   blockDefs,
-  type HeroAgencyBlock,
+  type HeroBlock,
   type Block,
 } from "@/convex/lib/blocks"
-import { EMPTY_PM_DOC } from "@/convex/lib/blocks/primitives"
+import { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives"
 import { mergeBlockText, blockHasContent } from "./block-editor-text"
 
-function hero(id: string, buttonId: string, label: string): HeroAgencyBlock {
+function hero(id: string, buttonId: string, label: string): HeroBlock {
   return {
     id,
-    type: "hero-agency",
+    type: "hero",
     enabled: true,
     primary: {
       eyebrow: "",
+      eyebrowLinkLabel: "",
+      eyebrowLink: { type: "none" },
       description: EMPTY_PM_DOC,
+      image: { url: PLACEHOLDER_IMAGE_URL },
     },
     items: [
       {
@@ -38,7 +56,7 @@ test("whole-block copy replaces button copy without replacing its identity", blo
     source,
     blockDefs[target.type].primary,
     "copy"
-  ) as HeroAgencyBlock
+  ) as HeroBlock
 
   expect(changed.items[0]).toEqual(
     expect.objectContaining({ id: "target-button", label: "Source label" })
@@ -55,7 +73,7 @@ test.each(["translate", "write"] as const)(
       source,
       blockDefs[target.type].primary,
       mode
-    ) as HeroAgencyBlock
+    ) as HeroBlock
 
     expect(changed.items[0]).toEqual(
       expect.objectContaining({ id: "target-button", label: "Source label" })
@@ -80,7 +98,7 @@ test("whole-block merge keeps a source-only button and its producer identity", b
     source,
     blockDefs[target.type].primary,
     "write"
-  ) as HeroAgencyBlock
+  ) as HeroBlock
 
   expect(changed.items[1]).toEqual(
     expect.objectContaining({
@@ -98,43 +116,43 @@ test("button identity alone does not count as editor-authored copy", blockProfil
 
 test("hero delegates its title to the page Heading", blockProfile([]), () => {
   const fields = (
-    blockDefs["hero-agency"].primary.config as {
+    blockDefs["hero"].primary.config as {
       fields: Record<string, { kind: string; config: Record<string, unknown> }>
     }
   ).fields
 
   expect(fields).not.toHaveProperty("title")
-  expect(blockDefs["hero-agency"].opensPage).toBe(true)
+  expect(blockDefs["hero"].opensPage).toBe(true)
 })
 
-test("block text merge projects a registered FAQ title and preserves itemId", blockProfile([]), () => {
+test("block text merge projects a registered item title and preserves itemId", blockProfile([]), () => {
   const title = JSON.stringify({
     type: "doc",
     content: [
       {
         type: "heading",
         attrs: { level: 3 },
-        content: [{ type: "text", text: "New question" }],
+        content: [{ type: "text", text: "New label" }],
       },
     ],
   })
-  const target: Extract<Block, { type: "faq-simple" }> = {
-    id: "faq",
-    type: "faq-simple",
+  const target: FixtureCardsBlock = {
+    id: "contact",
+    type: "fixture-cards",
     enabled: true,
-    primary: { heading: "FAQ", eyebrow: "", body: "" },
-    items: [{ itemId: "stable", question: "Old question", answer: "" }],
+    primary: { heading: "Contact" },
+    items: [{ itemId: "stable", title: "Old label", body: "hello@example.com" }],
   }
-  const source: Extract<Block, { type: "faq-simple" }> = {
+  const source: FixtureCardsBlock = {
     ...target,
-    items: [{ itemId: "stable", question: title, answer: "" }],
+    items: [{ itemId: "stable", title: title, body: "hello@example.com" }],
   }
-  const result = mergeBlockText(target, source, blockDefs["faq-simple"].primary)
-  if (result.type !== "faq-simple")
-    throw new Error("FAQ merge must preserve the block type")
-  expect(result.items[0]).toEqual({
+  const result = mergeBlockText(fixtureAsBlock(target), fixtureAsBlock(source), fixtureCardsDef.primary)
+  if ((result.type as string) !== "fixture-cards")
+    throw new Error("Contact form merge must preserve the block type")
+  expect(asFixtureCards(result).items[0]).toEqual({
     itemId: "stable",
-    question: title,
-    answer: "",
+    title: title,
+    body: "hello@example.com",
   })
 })

@@ -1,108 +1,175 @@
 import { v, type Infer } from "convex/values"
-import { group, text, richText, list, link } from "./primitives"
-import { CONTACT_COPY, type ContactFormCopy } from "../../../lib/forms/contact"
-
-const optionalCopyField = (placeholder: string) => text({ placeholder }).optional()
-const copyFields = Object.fromEntries(
-  Object.entries(CONTACT_COPY.en).map(([key, value]) => [key, optionalCopyField(value)])
-) as { [K in keyof ContactFormCopy]: ReturnType<typeof optionalCopyField> }
+import { group, text, richText } from "./primitives"
+import { CONTACT_EDITABLE_DEFAULTS } from "../../../lib/forms/contact"
+import { buildPMDocForContract } from "../richtext/build"
+import type { BlockCoverageException } from "./identity"
 
 const primary = group({
-  eyebrow: text({ placeholder: "Contact Us" }).optional(),
   heading: richText({
     contract: "title",
     heading: { role: "blockTitle" },
-    placeholder: "Chat with our friendly team",
+    placeholder: "Get in touch",
   }),
-  body: richText({
-    profile: "inline",
-    placeholder:
-      "We'd love to hear from you. Fill out the form or reach us directly.",
+  submitLabel: text({
+    ownerOnly: true,
+    placeholder: CONTACT_EDITABLE_DEFAULTS.en.submitLabel,
   }).optional(),
-  ...copyFields,
-  privacyNote: richText({ profile: "inline", placeholder: "" }).optional(),
+  thankYouMessage: text({
+    placeholder: CONTACT_EDITABLE_DEFAULTS.en.thankYouMessage,
+  }).optional(),
 })
 
-const items = list(
-  group({
-    label: richText({
-      contract: "title",
-      heading: { role: "itemTitle", parent: "primary.heading" },
-      placeholder: "Email",
-    }),
-    description: text({
-      placeholder: "Our friendly team is here to help.",
-    }).optional(),
-    value: text({ placeholder: "hello@example.com", translatable: false }),
-    link: link().optional(),
-  }),
-  { max: 6 }
-)
-
-/**
- * Contact Form block descriptor — a section heading with contact detail cards
- * and a static contact form side by side.
- *
- * Rewritten token-bound from the `contact-02` shadcn block (ADR-0016 / ADR-0020).
- *
- * CSS classification drops:
- *   - Detail card icon (MailIcon, MessageCircle, MapPinIcon, PhoneIcon) → NOT
- *     in the curated BLOCK_ICONS set; dropped entirely.
- *   - Icon container (h-12 w-12 rounded-xl bg-foreground/5) → CSS decoration;
- *     dropped with the icon.
- *   - Card border/background styling (bg-muted p-1, *:rounded-lg *:border
- *     *:bg-background) → CSS; renderer binds bg-surface-2, border-border,
- *     rounded-lg, p-gutter (ADR-0020 tokens).
- *   - Form behavior/validation rules → code contract (ADR-0040). Localized
- *     labels, placeholders, and success copy remain editable content fields.
- *   - Layout widths (max-w-3xl, max-w-lg, max-w-(--breakpoint-xl)) → CSS;
- *     renderer binds max-w-content, max-w-prose-content tokens.
- *   - Raw spacing (py-20, gap-16, mt-16, gap-x-8, gap-y-6) → design-system
- *     tokens (py-section, px-gutter, mt-section, mt-stack, gap-gutter).
- *   - Raw type sizes (text-4xl, text-xl, text-lg, text-xl) → type-scale tokens
- *     (text-title, text-heading, text-lead, text-body).
- */
+/** A section heading over a form; only its invitation and outcome are authored. */
 export const contactFormDef = {
   type: "contact-form" as const,
   requiresModule: "form",
-  // Form off: the contact cards stay, the form is not rendered.
-  renderWithoutModule: true,
-  // A block added in the French tab starts with French copy, outcome texts included.
-  localizedSample: CONTACT_COPY,
+  localizedSample: {
+    en: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Get in touch", { contract: "title" })
+      ),
+      submitLabel: "Send message",
+      thankYouMessage:
+        "Thank you for your message. We’ll get back to you soon.",
+    },
+    fr: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Contactez-nous", { contract: "title" })
+      ),
+      submitLabel: "Envoyer le message",
+      thankYouMessage:
+        "Merci pour votre message. Nous vous répondrons bientôt.",
+    },
+    es: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Ponte en contacto", { contract: "title" })
+      ),
+      submitLabel: "Enviar mensaje",
+      thankYouMessage: "Gracias por tu mensaje. Te responderemos pronto.",
+    },
+    it: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Contattaci", { contract: "title" })
+      ),
+      submitLabel: "Invia messaggio",
+      thankYouMessage: "Grazie per il tuo messaggio. Ti risponderemo presto.",
+    },
+    pt: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Entre em contato", { contract: "title" })
+      ),
+      submitLabel: "Enviar mensagem",
+      thankYouMessage: "Obrigado pela sua mensagem. Responderemos em breve.",
+    },
+    nl: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Neem contact op", { contract: "title" })
+      ),
+      submitLabel: "Bericht verzenden",
+      thankYouMessage:
+        "Bedankt voor je bericht. We nemen binnenkort contact met je op.",
+    },
+    sv: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Kontakta oss", { contract: "title" })
+      ),
+      submitLabel: "Skicka meddelande",
+      thankYouMessage: "Tack för ditt meddelande. Vi återkommer snart.",
+    },
+    pl: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Skontaktuj się z nami", { contract: "title" })
+      ),
+      submitLabel: "Wyślij wiadomość",
+      thankYouMessage: "Dziękujemy za wiadomość. Wkrótce odpowiemy.",
+    },
+    ru: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Свяжитесь с нами", { contract: "title" })
+      ),
+      submitLabel: "Отправить сообщение",
+      thankYouMessage: "Спасибо за ваше сообщение. Мы скоро вам ответим.",
+    },
+    tr: {
+      heading: JSON.stringify(
+        buildPMDocForContract("Bizimle iletişime geçin", { contract: "title" })
+      ),
+      submitLabel: "Mesaj gönder",
+      thankYouMessage:
+        "Mesajınız için teşekkür ederiz. En kısa sürede size dönüş yapacağız.",
+    },
+    hi: {
+      heading: JSON.stringify(
+        buildPMDocForContract("हमसे संपर्क करें", { contract: "title" })
+      ),
+      submitLabel: "संदेश भेजें",
+      thankYouMessage: "आपके संदेश के लिए धन्यवाद। हम जल्द ही आपसे संपर्क करेंगे।",
+    },
+    zh: {
+      heading: JSON.stringify(
+        buildPMDocForContract("联系我们", { contract: "title" })
+      ),
+      submitLabel: "发送消息",
+      thankYouMessage: "感谢您的留言。我们会尽快回复您。",
+    },
+    ja: {
+      heading: JSON.stringify(
+        buildPMDocForContract("お問い合わせ", { contract: "title" })
+      ),
+      submitLabel: "メッセージを送信",
+      thankYouMessage:
+        "お問い合わせありがとうございます。近日中にご返信いたします。",
+    },
+    ko: {
+      heading: JSON.stringify(
+        buildPMDocForContract("문의하기", { contract: "title" })
+      ),
+      submitLabel: "메시지 보내기",
+      thankYouMessage: "메시지를 보내 주셔서 감사합니다. 곧 답변드리겠습니다.",
+    },
+  },
+  labels: {
+    en: {
+      label: "Contact Form",
+      description: "A form for visitor messages.",
+    },
+    fr: {
+      label: "Formulaire de contact",
+      description: "Un formulaire pour les messages des visiteurs.",
+    },
+  },
+  fieldLabels: {
+    "primary.heading": { en: "Heading", fr: "Titre de section" },
+    "primary.submitLabel": {
+      en: "Send button label",
+      fr: "Libellé du bouton d'envoi",
+    },
+    "primary.thankYouMessage": {
+      en: "Thank-you message",
+      fr: "Message de remerciement",
+    },
+  },
+  coverage: [
+    {
+      path: "primary.thankYouMessage",
+      status: "unsupported",
+      reason: "Thank-you message shown only after a successful send.",
+    },
+  ] satisfies BlockCoverageException[],
   primary,
-  items,
   validator: v.object({
     id: v.string(),
     type: v.literal("contact-form"),
     enabled: v.boolean(),
     primary: primary.validator,
-    items: items.validator,
   }),
   aiHint: {
     purpose:
-      "A two-column contact section: up to six contact detail cards on the left (email, phone, office, etc.) and a static contact form on the right. Best for a site-wide 'Contact' or 'Get in touch' page section.",
+      "A short contact section: a heading over a form where visitors send their full name, email and message.",
     fields: [
       "Return the fields below, each wrapped in matching fenced tags.",
-      '[eyebrow]\nShort uppercase label above the heading (e.g., "Contact Us"). Omit the tag entirely if not needed.\n[/eyebrow]',
-      '[heading]\nSection heading — 4–7 words (e.g., "Chat with our friendly team").\n[/heading]',
-      "[body]\nOne sentence inviting visitors to reach out. Bold or italic may be used for emphasis. Omit the tag entirely if not needed.\n[/body]",
-      '[formTitle]\nShort heading above the form (e.g., "Send us a message").\n[/formTitle]',
-      "[formDescription]\nOne sentence explaining what happens after submission.\n[/formDescription]",
-      "[successTitle]\nShort confirmation heading shown after a successful submission.\n[/successTitle]",
-      "[successDescription]\nOne sentence confirming the expected response.\n[/successDescription]",
-      "[nameLabel]\nLabel for the visitor name field.\n[/nameLabel]",
-      "[namePlaceholder]\nExample name placeholder.\n[/namePlaceholder]",
-      "[emailLabel]\nLabel for the visitor email field.\n[/emailLabel]",
-      "[emailPlaceholder]\nExample email placeholder.\n[/emailPlaceholder]",
-      "[messageLabel]\nLabel for the message field.\n[/messageLabel]",
-      "[messagePlaceholder]\nShort prompt for the visitor's message.\n[/messagePlaceholder]",
-      "[submitLabel]\nShort submit-button label.\n[/submitLabel]",
-      "[submittingLabel]\nButton label shown while the message is being sent.\n[/submittingLabel]",
-      "[nameError]\nOne short sentence shown when the visitor leaves the name field empty.\n[/nameError]",
-      "[emailError]\nOne short sentence shown when the email address is not valid.\n[/emailError]",
-      "[messageError]\nOne short sentence shown when the visitor's message is too short.\n[/messageError]",
-      "[formError]\nOne short sentence shown above the button when the form could not be sent.\n[/formError]",
-      "[items]\nProvide 2–4 contact detail cards in this format:\n- label: Email | description: Our friendly team is here to help | value: hello@example.com | link: mailto:hello@example.com\n- label: Phone | description: Mon–Fri, 9am to 5pm | value: +1 (555) 000-0000 | link: tel:+15550000000\n- label: Office | description: Come visit us | value: 42 Example Street, Suite 1\n[/items]",
+      '[heading]\nShort section heading (e.g., "Get in touch").\n[/heading]',
+      "[thankYouMessage]\nOne thank-you message shown after a successful send.\n[/thankYouMessage]",
     ].join("\n\n"),
   },
 }

@@ -63,15 +63,8 @@ export function serializeRevisionContent(
  * Return the descriptor sharedField keys for a page's type, excluding
  * system-owned fields. C9b archives ONLY the descriptor-declared shared
  * fields — `slug`/`status`/`scheduledAt`/hierarchy live on `systemPageFields`
- * with their own archival paths (columns on the revision row directly), and
- * cross-cutting shared fields the system UX owns (`tags`, `authorIds`) also
- * skip archival so restore preserves current no-revert behavior; upgrading
- * those to full round-trip is a follow-up.
+ * with their own archival paths (columns on the revision row directly).
  */
-const REVISION_SYSTEM_OWNED_SHARED_KEYS: ReadonlySet<string> = new Set([
-  "tags",
-  "authorIds",
-])
 
 /**
  * List the descriptor shared-field keys eligible for revision archival for a
@@ -84,9 +77,7 @@ export function descriptorArchivableSharedKeys(pageType: string): string[] {
     contentTypeDefs as Record<string, { sharedFields: Record<string, unknown> }>
   )[pageType]
   if (!descriptor) return []
-  return Object.keys(descriptor.sharedFields).filter(
-    (key) => !REVISION_SYSTEM_OWNED_SHARED_KEYS.has(key)
-  )
+  return Object.keys(descriptor.sharedFields)
 }
 
 /**

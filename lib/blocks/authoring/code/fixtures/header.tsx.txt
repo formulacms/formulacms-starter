@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight, ChevronDown, ChevronRight, Menu, X,
+  Compass, Users, Search, PenTool, Layers, Palette, Code2, Database, AppWindow,
+  Cloud, Gauge, Accessibility, Info, ListChecks, BookOpen, Mail, HelpCircle, Newspaper,
+} from 'lucide-react'
+import type { ComponentType } from 'react'
+
+type Icon = ComponentType<{ size?: number; color?: string }>
+type Item = { label: string; desc?: string; href: string; Icon?: Icon }
+
+const mega: { title: string; items: Item[] }[] = [
+  {
+    title: 'Strategy',
+    items: [
+      { label: 'Discovery workshops', desc: 'Align stakeholders on goals', href: '#services', Icon: Compass },
+      { label: 'Content strategy', desc: 'Structure and messaging', href: '#services', Icon: Search },
+      { label: 'UX research', desc: 'Interviews and testing', href: '#services', Icon: Users },
+    ],
+  },
+  {
+    title: 'Design',
+    items: [
+      { label: 'Brand identity', desc: 'Logo, type and colour', href: '#services', Icon: Palette },
+      { label: 'Interface design', desc: 'Pages and prototypes', href: '#services', Icon: PenTool },
+      { label: 'Design systems', desc: 'Reusable component kits', href: '#services', Icon: Layers },
+    ],
+  },
+  {
+    title: 'Development',
+    items: [
+      { label: 'Corporate websites', desc: 'Fast, accessible builds', href: '#services', Icon: Code2 },
+      { label: 'Headless CMS', desc: 'Editors stay independent', href: '#services', Icon: Database },
+      { label: 'Web applications', desc: 'Portals and dashboards', href: '#services', Icon: AppWindow },
+    ],
+  },
+  {
+    title: 'Care',
+    items: [
+      { label: 'Hosting & updates', desc: 'Managed and monitored', href: '#services', Icon: Cloud },
+      { label: 'Performance', desc: 'Budgets and audits', href: '#services', Icon: Gauge },
+      { label: 'Accessibility', desc: 'WCAG 2.2 AA reviews', href: '#services', Icon: Accessibility },
+    ],
+  },
+]
+
+const studio: Item[] = [
+  { label: 'Why Gridwork', desc: 'How we work and what you get', href: '#features', Icon: Info },
+  { label: 'Our process', desc: 'Four steps from brief to launch', href: '#process', Icon: ListChecks },
+]
+
+const resources: Item[] = [
+  { label: 'Journal', desc: 'Articles from the studio', href: '#blog', Icon: Newspaper },
+  { label: 'FAQ', desc: 'Honest answers', href: '#faq', Icon: HelpCircle },
+  { label: 'Newsletter', desc: 'Monthly field notes', href: '#contact', Icon: Mail },
+  { label: 'Component library', desc: 'Browse our UI kit', href: '#/components', Icon: BookOpen },
+]
+
+const photo = 'https://images.unsplash.com/photo-1780733066623-73944b8a0f8f?w=600&h=700&fit=crop&auto=format'
+
+export default function Header() {
+  const [open, setOpen] = useState<string | null>(null)
+  const [fly, setFly] = useState(false)
+  const [mobile, setMobile] = useState(false)
+  const [mOpen, setMOpen] = useState<string | null>('services')
+  const ref = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(null); setFly(false); setMobile(false) } }
+    const out = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) { setOpen(null); setFly(false) } }
+    window.addEventListener('keydown', esc)
+    window.addEventListener('mousedown', out)
+    return () => { window.removeEventListener('keydown', esc); window.removeEventListener('mousedown', out) }
+  }, [])
+
+  const close = () => { setOpen(null); setFly(false); setMobile(false) }
+  const toggle = (k: string) => { setOpen(open === k ? null : k); setFly(false) }
+
+  const trigger = (k: string, label: string) => (
+    <div onMouseEnter={() => { setOpen(k); setFly(false) }} style={{ display: 'flex', height: '100%' }}>
+      <button className={`nav-link nav-trigger ${open === k ? 'is-open' : ''}`} aria-expanded={open === k} aria-haspopup="true" onClick={() => toggle(k)}>
+        {label} <ChevronDown size={16} className="chev" />
+      </button>
+    </div>
+  )
+
+  const row = (i: Item) => (
+    <a key={i.label} href={i.href} onClick={close} className="menu-item">
+      {i.Icon && <i.Icon size={20} color="var(--color-accent)" />}
+      <span>
+        <span className="menu-label">{i.label}</span>
+        {i.desc && <span className="menu-desc">{i.desc}</span>}
+      </span>
+    </a>
+  )
+
+  return (
+    <header ref={ref} onMouseLeave={() => { setOpen(null); setFly(false) }} style={{ position: 'sticky', top: 0, zIndex: 30, background: 'var(--color-bg)', borderBottom: 'var(--rule)' }}>
+      <div className="wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '4.5rem' }}>
+        <a href="#top" onClick={close} style={{ fontWeight: 900, fontSize: '1.375rem', letterSpacing: '-0.04em', color: 'var(--color-text)', textDecoration: 'none' }}>
+          GRIDWORK<span style={{ color: 'var(--color-accent)' }}>.</span>
+        </a>
+
+        <nav className="nav-links" aria-label="Main" style={{ display: 'flex', gap: 'var(--space-8)', height: '100%', alignItems: 'center' }}>
+          {trigger('services', 'Services')}
+          {trigger('studio', 'Studio')}
+          <a className="nav-link" href="#blog" onMouseEnter={() => setOpen(null)}>Blog</a>
+          <a className="nav-link" href="#contact" onMouseEnter={() => setOpen(null)}>Contact</a>
+        </nav>
+
+        <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
+          <a href="#contact" className="btn btn-primary nav-links" style={{ display: 'inline-flex' }}>Start a project <ArrowRight size={18} /></a>
+          <button aria-label="Menu" aria-expanded={mobile} className="btn btn-secondary menu-btn" style={{ padding: 'var(--space-3)' }} onClick={() => setMobile(!mobile)}>
+            {mobile ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mega menu */}
+      {open === 'services' && (
+        <div className="menu-panel nav-links" style={{ left: 0, right: 0 }}>
+          <div className="wrap mega-grid">
+            {mega.map((g) => (
+              <div key={g.title} className="mega-col">
+                <p className="kicker">{g.title}</p>
+                <div style={{ display: 'grid', gap: 'var(--space-1)', marginTop: 'var(--space-4)' }}>{g.items.map(row)}</div>
+              </div>
+            ))}
+            <div className="mega-feature">
+              <div className="grayscale" style={{ height: '8rem' }}><img src={photo} alt="The Gridwork team at work" /></div>
+              <p style={{ fontWeight: 800, fontSize: '1.125rem', lineHeight: 1.2, margin: 'var(--space-4) 0 var(--space-3)' }}>Not sure what you need?</p>
+              <a href="#contact" onClick={close} className="btn btn-primary" style={{ width: '100%' }}>Book a free call <ArrowRight size={18} /></a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dropdown with nested submenu */}
+      {open === 'studio' && (
+        <div className="menu-panel nav-links dropdown" style={{ left: 'calc(50% - 6rem)', width: '22rem' }}>
+          <div style={{ padding: 'var(--space-3)', display: 'grid', gap: 'var(--space-1)' }}>
+            {studio.map(row)}
+            <div style={{ position: 'relative' }} onMouseEnter={() => setFly(true)}>
+              <button className="menu-item" aria-expanded={fly} aria-haspopup="true" onClick={() => setFly(!fly)} style={{ width: '100%', background: fly ? 'var(--color-surface)' : 'none', border: 0, textAlign: 'left', font: 'inherit', cursor: 'pointer' }}>
+                <BookOpen size={20} color="var(--color-accent)" />
+                <span style={{ flex: 1 }}>
+                  <span className="menu-label">Resources</span>
+                  <span className="menu-desc">Reading and tools</span>
+                </span>
+                <ChevronRight size={18} />
+              </button>
+              {fly && (
+                <div className="menu-panel flyout" style={{ top: -2, left: '100%', width: '19rem' }}>
+                  <div style={{ padding: 'var(--space-3)', display: 'grid', gap: 'var(--space-1)' }}>{resources.map(row)}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile accordion */}
+      {mobile && (
+        <div className="mobile-menu" style={{ borderTop: 'var(--rule)', maxHeight: 'calc(100vh - 4.5rem)', overflowY: 'auto' }}>
+          <div className="wrap" style={{ padding: 'var(--space-4) var(--space-8)' }}>
+            {[
+              { k: 'services', l: 'Services', groups: mega.map((g) => ({ t: g.title, items: g.items })) },
+              { k: 'studio', l: 'Studio', groups: [{ t: '', items: studio }, { t: 'Resources', items: resources }] },
+            ].map((s) => (
+              <div key={s.k} className="faq-row">
+                <button className="faq-q" aria-expanded={mOpen === s.k} onClick={() => setMOpen(mOpen === s.k ? null : s.k)} style={{ padding: 'var(--space-4) 0' }}>
+                  {s.l} <ChevronDown size={20} style={{ transform: mOpen === s.k ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} />
+                </button>
+                {mOpen === s.k && (
+                  <div style={{ paddingBottom: 'var(--space-4)' }}>
+                    {s.groups.map((g) => (
+                      <div key={g.t} style={{ marginBottom: 'var(--space-3)' }}>
+                        {g.t && <p className="kicker" style={{ margin: 'var(--space-3) 0 var(--space-1)' }}>{g.t}</p>}
+                        {g.items.map((i) => (
+                          <a key={i.label} href={i.href} onClick={close} className="menu-item" style={{ padding: 'var(--space-2) 0' }}>
+                            {i.Icon && <i.Icon size={18} color="var(--color-accent)" />}
+                            <span className="menu-label">{i.label}</span>
+                          </a>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {[['Blog', '#blog'], ['Contact', '#contact']].map(([l, h]) => (
+              <a key={l} href={h} onClick={close} className="faq-row faq-q" style={{ display: 'flex', textDecoration: 'none', padding: 'var(--space-4) 0' }}>{l}</a>
+            ))}
+            <a href="#contact" onClick={close} className="btn btn-primary" style={{ width: '100%', margin: 'var(--space-4) 0' }}>Start a project <ArrowRight size={18} /></a>
+          </div>
+        </div>
+      )}
+    </header>
+  )
+}

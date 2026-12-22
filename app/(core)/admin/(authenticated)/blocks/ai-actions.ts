@@ -20,9 +20,11 @@
 // their surrounding retry / persist orchestration. Interactive whole-renderer
 // refinement was removed from block-sim by Plan 032 Phase 0.
 
+import type { AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
+import { admissionRefusal } from "@/lib/blocks/authoring/write-action"
 import { createLocalAccounting } from "@/lib/ai/local-accounting"
 import { localProviderKeyPresenceNow } from "@/lib/local-api-keys-file"
-import { prependAssistantInstructions } from "@/lib/ai/task-profiles"
+import { isApiTupleOffered, prependAssistantInstructions } from "@/lib/ai/task-profiles"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -34,9 +36,9 @@ import { moduleFailureState } from "@/components/admin/module-gate"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { requireInstallationOwner } from "@/lib/owner-server"
+import { designWidthInstruction } from "@/lib/blocks/authoring/design-width"
 import { resolveBlockCreatorSelection } from "@/lib/blocks/authoring/creator-selection"
 import { assistantProviderName, assistantRecovery, setupRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
-import { readBlockModelSourceRevision } from "@/lib/blocks/authoring/model-source-revision"
 import {
   extractAuthorResult,
   formatPresentationTriageContext,
@@ -44,20 +46,19 @@ import {
 } from "@/lib/blocks/authoring/author-result"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import {
-  BLOCK_AUTHOR_AGENT,
   BLOCK_CREATE_AUTHOR_AGENT,
-  BLOCK_RENDERER_AGENT,
+  NEW_BLOCK_SYSTEM,
+  rendererAgentFor,
   rendererDesignSourceLine,
 } from "@/lib/blocks/authoring/agent-prompts"
 import {
   buildCreateBlockBrief,
-  describeTargetSection,
   extractRendererJsxBody,
-  extractBlockSpecJson,
+  extractRendererStyleBlock,
+  NEW_BLOCK_OUTPUT_CONTRACT,
   OUTPUT_CONTRACT,
   BLOCK_INPUT_CAPS,
   TEXT_OUTPUT_CONTRACT,
-  TWEAK_OUTPUT_CONTRACT,
 } from "@/lib/blocks/authoring/contracts"
 import type { MarkupLang } from "@/convex/lib/agents/markup"
 import { MAX_MARKUP_CHARS } from "@/convex/lib/agents/markup"
@@ -69,10 +70,6 @@ import {
   resolveBlockVerificationScenario,
   type BlockVerificationScenario,
 } from "@/lib/blocks/verification"
-import {
-  classifyBlockChangeIntent,
-  mayReachBlockSpecModel,
-} from "@/lib/blocks/visual-tweak/intent-routing"
 
 // Deferred local API engine (provider adapters and key reads). Same rule as
 // `translateFieldDev` in the sibling settings/ai/actions.ts: it stays in a
@@ -83,21 +80,55 @@ async function loadEngineRuntime() {
   return import("@/scripts/lib/ai-api-engine")
 }
 
+function logProposalRefusal(reason: string, raw: string): void {
+  const shortenDataUris = (value: string) =>
+    value.replace(/(;base64,)((?:[A-Za-z0-9+/=]|%[0-9a-f]{2})*)/gi,
+      (_match, prefix: string, payload: string) => `${prefix}[${payload.length} characters removed]`)
+  console.error("[block-creator] proposal refused: " + JSON.stringify({
+    reason: shortenDataUris(reason),
+    raw: shortenDataUris(raw),
+  }))
+}
+
 // A proposed new Block Type gets the same content-model policy that saving
 // applies (`persistBlockSpec`), but before the paid renderer call. Deferred
 // like the engine: the persistence module stays behind the local-dev gate.
-async function assertProposedContentModel(specJson: string): Promise<void> {
+async function checkProposedContentModel(specJson: string, rawText: string): Promise<AdmissionRefusal | string> {
   assertLocalDevelopment("Block authoring in the admin")
-  const [{ parseBlockSpecJson }, { assertNewBlockPolicy }] = await Promise.all([
+  const [{ parseProposedBlockSpecJson }, { assertNewBlockPolicy }] = await Promise.all([
     import("@/lib/blocks/authoring/persist"),
     import("@/lib/blocks/authoring/factory-policy"),
   ])
   try {
-    assertNewBlockPolicy(parseBlockSpecJson(specJson))
+    const proposal = parseProposedBlockSpecJson(specJson)
+    assertNewBlockPolicy(proposal.spec)
+    return proposal.specJson
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
+    logProposalRefusal(reason, rawText)
+    const refusal = await admissionRefusal(error)
+    if (refusal) return refusal
     throw new Error(`The proposed content model is not valid: ${reason}`)
   }
+}
+
+async function extractAndCheckProposal(
+  rawText: string,
+  catalog: Parameters<typeof extractAuthorResult>[1]
+) {
+  let authored: ReturnType<typeof extractAuthorResult>
+  try {
+    authored = extractAuthorResult(rawText, catalog)
+  } catch (error) {
+    logProposalRefusal(error instanceof Error ? error.message : String(error), rawText)
+    throw error
+  }
+  if (authored?.kind === "single-block") {
+    const checked = await checkProposedContentModel(authored.specJson, rawText)
+    if (typeof checked !== "string") return checked
+    return { ...authored, specJson: checked }
+  }
+  return authored
 }
 
 // The Block creator's saved settings (Convex, owner-only, AI module on).
@@ -127,12 +158,11 @@ const STEP_PHASES = {
 // AI runs it, with the saved model and effort, for a browser on this
 // computer only: from another device the route check refuses, and the step
 // never switches to an API service. Otherwise the Block creator runs with its
-// saved provider, model and effort, or, with nothing saved, with the first
-// provider whose key is in the local environment (each step then uses its own
-// default model and effort, or the replacement Settings shows when that
-// default is no longer offered: `resolveLocalApiTuple`). It fails closed when the AI module is off or the
-// chosen provider has no key; it never switches to another provider on its
-// own. The saved Instructions apply to both.
+// saved provider, model and effort. It fails closed when the AI module is
+// off, when nothing is saved, when the saved provider has no local key, or
+// when Settings › AI no longer offers the saved model (for example after the
+// provider's connection was refused); it never switches to another provider
+// on its own. The saved Instructions apply to both.
 // A setup refusal crosses the Server Action boundary as its message only (a
 // structured error loses its data there), so it leaves as the exact recovery
 // text in the owner's admin language.
@@ -184,6 +214,12 @@ async function prepareBlockCreatorRun(
     throw new Error("The selected AI provider is not configured.")
   }
   const { provider, model, effort } = selection
+  // Same rule as Settings › AI: the saved model must still be offered. A
+  // refused connection offers no models for its provider.
+  const offered = saved.choices[provider]
+  if (!saved.tuple || !isApiTupleOffered(saved.tuple, offered)) {
+    throw await setupRefusal(assistantRecovery({ provider, word: offered.length ? "ready" : "other", modelRequired: true }))
+  }
   const { generateWithLocalApi } = await loadEngineRuntime()
   const { catalogFromEntries } = await import("@/lib/ai/model-catalog")
   const catalog = catalogFromEntries(saved.catalog)
@@ -285,14 +321,18 @@ export interface BlockProposalResult {
 export interface BlockRendererResult {
   readonly proposal: string
   readonly rendererBody: string | null
+  /** Code input only: the `--name: value;` lines of the answer's css block ("" when none). */
+  readonly styleDeclarations?: string
   readonly modelId: string
 }
 
 export interface CreateBlockProposalArgs {
+  readonly createNew?: true
   /** The user's own note; may be empty. */
   readonly brief: string
   readonly suggestedName?: string
   readonly imageDataUrl?: string
+  readonly designCssWidth?: number
   readonly imageMediaType?: string
   readonly sourceMarkup?: string
   readonly markupLang?: MarkupLang
@@ -301,7 +341,7 @@ export interface CreateBlockProposalArgs {
 
 export async function createBlockProposalDev(
   args: CreateBlockProposalArgs
-): Promise<BlockProposalResult> {
+): Promise<BlockProposalResult | AdmissionRefusal> {
   assertLocalDevelopment("Block authoring in the admin")
   await requireInstallationOwner(
     "Only the installation owner can author blocks."
@@ -309,9 +349,13 @@ export async function createBlockProposalDev(
 
   const brief = args.brief.trim()
   const markup = args.sourceMarkup?.trim()
+  if (args.createNew !== undefined && (args.createNew !== true || !markup)) {
+    throw new Error("A new block override requires pasted code.")
+  }
   if (!args.imageDataUrl && !markup) {
     throw new Error("Provide a snapshot image or source markup.")
   }
+  const widthLine = designWidthInstruction(args.designCssWidth)
   if (args.verificationScenario !== undefined) {
     const scenario = resolveBlockVerificationScenario(args.verificationScenario)
     if (!scenario) throw new Error("Invalid or disabled verification scenario.")
@@ -339,27 +383,26 @@ export async function createBlockProposalDev(
         suggestedName: args.suggestedName,
       }),
     }) +
+    (widthLine ? "\n" + widthLine + "\n" : "") +
     markupBlock +
-    OUTPUT_CONTRACT +
-    "\n\n" +
-    formatPresentationTriageContext(await readBlockPresentationCatalog())
+    (args.createNew
+      ? NEW_BLOCK_OUTPUT_CONTRACT
+      : OUTPUT_CONTRACT + "\n\n" + formatPresentationTriageContext(await readBlockPresentationCatalog()))
 
   const staged = await stageImages([
     { imageDataUrl: args.imageDataUrl, imageMediaType: args.imageMediaType },
   ])
   try {
     const result = await run({
-      systemPrompt: BLOCK_CREATE_AUTHOR_AGENT.systemPrompt,
+      systemPrompt: args.createNew ? NEW_BLOCK_SYSTEM : BLOCK_CREATE_AUTHOR_AGENT.systemPrompt,
       prompt,
       images: staged.images,
     })
-    const authored = extractAuthorResult(
+    const authored = await extractAndCheckProposal(
       result.text,
       await readBlockPresentationCatalog()
     )
-    if (authored?.kind === "single-block") {
-      await assertProposedContentModel(authored.specJson)
-    }
+    if (authored && "status" in authored) return authored
     return {
       proposal: result.text.trim(),
       specJson: authored?.kind === "single-block" ? authored.specJson : null,
@@ -381,7 +424,7 @@ export interface CreateTextBlockProposalArgs {
 
 export async function createTextBlockProposalDev(
   args: CreateTextBlockProposalArgs
-): Promise<BlockProposalResult> {
+): Promise<BlockProposalResult | AdmissionRefusal> {
   assertLocalDevelopment("Block authoring in the admin")
   await requireInstallationOwner(
     "Only the installation owner can author blocks."
@@ -416,13 +459,11 @@ export async function createTextBlockProposalDev(
     prompt,
     images: [],
   })
-  const authored = extractAuthorResult(
+  const authored = await extractAndCheckProposal(
     result.text,
     await readBlockPresentationCatalog()
   )
-  if (authored?.kind === "single-block") {
-    await assertProposedContentModel(authored.specJson)
-  }
+  if (authored && "status" in authored) return authored
   return {
     proposal: result.text.trim(),
     specJson: authored?.kind === "single-block" ? authored.specJson : null,
@@ -432,117 +473,10 @@ export async function createTextBlockProposalDev(
   }
 }
 
-export interface TweakBlockProposalArgs {
-  readonly brief: string
-  readonly currentSpecJson: string
-  readonly expectedType: string
-  readonly expectedSourceRevision: string
-  readonly imageDataUrl?: string
-  readonly imageMediaType?: string
-  readonly target?: {
-    readonly fieldPath: string
-    readonly humanLabel: string
-    readonly text?: string
-  }
-}
-
-export async function tweakBlockProposalDev(
-  args: TweakBlockProposalArgs
-): Promise<
-  BlockProposalResult | { status: "refused"; reason: "stale_source" }
-> {
-  assertLocalDevelopment("Block authoring in the admin")
-  await requireInstallationOwner(
-    "Only the installation owner can author blocks."
-  )
-
-  const brief = args.brief.trim()
-  if (!brief) throw new Error("Brief is required.")
-  if (brief.length > BLOCK_INPUT_CAPS.brief) {
-    throw new Error(
-      "Your instructions are too long. Shorten them and try again."
-    )
-  }
-  if (!args.currentSpecJson.trim()) {
-    throw new Error("Current block spec is required.")
-  }
-  if (args.currentSpecJson.length > BLOCK_INPUT_CAPS.specJson) {
-    throw new Error("This block's definition is too large to process.")
-  }
-  if (
-    args.target &&
-    (args.target.text?.length ?? 0) > BLOCK_INPUT_CAPS.targetText
-  ) {
-    throw new Error(
-      "The selected text is too long. Select a shorter part of the preview."
-    )
-  }
-
-  const intent = classifyBlockChangeIntent(brief)
-  if (!mayReachBlockSpecModel(intent)) {
-    throw new Error(intent.message)
-  }
-
-  const refusal = { status: "refused", reason: "stale_source" } as const
-  async function baseIsCurrent() {
-    try {
-      return (
-        JSON.parse(args.currentSpecJson).type === args.expectedType &&
-        /^[a-f0-9]{64}$/.test(args.expectedSourceRevision ?? "") &&
-        (await readBlockModelSourceRevision(args.expectedType)) ===
-          args.expectedSourceRevision
-      )
-    } catch {
-      return false
-    }
-  }
-  if (!(await baseIsCurrent())) return refusal
-
-  assertInlineImage(args)
-  const run = await prepareBlockCreatorRun("vision-spec")
-
-  const prompt = [
-    renderTemplate(BLOCK_AUTHOR_AGENT.userPromptTemplate, { brief }),
-    describeTargetSection(args.target),
-    TWEAK_OUTPUT_CONTRACT,
-    "## Current BlockSpec",
-    "",
-    "```json",
-    args.currentSpecJson,
-    "```",
-  ]
-    .filter(Boolean)
-    .join("\n")
-
-  const staged = await stageImages([
-    { imageDataUrl: args.imageDataUrl, imageMediaType: args.imageMediaType },
-  ])
-  try {
-    const result = await run({
-      systemPrompt: BLOCK_AUTHOR_AGENT.systemPrompt,
-      prompt,
-      images: staged.images,
-    })
-    if (!(await baseIsCurrent())) return refusal
-    return {
-      proposal: result.text.trim(),
-      specJson: extractBlockSpecJson(result.text),
-      decomposition: null,
-      modelId: result.modelId,
-    }
-  } catch (error) {
-    // An engine failure is also an obsolete result when its reviewed source
-    // has changed. Preserve genuine failures only for the current base.
-    if (!(await baseIsCurrent())) return refusal
-    throw error
-  } finally {
-    await staged.cleanup()
-  }
-}
-
 export interface CreateBlockRendererProposalArgs {
   readonly specJson: string
   readonly imageDataUrl?: string
+  readonly designCssWidth?: number
   readonly imageMediaType?: string
   readonly sourceMarkup?: string
   readonly markupLang?: MarkupLang
@@ -560,6 +494,7 @@ export async function createBlockRendererProposalDev(
   )
 
   if (!args.specJson.trim()) throw new Error("Block spec is required.")
+  const widthLine = designWidthInstruction(args.designCssWidth)
   if (args.verificationScenario !== undefined) {
     const scenario = resolveBlockVerificationScenario(args.verificationScenario)
     if (!scenario) throw new Error("Invalid or disabled verification scenario.")
@@ -588,8 +523,10 @@ export async function createBlockRendererProposalDev(
   assertInlineImage(args)
   const run = await prepareBlockCreatorRun("renderer-jsx")
 
+  // Code input names its colours and sizes and holds their values in a css block.
+  const rendererAgent = rendererAgentFor(Boolean(markup))
   const sections = [
-    renderTemplate(BLOCK_RENDERER_AGENT.userPromptTemplate, {
+    renderTemplate(rendererAgent.userPromptTemplate, {
       designSource: rendererDesignSourceLine({
         hasImage: Boolean(args.imageDataUrl),
         hasMarkup: Boolean(markup),
@@ -597,6 +534,7 @@ export async function createBlockRendererProposalDev(
       specJson: args.specJson.trim(),
     }),
   ]
+  if (widthLine) sections.push(widthLine)
   if (markup) {
     sections.push(buildMarkupSectionForLang(markup, args.markupLang ?? "html"))
   }
@@ -630,13 +568,14 @@ export async function createBlockRendererProposalDev(
   ])
   try {
     const result = await run({
-      systemPrompt: BLOCK_RENDERER_AGENT.systemPrompt,
+      systemPrompt: rendererAgent.systemPrompt,
       prompt,
       images: staged.images,
     })
     return {
       proposal: result.text.trim(),
       rendererBody: extractRendererJsxBody(result.text),
+      ...(markup ? { styleDeclarations: extractRendererStyleBlock(result.text) } : {}),
       modelId: result.modelId,
     }
   } finally {

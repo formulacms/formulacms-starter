@@ -239,8 +239,8 @@ type MultiRelationPickerProps = {
 /**
  * Multi-select relation picker (plan 029 C10 task 14). Sibling of
  * `RelationPicker` for `list(relation())` fields that need an ordered,
- * add/remove/reorder UI rather than a single slot — today's only consumer
- * is the post byline's `authorIds`. Kept bespoke rather than routed through
+ * add/remove/reorder UI rather than a single slot. Its first consumer, the
+ * post byline, left mother with the post type (2026-12-02). Kept bespoke rather than routed through
  * the generic `list` + `RelationWidget` combo because that generic widget
  * isn't locale-aware yet (see `system-owned-fields.ts` for the full
  * rationale); this component reuses the same locale-aware

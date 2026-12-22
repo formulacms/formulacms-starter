@@ -19,7 +19,7 @@ describe("removePageLinks", () => {
     ["top-level", [{ id: "item", label, target: internal() }]],
     ["top-level with panel", [{ ...wrap([])[0]!, target: internal() }]],
     ["featured card", wrap([{ id: "feature", kind: "featured", heading: label, target: internal() }])],
-    ["see all", wrap([{ id: "list", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label, target: internal() } }])],
+    ["see all", wrap([{ id: "list", kind: "dynamicList", source: { pageType: "page", limit: 3 }, seeAll: { label, target: internal() } }])],
   ] satisfies [string, NavItem[]][])("removes %s and leaves a valid menu", (_, nav) => {
     const before = structuredClone(nav)
     const result = removePageLinks(nav, a)
@@ -42,7 +42,7 @@ describe("removePageLinks", () => {
       layout: "columns", columns: [{ id: "column", sections: [
         { id: "feature", kind: "featured", heading: label, link: { label, target: internal() } },
       ] }], footer: { sections: [
-        { id: "list", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label, target: internal(b) } },
+        { id: "list", kind: "dynamicList", source: { pageType: "page", limit: 3 }, seeAll: { label, target: internal(b) } },
       ] },
     } }]
     const result = removePageLinks(nav, new Set([a, b]))

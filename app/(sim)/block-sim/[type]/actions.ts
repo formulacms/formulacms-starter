@@ -1,10 +1,17 @@
 "use server"
 
-import { copyFile, stat } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
+import { relative } from "node:path"
+import {
+  writeBlockFileAtomically,
+  withBlockWrite,
+} from "@/lib/blocks/authoring/write-lock"
+import { blockWriteAdminMessage } from "@/lib/blocks/authoring/write-action"
 import { revalidatePath } from "next/cache"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { requireInstallationOwner } from "@/lib/owner-server"
+import { assertSiteBlockWritable } from "@/lib/site/paths"
 import {
   comparisonSnapshotFile,
   comparisonSnapshotUrl,
@@ -34,7 +41,8 @@ export type ReplaceSourceImageResult =
  * surface success/failure as a toast instead of failing silently.
  */
 export async function captureBlockThumbnail(
-  type: string
+  type: string,
+  checkpointId?: string
 ): Promise<CaptureResult> {
   if (process.env.NODE_ENV === "production") {
     return { ok: false, error: "Snapshot capture is dev-only" }
@@ -46,25 +54,39 @@ export async function captureBlockThumbnail(
     if (!(INSTALLED_BLOCK_TYPES as readonly string[]).includes(type)) {
       return { ok: false, error: `Unknown block type: ${type}` }
     }
-    const { captureMany } = await import("@/scripts/capture-block-thumbnails")
-    const before = await preserveCurrentSnapshots(type)
-    await captureMany([type], { viewports: ["desktop", "mobile"] })
-    revalidatePath(`/block-sim/${type}`)
-    revalidatePath(`/admin/blocks/${type}`)
-    // Bust next/image cache for the catalog tiles.
-    revalidatePath(`/block-sim/${type}.png`)
-    revalidatePath(`/block-sim/${type}.mobile.png`)
-    revalidatePath(`/block-sim/${type}.before.png`)
-    revalidatePath(`/block-sim/${type}.mobile.before.png`)
-    revalidatePath(comparisonSnapshotUrl(type))
-    revalidatePath(comparisonSnapshotUrl(type, "mobile"))
-    revalidatePath(comparisonSnapshotUrl(type, "desktop", "before"))
-    revalidatePath(comparisonSnapshotUrl(type, "mobile", "before"))
-    return { ok: true, before, version: Date.now() }
+    assertSiteBlockWritable(type)
+    return await withBlockWrite(
+      process.cwd(),
+      { block: type, source: "block-lab:thumbnail" },
+      async () => {
+        const { captureMany } =
+          await import("@/scripts/capture-block-thumbnails")
+        const before = await preserveCurrentSnapshots(type)
+        await captureMany([type], { viewports: ["desktop", "mobile"] })
+        if (checkpointId) {
+          const { sealCheckpointPictures } = await import("@/lib/blocks/visual-tweak/class-operation-files")
+          await sealCheckpointPictures(process.cwd(), type, checkpointId)
+        }
+        revalidatePath(`/block-sim/${type}`)
+        revalidatePath(`/admin/blocks/${type}`)
+        // Bust next/image cache for the catalog tiles.
+        revalidatePath(`/block-sim/${type}.png`)
+        revalidatePath(`/block-sim/${type}.mobile.png`)
+        revalidatePath(`/block-sim/${type}.before.png`)
+        revalidatePath(`/block-sim/${type}.mobile.before.png`)
+        revalidatePath(comparisonSnapshotUrl(type))
+        revalidatePath(comparisonSnapshotUrl(type, "mobile"))
+        revalidatePath(comparisonSnapshotUrl(type, "desktop", "before"))
+        revalidatePath(comparisonSnapshotUrl(type, "mobile", "before"))
+        return { ok: true, before, version: Date.now() }
+      }
+    )
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error:
+        (await blockWriteAdminMessage(err)) ??
+        (err instanceof Error ? err.message : String(err)),
     }
   }
 }
@@ -85,10 +107,20 @@ async function preserveCurrentSnapshot(
 ): Promise<boolean> {
   const current = comparisonSnapshotFile(type, variant)
   const before = comparisonSnapshotFile(type, variant, "before")
+  let bytes: Buffer
   try {
     const info = await stat(current)
     if (!info.isFile()) return false
-    await copyFile(current, before)
+    bytes = await readFile(current)
+  } catch {
+    return false
+  }
+  try {
+    writeBlockFileAtomically(
+      process.cwd(),
+      relative(process.cwd(), before),
+      bytes
+    )
     return true
   } catch {
     return false
@@ -125,68 +157,78 @@ export async function replaceSourceImageAction(input: {
         error: `Unknown source image variant: ${input.variant}`,
       }
     }
-    const [
-      {
-        decodeBlockReferenceDataUrl,
-        persistBlockReference,
-        blockReferenceArtifactPaths,
-      },
-      { FileRollbackError },
-    ] = await Promise.all([
-      import("@/lib/blocks/authoring/reference"),
-      import("@/lib/factories/file-rollback"),
-    ])
-    const source = decodeBlockReferenceDataUrl({
-      dataUrl: input.dataUrl,
-      mediaType: input.mediaType,
-    })
-    try {
-      const result = await persistBlockReference({
-        type: input.type,
-        variant: input.variant,
-        source,
-        mediaType: input.mediaType,
-        cssWidth: input.cssWidth,
-        // Supplying a design through this flow asserts it is the section crop;
-        // the width is the one the person just stated, so it is an accepted
-        // baseline rather than a recovered historical value.
-        provenance: "accepted-baseline",
-        sectionCropAccepted: true,
-      })
-      revalidatePath(`/block-sim/${input.type}`)
-      revalidatePath(`/admin/blocks/${input.type}`)
-      return {
-        ok: true,
-        url: `${result.url}?v=${Date.now()}`,
-        note: result.warning,
-      }
-    } catch (err) {
-      const artifacts = blockReferenceArtifactPaths(
-        input.type,
-        input.variant,
-        input.mediaType
-      ).join(", ")
-      if (err instanceof FileRollbackError) {
-        return {
-          ok: false,
-          reason: "rollback-failed",
-          error:
-            "The design was not saved, and the earlier versions could not be put back. " +
-            `These files may be half-updated, so check them before trying again: ${artifacts}. ` +
-            `What went wrong: ${messageOf(err.operationError)}`,
+    assertSiteBlockWritable(input.type)
+    return await withBlockWrite(
+      process.cwd(),
+      { block: input.type, source: "block-lab:reference" },
+      async () => {
+        const [
+          {
+            decodeBlockReferenceDataUrl,
+            persistBlockReference,
+            blockReferenceArtifactPaths,
+          },
+          { FileRollbackError },
+        ] = await Promise.all([
+          import("@/lib/blocks/authoring/reference"),
+          import("@/lib/factories/file-rollback"),
+        ])
+        const source = decodeBlockReferenceDataUrl({
+          dataUrl: input.dataUrl,
+          mediaType: input.mediaType,
+        })
+        try {
+          const result = await persistBlockReference({
+            type: input.type,
+            variant: input.variant,
+            source,
+            mediaType: input.mediaType,
+            cssWidth: input.cssWidth,
+            // Supplying a design through this flow asserts it is the section crop;
+            // the width is the one the person just stated, so it is an accepted
+            // baseline rather than a recovered historical value.
+            provenance: "accepted-baseline",
+            sectionCropAccepted: true,
+          })
+          revalidatePath(`/block-sim/${input.type}`)
+          revalidatePath(`/admin/blocks/${input.type}`)
+          return {
+            ok: true,
+            url: `${result.url}?v=${Date.now()}`,
+            note: result.warning,
+          }
+        } catch (err) {
+          const artifacts = blockReferenceArtifactPaths(
+            input.type,
+            input.variant,
+            input.mediaType
+          ).join(", ")
+          if (err instanceof FileRollbackError) {
+            return {
+              ok: false,
+              reason: "rollback-failed",
+              error:
+                "The design was not saved, and the earlier versions could not be put back. " +
+                `These files may be half-updated, so check them before trying again: ${artifacts}. ` +
+                `What went wrong: ${messageOf(err.operationError)}`,
+            }
+          }
+          return {
+            ok: false,
+            reason: "rolled-back",
+            error:
+              "The design was not saved. Everything it would have changed was put " +
+              `back exactly as it was: ${artifacts}. ` +
+              `What went wrong: ${messageOf(err)}`,
+          }
         }
       }
-      return {
-        ok: false,
-        reason: "rolled-back",
-        error:
-          "The design was not saved. Everything it would have changed was put " +
-          `back exactly as it was: ${artifacts}. ` +
-          `What went wrong: ${messageOf(err)}`,
-      }
-    }
+    )
   } catch (err) {
-    return { ok: false, error: messageOf(err) }
+    return {
+      ok: false,
+      error: (await blockWriteAdminMessage(err)) ?? messageOf(err),
+    }
   }
 }
 

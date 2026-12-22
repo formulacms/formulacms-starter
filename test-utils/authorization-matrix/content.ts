@@ -1,5 +1,4 @@
-import { pageMenuMembership } from "../../lib/admin/menu-membership"
-import { isActiveContentType } from "../../convex/lib/contentTypes"
+import { pageAncestorAvailability, pageLiveMenus, pageMenuMembership, pagePublishedDescendants, pagePublishedReferrers } from "../../lib/admin/menu-membership"
 import { expect, vi } from "vitest"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 import { makeFunctionReference } from "convex/server"
@@ -78,7 +77,6 @@ const optional = {
 
 type ContentFixture = {
   pageId: Id<"pages">
-  authorId: Id<"pages"> | null
   mediaId: Id<"media">
   storageId: Id<"_storage">
   menuId: Id<"menus">
@@ -99,16 +97,16 @@ async function setupContent(
   )
 }
 
-/** One published Page and, when active, one published Author, created and published by the
- * owner commands, so every reader sees the rows a real site holds. */
+/** One published Page, created and published by the owner commands, so every
+ * reader sees the rows a real site holds. */
 export async function seedPublishedContentPages(
   t: Site,
   locales: readonly ("en" | "fr")[]
-): Promise<{ pageId: Id<"pages">; authorId: Id<"pages"> | null }> {
+): Promise<{ pageId: Id<"pages"> }> {
   const owner = t.withIdentity(OWNER)
   // Publishing needs the site's Home page. It stays a draft here.
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -130,54 +128,18 @@ export async function seedPublishedContentPages(
         : {}),
     },
   })
-  let authorId: Id<"pages"> | null = null
-  if (isActiveContentType("author")) {
-    authorId = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "matrix-author",
-      title: "Matrix Author",
-      name: "Matrix Author",
-      content: {
-        en: { title: "Matrix Author", blocks: [] },
-        ...(locales.includes("fr")
-          ? { fr: { title: "Auteur matrice", blocks: [] } }
-          : {}),
-      },
+  for (const locale of locales) {
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId,
+      locale,
+      expectedDraftGeneration: 1,
+      expectedSharedDraftGeneration: 1,
+      expectedPublicGeneration: 0,
+      expectedLifecycleGeneration: 1,
+      expectedReleaseGeneration: 0,
     })
-    // The Author's role title is a language field the create command does not take.
-    for (const locale of locales) {
-      await owner.mutation(api.cms.publication.saveLocaleDraft, {
-        pageId: authorId,
-        locale,
-        slug: "matrix-author",
-        draft: {
-          pageType: "author",
-          localized: {
-            title: locale === "fr" ? "Auteur matrice" : "Matrix Author",
-            roleTitle: locale === "fr" ? "Rédacteur" : "Editor",
-          },
-          blocks: [],
-        },
-        expectedDraftGeneration: 1,
-        expectedLifecycleGeneration: 1,
-      })
-    }
   }
-  for (const id of authorId ? [pageId, authorId] : [pageId]) {
-    for (const locale of locales) {
-      await owner.mutation(api.cms.publication.publishLocale, {
-        pageId: id,
-        locale,
-        expectedDraftGeneration: id === authorId ? 2 : 1,
-        expectedSharedDraftGeneration: 1,
-        expectedPublicGeneration: 0,
-        expectedLifecycleGeneration: 1,
-        expectedReleaseGeneration: 0,
-      })
-    }
-  }
-  return { pageId, authorId }
+  return { pageId }
 }
 
 async function seedContentDocuments(
@@ -185,7 +147,7 @@ async function seedContentDocuments(
   languageVersion: number,
   locales: readonly ("en" | "fr")[]
 ): Promise<ContentFixture> {
-  const { pageId, authorId } = await seedPublishedContentPages(t, locales)
+  const { pageId } = await seedPublishedContentPages(t, locales)
   const seeded = await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(
       new Blob(["matrix image"], { type: "image/png" })
@@ -222,7 +184,7 @@ async function seedContentDocuments(
     })
     return { mediaId, storageId, menuId, tagId, submissionId }
   })
-  return { pageId, authorId, ...seeded, languageVersion }
+  return { pageId, ...seeded, languageVersion }
 }
 
 async function setupDeletedMenu(
@@ -286,7 +248,7 @@ async function setupSuccessorPage(
   await setupSnapshotActiveS4(t, redirects)
   const owner = t.withIdentity(OWNER)
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -297,7 +259,7 @@ async function setupSuccessorPage(
     await ctx.db.patch(settings!._id, { homePageId })
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "snapshot-matrix",
     title: "Snapshot Matrix",
@@ -382,6 +344,49 @@ async function setupSuccessorTrashedDrained(
       })
   })
   return fixture
+}
+
+/** A real failed/canceled move with one still-serving child. */
+async function setupChildMove(t: Site, state: MatrixState, proposed = false) {
+  await setupModuleLanguageState(t, state)
+  const { pageId } = await seedPublishedContentPages(t, ["en"])
+  const owner = t.withIdentity(OWNER)
+  const childId = await owner.mutation(api.cms.pages.create, {
+    pageType: "page", status: "draft", slug: "child", title: "Child",
+    content: { en: { title: "Child", blocks: [] } },
+  })
+  await owner.mutation(api.cms.publication.saveEditorDraft, {
+    pageId: childId, expectedLifecycleGeneration: 1,
+    shared: { expectedGeneration: 1, parentId: pageId },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId: childId, locale: "en", expectedDraftGeneration: 1,
+    expectedSharedDraftGeneration: 2, expectedPublicGeneration: 0,
+    expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+  await owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId, locale: "en", slug: "matrix-renamed", expectedDraftGeneration: 1,
+    expectedLifecycleGeneration: 1,
+    draft: { pageType: "page", localized: { title: "Matrix Page" }, blocks: [] },
+  })
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale: "en", expectedDraftGeneration: 2,
+    expectedSharedDraftGeneration: 1, expectedPublicGeneration: 1,
+    expectedLifecycleGeneration: 1, expectedReleaseGeneration: 1,
+  })
+  const jobId = await t.run(async (ctx) => {
+    const row = await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en")).unique()
+    const jobId = row!.childMove!.jobId
+    await ctx.scheduler.cancel(jobId)
+    return jobId
+  })
+  if (proposed) await owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId, locale: "en", slug: "matrix-proposed", expectedDraftGeneration: 2,
+    expectedLifecycleGeneration: 1,
+    draft: { pageType: "page", localized: { title: "Matrix Page" }, blocks: [] },
+  })
+  return { pageId, childId, jobId }
 }
 
 const successorOnly = (
@@ -563,11 +568,47 @@ export const contentRows: AuthorizationRow[] = [
     { value: false }
   ),
   ownerOnly(
+    "cms/menuMembership:listPageLiveMenus",
+    "query",
+    (actor, fixture) => actor.query(pageLiveMenus, { pageId: fixture.pageId }),
+    { value: { slugs: [], truncated: false } }
+  ),
+  ownerOnly(
+    "cms/publication:listPublishedPageReferrers",
+    "query",
+    (actor, fixture) => actor.query(pagePublishedReferrers, { pageId: fixture.pageId }),
+    { value: { pages: [], more: 0 } }
+  ),
+  defineRow({
+    name: "cms/publication:getPageAncestorAvailability",
+    kind: "query",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: (t: Site) => setupContent(t, state),
+      call: (actor: CallTarget, fixture: ContentFixture) =>
+        actor.query(pageAncestorAvailability, { pageId: fixture.pageId }),
+      outcomes: {
+        owner: { value: (state.language === "M05" ? ["en", "fr"] : ["en"])
+          .map((locale) => ({ locale, ancestorNotPublic: false })) },
+        signedOut: { error: "UNAUTHENTICATED" },
+        unrelated: { error: "CMS_OWNER_REQUIRED" },
+        former: { error: "CMS_OWNER_REQUIRED" },
+      },
+      readOnly: true,
+    })),
+  }),
+  ownerOnly(
+    "cms/publication:listPublishedPageDescendants",
+    "query",
+    (actor, fixture) => actor.query(pagePublishedDescendants, { pageId: fixture.pageId }),
+    { value: { pages: [], more: 0, truncated: false } }
+  ),
+  ownerOnly(
     "cms/blockLibrary:getBlockPresentationUsageSummary",
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.getBlockPresentationUsageSummary, {
-        type: "hero-with-image",
+        type: "hero",
         presentationIds: ["centered"],
       }),
     { value: { status: "unavailable" } }
@@ -750,6 +791,44 @@ export const contentRows: AuthorizationRow[] = [
       })),
     ],
   }),
+  ...(["previewPublishedDescendantMoves", "getChildMoveFailure", "retryPublishedDescendantMove"] as const).map((name) => defineRow({
+    name: `cms/publication:${name}`,
+    kind: name === "retryPublishedDescendantMove" ? "mutation" : "query",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: (t: Site) => setupChildMove(t, state, name === "previewPublishedDescendantMoves"),
+      call: (actor: CallTarget, fixture: Awaited<ReturnType<typeof setupChildMove>>) => {
+        const args = { pageId: fixture.pageId, locale: "en" }
+        return name === "retryPublishedDescendantMove"
+          ? actor.mutation(api.cms.publication.retryPublishedDescendantMove, args)
+          : name === "previewPublishedDescendantMoves"
+            ? actor.query(api.cms.publication.previewPublishedDescendantMoves, args)
+            : actor.query(api.cms.publication.getChildMoveFailure, args)
+      },
+      outcomes: (fixture: Awaited<ReturnType<typeof setupChildMove>>) => ({
+        owner: { value: name === "retryPublishedDescendantMove" ? null
+          : name === "getChildMoveFailure" ? { count: 1, code: "PAGE_ADDRESS_MOVE_ERROR" }
+          : { pages: [{ pageId: fixture.childId, title: "Child", oldPath: "/matrix-page/child", newPath: "/matrix-proposed/child" }], total: 1 } },
+        signedOut: { error: "UNAUTHENTICATED" },
+        unrelated: { error: "CMS_OWNER_REQUIRED" },
+        former: { error: "CMS_OWNER_REQUIRED" },
+      }),
+      readOnly: name !== "retryPublishedDescendantMove",
+      after: async (t: Site, fixture: Awaited<ReturnType<typeof setupChildMove>>) => {
+        const row = await t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
+          .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", fixture.pageId).eq("locale", "en")).unique())
+        const job = await t.run((ctx) => ctx.db.system.get(row!.childMove!.jobId))
+        if (name === "retryPublishedDescendantMove") {
+          expect(row!.childMove!.jobId).not.toBe(fixture.jobId)
+          expect(job).toMatchObject({ name: "cms/publication:movePublishedDescendants", state: { kind: "pending" } })
+          expect(row!.childMove!.failure).toBeUndefined()
+        } else {
+          expect(row!.childMove!.jobId).toBe(fixture.jobId)
+          expect(job!.state.kind).toBe("canceled")
+        }
+      },
+    })),
+  })),
   successorOnly(
     "cms/publication:addressAvailability",
     "query",
@@ -807,7 +886,7 @@ export const contentRows: AuthorizationRow[] = [
         locale: "en",
         slug: "snapshot-matrix-edited",
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "Snapshot Matrix Edited" },
           blocks: [],
         },
@@ -831,7 +910,7 @@ export const contentRows: AuthorizationRow[] = [
           slug: "snapshot-matrix-edited",
           expectedGeneration: 1,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Snapshot Matrix Edited" },
             blocks: [],
           },
@@ -1318,7 +1397,7 @@ export const contentRows: AuthorizationRow[] = [
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.assertBlockTypeRetirementAllowed, {
-        type: "hero-agency",
+        type: "hero",
       }),
     { value: null }
   ),
@@ -1357,19 +1436,6 @@ export const contentRows: AuthorizationRow[] = [
           content: { en: { title: "Matrix Page" } },
         }),
     }
-  ),
-  allActors(
-    "cms/pages:getPublicByline",
-    "query",
-    (actor, fixture) => {
-      if (!fixture.authorId) throw new Error("Author fixture requires an active Author type")
-      return actor.query(api.cms.pages.getPublicByline, {
-        authorPageId: fixture.authorId,
-        locale: "en",
-        languageVersion: fixture.languageVersion,
-      })
-    },
-    { value: { name: "Matrix Author", roleTitle: "Editor", avatarUrl: null } }
   ),
   publicByState(
     "cms/pages:getSitemapIndex",
@@ -1522,7 +1588,7 @@ export const contentRows: AuthorizationRow[] = [
           ])
         )
         expect(value).toHaveLength(
-          (isActiveContentType("author") ? 2 : 1) * (state.language === "M05" ? 2 : 1)
+          state.language === "M05" ? 2 : 1
         )
       },
     })
@@ -1719,6 +1785,15 @@ export const contentRows: AuthorizationRow[] = [
     }
   ),
   ownerOnly(
+    "cms/media:iconFileByStorageId",
+    "query",
+    (actor, fixture) =>
+      actor.query(api.cms.media.iconFileByStorageId, { storageId: fixture.storageId }),
+    {
+      check: (value) => expect(value).toMatchObject({ filename: "matrix.png" }),
+    }
+  ),
+  ownerOnly(
     "cms/media:getByName",
     "query",
     (actor) => actor.query(api.cms.media.getByName, { name: "matrix.png" }),
@@ -1814,7 +1889,8 @@ export const contentRows: AuthorizationRow[] = [
       check: (value) =>
         expect(value).toEqual(
           expect.arrayContaining([
-            expect.objectContaining({ type: "page", count: 1 }),
+            // The matrix page and the setup Home, both Pages.
+            expect.objectContaining({ type: "page", count: 2 }),
           ])
         ),
     }
@@ -1877,9 +1953,9 @@ export const contentRows: AuthorizationRow[] = [
         expect(value).toMatchObject({
           version: "block-presentations-v1",
           revision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
-          installedTypes: expect.arrayContaining(["hero-with-image"]),
+          installedTypes: expect.arrayContaining(["hero"]),
           entries: expect.arrayContaining([
-            expect.objectContaining({ type: "hero-with-image", id: "default" }),
+            expect.objectContaining({ type: "hero", id: "default" }),
           ]),
         }),
     }
@@ -1889,7 +1965,7 @@ export const contentRows: AuthorizationRow[] = [
     "mutation",
     async (actor) =>
       actor.mutation(api.cms.blocks.setPresentationArchived, {
-        type: "hero-with-image",
+        type: "hero",
         presentationId: "centered",
         archived: true,
         expectedCatalogRevision: (await readBlockPresentationCatalog())
@@ -1901,7 +1977,7 @@ export const contentRows: AuthorizationRow[] = [
           revision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
           entries: expect.arrayContaining([
             expect.objectContaining({
-              type: "hero-with-image",
+              type: "hero",
               id: "centered",
               state: "archived",
             }),
@@ -1924,7 +2000,7 @@ export const contentRows: AuthorizationRow[] = [
             ?.archivedBlockPresentationsV1
       )
       expect(membership).toEqual([
-        { type: "hero-with-image", presentationId: "centered" },
+        { type: "hero", presentationId: "centered" },
       ])
     }
   ),
@@ -1938,8 +2014,8 @@ export const contentRows: AuthorizationRow[] = [
           settingsId: expect.any(String),
           contracts: expect.any(String),
           archivedTypes: [],
-          registeredTypes: expect.arrayContaining(["hero-with-image"]),
-          installedTypes: expect.arrayContaining(["hero-with-image"]),
+          registeredTypes: expect.arrayContaining(["hero"]),
+          installedTypes: expect.arrayContaining(["hero"]),
         }),
     }
   ),
@@ -1954,10 +2030,10 @@ export const contentRows: AuthorizationRow[] = [
     "mutation",
     (actor) =>
       actor.mutation(optional.blockLibrary.setBlockArchived, {
-        type: "hero-agency",
+        type: "hero",
         archived: true,
       }),
-    { check: (value) => expect(value).toEqual(["hero-agency"]) }
+    { check: (value) => expect(value).toEqual(["hero"]) }
   ),
   ownerOnly(
     "cms/blockLibrary:cleanupDeletedBlockTypeArchive",
@@ -1973,7 +2049,7 @@ export const contentRows: AuthorizationRow[] = [
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.getBlockUsageSummary, {
-        type: "hero-agency",
+        type: "hero",
       }),
     {
       check: (value) =>

@@ -39,7 +39,7 @@ describe("installed block profile blockers", () => {
       assertBlockProfileContent(
         "edit",
         [existingContent, submittedContent],
-        ["hero-agency"]
+        ["hero"]
       )
     ).toThrow(
       'Cannot edit content because installed block code is unavailable at content.en.blocks[0] (type "contact-form").'
@@ -61,7 +61,7 @@ describe("installed block profile blockers", () => {
     }
 
     expect(() =>
-      assertBlockProfileContent("edit", [content, content], ["hero-agency"])
+      assertBlockProfileContent("edit", [content, content], ["hero"])
     ).toThrow(/content\.en\.blocks\[0\].*contact-form.*\.$/)
   })
 })

@@ -43,9 +43,11 @@ Renderer operations use a protected JSON array, limited to 1 MiB and 128 entries
 Each entry has exactly kind, target, tag, scope, group, expected, next, sourceHash
 and postcondition. Only kind=class.replace and group=spacing:<axis> are supported.
 Use the current JSX opening tag's one-based file:line:column as target, its
-intrinsic tag name, and the renderer file's SHA-256 as sourceHash. Scope is all,
-below-sm or sm-and-up. Expected is the current scoped spacing token or null;
-next is one supported replacement token. Postcondition is
+intrinsic tag name, and the renderer file's SHA-256 as sourceHash. Choose
+desktop (lg and wider), tablet (md to below lg), or mobile (below md).
+Expected is the saved token for that side and range, or null for a new edit.
+Next uses lg:, md:max-lg:, or max-md: followed by [&&&]: and the
+spacing utility, for example md:max-lg:[&&&]:pl-10. Postcondition is
 {"kind":"class-token","value":"<same next token>"}.
 Review prints actual source, pending diff, current Type source revision and
 authoritative retained Type references. Use that revision for update-renderer.

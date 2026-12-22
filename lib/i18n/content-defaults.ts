@@ -4,7 +4,6 @@ import fr from "@/messages/admin/fr.json"
 export type ContentDefaultKey =
   | "button"
   | "menuItem"
-  | "recentPosts"
   | "seeAll"
   | "importedPage"
   | "recoveredDraft"

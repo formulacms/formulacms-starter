@@ -38,7 +38,7 @@ async function fixture(siteUrl = SITE) {
     expectedAuthorityVersion: commandTokens.authorityVersion,
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug: "our-story", title: "Our story",
+    pageType: "page", status: "draft", slug: "our-story", title: "Our story",
     content: { en: { title: "Our story", blocks: [] } },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
@@ -48,7 +48,7 @@ async function fixture(siteUrl = SITE) {
   await owner.mutation(api.cms.publication.saveLocaleDraft, {
     pageId, locale: "fr", slug: "notre-histoire", expectedDraftGeneration: 0,
     expectedLifecycleGeneration: 1,
-    draft: { pageType: "landing-page", localized: { title: "Notre histoire" }, blocks: [] },
+    draft: { pageType: "page", localized: { title: "Notre histoire" }, blocks: [] },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
     pageId, locale: "fr", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
@@ -146,14 +146,6 @@ describe("typed published addresses", () => {
     expect((await f.load())!.nav[0]!.target).toEqual(target)
   })
 
-  test("empty saved siteUrl uses SITE_URL", async () => {
-    const f = await fixture()
-    vi.stubEnv("SITE_URL", SITE)
-    await f.t.run((ctx) => ctx.db.patch("siteSettings", f.settings._id, { siteUrl: "" }))
-    await f.save(nav({ type: "external", url: `${SITE}/our-story` }))
-    expect((await f.load())!.nav[0]!.target).toEqual({ type: "internal", pageId: f.pageId })
-  })
-
   test("unchanged targets, locale edits and localized addresses do not convert", async () => {
     const f = await fixture()
     const original = nav({ type: "external", url: `${SITE}/our-story` })
@@ -203,7 +195,7 @@ describe("typed published addresses", () => {
       layout: "columns", columns: [{ id: "column", sections: [
         { id: "group", kind: "linkGroup", links: [{ id: "link", label: { en: "Link" }, target }] },
         { id: "feature", kind: "featured", heading: { en: "Feature" }, link: { label: { en: "Open" }, target } },
-        { id: "recent", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label: { en: "All" }, target } },
+        { id: "recent", kind: "dynamicList", source: { pageType: "page", limit: 3 }, seeAll: { label: { en: "All" }, target } },
       ] }], footer: { sections: [{ id: "footer", kind: "linkGroup", links: [{ id: "footer-link", label: { en: "Footer" }, target }] }] },
     } }]
     if (layout === "legacy") {

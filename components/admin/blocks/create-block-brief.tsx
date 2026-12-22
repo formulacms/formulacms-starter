@@ -12,10 +12,16 @@ import Image from "next/image"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
+import { assistantProviderName, type AssistantProvider, type AssistantRecovery } from "@/lib/assistant-readiness"
+import { AmberNotice } from "@/components/admin/amber-notice"
+import { FromCodePreviewFrame } from "./from-code-preview-frame"
+import { FromCodeSplit } from "./from-code-split"
+import { clearCodePreviewAction, previewCodeAction } from "@/app/(sim)/block-sim/from-code/actions"
+import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
+import { isReactPaste, REACT_PASTE_REFUSAL, type ReactPasteRefusal } from "@/lib/blocks/authoring/code/is-react-paste"
+import { headingWarningMessage, type AdmissionRefusal, type HeadingWarning } from "@/lib/blocks/authoring/admission-feedback"
 import {
-  CheckCircle2,
   CircleAlert,
-  Code2,
   ImagePlus,
   Info,
   Loader2,
@@ -28,7 +34,8 @@ import {
   createBlockRendererProposalDev,
   createTextBlockProposalDev,
 } from "@/app/(core)/admin/(authenticated)/blocks/ai-actions"
-import { persistGeneratedBlock } from "@/app/(core)/admin/(authenticated)/blocks/create/actions"
+import { createBlockFromCodeAction, persistGeneratedBlock } from "@/app/(core)/admin/(authenticated)/blocks/create/actions"
+import { useModuleGate } from "@/components/admin/admin-module-state-provider"
 import { DevAiReadinessNotice } from "@/components/admin/blocks/dev-ai-readiness-notice"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -54,10 +61,7 @@ import {
   type BlockProposalView,
 } from "@/lib/blocks/authoring/proposal-view"
 import { readDesignPixelWidth } from "@/lib/blocks/authoring/design-upload"
-import {
-  DESIGN_WIDTH_QUESTION,
-  parseDesignWidth,
-} from "@/lib/blocks/authoring/design-width"
+import { parseDesignWidth } from "@/lib/blocks/authoring/design-width"
 import type { BlockVerificationScenario } from "@/lib/blocks/verification"
 
 type Translate = ReturnType<typeof useTranslations<"blocks.create">>
@@ -89,13 +93,6 @@ type SnapshotImage = {
   pixelWidth: number | null
 }
 
-type CreatedBlockNotice = {
-  type: string
-  label: string
-  unrenderedFields: string[]
-  usedDefaultLayout: boolean
-}
-
 type CreationStatus =
   | "idle"
   | "generating-proposal"
@@ -114,7 +111,6 @@ type PreparedProposal = {
   modelId: string
   view: BlockProposalView
   image?: PreparedImage
-  markup?: { source: string; lang: "html" | "tsx" }
   reference?: PreparedImage
   originalSnapshot?: File
   /** Answer to "How wide was this design made for?"; required to persist it. */
@@ -132,14 +128,34 @@ type CreationRequest = Readonly<{
   accepted?: PreparedProposal
 }>
 
+class AdmissionFeedbackError extends Error {
+  constructor(readonly refusal: AdmissionRefusal, readonly localizedMessage: string) { super(localizedMessage) }
+}
+
+/** A reserved or unchecked name: a new layout cannot change it, so never retry. */
+class NameRefusalError extends Error {
+  constructor(readonly localizedMessage: string) { super(localizedMessage) }
+}
+
+// The server's setup refusal (ai-actions.ts setupRefusal) crosses the Server
+// Action boundary as its localized recovery text only, so Write code knows it
+// by that exact text: a new layout cannot fix Settings › AI, never retry.
+const SETUP_ACTIONS = ["install", "signIn", "addKey", "replaceKey", "check", "checkModels", "chooseModel", "localComputer"] as const satisfies readonly AssistantRecovery["action"][]
+const SETUP_PROVIDERS = ["claude", "codex", "anthropic", "openai", "openrouter"] as const satisfies readonly AssistantProvider[]
+
+function isSetupRefusal(aiScreen: ReturnType<typeof useTranslations<"settings.aiScreen">>, error: unknown): error is Error {
+  return error instanceof Error && SETUP_ACTIONS.some((action) => SETUP_PROVIDERS.some((provider) =>
+    aiScreen(`recovery.${action}`, { provider: aiScreen(`names.${assistantProviderName(provider)}`) }) === error.message))
+}
+
 type RendererFailure = {
   error: string
+  repairDetail?: string
   previousAttempt?: string
 }
 
 type DecompositionContext = {
   sections: SectionBrief[]
-  sourceMode: CreationMode
   hadPageImage: boolean
 }
 
@@ -149,7 +165,6 @@ type CreationFlow = {
   decomposition: DecompositionContext | null
   proposal: PreparedProposal | null
   rendererFailure: RendererFailure | null
-  createdBlock: CreatedBlockNotice | null
 }
 
 type CreationFlowAction =
@@ -163,7 +178,6 @@ const INITIAL_CREATION_FLOW: CreationFlow = {
   decomposition: null,
   proposal: null,
   rendererFailure: null,
-  createdBlock: null,
 }
 
 function reduceCreationFlow(
@@ -172,8 +186,8 @@ function reduceCreationFlow(
 ): CreationFlow {
   if (action.type === "reset") return INITIAL_CREATION_FLOW
   if (action.type === "retire-configuration") {
-    // Successful creation refreshes the catalog. Its terminal handoff is a
-    // completed result, not a proposal that needs new configuration review.
+    // Successful creation refreshes the catalog and opens the block's page.
+    // The completed state is not a proposal that needs new configuration review.
     return state.status === "done" ? state : INITIAL_CREATION_FLOW
   }
   return { ...state, ...action.patch }
@@ -209,7 +223,6 @@ export function CreateBlockBrief({
   const createTextBlockProposal = createTextBlockProposalDev
   const createBlockRendererProposal = createBlockRendererProposalDev
   const inputRef = useRef<HTMLInputElement>(null)
-  const codeInputRef = useRef<HTMLInputElement>(null)
   const previewUrlRef = useRef<string | null>(null)
   const [image, setImage] = useState<SnapshotImage | null>(null)
   const [designWidth, setDesignWidth] = useState("")
@@ -218,27 +231,39 @@ export function CreateBlockBrief({
   const [operatorNote, setOperatorNote] = useState("")
   const [promptBrief, setPromptBrief] = useState("")
   const [markup, setMarkup] = useState("")
-  const [markupLang, setMarkupLang] = useState<"html" | "tsx">("html")
-  const [activeMode, setActiveMode] = useState<CreationMode>("prompt")
+  const [preview, setPreview] = useState<CodePreview | null>(null)
+  const [theme, setTheme] = useState<"light" | "dark">("light")
+  const [checking, setChecking] = useState(false)
+  const [shortcut, setShortcut] = useState(false)
+  const codeRef = useRef<HTMLTextAreaElement>(null)
+  const aiGate = useModuleGate("ai")
+  // The AI module's readiness counts Page creator, Writing, Translation and
+  // Help, never the Block creator, so "needs setup" still allows a Block
+  // creator that is ready on its own (devAiReady), as the server action does.
+  // Off, loading and error still block.
+  const aiReady =
+    devAiReady && (aiGate.state === "on" || aiGate.state === "needs_setup")
+  const modules = useTranslations("settings.modules")
+  // Preserve the server's initial tab while the live gate loads. Generation still waits for the gate.
+  const [activeMode, setActiveMode] = useState<CreationMode>(
+    aiReady || (aiGate.state === "loading" && devAiReady) ? "prompt" : "code"
+  )
   const [flow, dispatchFlow] = useReducer(
     reduceCreationFlow,
     INITIAL_CREATION_FLOW
   )
-  const {
-    status,
-    message,
-    decomposition,
-    proposal,
-    rendererFailure,
-    createdBlock,
-  } = flow
-  const isBusy = status === "generating-proposal" || status === "writing"
+  const feedback = useTranslations("blocks")
+  const aiScreen = useTranslations("settings.aiScreen")
+  const { status, message, decomposition, proposal, rendererFailure } = flow
+  const isBusy = checking || status === "generating-proposal" || status === "writing"
 
   const requestEpochRef = useRef(0)
   const acceptedProposalRef = useRef<PreparedProposal | null>(null)
-  const configurationKey = JSON.stringify({
+  // A catalog refresh during Create must not retire an exact copy. Only
+  // AI proposals depend on the catalog, readiness and verification scenario.
+  const configurationKey = activeMode === "code" ? "" : JSON.stringify({
     catalog,
-    devAiReady,
+    aiReady,
     verificationScenario,
   })
   const contextKey = JSON.stringify({
@@ -248,7 +273,6 @@ export function CreateBlockBrief({
     operatorNote,
     promptBrief,
     markup,
-    markupLang,
     designWidth,
     imageSource: image?.source,
   })
@@ -285,7 +309,7 @@ export function CreateBlockBrief({
     accepted?: PreparedProposal
   ): CreationRequest | null {
     if (
-      !devAiReady ||
+      !aiReady ||
       mode !== activeMode ||
       (accepted && acceptedProposalRef.current !== accepted)
     ) {
@@ -326,6 +350,8 @@ export function CreateBlockBrief({
   }, [])
 
   function resetOutputState() {
+    if (preview?.nonce) void clearCodePreviewAction(preview.nonce).catch(() => {})
+    setPreview(null)
     requestEpochRef.current++
     acceptedProposalRef.current = null
     dispatchFlow({ type: "reset" })
@@ -340,7 +366,6 @@ export function CreateBlockBrief({
     }
 
     resetOutputState()
-    const sourceMode = decomposition?.sourceMode
     const removedPageImage = decomposition?.hadPageImage === true
     if (removedPageImage) {
       if (previewUrlRef.current) {
@@ -358,7 +383,7 @@ export function CreateBlockBrief({
       type: "patch",
       patch: {
         ...INITIAL_CREATION_FLOW,
-        message: sectionContinuationMessage(t, sourceMode, removedPageImage),
+        message: removedPageImage ? t("continuation.pageImage") : t("continuation.ready"),
       },
     })
   }
@@ -374,12 +399,10 @@ export function CreateBlockBrief({
         message: "",
         decomposition: {
           sections,
-          sourceMode: source.mode,
           hadPageImage: Boolean(source.image),
         },
         proposal: null,
         rendererFailure: null,
-        createdBlock: null,
       },
     })
   }
@@ -389,11 +412,14 @@ export function CreateBlockBrief({
       type: string
       label: string
       unrenderedFields?: string[]
+      headingWarnings?: HeadingWarning[]
     },
     usedDefaultLayout: boolean
   ) {
     const unrenderedFields = persisted.unrenderedFields ?? []
-    toast.success(t("toast.created", { label: persisted.label }))
+    const warning = headingWarningMessage(persisted.headingWarnings, feedback)
+    if (warning) toast.success(t("toast.created", { label: persisted.label }), { description: warning })
+    else toast.success(t("toast.created", { label: persisted.label }))
     router.refresh()
     dispatchFlow({
       type: "patch",
@@ -404,12 +430,6 @@ export function CreateBlockBrief({
           type: persisted.type,
         }),
         rendererFailure: null,
-        createdBlock: {
-          type: persisted.type,
-          label: persisted.label,
-          unrenderedFields,
-          usedDefaultLayout,
-        },
       },
     })
 
@@ -420,6 +440,20 @@ export function CreateBlockBrief({
           : t("toast.notShownYet", { fields: unrenderedFields.join(", ") }),
       })
     }
+
+    // Open the block editor with layout notes. The refresh is
+    // requested before the push, so the catalog is fresh if the owner comes
+    // back; the code never asks for a refresh after the push, whose address
+    // has a query string (vercel/next.js#99028). Next.js may still run the
+    // queued refresh after the navigation; that is harmless here.
+    const notes = new URLSearchParams({ created: "1" })
+    if (usedDefaultLayout) notes.set("defaultLayout", "1")
+    if (unrenderedFields.length > 0) {
+      notes.set("fields", unrenderedFields.join(","))
+    }
+    router.push(
+      `/admin/blocks/${encodeURIComponent(persisted.type)}?${notes.toString()}`
+    )
   }
 
   function failProposal(error: unknown) {
@@ -437,10 +471,17 @@ export function CreateBlockBrief({
       specJson: string | null
       decomposition: SectionBrief[] | null
       modelId: string
-    },
-    source: Omit<PreparedProposal, "specJson" | "modelId" | "view">
+    } | AdmissionRefusal,
+    source: Omit<PreparedProposal, "specJson" | "modelId" | "view">,
   ) {
     if (!isCurrentRequest(request)) return
+    if ("status" in result) {
+      dispatchFlow({
+        type: "patch",
+        patch: { status: "idle", message: feedback(`admission.${result.cause}`) },
+      })
+      return
+    }
     if (result.decomposition) {
       showDecomposition(result.decomposition, source)
       return
@@ -473,7 +514,6 @@ export function CreateBlockBrief({
         decomposition: null,
         proposal: prepared,
         rendererFailure: null,
-        createdBlock: null,
       },
     })
   }
@@ -540,7 +580,6 @@ export function CreateBlockBrief({
         decomposition: null,
         proposal: null,
         rendererFailure: null,
-        createdBlock: null,
       },
     })
 
@@ -567,7 +606,10 @@ export function CreateBlockBrief({
     // Asked before any generation work so a missing answer costs nothing.
     const widthCheck = parseDesignWidth(designWidth)
     if (!widthCheck.ok) {
-      dispatchFlow({ type: "patch", patch: { message: widthCheck.error } })
+      dispatchFlow({
+        type: "patch",
+        patch: { message: feedback(`design.${widthCheck.error}`) },
+      })
       return
     }
 
@@ -581,7 +623,6 @@ export function CreateBlockBrief({
         decomposition: null,
         proposal: null,
         rendererFailure: null,
-        createdBlock: null,
       },
     })
 
@@ -598,6 +639,7 @@ export function CreateBlockBrief({
         suggestedName,
         imageDataUrl: aiImage.dataUrl,
         imageMediaType: aiImage.mediaType,
+        designCssWidth: widthCheck.cssWidth,
         verificationScenario: request.verificationScenario,
       })
       const reference = {
@@ -616,84 +658,48 @@ export function CreateBlockBrief({
     }
   }
 
-  // From code: the design's real HTML/TSX is the structural source of truth, so
-  // the screenshot is an optional visual cross-check (see ADR-0016). Markup
-  // alone can drive generation; an image, when added, sharpens fidelity.
-  async function createFromCode() {
-    const cleanMarkup = markup.trim()
-    if (!cleanMarkup) {
-      dispatchFlow({
-        type: "patch",
-        patch: { message: t("validation.pasteMarkupFirst") },
-      })
-      return
-    }
-    // A design supplied here needs its width too, or it would be silently
-    // dropped at persist time and the block would ship with no baseline.
-    const codeWidth = image ? parseDesignWidth(designWidth) : null
-    if (codeWidth && !codeWidth.ok) {
-      dispatchFlow({ type: "patch", patch: { message: codeWidth.error } })
-      return
-    }
-
-    const request = beginRequest("code")
-    if (!request) return
-    dispatchFlow({
-      type: "patch",
-      patch: {
-        status: "generating-proposal",
-        message: t("status.runningAuthor"),
-        decomposition: null,
-        proposal: null,
-        rendererFailure: null,
-        createdBlock: null,
-      },
-    })
-
+  async function runConversion() {
+    const epoch = ++requestEpochRef.current
+    const input = [markup, suggestedName] as const
+    setChecking(true)
+    dispatchFlow({ type: "reset" })
     try {
-      let aiImage: PreparedImage | undefined
-      let reference: PreparedImage | undefined
-      if (image) {
-        dispatchFlow({
-          type: "patch",
-          patch: { message: t("status.preparingSnapshot") },
-        })
-        const prepared = await prepareSnapshotForInlineAi(image.file)
-        if (!isCurrentRequest(request)) return
-        aiImage = { dataUrl: prepared.dataUrl, mediaType: prepared.mediaType }
-        reference = { dataUrl: prepared.dataUrl, mediaType: prepared.mediaType }
+      // A paste the server cannot receive gets the size message, not a request error.
+      if (exceedsServerActionBody([...input, "as-pasted"])) {
+        dispatchFlow({ type: "patch", patch: { message: t("code.pasteLimit") } })
+        return
       }
-
-      dispatchFlow({
-        type: "patch",
-        patch: { message: t("status.runningAuthor") },
-      })
-      const result = await createBlockProposal({
-        brief: operatorNote,
-        suggestedName,
-        imageDataUrl: aiImage?.dataUrl,
-        imageMediaType: aiImage?.mediaType,
-        sourceMarkup: cleanMarkup,
-        markupLang,
-        verificationScenario: request.verificationScenario,
-      })
-      reviewProposal(request, result, {
-        mode: "code",
-        image: aiImage,
-        markup: { source: cleanMarkup, lang: markupLang },
-        reference,
-        originalSnapshot: image?.file,
-        designCssWidth: codeWidth?.ok ? codeWidth.cssWidth : undefined,
-      })
+      // From code converts HTML only: a React paste is refused here and sends nothing.
+      if (isReactPaste(markup)) {
+        dispatchFlow({ type: "patch", patch: { message: t(REACT_PASTE_REFUSAL.key) } })
+        return
+      }
+      if (!preview?.creatable) {
+        const result = await previewCodeAction(...input, "as-pasted")
+        if ("status" in result) throw new Error(t(result.key))
+        if (epoch === requestEpochRef.current) setPreview(result)
+        else if (result.nonce) await clearCodePreviewAction(result.nonce)
+        return
+      }
+      const saved = await createBlockFromCodeAction(...input)
+      if (epoch !== requestEpochRef.current) return
+      if ("status" in saved) {
+        throw new Error(saved.reason === "name" ? saved.message
+          : saved.reason === "react" ? t(saved.key) : feedback(`admission.${saved.cause}`))
+      }
+      finishCreatedBlock(saved, false)
     } catch (error) {
-      if (isCurrentRequest(request)) failProposal(error)
+      if (epoch === requestEpochRef.current) {
+        dispatchFlow({ type: "patch", patch: { message: errorText(error, t("code.failed")) } })
+      }
+    } finally {
+      setChecking(false)
     }
   }
 
   async function generateProposal(mode: CreationMode) {
     if (mode === "prompt") return createFromPrompt()
     if (mode === "snapshot") return createFromSnapshot()
-    return createFromCode()
   }
 
   function originalSnapshotFormData(
@@ -717,11 +723,17 @@ export function CreateBlockBrief({
     // No await between this guard and dispatch. Once dispatched, a server-side
     // write may complete even if the local attempt is subsequently retired.
     if (!isCurrentRequest(request)) return null
-    return persistGeneratedBlock(
+    const args = [
       accepted.specJson,
       originalSnapshotFormData(accepted),
-      rendererBody
-    )
+      rendererBody,
+    ] as const
+    const result = await persistGeneratedBlock(...args)
+    if ("status" in result) {
+      if (result.reason === "name") throw new NameRefusalError(result.message)
+      throw new AdmissionFeedbackError(result, feedback(`admission.${result.cause}`))
+    }
+    return result
   }
 
   async function writeCode(
@@ -739,7 +751,8 @@ export function CreateBlockBrief({
       },
     })
     let previousAttempt = initialFailure?.previousAttempt
-    let previousError = initialFailure?.error
+    let previousError = initialFailure?.repairDetail ?? initialFailure?.error
+    let visibleError = initialFailure?.error
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (!isCurrentRequest(request)) return
@@ -757,8 +770,7 @@ export function CreateBlockBrief({
           specJson: accepted.specJson,
           imageDataUrl: accepted.image?.dataUrl,
           imageMediaType: accepted.image?.mediaType,
-          sourceMarkup: accepted.markup?.source,
-          markupLang: accepted.markup?.lang,
+          designCssWidth: accepted.designCssWidth,
           previousAttempt,
           previousError,
           verificationScenario: request.verificationScenario,
@@ -767,6 +779,7 @@ export function CreateBlockBrief({
         if (!rendererResult.rendererBody) {
           previousAttempt = undefined
           previousError = "Renderer proposal returned no JSX body."
+          visibleError = t("errors.noLayout")
           continue
         }
 
@@ -781,25 +794,46 @@ export function CreateBlockBrief({
           return
         } catch (gateError) {
           if (!isCurrentRequest(request)) return
+          if (gateError instanceof NameRefusalError) {
+            visibleError = previousError = gateError.localizedMessage
+            previousAttempt = rendererResult.rendererBody
+            break
+          }
           previousAttempt = rendererResult.rendererBody
-          previousError = errorText(gateError, "Renderer verification failed")
+          const diagnostic = errorText(gateError, "Renderer verification failed")
+          previousError = gateError instanceof AdmissionFeedbackError
+            ? `Block admission ${gateError.refusal.rule}/${gateError.refusal.cause}: ${diagnostic}`
+            : diagnostic
+          visibleError = gateError instanceof AdmissionFeedbackError
+            ? gateError.localizedMessage
+            : t("errors.rendererFailedWithoutError")
         }
       } catch (rendererError) {
         if (!isCurrentRequest(request)) return
+        if (isSetupRefusal(aiScreen, rendererError)) {
+          // Shown as Generate shows a failed proposal; Write code stays offered.
+          const text = errorText(rendererError, t("errors.rendererFailedWithoutError"))
+          dispatchFlow({ type: "patch", patch: { status: "reviewing-proposal", proposal: accepted, message: text } })
+          toast.error(text)
+          return
+        }
         previousAttempt = undefined
         previousError = errorText(rendererError, "Renderer generation failed")
+        visibleError = t("errors.rendererFailedWithoutError")
       }
     }
 
     if (!isCurrentRequest(request)) return
     const failure = {
-      error: previousError ?? t("errors.rendererFailedWithoutError"),
+      error: visibleError ?? t("errors.rendererFailedWithoutError"),
+      repairDetail: previousError,
       previousAttempt,
     }
     dispatchFlow({
       type: "patch",
       patch: {
         status: "renderer-failed",
+        proposal: accepted,
         message: failure.error,
         rendererFailure: failure,
       },
@@ -823,7 +857,12 @@ export function CreateBlockBrief({
     } catch (error) {
       if (!isCurrentRequest(request)) return
       const failure = {
-        error: errorText(error, t("errors.defaultLayoutFailed")),
+        error: error instanceof AdmissionFeedbackError
+          ? error.localizedMessage
+          : error instanceof NameRefusalError
+            ? error.localizedMessage
+            : t("errors.defaultLayoutFailed"),
+        repairDetail: errorText(error, t("errors.defaultLayoutFailed")),
       }
       dispatchFlow({
         type: "patch",
@@ -833,8 +872,36 @@ export function CreateBlockBrief({
           rendererFailure: failure,
         },
       })
-      toast.error(failure.error)
+      if (!(error instanceof AdmissionFeedbackError || error instanceof NameRefusalError)) {
+        toast.error(failure.error)
+      }
     }
+  }
+
+  function changeCode(value: string) {
+    resetOutputState()
+    setShortcut(false)
+    setMarkup(value)
+  }
+
+  async function pasteCode() {
+    const epoch = requestEpochRef.current
+    try {
+      const text = await navigator.clipboard.readText()
+      if (epoch !== requestEpochRef.current) return
+      if (text) changeCode(text)
+      else setShortcut(true)
+    } catch {
+      if (epoch !== requestEpochRef.current) return
+      setShortcut(true)
+    }
+    codeRef.current?.focus()
+  }
+
+  function editCode() {
+    resetOutputState()
+    codeRef.current?.focus()
+    codeRef.current?.scrollIntoView?.({ block: "center" })
   }
 
   function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -847,9 +914,77 @@ export function CreateBlockBrief({
     acceptImage(file, "paste")
   }
 
+  const reason = preview?.reasonInfo ? t(preview.reasonInfo.key, preview.reasonInfo.values) : preview?.reason
+  // The alert states the refusal; the list shows each other message once, as the site owner reads it.
+  const refusal = !preview || preview.creatable ? undefined : preview.reasonInfo
+    ? preview.warnings.find(warning => warning.reasonInfo) : preview.warnings.find(warning => warning.message === preview.reason)
+  const warnings = [...new Set(preview?.warnings.filter(warning => warning !== refusal).map(({ message, messageKey, reasonInfo }) =>
+    reasonInfo ? t("code.refused", {
+      reason: reasonInfo.key === "code.diagnostic" ? reasonInfo.values.detail : t(reasonInfo.key, reasonInfo.values),
+    }) : messageKey ? t(messageKey) : message))].filter(text => preview?.creatable || text !== reason)
+  const codeForm = (
+    <Card>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" disabled={isBusy} onClick={pasteCode}>
+              {t("code.paste")}
+            </Button>
+          </div>
+          <Textarea
+            ref={codeRef}
+            id="block-markup"
+            aria-label={t("code.markupLabel")}
+            spellCheck={false}
+            value={markup}
+            disabled={isBusy}
+            className="min-h-48 font-mono text-xs"
+            onChange={(event) => changeCode(event.target.value)}
+          />
+          {shortcut && <p role="status">{t("code.shortcut")}</p>}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="code-block-name">{t("code.name")}</Label>
+          <Input id="code-block-name" value={suggestedName} disabled={isBusy}
+            onChange={(event) => {
+              setSuggestedName(event.target.value)
+              resetOutputState()
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={runConversion}
+            disabled={!markup.trim() || isBusy || status === "done"}>
+            {checking && <Loader2 className="size-4 animate-spin" />}
+            {preview?.creatable ? t("code.create") : t("code.preview")}
+          </Button>
+          {preview && (
+            <Button type="button" variant="outline" disabled={isBusy} onClick={resetOutputState}>
+              {t("code.cancel")}
+            </Button>
+          )}
+        </div>
+        {message && status !== "done" && <p role="alert" className="text-sm text-destructive">{message}</p>}
+      </CardContent>
+    </Card>
+  )
+
   return (
-    <div className="max-w-3xl space-y-4" onPaste={handlePaste}>
-      <DevAiReadinessNotice ready={devAiReady} />
+    <div className={activeMode === "code" ? "space-y-4" : "max-w-3xl space-y-4"}
+      onPaste={activeMode === "code" ? undefined : handlePaste}>
+      <h1 className="text-2xl font-semibold">
+        {activeMode === "code" ? t("code.title") : t("page.title")}
+      </h1>
+      {activeMode !== "code" && (
+        aiGate.state === "loading" || aiGate.state === "error" ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {modules(aiGate.state)}
+          </p>
+        ) : (
+          <DevAiReadinessNotice ready={aiReady} off={aiGate.state === "off"} />
+        )
+      )}
       <Tabs
         value={activeMode}
         onValueChange={(value) => {
@@ -919,7 +1054,7 @@ export function CreateBlockBrief({
                   <Button
                     type="button"
                     onClick={createFromPrompt}
-                    disabled={!devAiReady || !promptBrief.trim() || isBusy}
+                    disabled={!aiReady || !promptBrief.trim() || isBusy}
                   >
                     {status === "generating-proposal" ? (
                       <Loader2 className="size-4 animate-spin" />
@@ -1058,7 +1193,7 @@ export function CreateBlockBrief({
                   <Button
                     type="button"
                     onClick={createFromSnapshot}
-                    disabled={!devAiReady || !image || isBusy}
+                    disabled={!aiReady || !image || isBusy}
                   >
                     {status === "generating-proposal" ? (
                       <Loader2 className="size-4 animate-spin" />
@@ -1067,7 +1202,7 @@ export function CreateBlockBrief({
                     )}
                     {t("generate")}
                   </Button>
-                  {devAiReady && (
+                  {aiReady && (
                     <Button
                       type="button"
                       variant="outline"
@@ -1096,184 +1231,55 @@ export function CreateBlockBrief({
         </TabsContent>
 
         <TabsContent value="code">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle>{t("tabs.code")}</CardTitle>
-                <Badge variant="outline">{t("badges.devOnly")}</Badge>
-                <Badge variant="secondary">
-                  {t("badges.localCodeWrite")}
-                </Badge>
-                <Badge variant="secondary">
-                  {t("badges.structuralSource")}
-                </Badge>
-              </div>
-              <CardDescription>{t("code.description")}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <input
-                ref={codeInputRef}
-                type="file"
-                disabled={isBusy}
-                accept="image/*"
-                aria-label={t("code.uploadLabel")}
-                className="hidden"
-                onChange={(event) => {
-                  acceptImage(event.target.files?.[0], "upload")
-                  event.currentTarget.value = ""
-                }}
-              />
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="block-markup">{t("code.markupLabel")}</Label>
-                  <div className="inline-flex overflow-hidden rounded-md border">
-                    {(["html", "tsx"] as const).map((lang) => (
-                      <button
-                        key={lang}
-                        type="button"
-                        disabled={isBusy}
-                        aria-pressed={markupLang === lang}
-                        className={`px-3 py-1 text-xs font-medium transition-colors ${
-                          markupLang === lang
-                            ? "bg-foreground text-background"
-                            : "bg-transparent text-muted-foreground hover:text-foreground"
-                        }`}
-                        onClick={() => {
-                          setMarkupLang(lang)
-                          resetOutputState()
-                        }}
-                      >
-                        {lang.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <Textarea
-                  id="block-markup"
-                  value={markup}
-                  disabled={isBusy}
-                  placeholder={
-                    markupLang === "html"
-                      ? t.raw("code.markupPlaceholderHtml")
-                      : t.raw("code.markupPlaceholderTsx")
-                  }
-                  className="min-h-48 font-mono text-xs"
-                  onChange={(event) => {
-                    setMarkup(event.target.value)
-                    resetOutputState()
-                  }}
-                />
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-                <div className="space-y-2">
-                  <Label htmlFor="code-block-name">
-                    {t("fields.suggestedName")}
-                  </Label>
-                  <Input
-                    id="code-block-name"
-                    value={suggestedName}
-                    disabled={isBusy}
-                    placeholder={t("code.namePlaceholder")}
-                    onChange={(event) => {
-                      setSuggestedName(event.target.value)
-                      resetOutputState()
-                    }}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="code-operator-note">
-                    {t("fields.operatorNote")}
-                  </Label>
-                  <Textarea
-                    id="code-operator-note"
-                    value={operatorNote}
-                    disabled={isBusy}
-                    placeholder={t("fields.operatorNotePlaceholder")}
-                    className="min-h-24"
-                    onChange={(event) => {
-                      setOperatorNote(event.target.value)
-                      resetOutputState()
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>{t("code.optionalSnapshot")}</Label>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => codeInputRef.current?.click()}
-                    disabled={isBusy}
-                  >
-                    <ImagePlus className="size-4" />
-                    {image ? t("code.replaceImage") : t("code.addImage")}
-                  </Button>
-                  {previewUrl && (
-                    // Blob URLs are browser-local previews — unoptimized skips the Next.js image pipeline.
-                    <Image
-                      src={previewUrl}
-                      alt={t("code.previewAlt")}
-                      width={80}
-                      height={48}
-                      unoptimized
-                      className="h-12 w-auto rounded border object-contain"
-                    />
-                  )}
-                  {image && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {image.file.name || t("snapshot.clipboardImage")} -{" "}
-                      {formatBytes(image.file.size)}
+          <FromCodeSplit form={codeForm} preview={
+            preview && (
+              <div className="space-y-4 text-sm">
+                {!preview.creatable && (
+                  <p role="alert" className="text-destructive">
+                    {reason}
+                  </p>
+                )}
+                {preview.summaries.length > 0 && (
+                  <AmberNotice testId="from-code-summaries">
+                    <span role="list" className="block space-y-1">
+                      {preview.summaries.map(({ key }) => (
+                        <span role="listitem" className="block" key={key}>{t(key)}</span>
+                      ))}
                     </span>
-                  )}
-                </div>
+                  </AmberNotice>
+                )}
+                {warnings.length > 0 && (
+                  <AmberNotice testId="from-code-warnings">
+                    <strong>{t("code.warnings")}</strong>
+                    <span role="list" className="mt-2 block max-h-48 space-y-1 overflow-auto">
+                      {warnings.map(text => (
+                        <span role="listitem" className="block" key={text}>{text}</span>
+                      ))}
+                    </span>
+                  </AmberNotice>
+                )}
+                {preview.nonce && (
+                  <Card>
+                    <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle>{t("code.preview")}</CardTitle>
+                      <div className="flex gap-1">
+                        {(["light", "dark"] as const).map(value => (
+                          <Button key={value} type="button" size="sm" aria-pressed={theme === value}
+                            variant={theme === value ? "secondary" : "ghost"} onClick={() => setTheme(value)}>
+                            {t(`code.${value}`)}
+                          </Button>
+                        ))}
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <FromCodePreviewFrame nonce={preview.nonce} theme={theme} />
+                    </CardContent>
+                  </Card>
+                )}
+                <Button type="button" variant="outline" disabled={isBusy} onClick={editCode}>{t("code.edit")}</Button>
               </div>
-
-              {image && (
-                <DesignWidthField
-                  id="code-design-width"
-                  pixelWidth={image.pixelWidth}
-                  value={designWidth}
-                  disabled={isBusy}
-                  onChange={(value) => {
-                    setDesignWidth(value)
-                    resetOutputState()
-                  }}
-                />
-              )}
-
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    onClick={createFromCode}
-                    disabled={!devAiReady || !markup.trim() || isBusy}
-                  >
-                    {status === "generating-proposal" ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Code2 className="size-4" />
-                    )}
-                    {t("generate")}
-                  </Button>
-                  {message &&
-                    status !== "renderer-failed" &&
-                    status !== "done" && (
-                      <p
-                        className="text-sm whitespace-pre-wrap text-muted-foreground"
-                        role="status"
-                      >
-                        {message}
-                      </p>
-                    )}
-                </div>
-                <TabBoundNote />
-              </div>
-            </CardContent>
-          </Card>
+            )
+          } />
         </TabsContent>
       </Tabs>
       {proposal &&
@@ -1323,11 +1329,6 @@ export function CreateBlockBrief({
                         {t("decomposition.open", { type: section.triage.type })}
                       </Link>
                     </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/block-sim/${section.triage.type}`}>
-                        {t("decomposition.openSimulator")}
-                      </Link>
-                    </Button>
                   </div>
                 )}
                 {section.triage.decision === "new-presentation" && (
@@ -1338,11 +1339,6 @@ export function CreateBlockBrief({
                     <p className="font-mono text-xs break-all">
                       {section.triage.contractSha256}
                     </p>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/block-sim/${section.triage.type}`}>
-                        {t("decomposition.inspectRenderer")}
-                      </Link>
-                    </Button>
                   </div>
                 )}
                 {(section.triage.decision === "new-sibling" ||
@@ -1364,9 +1360,6 @@ export function CreateBlockBrief({
             ))}
           </ol>
         </div>
-      )}
-      {createdBlock && status === "done" && (
-        <CreatedBlockHandoff created={createdBlock} />
       )}
     </div>
   )
@@ -1542,50 +1535,7 @@ function RendererFailureNotice({
   )
 }
 
-function CreatedBlockHandoff({ created }: { created: CreatedBlockNotice }) {
-  const t = useTranslations("blocks.create")
-  const needsRendererWork =
-    created.usedDefaultLayout || created.unrenderedFields.length > 0
-
-  return (
-    <section className="space-y-4 rounded-xl border p-5 text-sm">
-      <div className="flex gap-3">
-        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
-        <div className="space-y-1">
-          <h2 className="font-semibold text-foreground">
-            {t("handoff.title", { label: created.label })}
-          </h2>
-          {created.usedDefaultLayout ? (
-            <p className="text-muted-foreground">
-              {t("handoff.defaultLayout")}
-            </p>
-          ) : needsRendererWork ? (
-            <p className="text-muted-foreground">
-              {t.rich("handoff.followUp", {
-                fields: created.unrenderedFields.join(", "),
-                mono: (chunks) => <span className="font-mono">{chunks}</span>,
-              })}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">{t("handoff.next")}</p>
-          )}
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline">
-          <Link href={`/admin/blocks/${created.type}`}>
-            {t("handoff.reviewModel")}
-          </Link>
-        </Button>
-        <Button asChild>
-          <Link href={`/block-sim/${created.type}`}>
-            {t("handoff.tune")}
-          </Link>
-        </Button>
-      </div>
-    </section>
-  )
-}
+type CodePreview = Exclude<Awaited<ReturnType<typeof previewCodeAction>>, ReactPasteRefusal>
 
 function errorText(error: unknown, fallback: string): string {
   const text =
@@ -1640,23 +1590,6 @@ function buildSectionContinuationBrief(section: SectionBrief): string {
   return lines.join("\n")
 }
 
-function sectionContinuationMessage(
-  t: Translate,
-  sourceMode: CreationMode | undefined,
-  removedPageImage: boolean
-): string {
-  if (removedPageImage && sourceMode === "code") {
-    return t("continuation.pageImageAndMarkup")
-  }
-  if (removedPageImage) {
-    return t("continuation.pageImage")
-  }
-  if (sourceMode === "code") {
-    return t("continuation.pageMarkup")
-  }
-  return t("continuation.ready")
-}
-
 /**
  * The "How wide was this design made for?" question (block-fidelity plan §5
  * B2). Shown wherever a design can be supplied, because a design saved without
@@ -1676,9 +1609,10 @@ function DesignWidthField({
   onChange: (value: string) => void
 }) {
   const t = useTranslations("blocks.create")
+  const design = useTranslations("blocks.design")
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>{DESIGN_WIDTH_QUESTION}</Label>
+      <Label htmlFor={id}>{design("widthQuestion")}</Label>
       <Input
         id={id}
         inputMode="numeric"

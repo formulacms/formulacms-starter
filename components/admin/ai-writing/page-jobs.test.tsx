@@ -1,3 +1,4 @@
+import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
 import {
   fireEvent,
   render,
@@ -25,6 +26,7 @@ import fr from "../../../messages/admin/fr.json"
 import {
   LocalRouteProvider,
   PageJobCard,
+  pageJobCardId,
   RunningJobNotice,
   usePageJobState,
   type PageJob,
@@ -48,6 +50,16 @@ vi.mock("convex/react", () => ({
         return [key, mocks.data[name]]
       })
     ),
+  // The status read goes through useResilientQuery (B162): an Error is
+  // `status: "error"`, undefined and "skip" are pending.
+  useQuery_experimental: ({ query, args }: { query: unknown; args: unknown }) => {
+    if (args === "skip") return { status: "pending" }
+    const name = getFunctionName(query as never)
+    mocks.queryArgs.push([name, args])
+    const data = mocks.data[name]
+    if (data instanceof Error) return { status: "error", error: data }
+    return data === undefined ? { status: "pending" } : { status: "success", data }
+  },
   useMutation: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     return (mocks.mutations[name] ??= vi.fn())
@@ -66,12 +78,14 @@ const unit = (
 ): PageJob["units"][number] => ({
   index,
   kind: "write",
-  blockType: "features-icon-grid",
+  blockType: "hero",
   purpose: `Purpose ${index + 1}`,
   state,
   reused,
   costMicros: 0,
 })
+
+const DAY = 24 * 60 * 60 * 1000
 
 function makeJob(over: Partial<PageJob> = {}): PageJob {
   return {
@@ -84,7 +98,8 @@ function makeJob(over: Partial<PageJob> = {}): PageJob {
     estimateMicros: 0,
     costMicros: 0,
     createdAt: 0,
-    expiresAt: 0,
+    // Far from expiry: the deadline line is plain text, not the amber notice.
+    expiresAt: Date.now() + 5 * DAY,
     reusedCount: 0,
     canResume: false,
     resumeEstimateMicros: 0,
@@ -104,22 +119,22 @@ const RESULT = {
   sections: [
     {
       index: 0,
-      blockType: "features-icon-grid",
+      blockType: "hero",
       purpose: "Open with who we are",
       fields: [
-        { label: "Title", text: "A studio that sweats the details." },
-        { label: "Body", text: "Calm, fast websites." },
+        { label: "Eyebrow", text: "A studio that sweats the details." },
+        { label: "Description", text: "Calm, fast websites." },
       ],
     },
     {
       index: 2,
-      blockType: "faq-simple",
+      blockType: "rich-text",
       purpose: "Answer common questions",
-      fields: [{ label: "Question", text: "How long does a site take?" }],
+      fields: [{ label: "Body", text: "How long does a site take?" }],
     },
     {
       index: 5,
-      blockType: "rich-text-body",
+      blockType: "rich-text",
       purpose: "Close with an invitation",
       fields: [{ label: "Body", text: "Let’s talk about your site." }],
     },
@@ -136,7 +151,7 @@ function renderCard(
 ) {
   const locale = options.locale ?? "en"
   return render(
-    <NextIntlClientProvider
+    <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })}
       locale={locale}
       messages={locale === "fr" ? fr : en}
     >
@@ -244,7 +259,7 @@ describe("PageJobCard actions", () => {
       jobId: "job-1",
     })
     view.unmount()
-    renderCard(makeJob({ state: "canceled" }))
+    renderCard(makeJob({ state: "canceled", canResume: true }))
     fireEvent.click(screen.getByRole("button", { name: "Resume" }))
     expect(mutation("cms/aiJobs:resumePageJob")).toHaveBeenCalledWith({
       jobId: "job-1",
@@ -255,13 +270,42 @@ describe("PageJobCard actions", () => {
   test("Resume is disabled while another job is active", () => {
     renderCard(makeJob({ state: "failed" }), { otherJobActive: true })
     expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled()
+    expect(screen.queryByTestId("resume-finish-setup")).toBeNull()
+  })
+
+  test.each(["en", "fr"] as const)(
+    "while the AI key is gone (%s), Resume is disabled with its reason and the link to Settings › AI; the deadline stays",
+    (locale) => {
+      const messages = (locale === "fr" ? fr : en).pages.aiWrite.job
+      renderCard(
+        makeJob({ state: "canceled", resumeBlockedBy: "ai_not_ready" }),
+        { locale }
+      )
+      const resume = screen.getByRole("button", { name: messages.resume })
+      expect(resume).toBeDisabled()
+      expect(resume).toHaveAccessibleDescription(messages.resumeNeedsKey)
+      const link = screen.getByTestId("resume-finish-setup")
+      expect(link).toHaveTextContent(messages.resumeNeedsKey)
+      expect(link).toHaveAttribute("href", "/admin/settings/ai")
+      expect(screen.getByTestId("job-deadline")).toBeInTheDocument()
+      fireEvent.click(resume)
+      expect(mutation("cms/aiJobs:resumePageJob")).not.toHaveBeenCalled()
+    }
+  )
+
+  test("without a blocked reason Resume stays enabled and shows no reason line", () => {
+    renderCard(makeJob({ state: "canceled", canResume: true }))
+    const resume = screen.getByRole("button", { name: "Resume" })
+    expect(resume).toBeEnabled()
+    expect(resume).not.toHaveAttribute("aria-describedby")
+    expect(screen.queryByTestId("resume-finish-setup")).toBeNull()
   })
 
   test("a failed Cancel or Resume shows the generic error toast, never the server text", async () => {
     mutation("cms/aiJobs:resumePageJob").mockRejectedValue(
       new Error("provider said no")
     )
-    renderCard(makeJob({ state: "canceled" }))
+    renderCard(makeJob({ state: "canceled", canResume: true }))
     fireEvent.click(screen.getByRole("button", { name: "Resume" }))
     await waitFor(() =>
       expect(mocks.toast.error).toHaveBeenCalledWith(
@@ -287,7 +331,7 @@ describe("Review list", () => {
       "About us · Draft · English"
     )
     for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked()
-    expect(screen.getByLabelText("Features Icon Grid")).toBeChecked()
+    expect(screen.getByLabelText("Hero")).toBeChecked()
     expect(
       screen.getAllByTestId("review-text").map((p) => p.textContent)
     ).toEqual([
@@ -317,7 +361,7 @@ describe("Review list", () => {
     ["en", "fr"],
     ["fr", "en"],
     ["fr", "fr"],
-  ] as const)("Accept opens the editor on the job language (job %s, admin %s; the job carries no content type, so Page and Landing page share this path)", async (jobLocale, adminLocale) => {
+  ] as const)("Accept opens the editor on the job language (job %s, admin %s; the job carries no content type, so every content type shares this path)", async (jobLocale, adminLocale) => {
     mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale: jobLocale }
     mutation("cms/aiJobs:acceptPageJob").mockResolvedValue({ pageId: "page-9", saved: 2 })
     renderCard(makeJob({ state: "done", locale: jobLocale }), { locale: adminLocale })
@@ -556,7 +600,7 @@ describe("languages and copy", () => {
 describe("RunningJobNotice", () => {
   const renderNotice = (active: PageJob, onFollow = vi.fn()) => {
     render(
-      <NextIntlClientProvider locale="en" messages={en}>
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>
         <RunningJobNotice active={active} onFollow={onFollow} />
       </NextIntlClientProvider>
     )
@@ -585,11 +629,12 @@ describe("RunningJobNotice", () => {
 describe("a job on a local tool", () => {
   const local = (over: Partial<PageJob> = {}) =>
     makeJob({ localTool: { engine: "claude" }, ...over })
-  const stoppedHere = { state: "failed", stopDetail: "local-app-stopped" } as const
+  // Repair 3: both Resume instructions are for a job the server will resume.
+  const stoppedHere = { state: "failed", stopDetail: "local-app-stopped", canResume: true } as const
 
   function renderLocal(job: PageJob, here: boolean, locale: "en" | "fr" = "en") {
     return render(
-      <NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}>
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "fr" ? fr : en}>
         <LocalRouteProvider assistant="pageCreator" routeData={here ? { engine: "claude", ready: true } : null}>
           <PageJobCard job={job} otherJobActive={false} />
         </LocalRouteProvider>
@@ -639,7 +684,7 @@ describe("a job on a local tool", () => {
 
   test("Resume on this computer calls the local action, not the API mutation", async () => {
     vi.mocked(resumeLocalPageJob).mockResolvedValue({ ok: true, value: null })
-    renderLocal(local(stoppedHere), true)
+    renderLocal(local({ ...stoppedHere, canResume: true }), true)
     expect(screen.queryByTestId("local-resume-elsewhere")).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId("resume-job"))
     await waitFor(() => expect(resumeLocalPageJob).toHaveBeenCalledWith("job-1", "write"))
@@ -659,6 +704,34 @@ describe("a job on a local tool", () => {
     expect(notice).toHaveAttribute("role", "status")
   })
 
+  // Repair 3, finding 4 of the review of repair 2: a stopped local job the server will not
+  // resume was told to choose Resume here, or to resume it on the other computer.
+  test.each([
+    ["write", "pageCreator", true],
+    ["write", "pageCreator", false],
+    ["translation", "translation", true],
+    ["translation", "translation", false],
+  ] as const)("a stopped local %s job (%s) gives Resume instructions only when it can resume: %s", (kind, assistant, canResume) => {
+    const job = local({ ...stoppedHere, kind, canResume })
+    const card = (here: boolean) => render(
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>
+        <LocalRouteProvider assistant={assistant} routeData={here ? { engine: "claude", ready: true } : null}>
+          <PageJobCard job={job} otherJobActive={false} />
+        </LocalRouteProvider>
+      </NextIntlClientProvider>
+    )
+    for (const here of [true, false]) {
+      const { unmount } = card(here)
+      const [status] = screen.getAllByRole("status")
+      expect(status).toHaveTextContent(canResume
+        ? "Stopped: formulacms stopped running on this computer. Start it again, then choose Resume."
+        : /^Failed$/)
+      expect(screen.queryByTestId("local-resume-elsewhere") !== null, `elsewhere, here=${here}`).toBe(canResume && !here)
+      if (!canResume) expect(document.body).not.toHaveTextContent(/choose Resume|Resume it in a browser/)
+      unmount()
+    }
+  })
+
   test("the resume-elsewhere line is absent for an API job and for a running local job", () => {
     renderLocal(makeJob({ state: "failed" }), false)
     renderLocal(local(), false)
@@ -668,7 +741,7 @@ describe("a job on a local tool", () => {
   // LOCAL_TOOL_NOT_CHOSEN: the assistant is back on its API service.
   test.each(["AI_JOB_NOT_RESUMABLE", "LOCAL_TOOL_NOT_CHOSEN"] as const)("a refused local Resume (%s) shows the generic error toast", async (refusal) => {
     vi.mocked(resumeLocalPageJob).mockResolvedValue({ ok: false, refusal })
-    renderLocal(local(stoppedHere), true)
+    renderLocal(local({ ...stoppedHere, canResume: true }), true)
     fireEvent.click(screen.getByTestId("resume-job"))
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith("Something went wrong. Try again."))
   })
@@ -712,7 +785,7 @@ test("silver walk: an already mounted Writing review hides a closed result from 
   fireEvent.click(screen.getByRole("button", { name: "Review blocks" }))
   expect(screen.getByTestId("review-list")).toBeInTheDocument()
   mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, sections: [], closed: true }
-  view.rerender(<NextIntlClientProvider locale="en" messages={en}><PageJobCard job={job} otherJobActive={false} /></NextIntlClientProvider>)
+  view.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><PageJobCard job={job} otherJobActive={false} /></NextIntlClientProvider>)
   expect(screen.queryByTestId("review-list")).not.toBeInTheDocument()
   expect(mutation("cms/aiJobs:acceptPageJob")).not.toHaveBeenCalled()
 })
@@ -727,6 +800,107 @@ test.each(["pageCreator", "translation"] as const)("r227 %s requires affirmative
   expect(result.current.ready).toBe(false)
 })
 
+describe("the expiry line (M-G2 decision 3A)", () => {
+  /** The shared local formatter's parts, in the host time zone. */
+  const parts = (at: number, locale: "en" | "fr") => {
+    const timeZone = "America/Toronto"
+    return {
+      day: new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", timeZone }).format(at),
+      time: new Intl.DateTimeFormat(locale, { timeStyle: "short", hourCycle: "h23", timeZone }).format(at),
+    }
+  }
+  test.each([
+    ["write", "en", "Review before {day}, {time}. After that, these blocks are deleted."],
+    ["write", "fr", "À relire avant le {day} à {time}. Ensuite, ces blocs sont supprimés."],
+    ["translation", "en", "Review before {day}, {time}. After that, this translation is deleted."],
+    ["translation", "fr", "À relire avant le {day} à {time}. Ensuite, cette traduction est supprimée."],
+  ] as const)("a done %s job in %s says when its result is deleted", (kind, locale, text) => {
+    const job = makeJob({ kind, state: "done", units: [unit(0, "saved")] })
+    renderCard(job, { locale })
+    const { day, time } = parts(job.expiresAt, locale)
+    const line = screen.getByTestId("job-deadline")
+    expect(line).toHaveTextContent(text.replace("{day}", day).replace("{time}", time))
+    expect(line).not.toHaveAttribute("data-slot", "amber-notice")
+    expect(line).toHaveClass("text-muted-foreground")
+  })
+  test("the line is the amber notice in the last 48 hours", () => {
+    renderCard(makeJob({ state: "done", expiresAt: Date.now() + 47 * 60 * 60 * 1000 }))
+    expect(screen.getByTestId("job-deadline")).toHaveAttribute("data-slot", "amber-notice")
+  })
+  test.each(["canceled", "failed", "capped"] as const)("a %s job with a saved block says when Resume ends", (state) => {
+    const job = makeJob({ state, canResume: true })
+    renderCard(job)
+    const { day, time } = parts(job.expiresAt, "en")
+    expect(screen.getByTestId("job-deadline")).toHaveTextContent(
+      `Resume before ${day}, ${time}. After that, the saved blocks are deleted.`
+    )
+  })
+  test("French stopped job line", () => {
+    const job = makeJob({ state: "canceled", canResume: true })
+    renderCard(job, { locale: "fr" })
+    const { day, time } = parts(job.expiresAt, "fr")
+    expect(screen.getByTestId("job-deadline")).toHaveTextContent(
+      `À reprendre avant le ${day} à ${time}. Ensuite, les blocs enregistrés sont supprimés.`
+    )
+  })
+  test.each([
+    ["canceled", "en", "Resume before {day}, {time}. After that, the saved translation is deleted."],
+    ["failed", "en", "Resume before {day}, {time}. After that, the saved translation is deleted."],
+    ["capped", "en", "Resume before {day}, {time}. After that, the saved translation is deleted."],
+    ["canceled", "fr", "Reprenez avant le {day} à {time}. Ensuite, la traduction enregistrée est supprimée."],
+  ] as const)("a %s translation job with a saved unit in %s has its own line", (state, locale, text) => {
+    const job = makeJob({ kind: "translation", state, canResume: true })
+    renderCard(job, { locale })
+    const { day, time } = parts(job.expiresAt, locale)
+    expect(screen.getByTestId("job-deadline")).toHaveTextContent(
+      text.replace("{day}", day).replace("{time}", time)
+    )
+  })
+  // Round B repair 2, finding 3: the server refused Resume (canResume false), yet the card
+  // offered it and promised it in the deadline. Expiry wording approved by the owner, 2026-12-19.
+  test.each([
+    ["write", "en", "On {day}, {time}, the saved blocks are deleted."],
+    ["write", "fr", "Le {day} à {time}, les blocs enregistrés sont supprimés."],
+    ["translation", "en", "On {day}, {time}, the saved translation is deleted."],
+    ["translation", "fr", "Le {day} à {time}, la traduction enregistrée est supprimée."],
+  ] as const)("a stopped %s job that cannot resume (%s) disables Resume and keeps only the expiry", (kind, locale, text) => {
+    const job = makeJob({ kind, state: "canceled", canResume: false })
+    renderCard(job, { locale })
+    const { day, time } = parts(job.expiresAt, locale)
+    const resume = screen.getByTestId("resume-job")
+    expect(resume).toBeDisabled()
+    fireEvent.click(resume)
+    expect(mutation("cms/aiJobs:resumePageJob")).not.toHaveBeenCalled()
+    const line = screen.getByTestId("job-deadline")
+    expect(line).toHaveTextContent(text.replace("{day}", day).replace("{time}", time))
+    expect(line).not.toHaveTextContent(/Resume|Repren|repren/)
+  })
+  test("a local stopped job that cannot resume calls no local action", () => {
+    render(
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>
+        <LocalRouteProvider assistant="pageCreator" routeData={{ engine: "claude", ready: true }}>
+          <PageJobCard job={makeJob({ localTool: { engine: "claude" }, state: "failed", canResume: false })} otherJobActive={false} />
+        </LocalRouteProvider>
+      </NextIntlClientProvider>
+    )
+    fireEvent.click(screen.getByTestId("resume-job"))
+    expect(screen.getByTestId("resume-job")).toBeDisabled()
+    expect(resumeLocalPageJob).not.toHaveBeenCalled()
+  })
+  test.each([
+    ["running", [unit(0, "saved")]],
+    ["canceling", [unit(0, "saved")]],
+    ["canceled", [unit(0, "waiting")]],
+    ["expired", []],
+  ] as const)("a %s job without anything waiting has no expiry line", (state, units) => {
+    renderCard(makeJob({ state, units: [...units] }))
+    expect(screen.queryByTestId("job-deadline")).not.toBeInTheDocument()
+  })
+  test("the card id matches the hash the Settings › Modules refusal links to", () => {
+    // components/admin/modules/modules-settings.tsx builds `#ai-page-job-<id>`.
+    expect(pageJobCardId("job-1")).toBe("ai-page-job-job-1")
+  })
+})
 
 test("Page creator follows the live offered-tuple readiness fact", () => {
   const assistant = "pageCreator"
@@ -757,17 +931,17 @@ describe("R3 overflow refusal copy", () => {
   test.each(["en", "fr"] as const)("%s names the block and recovery without server codes or paths", async (locale) => {
     mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({
       code: "AI_JOB_REQUIRED_FIELDS_MISSING",
-      gaps: [{ code: "list_overflow", blockType: "features-icon-grid", path: "items", field: "content.en.blocks.features-icon-grid.items" }],
+      gaps: [{ code: "list_overflow", blockType: "hero", path: "items", field: "content.en.blocks.hero.items" }],
     }))
     renderCard(makeJob({ state: "done" }), { locale })
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
     fireEvent.click(screen.getByTestId("accept-chosen"))
     const error = await screen.findByTestId("save-error")
     expect(error).toHaveTextContent(locale === "en"
-      ? "The AI wrote more items than Features Icon Grid allows. Untick this block or run Page creator again."
-      : "L’IA a écrit plus d’éléments que Grille de fonctionnalités avec icônes n’en permet. Décochez ce bloc ou relancez le Créateur de pages.")
+      ? "The AI wrote more items than Hero allows. Untick this block or run Page creator again."
+      : "L’IA a écrit plus d’éléments que Bannière n’en permet. Décochez ce bloc ou relancez le Créateur de pages.")
     expect(error).toHaveAttribute("role", "alert")
-    for (const raw of ["AI_JOB_REQUIRED_FIELDS_MISSING", "list_overflow", "content.en.blocks", "features-icon-grid"]) expect(error.textContent).not.toContain(raw)
+    for (const raw of ["AI_JOB_REQUIRED_FIELDS_MISSING", "list_overflow", "content.en.blocks", "hero"]) expect(error.textContent).not.toContain(raw)
     expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "true")).toBe(true)
     expect(mocks.push).not.toHaveBeenCalled()
   })
@@ -794,24 +968,28 @@ describe("P5 review gaps use the editor checklist", () => {
     const { PrePublishChecklistContent } = await import("../page-editor/components/pre-publish-checklist")
     const sample = structuredClone(reviewImageFixture)
     const eyebrow = "A studio for good ideas"
-    const block = { ...sample, primary: { ...sample.primary, eyebrow, eyebrowLinkLabel: "", eyebrowLink: { type: "none" as const }, description: EMPTY_PM_DOC, image: { url: PLACEHOLDER_IMAGE_URL } }, items: [] }
+    // Owner 2026-12-06: isolate the description/image gaps with complete siblings and a list row.
+    const block = { ...sample, primary: { ...sample.primary, eyebrow, eyebrowLinkLabel: "Learn more", eyebrowLink: { type: "external" as const, url: "https://owner.test/about" }, description: EMPTY_PM_DOC, image: { url: PLACEHOLDER_IMAGE_URL } }, items: sample.items }
     mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, locale, sections: [{ ...RESULT.sections[0], blockType: block.type, block, fields: [{ label: "Eyebrow", text: eyebrow }] }] }
     mutation("cms/aiJobs:acceptPageJob").mockResolvedValue({ pageId: "page-9" })
     renderCard(makeJob({ state: "done" }), { locale })
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
     const lines = screen.getAllByTestId("review-gap")
     expect(lines).toHaveLength(2)
-    const blockLabel = locale === "en" ? "Hero with Image" : "Bannière avec image"
+    const blockLabel = locale === "en" ? "Hero" : "Bannière"
     expect(within(screen.getByTestId("review-row")).getByRole("checkbox")).toHaveAccessibleName(`${locale === "en" ? "Section 1: " : "Section 1 : "}${blockLabel}`)
     for (const line of lines) expect(line.textContent?.startsWith(`${blockLabel} › `)).toBe(true)
     expect(lines.every((line) => line.classList.contains("text-muted-foreground"))).toBe(true)
     expect(lines[0].parentElement).toHaveClass("min-w-0")
     const messages = locale === "en" ? en : fr
-    const editor = render(<NextIntlClientProvider locale={locale} messages={messages}><PrePublishChecklistContent warningsAcknowledged={false} checklist={{
-      canPublish: false, warnings: [],
+    // The grey box is the editor's warning, not a blocker (owner 2026-11-30).
+    const editor = render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={messages}><PrePublishChecklistContent warningsAcknowledged={false} checklist={{
+      canPublish: false,
       blockers: [
         { code: "missing_required_block_field", severity: "blocker", message: "", params: { blockType: block.type, blockId: block.id, fieldName: "description" }, field: `content.${locale}.blocks.${block.type}.primary.description`, locales: [locale] },
-        { code: "missing_required_block_field", severity: "blocker", message: "", params: { blockType: block.type, blockId: block.id, fieldName: "image", variant: "image" }, field: `content.${locale}.blocks.${block.type}.primary.image`, locales: [locale] },
+      ],
+      warnings: [
+        { code: "placeholder_image", severity: "warning", message: "", params: { blockType: block.type, blockId: block.id, fieldName: "image", variant: "image" }, field: `content.${locale}.blocks.${block.type}.primary.image`, locales: [locale] },
       ],
     }} /></NextIntlClientProvider>)
     for (const line of lines) {
@@ -819,7 +997,8 @@ describe("P5 review gaps use the editor checklist", () => {
       expect(line.textContent).not.toMatch(/content\.|primary\.|placeholder_image|required_empty/)
       expect(line.textContent).not.toContain(block.type)
     }
-    // A required image is a Publish gap, while Accept remains available.
+    expect(lines[1]).toHaveTextContent(locale === "en" ? `${blockLabel} › Image: still the grey placeholder image.` : `${blockLabel} › Image : encore l’image grise provisoire.`)
+    // A grey box only warns, and Accept remains available.
     fireEvent.click(screen.getByTestId("accept-chosen"))
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-9?locale=${locale}`))
     expect(mutation("cms/aiJobs:acceptPageJob")).toHaveBeenCalledWith({ jobId: "job-1", chosen: [0] })
@@ -827,7 +1006,7 @@ describe("P5 review gaps use the editor checklist", () => {
 
   test("an Accept refusal marks only the named review row without clearing choices", async () => {
     const { createSampleBlock } = await import("@/convex/lib/blocks/sample")
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("hero")
     mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, sections: [{ ...RESULT.sections[0], block }, ...RESULT.sections.slice(1)] }
     mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [{ blockId: block.id, blockType: block.type, field: "private.path" }] }))
     renderCard(makeJob({ state: "done" }))
@@ -859,7 +1038,7 @@ async function expectSelectedRefusal({ locale, chosen, position, idMode, overflo
   const sections = order.map((index) => ({ ...RESULT.sections[0], index, blockType: type, purpose: `Selection ${index}`, block: { ...createSampleBlock(type), id: `selection-${index}` } }))
   const target = sections.find((section) => section.index === chosen[position])!
   const gap = {
-    locale, blockIndex: position, blockType: type, field: `content.${locale}.blocks.${type}.primary.heading`,
+    locale, blockIndex: position, blockType: type, field: `content.${locale}.blocks.${type}.primary.description`,
     ...(overflow ? { code: "list_overflow", path: "items" } : {}),
     ...(idMode === "missing" ? {} : { blockId: idMode === "empty" ? "" : idMode === "unknown" ? "unmatched-id" : target.block.id }),
   }
@@ -867,7 +1046,7 @@ async function expectSelectedRefusal({ locale, chosen, position, idMode, overflo
   mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [gap] }))
   const reviewJob = makeJob({ state: "done", locale, units: [unit(0, "saved"), unit(1, "saved"), unit(2, "saved")] })
   if (local) {
-    render(<NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}><LocalRouteProvider assistant="pageCreator" routeData={{ engine: "claude" }}><PageJobCard job={reviewJob} otherJobActive={false} /></LocalRouteProvider></NextIntlClientProvider>)
+    render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "fr" ? fr : en}><LocalRouteProvider assistant="pageCreator" routeData={{ engine: "claude" }}><PageJobCard job={reviewJob} otherJobActive={false} /></LocalRouteProvider></NextIntlClientProvider>)
   } else renderCard(reviewJob, { locale })
   fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
   const rows = screen.getAllByTestId("review-row")

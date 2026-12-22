@@ -215,7 +215,7 @@ describe("registered redirect owner validation", () => {
     const settings = await caller.run((ctx) => ctx.db.query("siteSettings").first())
     if (!settings?.homePageId) {
       const homePageId = await caller.mutation(api.cms.pages.create, {
-        pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+        pageType: "page", status: "draft", slug: "home", title: "Home",
         content: { en: { title: "Home", blocks: [] } },
       })
       await caller.run(async (ctx) => {
@@ -227,7 +227,7 @@ describe("registered redirect owner validation", () => {
       })
     }
     const pageId = await caller.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "new", title: "New",
+      pageType: "page", status: "draft", slug: "new", title: "New",
       content: { en: { title: "New", blocks: [] } },
     })
     await caller.mutation(api.cms.publication.publishLocale, {
@@ -318,7 +318,7 @@ describe("address admission errors reach translated toasts", () => {
     })
     await enableRedirectsForTest(caller)
     const pageId = await caller.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "our-story", title: "Our story",
+      pageType: "page", status: "draft", slug: "our-story", title: "Our story",
       content: { en: { title: "Our story", blocks: [] } },
     })
     await caller.mutation(api.cms.publication.publishLocale, {
@@ -352,7 +352,7 @@ describe("address admission errors reach translated toasts", () => {
     })
     await enableRedirectsForTest(caller)
     const pageId = await caller.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      pageType: "page", status: "draft", slug: "about", title: "About",
       content: { en: { title: "About", blocks: [] } },
     })
     await assertTranslated(caller.mutation(api.cms.redirects.create, {
@@ -366,7 +366,7 @@ describe("address admission errors reach translated toasts", () => {
       siteName: "Menus", timezone: "UTC", defaultLocale: "en",
     })
     const pageId = await caller.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      pageType: "page", status: "draft", slug: "about", title: "About",
       content: { en: { title: "About", blocks: [] } },
     })
     await caller.mutation(api.cms.publication.softDeletePage, { pageId, expectedLifecycleGeneration: 1 })

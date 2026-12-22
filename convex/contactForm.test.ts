@@ -186,11 +186,27 @@ describe("contact acceptance and personal data", () => {
     expect((await effects(t)).emails[0]!.message!.text).toBe(accepted.emails[0]!.message!.text)
   })
 
-  test("purge removes sender metadata with the row even when modules are off", async () => {
-    const t = await fixture(false)
-    await t.run((ctx) => ctx.db.insert("formSubmissions", { form: "contact", payload: { name: contact.name, email: contact.email, message: contact.message }, senderEmail: "ada@example.test", senderName: "Ada", notifyStatus: "failed", notifyAttempts: 0, schemaVersion: 7, createdAt: Date.now() - 181 * 86_400_000 }))
-    expect(await t.mutation(internal.cms.formSubmissions.purgeExpiredSubmissions, {})).toBe(1)
-    expect((await effects(t)).rows).toEqual([])
+  test.each([true, false])("a 200-day-old message is never deleted (modules on: %s)", async (enabled) => {
+    const t = await fixture()
+    const id = await failedContact(t)
+    const createdAt = Date.now() - 200 * 86_400_000
+    const moduleState = await t.run(async (ctx) => {
+      await ctx.db.patch("formSubmissions", id, { createdAt })
+      const state = (await ctx.db.query("cmsModuleState").unique())!
+      if (!enabled) await ctx.db.patch("cmsModuleState", state._id, { enabledModules: [] })
+      return state
+    })
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await effects(t)).rows).toEqual([expect.objectContaining({ _id: id, createdAt })])
+    const admin = t.withIdentity(owner)
+    if (!enabled) {
+      await expect(admin.query(api.cms.formSubmissions.getForAdmin, { id })).rejects.toThrow("CMS_MODULE_DISABLED")
+      // Restore the fixture's modules so the owner can read the retained row.
+      await t.run((ctx) => ctx.db.patch("cmsModuleState", moduleState._id, { enabledModules: moduleState.enabledModules }))
+    }
+    expect(await admin.query(api.cms.formSubmissions.getForAdmin, { id })).toMatchObject({
+      _id: id, createdAt, payload: { name: contact.name, email: contact.email, message: contact.message },
+    })
   })
 
   test("Inbox-off refuses every admin entry; Form and Inbox dependency transitions reuse public revalidation", async () => {
@@ -429,18 +445,6 @@ describe("owner deletes one Inbox message", () => {
     expect(await effects(t)).toEqual(before)
   })
 
-  test("retention uses the same erasure while modules are off", async () => {
-    const t = await fixture()
-    const id = await failedContact(t)
-    await t.withIdentity(owner).mutation(api.cms.formSubmissions.sendAgain, { id, expectedResendCount: 0 })
-    await t.run(async (ctx) => {
-      await ctx.db.patch("formSubmissions", id, { createdAt: Date.now() - 181 * 86_400_000 })
-      const state = (await ctx.db.query("cmsModuleState").unique())!
-      await ctx.db.patch("cmsModuleState", state._id, { enabledModules: [] })
-    })
-    expect(await t.mutation(internal.cms.formSubmissions.purgeExpiredSubmissions, {})).toBe(1)
-    expect(await effects(t)).toMatchObject({ rows: [], emails: [] })
-  })
 })
 
 describe("owner notification language", () => {
@@ -489,4 +493,53 @@ describe("truthful contact email stops", () => {
     expect(saved.rows[0]).toMatchObject({ notifyStatus: "failed", notifyError: reason })
     expect(saved.emails).toEqual([])
   })
+})
+
+
+test.each(["email", "smtp", "resend", "inbox", "form"] as const)("contact and stored rows across %s off/on", async (moduleId) => {
+  const t = await fixture()
+  const signedIn = t.withIdentity(owner)
+  if (moduleId === "smtp") await t.run(async (ctx) => {
+    const row = (await ctx.db.query("cmsModuleState").unique())!
+    await ctx.db.patch("cmsModuleState", row._id, { enabledModules: row.enabledModules.map((m) => m.moduleId === "resend" ? { ...m, moduleId: "smtp" } : m) })
+    const provider = (await ctx.db.query("emailProviderState").unique())!
+    await ctx.db.patch("emailProviderState", provider._id, { provider: { kind: "active", providerId: "smtp", configuration: {} }, lastTest: { ...provider.lastTest!, providerId: "smtp" } })
+  })
+  const submit = () => signedContact().then((args) => t.mutation(api.cms.formSubmissions.submitContact, args))
+  expect((await submit()).ok).toBe(true)
+  const rows = () => t.run(async (ctx) => ({ submissions: await ctx.db.query("formSubmissions").collect(), provider: await ctx.db.query("emailProviderState").collect() }))
+  const before = await rows()
+  const toggle = async (enabled: boolean) => {
+    const changes = [{ moduleId, enabled }]
+    const preview = await signedIn.query(api.cms.modules.preview, { changes })
+    return signedIn.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+  }
+  await toggle(false)
+  expect(await rows()).toEqual(before)
+  const submitted = await submit()
+  if (moduleId === "smtp" || moduleId === "resend") {
+    expect(submitted.ok).toBe(true)
+    expect(await signedIn.query(api.cms.formSubmissions.listForAdmin, {})).toHaveLength(2)
+  } else {
+    expect(submitted).toEqual({ ok: false, throttled: false, kind: "unavailable" })
+    expect(await rows()).toEqual(before)
+  }
+  const whileOff = await rows()
+  await toggle(true)
+  expect(await rows()).toEqual(whileOff)
+  const state = await t.run((ctx) => ctx.db.query("cmsModuleState").unique())
+  const enabled = state!.enabledModules.map((m) => m.moduleId)
+  if (moduleId === "email") expect(enabled).toEqual(["email"])
+  if (moduleId === "inbox") { expect(enabled).toContain("email"); expect(enabled).not.toContain("form") }
+  if (moduleId === "form") expect(enabled).toEqual(expect.arrayContaining(["email", "inbox", "form", "resend"]))
+  if (moduleId === "email") {
+    const restore = [{ moduleId: "inbox", enabled: true }, { moduleId: "form", enabled: true }]
+    await signedIn.mutation(api.cms.modules.commit, { changes: restore, expectedConfigurationVersion: state!.configurationVersion })
+  }
+  if (moduleId === "inbox") {
+    await signedIn.mutation(api.cms.modules.commit, { changes: [{ moduleId: "form", enabled: true }], expectedConfigurationVersion: state!.configurationVersion })
+  }
+  const listed = await signedIn.query(api.cms.formSubmissions.listForAdmin, {})
+  expect(listed.map((row) => row._id).sort()).toEqual(whileOff.submissions.map((row) => row._id).sort())
+  expect((await submit()).ok).toBe(true)
 })

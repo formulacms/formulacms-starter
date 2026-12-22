@@ -30,7 +30,7 @@
  *     Plan 028 §C1/C2 decision #6: a non-empty prefix acts as a virtual root,
  *     so this type opts OUT of `parentId` hierarchy.
  *   - Empty `pathPrefix` → `/<ancestry?>/<slug>`, honoring the parent chain
- *     (today's behavior for `page` / `landing-page` / `post`).
+ *     (today's behavior for `page` / `post`).
  *
  * The functions accept an optional `defs` parameter so tests can pass a
  * synthetic registry (a real non-empty prefix + a real non-routable type) to
@@ -181,7 +181,8 @@ export function buildLocaleRelativePath(
     // Non-empty prefix = virtual root; skip ancestry (plan 028 decision #6).
     return `/${prefix}/${args.slug}`
   }
-  const anc = args.ancestry || ""
+  // The Home page's address is "/". A page under it is "/slug", never "//slug".
+  const anc = args.ancestry === "/" ? "" : args.ancestry || ""
   return anc ? `${anc}/${args.slug}` : `/${args.slug}`
 }
 
@@ -196,7 +197,7 @@ export function buildLocaleRelativePath(
  *   - No non-empty prefix match → null. The caller falls through to the
  *     root-mount slug lookup, where the type is decided by the doc's stored
  *     `pageType`, not by the URL. Multiple descriptors share the empty
- *     prefix today (page / landing-page / post all at `""`), so the URL alone
+ *     prefix today (page / post all at `""`), so the URL alone
  *     cannot identify the type — that ambiguity is intentional, and the
  *     global slug-uniqueness invariant guarantees at most one matching doc.
  */
@@ -235,11 +236,11 @@ export function resolveContentTypeByPath(
  * `og:type` values the public renderer emits.
  *
  * Descriptor override: `descriptor.seo?.schemaOrgType` / `descriptor.seo?.ogType`.
- * Defaults: `WebPage` / `website`. Post opts in to `Article` / `article`.
+ * Defaults: `WebPage` / `website`.
  *
- * Kept as a helper so consumers (json-ld.tsx, generateMetadata) never do
- * `pageType === "post"` and future descriptors can declare their own type
- * (C5 will add author → `Person`/`profile` here, not by branching on strings).
+ * Kept as a helper so consumers (json-ld.tsx, generateMetadata) never branch
+ * on a type slug; each descriptor declares its own schema.org and Open Graph
+ * type.
  */
 export type OgType = NonNullable<
   NonNullable<ContentTypeDescriptor["seo"]>["ogType"]
@@ -306,4 +307,22 @@ export function slugify(text: string): string {
   // Titles with no ASCII letters (Cyrillic, CJK, …) get a stable `page-<hash>`
   // address instead of an empty one; see `slugFallbackForTitle`.
   return withSlugFallback(text, generated)
+}
+
+/** Save-only cleanup; an unchanged identifier is historical data, not input. */
+export function normalizePageSlugForSave(
+  slug: string,
+  intent: "typed" | "generated",
+  storedSlug?: string
+): string {
+  if (slug === storedSlug) return storedSlug
+  const normalized = slugify(slug)
+  if (
+    intent === "typed" &&
+    normalized &&
+    normalized === slugFallbackForTitle(slug)
+  ) {
+    return slug.trim().toLowerCase().replace(/\s+/g, "-")
+  }
+  return normalized
 }

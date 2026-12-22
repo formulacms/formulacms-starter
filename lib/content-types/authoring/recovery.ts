@@ -6,6 +6,7 @@ import { rootFile } from "../../blocks/authoring/paths"
 import { writeFileAtomically } from "../../factories/atomic-write"
 import { withFileRollback } from "../../factories/file-rollback"
 import { LOCAL_STATE_DIRECTORY } from "../../local-state/directory"
+import { missingSiteContentTypeDirectories, removeEmptySiteContentTypeDirectory } from "../../site/paths"
 
 /**
  * The recovery record of `pnpm content-type:new` (ADR-0059 amendment (8)).
@@ -42,10 +43,13 @@ export type CreationRecord = {
   type: string
   startedAt: string
   files: CreationRecordFile[]
+  /** Absent on older records. Only folders missing before this run. */
+  createdDirectories?: string[]
 }
 
 export type RecoveryResult = {
   type: string
+  removed: string[]
   restored: string[]
   kept: string[]
   /** Leftover `writeFileAtomically` temp files deleted beside recorded paths. */
@@ -125,6 +129,8 @@ function isRecord(value: unknown): value is CreationRecord {
   const record = value as CreationRecord | null
   return (
     typeof record?.type === "string" &&
+    (record.createdDirectories === undefined ||
+      (Array.isArray(record.createdDirectories) && record.createdDirectories.every((path) => typeof path === "string"))) &&
     Array.isArray(record.files) &&
     record.files.every(
       (file) =>
@@ -182,6 +188,7 @@ export async function recoverContentTypeCreation(
   if (!record) return null
   const result: RecoveryResult = {
     type: record.type,
+    removed: [],
     restored: [],
     kept: [],
     temporaryFilesRemoved: 0,
@@ -193,12 +200,19 @@ export async function recoverContentTypeCreation(
     const prior = decodePrior(file.prior)
     if (sameBytes(current, prior)) continue
     if (current !== null && sha256(current) === file.writtenSha256) {
-      if (prior === null) await unlink(target)
-      else await writeFileAtomically(target, prior)
-      result.restored.push(file.path)
+      if (prior === null) {
+        await unlink(target)
+        result.removed.push(file.path)
+      } else {
+        await writeFileAtomically(target, prior)
+        result.restored.push(file.path)
+      }
     } else {
       result.kept.push(file.path)
     }
+  }
+  for (const directory of [...(record.createdDirectories ?? [])].reverse()) {
+    removeEmptySiteContentTypeDirectory(root, directory)
   }
   if (result.kept.length === 0) await unlink(join(root, CREATION_RECORD_PATH))
   return result
@@ -214,17 +228,19 @@ export function recoveryReport(result: RecoveryResult): {
     temporary > 0
       ? ` Removed ${temporary} leftover temporary ${temporary === 1 ? "file" : "files"}.`
       : ""
+  const removed = result.removed.length
+  const restored = result.restored.length
+  const actions = `${removed} ${removed === 1 ? "file" : "files"} removed, ${restored} ${restored === 1 ? "file" : "files"} restored`
   if (result.kept.length === 0) {
-    const count = result.restored.length
     return {
       ok: true,
-      text: `Removed the half-created content type "${result.type}" (${count} ${count === 1 ? "file" : "files"} restored).${temporaryText} You can run pnpm content-type:new again.`,
+      text: `Removed the half-created content type "${result.type}" (${actions}).${temporaryText} You can run pnpm content-type:new again.`,
     }
   }
   return {
     ok: false,
     text: [
-      `Could not remove the half-created content type "${result.type}" completely.${temporaryText}`,
+      `Could not remove the half-created content type "${result.type}" completely (${actions}).${temporaryText}`,
       ...result.kept.map(
         (path) => `  ${path} (changed after the interrupted run)`
       ),
@@ -300,6 +316,7 @@ export async function writeFilesUnderCreationRecord(
     type: plan.type,
     startedAt: new Date().toISOString(),
     files: files.map(({ entry }) => entry),
+    createdDirectories: [...new Set(files.flatMap(({ path }) => missingSiteContentTypeDirectories(root, path)))],
   }
   await writeFileAtomically(
     rootFile(root, CREATION_RECORD_PATH),

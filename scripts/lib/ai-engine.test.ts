@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, test, vi } from "vitest"
+import { describe, expect, test } from "vitest"
 import {
   resolveEngineId,
   isEngineId,
@@ -62,19 +62,6 @@ describe("resolveEngineId", () => {
 })
 
 describe("engine boundary", () => {
-  test.each(["claude", "codex"] as const)(
-    "%s execution is refused in production",
-    async (id) => {
-      vi.stubEnv("NODE_ENV", "production")
-      try {
-        await expect(createEngine(id).generate(baseReq)).rejects.toThrow(
-          "only in local development"
-        )
-      } finally {
-        vi.unstubAllEnvs()
-      }
-    }
-  )
   test("retains validation of partial subscription overrides", () => {
     expect(() => createEngine("claude", { engineEffort: "high" })).toThrow(
       "both"

@@ -79,6 +79,8 @@ export default async function PageEditorPage({
       routeEnabledLocales={siteConfig.enabledLocales}
       {...(siteConfig.homePageId ? { routeHomePageId: siteConfig.homePageId } : {})}
       hasStaging={view.hasStaging}
+      draftLocales={view.draftLocales}
+      sharedPendingLocales={view.sharedPendingLocales}
       // The publishing state carries its own generations, not a staging token.
       stagingUpdatedAt={undefined}
       publication={view.publication}

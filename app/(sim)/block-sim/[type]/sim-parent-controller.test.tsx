@@ -1,12 +1,14 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, useLayoutEffect } from "react"
-import { fireEvent, render as testingRender, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 import { SIM_FRAME_CONNECTED, type SimFrameWindow } from "./sim-frame-bridge"
 import { installSimTestBridge } from "./sim-frame-test-support"
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: vi.fn(),
   undoSpacingBatchAction: vi.fn(),
 }))
@@ -79,7 +81,7 @@ test.each([true, false])(
       applied: 1,
       skipped: 0,
       results: [
-        { id: JSON.stringify(["loc", "all", "spacing:pt"]), status: "applied" },
+        { id: JSON.stringify(["loc", "desktop", "spacing:pt"]), status: "applied" },
       ],
       files: [],
       version: 1,
@@ -91,7 +93,7 @@ test.each([true, false])(
           loc: "new-loc",
           sourcePath: "jsx.0",
           sourceHash: "after",
-          sourceClassTokens: ["bg-surface", "pt-8"],
+          sourceClassTokens: ["bg-surface", "lg:[&&&]:pt-8"],
         },
       ],
       diffs: evidence
@@ -99,10 +101,10 @@ test.each([true, false])(
             {
               target: "loc",
               tag: "section",
-              scope: "all",
+              scope: "desktop",
               group: "spacing:pt",
               before: "bg-surface",
-              after: "bg-surface pt-8",
+              after: "bg-surface lg:[&&&]:pt-8",
             },
           ]
         : [],
@@ -112,7 +114,7 @@ test.each([true, false])(
       error: "test stops after observing the request",
     })
     render(
-      <VisualTweakProvider type="hero-agency" view="desktop">
+      <VisualTweakProvider type="hero" view="desktop">
         <SavedAbsenceHarness />
       </VisualTweakProvider>
     )
@@ -133,9 +135,9 @@ test.each([true, false])(
           {
             kind: "class.remove",
             target: "new-loc",
-            expected: "pt-8",
+            expected: "lg:[&&&]:pt-8",
             sourceHash: "after",
-            scope: "all",
+            scope: "desktop",
             group: "spacing:pt",
             postcondition: { kind: "class-absent" },
           },
@@ -145,7 +147,7 @@ test.each([true, false])(
     } else {
       expect(save).toHaveBeenCalledTimes(1)
       expect(screen.getByLabelText("Blocked batch")).toHaveTextContent(
-        "diff evidence"
+        "This unsaved change no longer matches the block."
       )
     }
   }
@@ -153,7 +155,7 @@ test.each([true, false])(
 test("parent keyboard and beforeinput share history, and operations require successful flush acknowledgement", blockProfile([]), () => {
   window.sessionStorage.clear()
   render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <Harness />
     </VisualTweakProvider>
   )
@@ -193,7 +195,7 @@ test("parent accepts only current editor revisions and sample undo never calls a
   const { applySpacingBatchAction, undoSpacingBatchAction } =
     await import("./read-renderer-source")
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero-agency"))
+  bridge.fields = sampleFields(createSampleBlock("hero"))
   bridge.editorSessionId = () => "active"
   let callbacks: import("./sim-frame-bridge").SimFrameCallbacks | null = null
   bridge.connect = vi.fn((sessionId, next) => {
@@ -203,7 +205,7 @@ test("parent accepts only current editor revisions and sample undo never calls a
   vi.clearAllMocks()
   window.sessionStorage.clear()
   render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <SampleHarness />
     </VisualTweakProvider>
   )
@@ -257,18 +259,19 @@ test("parent accepts only current editor revisions and sample undo never calls a
   expect(applySpacingBatchAction).not.toHaveBeenCalled()
   expect(undoSpacingBatchAction).not.toHaveBeenCalled()
 })
-test("an unresolved stored draft remains visible and persisted while actual Save and preview fail closed", blockProfile([]), async () => {
-  const { VisualTweakSaveBar } = await import("./block-tweak-inspector")
+test.each(["en", "fr"] as const)("an unresolved stored draft stays persisted and offers Discard in %s", blockProfile([]), async (locale) => {
+  window.history.replaceState(null, "", `/admin/blocks/recovery-${crypto.randomUUID()}`)
+  const { VisualTweakSaveBar, VisualTweakStatus } = await import("./block-tweak-inspector")
   const { BLOCK_REAPPLY_EVENT } = await import("./block-preview")
   const { applySpacingBatchAction } = await import("./read-renderer-source")
   vi.clearAllMocks()
   const stored = {
-    all: { loc: { pt: { target, suffix: "8", valueRem: 2 } } },
-    "below-sm": {},
-    "sm-and-up": {},
+    desktop: { loc: { pt: { target, suffix: "8", valueRem: 2 } } },
+    "mobile": {},
+    "tablet": {},
   }
   window.sessionStorage.setItem(
-    "nextcms:vt-batch:hero-agency",
+    "nextcms:vt-batch:hero",
     JSON.stringify(stored)
   )
   const reapply: unknown[] = []
@@ -277,33 +280,36 @@ test("an unresolved stored draft remains visible and persisted while actual Save
   window.addEventListener(BLOCK_REAPPLY_EVENT, listener)
   const bridge = installSimTestBridge(window)
   bridge.targets = [{ ...target, sourcePath: "jsx.0", sourceHash: "different" }]
+  const previousLocale = document.documentElement.lang
+  document.documentElement.lang = locale
+  const fr = locale === "fr"
   try {
     render(
-      <VisualTweakProvider type="hero-agency" view="desktop">
-        <VisualTweakSaveBar compact />
-      </VisualTweakProvider>
+      <VisualTweakProvider type="hero" view="desktop">
+        <VisualTweakSaveBar /><VisualTweakStatus />
+      </VisualTweakProvider>,
+      locale
     )
     act(() =>
       window.dispatchEvent(
         new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })
       )
     )
-    fireEvent.click(
-      screen.getByRole("button", { name: "Review appearance changes" })
-    )
+    fireEvent.click(screen.getByRole("button", { name: fr ? "Conserver" : "Keep" }))
     expect(
-      screen.getByRole("button", { name: "Save appearance changes" })
+      screen.getByRole("button", { name: fr ? "Enregistrer les modifications de l’apparence" : "Save appearance changes" })
     ).toBeDisabled()
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /saved draft cannot be matched/i
-    )
+    const message = fr
+      ? "Cette modification non enregistrée ne correspond plus au bloc. Abandonnez-la, puis refaites la modification."
+      : "This unsaved change no longer matches the block. Discard it, then make the change again."
+    expect(within(screen.getByRole("status")).getByText(message)).toBeVisible()
     fireEvent.keyDown(document.body, { key: "s", ctrlKey: true })
     expect(applySpacingBatchAction).not.toHaveBeenCalled()
     expect(reapply).toEqual(reapply.map(() => []))
     const persisted = JSON.parse(
-      window.sessionStorage.getItem("nextcms:vt-batch:hero-agency")!
+      window.sessionStorage.getItem("nextcms:vt-batch:hero")!
     )
-    expect(Object.values(persisted.all)).toEqual([
+    expect(Object.values(persisted.desktop)).toEqual([
       expect.objectContaining({
         pt: expect.objectContaining({
           suffix: "8",
@@ -312,62 +318,15 @@ test("an unresolved stored draft remains visible and persisted while actual Save
         }),
       }),
     ])
+    const discard = fr ? "Abandonner" : "Discard"
+    fireEvent.click(screen.getByRole("button", { name: discard }))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: discard }))
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    expect(window.sessionStorage.getItem("nextcms:vt-batch:hero")).toBeNull()
   } finally {
+    document.documentElement.lang = previousLocale
     window.removeEventListener(BLOCK_REAPPLY_EVENT, listener)
   }
-})
-
-function ResetMarkerHarness() {
-  const state = useVisualTweak()
-  return (
-    <>
-      <button onClick={state.resetSamples}>Reset marker</button>
-      <button onClick={() => state.setPreset("french")}>Preset marker</button>
-      <button onClick={state.undo}>Undo marker</button>
-      <button onClick={state.redo}>Redo marker</button>
-      <button onClick={state.discard}>Discard marker</button>
-    </>
-  )
-}
-test("provider maps Reset-only monotonic marker and other replays do not advance it", blockProfile([]), async () => {
-  window.sessionStorage.clear()
-  window.localStorage.clear()
-  const bridge = installSimTestBridge(window)
-  const { sampleFields } = await import("./sim-sample-state")
-  const { createSampleBlock } = await import("@/lib/blocks/sample")
-  bridge.fields = sampleFields(createSampleBlock("hero-agency"))
-  bridge.connect = (session) => {
-    bridge.sessionId = session
-  }
-  const replace = vi.fn(() => true)
-  bridge.replace = replace
-  render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
-      <ResetMarkerHarness />
-    </VisualTweakProvider>
-  )
-  act(() =>
-    window.dispatchEvent(
-      new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })
-    )
-  )
-  const latest = () =>
-    (
-      replace.mock.calls as unknown as [
-        import("./sim-frame-bridge").SimFrameInput,
-      ][]
-    ).at(-1)?.[0]
-  await waitFor(() => expect(latest()?.reset).toBe(0))
-  fireEvent.click(screen.getByText("Preset marker"))
-  expect(latest()?.reset).toBe(0)
-  fireEvent.click(screen.getByText("Reset marker"))
-  expect(latest()?.reset).toBe(1)
-  for (const label of ["Undo marker", "Redo marker", "Discard marker"]) {
-    fireEvent.click(screen.getByText(label))
-    expect(latest()?.reset).toBe(1)
-  }
-  fireEvent.click(screen.getByText("Reset marker"))
-  expect(latest()?.reset).toBe(2)
 })
 
 /** Actual provider/listener/bridge queue, including accepted synchronous flush edits. */
@@ -377,7 +336,7 @@ async function orderingHarness() {
   const { sampleFields } = await import("./sim-sample-state")
   const { createSampleBlock } = await import("@/lib/blocks/sample")
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero-agency"))
+  bridge.fields = sampleFields(createSampleBlock("hero"))
   bridge.editorSessionId = () => "ordering-active"
   let callbacks: import("./sim-frame-bridge").SimFrameCallbacks | null = null
   bridge.connect = (session, next) => {
@@ -410,7 +369,7 @@ async function orderingHarness() {
     )
   }
   render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <OrderingHarness onValue={captureValue} />
     </VisualTweakProvider>
   )
@@ -607,10 +566,10 @@ test("beforeinput retains flush-first queued Undo and refused-flush default owne
   expect(h.replace).toHaveBeenCalledTimes(calls)
 })
 
-function render(ui: Parameters<typeof testingRender>[0]) {
+function render(ui: Parameters<typeof testingRender>[0], locale = "en") {
   return testingRender(ui, {
     wrapper: ({ children }) => (
-      <NextIntlClientProvider locale="en" messages={englishMessages}>
+      <NextIntlClientProvider locale={locale} messages={englishMessages}>
         {children}
       </NextIntlClientProvider>
     ),

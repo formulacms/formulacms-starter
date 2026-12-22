@@ -30,6 +30,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Page, PrePublishChecklist } from "./page-editor/lib/types"
+const NO_MOVES = { pages: [], total: 0 }
 
 // F09b: during a content replacement the owner writes the new-language version
 // of a page in the editor. Saves go through the target-draft commands; nothing
@@ -85,13 +86,14 @@ function mutation(name: string) {
   return fn
 }
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) =>
     mutation(getFunctionName(reference as never)),
   useQuery: (reference: unknown, args: unknown) => {
     const name = getFunctionName(reference as never)
+    if (name === "cms/publication:getChildMoveFailure") return null
     mocks.queries.push({ name, args })
     if (name === "cms/owner:getOwnerSession") {
       return { ownerId: "owner-1", role: "admin" }
@@ -171,22 +173,24 @@ vi.mock("@/components/admin/command-palette", () => ({
 vi.mock("./content-type-fields-panel", () => ({
   ContentTypeFieldsPanel: () => null,
 }))
-vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => null }))
-vi.mock("./page-editor/components/settings-panel", () => ({
-  SettingsPanel: ({
-    tags,
-    onTagsChange,
+// The social image is the one shared value a Page has (ADR-0037 amendment,
+// 2026-11-17), so it stands in for every shared field here.
+vi.mock("./page-editor/components/seo-panel", () => ({
+  SeoPanel: ({
+    seoOgImage,
+    onSeoOgImageChange,
   }: Parameters<
-    typeof import("./page-editor/components/settings-panel").SettingsPanel
+    typeof import("./page-editor/components/seo-panel").SeoPanel
   >[0]) => (
     <input
-      aria-label="Synthetic shared tags"
-      value={tags.join(",")}
-      onChange={(event) =>
-        onTagsChange(event.target.value ? event.target.value.split(",") : [])
-      }
+      aria-label="Synthetic shared image"
+      value={seoOgImage}
+      onChange={(event) => onSeoOgImageChange(event.target.value)}
     />
   ),
+}))
+vi.mock("./page-editor/components/settings-panel", () => ({
+  SettingsPanel: () => null,
 }))
 vi.mock("./page-editor/components/blocks-panel", () => ({
   BlocksPanel: () => null,
@@ -216,7 +220,6 @@ function page(
     createdAt: 100,
     updatedAt: 100,
     content,
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -263,6 +266,7 @@ describe("PageEditor new-language version during a replacement", () => {
     mocks.retainedTargetRemedy = null
     mocks.freshChecklist = { canPublish: true, blockers: [], warnings: [] }
     mocks.convex.query.mockImplementation(async (reference?: unknown) => {
+      if (getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves") return NO_MOVES
       return getFunctionName(reference as never) ===
         "cms/pages:getPrePublishChecklist"
         ? mocks.freshChecklist
@@ -272,15 +276,14 @@ describe("PageEditor new-language version during a replacement", () => {
     window.sessionStorage.clear()
   })
 
-  // Tags are a shared field only blog posts declare.
   function stageTargetAndShared() {
-    renderTargetEditor("post")
+    renderTargetEditor()
     const title = screen.getByLabelText("Heading")
     fireEvent.change(title, { target: { value: "À propos" } })
-    fireEvent.click(screen.getByTitle("Settings"))
-    const tags = screen.getByLabelText("Synthetic shared tags")
-    fireEvent.change(tags, { target: { value: "synthetic-topic" } })
-    return { title, tags }
+    fireEvent.click(screen.getByTitle("SEO"))
+    const image = screen.getByLabelText("Synthetic shared image")
+    fireEvent.change(image, { target: { value: "/synthetic.png" } })
+    return { title, image }
   }
 
   function expectTargetWritesOnly() {
@@ -297,13 +300,13 @@ describe("PageEditor new-language version during a replacement", () => {
     sharedSave
       .mockRejectedValueOnce(new Error("Synthetic shared write failure"))
       .mockResolvedValueOnce({ generation: 5, updatedAt: 109 })
-    const { title, tags } = stageTargetAndShared()
+    const { title, image } = stageTargetAndShared()
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(toast.success).not.toHaveBeenCalled()
     expect(title).toHaveValue("À propos")
-    expect(tags).toHaveValue("synthetic-topic")
+    expect(image).toHaveValue("/synthetic.png")
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
     )
@@ -313,7 +316,7 @@ describe("PageEditor new-language version during a replacement", () => {
       expectedLifecycleGeneration: 3,
     })
     expect(sharedSave.mock.calls[0]![0]).toMatchObject({
-      tags: ["synthetic-topic"],
+      seo: { ogImage: "/synthetic.png" },
       expectedSharedDraftGeneration: 4,
       expectedLifecycleGeneration: 3,
     })
@@ -328,7 +331,7 @@ describe("PageEditor new-language version during a replacement", () => {
       draft: { localized: { title: "À propos" } },
     })
     expect(sharedSave.mock.calls[1]![0]).toMatchObject({
-      tags: ["synthetic-topic"],
+      seo: { ogImage: "/synthetic.png" },
       expectedSharedDraftGeneration: 4,
     })
     await waitFor(() =>
@@ -344,14 +347,14 @@ describe("PageEditor new-language version during a replacement", () => {
       .mockResolvedValueOnce({ generation: 1, updatedAt: 101 })
     const sharedSave = mutation("cms/publication:saveSharedDraft")
     sharedSave.mockResolvedValueOnce({ generation: 5, updatedAt: 102 })
-    const { title, tags } = stageTargetAndShared()
+    const { title, image } = stageTargetAndShared()
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(sharedSave).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
     expect(title).toHaveValue("À propos")
-    expect(tags).toHaveValue("synthetic-topic")
+    expect(image).toHaveValue("/synthetic.png")
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
     )
@@ -363,7 +366,7 @@ describe("PageEditor new-language version during a replacement", () => {
     for (const [args] of localeSave.mock.calls)
       expect(args).toMatchObject({ locale: "fr", expectedDraftGeneration: 0 })
     expect(sharedSave.mock.calls[0]![0]).toMatchObject({
-      tags: ["synthetic-topic"],
+      seo: { ogImage: "/synthetic.png" },
       expectedSharedDraftGeneration: 4,
     })
     expectTargetWritesOnly()
@@ -385,19 +388,19 @@ describe("PageEditor new-language version during a replacement", () => {
     sharedSave
       .mockReturnValueOnce(pendingShared)
       .mockResolvedValueOnce({ generation: 5, updatedAt: 109 })
-    const { title, tags } = stageTargetAndShared()
+    const { title, image } = stageTargetAndShared()
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(sharedSave).toHaveBeenCalledOnce())
     expect(title).toBeEnabled()
-    expect(tags).toBeEnabled()
+    expect(image).toBeEnabled()
     fireEvent.change(title, { target: { value: "Une saisie plus récente" } })
-    fireEvent.change(tags, { target: { value: "newer-topic" } })
+    fireEvent.change(image, { target: { value: "/newer.png" } })
     rejectShared(new Error("Synthetic delayed shared write failure"))
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(toast.success).not.toHaveBeenCalled()
     expect(title).toHaveValue("Une saisie plus récente")
-    expect(tags).toHaveValue("newer-topic")
+    expect(image).toHaveValue("/newer.png")
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
     )
@@ -410,7 +413,7 @@ describe("PageEditor new-language version during a replacement", () => {
       draft: { localized: { title: "Une saisie plus récente" } },
     })
     expect(sharedSave.mock.calls[1]![0]).toMatchObject({
-      tags: ["newer-topic"],
+      seo: { ogImage: "/newer.png" },
       expectedSharedDraftGeneration: 4,
     })
     expectTargetWritesOnly()
@@ -498,7 +501,7 @@ describe("PageEditor new-language version during a replacement", () => {
   test("offers no publish, schedule, preview or language tabs, and says the version is private", () => {
     renderTargetEditor()
 
-    for (const name of ["Publish", "Publish changes", "Preview", "Unpublish"]) {
+    for (const name of ["Publish", "Preview", "Unpublish"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
     }
     expect(
@@ -522,6 +525,9 @@ describe("PageEditor new-language version during a replacement", () => {
     ]) {
       expect(mocks.commandIds).not.toContain(id)
     }
+    expect(mocks.convex.query.mock.calls.some(([reference]) =>
+      getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves"
+    )).toBe(false)
     // The checklist refuses a language that is not switched on, so it is not asked.
     expect(
       mocks.queries.filter(
@@ -557,7 +563,7 @@ describe("PageEditor new-language version during a replacement", () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/same in every language/)).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Publish changes" })
+      screen.getByRole("button", { name: "Publish" })
     ).toBeInTheDocument()
   })
 
@@ -675,10 +681,34 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     mocks.convex.query.mockImplementation(async (reference?: unknown) =>
       getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
         ? mocks.freshChecklist
-        : []
+        : getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves"
+          ? NO_MOVES : []
     )
     window.localStorage.clear()
     window.sessionStorage.clear()
+  })
+
+  test("ordinary source publication during replacement previews and confirms child moves", async () => {
+    mocks.languageNotice = null
+    mocks.confirm.mockResolvedValue(true)
+    mocks.convex.query.mockImplementation(async (reference) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/pages:getPrePublishChecklist") return mocks.freshChecklist
+      if (name === "cms/publication:previewPublishedDescendantMoves")
+        return { pages: [{ pageId: "child", title: "Enfant", oldPath: "/old", newPath: "/new" }], total: 1 }
+      return []
+    })
+    renderSourceEditorWithStatus("draft")
+    fireEvent.click(screen.getByRole("button", { name: "Publier" }))
+    await waitFor(() => expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce())
+    expect(mocks.convex.query.mock.calls.some(([reference, args]) =>
+      getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves" &&
+      (args as { pageId: unknown; locale: string }).pageId === pageId &&
+      (args as { locale: string }).locale === "en"
+    )).toBe(true)
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining("Enfant"),
+    }))
   })
 
   test("checklist failure blocks republish while keeping the editor usable", () => {
@@ -686,7 +716,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     renderSourceEditorWithStatus("published")
 
     const publishButton = screen.getByRole("button", {
-      name: "Publier les modifications",
+      name: "Publier",
     })
     expect(publishButton).toBeDisabled()
     expect(publishButton).toHaveAttribute(
@@ -788,7 +818,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       target: { value: "About us" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
     expect(mutation("cms/publication:saveEditorDraft")).toHaveBeenCalledOnce()
@@ -830,7 +860,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       target: { value: "About us again" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledTimes(2)
@@ -849,7 +879,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       target: { value: "About us later" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(2))
     expect(mocks.confirm.mock.calls[1]![0]).toMatchObject({
@@ -860,7 +890,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
 
   describe("server refusal field parity", () => {
     installPublishRelationFixture()
-    test.each(publishBlockerParityCases)("$locale $kind equals readiness through the editor", blockProfile(["hero-with-image", "rich-text-body"]), async ({ locale, item, replacementWording }) => {
+    test.each(publishBlockerParityCases)("$locale $kind equals readiness through the editor", blockProfile(["hero", "rich-text"]), async ({ locale, item, replacementWording }) => {
       mutation("cms/publication:publishLocale").mockRejectedValueOnce(
         new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
       )
@@ -876,7 +906,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       const readiness = screen.getByTestId("readiness-reason").textContent
       expect(readiness).toContain(" › ")
       if (replacementWording) expect(readiness).toContain(replacementWording)
-      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier les modifications" : "Publish changes" }))
+      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier" : "Publish" }))
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith(readiness))
       expect(toast.success).not.toHaveBeenCalled()
     })
@@ -896,7 +926,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       )
       const readiness = screen.getByTestId("readiness-reason").textContent
       expect(readiness).toContain(targetTitle)
-      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier les modifications" : "Publish changes" }))
+      fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Publier" : "Publish" }))
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith(readiness))
     })
   })
@@ -914,7 +944,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     )
     renderSourceEditorInFrench()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -942,7 +972,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     ])
     renderSourceEditorInFrench()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce()
@@ -960,12 +990,12 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     mocks.confirm.mockResolvedValueOnce(false)
     renderSourceEditorInFrench()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
     expect(mutation("cms/publication:publishLocale")).not.toHaveBeenCalled()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce()
@@ -977,7 +1007,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       target: { value: "About us" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(3))
     expect(mocks.confirm.mock.calls[2]![0]).toMatchObject({
@@ -994,7 +1024,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     freshWarnings([{ ...SEO_WARNING, locales: ["en"] }])
     renderSourceEditorInFrench()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce()
@@ -1007,7 +1037,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       target: { value: "About us" },
     })
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() =>
       expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledTimes(2)
@@ -1070,7 +1100,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
     mocks.confirm.mockResolvedValueOnce(false)
     renderSourceEditorInFrench()
     fireEvent.click(
-      screen.getByRole("button", { name: "Publier les modifications" })
+      screen.getByRole("button", { name: "Publier" })
     )
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
     expect(mocks.confirm.mock.calls[0]![0]).toEqual({
@@ -1089,7 +1119,7 @@ describe("PageEditor effective-dictionary publish and language notices", () => {
       mocks.languageNotice = notice
       renderSourceEditorInFrench()
       fireEvent.click(
-        screen.getByRole("button", { name: "Publier les modifications" })
+        screen.getByRole("button", { name: "Publier" })
       )
       await waitFor(() =>
         expect(mutation("cms/publication:publishLocale")).toHaveBeenCalledOnce()

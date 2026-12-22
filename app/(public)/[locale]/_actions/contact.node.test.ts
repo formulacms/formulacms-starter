@@ -11,7 +11,8 @@ import schema from "@/convex/schema"
 import { rateLimiter } from "@/convex/lib/rateLimits"
 import { freshEmailProviderState } from "@/convex/lib/email/providerState"
 import { registerAuthComponents } from "@/test-utils/convexAuthFixtures"
-import { contactFormSchema, getContactFormCopy } from "@/lib/forms/contact"
+import { contactFormSchema } from "@/lib/forms/contact"
+import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { submitContactAction, type ContactFormState } from "./contact"
 
 const mocks = vi.hoisted(() => ({
@@ -185,7 +186,7 @@ describe("contact Server Action and registered backend composition", () => {
       await backend().run((ctx) => ctx.db.patch(authorityId, { version: index + 2, currentLocale, mode: disabled ? "single" : "multilingual", enabledLocales: disabled ? ["en"] : ["en", "fr"] }))
       const before = await backend().run((ctx) => ctx.db.query("formSubmissions").collect())
       const refused = await submitContactAction(INITIAL_STATE, contactData({ sourcePath: `/${locale}/contact`, sourceLocale: locale, email: "a@b" }))
-      expect(refused).toMatchObject({ status: "error", kind: "validation", fields: ["email"], message: getContactFormCopy(locale).formError })
+      expect(refused).toMatchObject({ status: "error", kind: "validation", fields: ["email"], message: getPublicMessages(locale).contactForm.formError })
       expect(await backend().run((ctx) => ctx.db.query("formSubmissions").collect())).toEqual(before)
       await expect(submitContactAction(INITIAL_STATE, contactData({ sourcePath: `/${locale}/contact`, sourceLocale: locale }))).resolves.toEqual({ status: "success" })
       const after = await backend().run((ctx) => ctx.db.query("formSubmissions").collect())
@@ -193,6 +194,11 @@ describe("contact Server Action and registered backend composition", () => {
       expect(after.at(-1)).toMatchObject({ sourcePath: `/${locale}/contact`, sourceLocale: locale })
     }
     expect(mocks.fetchMutation).toHaveBeenCalledTimes(3)
+  })
+
+  test.each(["fr", "es"])("validation refusal uses %s page language", async (locale) => {
+    const result = await submitContactAction(INITIAL_STATE, contactData({ sourceLocale: locale, name: "" }))
+    expect(result).toMatchObject({ status: "error", kind: "validation", fields: ["name"], message: getPublicMessages(locale).contactForm.formError })
   })
 
   test("untrusted forwarded headers sign the no-verified-address marker", async () => {

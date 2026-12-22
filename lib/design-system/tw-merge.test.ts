@@ -6,7 +6,6 @@ const conflicts = [
   ["text-display", "text-xl"],
   ["max-w-content", "max-w-4xl"],
   ["gap-stack", "gap-8"],
-  ["px-gutter", "px-4"],
 ] as const
 
 describe("mergeTailwindClasses", () => {

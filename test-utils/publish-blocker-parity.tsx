@@ -6,19 +6,19 @@ import type { PrePublishChecklistItem } from "@/components/admin/page-editor/lib
 
 /** No installed block declares a relation: use the existing descriptor-fixture seam. */
 export function installPublishRelationFixture() {
-  const original = blockDefs["hero-with-image"]
-  const installed = installedBlockDefs["hero-with-image"]
+  const original = blockDefs["hero"]
+  const installed = installedBlockDefs["hero"]
   beforeEach(() => {
     const definition = { ...original, primary: group({
       ...original.primary.config.fields,
       related: relation({ pageTypes: ["page"] }),
     }) }
-    Reflect.set(blockDefs, "hero-with-image", definition)
-    Reflect.set(installedBlockDefs, "hero-with-image", definition)
+    Reflect.set(blockDefs, "hero", definition)
+    Reflect.set(installedBlockDefs, "hero", definition)
   })
   afterEach(() => {
-    Reflect.set(blockDefs, "hero-with-image", original)
-    Reflect.set(installedBlockDefs, "hero-with-image", installed)
+    Reflect.set(blockDefs, "hero", original)
+    Reflect.set(installedBlockDefs, "hero", installed)
   })
 }
 
@@ -35,12 +35,12 @@ export const publishBlockerParityCases = (["en", "fr"] as const).flatMap((locale
     locale,
     kind,
     replacementWording: "variant" in params && params.variant === "image"
-      ? locale === "fr" ? "remplacez l’image provisoire." : "replace the placeholder image."
+      ? locale === "fr" ? "ajoutez une image." : "add an image."
       : null,
     item: {
       code: "missing_required_block_field", severity: "blocker", message: "",
-      locales: [locale], field: `content.${locale}.blocks.${kind === "rich-text-image" ? "rich-text-body" : "hero-with-image"}.${path}`,
-      params: { blockType: kind === "rich-text-image" ? "rich-text-body" : "hero-with-image", blockId: kind === "rich-text-image" ? "rich-2" : "hero-2", fieldName, ...params },
+      locales: [locale], field: `content.${locale}.blocks.${kind === "rich-text-image" ? "rich-text" : "hero"}.${path}`,
+      params: { blockType: kind === "rich-text-image" ? "rich-text" : "hero", blockId: kind === "rich-text-image" ? "rich-2" : "hero-2", fieldName, ...params },
     } satisfies PrePublishChecklistItem,
   }))
 )

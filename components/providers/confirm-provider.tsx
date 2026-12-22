@@ -45,6 +45,10 @@ type ConfirmOptions = {
   filled?: boolean;
   /** Shown before the confirm button's text (e.g. a trash icon). */
   icon?: React.ReactNode;
+  /** Focus goes back here when the question is cancelled (Cancel, Escape,
+   *  outside click). Set it when the action came from a menu that has
+   *  closed by then, so focus does not fall to the page (WCAG 2.4.3). */
+  returnFocusTo?: HTMLElement;
 };
 
 type PromptOptions = {
@@ -95,6 +99,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const resolverRef = useRef<((result: boolean | string | null) => void) | null>(
     null,
   );
+  /** True once the open question was confirmed; a confirm keeps Radix focus. */
+  const confirmedRef = useRef(false);
   /** Pointer to the dialog's input/textarea so a preset click can autoselect
    *  the first `{placeholder}` token in the just-filled body. */
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
@@ -107,6 +113,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   function confirm(options: ConfirmOptions) {
     return new Promise<boolean>((resolve) => {
       resolverRef.current = (r) => resolve(r as boolean);
+      confirmedRef.current = false;
       setValue("");
       setActivePresetId(null);
       setPending({ mode: "confirm", options });
@@ -172,6 +179,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
       if (!trimmed && !pending.options.allowEmpty) return;
       settle(trimmed);
     } else {
+      confirmedRef.current = true;
       settle(true);
     }
     setPending(null);
@@ -190,11 +198,20 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         {pending && opts && (
           <DialogContent
             showCloseButton={false}
-            className="sm:max-w-sm"
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm"
             // When a description is present Radix auto-wires aria-describedby to
             // it; when absent, set it to undefined explicitly so Radix doesn't
             // warn about a missing description (the title is sufficient).
             {...(opts.description ? {} : { "aria-describedby": undefined })}
+            onCloseAutoFocus={(event) => {
+              const target =
+                pending.mode === "confirm"
+                  ? pending.options.returnFocusTo
+                  : undefined;
+              if (confirmedRef.current || !target?.isConnected) return;
+              event.preventDefault();
+              target.focus();
+            }}
           >
             <form
               onSubmit={(e) => {
@@ -205,7 +222,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
               <DialogHeader>
                 <DialogTitle>{opts.title}</DialogTitle>
                 {opts.description && (
-                  <DialogDescription className="whitespace-pre-line">
+                  <DialogDescription className="max-h-[50dvh] overflow-y-auto whitespace-pre-line">
                     {opts.description}
                   </DialogDescription>
                 )}

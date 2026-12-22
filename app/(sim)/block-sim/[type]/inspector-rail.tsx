@@ -1,9 +1,10 @@
 "use client"
 
-import { ArrowUpToLine, Code2, MousePointer2, Repeat2 } from "lucide-react"
+import { useLocale } from "next-intl"
+import { ArrowUpToLine, MousePointer2, Repeat2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import type { CanvasScale, ScaleMode } from "./canvas-scale"
+import type { CanvasScale } from "./canvas-scale"
 import { BLOCK_HIGHLIGHT_EVENT, type TargetInfo } from "./block-preview"
 import { BlockTweakInspector } from "./block-tweak-inspector"
 import type { ToolbarSpacingAxis } from "./block-tweak-toolbar-types"
@@ -13,7 +14,6 @@ export function InspectorRail({
   target,
   onPreview,
   onClose,
-  onCode,
   embedded = false,
   showHeader = true,
 }: {
@@ -26,16 +26,14 @@ export function InspectorRail({
     scope: TweakScope
   ) => void
   onClose: () => void
-  onCode?: () => void
-  canvasMode: ScaleMode
   canvasScale: CanvasScale
   showSource: boolean
   referenceAvailable?: boolean
-  onCanvasModeChange: (mode: ScaleMode) => void
   onShowSourceChange: (show: boolean) => void
   embedded?: boolean
   showHeader?: boolean
 }) {
+  const fr = useLocale() === "fr"
   return (
     <div
       className={cn(
@@ -53,8 +51,8 @@ export function InspectorRail({
               {target.templateWide && (
                 <span
                   role="img"
-                  aria-label="All repeated instances"
-                  title="All repeated instances"
+                  aria-label={fr ? "Tous les éléments répétés" : "All repeated instances"}
+                  title={fr ? "Tous les éléments répétés" : "All repeated instances"}
                 >
                   <Repeat2 className="size-4" />
                 </span>
@@ -62,8 +60,8 @@ export function InspectorRail({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Select parent"
-                title="Select parent"
+                aria-label={fr ? "Sélectionner le parent" : "Select parent"}
+                title={fr ? "Sélectionner le parent" : "Select parent"}
                 disabled={!target.parentLoc}
                 onClick={() =>
                   window.dispatchEvent(
@@ -74,15 +72,6 @@ export function InspectorRail({
                 }
               >
                 <ArrowUpToLine />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Code"
-                title="Code"
-                onClick={onCode}
-              >
-                <Code2 />
               </Button>
             </header>
           )}
@@ -96,7 +85,7 @@ export function InspectorRail({
       ) : (
         <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
           <MousePointer2 className="size-5" />
-          <span>Nothing selected</span>
+          <span>{fr ? "Aucune sélection" : "Nothing selected"}</span>
         </div>
       )}
     </div>

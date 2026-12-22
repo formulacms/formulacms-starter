@@ -5,8 +5,9 @@ import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
 
 function ThemeProvider({
   children,
+  disableHotkey = false,
   ...props
-}: React.ComponentProps<typeof NextThemesProvider>) {
+}: React.ComponentProps<typeof NextThemesProvider> & { disableHotkey?: boolean }) {
   return (
     <NextThemesProvider
       attribute="class"
@@ -15,7 +16,7 @@ function ThemeProvider({
       disableTransitionOnChange
       {...props}
     >
-      <ThemeHotkey />
+      {!disableHotkey && <ThemeHotkey />}
       {children}
     </NextThemesProvider>
   )

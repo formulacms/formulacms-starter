@@ -1,0 +1,160 @@
+// components/slices/procedure-steps/index.tsx
+import type { ProcedureStepsSlice } from "@/convex/lib/slices";
+import { Clock, AlertTriangle } from "lucide-react";
+
+interface ProcedureStepsProps {
+    slice: ProcedureStepsSlice;
+}
+
+export default function ProcedureSteps({ slice }: ProcedureStepsProps) {
+    const { primary, items = [] } = slice;
+
+    const getStepTypeLabel = (type: string) => {
+        switch (type) {
+            case "exam": return "Examen";
+            case "pre_procedure": return "Préparation";
+            case "procedure": return "Intervention";
+            case "post_procedure": return "Post-opératoire";
+            case "recovery": return "Récupération";
+            case "followup": return "Suivi";
+            default: return type;
+        }
+    };
+
+    return (
+        <section className="py-24 lg:py-32 px-4 lg:px-12 bg-card" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <div className="container max-w-5xl mx-auto">
+                {/* Header */}
+                <div className="mb-16 text-center">
+                    <span className="text-sm font-semibold text-secondary uppercase tracking-[0.15em] mb-4 block">
+                        Parcours Patient
+                    </span>
+                    {primary.title && (
+                        <h2 className="text-3xl sm:text-4xl lg:text-5xl font-display font-semibold text-primary leading-tight mb-4" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
+                            {primary.title}
+                        </h2>
+                    )}
+                    {primary.subtitle && (
+                        <div
+                            className="prose prose-lg max-w-2xl mx-auto text-muted-foreground [&_p]:leading-relaxed"
+                            dangerouslySetInnerHTML={{ __html: primary.subtitle }}
+                        />
+                    )}
+                </div>
+
+                {/* Steps Timeline */}
+                {items.length > 0 && (
+                    <div className="relative">
+                        {/* Vertical line */}
+                        <div className="absolute left-8 lg:left-1/2 lg:-translate-x-px top-0 bottom-0 w-0.5 bg-linear-to-b from-secondary/20 via-secondary/40 to-secondary/20" />
+
+                        <div className="space-y-12">
+                            {items.map((step, index) => {
+                                const isEven = index % 2 === 0;
+                                return (
+                                    <div key={index} className="relative flex gap-6 lg:gap-12">
+                                        {/* Desktop: Alternating layout */}
+                                        <div className={`hidden lg:block lg:w-1/2 ${isEven ? "lg:pr-12" : "lg:order-2 lg:pl-12"}`}>
+                                            <StepContent
+                                                step={step}
+                                                index={index}
+                                                getStepTypeLabel={getStepTypeLabel}
+                                                isEven={isEven}
+                                            />
+                                        </div>
+
+                                        {/* Step Number Circle */}
+                                        <div className="relative z-10 shrink-0 w-16 h-16 lg:absolute lg:left-1/2 lg:-translate-x-1/2 rounded-full bg-card border-2 border-secondary flex items-center justify-center shadow-lg">
+                                            <span className="text-xl font-display font-semibold text-secondary" dir="ltr">
+                                                {step.stepNumber || index + 1}
+                                            </span>
+                                        </div>
+
+                                        {/* Mobile: Always right side */}
+                                        <div className="flex-1 lg:hidden">
+                                            <StepContent
+                                                step={step}
+                                                index={index}
+                                                getStepTypeLabel={getStepTypeLabel}
+                                                isEven={false}
+                                            />
+                                        </div>
+
+                                        {/* Desktop: Placeholder for alternating */}
+                                        <div className={`hidden lg:block lg:w-1/2 ${isEven ? "lg:order-2" : ""}`} />
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+            </div>
+        </section>
+    );
+}
+
+interface StepContentProps {
+    step: {
+        stepType: string;
+        stepTitle: string;
+        description: string;
+        duration?: string;
+        keyPoints?: string[];
+        warningText?: string;
+    };
+    index: number;
+    getStepTypeLabel: (type: string) => string;
+    isEven: boolean;
+}
+
+function StepContent({ step, getStepTypeLabel }: StepContentProps) {
+    return (
+        <div className="bg-card rounded-2xl p-6 lg:p-8 border border-secondary/10 hover:border-secondary/30 transition-colors duration-300">
+            <div className="flex flex-wrap items-center gap-3 mb-4">
+                <span className="px-3 py-1.5 rounded-full text-xs font-semibold bg-secondary/10 text-secondary uppercase tracking-wider">
+                    {getStepTypeLabel(step.stepType)}
+                </span>
+                {step.duration && (
+                    <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <Clock className="w-4 h-4" />
+                        {step.duration}
+                    </span>
+                )}
+            </div>
+
+            <h3 className="text-xl lg:text-2xl font-display font-medium text-foreground mb-3" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
+                {step.stepTitle}
+            </h3>
+
+            <div
+                className="prose prose-sm max-w-none text-muted-foreground mb-4 [&_p]:leading-relaxed"
+                dangerouslySetInnerHTML={{ __html: step.description }}
+            />
+
+            {/* Key Points */}
+            {step.keyPoints && step.keyPoints.length > 0 && (
+                <ul className="space-y-2">
+                    {step.keyPoints.map((point, pointIdx) => (
+                        <li key={pointIdx} className="flex items-start gap-2 text-muted-foreground text-sm">
+                            <span
+                                className="mt-2 inline-block h-0 w-0 shrink-0 border-y-[4px] border-y-transparent border-l-[7px] border-l-secondary rtl:border-l-0 rtl:border-r-[7px] rtl:border-r-secondary"
+                                aria-hidden="true"
+                            />
+                            <span>{point}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            {/* Warning Text */}
+            {step.warningText && (
+                <div className="mt-4 p-4 bg-amber-50/50 border border-amber-200/50 rounded-xl">
+                    <p className="flex items-start gap-2 text-amber-800 text-sm">
+                        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                        <span>{step.warningText}</span>
+                    </p>
+                </div>
+            )}
+        </div>
+    );
+}

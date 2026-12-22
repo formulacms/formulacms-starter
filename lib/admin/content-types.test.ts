@@ -5,7 +5,6 @@ import {
   CONTENT_TYPES,
   contentTypeDefs,
   REGISTERED_CONTENT_TYPES,
-  isActiveContentType,
 } from "@/convex/lib/contentTypes"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
@@ -20,7 +19,7 @@ import {
 } from "./content-types"
 
 // A site curates which types it activates, so "the non-routable one" is not a
-// fixed slug. The engine has `testimonial`; a starter may activate none, in
+// fixed slug. A site may activate none, in
 // which case there is nothing for this rule to be wrong about.
 const nonRoutableType = CONTENT_TYPES.find(
   (type) => adminContentTypeDetail(type)?.routable === false
@@ -44,24 +43,6 @@ describe("admin content-type projections", () => {
       expect.arrayContaining([expect.objectContaining({ key: "title" })])
     )
     expect(page).not.toHaveProperty("sharedValidator")
-  })
-
-  test.runIf(isActiveContentType("author"))("projects the Author path prefix and public shared fields", () => {
-    const author = adminContentTypeDetail("author")
-    expect(author).toMatchObject({
-      type: "author",
-      routable: true,
-      pathPrefix: "authors",
-    })
-    expect(author?.sharedFields).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          key: "name",
-          exposure: "Shown on the site",
-        }),
-      ])
-    )
-    expect(author).not.toHaveProperty("sharedValidator")
   })
 
   test.skipIf(!nonRoutableType)(
@@ -89,12 +70,7 @@ describe("menu content-type option labels", () => {
   }
 
   test.each([
-    ["author", "Authors", "Auteurs"],
-    ["job", "Jobs", "Offres d’emploi"],
-    ["landing-page", "Landing pages", "Pages d’atterrissage"],
     ["page", "Pages", "Pages"],
-    ["post", "Posts", "Articles"],
-    ["testimonial", "Testimonials", "Témoignages"],
   ])("shipped type %s keeps its translated label", (type, english, french) => {
     const entry = { type, singular: "Ignored", plural: "Ignored" }
     const enOptions = en.menus.items.contentTypeOptions
@@ -158,5 +134,24 @@ describe("admin content-type message keys", () => {
       expect(adminContentTypeSingularMessageKey(type)).toBeNull()
       expect(adminContentTypePluralMessageKey(type)).toBeNull()
     }
+  })
+})
+
+describe("generated site content-type names", () => {
+  test("overrides only names for the selected language, with English fallback", async () => {
+    const { applySiteContentTypeLabels } = await import("./content-types")
+    const labels = {
+      event: { en: { singular: "Event", plural: "Events" }, fr: { singular: "Événement", plural: "Événements" } },
+      custom: { en: { singular: "Custom", plural: "Customs" } },
+    }
+    const french = applySiteContentTypeLabels(fr, "fr", labels)
+    const english = applySiteContentTypeLabels(en, "en", labels)
+    expect(Reflect.get(french.sidebar.contentType, "event")).toEqual(labels.event.fr)
+    expect(Reflect.get(french.sidebar.contentType, "custom")).toEqual(labels.custom.en)
+    expect(Reflect.get(english.sidebar.contentType, "event")).toEqual(labels.event.en)
+    expect(french.editor).toBe(fr.editor)
+    expect(french.sidebar.nav).toBe(fr.sidebar.nav)
+    expect(fr.sidebar.contentType).not.toHaveProperty("event")
+    expect(applySiteContentTypeLabels(fr, "fr")).toBe(fr)
   })
 })

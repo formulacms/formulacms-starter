@@ -3,7 +3,6 @@
 // lookup and the real sign-in status code; only the status command is replaced
 // (injected at its seam), so no `claude` or `codex` command runs.
 import { beforeEach, describe, expect, test, vi } from "vitest"
-import { AGENTS } from "@/convex/lib/agents/registry"
 
 const mocks = vi.hoisted(() => ({
   createEngine: vi.fn(),
@@ -88,7 +87,7 @@ describe("local tool run audit funding", () => {
     mocks.fetchAuthAction.mockResolvedValue({
       profile: "grounded-help",
       phase: "help-answer",
-      userPromptTemplate: AGENTS["help-assistant"].defaultUserPromptTemplate,
+      userPromptTemplate: "Current screen: {route}\n\nContext you may use to answer:\n{context}\n\nQuestion: {question}",
       brandVoice: null,
     })
     mocks.fetchAuthMutation.mockResolvedValue(null)

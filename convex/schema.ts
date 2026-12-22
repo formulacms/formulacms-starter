@@ -15,14 +15,8 @@ import {
   stagingSystemFields,
   systemPageFields,
 } from "./lib/pages/storageFields"
-// @content-type-codegen:schema-content-type-imports:start
-import { landingPageContentType } from "./lib/contentTypes/landingPage"
-import { pageContentType } from "./lib/contentTypes/page"
-import { postContentType } from "./lib/contentTypes/post"
-import { authorContentType } from "./lib/contentTypes/author"
-import { testimonialContentType } from "./lib/contentTypes/testimonial"
-import { jobContentType } from "./lib/contentTypes/job"
-// @content-type-codegen:schema-content-type-imports:end
+import { pagesTableValidator, pageStagingTableValidator } from "./lib/contentTypes/schemaArms.generated"
+export * from "./lib/contentTypes/schemaArms.generated"
 import { contentDraftInputValidator } from "./lib/contentTypes/inputShapes"
 import {
   armLocalizedContentValidator,
@@ -135,61 +129,6 @@ export const pageRevisionSharedFieldsValidator =
  * `authorId`, a `post` row cannot carry `roleTitle`, and neither can arrive
  * as an unexpected key at the storage boundary.
  */
-// @content-type-codegen:schema-live-arms:start
-export const landingPageArmFields = {
-  ...systemPageFields,
-  ...landingPageContentType.sharedValidator.fields,
-  pageType: v.literal("landing-page"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(landingPageContentType))
-  ),
-} as const
-
-export const pageArmFields = {
-  ...systemPageFields,
-  ...pageContentType.sharedValidator.fields,
-  pageType: v.literal("page"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(pageContentType))
-  ),
-} as const
-
-export const postArmFields = {
-  ...systemPageFields,
-  ...postContentType.sharedValidator.fields,
-  pageType: v.literal("post"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(postContentType))
-  ),
-} as const
-
-export const authorArmFields = {
-  ...systemPageFields,
-  ...authorContentType.sharedValidator.fields,
-  pageType: v.literal("author"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(authorContentType))
-  ),
-} as const
-
-export const testimonialArmFields = {
-  ...systemPageFields,
-  ...testimonialContentType.sharedValidator.fields,
-  pageType: v.literal("testimonial"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidatorNoBlocks(testimonialContentType))
-  ),
-} as const
-
-export const jobArmFields = {
-  ...systemPageFields,
-  ...jobContentType.sharedValidator.fields,
-  pageType: v.literal("job"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(jobContentType))
-  ),
-} as const
-// @content-type-codegen:schema-live-arms:end
 
 /**
  * Discriminated union for the `pages` table. Each arm carries a
@@ -197,16 +136,6 @@ export const jobArmFields = {
  * Fields exclusive to one arm cannot leak onto another at the schema level —
  * this is the "junk drawer dissolved" mechanic (plan 028, ADR-0037 §4).
  */
-// @content-type-codegen:schema-pages-table-validator:start
-export const pagesTableValidator = v.union(
-  v.object(landingPageArmFields),
-  v.object(pageArmFields),
-  v.object(postArmFields),
-  v.object(authorArmFields),
-  v.object(testimonialArmFields),
-  v.object(jobArmFields)
-)
-// @content-type-codegen:schema-pages-table-validator:end
 
 /**
  * ADR-0041 — per-page atomic staging (Deploy 1: Widen).
@@ -243,138 +172,9 @@ export const pagesTableValidator = v.union(
  * writes at the schema level; existing staging rows with `undefined`
  * columns keep validating.
  */
-function optionalizeSharedFieldsForStaging(
-  sharedValidatorFields: Record<
-    string,
-    import("convex/values").GenericValidator
-  >
-): Record<string, import("convex/values").GenericValidator> {
-  const out: Record<string, import("convex/values").GenericValidator> = {}
-  for (const [key, validator] of Object.entries(sharedValidatorFields)) {
-    // Strip `.optional()` from the descriptor validator before folding
-    // it into the union — `v.optional` decorates the property key
-    // (undefined-admits), and `v.union(v.optional(x), v.null())` would
-    // put the undefined-admit inside the union where it doesn't make
-    // sense. Rebuild the trio outside-in.
-    const inner =
-      validator.isOptional === "optional" && "value" in validator
-        ? (
-            validator as unknown as {
-              value: import("convex/values").GenericValidator
-            }
-          ).value
-        : validator
-    out[key] = v.optional(v.union(inner, v.null()))
-  }
-  return out
-}
-// @content-type-codegen:schema-staging-arms:start
-export const landingPageStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(landingPageContentType.sharedValidator.fields),
-  pageType: v.literal("landing-page"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(landingPageContentType))
-  ),
-} as const
 
-export const pageStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(pageContentType.sharedValidator.fields),
-  pageType: v.literal("page"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(pageContentType))
-  ),
-} as const
 
-export const postStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(postContentType.sharedValidator.fields),
-  pageType: v.literal("post"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(postContentType))
-  ),
-} as const
 
-export const authorStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(authorContentType.sharedValidator.fields),
-  pageType: v.literal("author"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(authorContentType))
-  ),
-} as const
-
-export const testimonialStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(testimonialContentType.sharedValidator.fields),
-  pageType: v.literal("testimonial"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidatorNoBlocks(testimonialContentType))
-  ),
-} as const
-
-export const jobStagingArmFields = {
-  ...stagingBookkeepingFields,
-  ...stagingSystemFields,
-  ...optionalizeSharedFieldsForStaging(jobContentType.sharedValidator.fields),
-  pageType: v.literal("job"),
-  content: v.optional(
-    v.record(v.string(), armLocalizedContentValidator(jobContentType))
-  ),
-} as const
-// @content-type-codegen:schema-staging-arms:end
-
-// @content-type-codegen:schema-page-staging-table-validator:start
-export const pageStagingTableValidator = v.union(
-  v.object(landingPageStagingArmFields),
-  v.object(pageStagingArmFields),
-  v.object(postStagingArmFields),
-  v.object(authorStagingArmFields),
-  v.object(testimonialStagingArmFields),
-  v.object(jobStagingArmFields)
-)
-// @content-type-codegen:schema-page-staging-table-validator:end
-
-// @content-type-codegen:schema-page-staging-doc-validator:start
-export const pageStagingDocValidator = v.union(
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...landingPageStagingArmFields,
-  }),
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...pageStagingArmFields,
-  }),
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...postStagingArmFields,
-  }),
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...authorStagingArmFields,
-  }),
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...testimonialStagingArmFields,
-  }),
-  v.object({
-    _id: v.id("pageStaging"),
-    _creationTime: v.number(),
-    ...jobStagingArmFields,
-  })
-)
-// @content-type-codegen:schema-page-staging-doc-validator:end
 
 /**
  * F08a's publication rows deliberately do not reuse the mutable `pages`
@@ -468,40 +268,6 @@ export const pageLocaleDraftsTableValidator = buildPageLocaleDraftsValidator<
  * Document validator for a `pages` row (return-value validators, cache-side
  * type helpers). One arm per content type.
  */
-// @content-type-codegen:schema-page-doc-validator:start
-export const pageDocValidator = v.union(
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...landingPageArmFields,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...pageArmFields,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...postArmFields,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...authorArmFields,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...testimonialArmFields,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...jobArmFields,
-  })
-)
-// @content-type-codegen:schema-page-doc-validator:end
 
 /**
  * `pages` document with the staged overlays merged in (ADR-0041 Deploy 2
@@ -522,51 +288,8 @@ export const pageDocValidator = v.union(
  * queries, revision resolvers) still return `pageDocValidator` — the pure
  * arm without the overlay.
  */
-const stagedOverlayExtras = {
-  scheduledAt: v.optional(v.number()),
-  effectiveTitles: v.optional(v.record(v.string(), v.string())),
-} as const
 
-// @content-type-codegen:schema-page-with-staged-overlay-validator:start
-export const pageWithStagedOverlayValidator = v.union(
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...landingPageArmFields,
-    ...stagedOverlayExtras,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...pageArmFields,
-    ...stagedOverlayExtras,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...postArmFields,
-    ...stagedOverlayExtras,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...authorArmFields,
-    ...stagedOverlayExtras,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...testimonialArmFields,
-    ...stagedOverlayExtras,
-  }),
-  v.object({
-    _id: v.id("pages"),
-    _creationTime: v.number(),
-    ...jobArmFields,
-    ...stagedOverlayExtras,
-  })
-)
-// @content-type-codegen:schema-page-with-staged-overlay-validator:end
+
 
 // ADR-0041 Deploy 3 (Narrow) — the union retains historical revision reasons.
 // `manual_save` survives for pre-U3b rows. Current publication writers are
@@ -680,8 +403,17 @@ export const menuDocValidator = v.object({
   ...menuFields,
 })
 
+export const iconColourValidator = v.union(
+  v.object({ one: v.literal(false) }),
+  v.object({ one: v.literal(true), light: v.string() })
+)
+
 export const mediaFields = {
   filename: v.string(),
+  // Missing Kind is Image for legacy rows; no backfill is needed.
+  kind: v.optional(v.union(v.literal("image"), v.literal("icon"))),
+  // Derived from stored bytes only. Missing includes legacy/pending/failed.
+  iconColour: v.optional(iconColourValidator),
   storageId: v.id("_storage"),
   url: v.string(),
   // Legacy only. Accessible alt text belongs on page/block image fields,
@@ -715,6 +447,8 @@ export const mediaFields = {
   deletedAt: v.optional(v.number()),
   schemaVersion: v.optional(v.number()),
 } as const
+
+export const mediaKindValidator = mediaFields.kind
 
 export const mediaDocValidator = v.object({
   _id: v.id("media"),
@@ -895,6 +629,12 @@ const publicationDocumentReferenceFields = {
     v.literal("block-body"),
     v.literal("ancestry")
   ),
+  // Why the row exists: a relation() field (any block or page field), a link
+  // in rich text, or the route ancestry. The soft-delete guard reads only
+  // "relation" rows. Rows written before this field carry no mark.
+  referenceOrigin: v.optional(
+    v.union(v.literal("relation"), v.literal("link"), v.literal("ancestry"))
+  ),
   targetLocale: v.optional(v.string()),
   createdAt: v.number(),
   updatedAt: v.number(),
@@ -1003,17 +743,7 @@ export default defineSchema({
     // index on staging carries no status because staging rows have no
     // status; the cron filters to draft pages via a follow-up read.
     .index("by_status_and_expiresAt", ["status", "expiresAt"])
-    .index("by_parent", ["parentId"])
-    // Plan 029 C10 task 9 — post editorial-flag indexes. Both fields
-    // live on the `post` arm only (`featured` / `promoteToFront`), but a
-    // Convex index defined on the discriminated table is available
-    // regardless of arm — non-post arms simply have `undefined` in the
-    // indexed slot and never match `.eq("pageType", "post").eq(...)`.
-    // Consumers: task 10 sticky-swap (`by_type_promoteToFront` finds
-    // "other posts holding the flag"); task 15 reference-card `featured`
-    // badge surfaces (`by_type_featured` reads featured posts cheaply).
-    .index("by_type_featured", ["pageType", "featured"])
-    .index("by_type_promoteToFront", ["pageType", "promoteToFront"]),
+    .index("by_parent", ["parentId"]),
 
   // Lightweight, transactionally maintained counter for the temporary pilot
   // route/sitemap envelope. The authoritative release check still measures
@@ -1331,6 +1061,31 @@ export default defineSchema({
   pageLocalePublicationStates: defineTable({
     pageId: v.id("pages"),
     locale: v.string(),
+    /** Working-source title; written by refreshLocaleStateSummary. */
+    adminTitle: v.optional(v.string()),
+    /** Working-source slug; written by refreshLocaleStateSummary. */
+    adminSlug: v.optional(v.string()),
+    /** Working-draft timestamp, absent for a snapshot; refreshLocaleStateSummary. */
+    adminUpdatedAt: v.optional(v.number()),
+    /** Computed source, including an untranslated language; refreshLocaleStateSummary. */
+    adminSource: v.optional(v.union(v.literal("draft"), v.literal("snapshot"), v.literal("none"))),
+    /** Public title from the current frozen snapshot; refreshLocaleStateSummary. */
+    currentTitle: v.optional(v.string()),
+    /** Public slug from the current frozen snapshot; refreshLocaleStateSummary. */
+    currentSlug: v.optional(v.string()),
+    /** Immediate frozen route parent, absent at root/non-routable; refreshLocaleStateSummary. */
+    currentParentId: v.optional(v.id("pages")),
+    /** Parent path at capture time, deliberately possibly stale; refreshLocaleStateSummary. */
+    currentParentPath: v.optional(v.string()),
+    /** Latest child-move job and failure; written only by PR2's move worker. */
+    childMove: v.optional(v.object({
+      jobId: v.id("_scheduled_functions"),
+      failure: v.optional(v.object({
+        code: v.union(v.literal("PAGE_ADDRESS_TAKEN"), v.literal("PAGE_ADDRESS_MOVE_ERROR")),
+        path: v.optional(v.string()),
+        pageId: v.optional(v.id("pages")),
+      })),
+    })),
     draftGeneration: v.number(),
     draftBaseSnapshotId: v.optional(v.id("pagePublishedSnapshots")),
     publicGeneration: v.number(),
@@ -1432,11 +1187,16 @@ export default defineSchema({
     releaseId: v.id("pageLocalePublicationReleases"),
     publishedAt: v.number(),
     attribution: publicationAttributionValidator,
+    /** URL-only successor; excluded from the editorial History list. */
+    addressOnly: v.optional(v.boolean()),
   })
     .index("by_pageId_and_locale_and_generation", [
       "pageId",
       "locale",
       "generation",
+    ])
+    .index("by_pageId_and_locale_and_addressOnly_and_generation", [
+      "pageId", "locale", "addressOnly", "generation",
     ])
     .index("by_candidateId", ["candidateId"])
     .index("by_releaseId", ["releaseId"])
@@ -1463,6 +1223,11 @@ export default defineSchema({
       "targetId",
       "sourceKind",
       "locale",
+    ])
+    .index("by_targetId_and_sourceKind_and_referenceOrigin", [
+      "targetId",
+      "sourceKind",
+      "referenceOrigin",
     ]),
 
   pagePublicationMediaReferences: defineTable(
@@ -1477,6 +1242,9 @@ export default defineSchema({
     .index("by_sourceKind_and_sourceId", ["sourceKind", "sourceId"])
     .index("by_mediaId_and_sourceKind", ["mediaId", "sourceKind"])
     .index("by_storageId", ["storageId"]),
+
+  // A type-level fact survives removal, discard and purge without retaining content.
+  blockTypeFirstUses: defineTable({ type: v.string() }).index("by_type", ["type"]),
 
   pagePublicationBlockReferences: defineTable(
     publicationBlockReferenceValidator
@@ -1823,10 +1591,9 @@ export default defineSchema({
     .index("by_notifyRunId", ["notifyRunId"]),
 
   // ==========================================
-  // AI agent configs (per-agent overrides; registry holds defaults)
+  // AI agent configs (owner values, seeded once at AI switch-on)
   // ==========================================
-  // One row per agent that the operator has customized. Absent fields fall back
-  // to convex/lib/agents/registry.ts defaults; absent `model` falls back to
+  // One row per agent. Missing editable values read as empty; absent `model` falls back to
   // siteSettings.aiDefaultModel → env → built-in default. Extend the `agent`
   // union to introduce new configurable agents.
   agentConfigs: defineTable({
@@ -1844,12 +1611,15 @@ export default defineSchema({
     modelOverrides: v.optional(providerModelSelectionsValidator),
     userPromptTemplate: v.optional(v.string()),
     // Content-agent only: operator-curated preset libraries that surface in the
-    // editor's Write / Refine dialogs. `undefined` means "use registry defaults";
+    // editor's Write / Refine dialogs. `undefined` means "never set";
     // an explicit empty array means "hide the picker entirely".
     writeBriefs: v.optional(
       v.array(v.object({ label: v.string(), body: v.string() }))
     ),
     refinePresets: v.optional(
+      v.array(v.object({ label: v.string(), body: v.string() }))
+    ),
+    pageBriefs: v.optional(
       v.array(v.object({ label: v.string(), body: v.string() }))
     ),
     updatedAt: v.number(),
@@ -2028,8 +1798,10 @@ export default defineSchema({
     // (0 when the language has no state row). Accept refuses if it moved.
     targetDraftGeneration: v.optional(v.number()),
   })
-    .index("by_authId_and_state", ["authId", "state"])
     .index("by_authId_and_reviewedAt", ["authId", "reviewedAt"])
+    // Also serves the active-job readers, which use only authId and state. The
+    // module switch-off warning reads finished results that wait for review.
+    .index("by_authId_and_state_and_reviewedAt", ["authId", "state", "reviewedAt"])
     // The block usage check reads every account's unexpired copies, because an
     // owner recovery leaves earlier jobs on the old account.
     .index("by_state", ["state"]),
@@ -2242,7 +2014,7 @@ export default defineSchema({
   // ==========================================
   // CMS: Content Tags
   // ==========================================
-  // Shared tag pool for pages and media. Stored on `pages.tags` / `media.tags`
+  // Shared tag pool for media. Stored on `media.tags`
   // as denormalized canonical slugs (descriptor code references slugs, see
   // `relation({ tag })` in convex/lib/blocks/primitives.ts). No unique
   // constraint at the DB level — `ensureMany` looks up `by_slug` before
@@ -2877,5 +2649,11 @@ export default defineSchema({
   userPreferences: defineTable({
     authId: v.string(),
     adminLocale: v.optional(v.string()),
+    /** Admin display zone; absent follows the stored site zone. */
+    timeZone: v.optional(v.string()),
+    /** Admin clock; absent uses a 24-hour clock. */
+    clock: v.optional(v.union(v.literal("h23"), v.literal("h12"))),
+    /** Admin date style; absent uses Medium. */
+    dateStyle: v.optional(v.union(v.literal("short"), v.literal("medium"), v.literal("long"))),
   }).index("by_authId", ["authId"]),
 })

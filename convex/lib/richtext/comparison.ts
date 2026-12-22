@@ -102,6 +102,9 @@ function flattenDoc(doc: Record<string, unknown>): string {
  */
 function flattenTitleDoc(doc: Record<string, unknown>): string {
   const nodes = Array.isArray(doc.content) ? doc.content : []
+  const title = nodes[0]
+  const h1 = nodes.length === 1 && isRecord(title) &&
+    title.type === "heading" && isRecord(title.attrs) && title.attrs.level === 1
   const inline: Record<string, unknown>[] = []
   const push = (node: Record<string, unknown>) => {
     const prev = inline[inline.length - 1]
@@ -130,7 +133,10 @@ function flattenTitleDoc(doc: Record<string, unknown>): string {
   return stableSerialize({
     type: "doc",
     content: [
-      { type: "paragraph", ...(inline.length ? { content: inline } : {}) },
+      {
+        ...(h1 ? { type: "heading", attrs: { level: 1 } } : { type: "paragraph" }),
+        ...(inline.length ? { content: inline } : {}),
+      },
     ],
   })
 }

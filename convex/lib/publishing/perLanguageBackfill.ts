@@ -13,6 +13,7 @@ import schema from "../../schema"
 import { contentTypeDefs } from "../contentTypes"
 import { planDraftBackfill } from "../contentTypes/perLanguageFields"
 import { occurrenceUsageWrites } from "./staging"
+import { refreshLocaleStateSummary } from "./localeStateSummary"
 
 /**
  * One-time backfill of the per-language search, social and card values
@@ -207,6 +208,12 @@ export async function ensurePageBackfilled(
     await occurrenceUsageWrites(ctx).patch("pageLocaleDrafts", write.draftId, {
       content: write.content,
     } as never)
+    const draft = await ctx.db.get("pageLocaleDrafts", write.draftId)
+    const states = draft ? await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", q => q.eq("pageId", pageId).eq("locale", draft.locale))
+      .take(2) : []
+    if (states.length !== 1) throw new Error("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+    await refreshLocaleStateSummary(ctx, states[0]!._id)
   }
   await occurrenceUsageWrites(ctx).patch(
     "pagePublicationPageStates",

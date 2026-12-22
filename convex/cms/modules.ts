@@ -1,12 +1,13 @@
 import { ConvexError, v, type Infer } from "convex/values"
 import { assertNoPagePurgeInProgress } from "../lib/publishing/pagePurge"
 import { MODULE_CATALOG } from "../../lib/modules/catalog"
-import { blockDefs, readBlockDefinition } from "../lib/blocks"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import { mutation, query } from "../_generated/server"
 import { requireInstallationOwner } from "../lib/access/policy"
 import { readPublicationAuthority } from "../lib/publishing/snapshots"
 import { requireOwnerPrincipal } from "../lib/access/owner"
+import { seedAiDefaults } from "../lib/ai/seedDefaults"
+import { cancelActiveJobsForSwitchOff } from "../lib/ai/disableBlocker"
 import {
   previewModuleTransition,
   type ModuleTransitionRequest,
@@ -16,12 +17,16 @@ import {
   resolveEffectiveModuleState,
   resolveEffectiveModuleStateFromEnabled,
   resolveModuleReadiness,
-  resolveOptionalModuleGuardState,
+  readBlockModuleAvailability,
 } from "../lib/modules/state"
 import {
-  readRedirectsDisableBlockers,
-  type RedirectRulesBlocker,
+  readRedirectsSwitchOffConsequences,
+  type RedirectRulesConsequence,
 } from "../lib/redirects/disableBlocker"
+import {
+  readAiSwitchOffConsequences,
+  type AiJobsAwaitingReviewConsequence,
+} from "../lib/ai/disableBlocker"
 import {
   recordPublicChange,
   type FreshnessDomain,
@@ -51,13 +56,11 @@ const effectiveModuleStateValidator = v.object({
 })
 
 // The closed blocker union: static dependency blockers from the lifecycle
-// preview, plus module-owned blockers (Redirects retained rules, M01d;
-// Multilingual language state, M05).
+// preview, plus strategic Multilingual language state blockers.
 const transitionBlockerValidator = v.union(
   v.object({
     code: v.union(
       v.literal("DEPENDENCY_NOT_LISTED"),
-      v.literal("DEPENDANT_ENABLED"),
       v.literal("REQUIRED_MODULE")
     ),
     moduleId: v.string(),
@@ -79,7 +82,10 @@ const transitionBlockerValidator = v.union(
   v.object({
     code: v.literal("LANGUAGE_STATE_INVALID"),
     moduleId: v.literal("multilingual"),
-  }),
+  })
+)
+
+const transitionConsequenceValidator = v.union(
   v.object({
     code: v.literal("REDIRECT_RULES_PRESENT"),
     moduleId: v.literal("redirects"),
@@ -90,6 +96,23 @@ const transitionBlockerValidator = v.union(
         ruleId: v.id("redirects"),
         fromPath: v.string(),
         locale: v.optional(v.string()),
+      })
+    ),
+  }),
+  v.object({
+    code: v.literal("AI_JOBS_AWAITING_REVIEW"),
+    moduleId: v.literal("ai"),
+    jobCount: v.number(),
+    moreJobs: v.boolean(),
+    jobs: v.array(
+      v.object({
+        jobId: v.id("aiJobs"),
+        kind: v.union(v.literal("write"), v.literal("translation")),
+        pageId: v.id("pages"),
+        title: v.string(),
+        locale: v.string(),
+        targetLocale: v.optional(v.string()),
+        expiresAt: v.number(),
       })
     ),
   })
@@ -105,10 +128,12 @@ const transitionPreviewValidator = v.object({
       moduleId: v.string(),
       fromEnabled: v.boolean(),
       toEnabled: v.boolean(),
+      cascadeFromModuleId: v.optional(v.string()),
     })
   ),
   requiredDependencies: v.array(v.string()),
   blockers: v.array(transitionBlockerValidator),
+  consequences: v.array(transitionConsequenceValidator),
   readiness: v.array(effectiveModuleStateValidator),
 })
 
@@ -132,18 +157,7 @@ const visibilityModuleValidator = v.object({
 export const publicBlockAvailability = query({
   args: {},
   returns: v.record(v.string(), v.boolean()),
-  handler: async (ctx) => {
-    const ids = new Set(Object.keys(blockDefs).flatMap((type) => {
-      const id = readBlockDefinition(type)?.requiresModule
-      return id ? [id] : []
-    }))
-    const entries: [string, boolean][] = []
-    for (const id of ids) {
-      const state = await resolveOptionalModuleGuardState(ctx, id)
-      entries.push([id, state.effective && state.readiness === "ready"])
-    }
-    return Object.fromEntries(entries)
-  },
+  handler: (ctx) => readBlockModuleAvailability(ctx),
 })
 
 /** Committed visibility only: no draft changes, blockers or external probes. */
@@ -201,22 +215,39 @@ function rejectBlockedTransition(): never {
  * module, never for an unrelated or no-op request. A throw propagates, so the
  * preview fails and the commit rolls back.
  */
-type ModuleOwnedBlocker = RedirectRulesBlocker | MultilingualModuleBlocker
+// Literal multilingual moduleId prevents replaceable module-owned blockers.
+type ModuleOwnedBlocker = MultilingualModuleBlocker
+type SwitchOffConsequence = RedirectRulesConsequence | AiJobsAwaitingReviewConsequence
+export const MODULE_OWNED_BLOCKER_MODULE_IDS = ["multilingual"] as const satisfies readonly ModuleOwnedBlocker["moduleId"][]
+
+/**
+ * A module's switch-off step: the work that module must end in the same
+ * transaction as the commit that switches it off, so no worker, runner or
+ * late save outlives the switch. A static map of server code, like the
+ * readiness providers of `lib/modules/state`; it is not run-time discovery
+ * and not a generic transition provider. Only optional modules may appear.
+ */
+type ModuleSwitchOffStep = (ctx: MutationCtx) => Promise<void>
+export const MODULE_SWITCH_OFF_STEPS: ReadonlyMap<string, ModuleSwitchOffStep> =
+  new Map<string, ModuleSwitchOffStep>([["ai", cancelActiveJobsForSwitchOff]])
+
+async function readSwitchOffConsequences(ctx: QueryCtx | MutationCtx, preview: TransitionPreview): Promise<SwitchOffConsequence[]> {
+  const disables = (id: string) => preview.changes.some((change) => change.moduleId === id && !change.toEnabled)
+  return [
+    ...(disables("redirects") ? await readRedirectsSwitchOffConsequences(ctx) : []),
+    ...(disables("ai") ? await readAiSwitchOffConsequences(ctx) : []),
+  ]
+}
 
 async function readModuleOwnedBlockers(
   ctx: QueryCtx | MutationCtx,
   preview: TransitionPreview
 ): Promise<ModuleOwnedBlocker[]> {
-  const disablesRedirects = preview.changes.some(
-    (change) =>
-      change.moduleId === "redirects" && change.fromEnabled && !change.toEnabled
-  )
   // M05: evaluated only when the request toggles `multilingual`.
   const multilingualChange = preview.changes.find(
     (change) => change.moduleId === "multilingual"
   )
   return [
-    ...(disablesRedirects ? await readRedirectsDisableBlockers(ctx) : []),
     ...(multilingualChange
       ? await readMultilingualToggleBlockers(ctx, multilingualChange.toEnabled)
       : []),
@@ -259,7 +290,8 @@ async function readApplyPlan(
 
 function serializablePreview(
   preview: TransitionPreview,
-  moduleOwnedBlockers: readonly ModuleOwnedBlocker[]
+  moduleOwnedBlockers: readonly ModuleOwnedBlocker[],
+  consequences: readonly SwitchOffConsequence[] = []
 ): Infer<typeof transitionPreviewValidator> {
   return {
     configurationVersion: preview.configurationVersion,
@@ -268,13 +300,12 @@ function serializablePreview(
     blockers: [
       ...preview.blockers.map((blocker) => ({ ...blocker })),
       ...moduleOwnedBlockers.map((blocker) =>
-        blocker.code === "REDIRECT_RULES_PRESENT"
-          ? { ...blocker, rules: blocker.rules.map((rule) => ({ ...rule })) }
-          : blocker.code === "MULTILINGUAL_AUTHORITY_ACTIVE"
-            ? { ...blocker, locales: [...blocker.locales] }
-            : { ...blocker }
-      ),
+        blocker.code === "MULTILINGUAL_AUTHORITY_ACTIVE"
+          ? { ...blocker, locales: [...blocker.locales] } : { ...blocker }),
     ],
+    consequences: consequences.map((item) => item.code === "REDIRECT_RULES_PRESENT"
+      ? { ...item, rules: item.rules.map((rule) => ({ ...rule })) }
+      : { ...item, jobs: item.jobs.map((job) => ({ ...job })) }),
     readiness: preview.readiness.map((module) => ({ ...module })),
   }
 }
@@ -291,7 +322,7 @@ export const preview = query({
     )
     const plan = await readApplyPlan(ctx, preview)
     return {
-      ...serializablePreview(preview, plan.blockers),
+      ...serializablePreview(preview, plan.blockers, await readSwitchOffConsequences(ctx, preview)),
       multilingualCommandTokens: plan.entry?.tokens ?? null,
     }
   },
@@ -308,8 +339,8 @@ export type ModuleTransitionCommitResult = Infer<typeof commitResultValidator>
  * Recomputes the full transition in the caller's write transaction. The
  * expected revision protects against stale previews, while a no-op at the
  * current revision is intentionally idempotent and does not advance the
- * revision. Module-owned blockers are re-read here, so a rule created after
- * the preview still blocks the commit. The caller authorizes first. A throw
+ * revision. Strategic module-owned blockers are re-read here. Advisory consequences
+ * are read only by preview; retained rules/results never refuse a commit. The caller authorizes first. A throw
  * propagates, so a larger transaction (the combined language commands)
  * rolls back every earlier write.
  */
@@ -361,6 +392,9 @@ export async function commitModuleTransitionInTransaction(
       .map((module) => module.moduleId)
   )
   const enabledAt = Date.now()
+  if (enabledIds.has("ai") && !persisted.enabledModuleIds.has("ai")) {
+    await seedAiDefaults(ctx)
+  }
   const enabledModules = MODULE_CATALOG.filter(
     (descriptor) => !descriptor.required && enabledIds.has(descriptor.id)
   ).map((descriptor) => ({
@@ -396,6 +430,14 @@ export async function commitModuleTransitionInTransaction(
       enabledModules,
     })
   }
+  // Every module that goes from on to off, a cascaded one too, ends its own
+  // work now, in this transaction. The loop names no module: the map above does.
+  for (const descriptor of MODULE_CATALOG)
+    if (
+      persisted.enabledModuleIds.has(descriptor.id) &&
+      !enabledIds.has(descriptor.id)
+    )
+      await MODULE_SWITCH_OFF_STEPS.get(descriptor.id)?.(ctx)
   // F09 invariant 6: a module-state change that changes a public
   // contribution advances an open language transition's source public set.
   const publicContributionChanged = MODULE_CATALOG.some(

@@ -79,6 +79,21 @@ export function preservesTitleAt(
   return preservesTitleAtStructure(options, locale, block, path, value)
 }
 
+/**
+ * True when the trusted stored content holds exactly `value` at this block and
+ * path. The one "unchanged stored value" test, shared by the write checks for
+ * values that are not rich text (icon names).
+ */
+export function preservesStoredValueAt(
+  options: WriteOptions,
+  locale: string,
+  block: Pick<Block, "id" | "type">,
+  path: string,
+  value: unknown
+): boolean {
+  return trustedOriginalAt(options, locale, block, path) === value
+}
+
 function preservesTitleAtStructure(
   options: WriteOptions,
   locale: string,

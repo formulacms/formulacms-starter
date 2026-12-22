@@ -132,7 +132,7 @@ describe("B52 empty published Home", () => {
       pageId: homeId, locale: "en", slug: "home",
       expectedDraftGeneration: published.state!.draftGeneration,
       expectedLifecycleGeneration: published.page!.lifecycleGeneration,
-      draft: { pageType: "landing-page", localized: { title: "Atelier Lune draft" }, blocks: [] },
+      draft: { pageType: "page", localized: { title: "Atelier Lune draft" }, blocks: [] },
     })
     const before = await rows(t, homeId, "en")
     expect(before.draft?.content).toMatchObject({ title: "Atelier Lune draft", blocks: [] })
@@ -150,7 +150,7 @@ describe("B52 empty published Home", () => {
     const { t, owner } = app()
     await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
     const homeId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home",
+      pageType: "page", status: "draft", slug: "home",
       content: { en: { title: "Atelier Lune", blocks: [] } },
     })
     await t.run(async (ctx) => {
@@ -185,7 +185,7 @@ describe("B52 empty published Home", () => {
     const { t, owner, homeId: oldHomeId } = await installed()
     await enable(owner)
     const homeId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "new-home",
+      pageType: "page", status: "draft", slug: "new-home",
       content: { en: { title: "New Home", blocks: [] } },
     })
     // Like the migration fixtures, retain a former Home's root selection.
@@ -237,7 +237,7 @@ describe("B52 empty published Home", () => {
       pageId: homeId, locale: "fr", slug: "accueil",
       expectedDraftGeneration: original.state!.draftGeneration,
       expectedLifecycleGeneration: original.page!.lifecycleGeneration,
-      draft: { pageType: "landing-page", localized: { title: "Maison conservée" }, blocks: [] },
+      draft: { pageType: "page", localized: { title: "Maison conservée" }, blocks: [] },
     })
     await owner.mutation(api.cms.publication.publishLocale, {
       pageId: homeId, locale: "fr", expectedDraftGeneration: saved.generation,
@@ -282,7 +282,7 @@ describe("B52 empty published Home", () => {
     await enable(owner)
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").unique())!
-      if (skip === "one_language") await ctx.db.patch("siteSettings", settings._id, { untranslatedContentTypes: [{ pageType: "landing-page", locale: "en" }] })
+      if (skip === "one_language") await ctx.db.patch("siteSettings", settings._id, { untranslatedContentTypes: [{ pageType: "page", locale: "en" }] })
       if (skip === "no_home") await ctx.db.patch("siteSettings", settings._id, { homePageId: undefined })
       if (skip === "missing_home") await ctx.db.delete("pages", homeId)
       if (skip === "missing_shared" || skip === "duplicate_shared") {
@@ -306,7 +306,7 @@ describe("B52 empty published Home", () => {
       if (skip === "draft_only") {
         const draft = (await ctx.db.query("pageSharedDrafts").withIndex("by_pageId", (q) => q.eq("pageId", homeId)).unique())!
         await ctx.db.insert("pageLocaleDrafts", {
-          pageId: homeId, locale: "fr", pageType: "landing-page", generation: 1,
+          pageId: homeId, locale: "fr", pageType: "page", generation: 1,
           slug: "accueil", content: { title: "Texte conservé", blocks: [] },
           updatedBy: draft.updatedBy, createdAt: Date.now(), updatedAt: Date.now(),
         })
@@ -335,7 +335,7 @@ describe("B52 empty published Home", () => {
     const saved = await owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: homeId, locale: "en", slug: "home",
       expectedDraftGeneration: state!.draftGeneration, expectedLifecycleGeneration: page!.lifecycleGeneration,
-      draft: { pageType: "landing-page", localized: { title: "Atelier Lune" }, blocks: [createInstalledSampleBlock(INSTALLED_BLOCK_TYPES[0]!)] },
+      draft: { pageType: "page", localized: { title: "Atelier Lune" }, blocks: [createInstalledSampleBlock(INSTALLED_BLOCK_TYPES[0]!)] },
     })
     await owner.mutation(api.cms.publication.publishLocale, {
       pageId: homeId, locale: "en", expectedDraftGeneration: saved.generation,

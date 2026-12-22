@@ -24,6 +24,7 @@ export const LEAF_EDITOR_KINDS = [
   "richText",
   "boolean",
   "select",
+  "icon",
   "number",
   "image",
   "link",

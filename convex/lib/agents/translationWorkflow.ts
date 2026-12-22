@@ -44,6 +44,11 @@ export interface TranslationTraversal {
   validateText?: (text: string) => void
   /** Optional caller-owned limits/errors for a stored PM-JSON value. */
   validateRichText?: (json: string) => void
+  /**
+   * Assembly only: whether a stored output exists for an address. A job
+   * started before image alt text was translated has no alt output (B350).
+   */
+  hasOutput?: (address: string) => boolean
 }
 
 export interface TranslatableLeaf {
@@ -275,6 +280,24 @@ export async function translatePrimitiveValue(
         )
       )
     }
+    case "image": {
+      // B350: the alt text is plain text; every other image key stays as stored.
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        return value
+      const imageValue = value as Record<string, unknown>
+      if (typeof imageValue.alt !== "string") return value
+      const altPath = `${leafTraversal.path}.alt`
+      // A job started before this change has no alt output: keep the source alt.
+      if (leafTraversal.hasOutput?.(altPath) === false) return value
+      return {
+        ...imageValue,
+        alt: await translatePlainText(imageValue.alt, {
+          ...leafTraversal,
+          path: altPath,
+          segmentKind: "text",
+        }),
+      }
+    }
     default:
       return value
   }
@@ -469,6 +492,7 @@ export async function assembleTranslation(
   const consumed = new Set<string>()
   const result = await translatePageContent(page, {
     translateText: async (text) => text,
+    hasOutput: (address) => byAddress.has(address),
     atSegment: async (segment) => {
       const output = byAddress.get(segment.address)
       if (output === undefined) throw new Error("Missing translation output.")

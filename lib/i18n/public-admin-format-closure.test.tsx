@@ -6,12 +6,8 @@ import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import Dashboard from "@/app/(core)/admin/(authenticated)/page"
 import { formatLocalDate, formatLocalDateTime } from "./local-date-format"
+import { adminDateTimeFormats } from "./time-preferences"
 import { PUBLIC_MESSAGES } from "./public-messages"
-import { isActiveContentType } from "@/convex/lib/contentTypes"
-
-// A generated starter may not ship Post or Author (their labels are pruned).
-const postActive = isActiveContentType("post")
-const authorActive = isActiveContentType("author")
 
 const state = vi.hoisted(() => ({
   locale: "fr",
@@ -39,7 +35,7 @@ vi.mock("next-intl/server", async () => {
   const { default: en } = await import("@/messages/admin/en.json")
   const { default: fr } = await import("@/messages/admin/fr.json")
   return {
-    getFormatter: async () => createFormatter({ locale: state.locale }),
+    getFormatter: async () => createFormatter({ locale: state.locale, timeZone: "America/Toronto", formats: adminDateTimeFormats({ clock: "h23", dateStyle: "medium" }) }),
     getTranslations: async (namespace: string) =>
       createTranslator({
         locale: state.locale,
@@ -61,11 +57,11 @@ beforeEach(() => {
   state.media = []
   state.messages = null
 })
-test.runIf(postActive)("French dashboard groups large counts, localizes badges/default, and preserves custom type identifiers", async () => {
+test("French dashboard groups large counts, localizes badges/default, and preserves custom type identifiers", async () => {
   state.pages = Array.from({ length: 1001 }, (_, i): (typeof state.pages)[number] => ({
     _id: String(i),
     localizedTitles: i === 0 ? {} : { en: "Owner title" },
-    pageType: i === 1 ? "custom-content" : "post",
+    pageType: i === 1 ? "custom-content" : "page",
     status: "published",
     updatedAt: 1_800_000_000_000 - i,
   }))
@@ -78,35 +74,35 @@ test.runIf(postActive)("French dashboard groups large counts, localizes badges/d
     screen.getByText("1 234", { normalizer: (text) => text })
   ).toBeVisible()
   expect(screen.getByRole("link", { name: "Sans titre" })).toBeVisible()
-  expect(screen.getAllByText("Article")).toHaveLength(9)
+  expect(screen.getAllByText("Page")).toHaveLength(9)
   expect(screen.getByText("custom-content")).toBeVisible()
   expect(screen.getAllByText("publié")).toHaveLength(10)
   expect(
-    screen.getAllByText(new Date(1_800_000_000_000).toLocaleDateString("fr"))
+    screen.getAllByText(new Intl.DateTimeFormat("fr", { timeZone: "America/Toronto", dateStyle: "medium" }).format(1_800_000_000_000))
   ).toHaveLength(10)
 })
-test.runIf(authorActive)("English dashboard compatibility keeps owner content and existing labels", async () => {
+test("English dashboard compatibility keeps owner content and existing labels", async () => {
   state.locale = "en"
   state.pages = [
     {
       _id: "a",
       localizedTitles: { fr: "Titre propriétaire" },
       updatedAt: 1_800_000_000_000,
-      pageType: "author",
+      pageType: "page",
       status: "draft",
     },
   ]
   render(await Dashboard())
   expect(screen.getByRole("link", { name: "Titre propriétaire" })).toBeVisible()
-  expect(screen.getByText("Author")).toBeVisible()
+  expect(screen.getByText("Page")).toBeVisible()
   expect(screen.getByText("draft")).toBeVisible()
 })
-test("dashboard labels a selected type beyond the shipped four from the admin messages", async () => {
+test("dashboard labels a selected type from the admin messages", async () => {
   // What `content-type:new` writes: the type joins the selection and gets
   // `sidebar.contentType.<type>` in every admin messages file.
   vi.resetModules()
   vi.doMock("@/convex/lib/contentTypes/starterSelection", () => ({
-    STARTER_CONTENT_TYPES: ["landing-page", "page", "post", "author", "testimonial"],
+    STARTER_CONTENT_TYPES: ["page"],
   }))
   try {
     const { default: FreshDashboard } = await import(
@@ -118,7 +114,7 @@ test("dashboard labels a selected type beyond the shipped four from the admin me
         ...fr.sidebar,
         contentType: {
           ...fr.sidebar.contentType,
-          testimonial: { singular: "Témoignage", plural: "Témoignages" },
+          page: { singular: "Fiche", plural: "Fiches" },
         },
       },
     }
@@ -127,28 +123,28 @@ test("dashboard labels a selected type beyond the shipped four from the admin me
         _id: "t",
         localizedTitles: { fr: "Avis client" },
         updatedAt: 1_800_000_000_000,
-        pageType: "testimonial",
+        pageType: "page",
         status: "draft",
       },
     ]
     render(await FreshDashboard())
-    expect(screen.getByText("Témoignage")).toBeVisible()
-    expect(screen.queryByText("testimonial")).not.toBeInTheDocument()
+    expect(screen.getByText("Fiche")).toBeVisible()
+    expect(screen.queryByText("page")).not.toBeInTheDocument()
   } finally {
     vi.doUnmock("@/convex/lib/contentTypes/starterSelection")
     vi.resetModules()
   }
 })
 test.each(["fr", "en"])(
-  "%s effective interface date formats preserve host timezone semantics",
+  "%s effective interface date formats use the request timezone and named formats",
   (locale) => {
-    const format = createFormatter({ locale, timeZone: "Pacific/Honolulu" })
+    const format = createFormatter({ locale, timeZone: "Pacific/Honolulu", formats: adminDateTimeFormats({ clock: "h23", dateStyle: "medium" }) })
     const value = new Date("2026-09-30T00:30:45.000Z")
     expect(formatLocalDate(format, value)).toBe(
-      value.toLocaleDateString(locale)
+      new Intl.DateTimeFormat(locale, { timeZone: "Pacific/Honolulu", dateStyle: "medium" }).format(value)
     )
     expect(formatLocalDateTime(format, value)).toBe(
-      value.toLocaleString(locale)
+      new Intl.DateTimeFormat(locale, { timeZone: "Pacific/Honolulu", dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(value)
     )
   }
 )

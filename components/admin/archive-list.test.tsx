@@ -16,9 +16,18 @@ const mocks = vi.hoisted(() => ({
   authority: "snapshot_active" as "snapshot_active" | "invalid",
   homePageId: undefined as string | undefined,
   usePaginatedQuery: vi.fn(),
+  liveMenus: vi.fn(async () => ({ slugs: [] as string[], truncated: false })),
 }))
 
 vi.mock("convex/react", () => ({
+  // The Trash question also asks for the published pages under the page
+  // (B502); an archived page has none, so that read answers empty here.
+  useConvex: () => ({
+    query: (reference: unknown, args: unknown) =>
+      getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants"
+        ? Promise.resolve({ pages: [], more: 0 })
+        : (mocks.liveMenus as (...input: unknown[]) => Promise<unknown>)(reference, args),
+  }),
   useQuery: (reference: unknown) => getFunctionName(reference as never) === "cms/settings:getSiteConfig"
     ? { homePageId: mocks.homePageId } : mocks.authority,
   useMutation: (reference: unknown) => {
@@ -48,12 +57,12 @@ vi.mock("@/components/providers/confirm-provider", () => ({
 const page = {
   _id: "pages:archived-1",
   _creationTime: 1,
-  pageType: "post",
+  pageType: "page",
   slug: "archived-post",
   status: "archived",
   content: {},
   effectiveTitles: { en: "Staged archived title" },
-} as { _id: string; pageType: "post"; slug: string; status: "archived" }
+} as { _id: string; pageType: "page"; slug: string; status: "archived" }
 
 const AUTHORITY_INCOMPLETE = "Publication authority is incomplete. Run the supported bootstrap or cutover command before managing archived pages."
 
@@ -113,7 +122,7 @@ describe("ArchiveList", () => {
     render(<ArchiveList />)
 
     expect(screen.getByText("Staged archived title")).toBeInTheDocument()
-    expect(screen.getByText("Post")).toBeInTheDocument()
+    expect(screen.getByText("Page")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Load more" })
     ).toBeInTheDocument()
@@ -341,11 +350,28 @@ describe("ArchiveList", () => {
         })
       )
       expect(mocks.confirm.mock.calls[0]![0]).not.toHaveProperty("description")
+      expect(mocks.liveMenus).toHaveBeenCalledWith(expect.anything(), { pageId: "pages:b" })
       expect(mocks.trashSnapshot).toHaveBeenCalledTimes(1)
       expect(mocks.trashSnapshot).toHaveBeenCalledWith({
         pageId: "pages:b",
         expectedLifecycleGeneration: 2,
       })
+    })
+
+    test("a row in two live menus names them in the Trash confirm (B230)", async () => {
+      mocks.liveMenus.mockResolvedValueOnce({ slugs: ["footer", "primary"], truncated: false })
+      mocks.confirm.mockResolvedValue(false)
+      showSnapshotRows()
+      fireEvent.click(screen.getAllByRole("button", { name: "Move to trash" })[1]!)
+
+      await waitFor(() => expect(mocks.confirm).toHaveBeenCalled())
+      expect(mocks.confirm.mock.calls[0]![0]).toEqual({
+        title: "Move “Beta” to trash?",
+        description: "It will also be removed from: Main navigation, Footer navigation.",
+        confirmText: "Move to trash",
+        destructive: true,
+      })
+      expect(mocks.trashSnapshot).not.toHaveBeenCalled()
     })
 
     test("cancelling the confirm moves nothing", async () => {

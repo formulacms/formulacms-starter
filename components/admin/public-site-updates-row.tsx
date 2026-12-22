@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import {
   AlertTriangle,
@@ -16,6 +16,8 @@ import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import { Button } from "@/components/ui/button"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { PartLoadError } from "./part-load-error"
+import { useResilientQuery } from "./use-resilient-query"
 
 const MAX_RETRY_CALLS = 20
 
@@ -187,10 +189,20 @@ export function PublicSiteUpdateStatus({
  */
 export function PublicSiteUpdatesRow() {
   const t = useTranslations("settings.languageLifecycle")
-  const health = useQuery(api.cms.revalidate.getRevalidationHealth, {})
+  const healthQuery = useResilientQuery(
+    api.cms.revalidate.getRevalidationHealth,
+    {}
+  )
+  const health = healthQuery.data
   const retry = usePublicUpdatesRetry()
 
-  if (health === undefined) return null
+  if (health === undefined) {
+    return healthQuery.error ? (
+      <div className="rounded-md border px-4 py-3">
+        <PartLoadError onRetry={healthQuery.retry} showChangesSafe={false} />
+      </div>
+    ) : null
+  }
 
   return (
     <div
@@ -201,6 +213,11 @@ export function PublicSiteUpdatesRow() {
       <span className="ml-auto flex flex-wrap items-center gap-3 text-sm">
         <PublicSiteUpdateStatus state={health.updateState} retry={retry} />
       </span>
+      {healthQuery.error && (
+        <div className="basis-full">
+          <PartLoadError onRetry={healthQuery.retry} showChangesSafe={false} />
+        </div>
+      )}
     </div>
   )
 }

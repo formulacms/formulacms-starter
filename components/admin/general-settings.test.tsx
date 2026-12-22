@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   aiGate: "off",
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useQuery: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     if (name === "cms/settings:getSettings") return mocks.settings

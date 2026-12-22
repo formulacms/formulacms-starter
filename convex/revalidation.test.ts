@@ -75,7 +75,7 @@ async function makeConfiguredPageTest(options: { siteUrl?: string } = {}) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })))
   const owner = t.withIdentity(OWNER)
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "about",
     title: "About",
@@ -625,36 +625,6 @@ describe("revalidation health", () => {
     })
   })
 
-  // Frozen Team role evidence; re-home under T01/T02 without weakening it
-  // into Community owner-only assertions. Community resolves no viewer or
-  // editor tier, so `settings:view` has no Community authority to split.
-  test.skip("requires settings:view and returns an empty result to an editor", async () => {
-    const t = convexTest(schema, modules)
-    const asViewer = t.withIdentity({
-      subject: "viewer-1",
-      name: "Viewer",
-      email: "viewer@example.com",
-    })
-    const asEditor = t.withIdentity({
-      subject: "editor-1",
-      name: "Editor",
-      email: "editor@example.com",
-    })
-
-    await expect(
-      asViewer.query(api.cms.revalidate.getRevalidationHealth, {})
-    ).rejects.toThrow(/UNAUTHORIZED/)
-    await expect(
-      asEditor.query(api.cms.revalidate.getRevalidationHealth, {})
-    ).resolves.toEqual({
-      recentAttempts: [],
-      consecutiveFailureCount: 0,
-      consecutiveFailureCountCapped: false,
-      unconfigured: false,
-      updateState: "no_address",
-    })
-  })
-
   test("returns newest attempts and aggregates the current failure streak", async () => {
     const t = await ownerTest()
     await t.run(async (ctx) => {
@@ -1013,26 +983,6 @@ describe("revalidation self-test", () => {
     await expect(listAttempts(t)).resolves.toHaveLength(0)
   })
 
-  // Frozen Team role evidence; re-home under T01/T02 without weakening it
-  // into Community owner-only assertions.
-  test.skip("requires settings:update before fetching or recording", async () => {
-    const t = convexTest(schema, modules)
-    const asEditor = t.withIdentity({
-      subject: "editor-self-test",
-      name: "Editor",
-      email: "editor@example.com",
-    })
-    const fetchMock = vi.fn()
-    vi.stubGlobal("fetch", fetchMock)
-
-    await expect(
-      asEditor.action(api.cms.revalidate.runRevalidationSelfTest, {})
-    ).rejects.toThrow(/UNAUTHORIZED/)
-
-    expect(fetchMock).not.toHaveBeenCalled()
-    await expect(listAttempts(t)).resolves.toHaveLength(0)
-  })
-
   test("an authorized self-test sends an empty request and records success", async () => {
     const t = await makeConfiguredTest()
     const asOwner = t.withIdentity(OWNER)
@@ -1233,25 +1183,6 @@ describe("CONTACT_IP_PROOF_SECRET pairing", () => {
           signature: "a".repeat(64),
         })
     ).rejects.toThrow("CMS_OWNER_REQUIRED")
-    await expect(listAttempts(t)).resolves.toHaveLength(0)
-  })
-
-  // Frozen Team role evidence; re-home under T01/T02 without weakening it
-  // into Community owner-only assertions.
-  test.skip("requires settings:update before checking a proof", async () => {
-    const t = convexTest(schema, modules)
-    const asEditor = t.withIdentity({
-      subject: "editor-pairing",
-      name: "Editor",
-      email: "editor-pairing@example.com",
-    })
-
-    await expect(
-      asEditor.action(api.cms.revalidate.verifyContactIpProofPairing, {
-        expiresAt: Date.now(),
-        signature: "a".repeat(64),
-      })
-    ).rejects.toThrow(/UNAUTHORIZED/)
     await expect(listAttempts(t)).resolves.toHaveLength(0)
   })
 

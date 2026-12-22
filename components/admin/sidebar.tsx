@@ -82,7 +82,7 @@ function AdminSidebarContent({
       </div>
 
       <nav
-        aria-label={t("brand")}
+        aria-label={t("navLabel")}
         className="flex-1 space-y-0.5 overflow-y-auto p-3"
       >
         {visibleNav.map((item) => {
@@ -98,6 +98,11 @@ function AdminSidebarContent({
               <Link
                 href={item.href}
                 onClick={onNavigate}
+                // The exact page is "page"; a parent section of it is "true"
+                // (WAI-ARIA 1.2 aria-current).
+                aria-current={
+                  pathname === item.href ? "page" : isActive || undefined
+                }
                 className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
                   isActive
                     ? "bg-accent text-accent-foreground"

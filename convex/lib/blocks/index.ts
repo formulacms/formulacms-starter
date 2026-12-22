@@ -27,41 +27,26 @@ export type { ImageField, CMSLinkField, ButtonField } from "./fields"
 export { contactFormDef, contactFormBlock } from "./contactForm"
 export type { ContactFormBlock } from "./contactForm"
 
-export { faqSimpleDef, faqSimpleBlock } from "./faqSimple"
-export type { FaqSimpleBlock } from "./faqSimple"
+export { heroDef, heroBlock } from "./hero"
+export type { HeroBlock } from "./hero"
 
-export { featuresIconGridDef, featuresIconGridBlock } from "./featuresIconGrid"
-export type { FeaturesIconGridBlock } from "./featuresIconGrid"
-
-export { heroAgencyDef, heroAgencyBlock } from "./heroAgency"
-export type { HeroAgencyBlock } from "./heroAgency"
-
-export { heroWithImageDef, heroWithImageBlock } from "./heroWithImage"
-export type { HeroWithImageBlock } from "./heroWithImage"
-
-export { richTextBodyDef, richTextBodyBlock } from "./richTextBody"
-export type { RichTextBodyBlock } from "./richTextBody"
+export { richTextDef, richTextBlock } from "./richText"
+export type { RichTextBlock } from "./richText"
 // @block-codegen:block-exports:end
 
 // @block-codegen:block-imports:start
 import { withBlockOccurrencePresentation } from "./occurrencePresentation"
 import { contactFormDef } from "./contactForm"
-import { faqSimpleDef } from "./faqSimple"
-import { featuresIconGridDef } from "./featuresIconGrid"
-import { heroAgencyDef } from "./heroAgency"
-import { heroWithImageDef } from "./heroWithImage"
-import { richTextBodyDef } from "./richTextBody"
+import { heroDef } from "./hero"
+import { richTextDef } from "./richText"
 // @block-codegen:block-imports:end
 
 /** The discriminated union of every registered block, built from registry defs. */
 // @block-codegen:block-validator:start
 export const blockValidator = v.union(
   withBlockOccurrencePresentation(contactFormDef.validator),
-  withBlockOccurrencePresentation(faqSimpleDef.validator),
-  withBlockOccurrencePresentation(featuresIconGridDef.validator),
-  withBlockOccurrencePresentation(heroAgencyDef.validator),
-  withBlockOccurrencePresentation(heroWithImageDef.validator),
-  withBlockOccurrencePresentation(richTextBodyDef.validator),
+  withBlockOccurrencePresentation(heroDef.validator),
+  withBlockOccurrencePresentation(richTextDef.validator),
 )
 // @block-codegen:block-validator:end
 
@@ -71,11 +56,8 @@ export type Block = Infer<typeof blockValidator>
 // @block-codegen:block-installed-validator:start
 export const installedBlockValidator = v.union(
   withBlockOccurrencePresentation(contactFormDef.validator),
-  withBlockOccurrencePresentation(faqSimpleDef.validator),
-  withBlockOccurrencePresentation(featuresIconGridDef.validator),
-  withBlockOccurrencePresentation(heroAgencyDef.validator),
-  withBlockOccurrencePresentation(heroWithImageDef.validator),
-  withBlockOccurrencePresentation(richTextBodyDef.validator),
+  withBlockOccurrencePresentation(heroDef.validator),
+  withBlockOccurrencePresentation(richTextDef.validator),
 )
 // @block-codegen:block-installed-validator:end
 
@@ -89,11 +71,14 @@ export type InstalledBlock = Infer<typeof installedBlockValidator>
 // @block-codegen:block-defs:start
 export const blockDefs = {
   "contact-form": contactFormDef,
-  "faq-simple": faqSimpleDef,
-  "features-icon-grid": featuresIconGridDef,
-  "hero-agency": heroAgencyDef,
-  "hero-with-image": heroWithImageDef,
-  "rich-text-body": richTextBodyDef,
+  "hero": heroDef,
+  "rich-text": richTextDef,
+} as const
+
+export const BLOCK_SOURCE_PATHS = {
+  "contact-form": { descriptor: "convex/lib/blocks/contactForm.ts", renderer: "components/blocks/contact-form.tsx" },
+  "hero": { descriptor: "convex/lib/blocks/hero.ts", renderer: "components/blocks/hero.tsx" },
+  "rich-text": { descriptor: "convex/lib/blocks/richText.ts", renderer: "components/blocks/rich-text.tsx" },
 } as const
 // @block-codegen:block-defs:end
 
@@ -101,11 +86,8 @@ export const blockDefs = {
 // @block-codegen:block-installed-defs:start
 export const installedBlockDefs = {
   "contact-form": contactFormDef,
-  "faq-simple": faqSimpleDef,
-  "features-icon-grid": featuresIconGridDef,
-  "hero-agency": heroAgencyDef,
-  "hero-with-image": heroWithImageDef,
-  "rich-text-body": richTextBodyDef,
+  "hero": heroDef,
+  "rich-text": richTextDef,
 } as const
 // @block-codegen:block-installed-defs:end
 

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "playwright/test"
-import { projectsFor, selectE2ERun, serverModeFor } from "./e2e/selection"
+import { projectsFor, serverModeFor } from "./e2e/selection"
 
 // Server ownership. The caller always builds the app first (`.next`).
 //
@@ -11,21 +11,14 @@ import { projectsFor, selectE2ERun, serverModeFor } from "./e2e/selection"
 // Playwright starts and stops nothing; its global setup only verifies that
 // the explicitly named PUBLIC_BASE_URL origin answers and that a build exists.
 // In FR6 runs the D10 launcher is that caller:
-// - `convex-launch.sh <app> start` runs before the first spec or stage;
-// - the same server stays up across stages, and the private operator checks
-//   and the French state check run between stages against it;
+// - `convex-launch.sh <app> start` runs before the first spec;
 // - `convex-launch.sh <app> stop` runs at the end;
-// - `convex-launch.sh <app> reset` runs only for V01 attempts;
 // - PUBLIC_BASE_URL=http://localhost:3000, which matches the launcher app's
 //   NEXT_PUBLIC_SITE_URL.
 //
-// Run selection comes from the environment, never from argv: Playwright
-// re-imports this file in every worker without CLI arguments. With no
-// FR6_E2E_DISPOSABLE_CASE only the `non-disposable` project exists. With it,
-// only one `disposable` project exists and it matches exactly one spec: one
-// stage per `check:e2e:specs:disposable` run, selected by
-// FR6_E2E_DISPOSABLE_CASE + FR6_E2E_STAGE + FR6_E2E_START_STATE. Stages never
-// replay their predecessors.
+// One project, `non-disposable`, runs every spec under e2e/non-disposable/.
+// Server mode comes from the environment, never from argv: Playwright
+// re-imports this file in every worker without CLI arguments.
 const base = new URL(process.env.PUBLIC_BASE_URL ?? "http://127.0.0.1:3000")
 if (
   base.protocol !== "http:" ||
@@ -42,7 +35,6 @@ const port = Number(base.port || "80")
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PUBLIC_BASE_URL has an invalid port")
 }
-const selection = selectE2ERun(process.env)
 const serverMode = serverModeFor(process.env)
 
 export default defineConfig({
@@ -62,7 +54,7 @@ export default defineConfig({
     video: "off",
     screenshot: "off",
   },
-  projects: projectsFor(selection),
+  projects: projectsFor(),
   ...(serverMode === "external"
     ? { globalSetup: "./e2e/global-setup.ts" }
     : {

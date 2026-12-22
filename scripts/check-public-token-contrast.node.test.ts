@@ -9,6 +9,44 @@ import { scanCss, walkCss } from "../lib/design-system/css-scan"
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8")
 
 describe("public token scope / contrast adapter", () => {
+  test("checks the named mark colour pair and its fallback in every theme scope", () => {
+    expect(css).toContain("--color-mark-background: var(--public-mark-background);")
+    expect(css).toContain("--color-mark-foreground: var(--public-mark-foreground);")
+    let scopes = 0
+    walkCss(scanCss(css).nodes, (node) => {
+      if (node.kind !== "rule" || !node.children.some(
+        (child) => child.kind === "declaration" && child.property === "--public-mark-background"
+      )) return
+      scopes++
+      expect(node.children.some((child) => child.kind === "declaration" &&
+        child.property === "--public-mark-foreground" && child.value === "var(--foreground)"
+      ), node.selector).toBe(true)
+    })
+    expect(scopes).toBe(4)
+    const marked = evaluateTokenContrast(css).filter(({ name }) =>
+      name.endsWith("on mark background")
+    )
+    expect(marked.map(({ theme, name }) => [theme, name])).toEqual([
+      ["light", "named text on mark background"],
+      ["dark", "named text on mark background"],
+    ])
+    expect(marked.every(({ ratio, min }) => min === 4.5 && ratio >= min)).toBe(true)
+    const regressed = css
+      .replaceAll("--public-mark-background: oklch(0.9219060168 0 0)", "--public-mark-background: oklch(0.145 0 0)")
+      .replaceAll("--public-mark-background: oklch(0.3406970569 0 0)", "--public-mark-background: oklch(0.985 0 0)")
+    expect(evaluateTokenContrast(regressed).filter(
+      ({ name, ratio, min }) => name.endsWith("on mark background") && ratio < min
+    )).toHaveLength(2)
+    const regressedForeground = css.replaceAll(
+      "--public-mark-foreground: var(--foreground)",
+      "--public-mark-foreground: var(--public-mark-background)"
+    )
+    expect(evaluateTokenContrast(regressedForeground).filter(
+      ({ name, ratio, min }) => name.endsWith("on mark background") && ratio < min
+    )).toHaveLength(2)
+    expect(css).toMatch(/:where\(\[data-public-ui\] mark, \.ProseMirror mark\)\s*\{\s*background-color: var\(--public-mark-background\);\s*color: var\(--public-mark-foreground\);/)
+  })
+
   test("shared rings, input borders, placeholders and status text pass in both themes", () => {
     const results = evaluateTokenContrast(css)
     expect(new Set(results.map((result) => result.theme))).toEqual(
@@ -67,6 +105,27 @@ describe("public token scope / contrast adapter", () => {
         "--public-heading-family",
       ])
     )
+  })
+
+  test("simulator selectors do not set or withhold public tokens", () => {
+    const violations = (source: string) => {
+      const found: string[] = []
+      const scan = scanCss(source)
+      expect(scan.issues).toEqual([])
+      walkCss(scan.nodes, (node, ancestors) => {
+        if (node.kind !== "declaration" || !node.property.startsWith("--")) return
+        const selectors = ancestors
+          .filter((parent) => parent.kind === "rule")
+          .map((parent) => parent.selector)
+        if (selectors.some((selector) => /data-public-simulator|\.sim-[\w-]+/.test(selector))) {
+          found.push(node.property)
+        }
+      })
+      return found
+    }
+    expect(violations(css)).toEqual([])
+    expect(violations('[data-public-ui]:not([data-public-simulator]) { --primary: var(--brand); }')).toEqual(["--primary"])
+    expect(violations('.sim-example [data-public-ui] { --brand: red; }')).toEqual(["--brand"])
   })
 
   test("single source of truth for the focus ring: another unit's preview outline relies on it", () => {

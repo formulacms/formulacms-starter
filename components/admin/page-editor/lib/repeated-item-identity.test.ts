@@ -12,7 +12,7 @@ const itemTitle = (text: string) =>
     ],
   })
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { v } from "convex/values"
 
 import { installedBlockDefs, blockDefs, type Block } from "@/convex/lib/blocks"
@@ -26,6 +26,22 @@ import {
   text,
 } from "@/convex/lib/blocks/primitives"
 import { capturePageField } from "./page-inline-draft"
+import { asFixtureCards, fixtureAsBlock, fixtureCardsType, type FixtureCardsBlock, fixtureCardsDef } from "@/test-utils/fixture-blocks"
+
+// The test-only fixture block carries list items with a title and a basic body.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 import {
   captureBlockOccurrence,
   applyPreviewInlineEdit,
@@ -194,7 +210,7 @@ const frozenEmptyRowOracle = {
   page: {
     locale: "en",
     blockId: "empty-row-oracle",
-    blockType: "features-icon-grid",
+    blockType: "fixture-cards",
     expectedBlock: "",
     fieldPath: "items.0.title",
     kind: "richText",
@@ -222,9 +238,9 @@ const frozenEmptyRowOracle = {
     },
     locale: "en",
     blockId: "empty-row-oracle",
-    blockType: "features-icon-grid",
+    blockType: "fixture-cards",
     expectedBlock:
-      '{"id":"empty-row-oracle","type":"features-icon-grid","enabled":true,"primary":{"eyebrow":"Features","heading":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"heading\\",\\"attrs\\":{\\"level\\":2},\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Designed to scale\\"}]}]}","body":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"paragraph\\",\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Spend less time configuring and more time creating.\\"}]}]}"},"items":[{"icon":"","title":"","body":""}]}',
+      '{"id":"empty-row-oracle","type":"fixture-cards","enabled":true,"primary":{"heading":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"heading\\",\\"attrs\\":{\\"level\\":2},\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Designed to scale\\"}]}]}","intro":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"paragraph\\",\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Spend less time configuring and more time creating.\\"}]}]}"},"items":[{"icon":"","title":"","body":""}]}',
   },
   preview: {
     repeatedTarget: {
@@ -234,9 +250,9 @@ const frozenEmptyRowOracle = {
     },
     locale: "en",
     blockId: "empty-row-oracle",
-    blockType: "features-icon-grid",
+    blockType: "fixture-cards",
     expectedBlock:
-      '{"id":"empty-row-oracle","type":"features-icon-grid","enabled":true,"primary":{"eyebrow":"Features","heading":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"heading\\",\\"attrs\\":{\\"level\\":2},\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Designed to scale\\"}]}]}","body":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"paragraph\\",\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Spend less time configuring and more time creating.\\"}]}]}"},"items":[{"icon":"","title":"","body":""}]}',
+      '{"id":"empty-row-oracle","type":"fixture-cards","enabled":true,"primary":{"heading":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"heading\\",\\"attrs\\":{\\"level\\":2},\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Designed to scale\\"}]}]}","intro":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":\\"paragraph\\",\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Spend less time configuring and more time creating.\\"}]}]}"},"items":[{"icon":"","title":"","body":""}]}',
     fieldPath: "items.0.title",
     kind: "richText",
     value:
@@ -244,10 +260,12 @@ const frozenEmptyRowOracle = {
   },
 }
 
-type RootTestBlock = Extract<Block, { type: "features-icon-grid" }>
+type RootTestBlock = FixtureCardsBlock
 
+// The test-only fixture block keeps the retired features item shape
+// ({ icon, title, body }), so the frozen item outputs below hold unchanged.
 function rootFixture(): RootTestBlock {
-  const block = createSampleBlock("features-icon-grid")
+  const block = asFixtureCards(createSampleBlock(fixtureCardsType))
   block.id = "oracle"
   block.items = [0, 1, 2].map((index) => ({
     ...block.items[0],
@@ -261,14 +279,14 @@ function rootFixture(): RootTestBlock {
 
 function rootOutputs(block: ReturnType<typeof rootFixture>, epoch = 7) {
   const field = capturePageField(
-    [block],
+    [fixtureAsBlock(block)],
     "en",
     block.id,
     "items.1.title",
     epoch
   )
   const occurrence = captureBlockOccurrence(
-    [block],
+    [fixtureAsBlock(block)],
     "en",
     block.id,
     "items.1.title",
@@ -285,8 +303,22 @@ function rootOutputs(block: ReturnType<typeof rootFixture>, epoch = 7) {
   return {
     field,
     occurrence,
-    preview: validatedPreviewCommit([block], "en", session, epoch),
+    preview: validatedPreviewCommit([fixtureAsBlock(block)], "en", session, epoch),
   }
+}
+
+type ContactRootTestBlock = FixtureCardsBlock
+
+// Contact cards: each row has an item title (label) and plain-text siblings.
+function contactRootFixture(): ContactRootTestBlock {
+  const block = asFixtureCards(createSampleBlock(fixtureCardsType))
+  block.id = "contact-oracle"
+  block.items = [0, 1, 2].map((index) => ({
+    ...block.items[0],
+    title: itemTitle("equal"),
+    icon: `description-${index}`,
+  }))
+  return block as ContactRootTestBlock
 }
 
 describe("shared repeated item identity", () => {
@@ -332,13 +364,13 @@ describe("shared repeated item identity", () => {
     )
     const empty = { ...base, items: [] }
     expect(
-      capturePageField([empty], "en", empty.id, "items.1.title", 7)
+      capturePageField([fixtureAsBlock(empty)], "en", empty.id, "items.1.title", 7)
     ).toBeNull()
     expect({
       field: null,
       fieldBindingFingerprint: null,
       occurrence:
-        captureBlockOccurrence([empty], "en", empty.id, "items.1.title", 7)
+        captureBlockOccurrence([fixtureAsBlock(empty)], "en", empty.id, "items.1.title", 7)
           ?.repeatedTarget ?? null,
       preview: null,
     }).toEqual(frozenRootOracle.emptyRowList)
@@ -350,13 +382,13 @@ describe("shared repeated item identity", () => {
     ).not.toBe(8)
     expect({
       field:
-        capturePageField([base], "en", base.id, "items.1.title", 8)
+        capturePageField([fixtureAsBlock(base)], "en", base.id, "items.1.title", 8)
           ?.repeatedTarget ?? null,
       fieldBindingFingerprint:
-        capturePageField([base], "en", base.id, "items.1.title", 8)
+        capturePageField([fixtureAsBlock(base)], "en", base.id, "items.1.title", 8)
           ?.fieldBinding?.itemFingerprint ?? null,
       occurrence:
-        captureBlockOccurrence([base], "en", base.id, "items.1.title", 8)
+        captureBlockOccurrence([fixtureAsBlock(base)], "en", base.id, "items.1.title", 8)
           ?.repeatedTarget ?? null,
       preview: rootOutputs(base, 8).preview?.repeatedTarget ?? null,
     }).toEqual({
@@ -374,9 +406,9 @@ describe("shared repeated item identity", () => {
     const base = rootFixture()
     const row = { ...base.items[0], title: "", body: "", icon: "" }
     const block = { ...base, id: "empty-row-oracle", items: [row] }
-    const field = capturePageField([block], "en", block.id, "items.0.title", 11)
+    const field = capturePageField([fixtureAsBlock(block)], "en", block.id, "items.0.title", 11)
     const occurrence = captureBlockOccurrence(
-      [block],
+      [fixtureAsBlock(block)],
       "en",
       block.id,
       "items.0.title",
@@ -393,13 +425,13 @@ describe("shared repeated item identity", () => {
     expect({
       page: field,
       occurrence,
-      preview: validatedPreviewCommit([block], "en", session, 11),
+      preview: validatedPreviewCommit([fixtureAsBlock(block)], "en", session, 11),
     }).toEqual(frozenEmptyRowOracle)
   })
 
   it("constructs root-items identity with the legacy target shape", blockProfile([]), () => {
     const block = rootFixture()
-    const target = repeatedItemIdentity(block, "items.1.title", 7, {
+    const target = repeatedItemIdentity(fixtureAsBlock(block), "items.1.title", 7, {
       maskField: true,
     })
     expect(target).toEqual(frozenRootOracle.edit.field)
@@ -411,8 +443,8 @@ describe("shared repeated item identity", () => {
   })
 
   it("matches a masked complete nested items target after its own leaf edit", blockProfile([]), () => {
-    const original = blockDefs["features-icon-grid"]
-    const installedOriginal = installedBlockDefinition("features-icon-grid")
+    const original = blockDefs["hero"]
+    const installedOriginal = installedBlockDefinition("hero")
     const details = list(
       group({
         copy: richText({ profile: "inline" }),
@@ -426,16 +458,16 @@ describe("shared repeated item identity", () => {
       items,
       validator: v.object({
         id: v.string(),
-        type: v.literal("features-icon-grid"),
+        type: v.literal("hero"),
         enabled: v.boolean(),
         primary: original.primary.validator,
         items: items.validator,
       }),
     }
-    Reflect.set(blockDefs, "features-icon-grid", def)
-    Reflect.set(installedBlockDefs, "features-icon-grid", def)
+    Reflect.set(blockDefs, "hero", def)
+    Reflect.set(installedBlockDefs, "hero", def)
     try {
-      const block = createSampleBlock("features-icon-grid")
+      const block = createSampleBlock("hero")
       Reflect.set(block, "items", [
         {
           label: "parent",
@@ -469,15 +501,15 @@ describe("shared repeated item identity", () => {
         })
       ).toBe(true)
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
-      Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(installedBlockDefs, "hero", installedOriginal)
     }
   })
 
   it("matches full-row leaves by row and masked leaves by exact field path", blockProfile([]), () => {
     expect.assertions(4)
-    const original = blockDefs["features-icon-grid"]
-    const installedOriginal = installedBlockDefinition("features-icon-grid")
+    const original = blockDefs["hero"]
+    const installedOriginal = installedBlockDefinition("hero")
     const details = list(
       group({
         copy: richText({ profile: "inline" }),
@@ -491,16 +523,16 @@ describe("shared repeated item identity", () => {
       items,
       validator: v.object({
         id: v.string(),
-        type: v.literal("features-icon-grid"),
+        type: v.literal("hero"),
         enabled: v.boolean(),
         primary: original.primary.validator,
         items: items.validator,
       }),
     }
-    Reflect.set(blockDefs, "features-icon-grid", def)
-    Reflect.set(installedBlockDefs, "features-icon-grid", def)
+    Reflect.set(blockDefs, "hero", def)
+    Reflect.set(installedBlockDefs, "hero", def)
     try {
-      const block = createSampleBlock("features-icon-grid")
+      const block = createSampleBlock("hero")
       Reflect.set(block, "items", [
         {
           label: "parent",
@@ -545,13 +577,13 @@ describe("shared repeated item identity", () => {
         })
       ).toBe(true)
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
-      Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(installedBlockDefs, "hero", installedOriginal)
     }
   })
 
   it("resolves nested primary-list identities across mixed object row kinds", blockProfile([]), () => {
-    const original = blockDefs["features-icon-grid"]
+    const original = blockDefs["hero"]
     const details = list(group({ copy: richText({ profile: "inline" }) }), {
       max: 2,
     })
@@ -565,10 +597,10 @@ describe("shared repeated item identity", () => {
     const assets = list(image(), { max: 2 })
     const primary = group({ ...original.primary.config.fields, cards, assets })
     const block = {
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("hero"),
       id: "nested",
       primary: {
-        ...createSampleBlock("features-icon-grid").primary,
+        ...createSampleBlock("hero").primary,
         cards: [
           {
             title: pm("parent"),
@@ -580,17 +612,17 @@ describe("shared repeated item identity", () => {
       },
       items: [
         {
-          ...createSampleBlock("features-icon-grid").items[0],
+          ...createSampleBlock("hero").items[0],
           itemId: undefined,
         },
       ],
     } as unknown as Block
-    Reflect.set(blockDefs, "features-icon-grid", {
+    Reflect.set(blockDefs, "hero", {
       ...original,
       primary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("features-icon-grid"),
+        type: v.literal("hero"),
         enabled: v.boolean(),
         primary: primary.validator,
         items: original.items.validator,
@@ -614,11 +646,11 @@ describe("shared repeated item identity", () => {
         listPath: "primary.assets",
         contentEpoch: 4,
       })
-      expect(repeatedItemIdentity(block, "items.0.title", 4)).toMatchObject({
+      expect(repeatedItemIdentity(block, "items.0.label", 4)).toMatchObject({
         itemIndex: 0,
       })
       expect(
-        repeatedItemIdentity(block, "items.0.title", 4)
+        repeatedItemIdentity(block, "items.0.label", 4)
       ).not.toHaveProperty("listPath")
       const linkAssets = list(link(), { max: 2 })
       const linkPrimary = group({
@@ -626,7 +658,7 @@ describe("shared repeated item identity", () => {
         cards,
         assets: linkAssets,
       })
-      Reflect.set(blockDefs, "features-icon-grid", {
+      Reflect.set(blockDefs, "hero", {
         ...original,
         primary: linkPrimary,
       })
@@ -646,7 +678,7 @@ describe("shared repeated item identity", () => {
         cards,
         assets: relationAssets,
       })
-      Reflect.set(blockDefs, "features-icon-grid", {
+      Reflect.set(blockDefs, "hero", {
         ...original,
         primary: relationPrimary,
       })
@@ -670,12 +702,12 @@ describe("shared repeated item identity", () => {
         ).cards[1]!.details[0]!.copy
       ).toBe(pm("third"))
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
 
   it("masks the edited leaf in every ancestor while retaining sibling identity", blockProfile([]), () => {
-    const original = blockDefs["features-icon-grid"]
+    const original = blockDefs["hero"]
     const rows = list(group({ copy: richText({ profile: "inline" }) }), {
       max: 2,
     })
@@ -688,12 +720,12 @@ describe("shared repeated item identity", () => {
     )
     const primary = group({ ...original.primary.config.fields, cards })
     const descriptorDefault = original.primary.default
-    Reflect.set(blockDefs, "features-icon-grid", { ...original, primary })
+    Reflect.set(blockDefs, "hero", { ...original, primary })
     const block = {
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("hero"),
       id: "ancestor-mask",
       primary: {
-        ...createSampleBlock("features-icon-grid").primary,
+        ...createSampleBlock("hero").primary,
         cards: [
           { title: pm("card"), details: [{ copy: pm("leaf") }] },
           { title: pm("sibling"), details: [{ copy: pm("other") }] },
@@ -760,12 +792,12 @@ describe("shared repeated item identity", () => {
       expect(JSON.stringify(block)).toBe(before)
       expect(original.primary.default).toEqual(descriptorDefault)
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
 
   it("refuses missing rows, malformed paths, prototype paths, and stale epochs", blockProfile([]), () => {
-    const block = rootFixture()
+    const block = contactRootFixture()
     for (const path of [
       "items.9.title",
       "items.-1.title",
@@ -775,20 +807,20 @@ describe("shared repeated item identity", () => {
       "items[1].title",
       "items..1.title",
     ])
-      expect(repeatedItemIdentity(block, path, 1)).toBeNull()
-    expect(repeatedItemIdentity(block, "primary.heading", -1)).toBeNull()
-    expect(repeatedItemIdentity(block, "primary.heading", 1)).toBeUndefined()
-    const target = repeatedItemIdentity(block, "items.1.title", 7)!
-    expect(repeatedTargetMatches(block, target, 8)).toBe(false)
+      expect(repeatedItemIdentity(fixtureAsBlock(block), path, 1)).toBeNull()
+    expect(repeatedItemIdentity(fixtureAsBlock(block), "primary.heading", -1)).toBeNull()
+    expect(repeatedItemIdentity(fixtureAsBlock(block), "primary.heading", 1)).toBeUndefined()
+    const target = repeatedItemIdentity(fixtureAsBlock(block), "items.1.title", 7)!
+    expect(repeatedTargetMatches(fixtureAsBlock(block), target, 8)).toBe(false)
     expect(
-      repeatedTargetMatches(block, { ...target, extra: true } as never, 7)
+      repeatedTargetMatches(fixtureAsBlock(block), { ...target, extra: true } as never, 7)
     ).toBe(false)
   })
 
   it("masks only the edited leaf and detects marks, link targets, siblings, and row changes", blockProfile([]), () => {
     const block = rootFixture()
     const path = "items.1.title"
-    const initial = repeatedItemIdentity(block, path, 3, { maskField: true })!
+    const initial = repeatedItemIdentity(fixtureAsBlock(block), path, 3, { maskField: true })!
     const editedOwnLeaf = {
       ...block,
       items: block.items.map((item, index) =>
@@ -796,7 +828,7 @@ describe("shared repeated item identity", () => {
       ),
     }
     expect(
-      repeatedItemIdentity(editedOwnLeaf, path, 3, { maskField: true })
+      repeatedItemIdentity(fixtureAsBlock(editedOwnLeaf), path, 3, { maskField: true })
     ).toEqual(initial)
     const changedSibling = {
       ...block,
@@ -810,10 +842,10 @@ describe("shared repeated item identity", () => {
       ),
     }
     expect(
-      repeatedItemIdentity(changedSibling, path, 3, { maskField: true })
+      repeatedItemIdentity(fixtureAsBlock(changedSibling), path, 3, { maskField: true })
     ).not.toEqual(initial)
-    expect(repeatedItemIdentity(changedSibling, path, 3)).not.toEqual(
-      repeatedItemIdentity(block, path, 3)
+    expect(repeatedItemIdentity(fixtureAsBlock(changedSibling), path, 3)).not.toEqual(
+      repeatedItemIdentity(fixtureAsBlock(block), path, 3)
     )
     const changedMark = {
       ...block,
@@ -824,11 +856,11 @@ describe("shared repeated item identity", () => {
       ),
     }
     expect(
-      repeatedItemIdentity(changedMark, path, 3, { maskField: true })
+      repeatedItemIdentity(fixtureAsBlock(changedMark), path, 3, { maskField: true })
     ).not.toEqual(initial)
     expect(
       repeatedItemIdentity(
-        { ...block, items: block.items.slice(0, 1) },
+        fixtureAsBlock({ ...block, items: block.items.slice(0, 1) }),
         path,
         3
       )
@@ -837,36 +869,36 @@ describe("shared repeated item identity", () => {
       ...block,
       items: [{ ...block.items[0] }, { ...block.items[0] }],
     }
-    const duplicateTarget = repeatedItemIdentity(dupes, path, 3)!
+    const duplicateTarget = repeatedItemIdentity(fixtureAsBlock(dupes), path, 3)!
     expect(duplicateTarget).toEqual(
       repeatedItemIdentity(
-        { ...dupes, items: [...dupes.items].reverse() },
+        fixtureAsBlock({ ...dupes, items: [...dupes.items].reverse() }),
         path,
         3
       )
     )
     expect(
       repeatedTargetMatches(
-        { ...dupes, items: [...dupes.items].reverse() },
+        fixtureAsBlock({ ...dupes, items: [...dupes.items].reverse() }),
         duplicateTarget,
         4
       )
     ).toBe(false)
-    expect(repeatedItemIdentity(dupes, path, 4)?.contentEpoch).toBe(4)
+    expect(repeatedItemIdentity(fixtureAsBlock(dupes), path, 4)?.contentEpoch).toBe(4)
   })
 
   it("invalidates nested parent and child structure while retaining the source values", blockProfile([]), () => {
-    const original = blockDefs["features-icon-grid"]
+    const original = blockDefs["hero"]
     const rows = list(group({ title: richText({ profile: "inline" }) }), {
       max: 2,
     })
     const cards = list(group({ rows }), { max: 2 })
     const primary = group({ ...original.primary.config.fields, cards })
     const block = {
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("hero"),
       id: "structure",
       primary: {
-        ...createSampleBlock("features-icon-grid").primary,
+        ...createSampleBlock("hero").primary,
         cards: [
           { rows: [{ title: pm("same") }, { title: pm("same") }] },
           { rows: [{ title: pm("other") }] },
@@ -874,7 +906,7 @@ describe("shared repeated item identity", () => {
       },
     } as unknown as Block
     const descriptorDefault = structuredClone(original.primary.default)
-    Reflect.set(blockDefs, "features-icon-grid", { ...original, primary })
+    Reflect.set(blockDefs, "hero", { ...original, primary })
     const before = JSON.stringify(block)
     try {
       const path = "primary.cards.0.rows.0.title"
@@ -950,12 +982,12 @@ describe("shared repeated item identity", () => {
       expect(JSON.stringify(block)).toBe(before)
       expect(original.primary.default).toEqual(descriptorDefault)
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
 
   it("binds preview commits to the nested path and advances two consecutive commits", blockProfile([]), () => {
-    const original = blockDefs["features-icon-grid"]
+    const original = blockDefs["hero"]
     const primary = group({
       ...original.primary.config.fields,
       cards: list(
@@ -969,22 +1001,22 @@ describe("shared repeated item identity", () => {
     })
     const item = { title: pm("same") }
     const block = {
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("hero"),
       id: "sequence",
       primary: {
-        ...createSampleBlock("features-icon-grid").primary,
+        ...createSampleBlock("hero").primary,
         cards: [
           { rows: [item, { ...item }] },
           { rows: [{ title: pm("other card") }] },
         ],
       },
     } as unknown as Block
-    Reflect.set(blockDefs, "features-icon-grid", {
+    Reflect.set(blockDefs, "hero", {
       ...original,
       primary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("features-icon-grid"),
+        type: v.literal("hero"),
         enabled: v.boolean(),
         primary: primary.validator,
         items: original.items.validator,
@@ -1128,15 +1160,15 @@ describe("shared repeated item identity", () => {
       )
       expect(JSON.stringify(changedSibling)).toBe(siblingBefore)
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
 
   it("preserves legacy root two-commit behavior and refuses sibling changes", blockProfile([]), () => {
-    const block = rootFixture()
+    const block = contactRootFixture()
     const fieldPath = "items.1.title"
     const baseline = captureBlockOccurrence(
-      [block],
+      [fixtureAsBlock(block)],
       "en",
       block.id,
       fieldPath,
@@ -1150,11 +1182,11 @@ describe("shared repeated item identity", () => {
       cancellationValue: itemTitle("equal"),
       label: "Title",
     }
-    const first = validatedPreviewCommit([block], "en", session, 7)!
+    const first = validatedPreviewCommit([fixtureAsBlock(block)], "en", session, 7)!
     const accepted = acceptPreviewCapture(session, first)
-    const saved = JSON.parse(accepted.expectedBlock) as unknown as RootTestBlock
+    const saved = JSON.parse(accepted.expectedBlock) as unknown as ContactRootTestBlock
     const second = validatedPreviewCommit(
-      [saved],
+      [fixtureAsBlock(saved)],
       "en",
       { ...accepted, draft: itemTitle("two") },
       7
@@ -1164,30 +1196,30 @@ describe("shared repeated item identity", () => {
       second
     )
     const secondSaved = JSON.parse(secondAccepted.expectedBlock) as ReturnType<
-      typeof rootFixture
+      typeof contactRootFixture
     >
     expect(secondSaved.items[1].title).toBe(itemTitle("two"))
 
     const changedSibling = {
       ...saved,
       items: saved.items.map((item, index) =>
-        index === 2 ? { ...item, body: pm("sibling") } : item
+        index === 2 ? { ...item, icon: "sibling" } : item
       ),
     }
     const refused = validatedPreviewCommit(
-      [changedSibling],
+      [fixtureAsBlock(changedSibling)],
       "en",
       { ...accepted, draft: itemTitle("refused") },
       7
     )
     expect(refused).toBeNull()
-    const siblingBlocks = [changedSibling]
+    const siblingBlocks = [fixtureAsBlock(changedSibling)]
     const unchangedBytes = JSON.stringify(changedSibling)
     expect(applyPreviewInlineEdit(siblingBlocks, "en", second, 7)).toBe(
       siblingBlocks
     )
-    expect((changedSibling.items[2] as { body: string }).body).toBe(
-      pm("sibling")
+    expect(changedSibling.items[2].icon).toBe(
+      "sibling"
     )
     expect(JSON.stringify(changedSibling)).toBe(unchangedBytes)
   })

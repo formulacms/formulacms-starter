@@ -31,7 +31,10 @@ export type ContentTypeManifestEntry = {
   type: string
   module?: string
   exportName?: string
+  blockBody: boolean
   pathPrefix?: string
+  sharedFieldKeys: readonly string[]
+  localizedFieldKeys: readonly string[]
 }
 
 function isOptionalValidator(validator: GenericValidator | undefined): boolean {
@@ -70,21 +73,7 @@ function collectRelations(
  * parity rule skips them. Add a row here only for a migration in flight, and
  * remove it when the stored shape narrows.
  */
-const STORED_ONLY_SHARED_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  // ADR-0037 amendment (2026-11-17): the post category moved to each language;
-  // the old shared `category` stays readable until the narrowing unit.
-  post: ["category"],
-}
-
-/**
- * Shared fields that the admin editor handles for the `post` type only.
- * The other types hide them (`components/admin/content-type-fields-panel.tsx`)
- * and only post edits and saves them (`components/admin/page-editor/components/
- * settings-panel.tsx`, with state in `components/admin/page-editor.tsx`), so a
- * different type that declares one would show a field that is never saved.
- * Remove a name here when the editor supports it for every type.
- */
-export const POST_ONLY_SHARED_FIELDS = ["tags", "authorIds"] as const
+const STORED_ONLY_SHARED_FIELDS: Readonly<Record<string, readonly string[]>> = {}
 
 export function contentTypeDefinitionProblems(input: {
   definitions: Readonly<Record<string, ContentTypeDescriptor>>
@@ -126,6 +115,39 @@ export function contentTypeDefinitionProblems(input: {
   // Manifest rows: a duplicate object-literal key has already collapsed by
   // load time, so only the manifest array can show these.
   if (input.entries) {
+    // Compare the full manifest with the stored shape, including inactive
+    // registered types. Registry-load callers omit entries entirely.
+    for (const entry of input.entries) {
+      const descriptor = input.definitions[entry.type]
+      if (!descriptor) {
+        add(entry.type, undefined, "key-mismatch",
+          "the manifest type has no registered descriptor; register the descriptor or correct the manifest type.")
+        continue
+      }
+      if (descriptor.type !== entry.type) {
+        add(entry.type, undefined, "key-mismatch",
+          "descriptor type does not match manifest.")
+      }
+      if (descriptor.capabilities.blockBody !== entry.blockBody) {
+        add(entry.type, "blockBody", "validator-parity",
+          "descriptor blockBody capability does not match manifest.")
+      }
+      if (descriptor.routing?.pathPrefix !== entry.pathPrefix) {
+        add(entry.type, "pathPrefix", "validator-parity",
+          "descriptor pathPrefix does not match manifest.")
+      }
+      for (const [scope, actual, expected] of [
+        ["shared", Object.keys(descriptor.sharedValidator.fields), entry.sharedFieldKeys],
+        ["localized", Object.keys(descriptor.localizedValidator.fields), entry.localizedFieldKeys],
+      ] as const) {
+        if (JSON.stringify(actual) === JSON.stringify(expected)) continue
+        const different = [...new Set([...actual, ...expected])].filter(
+          (key) => !actual.includes(key) || !expected.includes(key)
+        )
+        add(entry.type, different[0] ?? `${scope}FieldKeys`, "validator-parity",
+          `${scope} validator fields do not match manifest. ${different.length > 0 ? `Check ${different.join(", ")}` : "Keep the same field order"}.`)
+      }
+    }
     const pairs: Array<[keyof ContentTypeManifestEntry, string]> = [
       ["type", "type"],
       ["module", "module"],
@@ -173,6 +195,20 @@ export function contentTypeDefinitionProblems(input: {
     }
     if (heading && (heading.kind !== "richText" || heading.config.contract !== "title")) {
       add(key, "heading", "validator-parity", 'heading must use the title rich-text contract.')
+    }
+    // Duplicate writes system fields only, so its copy has the `page` arm's
+    // row shape (cms/publication.ts duplicatePage).
+    if (descriptor.capabilities.duplicate === true &&
+        (Object.keys(descriptor.sharedFields).length > 0 ||
+          Object.keys(descriptor.sharedValidator.fields).length > 0)) {
+      add(key, undefined, "duplicate-shared-fields",
+        "the duplicate capability needs a type without shared fields; remove duplicate or the shared fields.")
+    }
+    // A copy needs a numbered address, so duplicate needs routing (the
+    // factory spec refuses the same in lib/content-types/authoring/spec.ts).
+    if (descriptor.capabilities.duplicate === true && descriptor.routing === undefined) {
+      add(key, undefined, "duplicate-needs-routing",
+        "the duplicate capability needs routing (a copy needs a numbered address); add routing or remove duplicate.")
     }
     // Reserved names: the arm builders spread the descriptor's fields after
     // (shared) or before (localized) the storage fields and would silently
@@ -226,20 +262,6 @@ export function contentTypeDefinitionProblems(input: {
         "validator-parity",
         `the shared validator stores "${name}" but no shared field declares it; declare the field or remove it from the sharedValidator.`
       )
-    }
-
-    // Fields the admin editor supports for post only.
-    if (key !== "post") {
-      for (const name of POST_ONLY_SHARED_FIELDS) {
-        if (name in descriptor.sharedFields) {
-          add(
-            key,
-            name,
-            "post-only-field",
-            `the admin editor supports this field only on "post"; rename the field.`
-          )
-        }
-      }
     }
 
     // Title: the admin list, the reference card and search all read it.

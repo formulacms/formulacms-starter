@@ -212,13 +212,13 @@ describe("PageReadinessTrigger responsive labels", () => {
   })
 })
 
-it("offers the localized field repair action with the occurrence target", blockProfile(["hero-with-image"]), () => {
+it("offers the localized field repair action with the occurrence target", blockProfile(["hero"]), () => {
   const onAction = vi.fn()
   render(<PageReadinessContent checklist={{ canPublish: false, warnings: [], blockers: [{
     code: "missing_required_block_field", severity: "blocker", message: "raw",
-    locales: ["en"], field: "content.en.blocks.hero-with-image.primary.image",
-    params: { blockId: "hero-2", blockType: "hero-with-image", fieldName: "image", variant: "image" },
+    locales: ["en"], field: "content.en.blocks.hero.primary.image",
+    params: { blockId: "hero-2", blockType: "hero", fieldName: "image", variant: "image" },
   }] }} warningsAcknowledged={false} canGenerateMeta={false} onAction={onAction} />, { locale: "fr" })
-  fireEvent.click(screen.getByRole("button", { name: "Aller au champ : Bannière avec image › Image" }))
-  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "focus-field", target: { locale: "en", blockId: "hero-2", fieldPath: "primary.image", label: "Bannière avec image › Image", fieldLabel: "Bannière avec image › Image", reason: "Bannière avec image › Image : remplacez l’image provisoire." } }))
+  fireEvent.click(screen.getByRole("button", { name: "Aller au champ : Bannière › Image" }))
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "focus-field", target: { locale: "en", blockId: "hero-2", fieldPath: "primary.image", label: "Bannière › Image", fieldLabel: "Bannière › Image", reason: "Bannière › Image : ajoutez une image." } }))
 })

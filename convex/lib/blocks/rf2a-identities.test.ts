@@ -40,7 +40,7 @@ describe("RF2a descriptor row identity compatibility", () => {
   })
 
   test("relation object rows accept itemId without changing target fields", () => {
-    const rows = list(relation({ pageTypes: ["author"] }))
+    const rows = list(relation({ pageTypes: ["page"] }))
     const validator = rows.validator.element
     expect(validator.kind).toBe("object")
     if (validator.kind !== "object") return

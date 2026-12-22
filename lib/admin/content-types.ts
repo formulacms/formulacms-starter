@@ -4,7 +4,12 @@ import {
   type ContentType,
   type DescriptorFieldMap,
 } from "@/convex/lib/contentTypes"
+import * as generatedRegistry from "@/convex/lib/contentTypes/registry.generated"
 import { STARTER_CONTENT_TYPES } from "@/convex/lib/contentTypes/starterSelection"
+
+/** Plain generated data; no mode discovery or filesystem code enters admin. */
+type SiteLabels = Record<string, Record<string, { singular: string; plural: string }>>
+const siteLabels = Reflect.get(generatedRegistry, "siteContentTypeLabels") as SiteLabels | undefined
 
 /**
  * Admin-surface facade over the content-type descriptor registry (plan 028 C4).
@@ -60,13 +65,13 @@ type AdminContentTypeSingularMessageKey =
 /**
  * Content types with reviewed admin copy: the active selection. The type
  * annotation checks every selected type against `sidebar.contentType` in
- * `messages/admin/en.json`, so `content-type:new` (which writes both) needs no
- * edit here. `content-type:verify` checks the other locales, and the starter
+ * `messages/admin/en.json`. In formulacms's own source, `content-type:new`
+ * writes both, so it needs no edit here. In a site it writes the type's labels
+ * into `site/content-types.manifest.json` instead, and this set does not list
+ * the type. `content-type:verify` checks the other locales, and the starter
  * release prunes `sidebar.contentType` to the same selection.
  */
-const TYPES_WITH_ADMIN_COPY: ReadonlySet<string> = new Set<
-  AdminContentTypeDictionaryKey
->(STARTER_CONTENT_TYPES)
+const TYPES_WITH_ADMIN_COPY: ReadonlySet<string> = new Set<string>(STARTER_CONTENT_TYPES)
 
 function hasAdminCopy(type: string): type is AdminContentTypeDictionaryKey {
   return TYPES_WITH_ADMIN_COPY.has(type)
@@ -87,29 +92,14 @@ export function adminContentTypePluralMessageKey(
 }
 
 export type MenuContentTypeOptionKey =
-  | "contentTypeOptions.author"
-  | "contentTypeOptions.job"
-  | "contentTypeOptions.landingPage"
   | "contentTypeOptions.page"
-  | "contentTypeOptions.post"
-  | "contentTypeOptions.testimonial"
 
 function menuContentTypeOptionKey(
   type: string
 ): MenuContentTypeOptionKey | null {
   switch (type) {
-    case "author":
-      return "contentTypeOptions.author"
-    case "job":
-      return "contentTypeOptions.job"
-    case "landing-page":
-      return "contentTypeOptions.landingPage"
     case "page":
       return "contentTypeOptions.page"
-    case "post":
-      return "contentTypeOptions.post"
-    case "testimonial":
-      return "contentTypeOptions.testimonial"
     default:
       return null
   }
@@ -132,8 +122,8 @@ const summaries: readonly AdminContentType[] = CONTENT_TYPES.map((type) => {
   const def = contentTypeDefs[type]
   return {
     type,
-    singular: def.label.singular,
-    plural: def.label.plural,
+    singular: siteLabels?.[type]?.en?.singular ?? def.label.singular,
+    plural: siteLabels?.[type]?.en?.plural ?? def.label.plural,
     routable: def.routing !== undefined,
     dictionaryKey: type,
   }
@@ -148,7 +138,7 @@ export function adminContentTypeLabel(type: ContentType): {
   plural: string
 } {
   const def = contentTypeDefs[type]
-  return { singular: def.label.singular, plural: def.label.plural }
+  return siteLabels?.[type]?.en ?? { singular: def.label.singular, plural: def.label.plural }
 }
 
 /**
@@ -222,4 +212,19 @@ export function adminContentTypeDetail(
     localizedFields,
     fieldCount: sharedFields.length + localizedFields.length,
   }
+}
+
+/** Only owner type names change; all mother messages keep their identities. */
+export function applySiteContentTypeLabels<T extends Record<string, unknown>>(
+  messages: T,
+  locale: string,
+  labels: SiteLabels | undefined = siteLabels
+): T {
+  if (!labels) return messages
+  const sidebar = messages.sidebar as Record<string, unknown>
+  const names = Object.fromEntries(Object.entries(labels).flatMap(([type, translations]) => {
+    const label = translations[locale] ?? translations.en
+    return label ? [[type, label]] : []
+  }))
+  return { ...messages, sidebar: { ...sidebar, contentType: { ...(sidebar.contentType as object), ...names } } }
 }

@@ -3,12 +3,12 @@
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
 import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtures"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { api } from "./_generated/api"
+import { api, internal } from "./_generated/api"
 import schema from "./schema"
 import * as languageState from "./lib/language/state"
 import { seedCommunityOwner, convexTest as snapshotTest } from "../convexTestWithExplicitAdmin"
 import type { Id } from "./_generated/dataModel"
-import { isColumnPanel, legacyToColumns, mapCanonicalMenuTargets, menuConversionBaseline, panelSections, walkCanonicalMenuTargets, type PanelSection, type LegacyPanel, type LocaleNavItem, type NavItem } from "./lib/menu"
+import { MENU_ICON_NAMES, isColumnPanel, legacyToColumns, mapCanonicalMenuTargets, menuConversionBaseline, panelSections, walkCanonicalMenuTargets, type PanelSection, type LegacyPanel, type LocaleNavItem, type NavItem } from "./lib/menu"
 import {
   validateCanonicalMenu,
   validateCanonicalMenuForLocale,
@@ -16,7 +16,6 @@ import {
 import { targetError } from "../lib/admin/menu/validation"
 import { validateCanonicalWrite } from "./lib/menu/canonicalWrite"
 import { assertNewMenuTargetsAvailable } from "./lib/menu/targetCheck"
-import { isActiveContentType } from "./lib/contentTypes"
 import { countMenuNodesMissingText, localizeCanonicalNav, menuTextKey, menuTextLeaves } from "./lib/menu/canonical"
 import { menuNodePathsMissingRequiredText } from "./lib/language/defaultMigration"
 import {
@@ -45,6 +44,13 @@ const hostilePastedMenuAddresses = [
   ["//evil.example", "invalid_url"],
   [String.raw`/\evil.example`, "invalid_url"],
   ["https://user:pass@evil.example", "credentials"],
+  // B664: a scheme with no "//" reads as relative in a browser on an https page.
+  ["https:evil.com/x", "invalid_url"],
+  ["HTTPS:evil.com/x", "invalid_url"],
+  ["http:evil.com", "invalid_url"],
+  // Already refused by the outbound guard; the code must not change.
+  ["https:/..//evil.com", "local_hostname"],
+  ["http:/x", "local_hostname"],
 ] as const
 
 function rows(): (Omit<NavItem, "panel"> & {
@@ -59,7 +65,7 @@ function rows(): (Omit<NavItem, "panel"> & {
     {
       id: `${region}-recent`,
       kind: "dynamicList",
-      source: { pageType: "landing-page", limit: 3 },
+      source: { pageType: "page", limit: 3 },
       seeAll: { label: { fr: "Tout voir" }, target },
     },
     {
@@ -333,7 +339,7 @@ describe("D1 real menu saves", () => {
           id: "new-list",
           kind: "dynamicList",
           heading: "",
-          source: { pageType: "landing-page", limit: 3 },
+          source: { pageType: "page", limit: 3 },
         },
       ],
     }
@@ -636,7 +642,7 @@ test("R1a legacy multi-row resolver matches the base fixture", async () => {
               },
               source: {
                 limit: 3,
-                pageType: "landing-page",
+                pageType: "page",
               },
             },
             {
@@ -711,7 +717,7 @@ test("R1a legacy multi-row resolver matches the base fixture", async () => {
                 },
                 source: {
                   limit: 3,
-                  pageType: "landing-page",
+                  pageType: "page",
                 },
               },
               {
@@ -780,7 +786,7 @@ function columnRows(): NavItem[] {
               {
                 id: "column-list",
                 kind: "dynamicList",
-                source: { pageType: "landing-page", limit: 3 },
+                source: { pageType: "page", limit: 3 },
                 seeAll: {
                   label: { fr: "Tout", en: "All" },
                   target: { type: "placeholder" },
@@ -1759,7 +1765,7 @@ describe("R4b menu-scoped translation identity", () => {
       id: "column-feature",
       kind: "dynamicList",
       heading: "Récent",
-      source: { pageType: "landing-page", limit: 3 },
+      source: { pageType: "page", limit: 3 },
     }
     expect(() => replaceDefaultLocale(loaded.nav, "fr", draft)).toThrow(
       "Use a new section to change its kind"
@@ -1769,7 +1775,7 @@ describe("R4b menu-scoped translation identity", () => {
       id: "column-feature",
       kind: "dynamicList",
       heading: { fr: "Récent" },
-      source: { pageType: "landing-page", limit: 3 },
+      source: { pageType: "page", limit: 3 },
     }
     const before = await f.effects()
     await expect(f.save(raw, "fr", loaded.updatedAt)).rejects.toThrow(
@@ -2257,7 +2263,7 @@ describe("menu target admission", () => {
       siteName: "Menu admission", timezone: "UTC", defaultLocale: "en",
     })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      pageType: "page", status: "draft", slug: "about", title: "About",
       content: { en: { title: "About", blocks: [] } },
     })
     const nav = (id: Id<"pages">, nodeId = "about"): NavItem[] => [{
@@ -2335,7 +2341,7 @@ describe("menu target admission", () => {
   test("retargeting an existing node checks its new page", async () => {
     const f = await targetFixture()
     const other = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "other", title: "Other",
+      pageType: "page", status: "draft", slug: "other", title: "Other",
       content: { en: { title: "Other", blocks: [] } },
     })
     await f.save(f.nav(f.pageId))
@@ -2389,16 +2395,6 @@ describe("menu target admission", () => {
     }))
     await expect(f.save(f.nav(f.pageId)))
       .rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
-  })
-
-  test.runIf(isActiveContentType("testimonial"))("refuses a resource whose content type has no public address", async () => {
-    const f = await targetFixture()
-    const testimonialId = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "testimonial", status: "draft", slug: "testimonial", title: "Testimonial",
-      content: { en: { title: "Testimonial", blocks: [] } },
-    })
-    await expect(f.save(f.nav(testimonialId)))
-      .rejects.toMatchObject({ data: { code: "MENU_TARGET_UNAVAILABLE" } })
   })
 
   test("reads each new distinct page once and skips unchanged targets", async () => {
@@ -2533,4 +2529,244 @@ describe("per-language external menu addresses", () => {
       expect(menu!.nav[0]!.target).toMatchObject({ type: "external", url })
     }
   })
+})
+
+describe("D2 menu link icons", () => {
+  const label = { en: "Contact", fr: "Contacter" }
+  const base = (): NavItem[] => [{ id: "contact", label: { ...label }, target }]
+  async function storedIcon(f: Awaited<ReturnType<typeof fixture>>) {
+    return f.t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["icon"], { type: "image/svg+xml" }))
+      const mediaId = await ctx.db.insert("media", {
+        storageId, kind: "icon", filename: "contact.svg", url: "https://untrusted.test/stale.svg",
+        mimeType: "image/svg+xml", size: 4, uploadedAt: 1,
+        iconColour: { one: true, light: "#ffffff" },
+      })
+      return { storageId, mediaId }
+    })
+  }
+  async function resolve(f: Awaited<ReturnType<typeof fixture>>, locale = "fr") {
+    const { languageVersion } = await f.t.query(api.cms.settings.getSiteConfig, {})
+    return f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale, languageVersion })
+  }
+
+  test("D2-1/2 normal System left then Media right save and public read", async () => {
+    const f = await fixture(base())
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    const nav = base()
+    nav[0]!.icon = "Mail"
+    nav[0]!.iconPlacement = "left"
+    await f.save(nav)
+    expect((await f.load())!.nav[0]).toMatchObject({ icon: "Mail", iconPlacement: "left" })
+    expect((await resolve(f))!.nav[0]).toMatchObject({ icon: "Mail", iconPlacement: "left", label: label.fr })
+    const file = await storedIcon(f)
+    nav[0]!.icon = { storageId: file.storageId, url: "https://attacker.test/ignored.svg" }
+    nav[0]!.iconPlacement = "right"
+    await f.save(nav)
+    const expectedUrl = await f.t.run((ctx) => ctx.storage.getUrl(file.storageId))
+    for (const locale of ["en", "fr"]) {
+      expect((await resolve(f, locale))!.nav[0]).toMatchObject({
+        label: label[locale as keyof typeof label], iconPlacement: "right",
+        icon: { storageId: file.storageId, url: expectedUrl, iconColour: { one: true, light: "#ffffff" } },
+        target,
+      })
+    }
+  })
+  test.each([false, true])("D2-2/3/4 panels and footer share icons through locale edits and reorder (columns=%s)", async (columns) => {
+    const f = await fixture(base())
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    const file = await storedIcon(f)
+    const sections = (id: string): PanelSection[] => [{
+      id: `${id}-group`, kind: "linkGroup", links: [{
+        id, label: { ...label }, target, icon: { storageId: file.storageId }, iconPlacement: "right",
+      }],
+    }]
+    const nav = base()
+    nav[0]!.icon = "Mail"
+    nav[0]!.iconPlacement = "left"
+    nav[0]!.panel = columns
+      ? { layout: "columns", columns: [{ id: "column", sections: sections("body") }], footer: { sections: sections("footer") } }
+      : { columns: 1, sections: sections("body"), footer: { sections: sections("footer") } }
+    const beforeIcons = structuredClone(nav)
+    delete beforeIcons[0]!.icon
+    delete beforeIcons[0]!.iconPlacement
+    for (const { section } of panelSections(beforeIcons[0]!.panel)) if (section.kind === "linkGroup") {
+      for (const link of section.links) { delete link.icon; delete link.iconPlacement }
+    }
+    await f.t.run((ctx) => ctx.db.patch("menus", f.ids.menu, { nav: beforeIcons }))
+    await f.save(nav)
+    const french = structuredClone(nav)
+    french[0]!.label.fr = "Écrivez-nous"
+    await f.save(french)
+    // Non-default EN may translate, but cannot change either shared key.
+    for (const place of ["item", "body", "footer"] as const) {
+      for (const key of ["icon", "iconPlacement"] as const) {
+        const forged = structuredClone(french)
+        const node = place === "item" ? forged[0]! : panelSections(forged[0]!.panel)
+          .flatMap(({ section }) => section.kind === "linkGroup" ? section.links : [])
+          .find((link) => link.id === place)!
+        if (key === "icon") node.icon = "Star"
+        else node.iconPlacement = "left" === node.iconPlacement ? "right" : "left"
+        const before = await f.effects()
+        await expect(f.save(forged, "en")).rejects.toThrow(/shared structure/)
+        expect(await f.effects()).toEqual(before)
+      }
+    }
+    french.push({ id: "other", label: { fr: "Autre" }, target })
+    french.reverse()
+    await f.save(french)
+    for (const locale of ["en", "fr"]) {
+      const item = (await resolve(f, locale))!.nav.find((item) => item.id === "contact")!
+      expect(item).toMatchObject({ icon: "Mail", iconPlacement: "left" })
+      for (const { section } of panelSections(item.panel)) {
+        if (section.kind === "linkGroup") expect(section.links[0]).toMatchObject({
+          icon: { storageId: file.storageId, iconColour: { one: true, light: "#ffffff" } }, iconPlacement: "right",
+        })
+      }
+    }
+    const english = structuredClone(french)
+    english.find((item) => item.id === "contact")!.label.en = "Write to us"
+    await f.save(english, "en")
+    expect((await resolve(f, "en"))!.nav.find((item) => item.id === "contact")!.label).toBe("Write to us")
+    const removed = structuredClone(english)
+    for (const item of removed) {
+      delete item.icon
+      delete item.iconPlacement
+      for (const { section } of panelSections(item.panel)) if (section.kind === "linkGroup") {
+        for (const link of section.links) { delete link.icon; delete link.iconPlacement }
+      }
+    }
+    await f.save(removed)
+    expect((await f.load())!.nav).toEqual(removed)
+    expect((await resolve(f))!.nav.find((item) => item.id === "contact")!.icon).toBeUndefined()
+  })
+
+  test("D2-5 all 45 raw legacy names survive save and resolution without placement", async () => {
+    const nav: NavItem[] = MENU_ICON_NAMES.map((icon, i) => ({
+      id: `item-${i}`, label: { ...label }, target, panel: { columns: 1, sections: [{
+        id: `group-${i}`, kind: "linkGroup", links: [{ id: `link-${i}`, label: { ...label }, target, icon }],
+      }] },
+    }))
+    const f = await fixture(nav)
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    nav[0]!.label.fr = "Modifié"
+    await f.save(nav)
+    expect(MENU_ICON_NAMES).toHaveLength(45)
+    for (const [i, item] of (await resolve(f))!.nav.entries()) {
+      const panel = legacyPanel(item.panel)
+      const group = panel.sections[0]!
+      if (group.kind !== "linkGroup") throw new Error("Expected group")
+      expect(group.links[0]!.icon).toBe(MENU_ICON_NAMES[i])
+      expect(group.links[0]!.iconPlacement).toBeUndefined()
+    }
+    const changed = (await f.load())!.nav
+    const group = legacyPanel(changed[0]!.panel).sections[0]!
+    if (group.kind !== "linkGroup") throw new Error("Expected group")
+    group.links[0]!.icon = "BrandGithub" // shared catalog beyond the old 45
+    await f.save(changed)
+    delete group.links[0]!.icon
+    await f.save(changed)
+  })
+
+  test("D2-6 missing, trashed, restored and reclassified Media retain text and never use submitted URLs", async () => {
+    const f = await fixture(base())
+    await seedLegacyMenuTarget(f.t, "unrelated")
+    const file = await storedIcon(f)
+    const nav = base()
+    nav[0]!.icon = { storageId: file.storageId, url: "https://attacker.test/image.svg" }
+    await f.save(nav)
+    await f.t.run((ctx) => ctx.db.patch("media", file.mediaId, { deletedAt: 2 }))
+    // Even a live Image alias must not revive a trashed Icon.
+    await f.t.run((ctx) => ctx.db.insert("media", {
+      storageId: file.storageId, filename: "alias.png", url: "https://attacker.test/alias.png",
+      size: 1, mimeType: "image/png", uploadedAt: 1,
+    }))
+    expect((await resolve(f))!.nav[0]).toMatchObject({ label: label.fr, target })
+    expect((await resolve(f))!.nav[0]!.icon).toBeUndefined()
+    nav[0]!.label.fr = "Toujours accessible"
+    await f.save(nav) // unchanged dangling ID is allowed
+    const moved = structuredClone(nav)
+    moved[0]!.id = "new-node"
+    moved[0]!.label = { fr: label.fr }
+    const before = await f.effects()
+    await expect(f.save(moved)).rejects.toThrow(/MENU_ICON_UNAVAILABLE/)
+    expect(await f.effects()).toEqual(before)
+    await f.owner.mutation(api.cms.media.restore, { id: file.mediaId })
+    expect((await resolve(f))!.nav[0]!.icon).toMatchObject({ storageId: file.storageId })
+    await f.owner.mutation(api.cms.media.update, { id: file.mediaId, kind: "image" })
+    expect((await resolve(f))!.nav[0]!.icon).toBeUndefined()
+    await f.owner.mutation(api.cms.media.update, { id: file.mediaId, kind: "icon" })
+    expect((await resolve(f))!.nav[0]!.icon).toMatchObject({ storageId: file.storageId })
+    await f.t.run((ctx) => ctx.storage.delete(file.storageId))
+    expect((await resolve(f))!.nav[0]!.icon).toBeUndefined()
+    await f.save(nav)
+    expect((await resolve(f))!.nav[0]!.label).toBe("Toujours accessible")
+  })
+
+  test("D2-7 invalid names, side, URL-only, forged colour, non-Icon and missing storage reject without effects", async () => {
+    const f = await fixture(base())
+    const file = await storedIcon(f)
+    const good = base()
+    good[0]!.icon = "Mail"
+    await f.save(good)
+    for (const patch of [
+      { icon: "ForgedIcon" }, { iconPlacement: "middle" }, { icon: "" },
+      { icon: { url: "https://attacker.test/no-file.svg" } },
+      { icon: { storageId: file.storageId, iconColour: { one: true, light: "red" } } },
+    ]) {
+      const before = await f.effects()
+      await expect(f.save([{ ...good[0]!, ...patch }] as NavItem[])).rejects.toThrow()
+      expect(await f.effects()).toEqual(before)
+    }
+    const picked = base()
+    picked[0]!.icon = { storageId: file.storageId }
+    await f.t.run((ctx) => ctx.db.patch("media", file.mediaId, { kind: "image" }))
+    let before = await f.effects()
+    await expect(f.save(picked)).rejects.toThrow(/MENU_ICON_UNAVAILABLE/)
+    expect(await f.effects()).toEqual(before)
+    await f.t.run((ctx) => ctx.db.delete("media", file.mediaId))
+    before = await f.effects()
+    await expect(f.save(picked)).rejects.toThrow(/MENU_ICON_UNAVAILABLE/)
+    expect(await f.effects()).toEqual(before)
+    await f.t.run(async (ctx) => {
+      await ctx.db.insert("media", {
+        storageId: file.storageId, kind: "icon", filename: "missing.svg", url: "https://attacker.test/missing.svg",
+        size: 1, mimeType: "image/svg+xml", uploadedAt: 1,
+      })
+      await ctx.storage.delete(file.storageId)
+    })
+    before = await f.effects()
+    await expect(f.save(picked)).rejects.toThrow(/MENU_ICON_UNAVAILABLE/)
+    expect(await f.effects()).toEqual(before)
+    await expect(f.t.mutation(api.cms.menus.saveCanonical, { slug: "primary", locale: "fr", nav: good })).rejects.toThrow()
+    expect(await f.effects()).toEqual(before)
+    await expect(f.save(good, "fr", 0)).rejects.toThrow(/changed since/)
+    expect(await f.effects()).toEqual(before)
+  })
+
+  test("D2 Media colour, Kind, trash and restore schedule menu cache invalidation", async () => {
+    const f = await fixture(base())
+    const file = await storedIcon(f)
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch("menus", f.ids.menu, { nav: [{ ...base()[0]!, icon: { storageId: file.storageId } }] })
+      await ctx.db.patch("media", file.mediaId, { iconColour: undefined })
+    })
+    const scheduled = async () => (await f.effects()).scheduled.filter((job) => job.name.includes("revalidateMenus")).length
+    let count = await scheduled()
+    await f.t.mutation(internal.cms.media.applyIconColour, { ...file, iconColour: { one: false } })
+    expect(await scheduled()).toBe(++count)
+    await f.owner.mutation(api.cms.media.update, { id: file.mediaId, kind: "image" })
+    expect(await scheduled()).toBe(++count)
+    // Preserve soft-delete policy: an in-use icon refuses without cache effects.
+    const before = await f.effects()
+    await expect(f.owner.mutation(api.cms.media.softDelete, { id: file.mediaId })).rejects.toThrow()
+    expect(await f.effects()).toEqual(before)
+    await f.t.run((ctx) => ctx.db.patch("menus", f.ids.menu, { deletedAt: 3 }))
+    await expect(f.owner.mutation(api.cms.media.softDelete, { id: file.mediaId })).rejects.toThrow()
+    expect(await scheduled()).toBe(count)
+    await f.t.run((ctx) => ctx.db.patch("media", file.mediaId, { deletedAt: 3 }))
+    await f.owner.mutation(api.cms.media.restore, { id: file.mediaId })
+    expect(await scheduled()).toBe(++count)
+  })
+
 })

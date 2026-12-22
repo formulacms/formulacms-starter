@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
-import { isActiveContentType } from "../contentTypes"
+import { isActiveContentType, type ContentType } from "../contentTypes"
 import {
   projectPublicPage,
   projectPublicReferenceCard,
@@ -559,7 +559,7 @@ export async function allocatePageAddress(
 export async function allocateCopyAddress(
   ctx: PublicationReadCtx,
   input: {
-    pageType: "page" | "landing-page"
+    pageType: ContentType
     parentId?: Id<"pages">
     locales: { locale: string; slug: string }[]
     cache?: AddressReadCache
@@ -929,7 +929,7 @@ export async function readFrozenSnapshotProjection(
   }
 }
 
-function titleFromPublicPage(value: PublicPage, locale: string): string {
+export function titleFromPublicPage(value: PublicPage, locale: string): string {
   const record = value as unknown as Record<string, unknown>
   if (typeof record.name === "string" && record.name.length > 0)
     return record.name
@@ -955,6 +955,16 @@ export async function readAdminLocaleSource(
   pageId: Id<"pages">,
   localeState: Doc<"pageLocalePublicationStates">
 ): Promise<AdminLocaleRead> {
+  return resolveAdminLocaleSource(ctx, pageId, localeState)
+}
+
+/** Shared source rule; a caller may supply the already-verified current snapshot. */
+export async function resolveAdminLocaleSource(
+  ctx: PublicationReadCtx,
+  pageId: Id<"pages">,
+  localeState: Doc<"pageLocalePublicationStates">,
+  current?: SnapshotPayload
+): Promise<AdminLocaleRead> {
   const drafts = await ctx.db
     .query("pageLocaleDrafts")
     .withIndex("by_pageId_and_locale", (q) =>
@@ -974,7 +984,9 @@ export async function readAdminLocaleSource(
   const snapshotId =
     localeState.currentSnapshotId ?? localeState.draftBaseSnapshotId
   const projection = snapshotId
-    ? await readFrozenSnapshotProjection(ctx, snapshotId, pageId, localeState.locale)
+    ? current?.snapshotId === snapshotId
+      ? current
+      : await readFrozenSnapshotProjection(ctx, snapshotId, pageId, localeState.locale)
     : null
   if (!projection) return { kind: "none" }
   return {
@@ -1008,7 +1020,7 @@ export async function readSnapshotDisplayTitle(
   return publicPage ? titleFromPublicPage(publicPage, snapshot.locale) : ""
 }
 
-type ProjectionCache = {
+export type ProjectionCache = {
   current: Map<string, Promise<SnapshotPayload | null>>
   frozen: FrozenSnapshotCache
   pages: Map<
@@ -1019,6 +1031,68 @@ type ProjectionCache = {
   >
   settings?: Promise<Doc<"siteSettings"> | null>
   address?: AddressReadCache
+}
+
+/** The frozen ancestry rule shared by public delivery and admin disclosures. */
+export async function frozenAncestryIsPublic(
+  ctx: PublicationReadCtx,
+  frozen: Pick<SnapshotPayload, "payload">,
+  locale: string,
+  visiting: Set<string>,
+  gate: ProjectionLocaleGate,
+  cache?: ProjectionCache
+): Promise<boolean> {
+  if (frozen.payload.route.kind === "routable") {
+    let expectedParentId = frozen.payload.shared.system.parentId
+    const ancestry = frozen.payload.route.ancestry
+    for (let index = ancestry.length - 1; index >= 0; index -= 1) {
+      const item = ancestry[index]!
+      if (
+        typeof expectedParentId !== "string" ||
+        item.pageId !== expectedParentId
+      )
+        return false
+      const ancestorId = item.pageId as Id<"pages">
+      const [ancestorFrozen, ancestorCurrent] = await Promise.all([
+        verifyFrozenSnapshot(
+          ctx,
+          item.snapshotId as Id<"pagePublishedSnapshots">,
+          {
+            pageId: ancestorId,
+            locale,
+            generation: item.publicGeneration,
+          },
+          cache?.frozen
+        ),
+        cache
+          ? readCachedSnapshotProjection(
+              ctx,
+              ancestorId,
+              locale,
+              visiting,
+              gate,
+              cache
+            )
+          : readCurrentSnapshotProjectionInner(
+              ctx,
+              ancestorId,
+              locale,
+              visiting,
+              gate
+            ),
+      ])
+      if (
+        !ancestorFrozen ||
+        !ancestorCurrent ||
+        payloadPath(ancestorFrozen.payload) !== item.canonicalPath ||
+        titleFromPublicPage(ancestorFrozen.publicPage, locale) !== item.title
+      )
+        return false
+      expectedParentId = ancestorFrozen.payload.shared.system.parentId
+    }
+    if (expectedParentId !== undefined) return false
+  }
+  return true
 }
 
 function readCachedSnapshotProjection(
@@ -1152,56 +1226,8 @@ async function readCurrentSnapshotProjectionInner(
     ) {
       return null
     }
-    if (frozen.payload.route.kind === "routable") {
-      let expectedParentId = frozen.payload.shared.system.parentId
-      const ancestry = frozen.payload.route.ancestry
-      for (let index = ancestry.length - 1; index >= 0; index -= 1) {
-        const item = ancestry[index]!
-        if (
-          typeof expectedParentId !== "string" ||
-          item.pageId !== expectedParentId
-        )
-          return null
-        const ancestorId = item.pageId as Id<"pages">
-        const [ancestorFrozen, ancestorCurrent] = await Promise.all([
-          verifyFrozenSnapshot(
-            ctx,
-            item.snapshotId as Id<"pagePublishedSnapshots">,
-            {
-              pageId: ancestorId,
-              locale,
-              generation: item.publicGeneration,
-            },
-            cache?.frozen
-          ),
-          cache
-            ? readCachedSnapshotProjection(
-                ctx,
-                ancestorId,
-                locale,
-                visiting,
-                gate,
-                cache
-              )
-            : readCurrentSnapshotProjectionInner(
-                ctx,
-                ancestorId,
-                locale,
-                visiting,
-                gate
-              ),
-        ])
-        if (
-          !ancestorFrozen ||
-          !ancestorCurrent ||
-          payloadPath(ancestorFrozen.payload) !== item.canonicalPath ||
-          titleFromPublicPage(ancestorFrozen.publicPage, locale) !== item.title
-        )
-          return null
-        expectedParentId = ancestorFrozen.payload.shared.system.parentId
-      }
-      if (expectedParentId !== undefined) return null
-    }
+    if (!(await frozenAncestryIsPublic(ctx, frozen, locale, visiting, gate, cache)))
+      return null
     return {
       snapshotId: frozen.snapshot._id,
       payload: frozen.payload,
@@ -1238,10 +1264,12 @@ export async function readCurrentSnapshotProjection(
   )
 }
 
-export type PublicSnapshotProjectionReader = (
+export type PublicSnapshotProjectionReader = ((
   pageId: Doc<"pages">["_id"],
   locale: string
-) => Promise<SnapshotPayload | null>
+) => Promise<SnapshotPayload | null>) & {
+  invalidate(pageId: Id<"pages">, locale: string): void
+}
 
 /**
  * `readCurrentSnapshotProjection` for a reader that verifies many Page+locale
@@ -1251,7 +1279,8 @@ export type PublicSnapshotProjectionReader = (
  * which case every projection would be null.
  */
 export async function createPublicSnapshotProjectionReader(
-  ctx: PublicationReadCtx
+  ctx: PublicationReadCtx,
+  options: { ignoreTranslationSwitch?: boolean } = {}
 ): Promise<PublicSnapshotProjectionReader | null> {
   if ((await readPublicationAuthority(ctx)) !== "snapshot_active") return null
   if ((await readSiteLanguageState(ctx)).kind === "invalid") return null
@@ -1260,15 +1289,27 @@ export async function createPublicSnapshotProjectionReader(
     frozen: new Map(),
     pages: new Map(),
   }
-  return (pageId, locale) =>
-    readCachedSnapshotProjection(
-      ctx,
-      pageId,
-      locale,
-      new Set(),
-      { kind: "public" },
+  const reader: PublicSnapshotProjectionReader = Object.assign(
+    (pageId: Id<"pages">, locale: string) => readCachedSnapshotProjection(
+      ctx, pageId, locale, new Set(),
+      { kind: "public", ignoreTranslationSwitch: options.ignoreTranslationSwitch ? true : undefined },
       cache
-    )
+    ),
+    {
+      invalidate(_pageId: Id<"pages">, _locale: string) {
+        // Every current projection may depend on the changed page through
+        // frozen ancestry. Drop the complete transaction-local dependency
+        // graph; immutable projections are cheap to repopulate on demand.
+        void _pageId; void _locale
+        cache.current.clear()
+        cache.frozen.clear()
+        cache.pages.clear()
+        cache.address?.clear()
+        cache.settings = undefined
+      },
+    }
+  )
+  return reader
 }
 
 /**

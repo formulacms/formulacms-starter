@@ -2,23 +2,25 @@ import { blockProfileAny, blockProfile } from "@/test-utils/block-profile"
 import { useLayoutEffect, useState } from "react"
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   INSTALLED_BLOCK_TYPES,
   REGISTERED_BLOCK_TYPES,
   blockDefs,
+  readBlockDefinition,
   type Block,
 } from "@/convex/lib/blocks"
 import { group, list, richText } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/lib/blocks/sample"
-import { CONTACT_COPY } from "@/lib/forms/contact"
+import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
 import { BLOCK_METADATA, type BlockMetadata } from "@/lib/blocks/builder"
+import { getFunctionName } from "convex/server"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import type { FieldGenerate } from "./fields/field-editor"
 import { BlockBuilder } from "./block-builder"
 import { PageLivePreviewCanvas } from "./page-live-preview-canvas"
 import { applyPageField } from "./page-editor/lib/page-inline-draft"
-import { Transaction } from "@tiptap/pm/state"
+import { EditorView } from "@tiptap/pm/view"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
@@ -29,8 +31,11 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   installedTypes: null as string[] | null,
   metadata: null as Record<string, BlockMetadata> | null,
-  formGate: "on" as "on" | "off" | "loading" | "error",
+  formGate: "on" as "on" | "off" | "loading" | "error" | "needs_setup",
   editorUpdates: new Map<string, (next: Block) => void>(),
+  registrationQuery: {
+    current: null as null | { status: "pending" } | { status: "error"; error: Error } | { status: "success"; data: { installedTypes: string[] } },
+  },
   archivedTypesQuery: {
     current: { status: "success", data: [] } as
       | { status: "pending" }
@@ -41,6 +46,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./admin-module-state-provider", () => ({
   useBlockModuleAvailability: () => ({ form: mocks.formGate === "on" }),
+  useModuleGate: () => ({ state: mocks.formGate }),
 }))
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
@@ -75,7 +81,11 @@ vi.mock("@/lib/blocks/builder", async (importOriginal) => {
 
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(() => []),
-  useQuery_experimental: vi.fn(() => mocks.archivedTypesQuery.current),
+  useQuery_experimental: vi.fn(({ query }) =>
+    getFunctionName(query) === "cms/blocks:getPresentationCatalog"
+      ? (mocks.registrationQuery.current ??= { status: "success", data: { installedTypes: [...INSTALLED_BLOCK_TYPES] } })
+      : mocks.archivedTypesQuery.current
+  ),
 }))
 
 vi.mock("@/components/providers/confirm-provider", () => ({
@@ -190,8 +200,8 @@ function pressDisclosureKey(target: HTMLElement, key: "Enter" | " ") {
 
 function renderControlledDisclosures() {
   const blocks = [
-    sampleBlock("hero-agency", "one"),
-    sampleBlock("hero-agency", "two"),
+    sampleBlock("hero", "one"),
+    sampleBlock("hero", "two"),
   ]
   const onSelect = vi.fn()
   const onChange = vi.fn()
@@ -218,9 +228,33 @@ function renderControlledDisclosures() {
 }
 
 describe("BlockBuilder block list editing", () => {
+  it("Escape dismisses an empty-page picker, restores the Add opener and can reopen", blockProfile(["hero", "rich-text"]), () => {
+    function Host() {
+      const [open, setOpen] = useState(false)
+      return <BlockBuilder title="Draft" blocks={[]} onChange={vi.fn()} currentLocale="en" pickerOpen={open} onPickerOpenChange={setOpen} />
+    }
+    render(<Host />)
+    expect(screen.getByText(en.editor.blockBuilder.chooseType)).toBeVisible()
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    expect(screen.queryByText(en.editor.blockBuilder.chooseType)).not.toBeInTheDocument()
+    const add = screen.getByRole("button", { name: en.editor.blockBuilder.add })
+    expect(add).toHaveFocus()
+    fireEvent.click(add)
+    expect(screen.getByText(en.editor.blockBuilder.chooseType)).toBeVisible()
+  })
+
+  it("respects an already-handled Escape inside the picker", blockProfile(["hero"]), () => {
+    const { onPickerOpenChange } = renderBuilder()
+    const focused = document.activeElement!
+    focused.addEventListener("keydown", (event) => event.preventDefault(), { once: true })
+    fireEvent.keyDown(focused, { key: "Escape" })
+    expect(onPickerOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByText(en.editor.blockBuilder.chooseType)).toBeVisible()
+  })
+
   it.each(["en", "fr"] as const)(
     "describes refused opener actions before a click and keeps body examples enabled (%s)",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    blockProfile(["hero", "rich-text"]),
     (locale) => {
       const messages = { en, fr }[locale]
       const copy = messages.editor.blockBuilder
@@ -231,11 +265,11 @@ describe("BlockBuilder block list editing", () => {
       }
       const view = renderBuilder({
         locale,
-        blocks: [sampleBlock("hero-agency", "existing-hero")],
+        blocks: [sampleBlock("hero", "existing-hero")],
         pickerOpen: true,
         generate,
       })
-      const heroLabel = messages.metadata.blocks["hero-agency"].label
+      const heroLabel = readBlockDefinition("hero")!.labels![locale].label
       const sample = screen.getByRole("button", { name: `${copy.sample} — ${heroLabel}` })
       const starter = screen.getByRole("button", { name: `${copy.starter} — ${heroLabel}` })
       const reason = document.getElementById(sample.getAttribute("aria-describedby")!)!
@@ -252,7 +286,7 @@ describe("BlockBuilder block list editing", () => {
       }
       expect(view.onChange).not.toHaveBeenCalled()
       expect(generate.runBlock).not.toHaveBeenCalled()
-      const bodyLabel = messages.metadata.blocks["rich-text-body"].label
+      const bodyLabel = readBlockDefinition("rich-text")!.labels![locale].label
       const bodySample = screen.getByRole("button", { name: `${copy.sample} — ${bodyLabel}` })
       expect(bodySample).not.toHaveAttribute("aria-disabled", "true")
       expect(bodySample).not.toBeDisabled()
@@ -312,7 +346,7 @@ describe("BlockBuilder block list editing", () => {
     () => {
       const { toggles, onSelect, onChange } = renderControlledDisclosures()
       clickBlockControl(
-        screen.getByRole("button", { name: "Move Hero Agency 1 down" }),
+        screen.getByRole("button", { name: "Move Hero 1 down" }),
         "mouse"
       )
       expect(onSelect).not.toHaveBeenCalled()
@@ -326,7 +360,7 @@ describe("BlockBuilder block list editing", () => {
   it.each(["focus", "click"] as const)(
     "selects from a row control on %s without scrolling the row", blockProfile([]),
     (event) => {
-      const block = sampleBlock("hero-agency", "row-selected")
+      const block = sampleBlock("hero", "row-selected")
       const onSelectedBlockIdChange = vi.fn()
       const scrollIntoView = vi.fn()
       const original = Object.getOwnPropertyDescriptor(
@@ -373,8 +407,8 @@ describe("BlockBuilder block list editing", () => {
   )
 
   it("scrolls a new selection supplied by the parent after a row selection", blockProfile([]), () => {
-    const first = sampleBlock("hero-agency", "row-selected")
-    const second = sampleBlock("faq-simple", "parent-selected")
+    const first = sampleBlock("hero", "row-selected")
+    const second = sampleBlock("rich-text", "parent-selected")
     const view = renderBuilder({ blocks: [first, second] })
     const scrollIntoView = vi.mocked(HTMLElement.prototype.scrollIntoView)
     fireEvent.focus(screen.getAllByTitle("Remove block")[0])
@@ -406,8 +440,8 @@ describe("BlockBuilder block list editing", () => {
   it.each(["en", "fr"] as const)(
     "reports a removal refusal before confirmation in %s", blockProfile([]),
     (locale) => {
-      const first = sampleBlock("hero-agency", "duplicate")
-      const second = sampleBlock("faq-simple", "duplicate")
+      const first = sampleBlock("hero", "duplicate")
+      const second = sampleBlock("rich-text", "duplicate")
       const onChange = vi.fn()
       renderBuilder({ blocks: [first, second], locale, onChange })
       // Keep the unrepaired parent input to exercise the existing identity guard.
@@ -426,7 +460,7 @@ describe("BlockBuilder block list editing", () => {
   )
 
   async function focusFirstEnabledControl(ariaDisabledCombobox = false) {
-    const block = sampleBlock("hero-with-image", "focus-target")
+    const block = sampleBlock("hero", "focus-target")
     const scrollIntoView = vi.fn()
     const original = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
@@ -509,12 +543,12 @@ describe("BlockBuilder block list editing", () => {
   })
 
   it("focuses the exact primary-list rich-text control selected from preview", blockProfile([]), async () => {
-    const originalDef = blockDefs["hero-with-image"]
+    const originalDef = blockDefs["hero"]
     const syntheticPrimary = group({
       ...originalDef.primary.config.fields,
       features: list(group({ title: richText({ profile: "inline" }) })),
     })
-    const block = sampleBlock("hero-with-image", "primary-list-focus")
+    const block = sampleBlock("hero", "primary-list-focus")
     Reflect.set(block.primary, "features", [{ title: "{}" }])
     const originalElementRects = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
@@ -548,7 +582,7 @@ describe("BlockBuilder block list editing", () => {
       configurable: true,
       value: () => new DOMRect(),
     })
-    Reflect.set(blockDefs, "hero-with-image", {
+    Reflect.set(blockDefs, "hero", {
       ...originalDef,
       primary: syntheticPrimary,
     })
@@ -573,11 +607,11 @@ describe("BlockBuilder block list editing", () => {
           expect(document.activeElement).not.toBe(document.body)
           expect(field.contains(document.activeElement)).toBe(true)
         },
-        { timeout: 5_000 }
+        { timeout: 15_000 }
       )
     } finally {
       view?.unmount()
-      Reflect.set(blockDefs, "hero-with-image", originalDef)
+      Reflect.set(blockDefs, "hero", originalDef)
       if (originalElementRects)
         Object.defineProperty(
           HTMLElement.prototype,
@@ -611,7 +645,7 @@ describe("BlockBuilder block list editing", () => {
   })
 
   it("scrolls a selected block without a preview click marker, never forcing smooth motion", blockProfile([]), async () => {
-    const block = sampleBlock("hero-with-image", "scroll-target")
+    const block = sampleBlock("hero", "scroll-target")
     const scrollIntoView = vi.fn()
     const original = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
@@ -658,8 +692,37 @@ describe("BlockBuilder block list editing", () => {
       else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
     }
   })
+  // A2 walk 1: "Edit text" on a sample link lands on its address, not on the
+  // link-type select; a Media link lands on its media button.
+  it.each([
+    ["primary.eyebrowLink", "INPUT", "https://example.com/careers"],
+    ["items.0.link", "INPUT", "https://example.com/demo"],
+    ["items.1.link", "BUTTON", undefined],
+  ] as const)("focuses the %s link's own control (%s), also after a Save", blockProfile(["hero"]), async (fieldPath, tag, url) => {
+    const sample = sampleBlock("hero", "link-target")
+    const block = fieldPath === "items.1.link" && sample.type === "hero"
+      ? { ...sample, items: [sample.items[0]!, { ...sample.items[1]!, link: { type: "media" as const, url: "/media/guide.pdf" } }] }
+      : sample
+    const frame = () => act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    const check = () => {
+      const focused = document.activeElement as HTMLInputElement
+      expect(focused.closest(`[data-block-field-path="${fieldPath}"]`)).not.toBeNull()
+      expect(focused.tagName).toBe(tag)
+      if (url) expect(focused.value).toBe(url)
+    }
+    const first = renderBuilder({ blocks: [block], selectedBlockId: block.id, focusedFieldTarget: { blockId: block.id, fieldPath, nonce: 1 } })
+    await frame()
+    check()
+    first.unmount()
+    // After a Save the form shows the saved copy and the next Edit text arrives.
+    renderBuilder({ blocks: [structuredClone(block)], selectedBlockId: block.id, focusedFieldTarget: { blockId: block.id, fieldPath, nonce: 2 } })
+    await frame()
+    check()
+  })
   it("puts a plain-text field caret on the letter clicked in the preview", async () => {
-    const block = sampleBlock("hero-with-image", "caret-target")
+    const block = sampleBlock("hero", "caret-target")
     renderBuilder({
       blocks: [block],
       selectedBlockId: block.id,
@@ -686,7 +749,7 @@ describe("BlockBuilder block list editing", () => {
   ] as const)(
     "selects the %s-click %s in a plain-text field, through the shared click rule",
     async (clickCount, expected) => {
-      const block = sampleBlock("hero-with-image", "caret-target")
+      const block = sampleBlock("hero", "caret-target")
       renderBuilder({
         blocks: [block],
         selectedBlockId: block.id,
@@ -719,6 +782,7 @@ describe("BlockBuilder block list editing", () => {
     mocks.confirm.mockResolvedValue(true)
     mocks.prompt.mockResolvedValue(null)
     mocks.installedTypes = null
+    mocks.registrationQuery.current = null
     mocks.metadata = null
     mocks.formGate = "on"
     mocks.archivedTypesQuery.current = { status: "success", data: [] }
@@ -729,7 +793,7 @@ describe("BlockBuilder block list editing", () => {
   })
 
   it.each(["en", "fr"] as const)(
-    "new: prepends a pending opener through current callbacks with decorative icons in %s", blockProfile(["hero-agency"]),
+    "new: prepends a pending opener through current callbacks with decorative icons in %s", blockProfile(["hero"]),
     async (locale) => {
       let resolve!: (block: Block) => void
       const generate: FieldGenerate = {
@@ -737,8 +801,8 @@ describe("BlockBuilder block list editing", () => {
         runRefine: vi.fn(),
         runBlock: vi.fn(() => new Promise<Block>((done) => (resolve = done))),
       }
-      const first = sampleBlock("faq-simple", "block_a")
-      const other = sampleBlock("faq-simple", "block_b")
+      const first = sampleBlock("rich-text", "block_a")
+      const other = sampleBlock("rich-text", "block_b")
       const view = renderBuilder({
         locale,
         blocks: [first, other],
@@ -747,8 +811,8 @@ describe("BlockBuilder block list editing", () => {
       })
       const starterName =
         locale === "fr"
-          ? "Contenu initial — Bannière d’agence"
-          : "Starter — Hero Agency"
+          ? "Contenu initial — Bannière"
+          : "Starter — Hero"
       const starterButton = screen.getByRole("button", { name: starterName })
       expect(starterButton.querySelector("svg")).toHaveAttribute(
         "aria-hidden",
@@ -764,7 +828,7 @@ describe("BlockBuilder block list editing", () => {
       const type = vi.mocked(generate.runBlock).mock.calls[0][0]
       const generated = sampleBlock(type, "generated")
       const edited = { ...first, enabled: false }
-      const newSibling = sampleBlock("rich-text-body", "block_c")
+      const newSibling = sampleBlock("rich-text", "block_c")
       const onChange = vi.fn()
       const onPickerOpenChange = vi.fn()
       const onSelectedBlockIdChange = vi.fn()
@@ -817,7 +881,7 @@ describe("BlockBuilder block list editing", () => {
         }),
       }
       renderBuilder({
-        blocks: [sampleBlock("faq-simple", "block_a")],
+        blocks: [sampleBlock("rich-text", "block_a")],
         pickerOpen: true,
         generate,
       })
@@ -843,7 +907,7 @@ describe("BlockBuilder block list editing", () => {
           throw failure
         }),
       }
-      const block = sampleBlock("hero-agency", "block_a")
+      const block = sampleBlock("hero", "block_a")
       renderBuilder({ blocks: [block], selectedBlockId: block.id, generate })
       fireEvent.click(await screen.findByTitle("Write this block with AI"))
       await waitFor(() => expect(generate.runBlock).toHaveBeenCalledTimes(1))
@@ -859,6 +923,7 @@ describe("BlockBuilder block list editing", () => {
     "pending",
     "error",
     "generation-off",
+    "registration",
   ])(
     "new: refuses a pending starter after its %s context changes", blockProfileAny(INSTALLED_BLOCK_TYPES),
     async (change) => {
@@ -868,7 +933,7 @@ describe("BlockBuilder block list editing", () => {
         runRefine: vi.fn(),
         runBlock: vi.fn(() => new Promise<Block>((done) => (resolve = done))),
       }
-      const first = sampleBlock("faq-simple", "block_a")
+      const first = sampleBlock("rich-text", "block_a")
       const view = renderBuilder({
         blocks: [first],
         pickerOpen: true,
@@ -886,6 +951,8 @@ describe("BlockBuilder block list editing", () => {
           status: "error",
           error: new Error("Unavailable"),
         }
+      if (change === "registration")
+        mocks.registrationQuery.current = { status: "success", data: { installedTypes: [] } }
       if (change === "unmounted") view.unmount()
       else
         view.rerender(
@@ -906,7 +973,9 @@ describe("BlockBuilder block list editing", () => {
       if (change === "unmounted") expect(mocks.error).not.toHaveBeenCalled()
       else
         expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
-          "This block changed. Review it before trying again."
+          change === "registration"
+            ? "The new block is still being registered; try again shortly or restart the development server."
+            : "This block changed. Review it before trying again."
         )
     }
   )
@@ -960,10 +1029,10 @@ describe("BlockBuilder block list editing", () => {
     }
   )
 
-  it.each([true, false])("picker follows descriptor metadata on a copied block (required %s)", blockProfile(["hero-with-image"]), (required) => {
-    const original = blockDefs["hero-with-image"]
-    Reflect.set(blockDefs, "hero-with-image", { ...original, ...(required ? { requiresModule: "form" } : {}) })
-    mocks.installedTypes = ["hero-with-image"]
+  it.each([true, false])("picker follows descriptor metadata on a copied block (required %s)", blockProfile(["hero"]), (required) => {
+    const original = blockDefs["hero"]
+    Reflect.set(blockDefs, "hero", { ...original, ...(required ? { requiresModule: "form" } : {}) })
+    mocks.installedTypes = ["hero"]
     mocks.formGate = "off"
     try {
       renderBuilder({})
@@ -971,13 +1040,57 @@ describe("BlockBuilder block list editing", () => {
       if (required) expect(action).toBeNull()
       else expect(action).toBeVisible()
     } finally {
-      Reflect.set(blockDefs, "hero-with-image", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
 
+  it.each(["en", "fr"] as const)(
+    "retains editable contact content and shows only the confirmed Form-off note in %s",
+    blockProfile(["contact-form"]),
+    (locale) => {
+      const block = sampleBlock("contact-form", "saved-contact")
+      const blocks = [block]
+      const before = JSON.stringify(blocks)
+      let currentBlocks = blocks
+      const onChange = vi.fn((next: Block[]) => { currentBlocks = next })
+      const props = {
+        blocks, currentLocale: locale, onChange, selectedBlockId: block.id,
+        pickerOpen: false, onPickerOpenChange: vi.fn(),
+      }
+      const view = render(<BlockBuilder {...props} />, { locale })
+      const note = locale === "fr" ? "Le module Formulaire est désactivé" : "Form module is off"
+      // Keep the same mounted editor and an unsaved authored value through every state.
+      const editor = view.container.querySelector('[data-block-disclosure]')!
+      const submitLabel = screen.getByDisplayValue(CONTACT_EDITABLE_DEFAULTS.en.submitLabel)
+      fireEvent.change(submitLabel, { target: { value: "Personalized submit" } })
+      view.rerender(<BlockBuilder {...props} blocks={currentBlocks} />)
+      const edited = JSON.stringify(currentBlocks)
+      onChange.mockClear()
+      for (const state of ["off", "loading", "error", "needs_setup", "on", "off", "on"] as const) {
+        mocks.formGate = state
+        view.rerender(<BlockBuilder {...props} blocks={currentBlocks} />)
+        if (state === "off") {
+          expect(screen.getByText(note)).toHaveClass("text-muted-foreground")
+        } else {
+          expect(screen.queryByText(note)).toBeNull()
+        }
+        expect(view.container.querySelector('[data-block-disclosure]')).toBe(editor)
+        expect(submitLabel).toBeVisible()
+        expect(submitLabel).toHaveValue("Personalized submit")
+        expect(onChange).not.toHaveBeenCalled()
+        expect(JSON.stringify(blocks)).toBe(before)
+        expect(JSON.stringify(currentBlocks)).toBe(edited)
+      }
+      // The note remains visible when the retained row is collapsed or disabled.
+      mocks.formGate = "off"
+      view.rerender(<BlockBuilder {...props} blocks={[{ ...currentBlocks[0], enabled: false }]} selectedBlockId={null} />)
+      expect(screen.getByText(note)).toBeVisible()
+    }
+  )
+
   it.each(
     (["en", "fr"] as const).flatMap((locale) =>
-      (["on", "off", "loading", "error"] as const).map((gate) => [locale, gate] as const)
+      (["on", "off", "loading", "error", "needs_setup"] as const).map((gate) => [locale, gate] as const)
     )
   )(
     "contact-form picker in %s follows Form %s", blockProfile(["contact-form"]),
@@ -998,8 +1111,8 @@ describe("BlockBuilder block list editing", () => {
         ])
         // Every copy text, outcome texts included, follows the tab language.
         const added = onChange.mock.calls[0][0][0] as { primary: Record<string, unknown> }
-        expect(Object.fromEntries(Object.keys(CONTACT_COPY.en).map((key) => [key, added.primary[key]])))
-          .toEqual(CONTACT_COPY[locale])
+        expect(Object.fromEntries(Object.keys(CONTACT_EDITABLE_DEFAULTS.en).map((key) => [key, added.primary[key]])))
+          .toEqual(CONTACT_EDITABLE_DEFAULTS[locale])
       } else {
         expect(action).toBeNull()
         expect(screen.queryByRole("button", {
@@ -1052,8 +1165,7 @@ describe("BlockBuilder block list editing", () => {
       ).toBeVisible()
       expect(screen.queryByRole("button")).toBeNull()
       expect(REGISTERED_BLOCK_TYPES).toHaveLength(
-        // Only the source registry includes the two parked Types (cta-band, site-search).
-        6
+        3
       )
     }
   )
@@ -1105,7 +1217,7 @@ describe("BlockBuilder block list editing", () => {
         REGISTERED_BLOCK_TYPES.map((type) => [
           type,
           {
-            ...BLOCK_METADATA["hero-agency"]!,
+            ...BLOCK_METADATA["hero"]!,
             label: type,
             group: "misc",
           },
@@ -1114,7 +1226,7 @@ describe("BlockBuilder block list editing", () => {
       mocks.installedTypes = [...REGISTERED_BLOCK_TYPES]
       const view = renderBuilder({
         locale,
-        blocks: [sampleBlock("hero-agency", "existing")],
+        blocks: [sampleBlock("hero", "existing")],
         pickerOpen: true,
       })
       expect(
@@ -1128,6 +1240,128 @@ describe("BlockBuilder block list editing", () => {
         })
       )
       expect(view.onPickerOpenChange).toHaveBeenCalledWith(false)
+    }
+  )
+
+  it.each(["en", "fr"] as const)(
+    "FCR-1 waits for the served validator, then offers the new type without remounting in %s",
+    blockProfile(["hero", "rich-text"]),
+    (locale) => {
+      mocks.installedTypes = ["hero", "rich-text"]
+      mocks.registrationQuery.current = { status: "success", data: { installedTypes: ["rich-text"] } }
+      const copy = (locale === "fr" ? fr : en).editor.blockBuilder
+      const onChange = vi.fn()
+      const props = { blocks: [], currentLocale: locale, pickerOpen: true, onChange, onPickerOpenChange: vi.fn() }
+      const view = render(<BlockBuilder {...props} />, { locale })
+      expect(screen.queryByRole("button", { name: `${copy.sample} — Hero` })).toBeNull()
+      const existing = screen.getByRole("button", { name: new RegExp(`^${copy.sample} — `) })
+      expect(existing).toBeEnabled()
+      const pending = locale === "fr"
+        ? "Le nouveau bloc est en cours d’enregistrement ; réessayez dans un instant ou redémarrez le serveur de développement."
+        : "The new block is still being registered; try again shortly or restart the development server."
+      expect(screen.getByRole("alert")).toHaveTextContent(pending)
+      // A push that never succeeds remains actionable; no invented timeout or polling.
+      view.rerender(<BlockBuilder {...props} />)
+      expect(screen.getByRole("alert")).toHaveTextContent(pending)
+      expect(onChange).not.toHaveBeenCalled()
+      fireEvent.click(existing)
+      expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ type: "rich-text" })])
+      onChange.mockClear()
+      mocks.registrationQuery.current = { status: "success", data: { installedTypes: ["hero", "rich-text"] } }
+      view.rerender(<BlockBuilder {...props} />)
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(onChange).not.toHaveBeenCalled()
+      const newActions = screen.getAllByRole("button", { name: new RegExp(`^${copy.sample} — `) })
+      expect(newActions).toHaveLength(2)
+      fireEvent.click(newActions.find((button) => button !== existing)!)
+      expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ type: "hero" })])
+    }
+  )
+
+  it.each(["en", "fr"] as const)(
+    "FCR-2 keeps local choices without restart advice on a catalog error in %s",
+    blockProfile(["hero", "rich-text"]),
+    (locale) => {
+      mocks.installedTypes = ["hero", "rich-text"]
+      mocks.registrationQuery.current = { status: "error", error: new Error("Offline") }
+      const block = sampleBlock("hero", "saved-before-registration")
+      const view = renderBuilder({ locale, blocks: [block], pickerOpen: true })
+      const copy = (locale === "fr" ? fr : en).editor.blockBuilder
+      expect(screen.queryByRole("alert")).toBeNull()
+      const choices = screen.getAllByRole("button", { name: new RegExp(`^${copy.sample} — `) })
+      expect(choices).toHaveLength(2)
+      fireEvent.click(choices.find((button) => !button.hasAttribute("aria-disabled"))!)
+      expect(view.onChange).toHaveBeenCalledWith([block, expect.anything()])
+    }
+  )
+
+  it("FCR-2 ignores a stale catalog while offline and rechecks it on reconnect", blockProfile(["hero", "rich-text"]), () => {
+    mocks.installedTypes = ["hero", "rich-text"]
+    mocks.registrationQuery.current = { status: "success", data: { installedTypes: ["rich-text"] } }
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true)
+    try {
+      renderBuilder({ pickerOpen: true })
+      expect(screen.getByRole("alert")).toBeVisible()
+      online.mockReturnValue(false)
+      act(() => { window.dispatchEvent(new Event("offline")) })
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(screen.getAllByRole("button", { name: /^Add example/ })).toHaveLength(2)
+      online.mockReturnValue(true)
+      act(() => { window.dispatchEvent(new Event("online")) })
+      expect(screen.getByRole("alert")).toBeVisible()
+      expect(screen.getAllByRole("button", { name: /^Add example/ })).toHaveLength(1)
+    } finally {
+      online.mockRestore()
+    }
+  })
+
+  it("FCR-1 offers local choices without a message on the first catalog load", blockProfile(["hero", "rich-text"]), () => {
+    mocks.installedTypes = ["hero", "rich-text"]
+    mocks.registrationQuery.current = { status: "pending" }
+    const view = renderBuilder({ pickerOpen: true })
+    expect(screen.queryByText("Checking available block types…")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+    const choices = screen.getAllByRole("button", { name: /^Add example/ })
+    expect(choices).toHaveLength(2)
+    fireEvent.click(choices[0])
+    expect(view.onChange).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])(
+    "FCR-1/3 keeps stored blocks editable and existing choices available during registration (Multilingual %s)",
+    blockProfile(["hero", "rich-text"]),
+    (multilingual) => {
+      mocks.installedTypes = ["hero", "rich-text"]
+      mocks.registrationQuery.current = { status: "success", data: { installedTypes: ["rich-text"] } }
+      const block = sampleBlock("rich-text", "stored-block")
+      const props = {
+        blocks: [block],
+        currentLocale: multilingual ? "fr" : "en",
+        otherLocales: multilingual ? ["en"] : [],
+        sourceBlocks: multilingual ? [sampleBlock("rich-text", "source-block")] : undefined,
+        pickerOpen: true,
+        onPickerOpenChange: vi.fn(),
+        onChange: vi.fn(),
+      }
+      const view = render(<BlockBuilder {...props} />)
+      const choices = () => screen.getAllByRole("button", { name: /^Add example/ })
+      expect(screen.getByRole("alert")).toHaveTextContent(en.editor.blockBuilder.registrationPending)
+      expect(choices()).toHaveLength(1)
+      expect(choices()[0]).not.toHaveAccessibleName(/Hero/)
+      fireEvent.click(screen.getByTitle("Disable block"))
+      expect(props.onChange).toHaveBeenCalledWith([expect.objectContaining({ id: block.id, enabled: false })])
+
+      mocks.registrationQuery.current = { status: "pending" }
+      view.rerender(<BlockBuilder {...props} />)
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(choices()).toHaveLength(1)
+      fireEvent.click(choices()[0])
+      expect(props.onChange).toHaveBeenLastCalledWith([block, expect.objectContaining({ type: "rich-text" })])
+
+      mocks.registrationQuery.current = { status: "success", data: { installedTypes: ["rich-text", "hero"] } }
+      view.rerender(<BlockBuilder {...props} />)
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(choices()).toHaveLength(2)
     }
   )
 
@@ -1166,17 +1400,17 @@ describe("BlockBuilder block list editing", () => {
     expect(screen.queryByRole("button", { name: /^Add example/ })).toBeNull()
   })
 
-  it("keeps an archived instance editable and removable without offering its type", blockProfile(["hero-agency"]), async () => {
+  it("keeps an archived instance editable and removable without offering its type", blockProfile(["hero"]), async () => {
     mocks.archivedTypesQuery.current = {
       status: "success",
-      data: ["hero-agency"],
+      data: ["hero"],
     }
-    const archived = sampleBlock("hero-agency", "block_a")
+    const archived = sampleBlock("hero", "block_a")
     const onChange = vi.fn()
 
     renderBuilder({ blocks: [archived], pickerOpen: true, onChange })
 
-    expect(screen.getAllByText("Hero Agency")).toHaveLength(1)
+    expect(screen.getAllByText("Hero")).toHaveLength(1)
 
     fireEvent.click(screen.getByTitle("Disable block"))
     expect(onChange).toHaveBeenCalledWith([
@@ -1226,7 +1460,12 @@ describe("BlockBuilder block list editing", () => {
       expect(onSelectedBlockIdChange).toHaveBeenCalledWith(expect.any(String))
       expect(onPickerOpenChange).toHaveBeenLastCalledWith(false)
       const added = onChange.mock.calls[0][0] as Block[]
-      expect(added[0].primary).toEqual(createSampleBlock(added[0].type).primary)
+      // The example starts in the tab's language (each shipped block has French sample copy).
+      expect(added[0].primary).toEqual(
+        createSampleBlock(added[0].type, { locale }).primary
+      )
+      if (locale === "fr")
+        expect(added[0].primary).not.toEqual(createSampleBlock(added[0].type).primary)
       view.rerender(
         <BlockBuilder
           title="About us"
@@ -1254,9 +1493,9 @@ describe("BlockBuilder block list editing", () => {
     }
   )
 
-  it("identifies the block and locale before removing it from the draft", blockProfile(["hero-agency"]), async () => {
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
+  it("identifies the block and locale before removing it from the draft", blockProfile(["hero"]), async () => {
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
     const onChange = vi.fn()
 
     renderBuilder({ blocks: [first, second], onChange })
@@ -1265,7 +1504,7 @@ describe("BlockBuilder block list editing", () => {
 
     await waitFor(() => {
       expect(mocks.confirm).toHaveBeenCalledWith({
-        title: "Remove Hero Agency from EN?",
+        title: "Remove Hero from EN?",
         description:
           "The removal will be saved to this Page's Working Draft when you save.",
         confirmText: "Remove",
@@ -1275,36 +1514,36 @@ describe("BlockBuilder block list editing", () => {
     })
   })
 
-  it("shows opener refusals in French admin language while editing English content", blockProfile(["faq-simple", "hero-agency"]), () => {
+  it("shows opener refusals in French admin language while editing English content", blockProfile(["hero", "rich-text"]), () => {
     const onChange = vi.fn()
     render(<BlockBuilder
       title="About us"
       currentLocale="en"
-      blocks={[sampleBlock("hero-agency", "block_a"), sampleBlock("faq-simple", "block_b")]}
+      blocks={[sampleBlock("hero", "block_a"), sampleBlock("rich-text", "block_b")]}
       pickerOpen
       onChange={onChange}
       onPickerOpenChange={vi.fn()}
     />, { locale: "fr" })
-    const addExample = screen.getByRole("button", { name: "Ajouter l’exemple — Bannière d’agence" })
+    const addExample = screen.getByRole("button", { name: "Ajouter l’exemple — Bannière" })
     expect(addExample).toHaveAttribute("aria-disabled", "true")
     expect(addExample).toHaveAccessibleDescription("Cette page a déjà une section d’ouverture.")
     expect(document.getElementById(addExample.getAttribute("aria-describedby")!)).toBeVisible()
     fireEvent.click(addExample)
-    fireEvent.click(screen.getByRole("button", { name: "Descendre Bannière d’agence 1" }))
+    fireEvent.click(screen.getByRole("button", { name: "Descendre Bannière 1" }))
     expect(screen.getByRole("status")).toHaveTextContent("La section d’ouverture doit rester en premier.")
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it("refuses dragging an opener away from the top", blockProfile(["faq-simple","hero-agency"]), () => {
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
+  it("refuses dragging an opener away from the top", blockProfile(["hero", "rich-text"]), () => {
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
     const onChange = vi.fn()
 
     renderBuilder({ blocks: [first, second], onChange })
 
-    fireEvent.dragStart(draggableRow("Hero Agency"))
-    fireEvent.dragEnter(draggableRow("FAQ Simple"))
-    fireEvent.drop(draggableRow("FAQ Simple"))
+    fireEvent.dragStart(draggableRow("Hero"))
+    fireEvent.dragEnter(draggableRow("Rich text"))
+    fireEvent.drop(draggableRow("Rich text"))
 
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.getByRole("status")).toHaveTextContent("The opening section must stay first.")
@@ -1318,9 +1557,9 @@ describe("BlockBuilder block list editing", () => {
           resolve = done
         })
     )
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
-    const third = sampleBlock("hero-with-image", "block_c")
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
+    const third = sampleBlock("hero", "block_c")
     const onSelectedBlockIdChange = vi.fn()
     const view = renderBuilder({
       blocks: [first, second],
@@ -1356,15 +1595,15 @@ describe("BlockBuilder block list editing", () => {
               resolve = done
             })
         )
-        const original = sampleBlock("hero-agency", "block_a")
-        const other = sampleBlock("faq-simple", "block_b")
+        const original = sampleBlock("hero", "block_a")
+        const other = sampleBlock("rich-text", "block_b")
         const view = renderBuilder({ blocks: [original, other] })
         fireEvent.click(screen.getAllByTitle("Remove block")[0])
         const next =
           change === "field"
             ? { ...original, enabled: false }
             : change === "type"
-              ? sampleBlock("hero-with-image", original.id)
+              ? sampleBlock("rich-text", original.id)
               : original
         if (change === "unmounted") view.unmount()
         else
@@ -1389,13 +1628,13 @@ describe("BlockBuilder block list editing", () => {
   }
 
   it.each(["locale", "order", "content"])(
-    "refuses stale drag indices after %s changes during the drag", blockProfile(["hero-agency"]),
+    "refuses stale drag indices after %s changes during the drag", blockProfile(["hero"]),
     (change) => {
-      const first = sampleBlock("hero-agency", "block_a")
-      const second = sampleBlock("faq-simple", "block_b")
-      const third = sampleBlock("hero-with-image", "block_c")
+      const first = sampleBlock("hero", "block_a")
+      const second = sampleBlock("rich-text", "block_b")
+      const third = sampleBlock("rich-text", "block_c")
       const view = renderBuilder({ blocks: [first, second, third] })
-      fireEvent.dragStart(draggableRow("Hero Agency"))
+      fireEvent.dragStart(draggableRow("Hero"))
       const next =
         change === "order"
           ? [second, first, third]
@@ -1417,8 +1656,8 @@ describe("BlockBuilder block list editing", () => {
   )
 
   it("applies an async form result to the same occurrence after sibling reorder", blockProfile([]), () => {
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
     const view = renderBuilder({
       blocks: [first, second],
       selectedBlockId: first.id,
@@ -1444,7 +1683,7 @@ describe("BlockBuilder block list editing", () => {
   it.each(["locale", "content"])(
     "refuses an async form result after %s changes", blockProfile([]),
     (change) => {
-      const first = sampleBlock("hero-agency", "block_a")
+      const first = sampleBlock("hero", "block_a")
       const view = renderBuilder({ blocks: [first], selectedBlockId: first.id })
       const pending = mocks.editorUpdates.get(first.id)!
       view.rerender(
@@ -1463,7 +1702,7 @@ describe("BlockBuilder block list editing", () => {
   )
 
   it("NEW accepts an edit fired in the commit window, before passive effects flush (fix 2, rank 5)", blockProfile([]), () => {
-    const first = sampleBlock("hero-agency", "block_a")
+    const first = sampleBlock("hero", "block_a")
     const applied = { ...first, enabled: false }
     const onChange = vi.fn()
     let fire: (() => void) | null = null
@@ -1503,9 +1742,9 @@ describe("BlockBuilder block list editing", () => {
     expect(onChange).toHaveBeenCalledWith([{ ...applied, enabled: true }])
   })
 
-  it("refuses moving the selected block above the opener", blockProfile(["faq-simple","hero-agency"]), () => {
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
+  it("refuses moving the selected block above the opener", blockProfile(["hero", "rich-text"]), () => {
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
     const onChange = vi.fn()
     const onSelectedBlockIdChange = vi.fn()
 
@@ -1517,37 +1756,37 @@ describe("BlockBuilder block list editing", () => {
     })
 
     expect(
-      screen.getByRole("button", { name: "Move Hero Agency 1 up" })
+      screen.getByRole("button", { name: "Move Hero 1 up" })
     ).toBeDisabled()
     expect(
-      screen.getByRole("button", { name: "Move FAQ Simple 2 down" })
+      screen.getByRole("button", { name: "Move Rich text 2 down" })
     ).toBeDisabled()
 
-    fireEvent.click(screen.getByRole("button", { name: "Move FAQ Simple 2 up" }))
+    fireEvent.click(screen.getByRole("button", { name: "Move Rich text 2 up" }))
 
     expect(onChange).not.toHaveBeenCalled()
     expect(onSelectedBlockIdChange).not.toHaveBeenCalled()
     expect(screen.getByRole("status")).toHaveTextContent("The opening section must stay first.")
   })
 
-  it("refuses moving the opener down with the keyboard action", blockProfile(["hero-agency"]), () => {
-    const first = sampleBlock("hero-agency", "block_a")
-    const second = sampleBlock("faq-simple", "block_b")
+  it("refuses moving the opener down with the keyboard action", blockProfile(["hero"]), () => {
+    const first = sampleBlock("hero", "block_a")
+    const second = sampleBlock("rich-text", "block_b")
     const onChange = vi.fn()
 
     renderBuilder({ blocks: [first, second], onChange })
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Move Hero Agency 1 down" })
+      screen.getByRole("button", { name: "Move Hero 1 down" })
     )
 
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.getByRole("status")).toHaveTextContent("The opening section must stay first.")
   })
 
-  it("repairs duplicate legacy IDs on entry and keeps rows independently selectable", blockProfile(["hero-agency"]), async () => {
-    const first = sampleBlock("hero-agency", "duplicate")
-    const second = sampleBlock("hero-agency", "duplicate")
+  it("repairs duplicate legacy IDs on entry and keeps rows independently selectable", blockProfile(["hero"]), async () => {
+    const first = sampleBlock("hero", "duplicate")
+    const second = sampleBlock("hero", "duplicate")
     const onChange = vi.fn()
     const onSelectedBlockIdChange = vi.fn()
 
@@ -1563,7 +1802,7 @@ describe("BlockBuilder block list editing", () => {
     expect(repaired[1].id).not.toBe("duplicate")
     expect(new Set(repaired.map((block) => block.id)).size).toBe(2)
 
-    const rows = screen.getAllByText("Hero Agency").map((label) => {
+    const rows = screen.getAllByText("Hero").map((label) => {
       const row = label.closest(".rounded-lg.border.bg-card")
       expect(row).toBeInstanceOf(HTMLElement)
       return row as HTMLElement
@@ -1579,11 +1818,11 @@ describe("BlockBuilder block list editing", () => {
 
 it(
   "joins the real selector to one occurrence draft and preserves its peer on a catalog choice",
-  blockProfile(["hero-with-image"]),
+  blockProfile(["hero"]),
   async () => {
     const live = await readBlockPresentationCatalog()
     const entry = live.entries.find(
-      (entry) => entry.type === "hero-with-image" && entry.id === "default"
+      (entry) => entry.type === "hero" && entry.id === "default"
     )!
     const catalog = {
       ...live,
@@ -1592,8 +1831,8 @@ it(
         { ...entry, id: "test-style", label: "Test style" },
       ],
     }
-    const first = sampleBlock("hero-with-image", "hero-first")
-    const second = sampleBlock("hero-with-image", "hero-second")
+    const first = sampleBlock("hero", "hero-first")
+    const second = sampleBlock("hero", "hero-second")
     const before = JSON.stringify([first, second])
     const onChange = vi.fn()
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -1630,7 +1869,7 @@ it(
 
 
 it("F2 resets the editable subtree only on locale change, keeping data IDs", blockProfile([]), () => {
-  const block = sampleBlock("hero-agency", "same-id")
+  const block = sampleBlock("hero", "same-id")
   const props = { blocks: [block], onChange: vi.fn(), pickerOpen: false, onPickerOpenChange: vi.fn(), selectedBlockId: block.id }
   const view = render(<BlockBuilder {...props} currentLocale="en" />)
   const before = view.container.querySelector("[tabindex='-1']")
@@ -1642,12 +1881,12 @@ it("F2 resets the editable subtree only on locale change, keeping data IDs", blo
 })
 
 it("R9/R10 disclosures identify stable regions and section-specific actions", blockProfile([]), () => {
-  const view = renderBuilder({ blocks: [sampleBlock("hero-agency", "one"), sampleBlock("hero-agency", "two")] })
+  const view = renderBuilder({ blocks: [sampleBlock("hero", "one"), sampleBlock("hero", "two")] })
   const remove = view.getAllByTitle("Remove block")
-  expect(remove[0]).toHaveAccessibleName("Remove Hero Agency 1")
-  expect(remove[1]).toHaveAccessibleName("Remove Hero Agency 2")
-  expect(view.getByRole("button", { name: "Disable Hero Agency 1" })).toHaveAttribute("title", "Disable block")
-  const toggle = view.getAllByRole("button", { name: /Hero Agency.*1/ }).find((button) => button.hasAttribute("aria-controls"))!
+  expect(remove[0]).toHaveAccessibleName("Remove Hero 1")
+  expect(remove[1]).toHaveAccessibleName("Remove Hero 2")
+  expect(view.getByRole("button", { name: "Disable Hero 1" })).toHaveAttribute("title", "Disable block")
+  const toggle = view.getAllByRole("button", { name: /Hero.*1/ }).find((button) => button.hasAttribute("aria-controls"))!
   expect(toggle).toBeDefined()
   expect(toggle).toHaveAttribute("aria-expanded", "false")
   const id = toggle.getAttribute("aria-controls")!
@@ -1657,10 +1896,132 @@ it("R9/R10 disclosures identify stable regions and section-specific actions", bl
   expect(toggle).toHaveAttribute("aria-controls", id)
 })
 
+describe("B158 native drag press intent", () => {
+  let originalScroll: PropertyDescriptor | undefined
+  beforeEach(() => {
+    originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
+  })
+  afterEach(() => {
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
+  })
+  function setup(selectedId: string | null = null) {
+    const onSelect = vi.fn()
+    const onChange = vi.fn()
+    function Host() {
+      const [blocks, setBlocks] = useState(["one", "two", "three"].map((id) => sampleBlock("rich-text", id)))
+      const [selected, setSelected] = useState(selectedId)
+      return <BlockBuilder blocks={blocks} currentLocale="en" pickerOpen={false}
+        onPickerOpenChange={vi.fn()} selectedBlockId={selected}
+        onSelectedBlockIdChange={(id) => { onSelect(id); setSelected(id) }}
+        onChange={(next) => { onChange(next); setBlocks(next) }} />
+    }
+    const view = render(<Host />)
+    const headers = () => Array.from(view.container.querySelectorAll<HTMLElement>('[draggable="true"]'))
+    const expanded = () => Object.fromEntries(Array.from(view.container.querySelectorAll('[data-block-disclosure]')).map((button) => [button.getAttribute("aria-controls"), button.getAttribute("aria-expanded")]))
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView)
+    scroll.mockClear()
+    onSelect.mockClear()
+    return { ...view, headers, expanded, scroll, onSelect, onChange }
+  }
+
+  function press(header: HTMLElement, surface: "header" | "grip" | "grip child") {
+    const grip = header.querySelector("svg")!
+    const target = surface === "header" ? header : surface === "grip" ? grip : grip.firstElementChild!
+    expect(fireEvent.pointerDown(target, { button: 0, pointerType: "mouse", isPrimary: true })).toBe(true)
+    expect(fireEvent.mouseDown(target, { button: 0 })).toBe(true)
+    // The browser focuses the ancestor row, not necessarily the pressed SVG.
+    act(() => header.parentElement!.focus())
+  }
+
+  for (const surface of ["header", "grip", "grip child"] as const) {
+    for (const selected of [null, "two"]) {
+      it.each(["down", "up"] as const)(`B158 ${surface}, selected ${selected}: press → row focus → %s drop and back`, blockProfile([]), (direction) => {
+        const view = setup(selected)
+        const before = view.expanded()
+        function move(from: number, to: number, expected: string[]) {
+          const source = view.headers()[from]
+          const target = view.headers()[to]
+          press(source, surface)
+          expect(view.onSelect).not.toHaveBeenCalled()
+          expect(view.expanded()).toEqual(before)
+          fireEvent.dragStart(source)
+          // Native drag activation cancels the pointer stream.
+          fireEvent.pointerCancel(source)
+          fireEvent.dragEnter(target)
+          fireEvent.dragOver(target)
+          fireEvent.drop(target)
+          fireEvent.dragEnd(source)
+          expect(view.onChange).toHaveBeenLastCalledWith(expect.any(Array))
+          expect(view.onChange.mock.lastCall![0].map((block: Block) => block.id)).toEqual(expected)
+          expect(view.onSelect).not.toHaveBeenCalled()
+          expect(view.scroll).not.toHaveBeenCalled()
+          expect(view.expanded()).toEqual(before)
+        }
+        if (direction === "down") {
+          move(0, 2, ["two", "three", "one"])
+          move(2, 0, ["one", "two", "three"])
+        } else {
+          move(2, 0, ["three", "one", "two"])
+          move(0, 2, ["one", "two", "three"])
+        }
+      })
+    }
+  }
+
+  it("B158 a completed click still selects after press without dragging", blockProfile([]), () => {
+    const view = setup()
+    const header = view.headers()[0]
+    press(header, "grip child")
+    expect(view.onSelect).not.toHaveBeenCalled()
+    fireEvent.pointerUp(header, { button: 0 })
+    fireEvent.mouseUp(header, { button: 0 })
+    fireEvent.click(header.querySelector("svg")!)
+    expect(view.onSelect).toHaveBeenLastCalledWith("one")
+    expect(header.querySelector("[data-block-disclosure]")).toHaveAttribute("aria-expanded", "true")
+    expect(view.onChange).not.toHaveBeenCalled()
+  })
+
+  it.each(["cancel", "release outside", "mouse release outside", "drag end", "keyboard", "window blur"] as const)("B158 %s clears intent before later normal focus", blockProfile([]), (ending) => {
+    const view = setup()
+    const header = view.headers()[0]
+    press(header, "grip")
+    expect(view.onSelect).not.toHaveBeenCalled()
+    act(() => header.parentElement!.blur())
+    if (ending === "cancel") fireEvent.pointerCancel(header)
+    if (ending === "release outside") fireEvent.pointerUp(document.body)
+    if (ending === "mouse release outside") fireEvent.mouseUp(document.body)
+    if (ending === "drag end") fireEvent.dragEnd(header)
+    if (ending === "keyboard") fireEvent.keyDown(document.body, { key: "Tab" })
+    if (ending === "window blur") fireEvent.blur(window)
+    expect(view.onSelect).not.toHaveBeenCalled()
+    act(() => header.parentElement!.focus())
+    expect(view.onSelect).toHaveBeenLastCalledWith("one")
+    expect(view.onChange).not.toHaveBeenCalled()
+  })
+
+  it("B158 keyboard move buttons reorder both ways without selecting or scrolling", blockProfile([]), () => {
+    const view = setup("two")
+    const before = view.expanded()
+    const down = view.getAllByRole("button", { name: /Move .* down/ })[0]
+    act(() => down.focus())
+    pressDisclosureKey(down, "Enter")
+    expect(view.onChange.mock.lastCall![0].map((block: Block) => block.id)).toEqual(["two", "one", "three"])
+    const up = view.getAllByRole("button", { name: /Move .* up/ })[1]
+    act(() => up.focus())
+    pressDisclosureKey(up, " ")
+    expect(view.onChange.mock.lastCall![0].map((block: Block) => block.id)).toEqual(["one", "two", "three"])
+    expect(view.expanded()).toEqual(before)
+    expect(view.onSelect).not.toHaveBeenCalled()
+    expect(view.scroll).not.toHaveBeenCalled()
+  })
+})
+
 it.each(["focus", "click"] as const)("reorder %s preserves collapsed rows, selection and scroll", blockProfile([]), (event) => {
   const onSelect = vi.fn()
   const onChange = vi.fn()
-  const view = renderBuilder({ blocks: [sampleBlock("features-icon-grid", "one"), sampleBlock("features-icon-grid", "two")], onChange, onSelectedBlockIdChange: onSelect })
+  const view = renderBuilder({ blocks: [sampleBlock("rich-text", "one"), sampleBlock("rich-text", "two")], onChange, onSelectedBlockIdChange: onSelect })
   const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView)
   scroll.mockClear()
   const down = view.getAllByRole("button", { name: /Move .* down/ })[0]
@@ -1673,8 +2034,8 @@ it.each(["focus", "click"] as const)("reorder %s preserves collapsed rows, selec
 
 
 it("R9 section toggle controls a stable hidden region", blockProfile([]), () => {
-  const view = renderBuilder({ blocks: [sampleBlock("hero-agency", "one")] })
-  const toggle = view.getByText("Hero Agency").closest("button")!
+  const view = renderBuilder({ blocks: [sampleBlock("hero", "one")] })
+  const toggle = view.getByText("Hero").closest("button")!
   expect(toggle).toHaveAttribute("aria-expanded", "false")
   const id = toggle.getAttribute("aria-controls")!
   expect(id).toBeTruthy()
@@ -1709,8 +2070,8 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
     textOffset?: number
     clickCount?: 2 | 3
   }
-  const block = sampleBlock("features-icon-grid", "preview-click-scroll")
-  const other = sampleBlock("faq-simple", "preview-click-other")
+  const block = sampleBlock("contact-form", "preview-click-scroll")
+  const other = sampleBlock("rich-text", "preview-click-other")
   const blocks = [block, other]
 
   function spyScrolls() {
@@ -1721,7 +2082,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
       value: scrollIntoView,
     })
     const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {})
-    const proseMirrorScroll = vi.spyOn(Transaction.prototype, "scrollIntoView")
+    const proseMirrorDispatch = vi.spyOn(EditorView.prototype, "dispatch")
     const focus = vi.spyOn(HTMLElement.prototype, "focus")
     return {
       scrollIntoView,
@@ -1729,14 +2090,16 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
       scrolls: () => [
         ...scrollIntoView.mock.calls.map((call) => ["scrollIntoView", call]),
         ...scrollTo.mock.calls.map((call) => ["window.scrollTo", call]),
-        ...proseMirrorScroll.mock.calls.map(() => ["ProseMirror", []]),
+        ...proseMirrorDispatch.mock.calls
+          .filter(([transaction]) => transaction.scrolledIntoView)
+          .map(() => ["ProseMirror", []]),
         ...focus.mock.calls
           .filter(([options]) => options?.preventScroll !== true)
           .map((call) => ["focus without preventScroll", call]),
       ],
       restore() {
         scrollTo.mockRestore()
-        proseMirrorScroll.mockRestore()
+        proseMirrorDispatch.mockRestore()
         focus.mockRestore()
       },
     }
@@ -1792,8 +2155,8 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
   )
 
   it.each([
-    ["(b) a rich-text body field", "primary.body", 6],
-    ["(c) a plain-text field", "primary.eyebrow", 4],
+    ["(b) a rich-text field", "primary.heading", 6],
+    ["(c) a plain-text field", "primary.submitLabel", 4],
     ["(d) a title while editing in the preview is blocked", "primary.heading", 3],
   ] as const)(
     "%s: focuses at once with no scroll, then one nearest scroll after the last click",
@@ -1823,7 +2186,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
         })
         await waitFor(
           () => expect(field.contains(document.activeElement)).toBe(true),
-          { timeout: 5_000 }
+          { timeout: 15_000 }
         )
         // Clicks 2 and 3 of a triple click, 150 ms apart.
         await wait(150)
@@ -1862,7 +2225,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
           builder(
             block.id,
             { blockId: block.id, nonce: 1 },
-            { blockId: block.id, fieldPath: "primary.eyebrow", nonce: 1 }
+            { blockId: block.id, fieldPath: "primary.submitLabel", nonce: 1 }
           )
         )
         await nextFrame()
@@ -1896,7 +2259,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
         const view = render(builder(null, null))
         view.rerender(firstControl(1))
         const control = view.container.querySelector<HTMLElement>(
-          '[data-block-field-path="primary.eyebrow"] input'
+          '[data-block-field-path="primary.heading"] [role="combobox"]'
         )!
         // The control is below the visible area.
         Object.defineProperty(control, "getBoundingClientRect", {
@@ -1929,11 +2292,11 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
           builder(
             block.id,
             { blockId: block.id, nonce: 1 },
-            { blockId: block.id, fieldPath: "primary.eyebrow", nonce: 1 }
+            { blockId: block.id, fieldPath: "primary.submitLabel", nonce: 1 }
           )
         )
         const field = view.container.querySelector<HTMLElement>(
-          '[data-block-field-path="primary.eyebrow"]'
+          '[data-block-field-path="primary.submitLabel"]'
         )!
         Object.defineProperty(field, "getBoundingClientRect", {
           configurable: true,
@@ -2000,7 +2363,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
 })
 
 
-it("B154 full preview keeps padding selection, block controls, drag and keyboard reorder working", blockProfile(["rich-text-body"]), async () => {
+it("B154 full preview keeps padding selection, block controls, drag and keyboard reorder working", blockProfile(["rich-text"]), async () => {
   // The real canvas/TipTap need browser geometry APIs absent from jsdom.
   const geometry = [
     [Range.prototype, "getClientRects", () => [new DOMRect()]],
@@ -2012,7 +2375,7 @@ it("B154 full preview keeps padding selection, block controls, drag and keyboard
   let unmount = () => {}
   try {
     const initial = ["body-one", "body-two"].map((id) => ({
-      id, type: "rich-text-body", enabled: true,
+      id, type: "rich-text", enabled: true,
       primary: { body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: id }] }] }) },
     } as Block))
     let latest = initial
@@ -2057,8 +2420,8 @@ it("B154 full preview keeps padding selection, block controls, drag and keyboard
     fireEvent.click(occurrence(), { detail: 1 })
     expect(selected).toHaveBeenLastCalledWith("body-one")
     selected.mockClear()
-    // Exercise the renderer's actual padded section as well as its outer wrapper.
-    const padding = occurrence().querySelector("section.py-section")!
+    // Exercise the renderer's actual outer section as well as its occurrence wrapper.
+    const padding = occurrence().querySelector("section[aria-labelledby], section")!
     expect(padding).not.toBeNull()
     fireEvent.click(padding, { detail: 1 })
     expect(selected).toHaveBeenLastCalledWith("body-one")

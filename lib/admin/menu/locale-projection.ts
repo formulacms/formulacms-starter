@@ -240,6 +240,7 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
         links: section.links.map((link) => ({
           id: link.id,
           icon: link.icon,
+          iconPlacement: link.iconPlacement,
           target: sharedTarget(link.target),
           isDisabled: link.isDisabled,
         })),
@@ -269,6 +270,8 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
   }
   return nav.map((item) => ({
     id: item.id,
+    icon: item.icon,
+    iconPlacement: item.iconPlacement,
     target: sharedTarget(item.target),
     isDisabled: item.isDisabled,
     panel: item.panel
@@ -504,6 +507,7 @@ function replaceDefaultSection(
                 ),
               }
             : {}),
+          ...(link.iconPlacement && { iconPlacement: link.iconPlacement }),
           ...(link.icon !== undefined ? { icon: link.icon } : {}),
           target: defaultTarget(link.target, existingLink?.target, defaultLocale),
           ...(link.isDisabled !== undefined
@@ -657,6 +661,8 @@ export function replaceDefaultLocale(
     return {
       id: item.id,
       label: defaultBag(existing?.label, defaultLocale, item.label),
+      ...(item.icon !== undefined && { icon: item.icon }),
+      ...(item.iconPlacement && { iconPlacement: item.iconPlacement }),
       ...(item.target !== undefined ? { target: defaultTarget(item.target, existing?.target, defaultLocale) } : {}),
       ...(panel ? { panel } : {}),
       ...(item.isDisabled !== undefined ? { isDisabled: item.isDisabled } : {}),

@@ -20,6 +20,11 @@ describe.each(["internal", "external"] as const)("public footer href safety (%s)
     "https://user:pass@evil.example",
     "https://user@evil.example",
     "https://:pass@evil.example",
+    "/..//evil.example", "/.//evil.example", "/%2e%2e//evil.example",
+    "/a/..//evil.example", "https:evil.example/x", "https:/..//evil.example",
+    "http:/x",
+    // Protocol-relative address whose host equals the resolve base.
+    "//base.invalid/path", "///base.invalid/path", "//BASE.invalid:443/path",
   ])("pasted address %j renders as text, never a link", (href) => {
     // Footer calls decideMenu before its final rendering guard. Neither stage
     // may lose the label or turn an unsafe destination into an anchor.
@@ -62,3 +67,18 @@ test.each(["https://partner.example.com/aide", "mailto:owner@example.com", "tel:
     expect(anchor?.getAttribute("href")).toBe(url)
   }
 )
+
+test("B664 a French address with no // after the scheme renders as text, never a link", () => {
+  const html = renderToStaticMarkup(createElement(Footer, {
+    chrome: null, logoUrl: null, locale: "fr", defaultLocale: "en",
+    footerMenu: { nav: [{
+      id: "pasted", label: "Destination collée",
+      // The server resolves localizedUrls.fr to this url before the page renders.
+      target: { type: "external", url: "https:evil.com/x" },
+    }] },
+  }))
+  const footer = document.createElement("div")
+  footer.innerHTML = html
+  expect(footer.querySelector("a[href*='evil']")).toBeNull()
+  expect(html).toMatch(/<span[^>]*>Destination collée<\/span>/)
+})

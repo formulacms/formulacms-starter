@@ -9,7 +9,6 @@ export const DEFAULT_ACTION_LIST_PATH = `${PRIMARY_LIST_ROOT}.ctas`
 export const PRIMARY_LIST_AUTHORING_POLICY = [
   "New repeating content belongs in descriptively named lists inside primary, not in the legacy items field.",
   "Content is block-owned by default. Model independent relations only when content needs its own URL, propagating reuse, set semantics, or independent lifecycle.",
-  "Supported limits: at most 4 named primary lists, 2 list levels, and 24 rows per list (or the descriptor's lower maximum).",
 ].join(" ")
 
 export type PrimaryListField = { path: string; definition: Primitive }
@@ -91,11 +90,11 @@ export function primaryListInstructions(primary: Primitive): string {
       if (!hasEditorialContent(definition)) return []
       const max = definition.config.max as number | undefined
       const min = definition.config.min as number | undefined
-      const limit = max ?? 24
+      const rows = max === undefined ? `${min ?? 0} or more rows` : `${min ?? 0}–${max} rows (maximum ${max})`
       const row = editorialExample(definition.config.item as Primitive)
       if (row === undefined) return []
       return [
-        `${path}: provide a JSON array with ${min ?? 0}–${limit} rows (maximum ${limit}). Use only the declared editorial fields shown by this row shape:`,
+        `${path}: provide a JSON array with ${rows}. Use only the declared editorial fields shown by this row shape:`,
         `[${JSON.stringify(row)}]`,
         `Use the full-path block ${primaryListTagExample(path, "...")}. Nested lists belong inside their parent JSON rows. Title fields are plain text values, not ProseMirror or HTML wrappers.`,
       ]

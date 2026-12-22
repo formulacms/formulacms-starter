@@ -7,12 +7,12 @@ export const ENFORCERS = {
   },
   "output-shape": {
     description:
-      "buildPageCreatorFieldInstructions and assemblePageCreatorBlock use blockOutputShape at prompt and parse time.",
+      "buildBlockFieldInstructions (Writing, page fill and the Page creator) and assemblePageCreatorBlock use blockOutputShape at prompt and parse time.",
     modulePath: "convex/lib/blocks/requiredFields.ts",
   },
   "offered-blocks": {
     description:
-      "pageCreatorBlockTypes offers, and startJobCore admits, only block types for which every answer the prompt permits must be acceptable; checked on the fullest answer through assemblePageCreatorBlock (no parse gap, no list_overflow, only placeholder_image left). A block with an optional part the AI may fill but cannot complete stays hidden: if offered, the model can fill those optional rows, their required relation stays empty, and Accept refuses a paid job. saveUnit and localSaveUnit share writeUnitResult for one repair; acceptPageJob refuses blockFieldGaps other than placeholder_image.",
+      "pageCreatorBlockTypes offers, and startJobCore admits, only block types for which every answer the prompt permits must be acceptable; checked on the fullest answer through assemblePageCreatorBlock (no parse gap, no list_overflow, only placeholder_image left). An optional part that holds a required field the AI cannot write (an image, a link, a relation) is marked not writable by blockOutputShape, so the model is never asked for it and it stays empty; a required field the AI cannot write outside such a part keeps the block hidden. saveUnit and localSaveUnit share writeUnitResult for one repair; acceptPageJob refuses blockFieldGaps other than placeholder_image.",
     modulePath: "convex/lib/agents/contentWriterContract.ts",
   },
   "fixed-rules": {
@@ -70,7 +70,7 @@ export const PAGE_CREATOR_CONTRACT: AgentContract = {
       enforcer: "offered-blocks",
     },
     {
-      text: "Use owner instructions for tone only, below the fixed rules; they never widen what the server accepts.",
+      text: "Follow owner instructions below the fixed rules; they never widen what the server accepts.",
       enforcer: "fixed-rules",
     },
   ],
@@ -79,14 +79,6 @@ export const PAGE_CREATOR_CONTRACT: AgentContract = {
     {
       text: "Never write links, destinations, images or button labels (0.5.3: no AI links).",
       enforcer: "output-shape",
-    },
-    {
-      text: "Never invent prices, dates, people or quotes. Prompt-only: factual verification is not enforced by the server.",
-      enforcer: "prompt-only",
-    },
-    {
-      text: "If the brief does not give a fact (an address, a time, a price, a name), leave it out of the text rather than guess it; never write a placeholder or token for it.",
-      enforcer: "prompt-only",
     },
   ],
   output:

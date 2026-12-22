@@ -27,7 +27,7 @@ async function activeApp() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -48,7 +48,7 @@ async function activeApp() {
 
 const createCafe = (owner: Awaited<ReturnType<typeof activeApp>>["owner"]) =>
   owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "cafe",
     title: "Café",
@@ -85,7 +85,7 @@ describe("snapshot-active slug uniqueness", () => {
           slug: "cafe",
           expectedGeneration: 1,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Café" },
             blocks: [],
           },
@@ -129,7 +129,7 @@ describe("CVX-REPRO-1 historical reservation", () => {
               slug,
               expectedGeneration: state.draftGeneration,
               draft: {
-                pageType: "landing-page",
+                pageType: "page",
                 localized: { title: "Café" },
                 blocks: [],
               },
@@ -226,7 +226,7 @@ describe("CVX-REPRO-1 historical reservation", () => {
           slug,
           expectedGeneration: state.draftGeneration,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Café" },
             blocks: [],
           },
@@ -280,7 +280,7 @@ describe("CVX-REPRO-1 historical reservation", () => {
       destinationPath: "/c",
     })
     const other = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "a",
       title: "Other",
@@ -311,7 +311,7 @@ describe("ED3 server/editor slug parity (literal addresses)", () => {
     async (title, expected) => {
       const { t, owner } = await activeApp()
       const id = await owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         title,
         content: { en: { title, blocks: [] } },
@@ -326,7 +326,7 @@ describe("ED3 server/editor slug parity (literal addresses)", () => {
     expect(slugify("   ")).toBe("")
     const { t, owner } = await activeApp()
     const id = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       title: "one_two",
       slug: "kept",

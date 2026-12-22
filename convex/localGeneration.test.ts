@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 import { api, internal } from "./_generated/api"
 import {
-  ASSISTANT_DEFAULT_INSTRUCTIONS,
   ASSISTANT_IDS,
   assistantForProfile,
   taskProfileTuple,
@@ -150,8 +149,8 @@ describe("local generation preflight", () => {
       phase: "content-generation",
       userPromptTemplate: "Saved brief: {brief}",
       brandVoice: "Warm, direct, and specific.",
-      // Nothing saved: the same code default the Convex jobs send.
-      assistantInstructions: ASSISTANT_DEFAULT_INSTRUCTIONS.writing,
+      // Nothing saved: the same empty instructions the Convex jobs send.
+      assistantInstructions: null,
     })
     const serialized = JSON.stringify(result)
     expect(serialized).not.toContain("production-only-model")
@@ -399,48 +398,6 @@ describe("local generation preflight", () => {
     await expect(
       t.action(api.agents.localGeneration.preflight, { kind: "block-spec" })
     ).rejects.toThrow()
-  })
-
-  // Frozen Team role evidence; re-home under T01/F04 without weakening it
-  // into Community owner-only assertions. The preserved intent is that an
-  // *editor* tier — not the installation owner — reaches preflight and gets
-  // the same task-scoped envelope. Community resolves no editor role, so
-  // there is no Community authority this can assert against today.
-  test.skip("derives every editor task profile and phase from the operation", async () => {
-    const t = convexTest(schema, modules)
-    rateLimiterTest.register(t)
-    await t.run(async (ctx) => {
-      await ctx.db.insert("siteSettings", {
-        siteName: "Test site",
-        siteUrl: "https://example.test",
-        defaultLocale: "en",
-        enabledLocales: ["en"],
-        brandVoice: "Use the configured brand voice.",
-        updatedAt: 1,
-      })
-      await ctx.db.insert("agentConfigs", {
-        agent: "content",
-        userPromptTemplate: "Content saved: {brief}",
-        updatedAt: 1,
-      })
-    })
-
-    const asEditor = t.withIdentity({
-      subject: "editor-1",
-      tokenIdentifier: "editor-1",
-      email: "editor@example.test",
-    })
-
-    await expect(
-      asEditor.action(api.agents.localGeneration.preflight, {
-        kind: "block-generate",
-      })
-    ).resolves.toMatchObject({
-      profile: "editorial-copy",
-      phase: "content-generation",
-      userPromptTemplate: "Content saved: {brief}",
-      brandVoice: "Use the configured brand voice.",
-    })
   })
 })
 

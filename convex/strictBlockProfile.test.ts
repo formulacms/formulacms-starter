@@ -75,7 +75,7 @@ describe("actual emitted source block profile", () => {
   test("actual normalized values preserve identity, presentations, root items and links through Page save/read", async () => {
     const { owner } = await bootstrapped()
     const targetId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       title: "Link target",
     })
@@ -87,7 +87,7 @@ describe("actual emitted source block profile", () => {
         sample.items.forEach((item, index) => {
           item.itemId = `${type}-${index}`
         })
-      if (hasBlockType(sample, "hero-with-image")) {
+      if (hasBlockType(sample, "hero")) {
         sample.items[0].link = {
           type: "internal",
           pageId: targetId,
@@ -110,7 +110,7 @@ describe("actual emitted source block profile", () => {
       expect(written.reports.every((report) => report.locale === "fr")).toBe(
         true
       )
-      if (hasBlockType(sample, "hero-with-image"))
+      if (hasBlockType(sample, "hero"))
         expect(converted.value).toHaveProperty("items", sample.items)
       expect(validate(blockValidator, converted.value)).toBe(true)
       return converted.value
@@ -119,7 +119,7 @@ describe("actual emitted source block profile", () => {
     const blocks = normalized.filter((block) => installed.has(block.type))
     const catalog = await owner.query(api.cms.blocks.getPresentationCatalog, {})
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       title: "Normalized",
       expectedPresentationCatalogRevision: catalog.revision,
@@ -127,8 +127,8 @@ describe("actual emitted source block profile", () => {
     })
     const read = await owner.query(api.cms.pages.getForEdit, { id: pageId })
     const stored = read?.page
-    if (!stored || stored.pageType !== "landing-page")
-      throw new Error("Missing saved landing Page")
+    if (!stored || stored.pageType !== "page")
+      throw new Error("Missing saved Page")
     expect(stored.content?.en?.blocks).toEqual(blocks)
   })
 
@@ -170,12 +170,12 @@ describe("actual emitted source block profile", () => {
         .map(({ type }) => type)
     ).toEqual(REGISTERED_BLOCK_TYPES)
     const hasHero = new Set<string>(REGISTERED_BLOCK_TYPES).has(
-      "hero-with-image"
+      "hero"
     )
     expect(catalog.entries.every(({ id }) => id === "default")).toBe(true)
     expect(
       queryReturnSchema(getPresentationCatalog).includes(
-        '"value":"hero-with-image"'
+        '"value":"hero"'
       )
     ).toBe(hasHero)
     expect(queryReturnSchema(getPresentationCatalog)).not.toContain(
@@ -186,7 +186,7 @@ describe("actual emitted source block profile", () => {
   test("creates a blank Page and refuses unavailable or invalid content without inserting another Page", async () => {
     const { t, owner } = await bootstrapped()
     const args = {
-      pageType: "landing-page" as const,
+      pageType: "page" as const,
       status: "draft" as const,
       title: "Blank",
       content: { en: { title: "Blank", blocks: [] } },
@@ -194,8 +194,8 @@ describe("actual emitted source block profile", () => {
     const pageId = await owner.mutation(api.cms.pages.create, args)
     const view = await owner.query(api.cms.pages.getForEdit, { id: pageId })
     const stored = view?.page
-    if (!stored || stored.pageType !== "landing-page")
-      throw new Error("Missing blank landing Page")
+    if (!stored || stored.pageType !== "page")
+      throw new Error("Missing blank Page")
     expect(stored.content?.en?.blocks).toEqual([])
     const before = await t.run((ctx) => ctx.db.query("pages").take(10))
     const installed = new Set<string>(INSTALLED_BLOCK_TYPES)

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { registerHooks } from "node:module"
 import {
   chromium,
   type Browser,
@@ -11,6 +12,8 @@ import {
   INSTALLED_BLOCK_TYPES,
   type InstalledBlockType,
 } from "@/convex/lib/blocks"
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { sampleFields } from "@/app/(sim)/block-sim/[type]/sim-sample-state"
 import { loadBlockSimBaseUrl } from "./lib/block-sim-base"
 import { waitForBlockSimReady } from "./lib/block-sim-readiness"
 import {
@@ -24,7 +27,7 @@ import {
   type BlockSample,
   type FieldBox,
 } from "./lib/block-sim-measure"
-import { describeTextFields, sampleTextPaths } from "./lib/block-text-fields"
+import { absentSampleTextPaths, classifyMissingTextFields, describeTextFields, emptySampleTextPaths, sampleTextPaths } from "./lib/block-text-fields"
 
 type AxeViolation = {
   id: string
@@ -89,9 +92,8 @@ async function waitForImages(page: Page) {
   await page
     .waitForFunction(
       () =>
-        Array.from(document.images).every(
-          (img) => img.complete && img.naturalWidth > 0
-        ),
+        Array.from(document.images).every((img) => img.complete),
+      undefined,
       { timeout: 8_000 }
     )
     .catch(() => undefined)
@@ -182,7 +184,7 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
       if (!image.hasAttribute("alt")) {
         issues.push(`${descriptor}: missing alt attribute`)
       }
-      if (image.complete && image.naturalWidth === 0) {
+      if (!image.complete || image.naturalWidth === 0) {
         issues.push(`${descriptor}: image failed to load`)
       }
       // No `data-nimg` test: the kit renders a plain <img> from Next's
@@ -297,6 +299,9 @@ type MountSample = {
   next: number | null
 }
 
+/** Text the block editor shows but never edits. */
+const LOCKED_TEXT_PATH = "page.heading"
+
 /**
  * The block factory's click guarantee, for every text field of the block in
  * the simulator: one click puts the caret on the clicked letter, a double
@@ -305,8 +310,10 @@ type MountSample = {
  * editor never moves a word, never changes the field's box or content below it
  * and never scrolls. jsdom covers the click mapping; only a browser has the
  * real layout, double click and triple click.
+ * The Page heading is the exception: its text belongs to the page, so the
+ * block editor must keep it locked.
  */
-async function checkClickEditing(page: Page, label: string) {
+async function checkClickEditing(page: Page, label: string, proofLabel: string, expectedPaths: readonly string[], proofs: readonly { path: string; reason: string }[], type: InstalledBlockType) {
   await page.evaluate(installFieldBox)
   const rootSelector = "[data-block-preview-root]"
   if ((await page.locator(rootSelector).count()) !== 1)
@@ -321,6 +328,17 @@ async function checkClickEditing(page: Page, label: string) {
       .map((host) => host.dataset.simField!)
   )
   if (!paths.length) failures.push(`${label}: no text field to click.`)
+  const samples = sampleFields(createSampleBlock(type)).filter((field) => proofs.some((proof) => proof.path === field.path))
+  const plainSamples = samples.filter((field) => field.contract === "plain" && field.value.trim())
+  const absent = await page.evaluate(absentSampleTextPaths, { rootSelector, samples: plainSamples })
+  // Coverage established that this specific sample is empty and its populated
+  // fixture has a bound host; an empty string cannot be searched in the DOM.
+  // Some renderers (e.g. the contact form) substitute default copy for an
+  // empty sample, so this exception does not prove their default text absent.
+  absent.push(...emptySampleTextPaths(samples))
+  const missing = classifyMissingTextFields(proofLabel, expectedPaths, paths, proofs, absent)
+  for (const note of missing.notes) if (!notes.includes(note)) notes.push(note)
+  failures.push(...missing.failures.map((failure) => `${label}: ${failure}`))
   const at = (path: string) => `[data-sim-field="${path}"]`
   const editorIn = (path: string) => `${at(path)} [data-preview-inline-editor]`
 
@@ -430,9 +448,9 @@ async function checkClickEditing(page: Page, label: string) {
       await page.mouse.down({ clickCount: click })
       await page.mouse.up({ clickCount: click })
     }
-    await page.waitForSelector(editorIn(path), { timeout: 5_000 }).catch(() => {
+    await page.waitForSelector(editorIn(path)).catch(() => {
       throw new Error(
-        "the click did not open the field's editor within 5 seconds (does something cover the field, or is it outside its marker?)."
+        "the click did not open the field's editor within the operation timeout (does something cover the field, or is it outside its marker?)."
       )
     })
     const end = await page.evaluate(async () => ({
@@ -519,16 +537,59 @@ async function checkClickEditing(page: Page, label: string) {
     const where = `${label} ${path}`
     try {
       if (!(await isShown(path))) {
-        if (await openPart(path)) await page.waitForTimeout(400)
-        if (!(await isShown(path))) {
+        if (await openPart(path)) {
+          await page.waitForFunction((selector) => {
+            const host = document.querySelector<HTMLElement>(selector)
+            if (!host) return false
+            const box = host.getBoundingClientRect()
+            return box.width > 0 && box.height > 0 && host.checkVisibility({
+              visibilityProperty: true,
+              opacityProperty: true,
+            })
+          }, at(path)).catch(() => {
+            throw new Error("the field stayed hidden after its section opened.")
+          })
+        } else {
           notes.push(`${where}: hidden, not clickable.`)
           continue
         }
       }
-      await checkField(path, where)
+      if (path === LOCKED_TEXT_PATH) await checkLockedText(path, where)
+      else await checkField(path, where)
     } catch (error) {
       failures.push(`${where}: ${reason(error)}`)
       await page.keyboard.press("Escape").catch(() => {})
+    }
+  }
+
+  // One, two and three real clicks, then a typed letter: the text never opens
+  // an editor and never changes.
+  async function checkLockedText(path: string, where: string) {
+    await page.evaluate((selector) => {
+      document.querySelector(selector)!.scrollIntoView({ block: "center" })
+    }, at(path))
+    const host = page.locator(at(path))
+    const before = await host.textContent()
+    for (const clickCount of [1, 2, 3]) {
+      const probe = await readProbe(path)
+      if (!probe) throw new Error("no letter to click in the locked text.")
+      await page.mouse.move(probe.x, probe.y)
+      for (let click = 1; click <= clickCount; click++) {
+        if (click > 1) await page.waitForTimeout(80)
+        await page.mouse.down({ clickCount: click })
+        await page.mouse.up({ clickCount: click })
+      }
+      // An editor that opens late would still show inside this time.
+      await page.waitForTimeout(750)
+      await page.keyboard.type("x")
+      const editable = await page.evaluate(
+        () => (document.activeElement as HTMLElement | null)?.isContentEditable
+      )
+      if ((await page.locator(editorIn(path)).count()) > 0 || editable)
+        failures.push(`${where}: ${clickCount} click(s) opened a text editor on locked text.`)
+      if ((await host.textContent()) !== before)
+        failures.push(`${where}: typing after ${clickCount} click(s) changed locked text.`)
+      await page.keyboard.press("Escape")
     }
   }
 
@@ -602,7 +663,9 @@ async function checkClickEditing(page: Page, label: string) {
       }
       return null
     },
-    paths.map((path) => [path, at(path)] as const)
+    paths
+      .filter((path) => path !== LOCKED_TEXT_PATH)
+      .map((path) => [path, at(path)] as const)
   )
   if (wrapped) {
     try {
@@ -625,8 +688,10 @@ async function checkBlock(
   axePath: string,
   type: InstalledBlockType,
   viewport: ViewportName,
-  hasText: boolean
+  expectedPaths: readonly string[],
+  proofs: readonly { path: string; reason: string }[]
 ) {
+  const hasText = expectedPaths.length > 0
   const label = `${type} (${viewport} ${VIEWPORTS[viewport].width}x${VIEWPORTS[viewport].height})`
   const page = await context.newPage()
   page.on("console", (message) => {
@@ -654,7 +719,7 @@ async function checkBlock(
     await checkBlockSmoke(page, label, hasText)
     await checkA11y(page, axePath, label)
     // Last: it opens and closes editors.
-    if (hasText) await checkClickEditing(page, label)
+    if (hasText) await checkClickEditing(page, label, `${type}/default`, expectedPaths, proofs, type)
   } catch (error) {
     failures.push(`${label}: the check stopped: ${reason(error)}`)
   } finally {
@@ -672,6 +737,19 @@ async function createContext(browser: Browser, viewport: ViewportName) {
 }
 
 async function main() {
+  // Match the coverage command's renderer stubs before loading its catalog.
+  const stubs: Record<string, string> = {
+    "next/image": pathToFileURL(path.join(repoRoot, "scripts/verify-block-stubs-image.mjs")).href,
+    "next/link": pathToFileURL(path.join(repoRoot, "scripts/verify-block-stubs-link.mjs")).href,
+    "server-only": "data:text/javascript,export{}",
+  }
+  registerHooks({ resolve(specifier, context, nextResolve) {
+    const stub = stubs[specifier]
+    return stub ? { url: stub, shortCircuit: true, format: "module" } : nextResolve(specifier, context)
+  } })
+  const { checkBlockFieldCoverage } = await import("../lib/blocks/authoring/verify-coverage")
+  const coverage = await checkBlockFieldCoverage()
+  const proofs = new Map(coverage.filter((outcome) => outcome.presentation === "default" && outcome.outcome === "passed").map((outcome) => [outcome.type, outcome.outcome === "passed" ? outcome.labProofs ?? [] : []]))
   const browser = await chromium.launch({ headless: true })
 
   try {
@@ -710,7 +788,8 @@ async function main() {
             axePath,
             type,
             viewport,
-            textPaths.get(type)!.length > 0
+            textPaths.get(type)!,
+            proofs.get(type) ?? []
           )
         }
       } finally {

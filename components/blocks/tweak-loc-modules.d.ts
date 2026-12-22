@@ -3,19 +3,10 @@
 declare module "@/components/blocks/contact-form?tweak-loc" {
   export { ContactForm } from "@/components/blocks/contact-form"
 }
-declare module "@/components/blocks/faq-simple?tweak-loc" {
-  export { FaqSimple } from "@/components/blocks/faq-simple"
+declare module "@/components/blocks/hero?tweak-loc" {
+  export { Hero } from "@/components/blocks/hero"
 }
-declare module "@/components/blocks/features-icon-grid?tweak-loc" {
-  export { FeaturesIconGrid } from "@/components/blocks/features-icon-grid"
-}
-declare module "@/components/blocks/hero-agency?tweak-loc" {
-  export { HeroAgency } from "@/components/blocks/hero-agency"
-}
-declare module "@/components/blocks/hero-with-image?tweak-loc" {
-  export { HeroWithImage } from "@/components/blocks/hero-with-image"
-}
-declare module "@/components/blocks/rich-text-body?tweak-loc" {
-  export { RichTextBody } from "@/components/blocks/rich-text-body"
+declare module "@/components/blocks/rich-text?tweak-loc" {
+  export { RichTextSection } from "@/components/blocks/rich-text"
 }
 // @block-codegen:tweak-loc-modules:end

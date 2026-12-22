@@ -4,21 +4,21 @@ import { comparisonSnapshotUrl, thumbnailUrl } from "./thumbnails"
 
 describe("comparisonSnapshotUrl", () => {
   it("is a distinct artifact from the catalog thumbnail", blockProfile([]), () => {
-    expect(thumbnailUrl("hero-agency")).toBe("/block-sim/hero-agency.png")
-    expect(comparisonSnapshotUrl("hero-agency")).toBe(
-      "/block-sim/hero-agency.full.png"
+    expect(thumbnailUrl("hero")).toBe("/block-sim/hero.png")
+    expect(comparisonSnapshotUrl("hero")).toBe(
+      "/block-sim/hero.full.png"
     )
   })
 
   it("keeps mobile and before variants separable", blockProfile([]), () => {
-    expect(comparisonSnapshotUrl("hero-agency", "mobile")).toBe(
-      "/block-sim/hero-agency.mobile.full.png"
+    expect(comparisonSnapshotUrl("hero", "mobile")).toBe(
+      "/block-sim/hero.mobile.full.png"
     )
     expect(
-      comparisonSnapshotUrl("hero-agency", "desktop", "before")
-    ).toBe("/block-sim/hero-agency.full.before.png")
+      comparisonSnapshotUrl("hero", "desktop", "before")
+    ).toBe("/block-sim/hero.full.before.png")
     expect(
-      comparisonSnapshotUrl("hero-agency", "mobile", "before")
-    ).toBe("/block-sim/hero-agency.mobile.full.before.png")
+      comparisonSnapshotUrl("hero", "mobile", "before")
+    ).toBe("/block-sim/hero.mobile.full.before.png")
   })
 })

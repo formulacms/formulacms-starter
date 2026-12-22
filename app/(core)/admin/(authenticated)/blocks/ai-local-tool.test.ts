@@ -105,7 +105,7 @@ import {
 import { LOCAL_TOOL_REFUSED_MESSAGE } from "../pages/local-ai-routing"
 
 const CODEX = { engine: "codex", model: "gpt-6.1-sol", effort: "high" } as const
-const SAVED = { choices: [], defaults: {}, catalog: [], instructions: "Keep it short.", tuple: { mode: "catalog", provider: "openai", model: "gpt-6.1-sol", reasoning: { kind: "effort", effort: "high" } } }
+const SAVED = { choices: { anthropic: [], openrouter: [], openai: [{ model: "gpt-6.1-sol", name: "GPT-6.1 Sol", efforts: ["high"], providerDefault: "high" }] }, defaults: {}, catalog: [], instructions: "Keep it short.", tuple: { mode: "catalog", provider: "openai", model: "gpt-6.1-sol", reasoning: { kind: "effort", effort: "high" } } }
 
 function blockCreatorOn(choice: object | null) {
   mocks.readDevAiSelection.mockReturnValue({

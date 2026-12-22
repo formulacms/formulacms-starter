@@ -15,7 +15,7 @@ import type { Page } from "./page-editor/lib/types"
 const headingDoc = (text: string) =>
   JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => ({ query: vi.fn(async () => []) }),
   useMutation: () =>
@@ -96,7 +96,7 @@ test.each(["en", "fr"] as const)(
           localizedSlugs: {}, pageType: "page", status: "draft",
           createdAt: 100, updatedAt: 100,
           content: { [locale]: { title, heading: headingDoc(title), blocks: [] } },
-          tags: [], createdBy: "owner-1",
+          createdBy: "owner-1",
         } as Page}
         requestedLocale={locale}
         hasStaging={false}
@@ -155,7 +155,7 @@ test("only the Heading's root encoding is ignored; links, mark attributes and ed
   const snapshot = (heading: string, body?: string) =>
     JSON.stringify({
       title: "About", pageType: "page", localizedFieldValues: { heading },
-      blocks: body === undefined ? [] : [{ id: "b1", type: "rich-text-body", enabled: true, primary: { body } }],
+      blocks: body === undefined ? [] : [{ id: "b1", type: "rich-text", enabled: true, primary: { body } }],
     })
   const text = (value: string, marks?: unknown[]) => ({ type: "text", text: value, ...(marks ? { marks } : {}) })
   const docOf = (...content: unknown[]) => JSON.stringify({ type: "doc", content })
@@ -186,9 +186,9 @@ test("only the Heading's root encoding is ignored; links, mark attributes and ed
 // the unchanged dirty flag must not schedule a second render per key.
 test.each(["en", "fr"] as const)(
   "%s a fast preview burst renders the editor once per keystroke",
-  blockProfile(["hero-agency"]),
+  blockProfile(["hero"]),
   async (locale) => {
-    const hero = { ...createSampleBlock("hero-agency"), id: "hero-1" }
+    const hero = { ...createSampleBlock("hero"), id: "hero-1" }
     const title = locale === "en" ? "About us" : "À propos"
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     const renders = vi.spyOn(pageSaveHook, "usePageSave")
@@ -200,7 +200,7 @@ test.each(["en", "fr"] as const)(
             localizedSlugs: {}, pageType: "page", status: "draft",
             createdAt: 100, updatedAt: 100,
             content: { [locale]: { title, heading: headingDoc(title), blocks: [hero] } },
-            tags: [], createdBy: "owner-1",
+            createdBy: "owner-1",
           } as Page}
           requestedLocale={locale}
           hasStaging={false}

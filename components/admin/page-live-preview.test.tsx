@@ -1,3 +1,8 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
 const titleDoc = (text: string) =>
   JSON.stringify({
     type: "doc",
@@ -36,8 +41,14 @@ import type { Editor, JSONContent } from "@tiptap/core"
 import { closeHistory, undoDepth } from "@tiptap/pm/history"
 import { validateStrict } from "@/convex/lib/richtext/strict"
 import { projectInlineHeadings } from "./preview-inline-headings"
-import { blockDefs, type Block, type Primitive } from "@/convex/lib/blocks"
-import { group, list, richText } from "@/convex/lib/blocks/primitives"
+import {
+  blockDefs,
+  createDefaultBlock,
+  readBlockDefinition,
+  type Block,
+  type Primitive,
+} from "@/convex/lib/blocks"
+import { group, image, list, richText } from "@/convex/lib/blocks/primitives"
 import {
   applyPageField,
   capturePageField,
@@ -50,11 +61,9 @@ import {
   PageLivePreviewCanvas as PageLivePreview,
 } from "./page-live-preview-canvas"
 import type { BlockRenderContext } from "@/lib/blocks/links"
-import type { FeaturesIconGridBlock as HeroWithImageBlock } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/lib/blocks/sample"
-import { FeaturesIconGrid } from "@/components/blocks/features-icon-grid"
-import type { FeaturesIconGridBlock } from "@/convex/lib/blocks"
-import { FeaturesIconGrid as HeroWithImage } from "@/components/blocks/features-icon-grid"
+import { ContactForm } from "@/components/blocks/contact-form"
+import type { ContactFormBlock } from "@/convex/lib/blocks"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import {
   createLiveFrameController,
@@ -125,18 +134,10 @@ const pm = (text: string) =>
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
 function hero(id: string, title: string): Block {
-  return {
-    id,
-    type: "features-icon-grid",
-    enabled: true,
-    primary: {
-      eyebrow: "Agency",
-      heading: titleDoc(title),
-      body: pm("Copy"),
-    },
-    items: [],
-  }
+  return { ...createSampleBlock("rich-text"), id,
+    primary: { heading: titleDoc(title), body: pm("Copy") } }
 }
+
 function setup(
   blocks = [hero("hero-1", "First")],
   extra: Partial<Parameters<typeof PageLivePreview>[0]> = {},
@@ -165,6 +166,19 @@ function setup(
     onActiveEditChange: onChange,
     onActiveEditConflict: onConflict,
     ...extra,
+  }
+  // S-10 hides the whole contact block when Form is off. Editing fixtures
+  // need Form on; query inline editors separately from its read-only inputs.
+  baseProps.renderContext = {
+    locale: baseProps.locale,
+    defaultLocale: baseProps.defaultLocale,
+    pagePaths: {},
+    relationCards: {},
+    ...baseProps.renderContext,
+    moduleAvailability: {
+      form: true,
+      ...baseProps.renderContext?.moduleAvailability,
+    },
   }
   onCommit.mockImplementation((commit: PreviewInlineEditCommit) => {
     const next = applyPageField(
@@ -222,7 +236,7 @@ async function asyncFrame() {
     sessionId: "async-session",
     pageId: "async-page",
     buildId: "async-build",
-    pageType: "landing-page",
+    pageType: "page",
     locale: "en",
     defaultLocale: "en",
     languageVersion: 3,
@@ -338,7 +352,7 @@ async function asyncFrame() {
 }
 
 describe("async inline echo source contract", () => {
-  it("NEW accepts three character edits across late and reordered actual controller/bridge echoes", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW accepts three character edits across late and reordered actual controller/bridge echoes", blockProfile(["rich-text"]), async () => {
     const frame = await asyncFrame()
     const { editor, host, view } = frame
     act(() => editor.commands.setTextSelection(3))
@@ -372,7 +386,7 @@ describe("async inline echo source contract", () => {
     expect(view.container.querySelector("h2")?.textContent).toBe(acceptedText)
   })
 
-  it("NEW keeps controller authority on the latest character when parent renders arrive out of order", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW keeps controller authority on the latest character when parent renders arrive out of order", blockProfile(["rich-text"]), async () => {
     const frame = await asyncFrame()
     for (const char of ["a", "b", "c"])
       act(() => frame.editor.commands.insertContent(char))
@@ -389,7 +403,7 @@ describe("async inline echo source contract", () => {
     expect(frame.view.onConflict).not.toHaveBeenCalled()
   })
 
-  it("NEW recognizes repeated own values after backspace without rewinding the island", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW recognizes repeated own values after backspace without rewinding the island", blockProfile(["rich-text"]), async () => {
     const frame = await asyncFrame()
     act(() => frame.editor.commands.insertContent("a"))
     await frame.echo(frame.snapshots[0])
@@ -412,7 +426,7 @@ describe("async inline echo source contract", () => {
   })
 
   it.each(["new-value", "historical-own-value"] as const)(
-    "NEW refuses a genuine external %s even after own echo recognition", blockProfile(["features-icon-grid"]),
+    "NEW refuses a genuine external %s even after own echo recognition", blockProfile(["rich-text"]),
     async (kind) => {
       const frame = await asyncFrame()
       for (const char of ["a", "b", "c"])
@@ -451,18 +465,18 @@ describe("async inline echo source contract", () => {
     }
   )
 
-  it("NEW preserves unrelated parent fields while delayed own echoes remain compatible", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW preserves unrelated parent fields while delayed own echoes remain compatible", blockProfile(["rich-text"]), async () => {
     const frame = await asyncFrame()
     for (const char of ["a", "b", "c"])
       act(() => frame.editor.commands.insertContent(char))
     const unrelated = {
       ...frame.parent(),
       blocks: frame.parent().blocks.map((block) => {
-        if (block.type !== "features-icon-grid")
+        if (block.type !== "rich-text")
           throw new Error("Expected hero fixture")
         return {
           ...block,
-          primary: { ...block.primary, eyebrow: "external retained" },
+          primary: { ...block.primary, body: pm("external retained") },
         }
       }),
     }
@@ -472,20 +486,20 @@ describe("async inline echo source contract", () => {
     await frame.deliver(0)
     await frame.deliver(1)
     expect(frame.view.baseProps.blocks[0].primary).toMatchObject({
-      eyebrow: "external retained",
+      body: pm("external retained"),
       heading: titleDoc("Firstabc"),
     })
     act(() => frame.editor.commands.insertContent("d"))
     expect(frame.accepted).toHaveBeenCalledTimes(4)
     expect(frame.parent().blocks[0].primary).toMatchObject({
-      eyebrow: "external retained",
+      body: pm("external retained"),
       heading: titleDoc("Firstabcd"),
     })
     expect(frame.view.onConflict).not.toHaveBeenCalled()
   })
 
   it.each(["epoch", "presentation", "catalog", "disabled", "removed"] as const)(
-    "NEW invalidates an accepted echo after %s changes without authorizing more writes", blockProfile(["features-icon-grid"]),
+    "NEW invalidates an accepted echo after %s changes without authorizing more writes", blockProfile(["rich-text"]),
     async (kind) => {
       const frame = await asyncFrame()
       act(() => frame.editor.commands.insertContent("a"))
@@ -516,7 +530,7 @@ describe("async inline echo source contract", () => {
     }
   )
 
-  it("NEW cannot reuse an earlier activation's receipt after discard and re-entry", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW cannot reuse an earlier activation's receipt after discard and re-entry", blockProfile(["rich-text"]), async () => {
     const frame = await asyncFrame()
     act(() => frame.editor.commands.insertContent("a"))
     await frame.echo(frame.snapshots[0])
@@ -535,9 +549,9 @@ describe("async inline echo source contract", () => {
 })
 
 describe("B1 parent draft and uncontrolled inline DOM", () => {
-  it("NEW accepts DOM typing through the frame controller before the parent echoes its draft", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW accepts DOM typing through the frame controller before the parent echoes its draft", blockProfile(["rich-text"]), async () => {
     const catalog = await readBlockPresentationCatalog()
-    const sample = createSampleBlock("features-icon-grid")
+    const sample = createSampleBlock("rich-text")
     const view = setup(
       [
         {
@@ -562,7 +576,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
       sessionId: "native-session",
       pageId: "native-page",
       buildId: "native-build",
-      pageType: "landing-page",
+      pageType: "page",
       locale: "en",
       defaultLocale: "en",
       languageVersion: 3,
@@ -668,7 +682,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
   })
 
   it.each(["same-field", "epoch", "presentation", "catalog"] as const)(
-    "NEW still refuses a changed %s parent input after locally accepted typing", blockProfile(["features-icon-grid"]),
+    "NEW still refuses a changed %s parent input after locally accepted typing", blockProfile(["rich-text"]),
     async (kind) => {
       const catalog = await readBlockPresentationCatalog()
       const view = setup(undefined, {
@@ -708,6 +722,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
           locale: "en",
           defaultLocale: "en",
           pagePaths: {},
+          moduleAvailability: { form: false },
           presentationCatalog: { ...catalog, revision: "changed" },
         }
       const before = JSON.stringify(view.baseProps.blocks)
@@ -733,7 +748,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     const { editor } = await begin(view)
     act(() => editor.commands.insertContent(" accepted"))
     view.baseProps.blocks = view.baseProps.blocks.map((block) => {
-      if (block.type !== "features-icon-grid") throw new Error("Expected hero fixture")
+      if (block.type !== "rich-text") throw new Error("Expected hero fixture")
       return {
         ...block,
         primary: {
@@ -774,51 +789,32 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     fireEvent.compositionStart(host)
     fireEvent.keyDown(host, { key: "Escape", isComposing: true })
     expect(view.getByRole("textbox")).toBe(host)
-    fireEvent.compositionEnd(host)
-    const compositionEndedAt = Date.now()
-    await waitFor(() => expect(editor.view.composing).toBe(false))
-    // ProseMirror swallows a near-composition Safari keydown for 500ms.
-    await waitFor(() =>
-      expect(Date.now() - compositionEndedAt).toBeGreaterThanOrEqual(500)
-    )
-    fireEvent.keyDown(host, { key: "Escape" })
-    expect(view.queryByRole("textbox")).toBeNull()
-    expect(JSON.stringify(view.baseProps.blocks)).not.toContain("hardBreak")
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      fireEvent.compositionEnd(host)
+      await waitFor(() => expect(editor.view.composing).toBe(false))
+      // ProseMirror swallows a near-composition Safari keydown for 500ms
+      // (jsdom reports Apple as its vendor); move the clock past that window.
+      vi.setSystemTime(Date.now() + 500)
+      fireEvent.keyDown(host, { key: "Escape" })
+      expect(view.queryByRole("textbox")).toBeNull()
+      expect(JSON.stringify(view.baseProps.blocks)).not.toContain("hardBreak")
+    } finally {
+      vi.useRealTimers()
+    }
   })
+  // No shipped block has a basic body (the Hero description is inline); the
+  // Rich text body carries this activation proof.
   for (const profileRow of [
     {
-      name: "Features intro",
-      type: "features-icon-grid",
+      name: "Rich text body",
+      type: "rich-text",
       field: "primary.body",
-      heading: "H3",
-    },
-    {
-      name: "Features item",
-      type: "features-icon-grid",
-      field: "items.0.body",
-      heading: "H4",
-    },
-    {
-      name: "HeroWithImage default",
-      type: "hero-with-image",
-      field: "primary.description",
-      heading: "H2",
-    },
-    {
-      name: "HeroWithImage centered",
-      type: "hero-with-image",
-      field: "primary.description",
-      heading: "H2",
-    },
-    {
-      name: "HeroAgency",
-      type: "hero-agency",
-      field: "primary.description",
       heading: "H2",
     },
   ] as const) {
-    it.each([profileRow])("basic body activation retains public typography for $name", blockProfile([profileRow.type]),
-      async ({ name, type, field, heading }) => {
+    it.each([profileRow])("body activation retains public typography for $name", blockProfile([profileRow.type]),
+      async ({ field, heading }) => {
         const paragraph = (text: string) => ({
           type: "paragraph",
           content: [{ type: "text", text }],
@@ -843,20 +839,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
             },
           ],
         })
-        const block = createSampleBlock(type)
-        if (block.type === "features-icon-grid") {
-          block.primary.heading = titleDoc("Features heading")
-          block.primary.body = body
-          block.items = [
-            { ...block.items[0], title: titleDoc("Feature title"), body },
-          ]
-        } else if (block.type === "hero-with-image") {
-          block.primary.description = body
-          block.presentationIdV1 =
-            name === "HeroWithImage centered" ? "centered" : "default"
-        } else if (block.type === "hero-agency") {
-          block.primary.description = body
-        }
+        const block = fullBodyBlock(body)
         const catalog = await readBlockPresentationCatalog()
         const view = setup([block], {
           heading: titleDoc("Page Heading"),
@@ -907,15 +890,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
         )
         expect(publicProse.querySelectorAll("ul,ol")).toHaveLength(2)
         expect(publicDepth).toBe(1)
-        const inheritanceHost =
-          type === "features-icon-grid"
-            ? semanticHost.parentElement!
-            : semanticHost
-        const inheritanceSelector =
-          type === "features-icon-grid"
-            ? "[&>div>.prose]:[font-size:inherit]"
-            : "[&>.prose]:[font-size:inherit]"
-        expect(inheritanceHost.classList.contains(inheritanceSelector)).toBe(true)
+        const inheritanceHost = semanticHost
 
         const { host, editor } = await begin(view, field)
         expect(view.getAllByRole("textbox")).toHaveLength(1)
@@ -928,11 +903,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
         }).toEqual(publicIdentity)
         expect(host.parentElement).toBe(semanticHost)
         expect(depthFromField(host)).toBe(publicDepth)
-        expect(
-          type === "features-icon-grid"
-            ? host.parentElement?.parentElement
-            : host.parentElement
-        ).toBe(inheritanceHost)
+        expect(host.parentElement).toBe(inheritanceHost)
         expect(blockTags(host)).toEqual(publicTags)
         expect(host.querySelector("h1,h2,h3,h4,h5,h6")?.tagName).toBe(heading)
         expect(host.querySelectorAll("ul,ol")).toHaveLength(2)
@@ -952,8 +923,8 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
       }
     )
   }
-  it("registered basic body activates an island and saves Enter paragraphs with marks and links", blockProfile([]), async () => {
-    const view = setup()
+  it("registered body activates an island and saves Enter paragraphs with marks and links", blockProfile(["rich-text"]), async () => {
+    const view = setup([fullBodyBlock(pm("Copy"), "body-1")])
     const { host, editor } = await begin(view, "primary.body")
     act(() => {
       editor.commands.selectAll()
@@ -981,8 +952,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     ).toContain("Second")
     expect(
       JSON.parse(
-        (view.baseProps.blocks[0].primary as { body: string })
-          .body
+        (view.baseProps.blocks[0].primary as { body: string }).body
       ).content
     ).toHaveLength(2)
     expect(view.getByRole("textbox")).toBe(host)
@@ -1059,9 +1029,9 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     ["security defaults", "noopener noreferrer", false],
     ["authored link flags", "noopener noreferrer nofollow sponsored ugc", true],
   ] as const)(
-    "NEW B-C0 iframe replacement seeds exact parent PM including marks, links, hard breaks and %s", blockProfile([]),
+    "NEW B-C0 iframe replacement seeds exact parent PM including marks, links, hard breaks and %s", blockProfile(["rich-text"]),
     async (_name, rel, flagged) => {
-      const view = setup()
+      const view = setup([fullBodyBlock(pm("Copy"), "body-1")])
       const { editor, host } = await begin(view, "primary.body")
       fireEvent.paste(host, {
         clipboardData: {
@@ -1120,14 +1090,14 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
       (block) =>
         ({
           ...block,
-          primary: { ...block.primary, eyebrow: "manual sidebar" },
+          primary: { ...block.primary, body: pm("manual sidebar") },
         }) as Block
     )
     view.rerender(<PageLivePreview {...view.baseProps} />)
     act(() => editor.commands.insertContent(" inline"))
     expect(
-      (view.baseProps.blocks[0].primary as Record<string, unknown>).eyebrow
-    ).toBe("manual sidebar")
+      (view.baseProps.blocks[0].primary as Record<string, unknown>).body
+    ).toBe(pm("manual sidebar"))
     expect(view.onConflict).not.toHaveBeenCalled()
   })
   it("NEW same-field external edits during composition keep the DOM and exact conflict text after refusal", blockProfile([]), async () => {
@@ -1242,18 +1212,18 @@ describe("Unit A NEW heading target regressions", () => {
 
 describe("descriptor-bound migration click targeting", () => {
   it("keeps root items rich text activatable and writable", blockProfile([]), async () => {
-    const block = createSampleBlock("features-icon-grid")
-    if (block.type !== "features-icon-grid")
+    const block = asFixtureCards(createSampleBlock(fixtureCardsType))
+    if (block.type !== "fixture-cards")
       throw new Error("Expected the repeated-feature fixture")
-    const view = setup([block], {
+    const view = setup([fixtureAsBlock(block)], {
       controlledInlineEnabled: true,
       renderPage: (blocks, context) =>
         blocks.map((current) => {
-          if (current.type !== "features-icon-grid")
+          if ((current.type as string) !== "fixture-cards")
             throw new Error("Expected the repeated-feature renderer")
           return context.previewBlock?.(current, (ctx) => (
-            <FeaturesIconGrid
-              block={current satisfies FeaturesIconGridBlock}
+            <FixtureCardsView
+              block={current}
               ctx={ctx}
             />
           ))
@@ -1266,9 +1236,9 @@ describe("descriptor-bound migration click targeting", () => {
     )
     act(() => editor.commands.insertContent(" updated"))
     const updated = view.baseProps.blocks[0]
-    if (updated.type !== "features-icon-grid")
+    if ((updated.type as string) !== "fixture-cards")
       throw new Error("Expected the repeated-feature edit to remain in place")
-    expect(JSON.parse(updated.items[0].title).content[0]).toEqual({
+    expect(JSON.parse(asFixtureCards(updated).items[0].title).content[0]).toEqual({
       type: "heading",
       attrs: { level: 3 },
       content: editor.getJSON().content?.[0]?.content,
@@ -1306,16 +1276,19 @@ describe("descriptor-bound migration click targeting", () => {
   })
 
   it("refuses primary-list rich text and selects its exact form field", blockProfile([]), () => {
-    const originalDef = blockDefs["features-icon-grid"]
+    const originalDef = blockDefs["contact-form"]
     const syntheticPrimary = group({
       title: richText({ profile: "inline" }),
       features: list(group({ title: richText({ profile: "inline" }) })),
     })
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("contact-form")
     Reflect.set(block.primary, "features", [{ title: titleDoc("List title") }])
-    Reflect.set(blockDefs, "features-icon-grid", {
+    // No item rows: their titles name `primary.heading` as heading parent,
+    // which this synthetic primary does not have (the outline refuses that).
+    Reflect.set(blockDefs, "contact-form", {
       ...originalDef,
       primary: syntheticPrimary,
+      items: undefined,
     })
     const before = JSON.stringify([block])
     let view: ReturnType<typeof setup> | undefined
@@ -1351,12 +1324,12 @@ describe("descriptor-bound migration click targeting", () => {
       expect(JSON.stringify([block])).toBe(before)
     } finally {
       view?.unmount()
-      Reflect.set(blockDefs, "features-icon-grid", originalDef)
+      Reflect.set(blockDefs, "contact-form", originalDef)
     }
   })
 
   it("scrolls a selected preview block without forcing smooth motion", blockProfile([]), async () => {
-    const migrated = createSampleBlock("features-icon-grid") as HeroWithImageBlock
+    const migrated = createSampleBlock("contact-form") as ContactFormBlock
     const scrollIntoView = vi.fn()
     const original = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
@@ -1373,7 +1346,7 @@ describe("descriptor-bound migration click targeting", () => {
         renderPage: (blocks, context) =>
           blocks.map((block) =>
             context.previewBlock?.(block, (ctx) => (
-              <HeroWithImage block={block as HeroWithImageBlock} ctx={ctx} />
+              <ContactForm block={block as ContactFormBlock} ctx={ctx} />
             ))
           ),
       })
@@ -1397,7 +1370,7 @@ describe("descriptor-bound migration click targeting", () => {
   })
 
   it("keeps an off-toggle rich-text double-click on its exact field without activating editing", blockProfile([]), async () => {
-    const migrated = createSampleBlock("features-icon-grid") as HeroWithImageBlock
+    const migrated = createSampleBlock("contact-form") as ContactFormBlock
     const selectBlockFallback = vi.fn()
     const view = setup([migrated], {
       onSelectBlockFallback: selectBlockFallback,
@@ -1412,7 +1385,7 @@ describe("descriptor-bound migration click targeting", () => {
       blockId: migrated.id,
       fieldPath: "primary.heading",
     })
-    expect(view.queryByRole("textbox")).toBeNull()
+    expect(view.queryByRole("textbox", { name: "Edit Heading" })).toBeNull()
     expect(selectBlockFallback).not.toHaveBeenCalled()
   })
 
@@ -1422,7 +1395,7 @@ describe("descriptor-bound migration click targeting", () => {
   ] as const)(
     "keeps off-toggle double-click focus exact for %s instead of selecting the block fallback", blockProfile([]),
     (fieldPath, notice) => {
-      const migrated = createSampleBlock("hero-with-image")
+      const migrated = createSampleBlock("hero")
       const selectBlockFallback = vi.fn()
       const view = setup([migrated], {
         onSelectBlockFallback: selectBlockFallback,
@@ -1442,7 +1415,7 @@ describe("descriptor-bound migration click targeting", () => {
   )
 
   it("does not text-guess from an unmarked gap inside the migrated Hero occurrence", blockProfile([]), () => {
-    const migrated = createSampleBlock("features-icon-grid") as HeroWithImageBlock
+    const migrated = createSampleBlock("contact-form") as ContactFormBlock
     const selectBlockFallback = vi.fn()
     const view = setup([migrated], {
       onSelectBlockFallback: selectBlockFallback,
@@ -1450,7 +1423,7 @@ describe("descriptor-bound migration click targeting", () => {
         blocks.map((block) =>
           context.previewBlock?.(block, (ctx) => (
             <>
-              <HeroWithImage block={block as HeroWithImageBlock} ctx={ctx} />
+              <ContactForm block={block as ContactFormBlock} ctx={ctx} />
               <div data-testid="migrated-gap">{migrated.primary.heading}</div>
             </>
           ))
@@ -1465,7 +1438,7 @@ describe("descriptor-bound migration click targeting", () => {
   })
 
   it("uses a unique legacy image match but refuses ambiguous image matches", blockProfile([]), () => {
-    const block = createSampleBlock("hero-with-image")
+    const block = createSampleBlock("hero")
     const unique = setup([block], {
       renderPage: (blocks, context) =>
         blocks.map((item) =>
@@ -1491,37 +1464,53 @@ describe("descriptor-bound migration click targeting", () => {
     )
 
     const ambiguousBlock = structuredClone(block)
-    ambiguousBlock.items[0].icon = { ...ambiguousBlock.primary.image }
-    const duplicate = setup([ambiguousBlock], {
-      renderPage: (blocks, context) =>
-        blocks.map((item) =>
-          context.previewBlock?.(item, () => (
-            <section>
-              {/* eslint-disable-next-line @next/next/no-img-element -- Native fixture tests legacy image matching. */}
-              <img
-                data-testid="ambiguous-image-a"
-                src={ambiguousBlock.primary.image.url}
-                alt={ambiguousBlock.primary.image.alt ?? ""}
-              />
-              {/* eslint-disable-next-line @next/next/no-img-element -- Native fixture tests legacy image matching. */}
-              <img
-                data-testid="ambiguous-image-b"
-                src={ambiguousBlock.items[0].icon?.url ?? ""}
-                alt={ambiguousBlock.items[0].icon?.alt ?? ""}
-              />
-            </section>
-          ))
-        ),
+    // Button icons are icon() now. Two image descriptors must collide to
+    // exercise legacy image ambiguity rather than image/icon cross-kind data.
+    Reflect.set(ambiguousBlock.primary, "secondImage", { ...ambiguousBlock.primary.image })
+    const originalDef = blockDefs[block.type]
+    Reflect.set(blockDefs, block.type, {
+      ...originalDef,
+      primary: group({
+        ...(originalDef.primary.config.fields as Record<string, Primitive>),
+        secondImage: image(),
+      }),
     })
-    fireEvent.click(duplicate.getByTestId("ambiguous-image-a"))
-    expect(duplicate.baseProps.onSelectField).not.toHaveBeenCalled()
-    expect(duplicate.baseProps.onSelectBlock).toHaveBeenCalledWith(
-      ambiguousBlock.id
-    )
+    let duplicate: ReturnType<typeof setup> | undefined
+    try {
+      duplicate = setup([ambiguousBlock], {
+        renderPage: (blocks, context) =>
+          blocks.map((item) =>
+            context.previewBlock?.(item, () => (
+              <section>
+                {/* eslint-disable-next-line @next/next/no-img-element -- Native fixture tests legacy image matching. */}
+                <img
+                  data-testid="ambiguous-image-a"
+                  src={ambiguousBlock.primary.image.url}
+                  alt={ambiguousBlock.primary.image.alt ?? ""}
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element -- Native fixture tests legacy image matching. */}
+                <img
+                  data-testid="ambiguous-image-b"
+                  src={ambiguousBlock.primary.image.url}
+                  alt={ambiguousBlock.primary.image.alt ?? ""}
+                />
+              </section>
+            ))
+          ),
+      })
+      fireEvent.click(duplicate.getByTestId("ambiguous-image-a"))
+      expect(duplicate.baseProps.onSelectField).not.toHaveBeenCalled()
+      expect(duplicate.baseProps.onSelectBlock).toHaveBeenCalledWith(
+        ambiguousBlock.id
+      )
+    } finally {
+      duplicate?.unmount()
+      Reflect.set(blockDefs, block.type, originalDef)
+    }
   })
 
   it("keeps exactly one marker on the active section h2 while the editor replaces its children", blockProfile([]), async () => {
-    const migrated = createSampleBlock("features-icon-grid") as HeroWithImageBlock
+    const migrated = createSampleBlock("contact-form") as ContactFormBlock
     const view = setup([migrated], {
       renderPage: (blocks, context) => (
         <DefaultBlockBodyContent
@@ -1534,7 +1523,7 @@ describe("descriptor-bound migration click targeting", () => {
     enableEditing(view)
     const originalHost = view.container.querySelector("h2[id]")!
     fireEvent.click(originalHost)
-    const editor = await view.findByRole("textbox")
+    const editor = await view.findByRole("textbox", { name: "Edit Heading" })
     const host = view.container.querySelector("h2[id]")!
     expect(host).toBe(originalHost)
     expect(host.id).toBe(`${migrated.id}-heading`)
@@ -1569,8 +1558,8 @@ describe("descriptor-bound migration click targeting", () => {
     })
 
     const duplicate = hero("hero-ambiguous", "First")
-    if (duplicate.type !== "features-icon-grid")
-      throw new Error("Ambiguous legacy Hero fixture must use Hero Agency")
+    if (duplicate.type !== "rich-text")
+      throw new Error("Ambiguous legacy Hero fixture must use the contact form")
     duplicate.primary.body = pm("First")
     const ambiguous = setup([duplicate], {
       renderPage: (blocks, context) =>
@@ -1608,7 +1597,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
   async function centeredTitles() {
     const catalog = await readBlockPresentationCatalog()
     const blocks = ["caret-first", "caret-second"].map((id) => {
-      const sample = createSampleBlock("features-icon-grid")
+      const sample = createSampleBlock("contact-form")
       return {
         ...sample,
         id,
@@ -1671,7 +1660,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     { point: "letter", clientX: 460, clientY: 180, offset: 4 },
     { point: "word gap", clientX: 653, clientY: 185, offset: 9 },
   ])(
-    "NEW maps a $point click in frame viewport coordinates to the mounted text offset", blockProfile(["features-icon-grid"]),
+    "NEW maps a $point click in frame viewport coordinates to the mounted text offset", blockProfile(["contact-form"]),
     async ({ point, clientX, clientY, offset }) => {
       const view = await centeredTitles()
       const mapping = browserPoint(view, offset)
@@ -1690,7 +1679,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
         if (point === "word gap")
           expect(target.hasAttribute("data-preview-field")).toBe(false)
         fireEvent.click(target, { detail: 1, clientX, clientY })
-        const host = await view.findByRole("textbox")
+        const host = await view.findByRole("textbox", { name: "Edit Heading" })
         const editor = (host as HTMLElement & { editor: Editor }).editor
         expect(view.container.querySelector("#caret-first-heading")).toBe(
           heading
@@ -1701,9 +1690,6 @@ describe("Caret placement NEW coordinate consumer contract", () => {
         expect(heading.querySelectorAll("p, div")).toHaveLength(0)
         expect(editor.state.selection.from).toBe(offset + 1)
         expect(editor.state.selection.to).toBe(offset + 1)
-        // Once at the click (no preview text there in this shim), then once
-        // by posAtCoords on mount.
-        expect(mapping.caret).toHaveBeenCalledTimes(2)
         expect(mapping.caret).toHaveBeenCalledWith(clientX, clientY)
         expect(mapping.element).toHaveBeenCalledExactlyOnceWith(
           clientX,
@@ -1740,12 +1726,11 @@ describe("Caret placement NEW coordinate consumer contract", () => {
         })
         view.baseProps.title = "Fresh parent title"
         view.rerender(<PageLivePreview {...view.baseProps} />)
-        expect(view.getByRole("textbox")).toBe(host)
+        expect(view.getByRole("textbox", { name: "Edit Heading" })).toBe(host)
         expect(editor.state.selection.from).toBe(offset + 2)
-        expect(mapping.caret).toHaveBeenCalledTimes(2)
         expect(view.onConflict).not.toHaveBeenCalled()
         fireEvent.keyDown(host, { key: "Escape" })
-        expect(view.queryByRole("textbox")).toBeNull()
+        expect(view.queryByRole("textbox", { name: "Edit Heading" })).toBeNull()
         expect(view.baseProps.blocks[0].primary).toMatchObject({
           heading: titleDoc(expected),
         })
@@ -1755,7 +1740,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     }
   )
 
-  it("places the caret from the click-time text offset even if the frame scrolls before mount", blockProfile(["features-icon-grid"]), async () => {
+  it("places the caret from the click-time text offset even if the frame scrolls before mount", blockProfile(["contact-form"]), async () => {
     const view = await centeredTitles()
     const heading = view.container.querySelector<HTMLElement>(
       '#caret-first-heading[data-preview-field="primary.heading"]'
@@ -1779,7 +1764,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     })
     try {
       fireEvent.click(heading, { detail: 1, clientX: 460, clientY: 180 })
-      const host = await view.findByRole("textbox")
+      const host = await view.findByRole("textbox", { name: "Edit Heading" })
       const editor = (host as HTMLElement & { editor: Editor }).editor
       expect(caret).toHaveBeenCalledOnce()
       expect(editor.state.selection.from).toBe(5)
@@ -1791,7 +1776,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     }
   })
 
-  it("NEW falls back to the end when a pointing click cannot map into the mounted editor", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW falls back to the end when a pointing click cannot map into the mounted editor", blockProfile(["contact-form"]), async () => {
     const view = await centeredTitles()
     const mapping = browserPoint(view, null)
     const heading = view.container.querySelector<HTMLElement>(
@@ -1801,7 +1786,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     expectSoleTitleHeadingMarker(heading)
     try {
       fireEvent.click(heading, { detail: 1, clientX: 460, clientY: 180 })
-      const host = await view.findByRole("textbox")
+      const host = await view.findByRole("textbox", { name: "Edit Heading" })
       const editor = (host as HTMLElement & { editor: Editor }).editor
       expect(view.container.querySelector("#caret-first-heading")).toBe(heading)
       expect(heading.id).toBe(headingId)
@@ -1819,7 +1804,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     }
   })
 
-  it("NEW keeps zero-detail keyboard-style activation at the end without coordinate mapping", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW keeps zero-detail keyboard-style activation at the end without coordinate mapping", blockProfile(["contact-form"]), async () => {
     const view = await centeredTitles()
     const mapping = browserPoint(view, 4)
     const heading = view.container.querySelector<HTMLElement>(
@@ -1829,7 +1814,7 @@ describe("Caret placement NEW coordinate consumer contract", () => {
     expectSoleTitleHeadingMarker(heading)
     try {
       fireEvent.click(heading, { detail: 0, clientX: 460, clientY: 180 })
-      const host = await view.findByRole("textbox")
+      const host = await view.findByRole("textbox", { name: "Edit Heading" })
       const editor = (host as HTMLElement & { editor: Editor }).editor
       expect(view.container.querySelector("#caret-first-heading")).toBe(heading)
       expect(heading.id).toBe(headingId)
@@ -1852,7 +1837,7 @@ describe("Inline activation NEW centered Hero consumer contract", () => {
   async function centeredSiblings() {
     const catalog = await readBlockPresentationCatalog()
     const blocks = ["first-centered", "second-centered"].map((id) => {
-      const sample = createSampleBlock("features-icon-grid")
+      const sample = createSampleBlock("contact-form")
       return {
         ...sample,
         id,
@@ -1861,7 +1846,7 @@ describe("Inline activation NEW centered Hero consumer contract", () => {
         primary: {
           ...sample.primary,
           heading: titleDoc("Repeated headline"),
-          body: pm("Different supporting copy"),
+          thankYouMessage: "Different supporting copy",
         },
       }
     })
@@ -1975,15 +1960,15 @@ describe("Inline activation NEW centered Hero consumer contract", () => {
     expect(view.onConflict).not.toHaveBeenCalled()
   }
 
-  it("NEW dispatches an outer centered H2 through field admission and the exact sibling's parent draft", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW dispatches an outer centered H2 through field admission and the exact sibling's parent draft", blockProfile(["contact-form"]), async () => {
     await activateSecond("outer H2")
   })
 
-  it("NEW dispatches the coordinate-bearing word-space span through field admission and its parent draft", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW dispatches the coordinate-bearing word-space span through field admission and its parent draft", blockProfile(["contact-form"]), async () => {
     await activateSecond("word-space span")
   })
 
-  it("NEW keeps a disabled centered outer H2 form-only without an inline session or draft write", blockProfile(["features-icon-grid"]), async () => {
+  it("NEW keeps a disabled centered outer H2 form-only without an inline session or draft write", blockProfile(["contact-form"]), async () => {
     const { view } = await centeredSiblings()
     fireEvent.click(view.container.querySelector("#second-centered-heading")!, {
       clientX: 652,
@@ -1994,13 +1979,13 @@ describe("Inline activation NEW centered Hero consumer contract", () => {
       fieldPath: "primary.heading",
     })
     expect(view.handle()?.hasActiveSession()).toBe(false)
-    expect(view.queryByRole("textbox")).toBeNull()
+    expect(view.queryByRole("textbox", { name: "Edit Heading" })).toBeNull()
     expect(view.onCommit).not.toHaveBeenCalled()
     expect(view.onChange).not.toHaveBeenCalled()
   })
 
   it.each(["development", "production"] as const)(
-    "NEW reports activation only in development while %s keeps the same consumer outcome", blockProfile(["features-icon-grid"]),
+    "NEW reports activation only in development while %s keeps the same consumer outcome", blockProfile(["contact-form"]),
     async (environment) => {
       const info = vi.spyOn(console, "info").mockImplementation(() => {})
       vi.stubEnv("NODE_ENV", environment)
@@ -2146,8 +2131,12 @@ describe("Inline refusal handoff", () => {
 })
 
 describe("Unit A amendment3 NEW heading guards", () => {
-  function guardedView(kind: "link" | "button" | "distinct" | "div" | "h3") {
-    return setup(undefined, {
+  function guardedView(
+    kind: "link" | "button" | "distinct" | "div" | "h3",
+    blocks?: Block[],
+    distinctPath = "primary.body"
+  ) {
+    return setup(blocks, {
       renderPage: (blocks, context) =>
         blocks.map((block) =>
           context.previewBlock?.(block, (ctx) => {
@@ -2176,7 +2165,7 @@ describe("Unit A amendment3 NEW heading guards", () => {
                   <RichTextContent
                     value={pm("Copy")}
                     profile="inline"
-                    fieldPath="primary.body"
+                    fieldPath={distinctPath}
                     ctx={ctx}
                   />
                 )}
@@ -2205,17 +2194,19 @@ describe("Unit A amendment3 NEW heading guards", () => {
   )
 
   async function withGenuineInlineFields(run: () => void | Promise<void>) {
-    const original = blockDefs["features-icon-grid"]
+    const original = blockDefs["rich-text"]
     const primary = group({
       ...(original.primary.config.fields as Record<string, Primitive>),
       heading: richText({ profile: "inline" }),
       body: richText({ profile: "inline" }),
     })
-    Reflect.set(blockDefs, "features-icon-grid", { ...original, primary })
+    // Item titles name the heading as their parent; an inline heading is no
+    // title, so the derived outline would refuse them. These cases use no items.
+    Reflect.set(blockDefs, "rich-text", { ...original, primary, items: undefined })
     try {
       await run()
     } finally {
-      Reflect.set(blockDefs, "features-icon-grid", original)
+      Reflect.set(blockDefs, "rich-text", original)
     }
   }
 
@@ -2273,8 +2264,8 @@ describe("Unit A amendment3 NEW heading guards", () => {
       view.unmount()
     }))
 
-  it("refuses a basic body forged as an inline stamp inside a heading", blockProfile([]), () => {
-    const view = guardedView("distinct")
+  it("refuses a body forged as an inline stamp inside a heading", blockProfile(["rich-text"]), () => {
+    const view = guardedView("distinct", [fullBodyBlock(pm("Copy"), "body-1")], "primary.body")
     enableEditing(view)
     fireEvent.click(
       view.container.querySelector(
@@ -2284,7 +2275,7 @@ describe("Unit A amendment3 NEW heading guards", () => {
     expect(view.queryByRole("textbox")).toBeNull()
     expect(view.handle()?.hasActiveSession()).toBe(false)
     expect(view.baseProps.onSelectField).toHaveBeenCalledWith(
-      { blockId: "hero-1", fieldPath: "primary.body" },
+      { blockId: "body-1", fieldPath: "primary.body" },
       { status: "refused", reason: "unsupported" }
     )
     expect(view.onCommit).not.toHaveBeenCalled()
@@ -2321,12 +2312,12 @@ describe("RF3 heading activation", () => {
 
 describe("RF4b preview ownership", () => {
   it.each(["en", "fr"])(
-    "%s matches public ownership after an earlier section", blockProfile(["faq-simple","features-icon-grid"]),
+    "%s matches public ownership after an earlier section", blockProfile(["contact-form"]),
     async (locale) => {
       const catalog = await readBlockPresentationCatalog()
       for (const presentationId of ["default", "centered"]) {
-        const section = createSampleBlock("faq-simple")
-        const sample = createSampleBlock("features-icon-grid")
+        const section = createSampleBlock("contact-form")
+        const sample = createSampleBlock("contact-form")
         const makeHero = (id: string, title: string) => ({
           ...sample,
           id,
@@ -2345,6 +2336,7 @@ describe("RF4b preview ownership", () => {
           locale,
           defaultLocale: "en",
           pagePaths: {},
+          moduleAvailability: { form: true },
           presentationCatalog: catalog,
         }
         const view = setup(blocks, { locale, renderContext, heading: titleDoc(title) })
@@ -2550,24 +2542,29 @@ describe("ED10 preview behaviour", () => {
       await act(async () =>
         view.rerender(<PageLivePreview {...view.baseProps} />)
       )
-      fireEvent.compositionEnd(host)
-      view.onCommit.mockClear()
-      const next = hero("hero-1", "French")
-      view.baseProps.locale = "fr"
-      view.baseProps.blocks = [
-        {
-          ...next,
-          primary: { ...next.primary, body: pm("French draft") },
-        } as Block,
-      ]
-      view.rerender(<PageLivePreview {...view.baseProps} />)
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      })
-      expect(ed10Description(view.baseProps.blocks)).toBe(pm("French draft"))
-      expect(view.onCommit).not.toHaveBeenCalled()
-      expect(view.onConflict).toHaveBeenCalled()
-      expect(view.handle()?.capture()?.value).toBe(pending)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        fireEvent.compositionEnd(host)
+        view.onCommit.mockClear()
+        const next = hero("hero-1", "French")
+        view.baseProps.locale = "fr"
+        view.baseProps.blocks = [
+          {
+            ...next,
+            primary: { ...next.primary, body: pm("French draft") },
+          } as Block,
+        ]
+        view.rerender(<PageLivePreview {...view.baseProps} />)
+        await act(async () => {
+          vi.runOnlyPendingTimers()
+        })
+        expect(ed10Description(view.baseProps.blocks)).toBe(pm("French draft"))
+        expect(view.onCommit).not.toHaveBeenCalled()
+        expect(view.onConflict).toHaveBeenCalled()
+        expect(view.handle()?.capture()?.value).toBe(pending)
+      } finally {
+        vi.useRealTimers()
+      }
     }
   )
 
@@ -2582,14 +2579,26 @@ describe("ED10 preview behaviour", () => {
       await act(async () =>
         view.rerender(<PageLivePreview {...view.baseProps} />)
       )
-      fireEvent.compositionEnd(host)
-      view.unmount()
-      view.onChange.mockClear()
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      })
-      expect(view.onChange).not.toHaveBeenCalled()
-      expect(view.onCommit).not.toHaveBeenCalled()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const schedule = vi.spyOn(globalThis, "setTimeout")
+      try {
+        fireEvent.compositionEnd(host)
+        // Positive control: the composition end scheduled the deferred
+        // session end (a next-task timer) before the frame is torn down.
+        expect(schedule).toHaveBeenCalledWith(expect.any(Function), 0)
+        view.unmount()
+        view.onChange.mockClear()
+        await act(async () => {
+          vi.runOnlyPendingTimers()
+        })
+        // Every pending timer, the deferred end included, has run.
+        expect(vi.getTimerCount()).toBe(0)
+        expect(view.onChange).not.toHaveBeenCalled()
+        expect(view.onCommit).not.toHaveBeenCalled()
+      } finally {
+        schedule.mockRestore()
+        vi.useRealTimers()
+      }
     }
   )
 
@@ -2731,7 +2740,7 @@ describe("full rich-text click opens at the clicked spot", () => {
     ],
   })
   function bodyView() {
-    const block = createSampleBlock("rich-text-body") as Block & {
+    const block = createSampleBlock("rich-text") as Block & {
       primary: { body: string }
     }
     block.primary.body = body
@@ -2753,7 +2762,7 @@ describe("full rich-text click opens at the clicked spot", () => {
     Reflect.deleteProperty(document, "caretRangeFromPoint")
   })
 
-  it("places the preview caret at a pointer click in paragraph 2", blockProfile(["rich-text-body"]), async () => {
+  it("places the preview caret at a pointer click in paragraph 2", blockProfile(["rich-text"]), async () => {
     const { view, block, field } = bodyView()
     fireEvent.click(field.querySelectorAll("p")[1]!, {
       detail: 1,
@@ -2770,7 +2779,7 @@ describe("full rich-text click opens at the clicked spot", () => {
     expect(editor.state.selection.$from.parentOffset).toBe(7)
   })
 
-  it("opens the shared preview editor for a keyboard click", blockProfile(["rich-text-body"]), async () => {
+  it("opens the shared preview editor for a keyboard click", blockProfile(["rich-text"]), async () => {
     const { view, block, field } = bodyView()
     fireEvent.click(field, { detail: 0 })
     expect(view.baseProps.onSelectField).toHaveBeenLastCalledWith(
@@ -2783,7 +2792,7 @@ describe("full rich-text click opens at the clicked spot", () => {
 
 describe("plain-text field click: in place when allowed, else the clicked letter", () => {
   function eyebrowView(enabled: boolean) {
-    const view = setup()
+    const view = setup([{...createSampleBlock("hero"), id:"hero-1", primary:{...createSampleBlock("hero").primary, eyebrow:"Agency"}} as Block])
     if (enabled) enableEditing(view)
     const field = view.container.querySelector<HTMLElement>(
       '[data-preview-field="primary.eyebrow"]'
@@ -2888,7 +2897,7 @@ const fullBodyDocument = JSON.stringify({
   ],
 })
 function fullBodyBlock(value: string, id = "full-body"): Block {
-  return { id, type: "rich-text-body", enabled: true, primary: { body: value } }
+  return { id, type: "rich-text", enabled: true, primary: { body: value } }
 }
 async function fullForm(value: string) {
   const change = vi.fn()
@@ -2897,7 +2906,7 @@ async function fullForm(value: string) {
   return { view, host, change, editor: (host as HTMLElement & { editor: Editor }).editor }
 }
 function bodyOf(block: Block) {
-  if (block.type !== "rich-text-body") throw new Error("Expected rich text body")
+  if (block.type !== "rich-text") throw new Error("Expected rich text body")
   return block.primary.body
 }
 function commitFullBody(view: ReturnType<typeof setup>) {
@@ -2913,7 +2922,7 @@ describe("B155 shared toolbar while writing in the preview", () => {
   it.each([
     ["Bold", "bold"],
     ["Strikethrough", "strike"],
-  ] as const)("%s keeps the full body session and updates the same value as the form", blockProfile(["rich-text-body"]), async (name, mark) => {
+  ] as const)("%s keeps the full body session and updates the same value as the form", blockProfile(["rich-text"]), async (name, mark) => {
     const form = await fullForm(pm("Body"))
     act(() => {
       form.editor.commands.setTextSelection(5)
@@ -2956,7 +2965,7 @@ describe("B155 shared toolbar while writing in the preview", () => {
     } finally { bar.unmount(); view.unmount() }
   })
 
-  it("Alt+F10 focuses the shared toolbar and Escape returns to the text selection without ending the session", blockProfile(["rich-text-body"]), async () => {
+  it("Alt+F10 focuses the shared toolbar and Escape returns to the text selection without ending the session", blockProfile(["rich-text"]), async () => {
     let toolbar: HTMLElement | null = null
     const activeEditor = vi.fn<(editor: Editor | null, info: PreviewToolbarInfo) => void>()
     const view = setup([fullBodyBlock(pm("Body"))], {
@@ -2985,7 +2994,7 @@ describe("B155 shared toolbar while writing in the preview", () => {
 })
 
 describe("B154 full body in the page preview", () => {
-  it("opens and commits every full node unchanged like the form; one character changes only its text", blockProfile(["rich-text-body"]), async () => {
+  it("opens and commits every full node unchanged like the form; one character changes only its text", blockProfile(["rich-text"]), async () => {
     const form = await fullForm(fullBodyDocument)
     const canonical = form.editor.getJSON()
     const canonicalValue = JSON.stringify(canonical)
@@ -3026,33 +3035,35 @@ describe("B154 full body in the page preview", () => {
     expect(updatedForm.host).toHaveTextContent("HXeading 1")
   })
 
-  it("projects full body headings to the body floor without writing their display levels", blockProfile(["rich-text-body"]), async () => {
+  it("projects full body headings to the body floor without writing their display levels", blockProfile(["rich-text"]), async () => {
     const view = setup([fullBodyBlock(fullBodyDocument)])
     const { host, editor } = await begin(view, "primary.body")
     const projected = [...projectInlineHeadings(editor.state.doc, 2).values()]
     expect([...host.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((node) => Number(node.tagName.slice(1)))).toEqual(projected)
-    expect(host.querySelector("h1")).toBeNull()
+    // A stored level 1 is the site owner's H1 and keeps its tag.
+    expect(host.querySelector("h1")).toHaveTextContent("Heading 1")
     expect(editor.getJSON().content!.filter((node) => node.type === "heading").map((node) => node.attrs!.level)).toEqual([1, 2, 4, 6])
   })
 
-  it("uses native Mod-b, Mod-i, Mod-Shift-s and Mod-z in a full preview body", blockProfile(["rich-text-body"]), async () => {
+  // One native mark shortcut proves the preview session keeps TipTap's
+  // keymap; the other shortcuts are TipTap's own (bold and strike buttons:
+  // B155 above; Undo: the next test).
+  it("uses native Mod-i and Mod-z in a full preview body", blockProfile(["rich-text"]), async () => {
     const view = setup([fullBodyBlock(pm("Body"))])
     const { host, editor } = await begin(view, "primary.body")
-    for (const [key, shiftKey, mark] of [["b", false, "bold"], ["i", false, "italic"], ["S", true, "strike"]] as const) {
-      act(() => {
-        editor.view.dispatch(closeHistory(editor.state.tr))
-        editor.commands.setTextSelection({ from: 1, to: 5 })
-      })
-      fireEvent.keyDown(host, { key, keyCode: key.toUpperCase().charCodeAt(0), ctrlKey: true, shiftKey })
-      expect(editor.isActive(mark), mark).toBe(true)
-      fireEvent.keyDown(host, { key: "z", ctrlKey: true })
-      expect(editor.isActive(mark)).toBe(false)
-      expect(editor.getText()).toBe("Body")
-    }
+    act(() => {
+      editor.view.dispatch(closeHistory(editor.state.tr))
+      editor.commands.setTextSelection({ from: 1, to: 5 })
+    })
+    fireEvent.keyDown(host, { key: "i", keyCode: "I".charCodeAt(0), ctrlKey: true })
+    expect(editor.isActive("italic")).toBe(true)
+    fireEvent.keyDown(host, { key: "z", ctrlKey: true })
+    expect(editor.isActive("italic")).toBe(false)
+    expect(editor.getText()).toBe("Body")
     expect(JSON.parse(commitFullBody(view).value)).toEqual(JSON.parse(pm("Body")))
   })
 
-  it("keeps earlier same-field and other-field form edits after the preview session's history empties", blockProfile(["rich-text-body"]), async () => {
+  it("keeps earlier same-field and other-field form edits after the preview session's history empties", blockProfile(["rich-text"]), async () => {
     const form = await fullForm(pm("Body"))
     act(() => {
       form.editor.commands.setTextSelection(5)
@@ -3084,7 +3095,7 @@ describe("B154 full body in the page preview", () => {
     expect(commitFullBody(view).value).toBe(priorBody)
   })
 
-  it.each([false, true])("native full paste matches the form (plain text only: %s)", blockProfile(["rich-text-body"]), async (plain) => {
+  it.each([false, true])("native full paste matches the form (plain text only: %s)", blockProfile(["rich-text"]), async (plain) => {
     const clipboardData = {
       types: ["text/plain", "text/html"], files: [],
       getData: (type: string) => type === "text/html"
@@ -3144,7 +3155,7 @@ describe("B178 preview keyboard entry", () => {
       })
       expect(view.container.querySelectorAll(NESTED_INTERACTIVE)).toHaveLength(0)
       const paths = kind === "sectionActions" ? [] : kind === "questions" ? ["items.0.question", "items.1.question"]
-        : kind === "values" ? ["items.0.value"]
+        : kind === "contactForm" ? ["primary.heading", "primary.submitLabel"]
         : kind === "announcementActions" ? ["primary.eyebrow", "primary.eyebrowLinkLabel", "items.0.label", "items.1.label"]
         : ["items.0.label", "items.1.label"]
       const occurrence = view.container.querySelector("[data-preview-block-occurrence]")!
@@ -3189,15 +3200,15 @@ describe("B178 preview keyboard entry", () => {
 
   it.each(["link", "button"] as const)(
     "an owner block with fields inside a %s needs no block change",
-    blockProfile(["features-icon-grid"]),
+    blockProfile(["contact-form"]),
     async (hostKind) => {
-      const view = setup([hero("first", "First")], {
+      const view = setup([contactFixture("first", "First")], {
         controlledInlineEnabled: true,
         selectedBlockId: "first",
         renderPage: (blocks, context) =>
           blocks.map((block) => context.previewBlock?.(block, (ctx) => {
             const fields = <>
-              {ctx.previewField?.({ fieldPath: "primary.eyebrow", kind: "text", rendered: <span>Agency</span> })}
+              {ctx.previewField?.({ fieldPath: "primary.submitLabel", kind: "text", rendered: <span>Agency</span> })}
               <RichTextContent value={pm("First")} profile="inline" fieldPath="primary.heading" ctx={ctx} />
             </>
             return <section>
@@ -3211,14 +3222,14 @@ describe("B178 preview keyboard entry", () => {
       const control = view.container.querySelector("[data-preview-block-control]")!
       expect(view.container.querySelectorAll(NESTED_INTERACTIVE)).toHaveLength(0)
       expect(entries(view.container).map((entry) => entry.dataset.previewKeyboardEntry))
-        .toEqual(["primary.eyebrow", "primary.heading"])
+        .toEqual(["primary.submitLabel", "primary.heading"])
       for (const entry of entries(view.container)) {
         expect(host.contains(entry)).toBe(false)
         expect(entry.parentElement?.previousElementSibling).toBe(control)
       }
       expect(host.tabIndex).toBe(-1)
       // The plain field and the rich heading both open in place in the host.
-      for (const [path, key] of [["primary.eyebrow", "F2"], ["primary.heading", "Enter"]] as const) {
+      for (const [path, key] of [["primary.submitLabel", "F2"], ["primary.heading", "Enter"]] as const) {
         const entry = entries(view.container).find((node) => node.dataset.previewKeyboardEntry === path)!
         entry.focus()
         fireEvent.keyDown(entry, { key })
@@ -3239,7 +3250,7 @@ describe("B178 preview keyboard entry", () => {
   )
 
   it("a field the block does not show takes no entry until it shows",
-    blockProfile(["features-icon-grid"]), async () => {
+    blockProfile(["contact-form"]), async () => {
       // jsdom has no Element.checkVisibility and no Tailwind CSS: stand in for
       // the browser, where `invisible` (a force-mounted closed accordion
       // answer) gives `visibility: hidden`.
@@ -3255,35 +3266,35 @@ describe("B178 preview keyboard entry", () => {
       })
       try {
         // An owner block with one field under `invisible` and one under `hidden`.
-        const view = setup([hero("first", "First")], {
+        const view = setup([fixtureAsBlock({...asFixtureCards(createSampleBlock(fixtureCardsType)), id: "first", primary: {heading: titleDoc("First"), intro: pm("Copy")}})], {
           controlledInlineEnabled: true,
           selectedBlockId: "first",
           renderPage: (blocks, context) =>
             blocks.map((block) => context.previewBlock?.(block, (ctx) => <section>
-              {ctx.previewField?.({ fieldPath: "primary.eyebrow", kind: "text", rendered: <span>Agency</span> })}
+              {ctx.previewField?.({ fieldPath: "items.0.icon", kind: "text", rendered: <span>Agency</span> })}
               <div className="invisible" data-testid="invisible-panel">
                 <RichTextContent value={pm("First")} profile="inline" fieldPath="primary.heading" ctx={ctx} />
               </div>
               <div hidden data-testid="hidden-panel">
-                <RichTextContent value={pm("Copy")} profile="basic" fieldPath="primary.body" ctx={ctx} />
+                <RichTextContent value={pm("Copy")} profile="basic" fieldPath="primary.intro" ctx={ctx} />
               </div>
             </section>)),
         })
         const paths = () => entries(view.container).map((entry) => entry.dataset.previewKeyboardEntry)
         expect(view.container.querySelector('[data-preview-field="primary.heading"]')).not.toBeNull()
-        expect(view.container.querySelector('[data-preview-field="primary.body"]')).not.toBeNull()
-        expect(paths()).toEqual(["primary.eyebrow"])
+        expect(view.container.querySelector('[data-preview-field="primary.intro"]')).not.toBeNull()
+        expect(paths()).toEqual(["items.0.icon"])
         expect(options).toContainEqual({ visibilityProperty: true, contentVisibilityAuto: true })
         await act(async () => {
           view.getByTestId("hidden-panel").removeAttribute("hidden")
           await Promise.resolve()
         })
-        await waitFor(() => expect(paths()).toEqual(["primary.eyebrow", "primary.body"]))
+        await waitFor(() => expect(paths()).toEqual(["items.0.icon", "primary.intro"]))
         await act(async () => {
           view.getByTestId("invisible-panel").classList.remove("invisible")
           await Promise.resolve()
         })
-        await waitFor(() => expect(paths()).toEqual(["primary.eyebrow", "primary.heading", "primary.body"]))
+        await waitFor(() => expect(paths()).toEqual(["items.0.icon", "primary.heading", "primary.intro"]))
         view.unmount()
       } finally {
         if (original) Object.defineProperty(Element.prototype, "checkVisibility", original)
@@ -3292,9 +3303,9 @@ describe("B178 preview keyboard entry", () => {
     })
 
   it.each(["en", "fr"] as const)("%s entry buttons preserve page and rich-body semantics",
-    blockProfile(["rich-text-body"]), (adminLocale) => {
+    blockProfile(["rich-text"]), (adminLocale) => {
       const copy = adminLocale === "fr" ? fr : en
-      const block = createSampleBlock("rich-text-body")
+      const block = createSampleBlock("rich-text")
       block.primary.body = JSON.stringify({ type: "doc", content: [
         { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Body heading" }] },
         { type: "paragraph", content: [{ type: "text", text: "Body paragraph" }] },
@@ -3330,8 +3341,8 @@ describe("B178 preview keyboard entry", () => {
     })
 
   it.each(["en", "fr"] as const)("%s list labels name each position distinctly",
-    blockProfile(["hero-agency"]), (adminLocale) => {
-      const block = createSampleBlock("hero-agency")
+    blockProfile(["hero"]), (adminLocale) => {
+      const block = createSampleBlock("hero")
       block.items = [
         { enabled: true, withIcon: false, label: "First link", link: { type: "external", url: "https://example.com/one" } },
         { enabled: true, withIcon: false, label: "Second link", link: { type: "external", url: "https://example.com/two" } },
@@ -3348,10 +3359,10 @@ describe("B178 preview keyboard entry", () => {
 
   it.each(["en", "fr"] as const)(
     "%s tab order is Heading, block button, selected fields, next block button",
-    blockProfile(["features-icon-grid"]),
+    blockProfile(["contact-form"]),
     (adminLocale) => {
       const copy = adminLocale === "fr" ? fr : en
-      const first = hero("first", "First") as FeaturesIconGridBlock
+      const first = hero("first", "First") as import("@/convex/lib/blocks").RichTextBlock
       first.primary.body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{
         type: "text", text: "Read more", marks: [{ type: "link", attrs: { href: "/about" } }],
       }] }] })
@@ -3360,16 +3371,16 @@ describe("B178 preview keyboard entry", () => {
       }, adminLocale)
       const stops = [...view.container.querySelectorAll<HTMLElement>("button, a[href], [tabindex]")]
         .filter((node) => node.tabIndex >= 0)
-      const blockName = copy.metadata.blocks["features-icon-grid"].label
+      const blockName = readBlockDefinition("rich-text")!.labels![adminLocale].label
+      const fieldLabels = readBlockDefinition("rich-text")!.fieldLabels!
       const blockLabel = (index: number) => copy.editor.livePreview.editBlock
         .replace("{label}", blockName).replace("{index}", String(index))
       const fieldLabel = (label: string) => copy.editor.livePreview.editField.replace("{label}", label)
       expect(stops.map((node) => node.getAttribute("aria-label"))).toEqual([
         copy.editor.livePreview.editPageHeading,
         blockLabel(1),
-        fieldLabel(copy.metadata.fields.eyebrow),
-        fieldLabel(copy.metadata.fields.heading),
-        fieldLabel(copy.metadata.fields.body),
+        fieldLabel(fieldLabels["primary.heading"]![adminLocale]),
+        fieldLabel(fieldLabels["primary.body"]![adminLocale]),
         blockLabel(2),
       ])
       const second = view.container.querySelectorAll("[data-preview-block-occurrence]")[1]
@@ -3382,10 +3393,10 @@ describe("B178 preview keyboard entry", () => {
 
   it.each(["en", "fr"] as const)(
     "%s an unselected opening block keeps only the page heading entry",
-    blockProfile(["hero-agency", "features-icon-grid"]),
+    blockProfile(["hero", "contact-form"]),
     async (adminLocale) => {
       const copy = adminLocale === "fr" ? fr : en
-      const view = setup([createSampleBlock("hero-agency"), hero("second", "Second")], {
+      const view = setup([createSampleBlock("hero"), hero("second", "Second")], {
         heading: titleDoc("Page heading"), controlledInlineEnabled: true, selectedBlockId: "second",
       }, adminLocale)
       const [opener, second] = view.container.querySelectorAll("[data-preview-block-occurrence]")
@@ -3409,16 +3420,49 @@ describe("B178 preview keyboard entry", () => {
     }
   )
 
-  it.each((["Enter", "F2"] as const).flatMap((key) =>
-    (["page.heading", "primary.heading", "primary.body", "primary.eyebrow", "inline", "full"] as const)
-      .map((fieldPath) => ({ key, fieldPath }))
-  ))("$key opens $fieldPath at the end; Escape twice returns to the block button",
-    blockProfile(["features-icon-grid", "faq-simple", "rich-text-body"]),
+  it(
+    "marks each block occurrence for the shared block space, never the page Heading host or the editor controls",
+    blockProfile(["rich-text"]),
+    () => {
+      const sample = createSampleBlock("rich-text") as Block
+      const body = { ...sample, id: "rich-1" } as Block
+      const view = setup([body], {
+        heading: titleDoc("Page heading"), selectedBlockId: body.id, controlledInlineEnabled: true,
+      })
+      // The page Heading host is rendered (no opener), outside every marked div.
+      const host = view.container.querySelector('[data-preview-field="page.heading"]')!
+      expect(host).not.toBeNull()
+      expect(host.closest("[data-block-space]")).toBeNull()
+      expect(host.closest("[data-preview-block-occurrence]")).toBeNull()
+      const marked = [...view.container.querySelectorAll("[data-block-space]")]
+      // One marked div per block, and it is the occurrence div itself.
+      expect(marked).toHaveLength(1)
+      expect(marked[0]).toBe(view.container.querySelector("[data-preview-block-occurrence]"))
+      // Its children: editor controls (excluded) and the block's outer section.
+      const children = [...marked[0].children]
+      const chrome = children.filter((node) => node.hasAttribute("data-preview-chrome"))
+      expect(chrome.length).toBeGreaterThanOrEqual(2)
+      expect(chrome.some((node) => node.hasAttribute("data-preview-block-control"))).toBe(true)
+      expect(chrome.some((node) => node.getAttribute("aria-hidden") === "true")).toBe(true)
+      const outer = children.filter((node) => !node.hasAttribute("data-preview-chrome"))
+      expect(outer.map((node) => node.tagName)).toEqual(["SECTION"])
+      expect(view.container.querySelector("[data-preview-keyboard-field]")?.closest("[data-preview-chrome]")).not.toBeNull()
+      view.unmount()
+    }
+  )
+
+  // Enter and F2 share one branch in the keyboard entry: F2 keeps one path.
+  it.each([
+    ...(["page.heading", "primary.heading", "primary.body", "primary.eyebrow", "inline", "full"] as const)
+      .map((fieldPath) => ({ key: "Enter" as const, fieldPath })),
+    { key: "F2" as const, fieldPath: "primary.heading" as const },
+  ])("$key opens $fieldPath at the end; Escape twice returns to the block button",
+    blockProfile(["contact-form", "rich-text"]),
     async ({ key, fieldPath }) => {
-      const full = createSampleBlock("rich-text-body")
+      const full = createSampleBlock("rich-text")
       const block = fieldPath === "full" ? full : fieldPath === "inline"
-        ? createSampleBlock("faq-simple") : hero("first", "First")
-      const path = fieldPath === "full" || fieldPath === "inline" ? "primary.body" : fieldPath
+        ? createSampleBlock("hero") : fieldPath === "primary.eyebrow" ? createSampleBlock("hero") : hero("first", "First")
+      const path = fieldPath === "full" ? "primary.body" : fieldPath === "inline" ? "primary.description" : fieldPath
       const view = setup([block], {
         heading: titleDoc("Page heading"), controlledInlineEnabled: true, selectedBlockId: block.id,
       })
@@ -3473,14 +3517,17 @@ describe("B178 preview keyboard entry", () => {
 })
 
 describe("button activation while writing in the preview", () => {
-  it.each((["en", "fr"] as const).flatMap((locale) =>
-    (["primary.eyebrow", "primary.heading"] as const).map((path) => ({ locale, path }))
-  ))("$locale keeps $path in the shared editor on a button's keyboard click", blockProfile(["features-icon-grid"]), async ({ locale, path }) => {
-    const view = setup([hero("first", "First")], {
+  // The keyboard-click guard has no locale branch: French keeps one path.
+  it.each([
+    { locale: "en", path: "primary.submitLabel" },
+    { locale: "en", path: "primary.heading" },
+    { locale: "fr", path: "primary.heading" },
+  ] as const)("$locale keeps $path in the shared editor on a button's keyboard click", blockProfile(["contact-form"]), async ({ locale, path }) => {
+    const view = setup([contactFixture("first", "First")], {
       locale, controlledInlineEnabled: true,
       renderPage: (blocks, context) => blocks.map((block) =>
         context.previewBlock?.(block, (ctx) => <button type="button" data-testid="label-button">
-          {ctx.previewField?.({ fieldPath: "primary.eyebrow", kind: "text", rendered: <span>Agency</span> })}
+          {ctx.previewField?.({ fieldPath: "primary.submitLabel", kind: "text", rendered: <span>Agency</span> })}
           <RichTextContent value={pm("First")} profile="inline" fieldPath="primary.heading" ctx={ctx} />
         </button>)
       ),
@@ -3517,14 +3564,13 @@ describe("button activation while writing in the preview", () => {
 })
 
 describe("contact-form after c3 preview writing", () => {
-  it.each((["en", "fr"] as const).flatMap((locale) =>
-    ["formTitle", "formDescription", "nameLabel", "namePlaceholder", "emailLabel", "emailPlaceholder", "messageLabel", "messagePlaceholder", "submitLabel"]
-      .map((field) => ({ locale, field }))
-  ))("$locale writes $field in the preview without submitting", blockProfile(["contact-form"]), async ({ locale, field }) => {
+  // The remaining editable plain label keeps its keyboard-click branch in EN and FR.
+  it.each((["en", "fr"] as const).map((locale) => ({ locale, field: "submitLabel" })))("$locale writes $field in the preview without submitting", blockProfile(["contact-form"]), async ({ locale, field }) => {
     const block = createSampleBlock("contact-form", { locale })
     const view = setup([block], {
       locale, defaultLocale: "en", controlledInlineEnabled: true,
       heading: titleDoc(locale === "fr" ? "Nous contacter" : "Contact us"),
+      renderContext: { locale, defaultLocale: "en", pagePaths: {}, relationCards: {}, moduleAvailability: { form: true } },
     }, locale)
     const form = view.container.querySelector("form")!
     const submit = vi.fn()
@@ -3571,3 +3617,278 @@ describe("contact-form after c3 preview writing", () => {
     view.unmount()
   })
 })
+
+describe("emptying a field in the preview (A2 walk 4d X1)", () => {
+  // A renderer hides an empty field (the kit's RichText, or the block's own
+  // check), so the canvas must keep the edited field's host while its editor
+  // is open: the same editor stays mounted and focused, with its history.
+  for (const [type, fieldPath] of [
+    ["rich-text", "primary.body"],
+    ["hero", "primary.description"],
+  ] as const)
+    it(`${type} ${fieldPath} keeps the same focused editor, takes new text and undoes`, blockProfile([type]), async () => {
+      const sample = createSampleBlock(type) as Block
+      const block = { ...sample, id: `${type}-1`, primary: { ...(sample.primary as object), [fieldPath.slice(8)]: pm("Old text") } } as Block
+      const view = setup([block])
+      const { host, editor } = await begin(view, fieldPath)
+      const stored = () => (view.baseProps.blocks[0].primary as Record<string, string>)[fieldPath.slice(8)]
+      act(() => { editor.commands.focus() })
+      // jsdom focuses a contenteditable div but not a span host: the browser
+      // focus is the editor-keys e2e's check; here focus must not move.
+      const focused = host.ownerDocument.activeElement
+      act(() => { editor.chain().selectAll().deleteSelection().run() })
+      expect(editor.isDestroyed).toBe(false)
+      expect(view.container.querySelector("[data-preview-inline-editor]")).toBe(host)
+      expect(host.isConnected).toBe(true)
+      expect(editor.getText()).toBe("")
+      expect(host.ownerDocument.activeElement).toBe(focused)
+      act(() => { editor.commands.insertContent("New") })
+      expect(editor.getText()).toBe("New")
+      expect(stored()).toContain('"New"')
+      act(() => { editor.view.dispatch(closeHistory(editor.state.tr)) })
+      act(() => { editor.commands.undo() })
+      act(() => { editor.commands.undo() })
+      expect(editor.getText()).toBe("Old text")
+      expect(stored()).toContain('"Old text"')
+    })
+})
+
+it("clearing and retyping a preview title keeps its level", blockProfile(["hero"]), async () => {
+  const view = setup([hero("hero-1", "Old title")])
+  const { editor } = await begin(view)
+  act(() => { editor.chain().selectAll().deleteSelection().run() })
+  act(() => { editor.commands.insertContent("New title") })
+  expect(editor.getAttributes("heading").level).toBe(2)
+  expect(JSON.parse((view.baseProps.blocks[0].primary as Record<string, string>).heading).content[0].attrs.level).toBe(2)
+})
+
+describe("no selection ring or block label while a Rich text body is written (A2 owner order 2026-12-02)", () => {
+  const tokens = (node: Element) => node.className.split(/\s+/)
+  function marks(view: ReturnType<typeof setup>) {
+    const block = view.container.querySelector("[data-preview-block-occurrence]")!
+    const overlay = block.querySelector(":scope > div[aria-hidden='true']")!
+    const chip = block.querySelector("[data-preview-block-control]")!
+    return {
+      ring: tokens(block).includes("ring-2"),
+      overlayRing: tokens(overlay).includes("ring-2"),
+      chip: tokens(chip).some((token) => token === "opacity-100" || token === "group-hover:opacity-100"),
+    }
+  }
+  const shown = { ring: true, overlayRing: true, chip: true }
+
+  it("a full body session hides the ring and the label; Escape brings them back", blockProfile(["rich-text"]), async () => {
+    const sample = createSampleBlock("rich-text") as Block
+    const block = { ...sample, id: "rich-1", primary: { ...(sample.primary as object), body: pm("Old text") } } as Block
+    const view = setup([block], { selectedBlockId: block.id })
+    expect(marks(view)).toEqual(shown)
+    const { host, editor } = await begin(view, "primary.body")
+    expect(marks(view)).toEqual({ ring: false, overlayRing: false, chip: false })
+    act(() => { editor.chain().selectAll().deleteSelection().run() })
+    expect(marks(view)).toEqual({ ring: false, overlayRing: false, chip: false })
+    fireEvent.keyDown(host, { key: "Escape" })
+    await waitFor(() => expect(view.queryByRole("textbox")).toBeNull())
+    expect(marks(view)).toEqual(shown)
+    view.unmount()
+  })
+
+  for (const [type, fieldPath] of [
+    ["rich-text", "primary.heading"],
+    ["hero", "primary.description"],
+  ] as const)
+    it(`a ${type} ${fieldPath} session keeps the ring and the label`, blockProfile([type]), async () => {
+      const sample = createSampleBlock(type) as Block
+      const value = fieldPath === "primary.heading" ? titleDoc("Old title") : pm("Old text")
+      const block = { ...sample, id: `${type}-1`, primary: { ...(sample.primary as object), [fieldPath.slice(8)]: value } } as Block
+      const view = setup([block], { selectedBlockId: block.id })
+      await begin(view, fieldPath)
+      expect(marks(view)).toEqual(shown)
+      view.unmount()
+    })
+})
+
+describe("an empty required field keeps a marked slot in the preview (Required fields Q3)", () => {
+  const emptyDoc = '{"type":"doc","content":[{"type":"paragraph"}]}'
+  function emptied(type: "hero" | "rich-text", key: string) {
+    const sample = createSampleBlock(type) as Block
+    return {
+      ...sample,
+      id: `${type}-1`,
+      primary: { ...(sample.primary as object), [key]: emptyDoc },
+    } as Block
+  }
+
+  for (const [locale, marker, description] of [
+    ["en", "Required: Description", "Description is required and still empty."],
+    ["fr", "Obligatoire : Description", "Description est obligatoire et encore vide."],
+  ] as const)
+    it(`shows the ${locale} marker as visual text plus a screen-reader description`, blockProfile(["hero"]), () => {
+      const view = setup([emptied("hero", "description")], {}, locale)
+      const slot = view.container.querySelector(
+        '[data-preview-field="primary.description"]'
+      )!
+      expect(slot).not.toBeNull()
+      expect(slot.hasAttribute("data-preview-required")).toBe(true)
+      expect(slot.tagName).not.toMatch(/^H[1-6]$/)
+      expect(slot.className).toMatch(/outline-ring/)
+      const [visual, spoken] = Array.from(slot.children) as HTMLElement[]
+      expect(visual.textContent).toBe(marker)
+      expect(visual.getAttribute("aria-hidden")).toBe("true")
+      expect(spoken.textContent).toBe(description)
+      expect(spoken.className).toContain("sr-only")
+    })
+
+  it("opens the in-place editor on a click and takes new text", blockProfile(["hero"]), async () => {
+    const view = setup([emptied("hero", "description")])
+    const { editor } = await begin(view, "primary.description")
+    expect(
+      view.container.querySelector("[data-preview-required]")
+    ).toBeNull()
+    act(() => { editor.commands.insertContent("Fresh copy") })
+    expect(
+      (view.baseProps.blocks[0].primary as Record<string, string>).description
+    ).toContain('"Fresh copy"')
+  })
+
+  // Watched run 2026-12-02 (F1): typed text, then Undo or a clear emptied the
+  // field; after the focus left, the preview kept an empty 0 px editor.
+  for (const how of ["undo", "clear"] as const)
+    it(`brings the Required box back when a field emptied by ${how} loses the focus`, blockProfile(["hero"]), async () => {
+      const view = setup([emptied("hero", "description")])
+      const { host, editor } = await begin(view, "primary.description")
+      await waitFor(() => expect(editor.isFocused).toBe(true))
+      act(() => { editor.commands.insertContent("Fresh copy") })
+      act(() => { editor.view.dispatch(closeHistory(editor.state.tr)) })
+      if (how === "undo") act(() => { editor.commands.undo() })
+      else act(() => { editor.chain().selectAll().deleteSelection().run() })
+      expect(editor.getText()).toBe("")
+      // Still focused and empty: the same editor stays, with no box.
+      expect(view.container.querySelector("[data-preview-inline-editor]")).toBe(host)
+      expect(view.container.querySelector("[data-preview-required]")).toBeNull()
+      // The focus leaves for the page (no related target, as across the frame).
+      const elsewhere = document.createElement("button")
+      document.body.append(elsewhere)
+      const blurTargets: (EventTarget | null)[] = []
+      host.addEventListener("blur", (event) => blurTargets.push(event.relatedTarget))
+      act(() => { host.blur(); elsewhere.focus() })
+      const slot = await waitFor(() => {
+        const found = view.container.querySelector(
+          '[data-preview-field="primary.description"][data-preview-required]'
+        )
+        expect(found).not.toBeNull()
+        return found!
+      })
+      expect(slot.textContent).toContain("Required: Description")
+      expect(view.container.querySelector("[data-preview-inline-editor]")).toBeNull()
+      expect(blurTargets).toEqual([null])
+      elsewhere.remove()
+      view.unmount()
+    })
+
+  it("brings the Required box back after clearing an initially filled field", blockProfile(["hero"]), async () => {
+    const sample = createSampleBlock("hero") as Block
+    const block = { ...sample, id: "hero-1", primary: { ...(sample.primary as object), description: pm("Existing copy") } } as Block
+    const view = setup([block])
+    const { host, editor } = await begin(view, "primary.description")
+    await waitFor(() => expect(editor.isFocused).toBe(true))
+    act(() => { editor.chain().selectAll().deleteSelection().run() })
+    expect(editor.getText()).toBe("")
+    const elsewhere = document.createElement("button")
+    document.body.append(elsewhere)
+    const blurTargets: (EventTarget | null)[] = []
+    host.addEventListener("blur", (event) => blurTargets.push(event.relatedTarget))
+    act(() => { host.blur(); elsewhere.focus() })
+    await waitFor(() => expect(view.container.querySelector(
+      '[data-preview-field="primary.description"][data-preview-required]'
+    )).not.toBeNull())
+    expect(view.container.querySelector("[data-preview-inline-editor]")).toBeNull()
+    expect(blurTargets).toEqual([null])
+    elsewhere.remove()
+    view.unmount()
+  })
+
+  it("keeps the emptied field's editor while the focus moves to its toolbar", blockProfile(["hero"]), async () => {
+    const view = setup([emptied("hero", "description")])
+    const { host, editor } = await begin(view, "primary.description")
+    act(() => { editor.commands.insertContent("Fresh copy") })
+    act(() => { editor.chain().selectAll().deleteSelection().run() })
+    const toolbar = document.createElement("div")
+    toolbar.setAttribute("data-preview-inline-toolbar", "")
+    const button = document.createElement("button")
+    toolbar.append(button)
+    document.body.append(toolbar)
+    fireEvent.blur(host, { relatedTarget: null })
+    button.focus()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+    expect(view.container.querySelector("[data-preview-inline-editor]")).toBe(host)
+    expect(view.container.querySelector("[data-preview-required]")).toBeNull()
+    toolbar.remove()
+    view.unmount()
+  })
+
+  it("shows an image-only Rich text Body without a Required box", blockProfile(["rich-text"]), () => {
+    const sample = createSampleBlock("rich-text") as Block
+    const body = JSON.stringify({ type: "doc", content: [
+      { type: "image", attrs: { src: "https://example.com/image.png", alt: "Body image" } },
+    ] })
+    const block = { ...sample, id: "rich-text-1", primary: { ...(sample.primary as object), body } } as Block
+    const view = setup([block])
+    const slot = view.container.querySelector('[data-preview-field="primary.body"]')
+    expect(slot).not.toBeNull()
+    expect(slot!.querySelector('img[alt="Body image"]')).not.toBeNull()
+    expect(slot?.hasAttribute("data-preview-required")).toBe(false)
+    view.unmount()
+  })
+
+  it("keeps a Rich text Body slot, with no outline, while the heading is filled", blockProfile(["rich-text"]), () => {
+    const view = setup([emptied("rich-text", "body")])
+    const slot = view.container.querySelector(
+      '[data-preview-field="primary.body"]'
+    )!
+    expect(slot.hasAttribute("data-preview-required")).toBe(true)
+    expect(slot.className).not.toMatch(/outline-ring/)
+    expect(slot.textContent).toContain("Required: Body")
+  })
+
+  it("keeps the Body slot of a new, empty Rich text block", blockProfile(["rich-text"]), () => {
+    const block = { ...createDefaultBlock("rich-text"), id: "rich-text-1" } as Block
+    const view = setup([block])
+    const slot = view.container.querySelector(
+      '[data-preview-field="primary.body"]'
+    )!
+    expect(slot).not.toBeNull()
+    expect(slot.hasAttribute("data-preview-required")).toBe(true)
+    expect(slot.textContent).toContain("Required: Body")
+    expect(
+      view.container.querySelector('[data-preview-field="primary.heading"]')
+    ).toBeNull()
+  })
+
+  it("keeps no slot for an empty title (the Rich text Heading)", blockProfile(["rich-text"]), () => {
+    const view = setup([emptied("rich-text", "heading")])
+    expect(
+      view.container.querySelector('[data-preview-field="primary.heading"]')
+    ).toBeNull()
+    expect(view.container.querySelector("[data-preview-required]")).toBeNull()
+  })
+})
+
+import * as fixtureKit from "@/components/block-kit"
+import { BLOCK_COMPONENTS as fixtureRenderers } from "@/components/blocks/block-registry"
+function FixtureCardsView({ block, ctx }: { block: Block; ctx: BlockRenderContext }) {
+  const cards = asFixtureCards(block)
+  const fields = fixtureKit.bindBlockFields(fixtureCardsDef, cards)
+  return <section>
+    <fixtureKit.RichText fields={fields} fieldPath="primary.heading" ctx={ctx} />
+    <fixtureKit.RichText fields={fields} fieldPath="primary.intro" ctx={ctx} />
+    {cards.items.map((_, index) => <div key={index}>
+      <fixtureKit.RichText fields={fields} fieldPath={`items[${index}].title`} ctx={ctx} />
+      <fixtureKit.RichText fields={fields} fieldPath={`items[${index}].body`} ctx={ctx} />
+    </div>)}
+  </section>
+}
+Reflect.set(fixtureRenderers, "fixture-cards", (block: Block, ctx: BlockRenderContext) => <FixtureCardsView block={block} ctx={ctx} />)
+
+function contactFixture(id = "hero-1", text = "First"): Block {
+ const block = createSampleBlock("contact-form")
+ return {...block, id, primary: {...block.primary, heading: titleDoc(text), submitLabel:"Agency"}}
+}

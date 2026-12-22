@@ -8,25 +8,10 @@ import type {
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
 /**
- * One resolved author card, returned per-id by `api.cms.pages.getPublicByline`.
- * Reproduced here because the public byline is a shared renderer surface and
- * colocating the shape with the renderers documents the contract in one
- * place.
- */
-export type PublicByline = {
-  name: string
-  roleTitle?: string
-  avatarUrl: string | null
-}
-
-/**
  * Common props passed to a block-body content-type renderer. The wiring
  * point (`app/(public)/[locale]/[[...path]]/page.tsx`) has already
- * resolved `content`, `blocks` (with fresh image URLs), `ctx` (relation +
- * link cards), and — when the type is `post` — `bylines`: one resolved
- * card per entry in `page.authorIds`, in byline order (index 0 = lead
- * author, plan 029 C10 §Q6), with draft/archived/deleted authors dropped.
- * Empty array = no author assigned or none publicly resolvable.
+ * resolved `content`, `blocks` (with fresh image URLs) and `ctx` (relation +
+ * link cards).
  */
 export type BlockBodyRendererProps = {
   page: RenderableBlockBodyPage
@@ -36,7 +21,6 @@ export type BlockBodyRendererProps = {
   locale: string
   renderLocale: string
   defaultLocale: string
-  bylines: PublicByline[]
   isHomePage?: boolean
 }
 

@@ -1,5 +1,6 @@
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 const moduleTestGate = vi.hoisted(() => ({ state: "off" }))
+const emptyAncestorAvailability: { locale: string; ancestorNotPublic: boolean }[] = []
+
 vi.mock("./admin-module-state-provider", () => ({ useModuleGate: () => ({ state: moduleTestGate.state }) }))
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ConvexError } from "convex/values"
@@ -13,7 +14,9 @@ const replace = vi.fn()
 const refresh = vi.fn()
 const mutate = vi.fn()
 const confirm = vi.fn()
-const menuMembership = vi.fn(async () => false)
+const menuMembership = vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false)
+const liveMenus = vi.fn<(...args: unknown[]) => Promise<{ slugs: string[]; truncated: boolean }>>(async () => ({ slugs: [], truncated: false }))
+const referrers = vi.fn<(...args: unknown[]) => Promise<{ pages: { pageId: string; title: string }[]; more: number }>>(async () => ({ pages: [], more: 0 }))
 const snapshotResults: Array<Record<string, unknown>> = []
 const { toastError, toastMessage, toastSuccess, useQuery } = vi.hoisted(() => ({
   toastError: vi.fn(),
@@ -89,7 +92,21 @@ vi.mock("next/navigation", () => ({
 }))
 
 vi.mock("convex/react", () => ({
-  useConvex: () => ({ query: menuMembership }),
+  useQuery_experimental: ({ query, args }: { query: unknown; args: unknown }) => {
+    const name = getFunctionName(query as never)
+    if (name !== "cms/publication:getPageAncestorAvailability") throw new Error(`Unanswered query: ${name}`)
+    return args === "skip" ? { status: "pending" } : { status: "success", data: emptyAncestorAvailability }
+  },
+  useConvex: () => ({
+    query: (reference: unknown, args: unknown) =>
+      getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+        ? liveMenus(reference, args)
+        : getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers"
+          ? referrers(reference, args)
+          : getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants"
+            ? Promise.resolve({ pages: [], more: 0, truncated: false })
+            : menuMembership(reference, args),
+  }),
   useMutation: () => mutate,
   // Like Convex, a skipped list reads as still loading its first page.
   usePaginatedQuery: (_query: unknown, args: unknown) =>
@@ -117,10 +134,8 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
 
 vi.mock("@/lib/admin/content-types", () => ({
   adminContentTypeSingularMessageKey: (type: string) => `${type}.singular`,
-  adminContentTypes: () => [
-    { routable: true, singular: "Page", type: "page" },
-    { routable: false, singular: "Author", type: "author" },
-  ].filter(({ type }) => isActiveContentType(type)),
+  // Page stands in for a type with no public address.
+  adminContentTypes: () => [{ routable: false, singular: "Page", type: "page" }],
 }))
 
 import { PagesListClient } from "./pages-list-client"
@@ -132,6 +147,8 @@ describe("PagesListClient filters", () => {
     mutate.mockClear()
     confirm.mockReset()
     menuMembership.mockReset().mockResolvedValue(false)
+    liveMenus.mockReset().mockResolvedValue({ slugs: [], truncated: false })
+    referrers.mockReset().mockResolvedValue({ pages: [], more: 0 })
     toastError.mockReset()
     snapshotResults.length = 0
     useQuery.mockReset()
@@ -239,8 +256,14 @@ describe("PagesListClient filters", () => {
     expect(screen.queryByText(/recent update attempt/)).not.toBeInTheDocument()
   })
 
-  it.each([true, false])("Archive includes menu copy only with live membership (%s)", async (inLiveMenu) => {
-    menuMembership.mockResolvedValue(inLiveMenu)
+  it.each([
+    { name: "EN, published referrers and two menus", locale: "en" as const, slugs: ["footer", "primary"], referrers: ["Team", "Jobs", "Blog", "News"], title: "Archive “Fixture”?", description: ["It will be archived in every language.", "Its link is hidden from: Main navigation, Footer navigation.", "Still used by: Team, Jobs, Blog and 1 more."], confirmText: "Archive anyway", action: "Archive" },
+    { name: "FR, one published referrer", locale: "fr" as const, slugs: [], referrers: ["Équipe"], title: "Archiver « Fixture » ?", description: ["Elle sera archivée dans toutes les langues.", "Encore utilisée par : Équipe."], confirmText: "Archiver quand même", action: "Archiver" },
+    { name: "EN, no referrer, one menu", locale: "en" as const, slugs: ["primary"], referrers: [] as string[], title: "Archive “Fixture”?", description: ["It will be archived in every language.", "Its link is hidden from: Main navigation."], confirmText: "Archive", action: "Archive" },
+    { name: "FR, no referrer, no menu", locale: "fr" as const, slugs: [], referrers: [], title: "Archiver « Fixture » ?", description: ["Elle sera archivée dans toutes les langues."], confirmText: "Archiver", action: "Archiver" },
+  ])("Archive dialog (B251): $name", async (fixture) => {
+    liveMenus.mockResolvedValue({ slugs: fixture.slugs, truncated: false })
+    referrers.mockResolvedValue({ pages: fixture.referrers.slice(0, 3).map((title, i) => ({ pageId: `ref-${i}`, title })), more: Math.max(0, fixture.referrers.length - 3) })
     snapshotResults.push({
       _id: "page-1",
       pageType: "page",
@@ -249,6 +272,7 @@ describe("PagesListClient filters", () => {
       updatedAt: 1,
       lifecycleState: "draft",
       lifecycleGeneration: 2,
+      localizedTitles: { en: "Fixture", fr: "Fixture" },
       content: { en: { title: "Fixture", blocks: [] } },
     })
     confirm.mockResolvedValue(false)
@@ -259,18 +283,18 @@ describe("PagesListClient filters", () => {
       if (name === "cms/owner:getOwnerSession") return ownerSession
       return undefined
     })
-    render(list())
+    render(list(fixture.locale))
 
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: /Actions for/ }),
+      screen.getByRole("button", { name: /Actions for|Actions pour/ }),
       { button: 0, ctrlKey: false }
     )
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: fixture.action }))
 
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
     const options = confirm.mock.calls[0]![0]
-    expect(options).toMatchObject({ title: en.pages.list.archiveDialog.title, confirmText: "Archive" })
-    expect(options.description.split("\n")).toEqual([en.pages.list.archiveDialog.description, ...(inLiveMenu ? [en.pages.list.archiveDialog.menuLink] : [])])
+    expect(options).toEqual({ title: fixture.title, description: fixture.description.join("\n"), confirmText: fixture.confirmText, returnFocusTo: expect.any(HTMLElement) })
+    expect(referrers).toHaveBeenCalledWith(expect.anything(), { pageId: "page-1", locale: fixture.locale })
     expect(mutate).not.toHaveBeenCalled()
   })
 
@@ -405,14 +429,9 @@ describe("PagesListClient filters", () => {
     expect(
       screen.getByRole("combobox", { name: "Filtrer par type de contenu" })
     ).toBeInTheDocument()
-    expect(screen.getByRole("option", { name: "Page" })).toBeInTheDocument()
-    if (isActiveContentType("author")) {
-      expect(
-        screen.getByRole("option", { name: "Auteur — sans URL publique" })
-      ).toBeInTheDocument()
-    } else {
-      expect(screen.queryByRole("option", { name: /Auteur/ })).toBeNull()
-    }
+    expect(
+      screen.getByRole("option", { name: "Page — sans URL publique" })
+    ).toBeInTheDocument()
     expect(
       screen.getByRole("combobox", { name: "Filtrer par état" })
     ).toHaveDisplayValue("Tous les états")
@@ -453,6 +472,38 @@ describe("PagesListClient filters", () => {
   })
 
   it.each([
+    { locale: "en" as const, slugs: ["footer", "primary"], action: "Move to trash", expected: { title: "Move “Fixture” to trash?", description: "It will also be removed from: Main navigation, Footer navigation.", confirmText: "Move to trash", destructive: true } },
+    { locale: "fr" as const, slugs: ["primary", "footer"], action: "Mettre à la corbeille", expected: { title: "Mettre « Fixture » à la corbeille ?", description: "Elle sera aussi retirée de : Navigation principale, Navigation du pied de page.", confirmText: "Mettre à la corbeille", destructive: true } },
+    { locale: "en" as const, slugs: [], action: "Move to trash", expected: { title: "Move “Fixture” to trash?", confirmText: "Move to trash", destructive: true } },
+  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus) (B230)", async (fixture) => {
+    liveMenus.mockResolvedValue({ slugs: fixture.slugs, truncated: false })
+    snapshotResults.push({
+      _id: "page-1", pageType: "page", slug: "fixture", status: "draft", updatedAt: 1,
+      lifecycleState: "draft", lifecycleGeneration: 2, localizedTitles: { en: "Fixture", fr: "Fixture" },
+      content: { en: { title: "Fixture", blocks: [] } },
+    })
+    confirm.mockResolvedValue(false)
+    useQuery.mockImplementation((reference: unknown) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/publication:getAdminAuthority") return "snapshot_active"
+      if (name === "cms/settings:getSiteConfig") return siteConfig
+      if (name === "cms/owner:getOwnerSession") return ownerSession
+      return undefined
+    })
+    render(list(fixture.locale))
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: /Actions for|Actions pour/ }),
+      { button: 0, ctrlKey: false }
+    )
+    fireEvent.click(await screen.findByRole("menuitem", { name: fixture.action }))
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(confirm.mock.calls[0]![0]).toEqual({ ...fixture.expected, returnFocusTo: expect.any(HTMLElement) })
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
+  it.each([
     {
       locale: "en" as const,
       messages: en,
@@ -472,10 +523,7 @@ describe("PagesListClient filters", () => {
   ])("maps $code to localized plain copy", async (fixture) => {
     snapshotResults.push({
       _id: "page-1",
-      pageType:
-        fixture.code === "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE"
-          ? "author"
-          : "page",
+      pageType: "page",
       slug: "fixture",
       status: "archived",
       updatedAt: 1,

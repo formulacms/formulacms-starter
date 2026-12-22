@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Toggle } from "@/components/ui/toggle"
 import { CanonicalPanelEditor } from "./canonical-panel-editor"
+import { IconPicker } from "./icon-picker"
 import { MenuTargetField } from "./menu-target-field"
 import {
   ArrowDown,
@@ -52,6 +53,7 @@ export function CanonicalNavItemEditor({
   const confirm = useConfirm()
   const labelId = useId()
   const reorderReasonId = useId()
+  const detailsId = useId()
 
   return (
     <div
@@ -129,6 +131,8 @@ export function CanonicalNavItemEditor({
           className="size-8"
           onClick={() => setExpanded((current) => !current)}
           aria-label={expanded ? t("collapse") : t("expand")}
+          aria-expanded={expanded}
+          aria-controls={expanded ? detailsId : undefined}
         >
           {expanded ? (
             <ChevronUp className="size-4" />
@@ -142,7 +146,7 @@ export function CanonicalNavItemEditor({
         <MenuReorderReason id={reorderReasonId} isFirst={isFirst} isLast={isLast} />
       )}
       {expanded && (
-        <div className="space-y-5 border-t p-3">
+        <div id={detailsId} className="space-y-5 border-t p-3">
           <MenuTargetField
             value={item.target}
             validationKey={item.id}
@@ -214,6 +218,7 @@ export function CanonicalNavItemEditor({
               )
             }
           />
+          {canEditStructure && item.target && <IconPicker item={item} onChange={onChange} />}
         </div>
       )}
     </div>

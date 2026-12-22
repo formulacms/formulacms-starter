@@ -1,13 +1,14 @@
 "use client"
 
 import { useRef, useState, type KeyboardEvent, type FocusEvent } from "react"
-import { useLocale, useNow, useTranslations } from "next-intl"
+import { useFormatter, useNow, useTranslations } from "next-intl"
 import { Check, ChevronsUpDown, Search, Star, CalendarClock, X } from "lucide-react"
 import type { FunctionReturnType } from "convex/server"
 import type { api } from "@/convex/_generated/api"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useModelFavourites } from "./ai-model-favourites"
 import { cappedModelList, favouriteModelsFirst, isFreeModel, isNewModel, menuModels } from "@/lib/ai/model-list-search"
+import { formatLocalDateTime, formatLocalTime, formatRetirementDate, isSameLocalDay } from "@/lib/i18n/local-date-format"
 import { cn } from "@/lib/utils"
 
 /** Selection menus live inside named dialogs: search and refresh stay outside
@@ -62,27 +63,13 @@ export function updatedSinceRefresh(lastSuccessAt: number | undefined, before: n
   return before !== undefined && lastSuccessAt !== undefined && (before === null || lastSuccessAt > before)
 }
 
-export const dateLocale = (locale: string) => locale === "fr" ? "fr-CA" : "en-US"
-
-/** Every Settings › AI time uses one format for the admin locale ("3:04 PM", "15 h 04"). */
-export const timeOf = (at: number, locale: string) =>
-  new Intl.DateTimeFormat(dateLocale(locale), { hour: "numeric", minute: "2-digit" }).format(new Date(at))
-export const checkedDate = (at: number, locale: string) => new Intl.DateTimeFormat(dateLocale(locale), {
-  year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
-}).format(new Date(at))
-
-/** The retirement day in the screen's locale format, in UTC. */
-export function retireDate(at: number, locale: string) {
-  return new Intl.DateTimeFormat(dateLocale(locale), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(at))
-}
-
 /** The muted tag of a model row: why it cannot be chosen, else its retirement day. */
 export function ModelTag({ model }: { model: ModelChoice }) {
   const t = useTranslations("settings.aiScreen")
-  const locale = useLocale()
+  const format = useFormatter()
   const text = model.unavailable ? t(`picker.unavailable.${model.unavailable}`)
     : model.textAndImage === false ? t("picker.textOnly")
-    : model.retiresAt !== undefined ? t("picker.retires", { date: retireDate(model.retiresAt, locale) })
+    : model.retiresAt !== undefined ? t("picker.retires", { date: formatRetirementDate(format, model.retiresAt) })
     : undefined
   if (!text) return <span />
   return <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-px text-[10px] leading-4 font-medium", model.retiresAt ? "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200" : "bg-muted text-muted-foreground")}>{model.retiresAt && <CalendarClock className="size-3" aria-hidden />}{text}</span>
@@ -99,11 +86,12 @@ export function FreeLabel({ model }: { model: { readonly model: string; readonly
 /** "Lists updated today at 05:10 · Refresh", then "Updated" after a refresh. */
 export function ListsFooter({ lists, className, testId }: { lists: ListsUpdated; className?: string; testId: string }) {
   const t = useTranslations("settings.aiScreen")
-  const locale = useLocale()
+  const format = useFormatter()
+  const now = useNow({ updateInterval: 60_000 })
   function when(at: number) {
-    return new Date(at).toDateString() === new Date().toDateString()
-      ? t("picker.todayAt", { time: timeOf(at, locale) })
-      : checkedDate(at, locale)
+    return isSameLocalDay(format, at, now)
+      ? t("picker.todayAt", { time: formatLocalTime(format, at) })
+      : formatLocalDateTime(format, at)
   }
   return (
     <p data-testid={testId} className={cn("text-xs text-muted-foreground", className)}>

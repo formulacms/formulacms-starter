@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { Doc } from "../../_generated/dataModel"
+import { contentTypeDefs } from "../contentTypes"
 import { hasBlockBody } from "./blockBodyContent"
 
 describe("hasBlockBody", () => {
   it("derives the decision from the registered descriptor capability", () => {
-    expect(
-      hasBlockBody({ pageType: "author" } as Doc<"pages">)
-    ).toBe(true)
-    expect(
-      hasBlockBody({ pageType: "testimonial" } as Doc<"pages">)
-    ).toBe(false)
+    for (const [pageType, descriptor] of Object.entries(contentTypeDefs))
+      expect(hasBlockBody({ pageType } as Doc<"pages">), pageType).toBe(
+        descriptor.capabilities.blockBody
+      )
   })
 })

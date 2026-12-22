@@ -16,7 +16,7 @@ describe("font token wiring", () => {
     expect(globalStyles).not.toContain("--font-mono: var(--font-mono);")
   })
 
-  test("reserves the document scrollbar gutter before hydration", () => {
+  test("reserves the document scrollbar width before hydration", () => {
     const globalStyles = readFileSync(resolve("app/globals.css"), "utf8")
 
     expect(globalStyles).toContain("scrollbar-gutter: stable;")

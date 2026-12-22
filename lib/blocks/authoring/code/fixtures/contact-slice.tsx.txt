@@ -1,0 +1,502 @@
+import { useState } from "react";
+import { Send, CheckCircle } from "lucide-react";
+
+type PropertyType = "residential" | "restaurant" | "multi-unit" | "school" | "heritage" | "other";
+type UrgencyType = "planning" | "recent-sighting" | "active-signs" | "recurring";
+
+interface FormState {
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  propertyType: PropertyType | "";
+  urgency: UrgencyType | "";
+  message: string;
+  consent: boolean;
+}
+
+const PROPERTY_TYPES: { value: PropertyType; label: string }[] = [
+  { value: "residential", label: "Residential home or apartment" },
+  { value: "restaurant", label: "Restaurant or food service" },
+  { value: "multi-unit", label: "Multi-unit building or condo" },
+  { value: "school", label: "School, daycare or institution" },
+  { value: "heritage", label: "Heritage or historic property" },
+  { value: "other", label: "Other" },
+];
+
+const URGENCY_LEVELS: { value: UrgencyType; label: string; desc: string }[] = [
+  { value: "planning", label: "Planning ahead", desc: "No active signs yet" },
+  { value: "recent-sighting", label: "Recent sighting", desc: "Seen something in the last week" },
+  { value: "active-signs", label: "Active signs", desc: "Droppings, rub marks, or gnaw damage" },
+  { value: "recurring", label: "Recurring issue", desc: "Has happened before" },
+];
+
+function Field({
+  label,
+  required,
+  hint,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label
+        className="text-xs font-semibold tracking-[0.1em] uppercase text-foreground"
+        style={{ fontFamily: "var(--font-body)" }}
+      >
+        {label}
+        {required && (
+          <span className="ml-1" style={{ color: "#B8312F" }}>
+            *
+          </span>
+        )}
+      </label>
+      {hint && (
+        <p className="text-xs text-muted-foreground -mt-0.5" style={{ fontFamily: "var(--font-body)" }}>
+          {hint}
+        </p>
+      )}
+      {children}
+    </div>
+  );
+}
+
+const inputClass =
+  "w-full bg-background border border-border px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-foreground transition-colors duration-150";
+
+export function ContactSlice() {
+  const [form, setForm] = useState<FormState>({
+    name: "",
+    email: "",
+    phone: "",
+    address: "",
+    propertyType: "",
+    urgency: "",
+    message: "",
+    consent: false,
+  });
+  const [submitted, setSubmitted] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
+
+  function validate() {
+    const e: typeof errors = {};
+    if (!form.name.trim()) e.name = "Name is required.";
+    if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) e.email = "A valid email is required.";
+    if (!form.propertyType) e.propertyType = "Please select a property type.";
+    if (!form.urgency) e.urgency = "Please describe the situation.";
+    if (!form.consent) e.consent = "Please confirm the assessment terms.";
+    return e;
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const errs = validate();
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      return;
+    }
+    setSubmitted(true);
+  }
+
+  function set<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+    setErrors((e) => ({ ...e, [key]: undefined }));
+  }
+
+  if (submitted) {
+    return (
+      <section className="py-24 lg:py-32 bg-background">
+        <div className="max-w-7xl mx-auto px-8 lg:px-16 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center min-h-[40vh]">
+          <div>
+            <CheckCircle size={32} className="mb-6" style={{ color: "#2D4A32" }} />
+            <h2
+              className="text-4xl lg:text-5xl font-light leading-[1.1] text-foreground mb-4"
+              style={{ fontFamily: "var(--font-display)" }}
+            >
+              Assessment request received.
+            </h2>
+            <p
+              className="text-base leading-relaxed text-muted-foreground mb-6"
+              style={{ fontFamily: "var(--font-body)" }}
+            >
+              A member of the Piper Cats field team will contact you within{" "}
+              <strong className="text-foreground font-semibold">one business day</strong> to confirm your
+              appointment. No deposit is required before the assessment.
+            </p>
+            <p
+              className="text-sm italic text-muted-foreground"
+              style={{ fontFamily: "var(--font-display)" }}
+            >
+              "First map the path. Then tune the room. Then close the door they trusted."
+              <br />
+              <cite className="not-italic text-xs" style={{ color: "#A8884A" }}>
+                — Mouse Tache, Field Strategy Lead
+              </cite>
+            </p>
+          </div>
+          <div className="hidden lg:block border border-border p-10 bg-card">
+            <p
+              className="text-xs font-bold tracking-[0.14em] uppercase mb-4"
+              style={{ color: "#A8884A", fontFamily: "var(--font-body)" }}
+            >
+              What happens next
+            </p>
+            <ol className="space-y-4">
+              {[
+                ["Confirmation call", "We confirm the address, access requirements, and timing."],
+                ["Site assessment", "A technician walks the full perimeter and interior. Usually 60–90 min."],
+                ["Written findings", "You receive a mapped report of entry points and recommended protocol."],
+                ["Your decision", "No pressure to proceed. The assessment stands on its own."],
+              ].map(([title, desc], i) => (
+                <li key={i} className="flex gap-4">
+                  <span
+                    className="text-xs font-bold mt-0.5 flex-shrink-0"
+                    style={{ color: "#A8884A", fontFamily: "var(--font-body)" }}
+                  >
+                    0{i + 1}
+                  </span>
+                  <div>
+                    <p
+                      className="text-sm font-semibold text-foreground"
+                      style={{ fontFamily: "var(--font-body)" }}
+                    >
+                      {title}
+                    </p>
+                    <p
+                      className="text-xs text-muted-foreground"
+                      style={{ fontFamily: "var(--font-body)" }}
+                    >
+                      {desc}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section id="assessment" className="py-24 lg:py-32 bg-background border-t border-border">
+      <div className="max-w-7xl mx-auto px-8 lg:px-16 grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-16 lg:gap-24">
+
+        {/* Left — context */}
+        <div className="lg:sticky lg:top-24 lg:self-start">
+          <p
+            className="text-xs font-bold tracking-[0.18em] uppercase mb-6"
+            style={{ color: "#A8884A", fontFamily: "var(--font-body)" }}
+          >
+            Request an assessment
+          </p>
+          <h2
+            className="text-3xl lg:text-4xl font-light leading-[1.1] text-foreground mb-5"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            Tell us about{" "}
+            <em className="italic">
+              your building.
+            </em>
+          </h2>
+          <p
+            className="text-sm leading-relaxed text-muted-foreground mb-8"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            This is not an emergency intake form. It is a{" "}
+            <strong className="text-foreground font-semibold">calm first step</strong> — we gather
+            enough context to route your request to the right technician and confirm a visit time that
+            works for you.
+          </p>
+
+          {/* Commitment list */}
+          <div
+            className="border-l-2 pl-5 space-y-3 mb-8"
+            style={{ borderColor: "#2D4A32" }}
+          >
+            {[
+              ["No deposit before assessment", "The site visit is billed only after you receive written findings."],
+              ["No pressure to proceed", "The assessment report stands on its own. There is no obligation."],
+              ["Non-lethal, non-chemical only", "If your situation requires a different approach, we will say so clearly."],
+            ].map(([title, desc]) => (
+              <div key={title as string}>
+                <p
+                  className="text-xs font-semibold text-foreground"
+                  style={{ fontFamily: "var(--font-body)" }}
+                >
+                  {title}
+                </p>
+                <p
+                  className="text-xs text-muted-foreground"
+                  style={{ fontFamily: "var(--font-body)" }}
+                >
+                  {desc}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* Motto */}
+          <p
+            className="text-xs font-bold tracking-[0.14em] uppercase"
+            style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}
+          >
+            No lethal approach · No chemical
+          </p>
+        </div>
+
+        {/* Right — form */}
+        <form onSubmit={handleSubmit} noValidate className="space-y-8">
+
+          {/* — Contact details — */}
+          <fieldset className="space-y-5">
+            <legend
+              className="text-xs font-bold tracking-[0.14em] uppercase pb-3 border-b border-border w-full mb-2"
+              style={{ color: "#6B6860", fontFamily: "var(--font-body)" }}
+            >
+              Contact details
+            </legend>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <Field label="Full name" required>
+                <input
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Sophie Tremblay"
+                  value={form.name}
+                  onChange={(e) => set("name", e.target.value)}
+                  className={inputClass}
+                  style={errors.name ? { borderColor: "#B8312F" } : {}}
+                />
+                {errors.name && (
+                  <p className="text-xs mt-1" style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}>
+                    {errors.name}
+                  </p>
+                )}
+              </Field>
+
+              <Field label="Email" required>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={form.email}
+                  onChange={(e) => set("email", e.target.value)}
+                  className={inputClass}
+                  style={errors.email ? { borderColor: "#B8312F" } : {}}
+                />
+                {errors.email && (
+                  <p className="text-xs mt-1" style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}>
+                    {errors.email}
+                  </p>
+                )}
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <Field label="Phone" hint="Optional — for scheduling confirmation">
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="+1 514 000 0000"
+                  value={form.phone}
+                  onChange={(e) => set("phone", e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+
+              <Field label="Property address" hint="Street and city is enough">
+                <input
+                  type="text"
+                  autoComplete="street-address"
+                  placeholder="123 Rue de la Montagne, Montréal"
+                  value={form.address}
+                  onChange={(e) => set("address", e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+          </fieldset>
+
+          {/* — Property type — */}
+          <fieldset className="space-y-4">
+            <legend
+              className="text-xs font-bold tracking-[0.14em] uppercase pb-3 border-b border-border w-full mb-2"
+              style={{ color: "#6B6860", fontFamily: "var(--font-body)" }}
+            >
+              Property type <span style={{ color: "#B8312F" }}>*</span>
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {PROPERTY_TYPES.map(({ value, label }) => {
+                const active = form.propertyType === value;
+                return (
+                  <label
+                    key={value}
+                    className={`flex items-center gap-3 px-4 py-3 border cursor-pointer transition-colors duration-150 ${
+                      active
+                        ? "border-foreground bg-card"
+                        : "border-border hover:border-foreground/40"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="propertyType"
+                      value={value}
+                      checked={active}
+                      onChange={() => set("propertyType", value)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`w-3 h-3 rounded-full border flex-shrink-0 transition-colors duration-150 ${
+                        active ? "bg-foreground border-foreground" : "border-muted-foreground"
+                      }`}
+                    />
+                    <span
+                      className={`text-sm ${active ? "font-semibold text-foreground" : "text-muted-foreground"}`}
+                      style={{ fontFamily: "var(--font-body)" }}
+                    >
+                      {label}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {errors.propertyType && (
+              <p className="text-xs" style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}>
+                {errors.propertyType}
+              </p>
+            )}
+          </fieldset>
+
+          {/* — Urgency — */}
+          <fieldset className="space-y-4">
+            <legend
+              className="text-xs font-bold tracking-[0.14em] uppercase pb-3 border-b border-border w-full mb-2"
+              style={{ color: "#6B6860", fontFamily: "var(--font-body)" }}
+            >
+              Situation <span style={{ color: "#B8312F" }}>*</span>
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {URGENCY_LEVELS.map(({ value, label, desc }) => {
+                const active = form.urgency === value;
+                return (
+                  <label
+                    key={value}
+                    className={`flex items-start gap-3 px-4 py-3 border cursor-pointer transition-colors duration-150 ${
+                      active
+                        ? "border-foreground bg-card"
+                        : "border-border hover:border-foreground/40"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="urgency"
+                      value={value}
+                      checked={active}
+                      onChange={() => set("urgency", value)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`mt-0.5 w-3 h-3 rounded-full border flex-shrink-0 transition-colors ${
+                        active ? "bg-foreground border-foreground" : "border-muted-foreground"
+                      }`}
+                    />
+                    <span style={{ fontFamily: "var(--font-body)" }}>
+                      <strong
+                        className={`block text-sm ${active ? "text-foreground font-semibold" : "text-foreground/80 font-medium"}`}
+                      >
+                        {label}
+                      </strong>
+                      <span className="text-xs text-muted-foreground">{desc}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {errors.urgency && (
+              <p className="text-xs" style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}>
+                {errors.urgency}
+              </p>
+            )}
+          </fieldset>
+
+          {/* — Message — */}
+          <Field
+            label="Additional context"
+            hint="Where did you notice signs? Any relevant building details, access constraints, or prior treatments."
+          >
+            <textarea
+              rows={5}
+              placeholder="e.g. Droppings found near the kitchen baseboard on the ground floor. Building is a 1960s triplex. Previous owner mentioned issues in the basement."
+              value={form.message}
+              onChange={(e) => set("message", e.target.value)}
+              className={`${inputClass} resize-none`}
+            />
+          </Field>
+
+          {/* — Consent — */}
+          <div>
+            <label className="flex items-start gap-3 cursor-pointer group">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={form.consent}
+                onClick={() => set("consent", !form.consent)}
+                className={`mt-0.5 w-4 h-4 border flex-shrink-0 flex items-center justify-center transition-colors duration-150 ${
+                  form.consent ? "bg-foreground border-foreground" : "border-border group-hover:border-foreground/40"
+                }`}
+              >
+                {form.consent && (
+                  <svg width="8" height="6" viewBox="0 0 8 6" fill="none">
+                    <path d="M1 3L3 5L7 1" stroke="#F5F3EF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </button>
+              <span
+                className="text-xs leading-relaxed text-muted-foreground"
+                style={{ fontFamily: "var(--font-body)" }}
+              >
+                I understand that Piper Cats uses{" "}
+                <strong className="text-foreground font-semibold">
+                  non-lethal, non-chemical methods only
+                </strong>
+                . If my situation requires a different approach, I expect to be told clearly before any
+                work begins. I consent to being contacted about my assessment request.
+              </span>
+            </label>
+            {errors.consent && (
+              <p className="text-xs mt-2 ml-7" style={{ color: "#B8312F", fontFamily: "var(--font-body)" }}>
+                {errors.consent}
+              </p>
+            )}
+          </div>
+
+          {/* — Submit — */}
+          <div className="flex items-center justify-between pt-4 border-t border-border">
+            <p
+              className="text-xs text-muted-foreground"
+              style={{ fontFamily: "var(--font-body)" }}
+            >
+              Response within{" "}
+              <strong className="text-foreground font-semibold">one business day.</strong>
+              <br />
+              No deposit required before assessment.
+            </p>
+            <button
+              type="submit"
+              className="flex items-center gap-2 px-8 py-3.5 bg-foreground text-background text-sm font-semibold tracking-wide hover:bg-accent transition-colors duration-200"
+              style={{ fontFamily: "var(--font-body)" }}
+            >
+              Send request
+              <Send size={14} />
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}

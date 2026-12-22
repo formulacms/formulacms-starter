@@ -1,4 +1,4 @@
-import { placeholderTarget as target, postCards } from "@/test-utils/menu-visibility"
+import { placeholderTarget as target, pageCards } from "@/test-utils/menu-visibility"
 import { describe, expect, test } from "vitest"
 import { decideMenu } from "./public-visibility"
 import { opensInNewTab } from "@/lib/menu/link-target"
@@ -25,7 +25,7 @@ const group = (): ResolvedPanelSection => ({
 const list = (): ResolvedPanelSection => ({
   id: "list",
   kind: "dynamicList",
-  source: { pageType: "post", limit: 2 },
+  source: { pageType: "page", limit: 2 },
   seeAll: { label: "See all", target },
 })
 const panelItem = (sections: ResolvedPanelSection[]): CanonicalResolvedNavItem => ({
@@ -143,7 +143,7 @@ const cases: Record<string, (locale: string) => Fixture> = {
         } as ResolvedPanelSection,
       ]),
     ],
-    cards: postCards({ pageId: "page", title: "Post", href: "/post" }),
+    cards: pageCards({ pageId: "page", title: "Post", href: "/post" }),
     decisions: [
       ["list", true, null],
       ["list:seeAll", false, "No address"],
@@ -357,7 +357,7 @@ test.each([
     const dynamic: Extract<ResolvedPanelSection, { kind: "dynamicList" }> = {
       id: "list",
       kind: "dynamicList",
-      source: { pageType: "post", limit: 2 },
+      source: { pageType: "page", limit: 2 },
       seeAll,
     }
     const child = { id: "child", label: "Child", target: live() }
@@ -402,7 +402,7 @@ test.each([
     const subject = subjects[kind]!
     subject.owner.target = { type: "internal" }
     const input = structuredClone(item)
-    const cards: MenuCardsBySource = postCards({ pageId: "post", title: "Post", href: "/post" })
+    const cards: MenuCardsBySource = pageCards({ pageId: "latest", title: "Post", href: "/post" })
     const result = decideMenu([item], cards)
       expect(result.items).toEqual([expected])
       expect(result.nodes.get(subject.id)).toMatchObject({

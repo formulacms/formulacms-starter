@@ -18,8 +18,8 @@ import { SYSTEM_OWNED_SHARED_FIELDS as CONTENT_TYPE_SYSTEM_OWNED_SHARED_FIELDS }
  *   editor-state slot).
  * - **Shared-owned:** descriptor `sharedFields` keys the system UX already
  *   owns. The generic panel skips them; they save through their existing
- *   paths (`pages.update` for the byline / tags / SEO; `pages.updateDraft`
- *   only writes what the descriptor localized bag covers).
+ *   paths (`pages.update` for SEO; `pages.updateDraft` only writes what the
+ *   descriptor localized bag covers).
  *
  * NOTE: `slug`, `status`, `expiresAt`, hierarchy fields, and the global
  * SEO block do not appear in any descriptor's `sharedFields` /
@@ -47,27 +47,8 @@ export const SYSTEM_OWNED_LOCALIZED_FIELDS: ReadonlySet<string> = new Set([
 
 /**
  * Shared descriptor keys the system UX already owns and therefore
- * excluded from the generic All-locales section.
- *
- * - `tags`: rendered by TagField / Internal Labels adapter (plan 029
- *   §Recommended editor seam).
- * - `authorIds`: rendered by the SettingsPanel's bespoke multi-select
- *   `RelationPicker` (plan 029 C10 task 14) with an accessibility label +
- *   explicit locale prop the generic `RelationWidget` doesn't currently
- *   thread (it resolves candidate titles from a hardcoded `.en` bag, not
- *   the active admin locale), AND with an `Id<"pages">[]` shape that
- *   differs from the primitive's stored `{ pageId }[]` bag. Plan 029
- *   Phase 3 §7 gates the swap on "only after the generic relation field
- *   has equivalent behavior" — it doesn't today, so this stays bespoke
- *   until a follow-up chunk brings the generic widget to locale parity.
- *
- *   NOTE: this key was `"authorId"` (singular) until the C10 schema
- *   rename to plural `authorIds` — the stale singular string silently
- *   stopped matching, so `authorIds` briefly leaked through the generic
- *   panel (duplicate UI) AND lost generic-panel edits at save (the
- *   bespoke `authorIds:` key in `use-page-save.ts` always wins the same
- *   object literal). Keep this string in lockstep with the descriptor
- *   field name.
+ * excluded from the generic All-locales section. Empty since 2026-12-02
+ * (see `convex/lib/contentTypes/fieldOwnership.ts`).
  */
 export const SYSTEM_OWNED_SHARED_FIELDS =
   CONTENT_TYPE_SYSTEM_OWNED_SHARED_FIELDS

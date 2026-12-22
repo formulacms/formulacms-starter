@@ -121,7 +121,11 @@ remaining flexible enough to respect strong design work.
 - Production code follows this repository's Next.js, React, and TypeScript
   conventions.
 - Styling uses Tailwind v4 utilities and the site design-system tokens.
-- Colors, type scale, section rhythm, and container roles bind to tokens first.
+- Colors, type scale, and container roles bind to tokens first.
+- The site's `globals.css` gives a block's outer `<section>` its space. Write a
+  padding or margin class on it only for a side whose space the design really
+  shows; a shown 0 counts (a full-width band writes `p-0`). If a side is not
+  shown, write nothing. Never invent a value. Use standard numeric utilities.
 - Standard controls use existing shared UI, shadcn components, or Radix
   primitives.
 - Icons use the existing icon approach, currently `lucide-react`, unless a
@@ -137,7 +141,7 @@ remaining flexible enough to respect strong design work.
 - Prefer semantic HTML over div-only structures.
 - Prefer mobile-first responsive Tailwind classes.
 - Prefer token utilities such as `text-display`, `text-heading`, `text-lead`,
-  `py-section`, `px-gutter`, `gap-stack`, `max-w-content`, `max-w-wide`,
+  `gap-stack`, `max-w-content`, `max-w-wide`,
   `bg-surface`, `bg-surface-2`, `text-on-surface`, `text-on-surface-muted`,
   `text-brand`, and `bg-brand`.
 - Prefer shadcn/Radix for buttons, inputs, checkboxes, dialogs, drawers, menus,
@@ -358,7 +362,7 @@ Use this decision table.
 | Tailwind classes | Layout, spacing, responsive clues | Tailwind v4 plus design-system tokens |
 | Raw CSS colors | Brand and surface intent | Token roles in `app/globals.css` |
 | Font sizes | Type hierarchy | `text-display`, `text-title`, `text-heading`, `text-lead`, etc. |
-| Pixel spacing | Visual rhythm | `py-section`, `px-gutter`, `gap-stack`, or local layout utilities |
+| Pixel spacing | Visual rhythm | `gap-stack` or local layout utilities; the outer `<section>` follows the outer-space rule above |
 | JavaScript animation | Motion intent | Existing `motion` package or CSS transitions |
 | Third-party component markup | Interaction intent | shadcn/Radix or existing shared UI |
 
@@ -431,8 +435,7 @@ Renderer decisions:
 - `text-indigo-300` -> `text-brand` or `text-on-surface-muted`
 - `text-5xl` -> `text-display`
 - `text-lg` -> `text-lead`
-- `px-6` -> `px-gutter`
-- `py-24 sm:py-32` -> `py-section`
+- `px-6 py-24 sm:py-32` on the outer `<section>` -> kept as shown (`px-6 py-24 sm:py-32`); a side the design does not show gets no class
 - `max-w-7xl` -> `max-w-wide`
 - Keep `lg:grid-cols-2`, `gap-12`, image placement, and rounded media geometry
 - Use shared button rendering instead of hand-coded anchors
@@ -472,7 +475,7 @@ Translation:
 | --- | --- | --- |
 | `#4f46e5` | Brand color signal | Use `bg-brand`; propose a brand token override if site-wide |
 | `white` | Foreground on brand | Use `text-brand-foreground` or `text-on-surface` |
-| `96px 24px` | Section rhythm and gutter | Use `py-section px-gutter` |
+| `96px 24px` | Outer section padding the design shows | Use `py-24 px-6`; write nothing for a side the design does not show |
 | `32px` radius | Large rounded treatment | Use existing radius utility or propose token if reused |
 | `48px` heading | Display heading | Use `text-display` |
 
@@ -480,7 +483,7 @@ Good implementation summary:
 
 ```md
 Mapped the CTA CSS to site tokens. The brand color becomes `bg-brand`, section
-padding becomes `py-section px-gutter`, and the heading uses `text-display`.
+padding becomes `py-24 px-6` (the design shows it), and the heading uses `text-display`.
 Kept a large radius locally because the design's pill-like band is part of the
 section geometry.
 ```
@@ -599,7 +602,7 @@ Assumptions:
 Implementation:
 - Create `testimonials-three-up`.
 - Use `quotes[]` with name, role, quote, avatar, and optional rating.
-- Use `max-w-wide`, `px-gutter`, `py-section`, `bg-surface`, and `text-heading`.
+- Use `max-w-wide`, `bg-surface`, and `text-heading`. The outer `<section>` gets no spacing class unless the design shows one.
 
 Needs review:
 - Confirm whether ratings are real data or decorative proof.
@@ -610,6 +613,13 @@ This is better than silently guessing. It keeps the work moving while surfacing
 the decisions that need human confirmation.
 
 ## Block-Specific Rules
+
+A block's look is decided in the block editor. With the same saved block,
+content, site design values, theme and width, the block editor, page preview
+and public site show the same sizes, spacing, colours and fonts. Editing marks
+must not move or resize it; a field being typed, the surrounding site header
+and footer, and unsaved changes in the block editor may differ. A page fills
+in content but never changes the block's look.
 
 formulacms blocks are code-first and typed.
 
@@ -867,6 +877,14 @@ Supported field kinds:
 
 ## Design System Rules
 
+Authors mark words; the block decides their appearance using CSS and design
+system values. The shared mark default is neutral. A block may style its own
+marked words; use existing semantic marks for another effect and require an ADR
+before adding another meaning-free mark. A block may set `--public-paragraph-gap`
+on its own wrapper. Do not allow free per-word colours,
+fonts, classes or HTML. Effects needing distinct content or JavaScript require
+a new block; client parts are added by hand after review.
+
 Each formulacms site has one design-system token layer. It lives in
 `app/globals.css` and defaults to shadcn Neutral values until the site owner
 overrides it.
@@ -878,7 +896,6 @@ Use tokens for:
 - Foreground and muted text.
 - Type hierarchy.
 - Section rhythm.
-- Gutters.
 - Stack gaps.
 - Container widths.
 - Radius scale.
@@ -895,6 +912,12 @@ Important distinction:
   be coherent across the site.
 
 ## Motion Rules
+
+Use progressive enhancement for scroll reveals and respect reduced-motion
+preferences. Moving content that starts automatically, lasts more than five
+seconds and appears alongside other content needs a pause, stop or hide control
+under WCAG 2.2.2 unless essential. JavaScript controls belong in a hand-added,
+reviewed client part, not generated public block code.
 
 Motion should help the interface, not decorate it randomly.
 

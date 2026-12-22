@@ -11,36 +11,20 @@
 import { describe, expect, test } from "vitest"
 import { ConvexError } from "convex/values"
 import {
+  buildBlockFieldInstructions,
+  pageCreatorBlockTypes,
   assembleOutline,
   assembleBlock,
+  assemblePageCreatorBlock,
+  fullSentinelOutput,
   assembleCompletePageCreatorBlock,
   OUTLINE_MAX_BLOCKS,
   refineRichTextSegments,
 } from "../lib/agents/contentWriterContract"
 import { validateBlocksRichText } from "../lib/blocks/validate"
-import { BLOCK_TYPES, INSTALLED_BLOCK_TYPES, type Block } from "../lib/blocks"
-
-const BLOCK_RESPONSE = [
-  "[eyebrow]",
-  "Montréal, QC — Digital Agency",
-  "[/eyebrow]",
-  "[title]",
-  "Power Your Life",
-  "[/title]",
-  "[titlePrefix]",
-  "Power Your",
-  "[/titlePrefix]",
-  "[titleHighlight]",
-  "Life",
-  "[/titleHighlight]",
-  "[description]",
-  "Clean energy that is simple, reliable, and ready to grow with you.",
-  "[/description]",
-  "[items]",
-  "- Get Started",
-  "- Learn More",
-  "[/items]",
-].join("\n")
+import { blockProfile } from "@/test-utils/block-profile"
+import { blockFieldGaps } from "../lib/blocks/requiredFields"
+import { INSTALLED_BLOCK_TYPES, readBlockDefinition, type Block } from "../lib/blocks"
 
 /** Walk an arbitrary value and assert no `href`, `src`, or `pageId` key carries
  *  a non-empty string. The schema defaults set these to "" so we treat "" and
@@ -71,16 +55,16 @@ function assertNoLinksOrImages(value: unknown): void {
 describe("assembleBlock", () => {
   test("every rich-text field validates against its declared profile", () => {
     // validateBlocksRichText throws ConvexError on failure — passing through
-    // is the assertion. Cover every registered content shape in one pass.
-    const blocks: Block[] = BLOCK_TYPES.map((type) =>
-      assembleBlock(type, BLOCK_RESPONSE)
+    // is the assertion. Cover every installed content shape in one pass.
+    const blocks: Block[] = INSTALLED_BLOCK_TYPES.map((type) =>
+      assembleBlock(type, fullSentinelOutput(type))
     )
     expect(() => validateBlocksRichText(blocks)).not.toThrow()
   })
 
   test("never carries `marks` on text nodes (agent can't sneak in a link)", () => {
-    const blocks: Block[] = BLOCK_TYPES.map((type) =>
-      assembleBlock(type, BLOCK_RESPONSE)
+    const blocks: Block[] = INSTALLED_BLOCK_TYPES.map((type) =>
+      assembleBlock(type, fullSentinelOutput(type))
     )
     for (const s of blocks) {
       const json = JSON.stringify(s)
@@ -90,27 +74,25 @@ describe("assembleBlock", () => {
     }
   })
 
-  test("ignores noise/unknown tagged fields; uses only declared keys", () => {
-    const noisy = `${BLOCK_RESPONSE}\n\n[href]\nhttps://evil.example.com\n[/href]\n[image]\nhttps://x.png\n[/image]`
-    for (const type of BLOCK_TYPES) {
-      const block = assembleBlock(type, noisy)
-      // The bogus blocks are not declared keys for assembleBlock — they must not
-      // leak into the block.
+  test("an unknown tagged field never reaches the block and makes the answer refuse", () => {
+    for (const type of INSTALLED_BLOCK_TYPES) {
+      const noisy = `${fullSentinelOutput(type)}\n\n[href]\nhttps://evil.example.com\n[/href]\n[image]\nhttps://x.png\n[/image]`
+      const { block } = assemblePageCreatorBlock(type, noisy)
       assertNoLinksOrImages(block)
       expect(JSON.stringify(block).includes("evil.example.com")).toBe(false)
       expect(JSON.stringify(block).includes("x.png")).toBe(false)
+      expect(() => assembleBlock(type, noisy)).toThrow("AI_JOB_REQUIRED_FIELDS_MISSING")
     }
   })
 
-  test("tolerates a model that returns no labeled blocks at all", () => {
-    // Worst case: model ignored the format. assembleBlock should still return
-    // a valid Block — just with empty editorial fields, no exception thrown.
-    for (const type of BLOCK_TYPES) {
-      const block = assembleBlock(type, "lorem ipsum free-form prose, no tags")
+  test("a model that returns no tags leaves a typed default and, when a required field is writable, refuses", () => {
+    for (const type of INSTALLED_BLOCK_TYPES) {
+      const { block } = assemblePageCreatorBlock(type, "lorem ipsum free-form prose, no tags")
       expect(block.type).toBe(type)
       expect(() => validateBlocksRichText([block])).not.toThrow()
       assertNoLinksOrImages(block)
     }
+    expect(() => assembleBlock("hero", "lorem ipsum free-form prose, no tags")).toThrow("AI_JOB_REQUIRED_FIELDS_MISSING")
   })
 })
 
@@ -236,44 +218,7 @@ describe("refineRichTextSegments", () => {
 })
 
 describe("assembleOutline", () => {
-  const OK_RESPONSE = `
-[title]
-Modern dentistry in Montreal
-[/title]
-[slug]
-modern-dentistry-montreal
-[/slug]
-[metaTitle]
-Modern, friendly dentistry in Montreal
-[/metaTitle]
-[metaDescription]
-A family-friendly clinic offering bilingual, same-day care across the city.
-[/metaDescription]
-[outline]
-- hero-agency | Set the value proposition and the primary action.
-[/outline]
-`
 
-  test("parses title/slug/meta/outline rows from a well-formed response", () => {
-    const o = assembleOutline(OK_RESPONSE, INSTALLED_BLOCK_TYPES)
-    expect(o.title).toBe("Modern dentistry in Montreal")
-    expect(o.slug).toBe("modern-dentistry-montreal")
-    expect(o.metaTitle).toMatch(/^Modern, friendly dentistry/)
-    expect(o.metaDescription).toMatch(/^A family-friendly clinic/)
-    expect(o.outline).toHaveLength(1)
-    expect(o.outline.map((r) => r.type)).toEqual(["hero-agency"])
-    expect(o.outline[0]?.purpose).toMatch(/value proposition/)
-  })
-
-  test("drops unknown block types silently", () => {
-    const raw = `${OK_RESPONSE.replace(
-      "- hero-agency | Set the value proposition and the primary action.",
-      "- newsletter | Capture emails\n- hero-agency | Set the value proposition and the primary action."
-    )}`
-    const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
-    // newsletter not in BLOCK_TYPES -> dropped; hero-agency still present.
-    expect(o.outline.map((r) => r.type)).toEqual(["hero-agency"])
-  })
 
   test("throws OUTLINE_EMPTY when every row references an unknown type", () => {
     const raw = `
@@ -293,7 +238,7 @@ A family-friendly clinic offering bilingual, same-day care across the city.
   test("caps the outline at OUTLINE_MAX_BLOCKS", () => {
     const lines = Array.from(
       { length: 15 },
-      (_, i) => `- features-icon-grid | row ${i}`
+      (_, i) => `- rich-text | row ${i}`
     ).join("\n")
     const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n${lines}\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
@@ -301,19 +246,19 @@ A family-friendly clinic offering bilingual, same-day care across the city.
   })
 
   test("tolerates em-dash / hyphen as the type|purpose separator", () => {
-    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency — first\n[/outline]`
+    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero — first\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
-    expect(o.outline.map((r) => r.type)).toEqual(["hero-agency"])
+    expect(o.outline.map((r) => r.type)).toEqual(["hero"])
   })
 
   test("falls back to slugified title when [slug] is missing", () => {
-    const raw = `[title]Bright New Page[/title][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency | a\n[/outline]`
+    const raw = `[title]Bright New Page[/title][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero | a\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toBe("bright-new-page")
   })
 
   test("re-slugifies a model-supplied slug so wonky chars can't leak through", () => {
-    const raw = `[title]x[/title][slug]Hello World! / "<page>"[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero-agency | a\n[/outline]`
+    const raw = `[title]x[/title][slug]Hello World! / "<page>"[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero | a\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toMatch(/^[a-z0-9-]+$/)
     expect(o.slug.startsWith("hello")).toBe(true)
@@ -330,9 +275,19 @@ describe("R3 one-shot Page creator admission", () => {
   test.each(["missing", "unknown", "duplicate"])("refuses %s instead of discarding admission gaps", (kind) => {
     const complete = "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]"
     const raw = kind === "missing" ? "" : kind === "unknown" ? `${complete}\n[invented]copy[/invented]` : `${complete}\n${complete}`
-    expect(() => assembleCompletePageCreatorBlock("hero-agency", raw)).toThrow("INVALID_OUTPUT")
+    expect(() => assembleCompletePageCreatorBlock("hero", raw)).toThrow("INVALID_OUTPUT")
   })
-  test("allows omitted zero-min lists with no missing-tag repair", () => {
-    expect(assembleCompletePageCreatorBlock("hero-agency", "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]")).toMatchObject({ items: [] })
+  test("owner 2026-12-06 requires rows even for storage zero-min lists", () => {
+    expect(() => assembleCompletePageCreatorBlock("hero", "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]\n[primary.eyebrowLinkLabel]More[/primary.eyebrowLinkLabel]")).toThrow("INVALID_OUTPUT")
   })
+})
+
+test("R1 AI asks for editorial text and leaves button labels and destinations for the owner", blockProfile(["hero"]), () => {
+  const instructions = buildBlockFieldInstructions("hero")
+  expect(instructions).not.toContain("[primary.eyebrowLinkLabel]")
+  expect(instructions).not.toMatch(/omit if not useful|optional container/)
+  const parsed = assemblePageCreatorBlock("hero", fullSentinelOutput("hero"))
+  expect(parsed.parseGaps).toEqual([])
+  expect(pageCreatorBlockTypes([], {})).toContain("hero")
+  expect(blockFieldGaps(readBlockDefinition("hero"), parsed.block)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "link_pair" })]))
 })

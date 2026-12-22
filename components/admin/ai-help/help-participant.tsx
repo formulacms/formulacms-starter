@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useQueries } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
@@ -12,6 +11,7 @@ import { api } from "@/convex/_generated/api"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
 import { reportContainedModuleFailure } from "@/lib/modules/containment"
 import { useModuleGate } from "../admin-module-state-provider"
+import { useResilientQuery } from "../use-resilient-query"
 import type { AdminCommand } from "../command-palette"
 import type {
   AdminAiHelpHostProps,
@@ -21,13 +21,6 @@ import { HelpChat, type HelpReadiness } from "./help-chat"
 
 // `status` is null while the AI module is off (the query reports it).
 type AiStatus = NonNullable<FunctionReturnType<typeof api.cms.aiSettings.status>>
-
-// useQueries memoizes its subscription on the request object's identity, so
-// each request is created once (see `ai-writing/page-jobs.tsx`).
-const STATUS_REQUEST = {
-  status: { query: api.cms.aiSettings.status, args: {} },
-}
-const NO_REQUEST = {}
 
 const NO_PARTICIPATION: AdminAiHelpHostResult = { command: null, panel: null }
 
@@ -63,9 +56,10 @@ export function HelpParticipant({
 }: AdminAiHelpHostProps) {
   const gate = useModuleGate("ai")
   const visible = gate.state === "on" || gate.state === "needs_setup"
-  const { status } = useQueries(visible ? STATUS_REQUEST : NO_REQUEST) as {
-    status?: AiStatus | Error | null
-  }
+  // Read through useResilientQuery like Settings › AI, so its "Try again"
+  // drops this subscription too and the Convex client runs the query again.
+  const statusQuery = useResilientQuery(api.cms.aiSettings.status, visible ? {} : "skip")
+  const status: AiStatus | Error | null | undefined = statusQuery.error ?? statusQuery.data
   const [open, setOpen] = useState(false)
   const router = useRouter()
   const t = useTranslations("help")

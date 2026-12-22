@@ -40,6 +40,7 @@ const manifest = JSON.parse(
   sharedRegistries: {
     id: string
     manifest: string
+    childManifest: string
     generated: string[]
     regenerate: string
     check: string
@@ -77,7 +78,7 @@ describe("engine.manifest.json", () => {
       []
     )
     expect(manifest.compatibility.note).toContain(
-      "Release 0.5.3 supports fresh installs only"
+      "Release 0.5.4 supports fresh installs only"
     )
     expect(manifest.compatibility.note).toContain(
       "Upgrades from schema version 3 or older are unsupported"
@@ -136,6 +137,7 @@ describe("engine.manifest.json", () => {
     expect(manifest.defaultRule.length).toBeGreaterThan(0)
     for (const registry of manifest.sharedRegistries) {
       expect(registry.id.length).toBeGreaterThan(0)
+      expect(registry.childManifest).toBe(`site/${registry.id}.manifest.json`)
       expect(registry.generated.length).toBeGreaterThan(0)
       expect(registry.regenerate.length).toBeGreaterThan(0)
       expect(registry.check.length).toBeGreaterThan(0)

@@ -23,7 +23,9 @@
       "title": "Something went wrong",
       "errorId": "Error ID: {digest}",
       "description": "An unexpected error occurred in the admin.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "partFailed": "This section could not load.",
+      "changesSafe": "Your changes are still here."
     },
     "archive": {
       "title": "Archive",
@@ -156,7 +158,6 @@
         "heading": "Heading",
         "name": "Name",
         "socials": "Social links",
-        "authorIds": "Authors",
         "tags": "Tags",
         "category": "Category",
         "featured": "Featured",
@@ -170,6 +171,8 @@
         "confirmTitle": "Archive {label}?",
         "confirmDescription": "It leaves the new-document picker. Existing documents keep rendering, updating, and resolving as relations. You can restore it anytime.",
         "archive": "Archive",
+        "lastTypeWarning": "After this, no content type can make new pages. Restore it to add pages again.",
+        "archiveAnyway": "Archive anyway",
         "restored": "Restored {label}",
         "archived": "Archived {label}",
         "updateFailed": "Could not update Content Type",
@@ -283,7 +286,16 @@
       "save": "Save",
       "bytes": "{value} B",
       "kilobytes": "{value} KB",
-      "megabytes": "{value} MB"
+      "megabytes": "{value} MB",
+      "kind": "Kind",
+      "image": "Image",
+      "icon": "Icon",
+      "warnJpeg": "JPEG icons have no transparent background. Use an SVG or PNG file.",
+      "warnSmall": "This PNG is {w} x {h} px. Icons look sharp from 96 x 96 px.",
+      "warnCode": "This SVG contains code: {parts}. formulacms keeps the file as uploaded.",
+      "scripts": "{count, plural, one {# script} other {# scripts}}",
+      "links": "{count, plural, one {# link} other {# links}}",
+      "join": "{scripts} and {links}"
     }
   },
   "setup": {
@@ -452,6 +464,7 @@
   },
   "sidebar": {
     "brand": "formulacms",
+    "navLabel": "Admin navigation",
     "nav": {
       "dashboard": "Dashboard",
       "content": "Content",
@@ -470,10 +483,6 @@
       "page": {
         "singular": "Page",
         "plural": "Pages"
-      },
-      "landing-page": {
-        "singular": "Landing page",
-        "plural": "Landing pages"
       }
     },
     "role": {
@@ -593,7 +602,7 @@
     "modules": {
       "moduleError": "{name} can’t be checked right now, so it stays hidden. Refresh the page to try again.",
       "title": "Modules",
-      "subtitle": "Review the parts of your site and choose which optional modules are available.",
+      "subtitle": "Review what your site includes and choose which optional modules are available.",
       "loading": "Loading module configuration…",
       "error": "Module configuration could not be loaded. Refresh and try again.",
       "inactive": "Inactive",
@@ -609,10 +618,9 @@
       "blockers": "Blockers",
       "requiredBlocker": "{name} is needed for the site and cannot be turned off.",
       "dependencyBlocker": "Turn on {relatedName} before turning on {name}.",
-      "dependantBlocker": "Turn off {relatedName} before turning off {name}.",
-      "redirectRulesBlocker": "Redirects can’t be turned off while {count, plural, one {# redirect is} other {# redirects are}} saved. Delete {count, plural, one {it} other {them}} on the Redirects page first. Nothing is deleted for you.",
-      "redirectRulesBlockerMore": "Redirects can’t be turned off while more than {count} redirects are saved. Delete them on the Redirects page first. Nothing is deleted for you.",
       "redirectRuleLocale": "{fromPath} (language: {locale})",
+      "aiJobWriteLink": "{title} · {action} · before {date}, {time}",
+      "aiJobTranslationLink": "{title} · {language} · {action} · before {date}, {time}",
       "languageAlwaysOn": "Every page and address has a language, so language support stays on.",
       "openLanguages": "Open Languages",
       "multilingualActiveBlocker": "Multilingual cannot be turned off while more than one language is active. Review each language first:",
@@ -624,7 +632,7 @@
       "items": {
         "system": {
           "name": "System",
-          "summary": "The basic parts that make the site work."
+          "summary": "The basic features that make the site work."
         },
         "owner-access": {
           "name": "Owner access",
@@ -710,7 +718,20 @@
         "close": "Close"
       },
       "preOneWarning": "May change before version 1.0.",
-      "previewBadge": "Preview"
+      "previewBadge": "Preview",
+      "cascadeNote": "Turns off too, because it needs {name}. To use it again, turn it back on here.",
+      "formOffNote": "Contact forms will no longer show on your site, and visitors can’t send messages. Messages you already received are kept.",
+      "inboxOffNote": "You can’t read contact messages while Inbox is off. They are kept.",
+      "emailOffNote": "Your site stops sending email. Your email settings are kept.",
+      "emailFormHint": "To keep the contact form without email alerts, turn off only SMTP or Resend.",
+      "redirectOffNote": "Old addresses will no longer redirect visitors.",
+      "redirectList": "The following old addresses will no longer redirect visitors:",
+      "redirectKept": "Your redirects are kept.",
+      "redirectMoreThan": "More than 1,000 redirects are saved.",
+      "moreItems": "and {count, plural, one {# more} other {# more}}",
+      "aiOffNote": "AI assistants stop, and so does any AI work in progress. A request already sent to your AI provider can still finish. If your key leaked, also delete it at your AI provider.",
+      "aiList": "The following AI results will be unavailable while AI is off. Each one is kept until its date:",
+      "aiMoreThan": "More than 100 results are waiting for review."
     },
     "languageLifecycle": {
       "title": "Public site updates",
@@ -892,7 +913,8 @@
         "conflictPage": "{path} (page)",
         "conflictFormerAddress": "{path} (former address)",
         "conflictRedirect": "{path} (redirect)",
-        "conflictMore": "and more"
+        "conflictMore": "and more",
+        "redirectOffHint": "To change a redirect, turn on Redirects in Settings › Modules first."
       },
       "remove": {
         "title": "Remove {support}?",
@@ -1052,7 +1074,7 @@
       "discardDrafts": "Stop and delete drafts",
       "keepGoing": "Keep going",
       "pagesHeading": "Pages",
-      "noPages": "No pages are part of this change.",
+      "noPages": "No pages are affected by this change.",
       "loadMore": "Show more",
       "carry": {
         "title": "Existing address decisions",
@@ -1151,9 +1173,19 @@
       "title": "Account",
       "subtitle": "Personal preferences for your admin session. These do not affect the public site.",
       "adminLanguage": "Admin language",
+      "timeZone": "Time zone",
+      "searchTimeZones": "Search time zones",
+      "noTimeZoneMatches": "No time zone matches.",
+      "clock": "Clock",
+      "clock24": "24-hour ({sample})",
+      "clock12": "12-hour ({sample})",
+      "dateFormat": "Date format",
+      "dateShort": "Short ({sample})",
+      "dateMedium": "Medium ({sample})",
+      "dateLong": "Long ({sample})",
+      "tabPreferences": "Preferences",
+      "tabPassword": "Password",
       "adminLanguageDescription": "The language used in this interface. Switch and the page reloads in your chosen language.",
-      "save": "Save preferences",
-      "updateFailed": "Failed to update language preference.",
       "changePassword": "Change password",
       "currentPassword": "Current password",
       "newPassword": "New password (min 10 chars)",
@@ -1687,23 +1719,19 @@
       "tasks": {
         "writing": {
           "title": "Writing assistant",
-          "summary": "Writes a whole new page from a short brief.",
-          "prompt": "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts."
+          "summary": "Writes a whole new page from a short brief."
         },
         "translation": {
           "title": "Translation assistant",
-          "summary": "Translates a whole page into a language that is still empty. You review it before saving.",
-          "prompt": "Translate faithfully into the target language. Keep the brand voice, product names and links. Never translate the site name."
+          "summary": "Translates a whole page into a language that is still empty. You review it before saving."
         },
         "help": {
           "title": "Help assistant",
-          "summary": "Answers questions about using your admin, with links to the right screen.",
-          "prompt": "Answer questions about this admin only. Link to the right screen. If you are not sure, say so."
+          "summary": "Answers questions about using your admin, with links to the right screen."
         },
         "pageCreator": {
           "title": "Page creator",
-          "summary": "Creates a draft page from a short brief. You review it before it is saved.",
-          "prompt": "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts."
+          "summary": "Creates a draft page from a short brief. You review it before it is saved."
         }
       },
       "blockCreator": {
@@ -1843,7 +1871,7 @@
         "keys": {
           "title": "Where your key is",
           "deployment": "Your deployment settings",
-          "deploymentNote": "Used by Page creator, Translation and Help.",
+          "deploymentNote": "Used by Page creator, Translation and Help. Required by the Block creator.",
           "local": "This computer (.env.local)",
           "localNote": "Used by the Block creator during local development.",
           "connected": "Connected",
@@ -2029,6 +2057,9 @@
     "editor": {
       "invalidAddress": "Invalid address — correct the marked fields to save.",
       "back": "Menus",
+      "preview": "Preview",
+      "light": "Light",
+      "dark": "Dark",
       "title": "Menu: {slug}",
       "description": "Choose the navigation items shown in the {slug} menu",
       "loadingAccess": "Loading menu access…",
@@ -2149,12 +2180,7 @@
       "listHeadingPlaceholder": "List heading (optional)",
       "contentType": "Content type",
       "contentTypeOptions": {
-        "author": "Authors",
-        "job": "Jobs",
-        "landingPage": "Landing pages",
-        "page": "Pages",
-        "post": "Posts",
-        "testimonial": "Testimonials"
+        "page": "Pages"
       },
       "itemLimit": "Item limit",
       "seeAllLink": "See-all link",
@@ -2289,14 +2315,19 @@
         "duplicate": "Duplicate"
       },
       "archiveDialog": {
-        "title": "Archive this page?",
-        "description": "This archives the page in every language.",
-        "menuLink": "This hides its link in your navigation menu."
+        "title": "Archive “{title}”?",
+        "description": "It will be archived in every language.",
+        "menus": "Its link is hidden from: {menus}.",
+        "usedBy": "{more, plural, =0 {Still used by: {pages}.} other {Still used by: {pages} and # more.}}",
+        "confirmAnyway": "Archive anyway"
       },
       "trashDialog": {
         "title": "Move “{title}” to trash?",
-        "confirm": "Move to trash"
+        "confirm": "Move to trash",
+        "menus": "It will also be removed from: {menus}."
       },
+      "pagesUnderIt": "{more, plural, =0 {The following pages will be unavailable: {pages}.} other {The following pages will be unavailable: {pages} and # more.}}",
+      "pagesUnderItTruncated": "The following pages will be unavailable: {pages} and more.",
       "toast": {
         "archived": "Page archived",
         "archiveFailed": "Archive failed",
@@ -2324,10 +2355,12 @@
       },
       "rowStatus": {
         "published": "Published",
+        "unavailable": "Unavailable",
         "draft": "Draft",
         "notTranslated": "Not translated",
         "archived": "Archived"
       },
+      "unavailableReason": "A page above it is not public.",
       "homePage": "Home page",
       "notTranslatedSuffix": "(not translated)",
       "noAddress": "No address yet",
@@ -2338,21 +2371,27 @@
         "title": "Unpublish this page?",
         "notFound": "This hides its link in your navigation menu.",
         "confirm": "Unpublish",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "titleLanguage": "Unpublish the {language} version?",
+        "othersPublished": "{count, plural, one {The {languages} version stays published.} other {The {languages} versions stay published.}}",
+        "noOtherPublished": "No other version is published. The page goes offline.",
+        "menuHidden": "Its link is hidden from the {language} menu."
       }
     },
     "newForm": {
       "validation": {
-        "titleRequired": "Give the new page a title."
+        "titleRequired": "Give the new page a title.",
+        "headingRequired": "Give the new page a heading."
       },
       "created": "Page created",
       "createFailed": "Failed to create page",
       "markdownImportFailed": "Could not save the imported body. Check the Markdown and your connection, then retry; if it is too large, split it into smaller pages.",
       "availabilityNotConfirmed": "Content Type availability is not confirmed yet.",
-      "createdFromMarkdown": "Page created from Markdown import",
+      "createdFromMarkdownInBlock": "Page created from Markdown import in a {block} block",
       "heading": "New {type}",
       "description": "Create a new {type}",
       "titleLabel": "Title",
+      "headingLabel": "Heading",
       "titlePlaceholder": "My new page",
       "availabilityLoading": "Content Type availability is still loading.",
       "unavailable": "This Content Type is unavailable for creation.",
@@ -2386,7 +2425,7 @@
         "planning": "Planning…",
         "planAgain": "Try planning again",
         "planFailed": "Planning failed",
-        "pageTitle": "Page title",
+        "pageTitle": "Heading",
         "metaTitle": "Meta title",
         "metaDescription": "Meta description",
         "sections": "Blocks",
@@ -2399,7 +2438,9 @@
         "addSection": "Add block",
         "back": "Back",
         "start": "Start",
-        "startFailed": "The job could not start. Try again."
+        "startFailed": "The job could not start. Try again.",
+        "startBlockModuleOff": "A block in this list belongs to a module that is off. Remove that block, or turn its module on in Settings › Modules.",
+        "startBlockModuleOffNamed": "Section {index} uses the {block} block, whose module is off. Remove that block, or turn its module on in Settings › Modules."
       },
       "job": {
         "running": "Running",
@@ -2425,7 +2466,11 @@
         "actionFailed": "Something went wrong. Try again.",
         "localRunning": "Runs on this computer with {tool}. Keep formulacms running until the job ends.",
         "localStopped": "Stopped: formulacms stopped running on this computer. Start it again, then choose Resume.",
-        "localResumeElsewhere": "This job runs with a local tool. Resume it in a browser on the computer that runs formulacms."
+        "localResumeElsewhere": "This job runs with a local tool. Resume it in a browser on the computer that runs formulacms.",
+        "reviewBefore": "Review before {date}, {time}. After that, these blocks are deleted.",
+        "resumeBefore": "Resume before {date}, {time}. After that, the saved blocks are deleted.",
+        "deletedOn": "On {date}, {time}, the saved blocks are deleted.",
+        "resumeNeedsKey": "Add an AI key in Settings › AI to resume this job."
       },
       "review": {
         "heading": "Blocks to review",
@@ -2457,7 +2502,10 @@
       "job": {
         "count": "{saved} of {total} segments",
         "unit": "Segment {number}",
-        "reviewTranslation": "Review translation"
+        "reviewTranslation": "Review translation",
+        "reviewBefore": "Review before {date}, {time}. After that, this translation is deleted.",
+        "resumeBefore": "Resume before {date}, {time}. After that, the saved translation is deleted.",
+        "deletedOn": "On {date}, {time}, the saved translation is deleted."
       },
       "review": {
         "heading": "Translation into {language}",
@@ -2487,9 +2535,6 @@
       "label": "Content type",
       "helpText": "Content type is fixed after creation. Duplicate to a new type instead.",
       "noPublicUrl": "no public URL"
-    },
-    "authorMember": {
-      "conflictCopyUnavailable": "Authors cannot be copied. Reload and merge the conflicting edits into this Author."
     }
   },
   "editor": {
@@ -2586,16 +2631,19 @@
       "internalPage": "Button {index} internal page",
       "selectPage": "Select page…",
       "externalPlaceholder": "https://…",
-      "externalUrl": "External URL",
+      "externalUrl": "Button {index} external URL",
+      "siteAddressHint": "This address opens on this site, exactly as typed. For a link that follows the page language, choose Internal.",
       "anchorPlaceholder": "#section",
-      "anchorTarget": "Anchor target",
+      "anchorTarget": "Button {index} anchor target",
       "changeMedia": "Change media",
       "chooseMedia": "Choose media",
       "newTab": "New tab",
       "noFollow": "No follow",
       "sponsored": "Sponsored",
       "ugc": "UGC",
-      "showIcon": "Show icon",
+      "position": "Position",
+      "left": "Left",
+      "right": "Right",
       "icon": "Icon",
       "variants": {
         "primary": "Primary",
@@ -2632,6 +2680,26 @@
     "mediaPicker": {
       "title": "Select media"
     },
+    "iconField": {
+      "title": "Choose an icon",
+      "searchPlaceholder": "Search icons…",
+      "searchLabel": "Search icons",
+      "systemIcons": "System icons",
+      "myIcons": "My icons",
+      "myEmpty": "No icons yet.",
+      "addFromMedia": "Add an icon from the Media library",
+      "mediaTitle": "Media library",
+      "selected": "Selected icon",
+      "ownColours": "This icon keeps its own colours. Check it in light and dark mode.",
+      "none": "No icon",
+      "choose": "Choose icon",
+      "change": "Change",
+      "remove": "Remove",
+      "count": "{count, plural, one {# icon} other {# icons}}",
+      "noMatch": "No icons match \"{query}\".",
+      "tileSelected": "{name}, selected",
+      "groupSocial": "Social logos"
+    },
     "mediaBrowser": {
       "uploaded": "{count, plural, one {Uploaded # file} other {Uploaded # files}}",
       "uploadFailed": "Upload failed",
@@ -2659,7 +2727,14 @@
       "loading": "Loading…",
       "noSearchMatches": "No media matches your search.",
       "empty": "No media yet — upload, paste, or drop images to get started.",
-      "loadMore": "Load more"
+      "loadMore": "Load more",
+      "all": "All",
+      "images": "Images",
+      "icons": "Icons",
+      "iconBadge": "Icon",
+      "noIcons": "No icons in the library yet.",
+      "anyway": "Upload anyway",
+      "another": "Choose another file"
     },
     "imageTransform": {
       "focalPoint": "Focal point",
@@ -2723,7 +2798,9 @@
         "reviewLocale": "Review {locale} content",
         "openLocale": "Open {locale}",
         "addHeading": "Add heading",
-        "goToField": "Go to field: {label}"
+        "goToField": "Go to field: {label}",
+        "addAddress": "Add URL identifier",
+        "editText": "Edit text"
       }
     },
     "prePublish": {
@@ -2741,7 +2818,7 @@
         "absentLanguageTranslate": "This page has no {locale} version yet. Write it here, or translate it from {source}.",
         "missingRequiredField": "{scope}{contentType} is missing required {field}.",
         "missingBody": "Add at least one enabled content block for {locale} — this content type requires body content before publishing.",
-        "missingBlockField": "{scope}{blockType} is missing required {field}.",
+        "missingBlockField": "{scope}{blockType} — fill in {field} before publishing.",
         "missingBlockImage": "{scope}{blockType} is missing a required image.",
         "missingBlockLinkPair": "{scope}{blockType}: the button or link needs both a label and a destination.",
         "missingImageInField": "{scope}{context} is missing a required image in {field}.",
@@ -2761,9 +2838,15 @@
         "untitled": "Untitled",
         "locale": "the selected language",
         "openerNotFirst": "The opening section is out of order.",
+        "h1Missing": "{locale} has no H1. Choose H1 for one heading in the text toolbar.",
+        "h1Multiple": "{locale} has {count} H1 headings. Keep H1 on one heading.",
         "missingHeading": "Add a heading for {locale} before publishing.",
         "missingResolvedBlockField": "{label} is required.",
-        "missingResolvedBlockImage": "{label}: replace the placeholder image."
+        "missingResolvedBlockImage": "{label}: add an image.",
+        "sampleLink": "{scope}{blockType} still links to a sample address (such as example.com). Replace it with your own link.",
+        "sampleLinkResolved": "{label} still links to a sample address (such as example.com). Replace it with your own link.",
+        "missingAddress": "Add a URL identifier in Settings.",
+        "placeholderImage": "{label}: still the grey placeholder image."
       },
       "goToField": "Go to field",
       "blockedReason": "Can’t publish: {reason}{count, plural, =0 {} one { and # more} other { and # more}}."
@@ -2789,25 +2872,13 @@
     "settings": {
       "heading": "Page settings",
       "title": "Heading",
-      "internalIdentifier": "— Internal identifier, never public",
       "titlePlaceholder": "Heading",
       "slug": "URL identifier",
-      "saved": "Saved",
-      "notSaved": "Not saved",
-      "slugLinkedHint": "Auto-generated from title. Edit to override.",
-      "defaultSlugHint": "The last part of this page’s address. Clear it to link it to the title again.",
-      "localizedSlugHint": "URL for the {locale} version. Clear to reuse the default-locale slug.",
-      "savedSlug": "{locale} URL segment: /{slug}",
-      "unsavedSlug": "Not saved yet — click Save to use /{slug} as the {locale} URL segment.",
-      "defaultLocaleSlug": "Uses the default-locale slug (/{slug}). Translate the title or enter a different slug to localize this URL.",
+      "url": "URL",
+      "notPublished": "(not published)",
       "parentPage": "Parent page",
       "noParent": "No parent (root page)",
       "parentHint": "Nest this page under another. Used for breadcrumbs and URL hierarchy.",
-      "authors": "Authors",
-      "postByline": "Post byline",
-      "authorsHint": "Byline shown on the published post. The first author is the lead — reorder with the arrows to change who's named first. Only published authors expose a public link; drafts still appear here for editorial pairing.",
-      "tags": "Tags",
-      "tagsHint": "Curation labels (e.g. <code>featured</code>). Shared with media; referenced by relation-field filters.",
       "status": "Status",
       "created": "Created: {date}",
       "updated": "Updated: {date}",
@@ -2875,6 +2946,8 @@
       "pageHeading": "Heading",
       "empty": "Add a content block to start building the page preview.",
       "editField": "Edit {label}",
+      "requiredField": "Required: {field}",
+      "requiredFieldDescription": "{field} is required and still empty.",
       "editListField": "Edit {label} {index}",
       "editPageHeading": "Edit page heading",
       "inlineEdit": "Inline edit {label}",
@@ -2898,7 +2971,6 @@
         "label": "Preview zoom",
         "fit": "Fit"
       },
-      "saved": "Saved",
       "frameLoading": "Preparing the page preview…",
       "frameUnavailable": "The page preview is unavailable. Your content remains accessible in the form.",
       "frameUnsupported": "The live preview is not available for this content right now. You can keep editing in the form.",
@@ -2906,6 +2978,7 @@
     },
     "blockBuilder": {
       "drag": "Drag section",
+      "formModuleOff": "Form module is off",
       "openerDuplicate": "This page already has an opening section.",
       "openerPinned": "The opening section must stay first.",
       "openerUnsupported": "This content has no page Heading.",
@@ -2926,6 +2999,7 @@
       "remove": "Remove block",
       "chooseType": "Choose content to add",
       "cancel": "Cancel",
+      "registrationPending": "The new block is still being registered; try again shortly or restart the development server.",
       "checkingTypes": "Checking available block types…",
       "typesUnavailable": "Block types couldn't be checked. Adding is unavailable until we can confirm which types are active.",
       "sample": "Add example",
@@ -2994,6 +3068,7 @@
     },
     "fields": {
       "genericField": "field",
+      "required": "required",
       "replace": {
         "namedTitle": "Replace the {label} field?",
         "title": "Replace this field?",
@@ -3040,6 +3115,7 @@
         },
         "externalPlaceholder": "https://example.com",
         "externalLabel": "{label} external URL",
+        "siteAddressHint": "This address opens on this site, exactly as typed. For a link that follows the page language, choose Internal.",
         "anchorPlaceholder": "#section",
         "anchorLabel": "{label} anchor",
         "changeMedia": "Change media",
@@ -3087,6 +3163,8 @@
         "undo": "Undo",
         "redo": "Redo",
         "paragraph": "Paragraph",
+        "paragraphStyle": "Paragraph style",
+        "h1": "H1",
         "withShortcut": "{action} ({shortcut})",
         "bold": "Bold",
         "italic": "Italic",
@@ -3309,8 +3387,6 @@
       },
       "previewAfterLanguageSwitch": "You can preview the {locale} version after your site switches language.",
       "trash": {
-        "title": "Move “{title}” to trash?",
-        "action": "Move to trash",
         "moved": "Moved to trash",
         "failed": "Delete failed",
         "menuReference": "This page is still used in a live menu. Remove the menu link, then try again.",
@@ -3368,7 +3444,6 @@
         "saveFirst": "Nothing to publish — save your edits first"
       },
       "publishUnpublished": "Publish your unpublished changes",
-      "publishChanges": "Publish changes",
       "publish": "Publish",
       "tabs": {
         "content": "Content",
@@ -3409,12 +3484,14 @@
         "referenceLimit": "This page has too many linked items to publish. Remove some links or related pages, then try again.",
         "imageMissing": "An image on this page was deleted from the media library. Remove or replace it, then try again.",
         "imageInTrash": "This image is in the Trash. Restore it from the Trash, or choose another image. ({code})",
+        "iconUnknown": "An icon on this page is not in the icon list. Choose another icon, then try again.",
         "translationOff": "Not shown on the site: translation is off for {type}."
       },
       "recoveryDiscarded": "Recovered draft discarded",
       "contentTypeChangeUnavailable": "You can't change the content type of this page yet",
       "saved": "Saved",
       "changedElsewhere": "This page changed elsewhere",
+      "publishChangedElsewhere": "This page changed elsewhere. Publish again.",
       "saveFailed": "This page couldn't be saved. Try again.",
       "saveBeforePublish": "Your latest changes aren't saved yet. Save, then publish again.",
       "published": "Page published",
@@ -3429,9 +3506,10 @@
       "restoredToDraft": "“{title}” restored as draft",
       "restoreFailed": "This page couldn't be restored. Try again.",
       "finishTextInput": "Finish the current text input before saving.",
-      "titleRequired": "Give the page a heading before saving.",
+      "titleRequired": "Give the page a heading before publishing.",
+      "plainTitleRequired": "Give it a title before publishing.",
       "slugRequired": "Give the page an address before saving.",
-      "resolveRecovery": "Restore or discard the recovered draft before saving or publishing.",
+      "resolveRecovery": "Restore or discard the recovered draft to continue.",
       "homeArchiveRefused": "The home page stays published. It can’t be unpublished, archived or moved to trash."
     },
     "linkPagePicker": {
@@ -3463,25 +3541,46 @@
     }
   },
   "blocks": {
-    "modelFieldOrder": "Field order",
-    "modelSnapshotUpdated": "The preview snapshot is up to date.",
-    "modelSnapshotFailed": "The preview snapshot could not be refreshed. Retry the snapshot.",
-    "modelSavedSnapshotPending": "The model was saved. Its preview snapshot is being refreshed.",
-    "modelSavedSnapshotInvalidated": "The model was saved. The source changed before its preview snapshot finished, so that capture was discarded. Retry the snapshot for the current model.",
-    "manualModelTitle": "Manual model review",
-    "manualModelDescription": "Review a developer-authored block spec for this Block Type. Review does not save changes; Apply checks current source and stored content before writing the model.",
-    "manualModelInput": "Block spec JSON",
-    "manualModelReview": "Review model JSON",
-    "manualModelReset": "Reset to current model",
-    "manualModelReviewing": "Checking the model for review…",
-    "manualModelReviewed": "Review the model changes, then Apply to save them.",
-    "manualModelDraft": "Manual model draft",
-    "manualModelWrongType": "This model belongs to a different Block Type. Review an update for the current Type. Your input has been kept.",
-    "manualModelInvalid": "This JSON does not match the supported block spec contract. Correct it and review again. Your input has been kept.",
-    "manualModelReviewFailed": "The model could not be reviewed. Check your owner access and try again. Your input has been kept.",
-    "modelProposalStale": "This proposal is out of date. Refresh the model and review a new request. Your current work has been kept.",
-    "modelProposalDiscarded": "The proposal was discarded. Generation may still finish, but its result will be ignored. Your current work has been kept.",
-    "modelProposalDiscard": "Discard proposal",
+    "nameReserved": "The name “{name}” was used by a block on your pages. Choose another name.",
+    "nameUnverified": "Could not check whether “{name}” was used before. Check your connection and sign-in, then try again.",
+    "corners": {
+      "title": "Rounded corners",
+      "all": "All corners linked",
+      "none": "Unlinked corners",
+      "rounded-tl": "Top left corner",
+      "rounded-tr": "Top right corner",
+      "rounded-bl": "Bottom left corner",
+      "rounded-br": "Bottom right corner"
+    },
+    "admission": {
+      "unnamed-list": "This list has no field name. Move it into a named list field in the block.",
+      "heading-tag": "This field sets the heading tag directly. Use a rich text heading instead.",
+      "title-role": "This title has no valid role. Mark it as a block title or a list item title.",
+      "opener-title": "This opening block has its own title. Use the page heading instead.",
+      "parent-missing": "This text needs a parent title. Choose a title field in this block.",
+      "parent-page": "Only body text in an opening block can use the page heading as its parent. Choose a title in this block.",
+      "outline-parent": "The parent title is missing. Choose an existing title.",
+      "outline-item": "This title refers outside its list item. Choose a parent title in the same item.",
+      "outline-cycle": "These titles refer back to each other. Change one parent title to break the loop.",
+      "outline-overflow": "The headings go too deep. Move a nested heading up a level.",
+      "parent-invalid": "This text needs a parent title. Choose a title field in this block.",
+      "rename": "Fix the block before renaming it."
+    },
+    "headingWarnings": {
+      "count": "Use exactly one heading 1 on the page.",
+      "order": "The headings skip a level. Use consecutive levels when adding subheadings."
+    },
+    "selectedTextTooLong": "The selected text is too long. Select less text.",
+    "write": {
+      "place": "Blocks can't be changed: the file .formulacms/place.json is missing or damaged. To restore it, run git checkout -- .formulacms/place.json.",
+      "busyToday": "Another block change started at {time} and is still running. Try again when it ends.",
+      "busyEarlier": "Another block change started on {date} and is still running. Try again when it ends.",
+      "pending": "A change to the block {block} stopped before the end. To undo it, run pnpm blocks:recover.",
+      "origin": "The block {block} in {file} does not say where it comes from. Add \"origin\": \"system\" or \"origin\": \"user\" to its entry, then run pnpm check:factories.",
+      "recovered": "The block {block} was restored to its state of {date}.",
+      "kept": "Files changed after that were kept: {list}.",
+      "more": " and {count, plural, one {# more} other {# more}}"
+    },
     "editor": {
       "addBlock": "Add block",
       "noBlocks": "No blocks yet — add one to get started",
@@ -3528,6 +3627,22 @@
       "reference": "Original design",
       "referenceDescription": "Original design image saved when this Block Type was created.",
       "referenceAlt": "Original design for {label}",
+      "duplicate": {
+        "trigger": "Duplicate",
+        "title": "Duplicate block",
+        "description": "Give the new block a name.",
+        "name": "Block name",
+        "cancel": "Cancel",
+        "empty": "Enter a block name.",
+        "nameRefusal": "{field}",
+        "taken": "This name is already used. Choose another name.",
+        "invalid": "Choose a different name of up to 80 characters. Start each word with a letter and use English letters, digits, spaces or hyphens.",
+        "source": "The block “{type}” cannot be duplicated.",
+        "presentation": "The presentation of “{type}” cannot be copied.",
+        "stale": "This block changed. Reload it before duplicating.",
+        "failed": "Could not duplicate this block. Check your access and try again.",
+        "field": "The field “{field}” in “{type}” cannot be copied."
+      },
       "turnOnAi": "Turn on AI"
     },
     "lifecycle": {
@@ -3604,6 +3719,10 @@
       "locales": "Languages used by the Pages shown: {locales}"
     },
     "design": {
+      "looks": {
+        "sparse": "Optional fields empty",
+        "assistant": "As the assistant writes it"
+      },
       "chooseImage": "Choose an image file.",
       "smallerImage": "Use a smaller image ({max} max).",
       "readFailed": "Could not read that image.",
@@ -3665,6 +3784,7 @@
       "readiness": {
         "title": "Block creator",
         "status": "Finish setup: its connection is not set up",
+        "statusOff": "Turn on AI to use this tab",
         "action": "Finish setup"
       },
       "tabBound": "Keep this tab open until your block is created. If you close or reload it, the proposal is lost.",
@@ -3700,20 +3820,63 @@
         "upload": "Upload"
       },
       "code": {
-        "description": "Paste the design's real HTML or JSX/TSX. The field model and renderer are derived from its structure and its classes are translated into design-system tokens. A screenshot is an optional visual cross-check — markup alone yields high fidelity.",
-        "uploadLabel": "Upload design snapshot",
-        "markupLabel": "Markup",
-        "markupPlaceholderHtml": "<section class=\"py-24\">…</section>",
-        "markupPlaceholderTsx": "export function Section() {\n  return <section className=\"py-24\">…</section>\n}",
-        "namePlaceholder": "e.g. Features grid",
-        "optionalSnapshot": "Optional snapshot (visual cross-check)",
-        "replaceImage": "Replace image",
-        "addImage": "Add image",
-        "previewAlt": "Optional cross-check snapshot"
+        "title": "Create block from HTML",
+        "paste": "Paste",
+        "shortcut": "Press Ctrl+V or Cmd+V in the box.",
+        "create": "Create",
+        "edit": "Edit code",
+        "markupLabel": "Code",
+        "name": "Block name",
+        "preview": "Preview",
+        "cancel": "Cancel",
+        "warnings": "Warnings",
+        "partNotCopied": "This part of the section could not be copied.",
+        "imageAddressNotCopied": "The image address was not copied. Choose an image on the page.",
+        "refused": "Create will refuse this block. {reason}",
+        "diagnostic": "{detail}",
+        "referenceExists": "A source reference already exists at {path}.",
+        "missingPasted": "As pasted — {className} uses {name} but the block's style values do not set it",
+        "missingSite": "Site styles — {className} uses {name} but the block's style values do not set it",
+        "checkFailed": "The block could not be checked.",
+        "checkName": "Check the block name.",
+        "labelLimit": "Invalid block operation: label must be {limit} characters or less",
+        "nameLimit": "Invalid block operation: code name must be {limit} characters or less",
+        "pasteLimit": "This section is too large to send to the server. Paste a smaller section.",
+        "reactNotSupported": "JSX and TSX conversion is not supported yet.",
+        "syntax": "Check the syntax of this section before creating the block.",
+        "cannotAdapt": "This section could not be adapted. Paste a static section with text or images.",
+        "emptyLabel": "Invalid BlockSpec: label must be a non-empty string",
+        "invalidType": "Invalid BlockSpec: type must be kebab-case",
+        "protectedBlock": "Block \"{name}\" cannot be changed: its files belong to formulacms.",
+        "registered": "Block \"{name}\" is already registered.",
+        "descriptorExists": "Descriptor already exists: {path}",
+        "rendererExists": "Renderer already exists: {path}",
+        "styleExists": "Style file already exists: {path}",
+        "titleLineBreaks": "Titles use one line. Line breaks in this heading will be lost.",
+        "nestedList": "From code can't convert nested lists.",
+        "mixedList": "From code can't convert a list whose items have different structures. Split it into separate lists.",
+        "dynamicClass": "A CSS class depends on a value in the code and could not be copied.",
+        "outOfFlow": "The outer element of this section is fixed or absolute, so the block would have no height. Remove that position and paste again.",
+        "mostlyForm": "This section is mostly a form. From code cannot make forms yet.",
+        "formField": "This section has a form field. From code cannot make forms yet.",
+        "tooLargeToPublish": "This section has too much text for one page: a page that contains it could never be published. Paste a smaller section.",
+        "summaryForm": "The form in this section was left out. Blocks made from code cannot contain forms.",
+        "summaryHidden": "A hidden part of this section (a menu, dialog or closed panel) was left out.",
+        "summaryListIcons": "Copying icons in list items is not supported yet.",
+        "summaryCard": "A card that was one big link is now a plain card.",
+        "light": "Light",
+        "dark": "Dark",
+        "failed": "Could not convert this code."
       },
       "designWidth": {
         "pixelWidth": "This image is {width} pixels wide.",
         "hint": "Enter the browser width it was designed for. A design exported at 2× from a 1440px layout is 2880 pixels wide, so the answer is 1440."
+      },
+      "codePreview": {
+        "viewLabel": "{view} · {width} px",
+        "desktop": "Desktop",
+        "mobile": "Mobile",
+        "preview": "Preview"
       },
       "status": {
         "runningAuthor": "Running block author...",
@@ -3729,13 +3892,13 @@
         "chooseImage": "Choose an image file.",
         "smallerScreenshot": "Use a smaller screenshot ({size} max).",
         "describeFirst": "Describe the block first.",
-        "addSnapshotFirst": "Add a snapshot image first.",
-        "pasteMarkupFirst": "Paste the design's HTML or TSX first."
+        "addSnapshotFirst": "Add a snapshot image first."
       },
       "errors": {
         "proposalFailed": "Block proposal failed",
         "defaultLayoutFailed": "Default layout creation failed",
-        "rendererFailedWithoutError": "Renderer generation failed without an error."
+        "noLayout": "The AI returned no layout for this block. Review the request, try the layout again, or create with the default layout.",
+        "rendererFailedWithoutError": "The AI could not create a layout for this block. Review the request, try the layout again, or create with the default layout."
       },
       "toast": {
         "created": "Created {label}",
@@ -3771,8 +3934,8 @@
         "title": "Created {label}",
         "defaultLayout": "This Block Type was created with the default layout and needs renderer work in the block simulator.",
         "followUp": "Renderer follow-up is needed for: <mono>{fields}</mono>.",
-        "next": "Review the content model, then tune the real renderer in the block simulator.",
-        "reviewModel": "Review content model",
+        "heading": "heading",
+        "paragraph": "paragraph",
         "tune": "Tune renderer in the block simulator"
       },
       "decomposition": {
@@ -3804,9 +3967,11 @@
     }
   },
   "caughtErrors": {
+    "siteTimezoneRequired": "Finish setup first.",
     "aiJobRequiredFieldsMissing": "{code, select, list_overflow {The AI wrote more items than {block} allows. Untick this block or run Page creator again.} other {Some sections are missing required text. Untick them or try again.}}",
     "aiModelUnavailable": "This model is no longer available.",
     "aiBlockArchived": "A section uses an archived block. Choose another block for that section, or restore the block in Blocks.",
+    "aiBlockModuleOff": "A section uses a block whose module is off. Untick that section, or turn the module on in Settings › Modules.",
     "pageLocaleDraftRequired": "This language has no saved content to copy. Open a language with saved content, save the page, then duplicate it. ({code})",
     "pageCopySourceMissing": "The source page no longer exists. Refresh the Content list and choose an existing page. ({code})",
     "pageCopyLifecycleStale": "The page is no longer active or changed elsewhere. Refresh the Content list and restore the page if needed before duplicating it. ({code})",
@@ -3831,7 +3996,7 @@
     "copyBlockUnavailable": "The page contains a block or display option that is unavailable. Ask your developer to restore it, or replace the affected blocks and save before duplicating. ({code})",
     "copyContentInvalid": "The page contains content that cannot be copied. Open and save the source page; if this persists, ask your developer to repair its content. ({code})",
     "pageCopyLimit": "All 99 copy names are taken. Rename the source page or an existing copy, then try again. (PAGE_COPY_LIMIT)",
-    "pageCopyTypeUnsupported": "Only pages and landing pages can be duplicated. Choose one of those content types. (PAGE_COPY_TYPE_UNSUPPORTED)",
+    "pageCopyTypeUnsupported": "This content type can’t be duplicated. Create a new entry instead. (PAGE_COPY_TYPE_UNSUPPORTED)",
     "pageParentUnavailable": "The parent page is no longer available. Restore the parent or move the source page under an active parent before duplicating it. (PAGE_PARENT_UNAVAILABLE)",
     "pageAddressLookupLimit": "This site has too many unpublished pages to check this address. Publish or delete some drafts, then try again. (PAGE_ADDRESS_LOOKUP_LIMIT)",
     "slugTaken": "This address is already used. Choose another.",
@@ -3888,26 +4053,16 @@
   "contentDefaults": {
     "button": "Button",
     "menuItem": "Menu item",
-    "recentPosts": "Recent posts",
     "seeAll": "See all",
     "importedPage": "Imported page",
     "recoveredDraft": "Recovered draft"
   },
   "metadata": {
+    "rowField": "{field} {index}",
+    "buttonRow": "Button {index}",
     "fields": {
       "heading": "Heading",
       "title": "Title",
-      "body": "Body",
-      "eyebrow": "Eyebrow",
-      "description": "Description",
-      "eyebrowLinkLabel": "Eyebrow Link Label",
-      "eyebrowLink": "Eyebrow Link",
-      "image": "Image",
-      "question": "Question",
-      "answer": "Answer",
-      "icon": "Icon",
-      "label": "Label",
-      "link": "Link",
       "name": "Name",
       "socials": "Socials",
       "platform": "Platform",
@@ -3915,67 +4070,12 @@
       "roleTitle": "Role Title",
       "category": "Category",
       "featured": "Featured",
-      "promoteToFront": "Promote To Front",
-      "items": "Items",
-      "privacyNote": "Privacy note",
-      "value": "Contact detail",
-      "successTitle": "Success heading",
-      "successDescription": "Success message",
-      "formTitle": "Form heading",
-      "formDescription": "Form description",
-      "nameLabel": "Name field label",
-      "namePlaceholder": "Name field placeholder",
-      "nameError": "Name field error",
-      "emailLabel": "Email field label",
-      "emailPlaceholder": "Email field placeholder",
-      "emailError": "Email field error",
-      "messageLabel": "Message field label",
-      "messagePlaceholder": "Message field placeholder",
-      "messageError": "Message field error",
-      "formError": "Form error",
-      "unavailableError": "Form unavailable message",
-      "throttledError": "Too many messages error",
-      "networkError": "Connection error",
-      "submitLabel": "Send button label",
-      "submittingLabel": "Sending button label"
+      "promoteToFront": "Promote To Front"
     },
     "hints": {
       "fullName": "Full name",
-      "faqQuestion": "How does your pricing work?",
-      "featuresEyebrow": "Features",
-      "agencyEyebrow": "MONTRÉAL, QC — DIGITAL AGENCY",
       "hiringEyebrow": "We're hiring!",
       "hiringLink": "Join our remote team"
-    },
-    "blocks": {
-      "cta-band": {
-        "label": "CTA Band",
-        "description": "A full-width branded call-to-action band with a heading, optional body copy, and up to two CTA buttons."
-      },
-      "faq-simple": {
-        "label": "FAQ Simple",
-        "description": "Questions visitors can open to see the answers."
-      },
-      "features-icon-grid": {
-        "label": "Features Icon Grid",
-        "description": "Show key benefits in a grid, with optional icons."
-      },
-      "hero-agency": {
-        "label": "Hero Agency",
-        "description": "A large opening message with supporting text and links."
-      },
-      "hero-with-image": {
-        "label": "Hero with Image",
-        "description": "Introduce your page with a headline, image and buttons."
-      },
-      "rich-text-body": {
-        "label": "Rich Text Body",
-        "description": "Write text with headings, lists and links."
-      },
-      "contact-form": {
-        "label": "Contact Form",
-        "description": "Contact details and a form for visitor messages."
-      }
     },
     "groups": {
       "heroes": "Heroes",
@@ -3997,7 +4097,6 @@
     "notifications": "Notifications",
     "closeToast": "Close toast",
     "textFormatting": "Text formatting",
-    "appearanceReview": "Appearance review",
     "close": "Close"
   },
   "development": {
@@ -4006,6 +4105,14 @@
     "label": "Development instance"
   },
   "pageAddress": {
+    "moveLimit": "{count} child pages would move in {language}. You can move up to 100 at a time. Move some child pages under another parent first, then publish again.",
+    "moveTaken": "Cannot publish: {path} is already used by {title}. Choose another URL identifier or parent page.",
+    "moveIntro": "The following pages will move to a new URL:",
+    "moveMore": "{count, plural, one {and # more} other {and # more}}",
+    "moveFailedTaken": "{count, plural, one {# child page still uses its old URL} other {# child pages still use their old URL}}: {path} is already used by {title}.",
+    "moveFailedGeneric": "{count, plural, one {# child page still uses its old URL} other {# child pages still use their old URL}} because of an error.",
+    "moveOpen": "Open {title}",
+    "moveRetry": "Try again",
     "S3r": "As a root page, this page’s address would be {path}, which “{title}” already uses. Choose a parent page or change the URL identifier.",
     "S3or": "In {languageName}, as a root page, this page’s address would be {path}, which “{title}” already uses. Choose a parent page or change the URL identifier.",
     "S3rd": "As a root page, this page’s address would be {path}, which is reserved for formulacms. Choose a parent page or change the URL identifier.",
@@ -4022,7 +4129,7 @@
     "S1d": "{path} is reserved for formulacms and can’t be a page address. Choose another URL identifier.",
     "S1e": "{path} is reserved for the {languageName} version of the site. Choose another URL identifier.",
     "S1f": "This page wasn’t saved. Its URL identifier is already used.",
-    "S2hint": "The last part of this page’s address. Clear it to link it to the title again.",
+    "S2hint": "The end of this page’s address. Clear it to link it to the title again.",
     "S2a": "Page created at {newPath}. {wantedPath} is already used by “{title}”.",
     "S2b": "{wantedPath} is used by “{title}”, so this page uses {newPath}.",
     "S3": "Under “{parent}”, this page’s address would be {path}, which “{title}” already uses. Choose another parent or change the URL identifier.",
@@ -4079,7 +4186,7 @@
     "read": "Read",
     "markRead": "Mark read",
     "markUnread": "Mark unread",
-    "reply": "Reply via email",
+    "reply": "Reply in your email app",
     "detail": {
       "title": "Message from {name}",
       "from": "From",

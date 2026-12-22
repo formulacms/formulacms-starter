@@ -32,7 +32,8 @@ function nearestHeadingLevel(
   if (levels.length === 0) return 1
 
   const parsed = positiveInteger(value)
-  if (parsed === undefined) return levels[0] ?? 1
+  // Level 1 is a person's choice: a repair never makes an H1.
+  if (parsed === undefined) return levels.find((level) => level > 1) ?? 1
   if (allowed.has(parsed)) return parsed
 
   return levels.reduce((nearest, level) => {

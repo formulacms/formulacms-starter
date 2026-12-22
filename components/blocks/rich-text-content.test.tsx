@@ -1,14 +1,16 @@
 import { blockProfile } from "@/test-utils/block-profile"
 import { readFileSync } from "node:fs"
-import { cloneElement, isValidElement } from "react"
+import { StrictMode, cloneElement, isValidElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { render } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import type { Block } from "@/convex/lib/blocks"
+import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+import { resolvePageOutline } from "@/lib/blocks/page-outline"
+import { BlockList } from "./block-list"
 import { createSampleBlock } from "@/lib/blocks/sample"
-import { FeaturesIconGrid } from "./features-icon-grid"
-import { FaqSimple } from "./faq-simple"
-import { HeroAgency } from "./hero-agency"
-import { HeroWithImage } from "./hero-with-image"
-import { RichTextBody } from "./rich-text-body"
+import { Hero } from "./hero"
+import { RichTextSection } from "./rich-text"
 import { RichTextContent } from "./rich-text-content"
 import { BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { parseFieldPath } from "@/components/block-kit/field-path"
@@ -20,6 +22,26 @@ const ctx: BlockRenderContext = {
   pagePaths: {},
   outline: { base: 2, pageHeading: "Page Heading", fields: {}, block: {} },
 }
+
+// A block may choose its own marked-word style. Both preview hooks must
+// preserve that same block markup; browser checks cover the CSS cascade.
+it("keeps a fixture block's marked-word styling through preview hooks", () => {
+  const value = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: "Marked", marks: [{ type: "highlight" }] },
+  ] }] })
+  const fixture = (context: BlockRenderContext) => renderToStaticMarkup(
+    <section className="[&_mark]:font-bold">
+      <RichTextContent value={value} profile="full" fieldPath="primary.body" ctx={context} />
+    </section>
+  )
+  const publicMarkup = fixture(ctx)
+  const pagePreviewMarkup = fixture({ ...ctx, previewRichText: ({ rendered }) => rendered })
+  const blockEditorMarkup = fixture({ ...ctx, previewRichText: ({ rendered }) => rendered })
+  expect(publicMarkup).toContain('<mark>Marked</mark>')
+  expect(publicMarkup).toContain('[&amp;_mark]:font-bold')
+  expect(pagePreviewMarkup).toBe(publicMarkup)
+  expect(blockEditorMarkup).toBe(publicMarkup)
+})
 
 it.each([
   ["fr", "« Un lieu accueillant »"],
@@ -43,13 +65,37 @@ it.each([
   expect(override).toContain("content: none;")
 })
 
+// A2 owner order 2026-12-01 (9h, "yes wysiwg"): an empty paragraph (Enter
+// twice) keeps one line, as in the editor, where ProseMirror puts a trailing
+// <br> in it. The renderer keeps the plain <p></p>; one shared prose rule
+// gives it one line of the paragraph's own line height (no hard-coded size).
+it.each(["full", "basic"] as const)("%s rich text keeps an empty paragraph one line high", (profile) => {
+  const value = JSON.stringify({ type: "doc", content: [
+    { type: "paragraph", content: [{ type: "text", text: "One" }] },
+    { type: "paragraph" },
+    { type: "paragraph", content: [{ type: "text", text: "Two" }] },
+  ] })
+  const container = document.createElement("div")
+  container.innerHTML = renderToStaticMarkup(<RichTextContent value={value} profile={profile} ctx={ctx} />)
+  expect(container.firstElementChild).toHaveClass("prose")
+  expect([...container.querySelectorAll("p")].map((p) => p.innerHTML)).toEqual(["One", "", "Two"])
+  // jsdom cannot compute the lh unit. Assert the shared CSS rule instead; the
+  // live preview and public page measure it.
+  const css = readFileSync("app/globals.css", "utf8")
+  const rule = css.match(/\/\* rich-text-empty-paragraph:start \*\/[\s\S]*?\/\* rich-text-empty-paragraph:end \*\//)?.[0]
+  expect(rule).toBeDefined()
+  expect(rule).toContain("@layer utilities")
+  expect(rule).toContain(".prose :where(p:empty):not(:where(.not-prose, .not-prose *)) {")
+  expect(rule).toContain("min-height: 1lh;")
+  expect(rule).not.toMatch(/\d+px/)
+})
+
 describe("rich-text optional admin interception", () => {
   it("keeps public hero/body markup free of editing scaffolding", blockProfile([]), () => {
     const html = renderToStaticMarkup(
       <>
-        <HeroAgency block={createSampleBlock("hero-agency")} ctx={ctx} />
-        <HeroWithImage block={createSampleBlock("hero-with-image")} ctx={ctx} />
-        <RichTextBody block={createSampleBlock("rich-text-body")} ctx={ctx} />
+        <Hero block={createSampleBlock("hero")} ctx={ctx} />
+        <RichTextSection block={createSampleBlock("rich-text")} ctx={ctx} />
       </>
     )
     expect(html).not.toMatch(/data-preview|contenteditable|ProseMirror/)
@@ -63,11 +109,11 @@ describe("rich-text optional admin interception", () => {
         field: Parameters<NonNullable<BlockRenderContext["previewRichText"]>>[0]
       ) => field.rendered
     )
-    const block = createSampleBlock("hero-agency")
+    const block = createSampleBlock("hero")
     const intercepted = renderToStaticMarkup(
-      <HeroAgency block={block} ctx={{ ...ctx, previewRichText: intercept }} />
+      <Hero block={block} ctx={{ ...ctx, previewRichText: intercept }} />
     )
-    const normal = renderToStaticMarkup(<HeroAgency block={block} ctx={ctx} />)
+    const normal = renderToStaticMarkup(<Hero block={block} ctx={ctx} />)
     // PageHeading owns its preview hit target even when interception returns
     // the node unchanged; the public render must still carry no preview data.
     const expected = normal.replace(
@@ -88,7 +134,7 @@ describe("rich-text optional admin interception", () => {
       ])
     ).toEqual([
       ["page.heading", "title", "inline"],
-      ["primary.description", "basic", "basic"],
+      ["primary.description", "inline", "inline"],
     ])
   })
 
@@ -106,12 +152,9 @@ describe("rich-text optional admin interception", () => {
 })
 
 for (const profileRow of [
-  ["features-icon-grid", "primary.body", "features-icon-grid"],
-  ["features-icon-grid", "items[0].body", "features-icon-grid"],
-  ["hero-agency", "primary.description", "hero-agency"],
-  ["hero-with-image", "primary.description", "hero-with-image"],
+  ["hero", "primary.description", "hero"],
 ] as const) {
-  it.each([profileRow])("%s %s inherits the existing field typography at the basic prose root", blockProfile([]),
+  it.each([profileRow])("%s %s takes the field typography on its inline paragraph host", blockProfile([]),
     (type, path, overlay) => {
       const fields: Parameters<
         NonNullable<BlockRenderContext["previewRichText"]>
@@ -130,36 +173,22 @@ for (const profileRow of [
         },
       }
       const html = renderToStaticMarkup(
-        type === "features-icon-grid" ? (
-          <FeaturesIconGrid block={createSampleBlock(type)} ctx={context} />
-        ) : type === "hero-agency" ? (
-          <HeroAgency block={createSampleBlock(type)} ctx={context} />
-        ) : (
-          <HeroWithImage block={createSampleBlock(type)} ctx={context} />
-        )
+        <Hero block={createSampleBlock(type)} ctx={context} />
       )
       const field = fields.find(
         (field) => field.fieldPath === parseFieldPath(path).join(".")
       )
       expect(field).toBeDefined()
-      expect(field!.contract).toBe("basic")
+      expect(field!.contract).toBe("inline")
       const container = document.createElement("div")
       container.innerHTML = html
       const bodyHost = container.querySelector<HTMLElement>(
         `[data-body-typography-proof="${parseFieldPath(path).join(".")}"]`
       )!
       expect(bodyHost).not.toBeNull()
-      const isFeatures = type === "features-icon-grid"
-      const typographyOwner = isFeatures ? bodyHost.parentElement! : bodyHost
-      const prose = bodyHost.querySelector(":scope > .prose")
-      expect(prose).not.toBeNull()
-      for (const utility of BASIC_PARAGRAPH_GAP.split(" "))
-        expect(prose!.classList).toContain(utility)
-      for (const property of ["font-size", "line-height", "color"]) {
-        const utility = `${isFeatures ? "[&>div>.prose]" : "[&>.prose]"}:[${property}:inherit]`
-        expect(typographyOwner.className.split(" ")).toContain(utility)
-
-      }
+      expect(bodyHost.tagName).toBe("P")
+      expect(bodyHost.classList).toContain("text-lead")
+      expect(bodyHost.querySelector(".prose, p, div")).toBeNull()
     }
   )
 }
@@ -178,21 +207,42 @@ it.each(["basic", "inline", "full"] as const)("%s display applies the shared gap
   if (profile !== "inline") expect(host.querySelectorAll(":scope > p")).toHaveLength(3)
 })
 
-it("FAQ answers carry the same gap through the real block renderer and preview interception", blockProfile([]), () => {
-  const answers: string[] = []
-  renderToStaticMarkup(<FaqSimple block={createSampleBlock("faq-simple")} ctx={{
-    ...ctx,
-    previewRichText: (field) => {
-      if (field.fieldPath === "items.0.answer") {
-        expect(field.profile).toBe("basic")
-        answers.push(renderToStaticMarkup(<>{field.rendered}</>))
-      }
-      return field.rendered
-    },
-  }} />)
-  expect(answers).toHaveLength(1)
-  const container = document.createElement("div")
-  container.innerHTML = answers[0]
-  for (const utility of BASIC_PARAGRAPH_GAP.split(" "))
-    expect(container.querySelector(".prose")!.classList).toContain(utility)
+// A2 walk 3, fix 10: the preview renders on the client, where React may call a
+// mapped heading twice (Strict Mode). It showed a body h2 then a pasted h1 as
+// h4, h3 while the public page showed h3, h3. Both use one outline rule.
+describe("body heading outline in the client preview", () => {
+  const body = JSON.stringify({ type: "doc", content: [
+    { type: "paragraph", content: [{ type: "text", text: "We bake with local flour." }] },
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Opening hours" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Every day from 7 a.m." }] },
+    { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Pasted big title" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Under it." }] },
+  ] })
+  it.each([
+    ["with a section heading", "About our bakery today", ["H2", "H2", "H1"]],
+    ["without a section heading", "", ["H2", "H1"]],
+  ] as const)("%s, the preview matches the public page", blockProfile(["rich-text"]), (_case, title, tags) => {
+    const sample = createSampleBlock("rich-text")
+    const block = {
+      ...sample,
+      id: "rich-text-1",
+      primary: {
+        ...(sample as { primary: object }).primary,
+        heading: JSON.stringify(buildPMDocForContract(title, { contract: "title" })),
+        body,
+      },
+    } as Block
+    const outline = resolvePageOutline({ blocks: [block], locale: "en", mode: "section" })
+    const tree = <BlockList blocks={[block]} ctx={ctx} outline={outline} />
+    const headings = (root: ParentNode) =>
+      [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) => heading.tagName)
+    const publicPage = document.createElement("div")
+    publicPage.innerHTML = renderToStaticMarkup(tree)
+    expect(headings(publicPage)).toEqual(tags)
+    const preview = render(<StrictMode>{tree}</StrictMode>)
+    expect(headings(preview.container)).toEqual(tags)
+    preview.rerender(<StrictMode>{tree}</StrictMode>)
+    expect(headings(preview.container)).toEqual(tags)
+    preview.unmount()
+  })
 })

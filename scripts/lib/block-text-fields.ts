@@ -5,13 +5,7 @@ import {
 import { isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { walkValue } from "@/convex/lib/blocks/walk"
-
-/**
- * The simulator makes at most this many text fields of a block click-editable
- * (`sampleFields`, and the editor bridge refuses more), so the click check can
- * click no more than that.
- */
-export const SIM_TEXT_FIELD_LIMIT = 10
+import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 
 /**
  * Every editorial text field of the block's sample, chosen and ordered as the
@@ -33,8 +27,7 @@ export function sampleTextPaths(type: InstalledBlockType): string[] {
 }
 
 /**
- * What the check says about a block's text fields: a block with none passes
- * with a note; fields past the simulator's limit are named, never silent.
+ * What the check says about a block with no text fields.
  */
 export function describeTextFields(
   type: string,
@@ -42,9 +35,48 @@ export function describeTextFields(
 ): { note?: string; warning?: string } {
   if (!paths.length)
     return { note: `${type}: no text field to click; click checks skipped.` }
-  if (paths.length > SIM_TEXT_FIELD_LIMIT)
-    return {
-      warning: `${type}: fields ${SIM_TEXT_FIELD_LIMIT + 1}+ not clicked: ${paths.slice(SIM_TEXT_FIELD_LIMIT).join(", ")}`,
-    }
   return {}
+}
+
+/** A missing host may be excused only by the coverage check's own proof. */
+export function classifyMissingTextFields(
+  label: string, expected: readonly string[], actual: readonly string[],
+  proofs: readonly { path: string; reason: string }[], absent: readonly string[] = []
+): { notes: string[]; failures: string[] } {
+  const notes: string[] = []
+  const failures: string[] = []
+  for (const path of expected) {
+    if (actual.includes(path)) continue
+    const proof = proofs.find((item) => item.path === path)
+    if (proof && absent.includes(path)) notes.push(`${label} ${path}: ${proof.reason}`)
+    else failures.push(`${label}: text field ${path} has no clickable text host.`)
+  }
+  return { notes, failures }
+}
+
+/** Only known empty samples can be excused without searching the rendered block. */
+export function emptySampleTextPaths(samples: readonly { path: string; contract: string; value: string }[]): string[] {
+  return samples.filter(({ contract, value }) => contract === "plain" ? !value.trim() : isRichTextEmpty(value))
+    .map(({ path }) => path)
+}
+
+/**
+ * Executed in the browser; return paths only, never the block's text.
+ * Search is a tripwire, not coverage proof: normalized literal pieces catch
+ * split nodes and substituted placeholders (including contact throttledError).
+ * textContent includes CSS-hidden copy; attributes and portals outside this
+ * root are not searched. Values with no searchable literal cannot be excused.
+ */
+export function absentSampleTextPaths(input: {
+  rootSelector: string; samples: readonly { path: string; value: string }[]
+}): string[] {
+  const root = document.querySelector(input.rootSelector)
+  if (!root) return []
+  const rendered = (root.textContent ?? "").replace(/[^\p{L}\p{N}]/gu, "").toUpperCase()
+  return input.samples.filter(({ value }) => {
+    const pieces = value.split(/\{[^{}]*\}/g)
+      .map((piece) => piece.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase())
+      .filter((piece) => piece.length > 0)
+    return pieces.length > 0 && !pieces.some((piece) => rendered.includes(piece))
+  }).map(({ path }) => path)
 }

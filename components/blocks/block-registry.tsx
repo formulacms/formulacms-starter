@@ -4,12 +4,9 @@ import type { BlockRenderContext } from "@/lib/blocks/links"
 // lib/blocks/blocks.manifest.json by `pnpm blocks:sync` (ADR-0021). Do not edit
 // the regions between the @block-codegen markers by hand.
 // @block-codegen:block-renderer-imports:start
-import { ContactForm } from "./contact-form"
-import { FaqSimple } from "./faq-simple"
-import { FeaturesIconGrid } from "./features-icon-grid"
-import { HeroAgency } from "./hero-agency"
-import { HeroWithImage } from "./hero-with-image"
-import { RichTextBody } from "./rich-text-body"
+import { ContactForm as ContactFormRenderer } from "./contact-form"
+import { Hero as HeroRenderer } from "./hero"
+import { RichTextSection as RichTextRenderer } from "./rich-text"
 // @block-codegen:block-renderer-imports:end
 
 /**
@@ -24,12 +21,9 @@ import { RichTextBody } from "./rich-text-body"
  */
 // @block-codegen:block-components:start
 export const BLOCK_COMPONENTS = {
-  "contact-form": (block, ctx) => <ContactForm block={block} ctx={ctx} />,
-  "faq-simple": (block, ctx) => <FaqSimple block={block} ctx={ctx} />,
-  "features-icon-grid": (block, ctx) => <FeaturesIconGrid block={block} ctx={ctx} />,
-  "hero-agency": (block, ctx) => <HeroAgency block={block} ctx={ctx} />,
-  "hero-with-image": (block, ctx) => <HeroWithImage block={block} ctx={ctx} />,
-  "rich-text-body": (block, ctx) => <RichTextBody block={block} ctx={ctx} />,
+  "contact-form": (block, ctx) => <ContactFormRenderer block={block} ctx={ctx} />,
+  "hero": (block, ctx) => <HeroRenderer block={block} ctx={ctx} />,
+  "rich-text": (block, ctx) => <RichTextRenderer block={block} ctx={ctx} />,
 } satisfies {
   [T in Block["type"]]: (
     block: Extract<Block, { type: T }>,

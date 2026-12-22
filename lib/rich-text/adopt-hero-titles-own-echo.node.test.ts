@@ -1,3 +1,18 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock, type FixtureCardsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
+import { vi } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, test } from "vitest"
@@ -44,11 +59,11 @@ const body = () => ({
 })
 
 function hero(id = "hero") {
-  const sample = createSampleBlock("features-icon-grid")
+  const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
   return {
     ...sample,
     id,
-    primary: { ...sample.primary, body: JSON.stringify(body()) },
+    primary: { ...sample.primary, intro: JSON.stringify(body()) },
     items: sample.items.map((row, index) => ({
       ...row,
       itemId: `row-${index}`,
@@ -57,7 +72,8 @@ function hero(id = "hero") {
 }
 
 /** Only the production apply helper creates the receipt used by these cases. */
-function applied(blocks: Block[], locale = "en") {
+function applied(input: (Block | FixtureCardsBlock)[], locale = "en") {
+  const blocks = input as unknown as Block[]
   const capture = capturePageField(
     blocks,
     locale,
@@ -136,7 +152,7 @@ describe("own-echo adoption counterexamples", () => {
       const sibling = hero("legacy")
       sibling.primary.heading =
         '<p><strong>Bonjour</strong> <a href="/fr">équipe</a></p>'
-      const blocks = applied([hero(), sibling])
+      const blocks = applied([hero(), fixtureAsBlock(sibling)])
       const bytes = JSON.stringify(blocks)
       const adopted = prepareBlockTitles(blocks, "en", [], forWrite)
       expect(adopted.value).not.toBe(blocks)
@@ -167,14 +183,15 @@ describe("own-echo adoption counterexamples", () => {
     () => {
       const source = hero()
       source.items.forEach((row) => Reflect.deleteProperty(row, "itemId"))
-      const blocks = applied([source])
+      const blocks = applied([fixtureAsBlock(source)])
       const bytes = JSON.stringify(blocks)
       expect(prepareBlockTitles(blocks, "en").value).toBe(blocks)
       const adopted = prepareBlockTitles(blocks, "en", [], true)
       expect(adopted.value).not.toBe(blocks)
       expect(pageFieldEcho(adopted.value)).toBeUndefined()
-      const saved = adopted.value[0]
-      if (saved.type !== "features-icon-grid") throw new Error("Expected Hero")
+      const saved = asFixtureCards(adopted.value[0])
+      if (saved.type !== "fixture-cards")
+        throw new Error("Expected the contact form")
       expect(saved.items.map((row) => row.title)).toEqual(
         source.items.map((row) => row.title)
       )
@@ -198,7 +215,7 @@ describe("own-echo adoption counterexamples", () => {
         blocks,
         "en",
         "hero",
-        "primary.body",
+        "primary.intro",
         epoch,
         catalog
       )!
@@ -215,9 +232,9 @@ describe("own-echo adoption counterexamples", () => {
       const external = [
         {
           ...source,
-          primary: { ...source.primary, body: JSON.stringify(updated) },
+          primary: { ...source.primary, intro: JSON.stringify(updated) },
         },
-      ] as Block[]
+      ] as unknown as Block[]
       const adopted = prepareBlockTitles(external, "en")
       expect(adopted.value).toBe(external)
       expect(pageFieldEcho(adopted.value)).toBeUndefined()
@@ -226,7 +243,7 @@ describe("own-echo adoption counterexamples", () => {
           adopted.value,
           "en",
           "hero",
-          "primary.body",
+          "primary.intro",
           epoch,
           catalog
         )?.value
@@ -248,11 +265,11 @@ describe("own-echo adoption counterexamples", () => {
     blockProfile([]),
     (literal) => {
       const source = hero()
-      source.primary.eyebrow = literal
-      const blocks = applied([source])
+      source.items[0]!.icon = literal
+      const blocks = applied([fixtureAsBlock(source)])
       const prepared = prepareBlockTitleDraft({ blocks }, "en")
       expect(prepared.blocks).toBe(blocks)
-      expect(prepared.blocks[0].primary).toMatchObject({ eyebrow: literal })
+      expect(asFixtureCards(prepared.blocks[0]).items[0]).toMatchObject({ icon: literal })
       expect(pageFieldEcho(prepared.blocks)).toBe(pageFieldEcho(blocks))
     }
   )
@@ -264,8 +281,8 @@ describe("own-echo adoption counterexamples", () => {
       const legacy = hero()
       legacy.primary.heading = "<p>Legacy headline</p>"
       const invalid = hero("invalid")
-      invalid.primary.body = '{"type":'
-      const blocks = [legacy, invalid]
+      invalid.primary.intro = '{"type":'
+      const blocks = [legacy, invalid].map(fixtureAsBlock)
       const bytes = JSON.stringify(blocks)
       expect(() => prepareBlockTitles(blocks, "en", [], true)).toThrow()
       expect(JSON.stringify(blocks)).toBe(bytes)

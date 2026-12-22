@@ -9,6 +9,13 @@ import {
 } from "../publishing/translationSwitch"
 
 // Server-only eligibility checks; keep the shared translation predicate client-safe.
+/** Pre-contract write output cannot be accepted, so never start more work for it. */
+export function pageJobOutputContractSupported(
+  job: Pick<Doc<"aiJobs">, "kind" | "outputContract">
+): boolean {
+  return job.kind !== "write" || job.outputContract === "page-creator"
+}
+
 /** Expected target refusals stop work; invalid language authority still throws. */
 export function isPageJobEligibilityRefusal(error: unknown): boolean {
   return error instanceof ConvexError && [

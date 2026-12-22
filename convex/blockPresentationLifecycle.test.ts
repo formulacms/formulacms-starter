@@ -23,13 +23,13 @@ vi.mock("./lib/blocks/presentations", async (original) => {
   async function readCatalog() {
     const base = await actual.readBlockPresentationCatalog()
     const entry = base.entries.find(
-      (entry) => entry.type === "hero-with-image"
+      (entry) => entry.type === "hero"
     )!
     const catalog = {
       ...base,
       entries: [
         ...base.entries.map((entry) =>
-          entry.type === "hero-with-image" && entry.id === "default"
+          entry.type === "hero" && entry.id === "default"
             ? { ...entry, state: source.defaultState }
             : entry
         ),
@@ -77,9 +77,9 @@ vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
     ...actual,
     hasOwnedBlockPresentationRenderer(type: string, id: string) {
       return (
-        !(type === "hero-with-image" && id === source.missingRenderer) &&
+        !(type === "hero" && id === source.missingRenderer) &&
         (actual.hasOwnedBlockPresentationRenderer(type, id) ||
-          (type === "hero-with-image" && id === "centered"))
+          (type === "hero" && id === "centered"))
       )
     },
   }
@@ -94,7 +94,7 @@ const STRANGER = {
   subject: "presentation-lifecycle-stranger",
   tokenIdentifier: "presentation-lifecycle-stranger",
 }
-const TARGET = { type: "hero-with-image", presentationId: "centered" }
+const TARGET = { type: "hero", presentationId: "centered" }
 type T = ReturnType<typeof convexTest>
 type Actor = ReturnType<T["withIdentity"]>
 
@@ -182,7 +182,7 @@ describe("owner presentation lifecycle", () => {
     ).toEqual(await readBlockPresentationCatalog())
   })
 
-  test("archive and restore change only membership and settings timestamp", blockProfile(["hero-with-image"]), async () => {
+  test("archive and restore change only membership and settings timestamp", blockProfile(["hero"]), async () => {
     const { t, owner } = await fixture()
     const initial = await owner.query(api.cms.blocks.getPresentationCatalog, {})
     const row = (await settings(t))!
@@ -270,7 +270,7 @@ describe("owner presentation lifecycle", () => {
   })
 
   test.each([false, true])(
-    "current archived=%s no-op writes nothing; stale no-op refuses", blockProfile(["hero-with-image"]),
+    "current archived=%s no-op writes nothing; stale no-op refuses", blockProfile(["hero"]),
     async (archived) => {
       const { t, owner } = await fixture()
       if (archived) await setArchived(owner, true)

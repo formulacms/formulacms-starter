@@ -359,8 +359,9 @@ describe("the one Heading writer", () => {
   test.each([null, 42, "not a document", JSON.stringify({type:"doc", content:[{type:"paragraph"}]})])("rejects invalid Heading %s", heading => {
     expect(() => writePageHeading(descriptor, {title:"Valid", heading})).toThrow()
   })
-  test("does not synthesize Heading for Author or other opt-out types, or on read", () => {
-    expect(writePageHeading(contentTypeDefs.author, {title:"Name"})).toEqual({title:"Name"})
+  test("does not synthesize Heading for an opt-out type, or on read", () => {
+    const optOut = {capabilities: {...contentTypeDefs.page.capabilities, pageHeading: false}}
+    expect(writePageHeading(optOut, {title:"Name"})).toEqual({title:"Name"})
     expect(readPageHeading({title:"legacy"} as {heading?: string})).toBe("")
   })
 })

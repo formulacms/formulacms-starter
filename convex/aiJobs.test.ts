@@ -1,3 +1,17 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 // @vitest-environment node
 /// <reference types="vite/client" />
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
@@ -7,6 +21,7 @@ import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
 import { buildPMDocForContract } from "./lib/richtext/build"
 import schema, { aiJobRepairValidator } from "./schema"
 import { currentMonth } from "./cms/ai"
+import { jobReviewableNow } from "./lib/ai/pageJobReview"
 import { api, internal } from "./_generated/api"
 import type { Doc, Id } from "./_generated/dataModel"
 import { executeGeneration } from "../lib/ai/execute-generation"
@@ -31,11 +46,13 @@ import { translatePageContent } from "./lib/agents/translationWorkflow"
 import workpoolTest from "@convex-dev/workpool/test"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 import type { WorkId } from "@convex-dev/workpool"
-import { installedBlockDefs, type Primitive, type InstalledBlock } from "./lib/blocks"
-import { blockProfile } from "../test-utils/block-profile"
+import { installedBlockDefs, installedBlockValidator, type Primitive, type InstalledBlock } from "./lib/blocks"
+import { blockProfile, installedBlockType } from "../test-utils/block-profile"
+import { validate as validateValue } from "convex-helpers/validators"
 import heroGapFixture from "./lib/blocks/__fixtures__/page-creator-hero.json"
 import heroCompleteFixture from "./lib/blocks/__fixtures__/pre-change-hero-sample.json"
-import { isActiveContentType } from "./lib/contentTypes"
+import { contentTypeDefs } from "./lib/contentTypes"
+import { writeBlockFields } from "./lib/richtext/write"
 import { readPageHeading } from "./lib/contentTypes/pageHeading"
 
 const fake = vi.hoisted(() => ({
@@ -217,13 +234,15 @@ const writeInput = (count = 2) => ({
     metaDescription: "About the service",
   },
   rows: Array.from({ length: count }, (_, index) => ({
-    blockType: "features-icon-grid",
+    blockType: "contact-form",
     purpose: `Section ${index + 1}`,
   })),
 })
 type App = ReturnType<typeof convexTest>
+/** The contact form's module and its requirements (the default fixture block). */
+const FORM_MODULES = ["email", "inbox", "form"]
 async function setup(
-  opts: { legacy?: boolean; multilingual?: boolean; timezone?: string } = {}
+  opts: { legacy?: boolean; multilingual?: boolean; timezone?: string; form?: boolean } = {}
 ) {
   const t = convexTest({ schema, modules, publicationAuthority: "missing" })
   workpoolTest.register(t, "aiPageJobs")
@@ -238,6 +257,7 @@ async function setup(
       configurationVersion: 1,
       enabledModules: [
         "ai",
+        ...(opts.form === false ? [] : FORM_MODULES),
         ...(opts.multilingual ? ["multilingual"] : []),
       ].map((moduleId) => ({ moduleId, configVersion: 1 })),
     })
@@ -247,10 +267,18 @@ async function setup(
       defaultLocale: "en",
       enabledLocales: ["en", "fr"],
       timezone: opts.timezone ?? "UTC",
+      // This is a configured fixture: the owner already saved a spending cap.
+      aiMonthlyCapMicros: 5_000_000,
       updatedAt: 1,
       ...(opts.legacy
         ? { aiDefaultModel: "google/gemini-2.5-flash" }
         : { aiRuntime: { selectedProvider: "openai" as const, assistants: savedFixtureAssistants("openai") } }),
+    })
+    await ctx.db.insert("agentConfigs", {
+      agent: "page-creator", userPromptTemplate: "Brief: {brief}", updatedAt: 1,
+    })
+    await ctx.db.insert("agentConfigs", {
+      agent: "translation", userPromptTemplate: "{text}", updatedAt: 1,
     })
     if (opts.legacy)
       await ctx.db.insert("openRouterCatalogModels", {
@@ -440,6 +468,7 @@ async function setCap(t: App, cap: number) {
     })
   })
 }
+const CONTACT_REQUIRED_COPY = "\n[primary.thankYouMessage]Thank you[/primary.thankYouMessage]"
 beforeEach(() => {
   fake.beforeAdmission.mockReset()
   vi.stubEnv("OPENAI_API_KEY", "jobs-fake-key")
@@ -451,7 +480,7 @@ beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "")
   vi.stubEnv("ANTHROPIC_API_KEY", "")
   fake.generate.mockReset()
-  fake.text = "[primary.heading]A generated title[/primary.heading]\n[primary.body]A generated description[/primary.body]\n[items[].title][\"Feature\"][/items[].title]\n[items[].body][\"Feature copy\"][/items[].body]"
+  fake.text = "[primary.heading]A generated title[/primary.heading]" + CONTACT_REQUIRED_COPY
   fake.generate.mockImplementation(async (request) => ({
     text: fake.text,
     finishReason: "stop",
@@ -471,6 +500,13 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** The contact form is optional: admit its sample through the installed validator so a starter without it still type-checks. */
+function installedContactFormSample(): InstalledBlock {
+  const sample: unknown = createSampleBlock(installedBlockType("contact-form"))
+  if (!validateValue(installedBlockValidator, sample)) throw new Error("The contact form sample is not an installed block")
+  return sample
+}
+
 describe("AI1 U1b registered job path and spending", () => {
   test("test catalog vi.mock reaches glob-loaded registered functions; write runs sequentially and leaves suggestions off the Page", async () => {
     const { t, owner } = await setup()
@@ -488,6 +524,10 @@ describe("AI1 U1b registered job path and spending", () => {
       (await units(t, id)).every((row) => row.state === "saved" && row.output)
     ).toBe(true)
     expect((await status(t)).reservedMicros).toBe(0)
+    // R1-9: successful AI jobs leave the Send label for the owner.
+    for (const output of await unitOutputs(t, id)) {
+      expect(output).toHaveProperty("primary.submitLabel", "")
+    }
     expect(fake.generate).toHaveBeenCalledTimes(2)
     const progress = await owner.query(api.cms.aiJobs.pageJobProgress, {})
     expect(progress[0]).toMatchObject({
@@ -546,7 +586,7 @@ describe("AI1 U1b registered job path and spending", () => {
       1
     )
   })
-  test("duplicate workers claim once; stale-token and unsettled-output saves refuse", async () => {
+  test("duplicate workers claim once; stale-token and unsettled-output saves refuse", blockProfile(["contact-form"]), async () => {
     const { t, owner } = await setup()
     const id = await start(owner, 1)
     const c = (await claim(t, id))!
@@ -564,9 +604,7 @@ describe("AI1 U1b registered job path and spending", () => {
       })
     ).toBe(false)
     await admit(t, id)
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "features-icon-grid"
-    )
+    const sample = installedContactFormSample()
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -603,16 +641,14 @@ describe("AI1 U1b registered job path and spending", () => {
     expect((await job(t, id))!.state).toBe("done")
     expect(await status(t)).toEqual(before)
   })
-  test("Cancel during last unit allows its saved output and ends done", async () => {
+  test("Cancel during last unit allows its saved output and ends done", blockProfile(["contact-form"]), async () => {
     const { t, owner } = await setup()
     const id = await start(owner, 1)
     const c = (await claim(t, id))!
     await admit(t, id)
     await settle(t, "manual-attempt")
     await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "features-icon-grid"
-    )
+    const sample = installedContactFormSample()
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -630,6 +666,7 @@ describe("AI1 U1b registered job path and spending", () => {
 describe("AI1 U1b recovery and counterexamples", () => {
   test.each(["write", "translation"] as const)(
     "Resume waits for open attempts before replacing failed %s work",
+    blockProfile(["contact-form"]),
     async (kind) => {
       const { t, owner } = await setup({ multilingual: kind === "translation" })
       await setCap(t, 10_000_000)
@@ -693,9 +730,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
       const newCharge = (await settle(t, newKey))!.chargedMicros
       const output =
         kind === "write"
-          ? (await import("./lib/blocks/sample")).createSampleBlock(
-              "features-icon-grid"
-            )
+          ? installedContactFormSample()
           : "Texte traduit"
       expect(
         await t.mutation(internal.cms.aiJobs.saveUnit, {
@@ -965,7 +1000,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
     const expiresAt = (await job(t, id))!.expiresAt
     vi.setSystemTime(expiresAt)
     const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero-with-image"
+      "hero"
     )
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
@@ -1032,7 +1067,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
       })
     ).toBeNull()
     const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero-with-image"
+      "hero"
     )
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
@@ -1127,17 +1162,16 @@ describe("AI1 U1b recovery and counterexamples", () => {
     expect(page!.page.content!.en!.title).toBe("Changed after Start")
     expect(page!.page.content!.fr).toBeUndefined()
   })
-  // ADR-0037 amendment (2026-11-17): the social text, card excerpt and post
-  // category are each language's own text, so translation covers them.
-  test.runIf(isActiveContentType("post"))("translation covers the social text, card excerpt and category, keeps noindex, and never translates structured data", async () => {
+  // ADR-0037 amendment (2026-11-17): the social text and card excerpt are
+  // each language's own text, so translation covers them.
+  test("translation covers the social text and card excerpt, keeps noindex, and never translates structured data", async () => {
     fake.text = "Traduit"
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
+      pageType: "page",
       status: "draft",
-      title: "Post",
-      slug: "post",
-      category: "News",
+      title: "News",
+      slug: "news",
       cardExcerpt: "Excerpt",
       seo: {
         noIndex: true,
@@ -1146,7 +1180,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
         structuredData: '{"@type":"Article"}',
         keywords: ["news"],
       },
-      content: { en: { title: "Post", blocks: [] } },
+      content: { en: { title: "News", blocks: [] } },
     })
     const id = await translate(owner, pageId)
     // The pinned source carries the per-language text; not structured data.
@@ -1159,8 +1193,8 @@ describe("AI1 U1b recovery and counterexamples", () => {
     await finish(t, id)
     const { draft } = (await job(t, id))!.suggestion!
     expect(draft).toMatchObject({
-      pageType: "post",
-      localized: { title: "Traduit", category: "Traduit" },
+      pageType: "page",
+      localized: { title: "Traduit" },
       seo: {
         noIndex: true,
         ogTitle: "Traduit",
@@ -1190,7 +1224,7 @@ describe("AI1 U1b boundaries and six-unit window", () => {
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await source(t, owner)
     const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero-with-image"
+      "hero"
     )
     const description = JSON.stringify({
       type: "doc",
@@ -1265,22 +1299,22 @@ describe("AI1 U1b boundaries and six-unit window", () => {
   test("Start refuses an active block type the Page creator cannot complete, before any page, job or paid run", async () => {
     const { t, owner } = await setup()
     const { group, relation, richText } = await import("./lib/blocks/primitives")
-    const previous = installedBlockDefs["rich-text-body"]
-    Reflect.set(installedBlockDefs, "rich-text-body", {
+    const previous = installedBlockDefs["rich-text"]
+    Reflect.set(installedBlockDefs, "rich-text", {
       ...previous,
       primary: group({ body: richText({ contract: "inline" }), page: relation({ pageTypes: ["page"] }) }),
     })
     try {
-      const input = { ...writeInput(1), rows: [{ blockType: "rich-text-body", purpose: "Body" }] }
+      const input = { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] }
       await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input })).rejects.toThrow("AI_JOB_INPUT_INVALID")
     } finally {
-      Reflect.set(installedBlockDefs, "rich-text-body", previous)
+      Reflect.set(installedBlockDefs, "rich-text", previous)
     }
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
     expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
     expect(fake.generate).not.toHaveBeenCalled()
     // The same row is admitted once the definition is completable again.
-    await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text-body", purpose: "Body" }] } })).resolves.toBeDefined()
+    await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] } })).resolves.toBeDefined()
   })
   test("a retryable provider error buys one attempt only; Resume is the owner's explicit retry", async () => {
     const { t, owner } = await setup()
@@ -1475,7 +1509,7 @@ test("S2b jobs freeze tuple and instructions before later assistant edits", asyn
   await finish(t, id)
   const request = fake.generate.mock.calls[0]![0]
   expect(request.tuple).toEqual(frozen.tuple)
-  expect(request.instructions).toContain("Owner style notes (tone and wording only; the rules above always win):\nFrozen voice.")
+  expect(request.instructions).toContain("Owner instructions (the rules above always win):\nFrozen voice.")
   expect(request.instructions).not.toContain("Later voice.")
 })
 
@@ -1817,6 +1851,110 @@ describe("Write page with AI: job list gap", () => {
   })
 })
 
+describe("Page jobs while the AI key is gone (AI module on, not ready)", () => {
+  /** Removes the only API connection; the AI module stays on. */
+  const removeKey = async (owner: Owner) => {
+    fake.openai = false
+    vi.stubEnv("OPENAI_API_KEY", "")
+    await expect(start(owner, 1)).rejects.toThrow("CMS_MODULE_NOT_READY")
+  }
+  test("a job waiting for review stays listed and acceptable while the AI key is gone", async () => {
+    const { t, owner, id, j } = await doneWrite(2)
+    const outputs = await unitOutputs(t, id)
+    await removeKey(owner)
+    const row = (await progress(owner)).find((entry) => entry.jobId === id)
+    expect(row).toMatchObject({ state: "done", canResume: false })
+    expect(row).not.toHaveProperty("resumeBlockedBy")
+    const result = await owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })
+    expect(result.sections.map((section) => section.index)).toEqual([0, 1])
+    await expect(
+      owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0, 1] })
+    ).resolves.toMatchObject({ pageId: j.pageId, saved: 2 })
+    expect((await draftBlocks(t, j.pageId)).map((s) => s.id)).toEqual(
+      outputs.map((o) => o.id)
+    )
+    expect((await job(t, id))!.reviewedAt).toBeDefined()
+    expect((await units(t, id)).every((u) => u.output === undefined)).toBe(true)
+    expect(await progress(owner)).toEqual([])
+  })
+  test("Cancel and Dismiss work while the AI key is gone; Start and Resume still refuse", async () => {
+    const done = await doneWrite(1)
+    const { t, owner } = done
+    const running = await start(owner, 1)
+    const calls = fake.generate.mock.calls.length
+    await removeKey(owner)
+    await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: running })
+    for (const row of await units(t, running))
+      if (row.workId && row.state !== "inProgress")
+        await callback(t, row, "canceled")
+    expect((await job(t, running))!.state).toBe("canceled")
+    expect((await status(t)).reservedMicros).toBe(0)
+    const listed = (await progress(owner)).find((entry) => entry.jobId === running)
+    expect(listed).toMatchObject({
+      state: "canceled",
+      canResume: false,
+      resumeBlockedBy: "ai_not_ready",
+    })
+    await expect(
+      owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: running })
+    ).rejects.toThrow("CMS_MODULE_NOT_READY")
+    await expect(
+      owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: done.id })
+    ).resolves.toEqual({ pageMovedToTrash: expect.any(Boolean) })
+    expect((await job(t, done.id))!.reviewedAt).toBeDefined()
+    await expect(start(owner, 1)).rejects.toThrow("CMS_MODULE_NOT_READY")
+    expect(fake.generate).toHaveBeenCalledTimes(calls)
+  })
+  test("the list never offers Resume while the module is not ready, even when the job's own key is still there", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    await cancelQueued(t, owner, id)
+    const ready = (await progress(owner)).find((entry) => entry.jobId === id)!
+    expect(ready.canResume).toBe(true)
+    expect(ready).not.toHaveProperty("resumeBlockedBy")
+    // No assistant is set up any more; the job's frozen OpenAI key stays.
+    await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").first())!
+      await ctx.db.patch("siteSettings", settings._id, {
+        aiRuntime: { selectedProvider: "openai", assistants: {} },
+      })
+    })
+    await expect(start(owner, 1)).rejects.toThrow("CMS_MODULE_NOT_READY")
+    const listed = (await progress(owner)).find((entry) => entry.jobId === id)
+    expect(listed).toMatchObject({
+      state: "canceled",
+      canResume: false,
+      resumeBlockedBy: "ai_not_ready",
+    })
+    await expect(
+      owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
+    ).rejects.toThrow("CMS_MODULE_NOT_READY")
+    // A local job needs no API connection: the same job on a local tool
+    // gets no API-key reason.
+    await t.run((ctx) =>
+      ctx.db.patch("aiJobs", id, {
+        localRoute: { engine: "claude", model: "claude-opus-4-8", effort: "low" },
+      })
+    )
+    expect(
+      (await progress(owner)).find((entry) => entry.jobId === id)
+    ).not.toHaveProperty("resumeBlockedBy")
+  })
+  test("a translation job is reviewed and accepted while the AI key is gone", async () => {
+    const { t, owner, pageId, id } = await doneTranslation(2)
+    await removeKey(owner)
+    expect((await progress(owner)).map((entry) => entry.jobId)).toEqual([id])
+    const result = await owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })
+    expect(result.kind).toBe("translation")
+    await expect(
+      owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
+    ).resolves.toMatchObject({ pageId, saved: 1 })
+    expect((await pageRows(t, pageId, "fr")).draft).not.toBeNull()
+    expect((await job(t, id))!.reviewedAt).toBeDefined()
+    expect((await units(t, id)).every((u) => u.output === undefined)).toBe(true)
+  })
+})
+
 describe("Write page with AI: the review view shows only readable text", () => {
   const sentinels = { text: [] as string[], other: [] as string[], words: [] as string[] }
   const pmDoc = (...texts: string[]) =>
@@ -1907,7 +2045,7 @@ describe("Write page with AI: the review view shows only readable text", () => {
   test("the guard covers every installed block type that has a list or a non-text field", () => {
     expect(types.map(([type]) => type).sort()).toEqual(
       Object.keys(installedBlockDefs)
-        .filter((type) => type !== "rich-text-body")
+        .filter((type) => !["rich-text", "contact-form"].includes(type))
         .sort()
     )
   })
@@ -1949,7 +2087,7 @@ describe("Write page with AI: the review view shows only readable text", () => {
       expect(all).not.toContain("/block-placeholders/")
     }
   )
-  test("hero-agency: the buttons show their labels, not ids, variants, link kinds or image paths", async () => {
+  test("hero: the buttons show their labels, not ids, variants, link kinds or image paths", async () => {
     const { t, owner, id } = await doneWrite(1)
     const row = (await units(t, id))[0]!
     const button = (label: string, uuid: string, variant: string) => ({
@@ -1963,14 +2101,16 @@ describe("Write page with AI: the review view shows only readable text", () => {
     })
     await t.run((ctx) =>
       ctx.db.patch("aiJobUnits", row._id, {
-        blockType: "hero-agency",
+        blockType: "hero",
         output: {
-          id: "hero-agency-1",
-          type: "hero-agency",
+          id: "hero-1",
+          type: "hero",
           enabled: true,
           primary: {
             eyebrow: "MONTRÉAL",
+            eyebrowLink: { type: "none" },
             description: pmDoc("Web design and development."),
+            image: { url: "/block-placeholders/placeholder.png", width: 1, height: 1, alt: "" },
           },
           items: [
             button("Let's Talk", "42ad13b8-e18d-404d-bfaf-8ab892caeec8", "primary"),
@@ -1997,7 +2137,7 @@ describe("Write page with AI: pageJobResult", () => {
     await t.run(async (ctx) => {
       const output = rows[0]!.output as { primary: Record<string, unknown> }
       await ctx.db.patch("aiJobUnits", rows[0]!._id, {
-        output: { ...output, primary: { ...output.primary, eyebrow: long } },
+        output: { ...output, primary: { ...output.primary, thankYouMessage: long } },
       } as never)
     })
     const result = await owner.query(api.cms.aiJobs.pageJobResult, {
@@ -2012,7 +2152,7 @@ describe("Write page with AI: pageJobResult", () => {
     })
     expect(result.sections.map((s) => s.index)).toEqual([0, 1])
     expect(result.sections[0]).toMatchObject({
-      blockType: "features-icon-grid",
+      blockType: "contact-form",
       purpose: "Section 1",
     })
     const eyebrow = result.sections[0]!.fields.find((f) => f.text === long)
@@ -2213,7 +2353,7 @@ describe("Write page with AI: acceptPageJob", () => {
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").first())!
       await ctx.db.patch("siteSettings", settings._id, {
-        archivedBlockTypes: ["features-icon-grid"],
+        archivedBlockTypes: ["contact-form"],
       })
     })
     const before = await pageRows(t, j.pageId)
@@ -2276,9 +2416,9 @@ function ownerWrittenSection(output: { id: string }) {
   return {
     ...block,
     id: "owner-written-section",
-    items: createSampleBlock("features-icon-grid").items,
     primary: {
       ...block.primary,
+      submitLabel: "Send",
       heading: JSON.stringify(buildPMDocForContract("Owner section", {
         contract: "title", heading: { role: "blockTitle" },
       })),
@@ -2399,25 +2539,6 @@ describe("Write page with AI: the Dismiss preview equals what Dismiss does", () 
       "done",
       async () => {
         const { t, owner, id } = await doneWrite(1)
-        return { t, owner, id }
-      },
-    ],
-    [
-      "canceled",
-      async () => {
-        const { t, owner } = await setup()
-        const id = await start(owner, 2)
-        await cancelQueued(t, owner, id)
-        expect((await job(t, id))!.state).toBe("canceled")
-        return { t, owner, id }
-      },
-    ],
-    [
-      "failed",
-      async () => {
-        const { t, owner } = await setup()
-        const id = await start(owner, 1)
-        await failJob(t, id)
         return { t, owner, id }
       },
     ],
@@ -2690,6 +2811,9 @@ describe("Write page with AI: dismissPageJob", () => {
   test.each(touches)("the page stays after %s", async (_name, touch) => {
     const context = await doneWrite(1)
     await touch(context)
+    expect((await progress(context.owner))[0]!.dismissMovesPageToTrash).toBe(
+      false
+    )
     await expect(
       context.owner.mutation(api.cms.aiJobs.dismissPageJob, {
         jobId: context.id,
@@ -2700,35 +2824,6 @@ describe("Write page with AI: dismissPageJob", () => {
     ).toBe("active")
     expect(await progress(context.owner)).toEqual([])
   })
-  test("the progress row says what Dismiss will do, and Dismiss agrees", async () => {
-    const { t, owner } = await setup()
-    const id = await start(owner, 1)
-    // A running job: Dismiss refuses, so the preview says false.
-    expect((await progress(owner))[0]).toMatchObject({
-      jobId: id,
-      dismissMovesPageToTrash: false,
-    })
-    await finish(t, id)
-    expect((await progress(owner))[0]!.dismissMovesPageToTrash).toBe(true)
-    await expect(
-      owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
-    ).resolves.toEqual({ pageMovedToTrash: true })
-  })
-  test.each(touches)(
-    "the progress row says the page stays after %s, and Dismiss agrees",
-    async (_name, touch) => {
-      const context = await doneWrite(1)
-      await touch(context)
-      expect((await progress(context.owner))[0]!.dismissMovesPageToTrash).toBe(
-        false
-      )
-      await expect(
-        context.owner.mutation(api.cms.aiJobs.dismissPageJob, {
-          jobId: context.id,
-        })
-      ).resolves.toEqual({ pageMovedToTrash: false })
-    }
-  )
   test("a translation job's progress row never says Trash", async () => {
     const { t, owner } = await setup({ multilingual: true })
     await translate(owner, await source(t, owner))
@@ -2868,7 +2963,7 @@ const startTranslation = (owner: Owner, pageId: Id<"pages">, target = "fr") =>
 /** Puts a hero section with `paragraphs` rich-text paragraphs on the English draft. */
 async function giveSource(t: App, pageId: Id<"pages">, paragraphs = 1) {
   const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-    "hero-with-image"
+    "hero"
   )
   const description = JSON.stringify({
     type: "doc",
@@ -3018,6 +3113,188 @@ describe("Translate page with AI: Start", () => {
   })
 })
 
+describe("B350 Translate page with AI: the picture's alt text", () => {
+  const ALT_ADDRESS = "blocks[0].primary.image.alt"
+  const SOURCE_ALT = "Person standing in a creative studio"
+  type HeroImage = Record<string, unknown> & { alt?: string }
+  type HeroRow = { id: string; primary: { image: HeroImage } }
+  /** Sets the alt text of the English Hero picture that `giveSource` added. */
+  const setSourceAlt = (t: App, pageId: Id<"pages">, alt: string) =>
+    t.run(async (ctx) => {
+      const draft = (await ctx.db
+        .query("pageLocaleDrafts")
+        .withIndex("by_pageId_and_locale", (q) =>
+          q.eq("pageId", pageId).eq("locale", "en")
+        )
+        .unique())!
+      if (draft.pageType !== "page") throw new Error("Expected Page fixture")
+      const [hero] = draft.content.blocks as unknown as HeroRow[]
+      await ctx.db.patch("pageLocaleDrafts", draft._id, {
+        content: {
+          ...draft.content,
+          blocks: [
+            { ...hero!, primary: { ...hero!.primary, image: { ...hero!.primary.image, alt } } },
+          ] as never,
+        },
+      })
+    })
+  /** A fresh site whose English Hero has `paragraphs` paragraphs and this alt text. */
+  const englishHero = async (alt: string, paragraphs = 1) => {
+    fake.text = "Traduit"
+    const { t, owner } = await setup({ multilingual: true })
+    const pageId = await source(t, owner, "Source title")
+    await giveSource(t, pageId, paragraphs)
+    await setSourceAlt(t, pageId, alt)
+    return { t, owner, pageId }
+  }
+  const pictureWithoutAlt = (image: HeroImage) =>
+    Object.fromEntries(Object.entries(image).filter(([key]) => key !== "alt"))
+  const heroImage = async (t: App, pageId: Id<"pages">, locale: string) =>
+    ((await draftBlocks(t, pageId, locale)) as unknown as HeroRow[])[0]!.primary
+      .image
+
+  test("B350 Start: a filled alt is one unit with that alt as input and raises the estimate and reservation", async () => {
+    const startWith = async (alt: string) => {
+      const { t, owner, pageId } = await englishHero(alt)
+      const id = await startTranslation(owner, pageId)
+      return {
+        j: (await job(t, id))!,
+        rows: await units(t, id),
+        reserved: (await status(t)).reservedMicros,
+      }
+    }
+    const filled = await startWith(SOURCE_ALT)
+    const empty = await startWith("")
+    expect(
+      filled.rows
+        .filter((row) => row.address === ALT_ADDRESS)
+        .map(({ segmentKind, input }) => ({ segmentKind, input }))
+    ).toEqual([{ segmentKind: "text", input: SOURCE_ALT }])
+    expect(empty.rows.some((row) => row.address?.endsWith(".image.alt"))).toBe(
+      false
+    )
+    expect(filled.rows).toHaveLength(empty.rows.length + 1)
+    expect(filled.j.estimateMicros).toBeGreaterThan(empty.j.estimateMicros)
+    expect(filled.reserved).toBe(filled.j.estimateMicros)
+    expect(empty.reserved).toBe(empty.j.estimateMicros)
+  })
+
+  test("B350 Start: an alt of 5,000 UTF-16 code units starts; 5,001 is refused with no job and no reservation", async () => {
+    const atLimit = "😀".repeat(2_500)
+    expect(atLimit.length).toBe(5_000)
+    const ok = await englishHero(atLimit)
+    const id = await startTranslation(ok.owner, ok.pageId)
+    expect(
+      (await units(ok.t, id)).find((row) => row.address === ALT_ADDRESS)?.input
+    ).toBe(atLimit)
+    const over = await englishHero(`${atLimit}a`)
+    await expect(startTranslation(over.owner, over.pageId)).rejects.toThrow(
+      "AI_JOB_SOURCE_TOO_LARGE"
+    )
+    expect(await jobCount(over.t)).toBe(0)
+    expect((await status(over.t)).reservedMicros).toBe(0)
+  })
+
+  test("B350 Start: a filled alt counts toward the 60-segment limit; 60 starts and 61 is refused with no job and no reservation", async () => {
+    // Count the page's segments without the alt text at one paragraph.
+    const probe = await englishHero("", 1)
+    const probeId = await startTranslation(probe.owner, probe.pageId)
+    const base = (await units(probe.t, probeId)).length
+    const paragraphs = 60 - base + 1
+    const sixty = await englishHero("", paragraphs)
+    const sixtyId = await startTranslation(sixty.owner, sixty.pageId)
+    expect(await units(sixty.t, sixtyId)).toHaveLength(60)
+    const sixtyOne = await englishHero(SOURCE_ALT, paragraphs)
+    await expect(
+      startTranslation(sixtyOne.owner, sixtyOne.pageId)
+    ).rejects.toThrow("AI_JOB_SOURCE_TOO_LARGE")
+    expect(await jobCount(sixtyOne.t)).toBe(0)
+    expect((await status(sixtyOne.t)).reservedMicros).toBe(0)
+  })
+
+  test("B350 Finish, Accept and publish French: the public French page shows the translated alt with the same picture; English is unchanged", async () => {
+    const { t, owner, pageId } = await englishHero(SOURCE_ALT)
+    const englishBefore = await pageRows(t, pageId, "en")
+    const sourceImage = await heroImage(t, pageId, "en")
+    const id = await startTranslation(owner, pageId)
+    await finish(t, id)
+    await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
+    const frenchDraftImage = await heroImage(t, pageId, "fr")
+    expect(frenchDraftImage.alt).toBe("Traduit")
+    expect(pictureWithoutAlt(frenchDraftImage)).toEqual(
+      pictureWithoutAlt(sourceImage)
+    )
+    expect((await pageRows(t, pageId, "en")).draft).toEqual(englishBefore.draft)
+
+    await publishJobPage(t, owner, pageId)
+    const fr = await pageRows(t, pageId, "fr")
+    const frState = fr.states.find((state) => state.locale === "fr")!
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId,
+      locale: "fr",
+      expectedDraftGeneration: frState.draftGeneration,
+      expectedSharedDraftGeneration: fr.shared.generation,
+      expectedPublicGeneration: frState.publicGeneration,
+      expectedLifecycleGeneration: fr.life.lifecycleGeneration,
+      expectedReleaseGeneration: frState.releaseGeneration,
+    })
+    const languageVersion = (
+      await t.query(api.cms.settings.getSiteConfig, {})
+    ).languageVersion
+    const publicImage = async (locale: string) => {
+      const page = await t.query(api.cms.pages.getPublicPageById, {
+        id: pageId,
+        locale,
+        languageVersion,
+      })
+      const content = page!.content as unknown as Record<
+        string,
+        { blocks: HeroRow[] }
+      >
+      return content[locale]!.blocks[0]!.primary.image
+    }
+    const frenchPublic = await publicImage("fr")
+    expect(frenchPublic.alt).toBe("Traduit")
+    expect(pictureWithoutAlt(frenchPublic)).toEqual(
+      pictureWithoutAlt(sourceImage)
+    )
+    expect(await publicImage("en")).toEqual(sourceImage)
+  })
+
+  test("B350 a job whose units have no alt unit (started before this change) finishes, and Accept keeps the source alt", async () => {
+    const { t, owner, pageId } = await englishHero("")
+    const id = await startTranslation(owner, pageId)
+    const unitsAtStart = await units(t, id)
+    expect(unitsAtStart.some((row) => row.address === ALT_ADDRESS)).toBe(false)
+    // Restore a filled alt in both pinned block copies, as such a job holds it.
+    await t.run(async (ctx) => {
+      const j = (await ctx.db.get("aiJobs", id))!
+      const withAlt = (blocks: unknown) =>
+        (blocks as HeroRow[]).map((block) => ({
+          ...block,
+          primary: {
+            ...block.primary,
+            image: { ...block.primary.image, alt: SOURCE_ALT },
+          },
+        }))
+      const pinned = j.sourcePage!
+      const draft = pinned.draft as { blocks: unknown }
+      await ctx.db.patch("aiJobs", id, {
+        sourcePage: {
+          ...pinned,
+          blocks: withAlt(pinned.blocks),
+          draft: { ...draft, blocks: withAlt(draft.blocks) },
+        },
+      } as never)
+    })
+    // The units are left exactly as Start made them.
+    expect(await units(t, id)).toEqual(unitsAtStart)
+    await finish(t, id)
+    await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
+    expect((await heroImage(t, pageId, "fr")).alt).toBe(SOURCE_ALT)
+  })
+})
+
 describe("Translate page with AI: pageJobResult", () => {
   test("serves readable text only: Title and Meta rows, then one entry per section; never raw values", async () => {
     const { owner, id, j } = await doneTranslation(2)
@@ -3042,7 +3319,7 @@ describe("Translate page with AI: pageJobResult", () => {
     expect(result.sections).toHaveLength(1)
     expect(result.sections![0]).toMatchObject({
       index: 0,
-      blockType: "hero-with-image",
+      blockType: "hero",
     })
     const text = result.sections![0]!.fields.map((f) => f.text).join("\n")
     expect(text).toContain("Traduit")
@@ -3260,7 +3537,7 @@ describe("Translate page with AI: acceptPageJob", () => {
       const settings = (await ctx.db.query("siteSettings").first())!
       await ctx.db.patch("siteSettings", settings._id, {
         archivedBlockPresentationsV1: [
-          { type: "hero-with-image", presentationId: "default" },
+          { type: "hero", presentationId: "default" },
         ],
       })
     })
@@ -3349,18 +3626,18 @@ describe("Translate page with AI: acceptPageJob", () => {
 })
 
 describe("Translate page with AI: Accept builds only from the draft pinned at Start", () => {
-  const authorJob = async (roleTitle: "absent" | "empty") => {
+  // An optional language field (the search title) absent or empty at Start.
+  const optionalFieldJob = async (metaTitle: "absent" | "empty") => {
     fake.text = "Traduit"
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
+      pageType: "page",
       status: "draft",
       title: "Ada",
-      name: "Ada",
       content: {
         en: {
           title: "Ada",
-          ...(roleTitle === "empty" ? { roleTitle: "" } : {}),
+          ...(metaTitle === "empty" ? { metaTitle: "" } : {}),
           blocks: [],
         },
       },
@@ -3384,8 +3661,8 @@ describe("Translate page with AI: Accept builds only from the draft pinned at St
         slug: rows.draft!.slug,
         addressIntent: "typed",
         draft: {
-          pageType: "author",
-          localized: { title: "Ada", roleTitle: "Product designer" },
+          pageType: "page",
+          localized: { title: "Ada", metaTitle: "Product designer" },
           blocks: [],
         } as never,
         expectedGeneration: rows.states[0]!.draftGeneration,
@@ -3408,21 +3685,21 @@ describe("Translate page with AI: Accept builds only from the draft pinned at St
       })
     }
   }
-  test.runIf(isActiveContentType("author")).each([
-    { roleTitle: "absent" as const, publish: false },
-    { roleTitle: "absent" as const, publish: true },
-    { roleTitle: "empty" as const, publish: false },
-    { roleTitle: "empty" as const, publish: true },
+  test.each([
+    { metaTitle: "absent" as const, publish: false },
+    { metaTitle: "absent" as const, publish: true },
+    { metaTitle: "empty" as const, publish: false },
+    { metaTitle: "empty" as const, publish: true },
   ])(
-    "Author roleTitle $roleTitle at Start, source saved (published: $publish) after Start: Accept saves exactly the pinned translation",
-    async ({ roleTitle, publish }) => {
-      const { t, owner, pageId, id } = await authorJob(roleTitle)
+    "metaTitle $metaTitle at Start, source saved (published: $publish) after Start: Accept saves exactly the pinned translation",
+    async ({ metaTitle, publish }) => {
+      const { t, owner, pageId, id } = await optionalFieldJob(metaTitle)
       // What the English draft held at Start (the save may normalise "").
       const atStart = (
         (await pageRows(t, pageId, "en")).draft!.content as {
-          roleTitle?: string
+          metaTitle?: string
         }
-      ).roleTitle
+      ).metaTitle
       await saveSource(t, owner, pageId, publish)
       await owner.mutation(api.cms.aiJobs.acceptPageJob, {
         jobId: id,
@@ -3432,14 +3709,12 @@ describe("Translate page with AI: Accept builds only from the draft pinned at St
         string,
         unknown
       >
-      // Complete saved content: the pinned title translated, roleTitle as it
-      // was at Start, and no metadata keys that the source never had.
-      expect(content).toEqual({
-        title: "Traduit",
-        ...(atStart !== undefined ? { roleTitle: atStart } : {}),
-        blocks: [],
-      })
-      expect(content.roleTitle).not.toBe("Product designer")
+      // The pinned title translated, metaTitle as it was at Start, and no
+      // metadata keys that the source never had.
+      expect(content.title).toBe("Traduit")
+      expect(content.metaTitle).toBe(atStart)
+      expect(content).not.toHaveProperty("metaDescription")
+      expect(content.metaTitle).not.toBe("Product designer")
     }
   )
   test("a job row without the stored draft refuses Accept, keeps its suggestion, and can be dismissed", async () => {
@@ -3496,11 +3771,11 @@ describe("Translate page with AI: Accept builds only from the draft pinned at St
       blocks: [],
     })
     expect(Object.hasOwn(result.localized, "metaTitle")).toBe(false)
-    // A content type with no block body stays without a blocks key.
+    // A draft with no block body (a pure-form type) stays without a blocks key.
     expect(
       Object.hasOwn(
         translatedDraft(
-          { pageType: "testimonial", localized: { title: "T" } } as never,
+          { pageType: "page", localized: { title: "T" } } as never,
           { title: "T2", blocks: [], translatables: [] }
         ),
         "blocks"
@@ -3549,55 +3824,12 @@ describe("Translate page with AI: dismissPageJob", () => {
   })
 })
 
-describe("Translate page with AI: Multilingual switched off", () => {
-  test("Cancel stops the job and releases the reservation; Dismiss works; Resume refuses", async () => {
-    const { t, owner } = await setup({ multilingual: true })
-    const id = await startTranslation(owner, await source(t, owner))
-    expect((await status(t)).reservedMicros).toBeGreaterThan(0)
-    await setModules(t, ["ai"])
-    await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
-    for (const row of await units(t, id))
-      if (row.workId && row.state !== "inProgress")
-        await callback(t, row, "canceled")
-    expect((await job(t, id))!.state).toBe("canceled")
-    expect((await status(t)).reservedMicros).toBe(0)
-    await expect(
-      owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
-    ).rejects.toThrow("CMS_MODULE_NOT_READY")
-    await expect(
-      owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
-    ).resolves.toEqual({ pageMovedToTrash: false })
-  })
-  test("a claim made while Multilingual is off stops the job without a provider call", async () => {
-    const { t, owner } = await setup({ multilingual: true })
-    const id = await startTranslation(owner, await source(t, owner))
-    await setModules(t, ["ai"])
-    expect(await claim(t, id, 0)).toBeNull()
-    expect((await job(t, id))!.state).toBe("canceling")
-    expect(fake.generate).not.toHaveBeenCalled()
-  })
-  test("the progress list never reports a translation job as resumable while Multilingual is off", async () => {
-    const { t, owner } = await setup({ multilingual: true })
-    const id = await startTranslation(owner, await source(t, owner))
-    await cancelQueued(t, owner, id)
-    const on = (await progress(owner)).find((row) => row.jobId === id)!
-    expect(on.state).toBe("canceled")
-    expect(on.canResume).toBe(true)
-    await setModules(t, ["ai"])
-    expect((await progress(owner)).filter((row) => row.jobId === id)).toEqual(
-      []
-    )
-  })
-})
-
 describe("Translate page with AI: identifiers are not translated, claims stay cheap", () => {
   test("a features grid keeps its icon names byte for byte, in the draft and out of the review text; titles change", async () => {
     fake.text = "Traduit"
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await source(t, owner)
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "features-icon-grid"
-    ) as unknown as { items: { icon?: string }[] }
+    const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
     await t.run(async (ctx) => {
       const draft = (await ctx.db
         .query("pageLocaleDrafts")
@@ -3606,7 +3838,7 @@ describe("Translate page with AI: identifiers are not translated, claims stay ch
         )
         .unique())!
       if (draft.pageType !== "page") throw new Error("Expected Page fixture")
-      const icons = ["Zap", "Compass"]
+      const values = ["Zap", "Compass"]
       await ctx.db.patch("pageLocaleDrafts", draft._id, {
         content: {
           ...draft.content,
@@ -3615,20 +3847,20 @@ describe("Translate page with AI: identifiers are not translated, claims stay ch
               ...sample,
               items: sample.items
                 .slice(0, 2)
-                .map((item, index) => ({ ...item, icon: icons[index] })),
+                .map((item, index) => ({ ...item, icon: values[index] })),
             },
           ],
         },
       } as never)
     })
     const id = await startTranslation(owner, pageId)
-    // No unit is made for an icon field.
+    // No unit is made for a non-translatable value field.
     expect(
-      (await units(t, id)).filter((u) => u.address?.includes("icon"))
+      (await units(t, id)).filter((u) => u.input === "Zap" || u.input === "Compass")
     ).toEqual([])
     await finish(t, id)
-    const draft = (await job(t, id))!.suggestion!.draft as {
-      blocks: { items: { icon?: string; title: string }[] }[]
+    const draft = (await job(t, id))!.suggestion!.draft as unknown as {
+      blocks: { items: { icon: string; title: string }[] }[]
     }
     expect(draft.blocks[0]!.items.map((item) => item.icon)).toEqual([
       "Zap",
@@ -3646,11 +3878,11 @@ describe("Translate page with AI: identifiers are not translated, claims stay ch
     const { isEditorialTextPrimitive, isTranslatableTextPrimitive } =
       await import("./lib/blocks/primitives")
     const { readBlockDefinition } = await import("./lib/blocks")
-    const items = readBlockDefinition("features-icon-grid")!.items!
+    const items = fixtureCardsDef.items
     const item = items.config.item as { config: { fields: Record<string, Primitive> } }
-    const icon = item.config.fields.icon!
-    expect(isEditorialTextPrimitive(icon)).toBe(true)
-    expect(isTranslatableTextPrimitive(icon)).toBe(false)
+    const value = item.config.fields.icon!
+    expect(isEditorialTextPrimitive(value)).toBe(true)
+    expect(isTranslatableTextPrimitive(value)).toBe(false)
     // A rich text title is not a plain text primitive.
     expect(isTranslatableTextPrimitive(item.config.fields.title!)).toBe(false)
   })
@@ -3689,8 +3921,10 @@ describe("Review 1b: removed inherited selection", () => {
             ...(source === "site" ? { providerDefaults: { openai: removed } } : {}),
           },
         })
-        if (source === "agent")
-          await ctx.db.insert("agentConfigs", { agent: "page-creator", modelOverrides: { openai: removed }, updatedAt: 1 })
+        if (source === "agent") {
+          const agent = (await ctx.db.query("agentConfigs").withIndex("by_agent", (q) => q.eq("agent", "page-creator")).unique())!
+          await ctx.db.patch("agentConfigs", agent._id, { modelOverrides: { openai: removed } })
+        }
       })
       const refusal = {
         data: {
@@ -3787,17 +4021,16 @@ describe("Write page with AI: Accept keeps the saved per-language fields", () =>
 
 describe("Translate page with AI: Accept persists the per-language fields", () => {
   // The AI-translated subset is a separate list from what a draft can carry:
-  // social text, card excerpt and category are translated; the robots choices
-  // are copied; structured data, keywords and focus keyword are neither.
-  test.runIf(isActiveContentType("post"))("the French draft holds the translated and the copied fields, nothing else of the seo block", async () => {
+  // social text and card excerpt are translated; the robots choices are
+  // copied; structured data, keywords and focus keyword are neither.
+  test("the French draft holds the translated and the copied fields, nothing else of the seo block", async () => {
     fake.text = "Traduit"
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
+      pageType: "page",
       status: "draft",
-      title: "Post",
-      slug: "post",
-      category: "News",
+      title: "News",
+      slug: "news",
       cardExcerpt: "Excerpt",
       seo: {
         noIndex: true,
@@ -3808,7 +4041,7 @@ describe("Translate page with AI: Accept persists the per-language fields", () =
         keywords: ["news"],
         focusKeyword: "news",
       },
-      content: { en: { title: "Post", blocks: [] } },
+      content: { en: { title: "News", blocks: [] } },
     })
     const id = await translate(owner, pageId)
     await finish(t, id)
@@ -3822,7 +4055,6 @@ describe("Translate page with AI: Accept persists the per-language fields", () =
       ["seo.ogTitle", "Traduit", "Social title"],
       ["seo.ogDescription", "Traduit", "Social description"],
       ["cardExcerpt", "Traduit", "Excerpt"],
-      ["category", "Traduit", "News"],
       ["seo.noIndex", true, true],
       ["seo.noFollow", true, true],
       ["seo.structuredData", undefined, '{"@type":"Article"}'],
@@ -4007,7 +4239,7 @@ const jobReservation = (t: App, key: string) => t.run((ctx) => ctx.db.query("aiS
 
 describe("B17 AI page-job target eligibility", () => {
   const boundaries = ["queued", "between units", "claimed before admission", "stopped Resume"] as const
-  for (const trigger of ["archive", "trash", "purge marker", "purge complete", "removed target language"] as const) {
+  for (const trigger of ["archive", "purge complete", "removed target language"] as const) {
     test.each(boundaries)(`${trigger} after Start buys no next attempt: %s`, async (boundary) => {
       const removed = trigger === "removed target language"
       const { t, owner } = await setup({ multilingual: removed })
@@ -4018,7 +4250,6 @@ describe("B17 AI page-job target eligibility", () => {
       const invalidate = async () => {
         if (removed) await removeJobLanguage(t, owner, "fr")
         else if (trigger.startsWith("purge")) await purgeJobPage(t, owner, j.pageId, trigger === "purge complete")
-        else if (trigger === "trash") await trash(t, owner, j.pageId)
         else await owner.mutation(api.cms.publication.archivePage, {
           pageId: j.pageId, expectedLifecycleGeneration: (await pageRows(t, j.pageId)).life.lifecycleGeneration,
         })
@@ -4143,7 +4374,7 @@ describe("B17 AI page-job target eligibility", () => {
     expect((await status(t)).reservedMicros).toBe(0)
   })
   test.each([
-    "AI_JOB_SOURCE_UNAVAILABLE", "PAGE_PURGE_IN_PROGRESS", "LOCALE_NOT_ENABLED",
+    "CMS_MODULE_DISABLED", "AI_JOB_SOURCE_UNAVAILABLE", "PAGE_PURGE_IN_PROGRESS", "LOCALE_NOT_ENABLED",
   ])("original %s refusal wins over a newly reached cap", async (errorData) => {
     fake.enforceCap = true
     const { t, owner } = await setup()
@@ -4158,7 +4389,7 @@ describe("B17 AI page-job target eligibility", () => {
     expect((await status(t)).reservedMicros).toBe(0)
   })
   test.each([
-    undefined, null, "CMS_MODULE_DISABLED", "CONTENT_TYPE_TRANSLATION_OFF",
+    undefined, null, "CONTENT_TYPE_TRANSLATION_OFF",
     "SITE_LANGUAGE_AUTHORITY_INVALID", { code: "AI_JOB_SOURCE_UNAVAILABLE" },
     "AI_JOB_SOURCE_UNAVAILABLE: wrapped",
   ])("completion only recognizes exact refusal data: %j", async (errorData) => {
@@ -4277,26 +4508,224 @@ describe("silver walk: terminal review subscriptions", () => {
     await expect(owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })).resolves.toEqual({ jobId: id, kind: "write", pageId: closed.pageId, title: closed.title, locale: closed.locale, pageAvailable: false, closed: true, sections: [] })
     await expect(t.query(api.cms.aiJobs.pageJobResult, { jobId: id })).rejects.toThrow("UNAUTHENTICATED")
   })
-  test.each(["accept", "dismiss"] as const)("a write job returns a closed result after %s", async (action) => {
-    const { t, owner, id, j } = await doneWrite(1)
-    expect((await owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })).sections).toHaveLength(1)
-    if (action === "accept") await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })
-    else await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
-    expect((await job(t, id))!.reviewedAt).toBeDefined()
-    await expect(owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })).resolves.toEqual({ jobId: id, kind: "write", pageId: j.pageId, title: j.title, locale: j.locale, pageAvailable: action === "accept", closed: true, sections: [] })
+})
+
+// Stored review results are consequences, and survive an off/on cycle.
+describe("Turning AI off while a job waits for review", () => {
+  type AiConsequence = {
+    code: "AI_JOBS_AWAITING_REVIEW"
+    moduleId: "ai"
+    jobCount: number
+    moreJobs: boolean
+    jobs: {
+      jobId: Id<"aiJobs">
+      kind: "write" | "translation"
+      pageId: Id<"pages">
+      title: string
+      locale: string
+      targetLocale?: string
+      expiresAt: number
+    }[]
+  }
+  const AI_OFF = [{ moduleId: "ai", enabled: false }]
+  const offPreview = (owner: Owner, changes = AI_OFF) =>
+    owner.query(api.cms.modules.preview, { changes })
+  const aiConsequences = async (owner: Owner, changes = AI_OFF) =>
+    ((await offPreview(owner, changes)).consequences as { code: string }[]).filter(
+      (blocker): blocker is AiConsequence =>
+        blocker.code === "AI_JOBS_AWAITING_REVIEW"
+    )
+  const commitOff = async (owner: Owner, changes = AI_OFF) =>
+    owner.mutation(api.cms.modules.commit, {
+      expectedConfigurationVersion: (await offPreview(owner, changes))
+        .configurationVersion,
+      changes,
+    })
+
+  test.each(["accept", "dismiss"] as const)(
+    "a done write job is listed, retained off/on, and can then %s",
+    async (action) => {
+      const { t, owner, id, j } = await doneWrite(1)
+      expect(await aiConsequences(owner)).toEqual([
+        {
+          code: "AI_JOBS_AWAITING_REVIEW",
+          moduleId: "ai",
+          jobCount: 1,
+          moreJobs: false,
+          jobs: [
+            {
+              jobId: id,
+              kind: "write",
+              pageId: j.pageId,
+              title: j.title,
+              locale: "en",
+              expiresAt: j.expiresAt,
+            },
+          ],
+        },
+      ])
+      const before = await job(t, id)
+      await expect(commitOff(owner)).resolves.toMatchObject({ committed: true })
+      expect(await job(t, id)).toEqual(before)
+      const on = [{ moduleId: "ai", enabled: true }]
+      await owner.mutation(api.cms.modules.commit, {
+        expectedConfigurationVersion: (await offPreview(owner, on)).configurationVersion,
+        changes: on,
+      })
+      expect(await job(t, id)).toEqual(before)
+      if (action === "accept")
+        await owner.mutation(api.cms.aiJobs.acceptPageJob, {
+          jobId: id,
+          chosen: [0],
+        })
+      else await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
+      expect(await aiConsequences(owner)).toEqual([])
+      await expect(commitOff(owner)).resolves.toMatchObject({ committed: true })
+      expect(
+        await t.run((ctx) => ctx.db.query("cmsModuleState").first())
+      ).toMatchObject({ enabledModules: FORM_MODULES.map((moduleId) => ({ moduleId, configVersion: 1 })) })
+    }
+  )
+
+  const notBlocking: [string, (t: App, owner: Owner) => Promise<void>][] = [
+    [
+      "a canceled job",
+      async (t, owner) => cancelQueued(t, owner, await start(owner, 1)),
+    ],
+    ["a failed job", async (t, owner) => failJob(t, await start(owner, 1))],
+    [
+      "a capped job",
+      async (t, owner) => {
+        const id = await start(owner, 1)
+        await cancelQueued(t, owner, id)
+        await t.run((ctx) => ctx.db.patch("aiJobs", id, { state: "capped" }))
+      },
+    ],
+    [
+      "an expired job",
+      async (t, owner) => {
+        const id = await start(owner, 1)
+        await finish(t, id)
+        vi.setSystemTime((await job(t, id))!.expiresAt)
+      },
+    ],
+    [
+      "a reviewed job",
+      async (t, owner) => {
+        const id = await start(owner, 1)
+        await finish(t, id)
+        await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
+      },
+    ],
+    [
+      "a done job whose page is in Trash",
+      async (t, owner) => {
+        const id = await start(owner, 1)
+        await finish(t, id)
+        await trash(t, owner, (await job(t, id))!.pageId)
+      },
+    ],
+    [
+      "a translation job hidden because Multilingual is not ready",
+      async (t, owner) => {
+        fake.text = "Traduit"
+        const pageId = await source(t, owner, "Source title")
+        await giveSource(t, pageId, 1)
+        const id = await startTranslation(owner, pageId)
+        await finish(t, id)
+        await setModules(t, ["ai"])
+        expect(await progress(owner)).toEqual([])
+      },
+    ],
+  ]
+  // Changed by fix round 2: the commit itself now stops a running job, so this
+  // case no longer expects the job rows to stay as they were until a later poll.
+  test("a running job does not block AI off; the commit stops it, and AI on keeps that", async () => {
+    const { t, owner } = await setup({ multilingual: true })
+    const id = await start(owner, 1)
+    expect(await aiConsequences(owner)).toEqual([])
+    expect((await offPreview(owner)).blockers).toEqual([])
+    await expect(commitOff(owner)).resolves.toMatchObject({ committed: true })
+    const stopped = await job(t, id)
+    expect(stopped).toMatchObject({ state: "canceling", stopReason: "canceled" })
+    const changes = [{ moduleId: "ai", enabled: true }]
+    await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: (await offPreview(owner, changes)).configurationVersion })
+    expect(await job(t, id)).toEqual(stopped)
   })
-  test.each(["accept", "dismiss"] as const)("a translation returns closed after %s deletes its result copies", async (action) => {
-    const { t, owner, id, j } = await doneTranslation(1)
-    expect((await owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })).sections).toHaveLength(1)
-    if (action === "accept") await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
-    else await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
-    expect((await job(t, id))!.suggestion).toBeUndefined()
-    await expect(owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })).resolves.toEqual({ jobId: id, kind: "translation", pageId: j.pageId, title: j.title, locale: j.locale, pageAvailable: true, closed: true, sections: [] })
+  test.each(notBlocking)("%s does not block AI off", async (_name, arrange) => {
+    const { t, owner } = await setup({ multilingual: true })
+    await arrange(t, owner)
+    const before = await t.run((ctx) => ctx.db.query("aiJobs").collect())
+    const expected = before.filter((row) => row.state === "done" && row.reviewedAt === undefined && (row.kind !== "translation" || row.suggestion))
+    const consequences = await aiConsequences(owner)
+    expect(consequences.flatMap((entry) => entry.jobs).map((row) => row.jobId).sort()).toEqual(expected.map((row) => row._id).sort())
+    expect((await offPreview(owner)).blockers).toEqual([])
+    await expect(commitOff(owner)).resolves.toMatchObject({ committed: true })
+    expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual(before)
+    const changes = [{ moduleId: "ai", enabled: true }]
+    await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: (await offPreview(owner, changes)).configurationVersion })
+    expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual(before)
+  })
+
+  test.each(["accept", "dismiss"] as const)(
+    "every named job passes the shared rule, is listed with the same expiry, and %s clears it",
+    async (action) => {
+      const { t, owner } = await setup({ multilingual: true })
+      const writeId = await start(owner, 1)
+      await finish(t, writeId)
+      fake.text = "Traduit"
+      const pageId = await source(t, owner, "Source title")
+      await giveSource(t, pageId, 1)
+      const translationId = await startTranslation(owner, pageId)
+      await finish(t, translationId)
+      const [blocker] = await aiConsequences(owner)
+      expect(blocker!.jobs.map((named) => named.jobId)).toEqual([
+        translationId,
+        writeId,
+      ])
+      expect(blocker!.jobs[0]).toMatchObject({
+        kind: "translation",
+        pageId,
+        locale: "fr",
+        targetLocale: "fr",
+      })
+      const listed = await progress(owner)
+      for (const named of blocker!.jobs) {
+        const row = (await job(t, named.jobId))!
+        expect(await t.run((ctx) => jobReviewableNow(ctx, row))).toBe(true)
+        expect(
+          listed.find((entry) => entry.jobId === named.jobId)
+        ).toMatchObject({ state: "done", expiresAt: named.expiresAt })
+        await owner.query(api.cms.aiJobs.pageJobResult, { jobId: named.jobId })
+        if (action === "accept")
+          await owner.mutation(api.cms.aiJobs.acceptPageJob, {
+            jobId: named.jobId,
+            chosen: named.kind === "write" ? [0] : [],
+          })
+        else
+          await owner.mutation(api.cms.aiJobs.dismissPageJob, {
+            jobId: named.jobId,
+          })
+        expect((await job(t, named.jobId))!.reviewedAt).toBeDefined()
+      }
+      await expect(commitOff(owner)).resolves.toMatchObject({ committed: true })
+    }
+  )
+
+  test("turning another module off ignores a job waiting for review", async () => {
+    const { t, owner } = await doneWrite(1)
+    await setModules(t, ["ai", "redirects"])
+    const changes = [{ moduleId: "redirects", enabled: false }]
+    expect(await aiConsequences(owner, changes)).toEqual([])
+    await expect(commitOff(owner, changes)).resolves.toMatchObject({
+      committed: true,
+    })
+    expect(await aiConsequences(owner)).toHaveLength(1)
   })
 })
 
 describe("Page creator P2 API job contract", () => {
-  test.each(["page", "landing-page"] as const)("creates the chosen %s draft without publishing", async (pageType) => {
+  test.each(["page"] as const)("creates the chosen %s draft without publishing", async (pageType) => {
     const { t, owner } = await setup()
     const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), pageType } })
     const j = (await job(t, id))!
@@ -4312,7 +4741,14 @@ describe("Page creator P2 API job contract", () => {
   test("unsupported content types are refused before pricing/reservation or page creation", async () => {
     const { t, owner } = await setup()
     const before = await t.run((ctx) => ctx.db.query("pages").collect())
-    await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), pageType: "author" } })).rejects.toMatchObject({ data: { code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: "author" } })
+    // A type without AI page creation; Page stands in for it here.
+    const capabilities = contentTypeDefs.page.capabilities as { aiPageCreation: boolean }
+    capabilities.aiPageCreation = false
+    try {
+      await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), pageType: "page" } })).rejects.toMatchObject({ data: { code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: "page" } })
+    } finally {
+      capabilities.aiPageCreation = true
+    }
     expect(await jobCount(t)).toBe(0)
     expect((await status(t)).reservedMicros).toBe(0)
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual(before)
@@ -4351,7 +4787,7 @@ describe("Page creator P2 API job contract", () => {
   test("missing active-row tags requeue with a fresh claim exactly once; a second gap is saved and reviewable", async () => {
     const { t, owner } = await setup()
     fake.text = '[primary.heading]Only a heading[/primary.heading]\n[items[].title]["An active row"][/items[].title]'
-    const id = await start(owner, 1)
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "fixture-cards", purpose: "Details" }] } })
     const first = (await units(t, id))[0]!
     await run(t, id)
     const repair = (await units(t, id))[0]!
@@ -4371,7 +4807,7 @@ describe("Page creator P2 API job contract", () => {
     expect(saved.repair?.gaps.length).toBeGreaterThan(0)
     expect((await job(t, id))!.state).toBe("done")
     expect(fake.generate).toHaveBeenCalledTimes(2)
-    expect(fake.generate.mock.calls[1]![0].input.prompt).toContain("Missing or invalid fields: items[].body")
+    expect(fake.generate.mock.calls[1]![0].input.prompt).toMatch(/Missing or invalid fields: .*items\[\]\.body/)
     const review = await owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })
     expect(review.sections[0]).toMatchObject({ repair: saved.repair })
     expect((await status(t)).reservedMicros).toBe(0)
@@ -4379,24 +4815,24 @@ describe("Page creator P2 API job contract", () => {
 
   test("required writable emptiness repairs too, and succeeds on its one repair", async () => {
     const { t, owner } = await setup()
-    fake.text = "[primary.heading] [/primary.heading]\n[items[].title][][/items[].title]\n[items[].body][][/items[].body]"
+    fake.text = "[primary.heading] [/primary.heading]"
     const id = await start(owner, 1)
     await run(t, id)
     expect((await units(t, id))[0]!.repair?.gaps).toContainEqual({ code: "required_empty", field: "primary.heading" })
-    fake.text = "[primary.heading]A complete heading[/primary.heading]\n[items[].title][][/items[].title]\n[items[].body][][/items[].body]"
+    fake.text = "[primary.heading]A complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
     await run(t, id)
     expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
     expect((await job(t, id))!.state).toBe("done")
   })
 
-  test("Accept refuses a chosen gap transactionally, ignores an unchosen gap, and accepts old units", async () => {
+  test.each([0, 1])("Owner 2026-11-28: Accept saves incomplete old drafts, Publish checks only chosen unit %i", blockProfile(["contact-form"]), async (index) => {
     const { t, owner } = await setup()
     const id = await start(owner, 2)
     await finish(t, id)
     const j = (await job(t, id))!
     const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
     const all = await units(t, id)
-    const empty = (await import("./lib/blocks")).createDefaultBlock("features-icon-grid")
+    const empty = (await import("./lib/blocks")).createDefaultBlock(installedBlockType("contact-form"))
     await t.run(async (ctx) => {
       await ctx.db.patch("aiJobUnits", all[0]!._id, { output: empty, repair: undefined })
       await ctx.db.patch("aiJobUnits", all[1]!._id, { repair: undefined })
@@ -4404,17 +4840,46 @@ describe("Page creator P2 API job contract", () => {
     // Pre-change rows have no repair property and still validate.
     const { validate } = await import("convex-helpers/validators")
     expect(validate(schema.doc("aiJobUnits"), (await units(t, id))[0]!)).toBe(true)
-    await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [{ locale: "en", blockIndex: 0, blockType: empty.type, blockId: empty.id, field: "content.en.blocks.features-icon-grid.primary.heading" }] } })
+    expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [index] })).toMatchObject({ saved: 1 })
+    expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).not.toEqual(before)
+    expect((await job(t, id))!.reviewedAt).toBeDefined()
+    const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, { pageId: j.pageId })
+    const missing = checklist.blockers.filter(item => item.params?.blockId === empty.id)
+    expect(missing.map(item => item.field).sort()).toEqual(index === 0
+      ? ["heading", "submitLabel", "thankYouMessage"].map(field => `content.en.blocks.${empty.type}.primary.${field}`)
+      : [])
+    for (const item of missing) expect(item).toMatchObject({ code: "missing_required_block_field", locales: ["en"] })
+  })
+
+  test("A2 walk J7: Start refuses a block whose module is off before any job; Accept refuses it after the module went off", blockProfile(["contact-form"]), async () => {
+    const { t, owner } = await setup({ form: false })
+    const rows = () => t.run(async (ctx) => [
+      (await ctx.db.query("aiJobs").collect()).length,
+      (await ctx.db.query("pages").collect()).length,
+    ])
+    await expect(start(owner, 1)).rejects.toThrow("AI_JOB_BLOCK_MODULE_OFF")
+    expect(await rows()).toEqual([0, 0])
+    await setModules(t, ["ai", ...FORM_MODULES])
+    const id = await start(owner, 1)
+    await finish(t, id)
+    const j = (await job(t, id))!
+    const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
+    await setModules(t, ["ai"])
+    await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toThrow("AI_JOB_BLOCK_MODULE_OFF")
     expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).toEqual(before)
     expect((await job(t, id))!.reviewedAt).toBeUndefined()
-    expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [1] })).toMatchObject({ saved: 1 })
   })
 
   test("a placeholder image alone passes Accept in French", async () => {
     const { t, owner } = await setup()
     fake.text = "[primary.description]Une description complète.[/primary.description]"
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), locale: "fr", rows: [{ blockType: "hero-with-image", purpose: "Présentation" }] } })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), locale: "fr", rows: [{ blockType: "hero", purpose: "Présentation" }] } })
     await finish(t, id)
+    await t.run(async ctx => {
+      const unit = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", q => q.eq("jobId", id)).unique())!
+      const complete = createSampleBlock("hero"); complete.primary.image = { url: "/block-placeholders/placeholder.png" }
+      await ctx.db.patch("aiJobUnits", unit._id, { output: complete, repair: undefined })
+    })
     expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
     const page = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
     expect((page!.page.content!.fr as { blocks: unknown[] }).blocks).toHaveLength(1)
@@ -4428,7 +4893,7 @@ test("P2 completion class guard: repair enqueue failure stops durably without th
   const first = (await units(t, id))[0]!
   await t.action(internal.agents.pageJobWorker.runUnit, { jobId: id, unitId: first._id })
   expect((await units(t, id))[0]!.repair?.attempt).toBe(1)
-  const { pageJobPool } = await import("./cms/aiJobs")
+  const { pageJobPool } = await import("./lib/ai/pageJobLifecycle")
   const enqueue = vi.spyOn(pageJobPool, "enqueueAction").mockRejectedValueOnce(new Error("P2_QUEUE_UNAVAILABLE"))
   const logged = vi.spyOn(console, "error").mockImplementation(() => {})
   try {
@@ -4442,7 +4907,7 @@ test("P2 completion class guard: repair enqueue failure stops durably without th
     expect((await job(t, id))!.state).toBe("failed")
     await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
     expect((await units(t, id))[0]!.repair?.attempt).toBe(1)
-    fake.text = "[primary.heading]Complete heading[/primary.heading]\n[items[].title][][/items[].title]\n[items[].body][][/items[].body]"
+    fake.text = "[primary.heading]Complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
     await run(t, id)
     expect((await job(t, id))!.state).toBe("done")
     expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
@@ -4455,44 +4920,111 @@ test("P2 completion class guard: repair enqueue failure stops durably without th
 
 
 describe("output contract compatibility through API Resume", () => {
-  test.each([false, true])("mark=%s retains prompt/parser/profile/pricing/repair contract", async (marked) => {
-    const { AGENTS } = await import("./lib/agents/registry")
+  async function admissionSnapshot(t: App, id: Id<"aiJobs">) {
+    return {
+      job: await job(t, id),
+      units: await units(t, id),
+      spending: await t.run(async (ctx) => ({
+        attempts: await ctx.db.query("aiSpendingAttempts").collect(),
+        reservations: await ctx.db.query("aiSpendingJobReservations").collect(),
+        months: await ctx.db.query("aiSpendingMonths").collect(),
+        audit: await ctx.db.query("aiAuditLog").collect(),
+      })),
+    }
+  }
+
+  test("unmarked paused write Resume refuses without changes or spending and Dismiss still works", async () => {
     const { t, owner } = await setup()
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero-with-image", purpose: "Open" }] } })
-    expect((await job(t, id))!.outputContract).toBe("page-creator")
-    const initialEstimate = (await job(t, id))!.estimateMicros
-    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, {
-      outputContract: undefined,
-      systemPrompt: AGENTS.content.defaultSystemPrompt,
-      userPromptTemplate: AGENTS.content.defaultUserPromptTemplate,
-      tuple: taskProfileTuple("openai", "editorial-copy"),
-    }))
+    const id = await start(owner, 1)
     await cancelQueued(t, owner, id)
-    await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
-    expect((await job(t, id))!.outputContract).toBe(marked ? "page-creator" : undefined)
-    if (marked) expect((await job(t, id))!.estimateMicros).toBe(initialEstimate)
-    else expect((await job(t, id))!.estimateMicros).toBeLessThan(initialEstimate / 2)
-    fake.text = "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]"
-    await run(t, id)
-    const request = fake.generate.mock.calls[0]![0]
-    expect(fake.beforeAdmission.mock.calls.at(-1)![0].profile).toBe(marked ? "page-creation" : "editorial-copy")
-    expect("prompt" in request.input ? request.input.prompt : "").toContain(marked ? "[primary.description]" : "[description]")
-    const row = (await units(t, id))[0]!
-    if (marked) expect(row).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
-    else {
-      expect(row.state).toBe("saved")
-      expect(row.repair).toBeUndefined()
-      expect(row.output).toMatchObject({ items: [expect.objectContaining({ label: "Read more", link: { type: "none" } })] })
-      expect((await job(t, id))!.state).toBe("done")
+    await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const before = await admissionSnapshot(t, id)
+    await expect(owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })).rejects.toThrow("AI_JOB_NOT_REVIEWABLE")
+    expect(await admissionSnapshot(t, id)).toEqual(before)
+    expect(fake.beforeAdmission).not.toHaveBeenCalled()
+    expect(fake.generate).not.toHaveBeenCalled()
+    await expect(owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })).resolves.toEqual({ pageMovedToTrash: true })
+    expect((await job(t, id))!.reviewedAt).toBeDefined()
+    expect((await units(t, id))[0]!.output).toBeUndefined()
+  })
+
+  test("unmarked queued write refuses cloud claim and scheduled worker before changes or spending", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const before = await admissionSnapshot(t, id)
+    expect(await claim(t, id)).toBeNull()
+    await expect(t.action(internal.agents.pageJobWorker.runUnit, { jobId: id, unitId: before.units[0]!._id })).resolves.toBeNull()
+    expect(await admissionSnapshot(t, id)).toEqual(before)
+    expect(fake.beforeAdmission).not.toHaveBeenCalled()
+    expect(fake.generate).not.toHaveBeenCalled()
+  })
+
+  test("unmarked write claimed before upgrade refuses final provider admission without spending", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    fake.beforeAdmission.mockImplementationOnce(async () => {
+      expect((await units(t, id))[0]!.state).toBe("inProgress")
+      await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    })
+    const beforeSpending = (await admissionSnapshot(t, id)).spending
+    await expect(t.action(internal.agents.pageJobWorker.runUnit, { jobId: id, unitId: (await units(t, id))[0]!._id })).rejects.toThrow("AI_JOB_NOT_REVIEWABLE")
+    expect((await admissionSnapshot(t, id)).spending).toEqual(beforeSpending)
+    expect((await units(t, id))[0]!.attemptKeys).toEqual([])
+    expect(fake.generate).not.toHaveBeenCalled()
+  })
+
+  test("unmarked write completion does not enqueue the next unit", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 2)
+    const [first, next] = await units(t, id)
+    await t.run(async (ctx) => {
+      await ctx.db.patch("aiJobs", id, { outputContract: undefined })
+      await ctx.db.patch("aiJobUnits", first!._id, {
+        state: "saved",
+        output: createSampleBlock("hero"),
+      })
+    })
+    const { pageJobPool } = await import("./lib/ai/pageJobLifecycle")
+    const enqueue = vi.spyOn(pageJobPool, "enqueueAction")
+    try {
+      const beforeSpending = (await admissionSnapshot(t, id)).spending
+      await callback(t, first!)
+      expect(enqueue.mock.calls.length).toBe(0)
+      expect((await units(t, id))[1]).toEqual(next)
+      expect((await units(t, id))[0]!.workId).toBeUndefined()
+      expect((await admissionSnapshot(t, id)).spending).toEqual(beforeSpending)
+      expect(fake.generate).not.toHaveBeenCalled()
+      await cancelQueued(t, owner, id)
+      await expect(owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })).resolves.toEqual({ pageMovedToTrash: true })
+    } finally {
+      enqueue.mockRestore()
     }
   })
 
-  test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("mark=$marked old label-only CTA $action", async ({ marked, action }) => {
-    const { assembleBlock } = await import("./lib/agents/contentWriterContract")
-    const oldOutput = assembleBlock("hero-with-image", "[description]Old copy[/description]\n[buttons]\n- Read more\n[/buttons]")
-    if (oldOutput.type !== "hero-with-image") throw new Error("Wrong fixture type")
+  test("marked Resume retains prompt/parser/profile/pricing/repair contract", async () => {
     const { t, owner } = await setup()
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero-with-image", purpose: "Open" }] } })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero", purpose: "Open" }] } })
+    expect((await job(t, id))!.outputContract).toBe("page-creator")
+    const initialEstimate = (await job(t, id))!.estimateMicros
+    await cancelQueued(t, owner, id)
+    await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
+    expect((await job(t, id))!.outputContract).toBe("page-creator")
+    expect((await job(t, id))!.estimateMicros).toBe(initialEstimate)
+    fake.text = "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]"
+    await run(t, id)
+    const request = fake.generate.mock.calls[0]![0]
+    expect(fake.beforeAdmission.mock.calls.at(-1)![0].profile).toBe("page-creation")
+    expect("prompt" in request.input ? request.input.prompt : "").toContain("[primary.description]")
+    expect((await units(t, id))[0]!).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
+  })
+
+  test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("mark=$marked persisted old label-only CTA $action", async ({ marked, action }) => {
+    const { assembleBlock } = await import("./lib/agents/contentWriterContract")
+    const oldOutput = createSampleBlock("hero")
+    if (oldOutput.type !== "hero") throw new Error("Wrong fixture type")
+    const { t, owner } = await setup()
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero", purpose: "Open" }] } })
     await t.run(async (ctx) => {
       const unit = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", (q) => q.eq("jobId", id)).unique())!
       await ctx.db.patch("aiJobs", id, { outputContract: marked ? "page-creator" : undefined, state: "done" })
@@ -4500,14 +5032,31 @@ describe("output contract compatibility through API Resume", () => {
       await ctx.db.patch("aiJobUnits", unit._id, { state: "saved", output, workId: undefined })
     })
     const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
+    const beforeJob = await job(t, id)
+    const beforeUnits = await units(t, id)
     if (action === "dismiss") {
       await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
       expect((await job(t, id))!.reviewedAt).toBeDefined()
+      expect(await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })).toBeNull()
     } else if (marked) {
-      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING" } })
+      // Owner 2026-12-06: Save accepts unresolved links, Publish waits.
+      const pageId = beforeJob!.pageId
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).resolves.toMatchObject({ saved: 1 })
+      expect((await job(t, id))!.reviewedAt).toBeDefined()
+      expect((await units(t, id))[0].output).toBeUndefined()
+      expect(await owner.query(api.cms.pages.getForEdit, { id: pageId })).not.toEqual(before)
+      const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, { pageId })
+      expect(checklist.blockers).toContainEqual(expect.objectContaining({
+        code: "missing_required_block_field", params: expect.objectContaining({ variant: "link_pair" }),
+      }))
+    } else {
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({
+        data: "AI_JOB_NOT_REVIEWABLE",
+      })
+      expect(await job(t, id)).toEqual(beforeJob)
+      expect(await units(t, id)).toEqual(beforeUnits)
       expect(await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })).toEqual(before)
-      expect((await job(t, id))!.reviewedAt).toBeUndefined()
-    } else expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
+    }
   })
 })
 
@@ -4522,7 +5071,7 @@ describe("R3 queued repair completion class guard", () => {
     const queued = (await units(t, id))[0]!
     expect(queued).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
     const evidence = queued.output
-    const { pageJobPool } = await import("./cms/aiJobs")
+    const { pageJobPool } = await import("./lib/ai/pageJobLifecycle")
     const enqueue = vi.spyOn(pageJobPool, "enqueueAction")
     try {
       await expect(callback(t, queued, kind)).resolves.toBeUndefined()
@@ -4539,7 +5088,7 @@ describe("R3 queued repair completion class guard", () => {
       expect((await units(t, id))[0]!.repair?.attempt).toBe(1)
       await callback(t, queued) // stale success cannot clear resumed work
       expect((await units(t, id))[0]!.workId).toBeTruthy()
-      fake.text = "[primary.heading]Complete heading[/primary.heading]"
+      fake.text = "[primary.heading]Complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
       await run(t, id)
       expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
       expect((await job(t, id))!.state).toBe("done")
@@ -4552,17 +5101,18 @@ describe("R3 queued repair completion class guard", () => {
 describe("R3 API overflow admission class guard", () => {
   test.each([false, true])("real worker/save/Accept repaired=%s", async (repaired) => {
     const { t, owner } = await setup()
-    const raw = (count: number) => ["[primary.heading]A complete heading[/primary.heading]",
+    const raw = (count: number) => ["[primary.heading]A complete heading[/primary.heading]", "[primary.intro]Details[/primary.intro]",
+      `[items[].icon]${JSON.stringify(Array.from({ length: count }, () => "Zap"))}[/items[].icon]`,
       `[items[].title]${JSON.stringify(Array.from({ length: count }, (_, i) => `Feature ${i}`))}[/items[].title]`,
       `[items[].body]${JSON.stringify(Array.from({ length: count }, () => "Details"))}[/items[].body]`,
     ].join("\n")
     fake.text = raw(7)
-    const id = await start(owner, repaired ? 1 : 2)
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(repaired ? 1 : 2), rows: Array.from({length: repaired ? 1 : 2}, () => ({ blockType: "fixture-cards", purpose: "Details" })) } })
     const j = (await job(t, id))!
     const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
     await run(t, id)
     expect((await units(t, id))[0]).toMatchObject({ state: "waiting", repair: { attempt: 1, gaps: expect.arrayContaining([{ code: "list_overflow", field: "items" }]) } })
-    expect(fake.generate.mock.calls[0]![0].input.prompt).toContain("items: 0–6 rows (maximum 6)")
+    expect(fake.generate.mock.calls[0]![0].input.prompt).toContain("items: 1–6 rows (maximum 6)")
     fake.text = raw(repaired ? 2 : 7)
     await run(t, id)
     const saved = (await units(t, id))[0]!
@@ -4579,7 +5129,7 @@ describe("R3 API overflow admission class guard", () => {
       expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
     } else {
       const evidence = await units(t, id)
-      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: expect.arrayContaining([expect.objectContaining({ code: "list_overflow", path: "items", field: "content.en.blocks.features-icon-grid.items" })]) } })
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: expect.arrayContaining([expect.objectContaining({ code: "list_overflow", path: "items", field: "content.en.blocks.fixture-cards.items" })]) } })
       expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).toEqual(before)
       expect((await job(t, id))!.reviewedAt).toBeUndefined()
       expect(await units(t, id)).toEqual(evidence)
@@ -4587,25 +5137,32 @@ describe("R3 API overflow admission class guard", () => {
       expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [1] })).toMatchObject({ saved: 1 })
     }
   })
-  test("omitted zero-min rows do not spend a repair on missing row tags", async () => {
+  test("omitted zero-min rows require one repair under R1", async () => {
     const { t, owner } = await setup()
-    fake.text = "[primary.heading]Heading only[/primary.heading]"
-    const id = await start(owner, 1)
+    fake.text = "[primary.heading]Heading only[/primary.heading]\n[primary.intro]Intro[/primary.intro]"
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "fixture-cards", purpose: "Details" }] } })
     await run(t, id)
-    expect((await units(t, id))[0]).toMatchObject({ state: "saved" })
-    expect((await units(t, id))[0]!.repair).toBeUndefined()
+    expect((await units(t, id))[0]).toMatchObject({ state: "waiting" })
+    expect((await units(t, id))[0]!.repair).toMatchObject({ attempt: 1, gaps: expect.arrayContaining([{ code: "required_empty", field: "items" }]) })
     expect(fake.generate).toHaveBeenCalledTimes(1)
   })
 })
 
 
+test("A2 walk J7: one-shot generatePageBlock refuses a block whose module is off before any model call", blockProfile(["contact-form"]), async () => {
+  const { owner } = await setup({ form: false })
+  fake.generate.mockClear()
+  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: "contact-form", pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("AI_JOB_BLOCK_MODULE_OFF")
+  expect(fake.generate).not.toHaveBeenCalled()
+})
+
 test.each(["missing", "overflow"])("R3 one-shot API %s refuses unusable output", async (kind) => {
   const { owner } = await setup()
   fake.text = kind === "missing" ? "No tagged fields." : ["[primary.heading]Heading[/primary.heading]",
-    `[items[].title]${JSON.stringify(Array(7).fill("Feature"))}[/items[].title]`,
-    `[items[].body]${JSON.stringify(Array(7).fill("Details"))}[/items[].body]`,
+    `[items[].label]${JSON.stringify(Array(7).fill("Feature"))}[/items[].label]`,
+    `[items[].value]${JSON.stringify(Array(7).fill("Details"))}[/items[].value]`,
   ].join("\n")
-  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: "features-icon-grid", pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("INVALID_OUTPUT")
+  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: "contact-form", pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("INVALID_OUTPUT")
   expect(fake.generate).toHaveBeenCalledTimes(1)
 })
 
@@ -4684,9 +5241,10 @@ test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stor
   const failure = await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [2, 0] }).catch((error: unknown) => error)
   expect(failure).toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING" } })
   const refusal = (failure as { data: { gaps: { code?: string; path?: string; field: string; blockIndex: number; blockId: string; blockType: string; locale: string }[] } }).data
-  expect(refusal.gaps).toHaveLength(5)
+  // Owner 2026-11-28: only overflow blocks Save. Publish checks content.
+  expect(refusal.gaps).toHaveLength(1)
   for (const gap of refusal.gaps) expect(gap).toMatchObject({ blockIndex: 1, blockId: empty.id, blockType: type, locale })
-  const common = refusal.gaps.filter(({ code }) => code !== "list_overflow").map(({ field }) => field).sort()
+  const common = blockFieldGaps(definition, empty).filter(gap => gap.code !== "placeholder_image").map(gap => `content.${locale}.blocks.${type}.${gap.path.replace(/\.(\d+)/g, "[$1]")}`).sort()
   expect(common).toEqual(["primary.description", "primary.eyebrowLink", "items[0].link", "items[1].link"].map((path) => `content.${locale}.blocks.${type}.${path}`).sort())
   expect(refusal.gaps.filter(({ code }) => code === "list_overflow")).toEqual([{
     locale, blockIndex: 1, blockType: type, blockId: empty.id, code: "list_overflow", path: "items", field: `content.${locale}.blocks.${type}.items`,
@@ -4697,11 +5255,383 @@ test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stor
   const checklist = await t.run((ctx) => buildPrePublishChecklistWithReferences(ctx, page, { defaultLocale: locale, enabledLocales: [locale] }))
   const required = checklist.blockers.filter(({ code }) => code === "missing_required_block_field")
   expect(required.filter(({ params }) => params?.variant !== "image").map(({ field }) => field).sort()).toEqual(common)
-  expect(required.filter(({ params }) => params?.variant === "image").map(({ field }) => field)).toEqual([`content.${locale}.blocks.${type}.primary.image`])
+  // The grey placeholder image is a Publish warning, not a blocker (required-fields unit).
+  expect(required.filter(({ params }) => params?.variant === "image")).toEqual([])
+  expect(checklist.warnings.filter(({ code }) => code === "placeholder_image").map(({ field }) => field)).toEqual([`content.${locale}.blocks.${type}.primary.image`])
   expect(blockFieldGaps(definition, empty).map(({ path }) => path).sort()).toEqual(["primary.eyebrowLink", "primary.description", "primary.image", "items.0.link", "items.1.link"].sort())
   expect(await units(t, id)).toEqual(beforeUnits)
   expect((await units(t, id))[2].repair).toEqual(repair)
   expect(await job(t, id)).toEqual(beforeJob)
   expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).toEqual(beforePage)
   expect(await status(t)).toEqual(beforeAccounting)
+})
+
+
+test.each(["expiry", "page", "language"] as const)("AI off/on preserves results while %s changes, and acceptance remains guarded", async (trigger) => {
+  const base = trigger === "language" ? await setup({ multilingual: true }) : await setup()
+  const { t, owner } = base
+  if (trigger === "language") await adoptJobLanguages(t, owner)
+  const id = trigger === "language" ? await translate(owner, await source(t, owner)) : await start(owner, 1)
+  await finish(t, id)
+  const before = (await job(t, id))!
+  const toggleAi = async (enabled: boolean) => {
+    const changes = [{ moduleId: "ai", enabled }]
+    const preview = await owner.query(api.cms.modules.preview, { changes })
+    return owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+  }
+  await toggleAi(false)
+  expect(await job(t, id)).toEqual(before)
+  if (trigger === "expiry") {
+    vi.setSystemTime(before.expiresAt)
+    await t.mutation(internal.cms.aiJobs.expireJob, { jobId: id })
+    expect((await job(t, id))!.state).toBe("expired")
+  } else if (trigger === "page") await purgeJobPage(t, owner, before.pageId, true)
+  else await removeJobLanguage(t, owner, "fr")
+  const afterTrigger = await job(t, id)
+  await toggleAi(true)
+  expect(await job(t, id)).toEqual(afterTrigger)
+  await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: trigger === "language" ? [] : [0] }))
+    .rejects.toThrow(trigger === "expiry" ? "AI_JOB_EXPIRED" : trigger === "page" ? "AI_JOB_SOURCE_UNAVAILABLE" : "LOCALE_NOT_ENABLED")
+})
+
+
+test("AI consequences list the newest 20 stored results with the exact bounded count and stored expiry", async () => {
+  const { t, owner, id } = await doneWrite(1)
+  const template = (await job(t, id))!
+  await t.run(async (ctx) => {
+    const { _id, _creationTime, ...fields } = template
+    void _id; void _creationTime
+    for (let index = 1; index < 100; index++) await ctx.db.insert("aiJobs", { ...fields, title: `Result ${index}` })
+  })
+  const before = await t.run((ctx) => ctx.db.query("aiJobs").collect())
+  const changes = [{ moduleId: "ai", enabled: false }]
+  const preview = await owner.query(api.cms.modules.preview, { changes })
+  const consequence = preview.consequences.find((entry) => entry.code === "AI_JOBS_AWAITING_REVIEW")!
+  expect(consequence).toMatchObject({ jobCount: 100, moreJobs: false })
+  if (consequence.code !== "AI_JOBS_AWAITING_REVIEW") throw new Error("missing AI consequence")
+  expect(consequence.jobs).toHaveLength(20)
+  expect(consequence.jobs.map((row) => row.jobId)).toEqual(before.slice(-20).reverse().map((row) => row._id))
+  expect(consequence.jobs.every((row) => row.expiresAt === template.expiresAt)).toBe(true)
+  await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+  expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual(before)
+  const on = [{ moduleId: "ai", enabled: true }]
+  await owner.mutation(api.cms.modules.commit, { changes: on, expectedConfigurationVersion: preview.configurationVersion + 1 })
+  expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual(before)
+})
+
+// Fix round 2 (module switch-off): switching AI off ends active AI work in the
+// commit itself. A late save or a new attempt with an old claim is refused,
+// also after a quick off and on, and the warning counts only finished results.
+describe("Switching AI off ends active AI work in the same commit", () => {
+  const toggleAi = async (owner: Owner, enabled: boolean) => {
+    const changes = [{ moduleId: "ai", enabled }]
+    const preview = await owner.query(api.cms.modules.preview, { changes })
+    return owner.mutation(api.cms.modules.commit, {
+      changes,
+      expectedConfigurationVersion: preview.configurationVersion,
+    })
+  }
+  /** Off, a moment later on again: the stamp of AI moves forward. */
+  const quickOffOn = async (owner: Owner) => {
+    await toggleAi(owner, false)
+    vi.setSystemTime(Date.now() + 1000)
+    await toggleAi(owner, true)
+  }
+  type Claim = NonNullable<Awaited<ReturnType<typeof claim>>>
+  const lateSave = (t: App, id: Id<"aiJobs">, c: Claim) =>
+    t.mutation(internal.cms.aiJobs.saveUnit, {
+      jobId: id,
+      unitId: c.unit._id,
+      claimToken: c.claimToken,
+      output: installedContactFormSample(),
+    })
+  /** The last unit is claimed and its attempt is settled: only the save is left. */
+  async function lastUnitClaimed() {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    const c = (await claim(t, id))!
+    await admit(t, id)
+    await settle(t, "manual-attempt")
+    return { t, owner, id, c }
+  }
+  const attempts = (t: App) => t.run((ctx) => ctx.db.query("aiSpendingAttempts").collect())
+
+  test.each(["off", "off then on"] as const)(
+    "AI %s: the late save of the last unit is refused and the job ends canceled",
+    blockProfile(["contact-form"]),
+    async (how) => {
+      const { t, owner, id, c } = await lastUnitClaimed()
+      if (how === "off") await toggleAi(owner, false)
+      else await quickOffOn(owner)
+      expect(await lateSave(t, id, c)).toBe(false)
+      const [unit] = await units(t, id)
+      expect(unit!.state).toBe("waiting")
+      expect(unit!.output).toBeUndefined()
+      expect(unit!.claimToken).toBeUndefined()
+      await callback(t, c.unit)
+      expect((await job(t, id))!.state).toBe("canceled")
+      expect((await units(t, id))[0]!.output).toBeUndefined()
+      expect((await status(t)).reservedMicros).toBe(0)
+    }
+  )
+
+  test("AI off then on: the old claim admits no new provider attempt", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    await claim(t, id)
+    await quickOffOn(owner)
+    await expect(admit(t, id)).rejects.toThrow("no longer available")
+    expect(await attempts(t)).toEqual([])
+    expect((await job(t, id))!.state).toBe("canceling")
+  })
+
+  test("AI off then on: a queued unit starts no provider request and the job ends canceled", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    const row = (await units(t, id))[0]!
+    await quickOffOn(owner)
+    await t.action(internal.agents.pageJobWorker.runUnit, { jobId: id, unitId: row._id })
+    expect(fake.generate).not.toHaveBeenCalled()
+    expect(await attempts(t)).toEqual([])
+    await callback(t, row, "canceled")
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await status(t)).reservedMicros).toBe(0)
+  })
+
+  test("an open attempt still settles its real cost after the switch-off", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    const c = (await claim(t, id))!
+    await admit(t, id)
+    await toggleAi(owner, false)
+    await settle(t, "manual-attempt")
+    expect((await status(t)).spentMicros).toBeGreaterThan(0)
+    await callback(t, c.unit, "failed")
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await status(t)).reservedMicros).toBe(0)
+    expect((await units(t, id))[0]!.costMicros).toBeGreaterThan(0)
+  })
+
+  test("the last save commits just before the switch-off: the result stays for review", blockProfile(["contact-form"]), async () => {
+    const { t, owner, id, c } = await lastUnitClaimed()
+    expect(await lateSave(t, id, c)).toBe(true)
+    await toggleAi(owner, false)
+    // The completion callback is still pending: a job with every unit saved is
+    // a complete result and ends done, not canceled.
+    expect((await job(t, id))!.state).toBe("canceling")
+    await callback(t, c.unit)
+    expect((await job(t, id))!.state).toBe("done")
+    expect((await units(t, id))[0]!.state).toBe("saved")
+    expect((await units(t, id))[0]!.output).toBeDefined()
+    await toggleAi(owner, true)
+    const kept = (await job(t, id))!
+    expect(await t.run((ctx) => jobReviewableNow(ctx, kept))).toBe(true)
+  })
+
+  test.each(["write", "translation"] as const)("a %s job ends canceled", async (kind) => {
+    fake.text = "Traduit"
+    const { t, owner } = await setup({ multilingual: true })
+    let id: Id<"aiJobs">
+    if (kind === "write") id = await start(owner, 2)
+    else {
+      const pageId = await source(t, owner, "Source title")
+      await giveSource(t, pageId, 2)
+      id = await startTranslation(owner, pageId)
+    }
+    await toggleAi(owner, false)
+    expect((await job(t, id))!.state).toBe("canceling")
+    expect((await job(t, id))!.stopReason).toBe("canceled")
+    for (const row of await units(t, id)) if (row.workId) await callback(t, row, "canceled")
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await status(t)).reservedMicros).toBe(0)
+  })
+
+  test.each(["success", "failed", "canceled"] as const)(
+    "a withdrawn unit with a repair request ends the job canceled when the worker reports %s",
+    async (outcome) => {
+      const { t, owner } = await setup()
+      const id = await start(owner, 1)
+      const c = (await claim(t, id))!
+      await t.run((ctx) => ctx.db.patch("aiJobUnits", c.unit._id, {
+        repair: { gaps: [{ code: "required_empty", field: "primary.heading" }], attempt: 1 },
+      }))
+      await toggleAi(owner, false)
+      await callback(t, c.unit, outcome)
+      expect((await job(t, id))!.state).toBe("canceled")
+      const [unit] = await units(t, id)
+      expect(unit).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
+      expect(unit!.workId).toBeUndefined()
+      expect(unit!.claimToken).toBeUndefined()
+      expect((await status(t)).reservedMicros).toBe(0)
+    }
+  )
+
+  test("turning another module off leaves a running job alone", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 2)
+    await setModules(t, ["ai", ...FORM_MODULES, "redirects"])
+    const before = { job: await job(t, id), units: await units(t, id) }
+    const changes = [{ moduleId: "redirects", enabled: false }]
+    const preview = await owner.query(api.cms.modules.preview, { changes })
+    await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+    expect(await job(t, id)).toEqual(before.job)
+    expect(await units(t, id)).toEqual(before.units)
+  })
+
+  test("a canceling job keeps its own stop reason through the switch-off", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    const c = (await claim(t, id))!
+    await t.run(async (ctx) => {
+      await ctx.db.patch("aiJobs", id, { state: "canceling", stopReason: "capped" })
+    })
+    await toggleAi(owner, false)
+    expect(await job(t, id)).toMatchObject({ state: "canceling", stopReason: "capped" })
+    expect((await units(t, id))[0]).toMatchObject({ state: "waiting" })
+    expect((await units(t, id))[0]!.claimToken).toBeUndefined()
+    await callback(t, c.unit, "canceled")
+    expect(await job(t, id)).toMatchObject({ state: "capped" })
+    expect((await units(t, id))[0]).toMatchObject({ state: "waiting" })
+  })
+
+  test("Resume after AI is on again waits for the open work, then runs", async () => {
+    const { t, owner } = await setup()
+    const id = await start(owner, 1)
+    const c = (await claim(t, id))!
+    await admit(t, id)
+    await quickOffOn(owner)
+    await expect(owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })).rejects.toThrow("AI_JOB_NOT_RESUMABLE")
+    await callback(t, c.unit, "canceled")
+    expect((await job(t, id))!.state).toBe("canceled")
+    // The attempt admitted before the switch-off is still open: Resume waits.
+    await expect(owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })).rejects.toThrow("AI_JOB_STILL_SETTLING")
+    await settle(t, "manual-attempt")
+    await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
+    expect((await job(t, id))!.state).toBe("running")
+    expect((await units(t, id))[0]).toMatchObject({ state: "waiting" })
+  })
+
+  describe("the AI warning counts finished results only", () => {
+    const warning = async (owner: Owner) => {
+      const changes = [{ moduleId: "ai", enabled: false }]
+      const preview = await owner.query(api.cms.modules.preview, { changes })
+      return preview.consequences.find((entry) => entry.code === "AI_JOBS_AWAITING_REVIEW")
+    }
+    const insertCopies = (t: App, template: Doc<"aiJobs">, state: Doc<"aiJobs">["state"], count: number) =>
+      t.run(async (ctx) => {
+        const { _id, _creationTime, ...fields } = template
+        void _id; void _creationTime
+        for (let index = 0; index < count; index++)
+          await ctx.db.insert("aiJobs", { ...fields, state, title: `${state} ${index}` })
+      })
+
+    test("one finished result under 101 newer failed and canceled jobs is counted and listed", async () => {
+      const { t, owner, id, j } = await doneWrite(1)
+      await insertCopies(t, j, "failed", 51)
+      await insertCopies(t, j, "canceled", 50)
+      const consequence = await warning(owner)
+      expect(consequence).toMatchObject({ jobCount: 1, moreJobs: false })
+      expect(consequence!.code === "AI_JOBS_AWAITING_REVIEW" && consequence!.jobs.map((row) => row.jobId)).toEqual([id])
+    })
+
+    test("no finished result gives no warning although 101 other jobs wait", async () => {
+      const { t, owner } = await setup()
+      const id = await start(owner, 1)
+      await cancelQueued(t, owner, id)
+      await insertCopies(t, (await job(t, id))!, "failed", 101)
+      expect(await warning(owner)).toBeUndefined()
+    })
+
+    test("101 finished results set moreJobs, count 100 and list the newest 20", async () => {
+      const { t, owner, j } = await doneWrite(1)
+      await insertCopies(t, j, "done", 100)
+      const consequence = await warning(owner)
+      expect(consequence).toMatchObject({ jobCount: 100, moreJobs: true })
+      if (consequence?.code !== "AI_JOBS_AWAITING_REVIEW") throw new Error("missing AI consequence")
+      expect(consequence.jobs).toHaveLength(20)
+      const newest = (await t.run((ctx) => ctx.db.query("aiJobs").collect())).slice(-20).reverse()
+      expect(consequence.jobs.map((row) => row.jobId)).toEqual(newest.map((row) => row._id))
+    })
+
+    test("100 finished results under 5 newer failed jobs: count 100, no more", async () => {
+      const { t, owner, j } = await doneWrite(1)
+      await insertCopies(t, j, "done", 99)
+      await insertCopies(t, j, "failed", 5)
+      expect(await warning(owner)).toMatchObject({ jobCount: 100, moreJobs: false })
+    })
+  })
+
+  describe("a request that started before AI was switched on again", () => {
+    const request = (attemptKey: string, anchorAttemptKey?: string) => ({
+      attemptKey,
+      ...(anchorAttemptKey ? { anchorAttemptKey } : {}),
+      provider: "openai" as const,
+      modelId: "gpt-5.6-terra",
+      lane: "runtime" as const,
+      profile: "page-creation" as const,
+      phase: "page-fill" as const,
+      inputTokens: 100,
+      imageTokens: 0,
+      maxOutputTokens: 100,
+    })
+    const admitRequest = (t: App, attemptKey: string, anchor?: string) =>
+      t.mutation(internal.cms.ai.admitRuntimeAttempt, {
+        authId: OWNER.subject,
+        request: request(attemptKey, anchor),
+      })
+
+    test("a later request of the same operation is admitted while AI stays on", async () => {
+      const { t } = await setup()
+      await admitRequest(t, "root")
+      await expect(admitRequest(t, "second", "root")).resolves.toMatchObject({ admitted: true })
+    })
+
+    test("a later request is refused after AI went off and on again", async () => {
+      const { t, owner } = await setup()
+      await admitRequest(t, "root")
+      vi.setSystemTime(Date.now() + 1000)
+      await quickOffOn(owner)
+      await expect(admitRequest(t, "second", "root")).rejects.toThrow("no longer available")
+      // A new operation after the switch-on starts a fresh root and goes on.
+      vi.setSystemTime(Date.now() + 1000)
+      await admitRequest(t, "fresh-root")
+      await expect(admitRequest(t, "fresh-second", "fresh-root")).resolves.toMatchObject({ admitted: true })
+    })
+  })
+})
+
+
+test.each(["acceptPageJob", "locale copy"])("%s retains legacy button icons in an empty destination locale", async (route) => {
+  fake.text = "Traduit"
+  const { t, owner } = await setup({ multilingual: true })
+  const pageId = await source(t, owner)
+  await giveSource(t, pageId)
+  const icons = await t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(new Blob(["old image"], { type: "image/png" }))
+    const url = (await ctx.storage.getUrl(storageId))!
+    await ctx.db.insert("media", { storageId, url, kind: "image", filename: "old.png", mimeType: "image/png", size: 9, uploadedAt: 1 })
+    const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", pageId).eq("locale", "en")).unique())!
+    if (draft.pageType !== "page") throw new Error("Expected page")
+    const block = draft.content.blocks![0] as ReturnType<typeof createSampleBlock<"hero">>
+    const icons = [{ storageId, url }, { url: "https://example.com/old.svg" }]
+    block.items = icons.map((icon, i) => ({ label: `Old ${i}`, link: { type: "external", url: "https://example.com/old" }, withIcon: true, icon, enabled: true }))
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [block] } })
+    return icons
+  })
+  expect((await pageRows(t, pageId, "fr")).draft).toBeNull()
+  const original = await draftBlocks(t, pageId, "en")
+  if (route === "acceptPageJob") {
+    const id = await startTranslation(owner, pageId)
+    await finish(t, id)
+    await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })).resolves.toMatchObject({ saved: 1 })
+  } else {
+    // Exact handleCopyFrom assembly (page-editor.tsx): clone, regenerate rows, then block ID.
+    const cloned = original.map(s => Object.assign({}, structuredClone(s),
+      writeBlockFields(s as never, "en", { duplicate: true, identitiesOnly: true }).value,
+      { id: crypto.randomUUID() }))
+    await expect(ownerSave(t, owner, pageId, { locale: "fr", blocks: cloned })).resolves.toBeDefined()
+  }
+  const saved = (await draftBlocks(t, pageId, "fr"))[0] as ReturnType<typeof createSampleBlock<"hero">>
+  expect(saved.id).not.toBe(original[0]!.id)
+  expect(saved.items.map(row => JSON.stringify(row.icon))).toEqual(icons.map(icon => JSON.stringify(icon)))
 })

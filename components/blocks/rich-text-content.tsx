@@ -4,7 +4,7 @@ import { richTextToDocument } from "@/lib/rich-text/render"
 import { type BlockRenderContext } from "@/lib/blocks/links"
 import { renderStaticRichTextDocument } from "@/lib/rich-text/static-render"
 import { cn } from "@/lib/utils"
-import { BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
+import { BASIC_PARAGRAPH_GAP, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 
 export { isRenderableRichTextImageSource } from "@/lib/rich-text/render"
 
@@ -34,7 +34,7 @@ export function RichTextContent({
     profile === "inline"
       ? cn(linkClasses, className)
       : cn(
-          "prose max-w-none prose-neutral dark:prose-invert",
+          RICH_TEXT_PROSE_CLASSES,
           linkClasses,
           className,
           profile === "basic" && BASIC_PARAGRAPH_GAP

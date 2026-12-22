@@ -1,3 +1,8 @@
+import { asFixtureCards, fixtureCardsType, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 vi.mock("./page-editor/components/heading-input", async () => {
@@ -45,6 +50,18 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Component, Profiler, type ReactNode } from "react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
+
+// Trash, Archive and Unpublish read the page's live menus first (B230/B225/B251).
+const NO_MOVES = { pages: [], total: 0 }
+async function noMenusQuery(reference?: unknown): Promise<unknown> {
+  if (getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves") return NO_MOVES
+  return getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+    ? { slugs: [], truncated: false }
+    : (getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers" ||
+          getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants")
+      ? { pages: [], more: 0 }
+      : []
+}
 import { ConvexError } from "convex/values"
 import { toast } from "sonner"
 import {
@@ -62,6 +79,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import type { AdminPageHistoryHostProps } from "./contributions/history"
 import type { AdminCommand } from "./command-palette"
 import type { Page } from "./page-editor/lib/types"
+import { staleSaveMessage } from "./page-editor/lib/types"
 import type { Block } from "@/convex/lib/blocks"
 import { capturePageField } from "./page-editor/lib/page-inline-draft"
 import {
@@ -121,7 +139,7 @@ const mocks = vi.hoisted(() => ({
     | null,
   checklistResult: { canPublish: true, blockers: [], warnings: [] } as unknown,
   convex: {
-    query: vi.fn<(reference?: unknown) => Promise<unknown>>(async () => []),
+    query: vi.fn<(reference?: unknown, args?: unknown) => Promise<unknown>>(noMenusQuery),
   },
   refresh: vi.fn(),
   slotProps: [] as AdminPageHistoryHostProps[],
@@ -225,8 +243,7 @@ vi.mock(
   }
 )
 
-vi.mock("convex/react", () => ({
-  useQuery_experimental: () => ({ status: "success", data: [] }),
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) => {
@@ -269,6 +286,8 @@ vi.mock("convex/react", () => ({
   },
   useQuery: (reference: unknown, args?: unknown) => {
     const name = getFunctionName(reference as never)
+    if (name === "cms/publication:getChildMoveFailure") return null
+    if (name === "cms/blocks:getArchivedBlockTypes") return []
     mocks.queryNames.push(name)
     if (name === "cms/publication:addressAvailability" && mocks.addressQuery)
       return mocks.addressQuery(args)
@@ -451,7 +470,6 @@ function page(): Page {
     createdAt: 100,
     updatedAt: 100,
     content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -505,7 +523,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
     blockProfile([]),
     () => {
       const block = {
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id: "block_focus",
       }
       const withBlock = page()
@@ -550,7 +568,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
         // split view, so a change during a double or triple click would move
         // the preview under the pointer.
         const block = {
-          ...createSampleBlock("features-icon-grid"),
+          ...createSampleBlock("contact-form"),
           id: "block_notice",
         }
         const withBlock = page()
@@ -612,33 +630,38 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
     "an empty-spot click focuses the first control with no notice",
     blockProfile([]),
     async () => {
-      const block = {
-        ...createSampleBlock("features-icon-grid"),
-        id: "block_fallback",
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const block = {
+          ...createSampleBlock("contact-form"),
+          id: "block_fallback",
+        }
+        const withBlock = page()
+        withBlock.content = { en: { title: "About", heading: headingDoc("About"), blocks: [block] } }
+        render(
+          <PageEditor
+            page={withBlock}
+            hasStaging={false}
+            stagingUpdatedAt={undefined}
+            publication={publication()}
+          />
+        )
+        const current = () => mocks.blockProps.at(-1)!
+        act(() => current().onPreviewSelectBlockFallback(block.id))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(PREVIEW_CLICK_SETTLE_MS)
+        })
+        expect(current().focusedFirstControlTarget).toMatchObject({
+          blockId: block.id,
+        })
+        // Marked as a preview click: the form does not scroll to the row.
+        expect(current().previewClickSelection).toMatchObject({
+          blockId: block.id,
+        })
+        expect(current().previewInlineRefusal).toBeNull()
+      } finally {
+        vi.useRealTimers()
       }
-      const withBlock = page()
-      withBlock.content = { en: { title: "About", heading: headingDoc("About"), blocks: [block] } }
-      render(
-        <PageEditor
-          page={withBlock}
-          hasStaging={false}
-          stagingUpdatedAt={undefined}
-          publication={publication()}
-        />
-      )
-      const current = () => mocks.blockProps.at(-1)!
-      const wait = (ms: number) =>
-        act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-      act(() => current().onPreviewSelectBlockFallback(block.id))
-      await wait(650)
-      expect(current().focusedFirstControlTarget).toMatchObject({
-        blockId: block.id,
-      })
-      // Marked as a preview click: the form does not scroll to the row.
-      expect(current().previewClickSelection).toMatchObject({
-        blockId: block.id,
-      })
-      expect(current().previewInlineRefusal).toBeNull()
     }
   )
 
@@ -662,7 +685,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
       mocks.convex.query.mockImplementation(async (reference) =>
         getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
           ? { canPublish: true, blockers: [], warnings: [] }
-          : []
+          : noMenusQuery(reference)
       )
       const handlers = vi.spyOn(pageSaveHook, "usePageSave")
       const currentSave = () => handlers.mock.results.at(-1)!.value as ReturnType<
@@ -1141,7 +1164,15 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
           args: { pageId, locale: "fr" },
         })
       )
-      expect(screen.getByRole("button", { name: "Page readiness: Ready" })).toBeInTheDocument()
+      // The saved French version replaced the missing-language item. This
+      // editor's Heading is still empty (nothing was typed), so readiness
+      // shows that one blocker before any further Save.
+      const heading = document.getElementById("page-title") as HTMLInputElement
+      expect(heading.value).toBe("")
+      expect(heading).toHaveAttribute("aria-invalid", "true")
+      expect(screen.getByRole("button", { name: "Page readiness: 1 blocker" })).toBeInTheDocument()
+      expect(screen.queryByText("This page has no French version yet. Write it here.")).toBeNull()
+      expect(document.body).toHaveTextContent("Add a heading for FR before publishing")
     }
   )
 
@@ -1418,7 +1449,7 @@ const pmB1 = (text: string) =>
   })
 function b1Page(repeated = false) {
   const block = {
-    ...createSampleBlock(repeated ? "features-icon-grid" : "features-icon-grid"),
+    ...(repeated ? asFixtureCards(createSampleBlock(fixtureCardsType)) : createSampleBlock("rich-text")),
     id: "b1-block",
   }
   const source = {
@@ -1442,7 +1473,7 @@ function b1Page(repeated = false) {
       current().blocks,
       current().currentLocale,
       block.id,
-      repeated ? "items.0.body" : "primary.body",
+      repeated ? "items.0.title" : "primary.body",
       current().contentEpoch ?? 0,
       current().presentationCatalog?.revision ?? ""
     )!
@@ -1496,7 +1527,7 @@ describe("ED10 R1 parent publication", () => {
   })
   async function setup() {
     mocks.realSidebar = true
-    const sample = createSampleBlock("features-icon-grid")
+    const sample = createSampleBlock("rich-text")
     const blocks = ["ed10-first", "ed10-second", "ed10-third"].map((id) => ({
       ...sample,
       id,
@@ -1516,7 +1547,7 @@ describe("ED10 R1 parent publication", () => {
       </Profiler>
     )
     fireEvent.click(
-      screen.getAllByRole("button", { name: /Features Icon Grid.*1/ })[0]!
+      screen.getAllByRole("button", { name: /Rich text.*1/ })[0]!
     )
     const sidebar = (await screen.findAllByRole("textbox", {
       name: "Body",
@@ -1681,7 +1712,7 @@ describe("ED10 R1 parent publication", () => {
         // Native focusin only: TipTap's separate focus transaction must not
         // incidentally promote the queued parent update in this renderer model.
         screen
-          .getByRole("button", { name: "Move Features Icon Grid 1 down" })
+          .getByRole("button", { name: "Move Rich text 1 down" })
           .dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
         expect(order).toEqual(["canvas document capture"])
         expect(child.handle()?.hasActiveSession()).toBe(false)
@@ -1700,7 +1731,7 @@ describe("ED10 R1 parent publication", () => {
         expect(toast.error).not.toHaveBeenCalled()
         commits.mockClear()
         screen
-          .getByRole("button", { name: "Move Features Icon Grid 1 down" })
+          .getByRole("button", { name: "Move Rich text 1 down" })
           .dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
         await new Promise<void>((resolve) => queueMicrotask(resolve))
         // Eager bailout may call components; quiescent focus needs no commit.
@@ -1722,7 +1753,7 @@ describe("ED10 R1 parent publication", () => {
       const errors = vi.spyOn(console, "error")
       try {
         const down = screen.getByRole("button", {
-          name: "Move Features Icon Grid 1 down",
+          name: "Move Rich text 1 down",
         })
         act(() => down.focus())
         await act(async () => {})
@@ -1862,7 +1893,7 @@ describe("B1 real Page consumer replacement safety", () => {
         view.current().onBlocksChange(
           view.current().blocks.map((block) => ({
             ...block,
-            primary: { ...block.primary, eyebrow: "Other field" },
+            primary: { ...block.primary, submitLabel: "Other field" },
           })) as Block[]
         )
       )
@@ -2013,7 +2044,7 @@ describe("B1 real Page consumer replacement safety", () => {
         (block) =>
           ({
             ...block,
-            primary: { ...block.primary, eyebrow: "sidebar" },
+            primary: { ...block.primary, heading: headingDoc("sidebar") },
           }) as Block
       )
       act(() => view.current().onBlocksChange(next))
@@ -2027,8 +2058,48 @@ describe("B1 real Page consumer replacement safety", () => {
         ).toBe(true)
       )
       expect(
-        (view.current().blocks[0].primary as Record<string, unknown>).eyebrow
-      ).toBe("sidebar")
+        (view.current().blocks[0].primary as Record<string, unknown>).heading
+      ).toBe(headingDoc("sidebar"))
+    }
+  )
+  test.each(["acknowledgement", "failure"] as const)(
+    "B503 fix8 conflict Discard waits for pending Save %s",
+    blockProfile([]),
+    async outcome => {
+      const view = b1Page()
+      fireEvent.change(screen.getByDisplayValue("About"), { target: { value: "Saving C" } })
+      let acknowledge!: (value: { updatedAt: number }) => void
+      let reject!: (error: Error) => void
+      mocks.saveDraft.mockImplementationOnce(() => new Promise((resolve, fail) => {
+        acknowledge = resolve
+        reject = fail
+      }))
+      act(() => { view.current().onSave() })
+      await act(async () => { await Promise.resolve() })
+      expect(mocks.saveDraft).toHaveBeenCalledOnce()
+      const pending = { ...view.binding(), value: pmB1("conflicted while saving") }
+      const discardActiveEdit = vi.fn()
+      act(() => {
+        view.current().onPreviewActiveEditChange!(pending)
+        view.current().onPreviewActiveEditConflict!()
+        view.current().onPreviewActiveEditHandleChange!({
+          capture: () => pending, acceptCapture() {}, isComposing: () => false,
+          hasActiveSession: () => true, discardActiveEdit,
+        })
+      })
+      const discard = screen.getByRole("button", { name: /^Discard$/ })
+      expect(discard).toBeDisabled()
+      fireEvent.click(discard)
+      expect(discardActiveEdit).not.toHaveBeenCalled()
+      expect(screen.getByRole("textbox", { name: "Pending text" })).toHaveValue(pending.value)
+      await act(async () => {
+        if (outcome === "failure") reject(new Error("Save failed"))
+        else acknowledge({ updatedAt: Date.now() + 1000 })
+      })
+      expect(discard).toBeEnabled()
+      fireEvent.click(discard)
+      expect(discardActiveEdit).toHaveBeenCalledOnce()
+      expect(screen.queryByRole("textbox", { name: "Pending text" })).toBeNull()
     }
   )
   test(
@@ -2036,15 +2107,15 @@ describe("B1 real Page consumer replacement safety", () => {
     blockProfile([]),
     () => {
       const view = b1Page(true)
-      const block = view.block as Extract<Block, { type: "features-icon-grid" }>
+      const block = asFixtureCards(view.block)
       const equal = {
         ...block,
         items: [0, 1, 2].map(() => ({ ...block.items[0] })),
       }
-      act(() => view.current().onBlocksChange([equal]))
+      act(() => view.current().onBlocksChange([fixtureAsBlock(equal)]))
       const binding = view.binding(),
         epoch = view.current().contentEpoch!
-      const next = [{ ...equal, items: [...equal.items].reverse() }]
+      const next = [fixtureAsBlock({ ...equal, items: [...equal.items].reverse() })]
       act(() => view.current().onBlocksChange(next))
       expect(view.current().contentEpoch).toBe(epoch + 1)
       const pending = { ...binding, value: pmB1("stale repeated") }
@@ -2128,7 +2199,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
     blockProfile([]),
     async (mode) => {
       const heroes = ["first", "second"].map((id) => ({
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id,
       }))
       const original = heroes.map((block, i) => ({
@@ -2248,7 +2319,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
             ? mergeBlockText(
                 heroes[i],
                 block,
-                blockDefs["features-icon-grid"].primary,
+                blockDefs["contact-form"].primary,
                 mode === "source copy" ? "copy" : "write"
               )
             : {
@@ -2265,8 +2336,8 @@ describe("D2 R1 actual-consumer diagnostics", () => {
         act(() => current().onBlocksChange(incoming as Block[]))
       }
       for (const block of current().blocks) {
-        expect(block.type).toBe("features-icon-grid")
-        if (block.type === "features-icon-grid")
+        expect(block.type).toBe("contact-form")
+        if (block.type === "contact-form")
           expect(validateStrict("title", block.primary.heading)).toEqual({
             ok: true,
           })
@@ -2288,7 +2359,7 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       )
       expect(
         recovery.blocks.map((block) =>
-          block.type === "features-icon-grid"
+          block.type === "contact-form"
             ? JSON.parse(block.primary.heading).content[0].content[0].text
             : ""
         )
@@ -2298,11 +2369,11 @@ describe("D2 R1 actual-consumer diagnostics", () => {
       const saved = mocks.saveDraft.mock.calls.at(-1)![0]
       expect(
         saved.localized.draft.blocks.map((block: Block) =>
-          block.type === "features-icon-grid" ? block.primary.heading : ""
+          block.type === "contact-form" ? block.primary.heading : ""
         )
       ).toEqual(
         recovery.blocks.map((block) =>
-          block.type === "features-icon-grid" ? block.primary.heading : ""
+          block.type === "contact-form" ? block.primary.heading : ""
         )
       )
       // Locale-cache restore must not discard reports already attached to canonical values.
@@ -2345,35 +2416,29 @@ describe("D2 R3 recovery adoption failure", () => {
     window.localStorage.clear()
     window.sessionStorage.clear()
   })
+  // The conversion keeps failing until the test clears it; a one-time
+  // failure takes only the first half of this path.
   test.each(
     ["en", "fr"].flatMap((locale) =>
-      ["HTML-first", "PM-first"].flatMap((order) =>
-        ["transient", "persistent"].map((failure) => ({
-          locale,
-          order,
-          failure,
-        }))
-      )
+      ["HTML-first", "PM-first"].map((order) => ({ locale, order }))
     )
   )(
-    "independent recovery conversion-failure retry retains both located reports: $locale / $order / $failure",
+    "independent recovery conversion-failure retry retains both located reports: $locale / $order",
     blockProfile([]),
-    async ({ locale, order, failure }) => {
+    async ({ locale, order }) => {
       const html = {
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id: "html",
-        items: [],
         primary: {
-          ...createSampleBlock("features-icon-grid").primary,
+          ...createSampleBlock("contact-form").primary,
           heading: '<p><a href="/first">First</a></p>',
         },
       }
       const pm = {
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id: "pm",
-        items: [],
         primary: {
-          ...createSampleBlock("features-icon-grid").primary,
+          ...createSampleBlock("contact-form").primary,
           heading: JSON.stringify({
             type: "doc",
             content: [
@@ -2402,8 +2467,6 @@ describe("D2 R3 recovery adoption failure", () => {
           slug: "recovered",
           pageType: "page",
           parentId: "",
-          authorIds: [],
-          tags: [],
           metaTitle: "",
           metaDescription: "",
           blocks: rawBlocks,
@@ -2417,13 +2480,13 @@ describe("D2 R3 recovery adoption failure", () => {
         },
       })
       const parse = legacyParser.generateRichTextDocument
-      let failuresLeft = failure === "persistent" ? Infinity : 1
+      let failuresLeft = Infinity
       const parser = vi
         .spyOn(legacyParser, "generateRichTextDocument")
         .mockImplementation((...args) => {
           if (failuresLeft > 0) {
             failuresLeft -= 1
-            throw new Error("transient title parser failure")
+            throw new Error("title parser failure")
           }
           return parse(...args)
         })
@@ -2453,24 +2516,22 @@ describe("D2 R3 recovery adoption failure", () => {
         )
         await act(async () => current().onSave())
         expect(mocks.saveDraft).not.toHaveBeenCalled()
-        if (failure === "persistent") {
-          await act(async () =>
-            fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+        await act(async () =>
+          fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+        )
+        expect(
+          screen.getByRole("button", { name: "Restore" })
+        ).toBeInTheDocument()
+        await act(async () => current().onSave())
+        expect(mocks.saveDraft).not.toHaveBeenCalled()
+        expect(
+          JSON.stringify(
+            JSON.parse(
+              window.sessionStorage.getItem(recoveryKey(pageId, locale))!
+            ).blocks
           )
-          expect(
-            screen.getByRole("button", { name: "Restore" })
-          ).toBeInTheDocument()
-          await act(async () => current().onSave())
-          expect(mocks.saveDraft).not.toHaveBeenCalled()
-          expect(
-            JSON.stringify(
-              JSON.parse(
-                window.sessionStorage.getItem(recoveryKey(pageId, locale))!
-              ).blocks
-            )
-          ).toBe(sourceBytes)
-          failuresLeft = 0
-        }
+        ).toBe(sourceBytes)
+        failuresLeft = 0
         await act(async () =>
           fireEvent.click(screen.getByRole("button", { name: "Restore" }))
         )
@@ -2565,15 +2626,15 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
     })
   const hero = (id: string, title: string) =>
     ({
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("contact-form"),
       id,
-      items: [],
-      primary: { ...createSampleBlock("features-icon-grid").primary, heading: title },
+      primary: { ...createSampleBlock("contact-form").primary, heading: title },
     }) as Block
   test.each(
     ["en", "fr"].flatMap((locale) =>
       ["HTML-first", "PM-first"].flatMap((order) =>
-        ["corrupt-PM", "transient-HTML", "persistent-HTML"].flatMap((failure) =>
+        // A one-time HTML failure takes the first half of "persistent-HTML".
+        ["corrupt-PM", "persistent-HTML"].flatMap((failure) =>
           [
             "locale",
             "locale-cached",
@@ -2713,12 +2774,7 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
       if (cached) Object.assign(cached, incoming)
       const cacheBytes = JSON.stringify(cached)
       const parse = legacyParser.generateRichTextDocument
-      let failuresLeft =
-        failure === "corrupt-PM"
-          ? 0
-          : failure === "persistent-HTML"
-            ? Infinity
-            : 1
+      let failuresLeft = failure === "corrupt-PM" ? 0 : Infinity
       const parser = vi
         .spyOn(legacyParser, "generateRichTextDocument")
         .mockImplementation((...args) => {
@@ -3033,11 +3089,10 @@ describe("D2 R5 canonical diagnostic recipients", () => {
   })
   const canonical = () =>
     ["first", "second"].map((id) => ({
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("contact-form"),
       id,
-      items: [],
       primary: {
-        ...createSampleBlock("features-icon-grid").primary,
+        ...createSampleBlock("contact-form").primary,
         heading: JSON.stringify({
           type: "doc",
           content: [
@@ -3051,9 +3106,9 @@ describe("D2 R5 canonical diagnostic recipients", () => {
       },
     })) as Block[]
   function heroTitle(block: Block) {
-    expect(block.type).toBe("features-icon-grid")
-    if (block.type !== "features-icon-grid")
-      throw new Error("Expected Hero fixture")
+    expect(block.type).toBe("contact-form")
+    if (block.type !== "contact-form")
+      throw new Error("Expected contact form fixture")
     return block.primary.heading
   }
   const reportsFor = (locale: string) =>
@@ -3146,7 +3201,7 @@ describe("D2 R5 canonical diagnostic recipients", () => {
             current().onBlocksChange(
               current().blocks.map((block) => ({
                 ...block,
-                primary: { ...block.primary, eyebrow: "Edited sibling" },
+                primary: { ...block.primary, submitLabel: "Edited sibling" },
               })) as Block[]
             )
           )
@@ -3430,9 +3485,8 @@ describe("E1 a tab never saves over content it has not loaded", () => {
   const expectPageActions = async (status: "draft" | "published") => {
     // Both languages in these lifecycle fixtures have publication history.
     // Whole-page status controls the lifecycle actions, not the publish label.
-    const primary = screen.getByRole("button", { name: "Publish changes" })
+    const primary = screen.getByRole("button", { name: "Publish" })
     expect(primary).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull()
     fireEvent.keyDown(screen.getByRole("button", { name: "More page actions" }), {
       key: "Enter",
     })
@@ -3466,7 +3520,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     mocks.slotProps.length = 0
     mocks.seoProps = null
     mocks.retainedTargetRemedy = null
-    mocks.convex.query.mockReset().mockImplementation(async () => [])
+    mocks.convex.query.mockReset().mockImplementation(noMenusQuery)
     mocks.confirm.mockReset().mockResolvedValue(true)
     // A failed publish must not leave its one-shot result for the next test.
     mocks.publish.mockReset().mockResolvedValue({
@@ -3490,6 +3544,98 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     window.sessionStorage.clear()
   })
 
+  test("verified URL lookup discards a late response after switching language", blockProfile([]), async () => {
+    mocks.enabledLocales = ["en", "fr"]
+    const initial = states({ en: 2, fr: 2, enPublic: 1 })
+    let resolveEnglish!: (value: unknown) => void
+    const english = new Promise<unknown>((resolve) => { resolveEnglish = resolve })
+    mocks.convex.query.mockImplementation(async (reference?: unknown, args?: unknown) => {
+      if (getFunctionName(reference as never) !== "cms/pages:getForEdit") return noMenusQuery(reference)
+      const locale = (args as { liveLocale?: string }).liveLocale
+      if (locale === "en") return english
+      if (locale === "fr") return { publication: { ...initial, locales: [{ locale: "fr", publicGeneration: 0, livePath: "/fr-live" }] } }
+      return []
+    })
+    const view = render(tab(pageOf("About", "À propos"), initial))
+    try {
+      fireEvent.click(screen.getByTitle("Settings"))
+      expect(mocks.settingsProps?.livePath).toBeUndefined()
+      await act(async () => { mocks.localeTabs!.onLocaleChange("fr") })
+      await waitFor(() => expect(mocks.settingsProps?.livePath).toBe("/fr-live"))
+      await act(async () => { resolveEnglish({ publication: { ...initial, locales: [{ locale: "en", publicGeneration: 1, livePath: "/stale" }] } }) })
+      expect(mocks.settingsProps?.livePath).toBe("/fr-live")
+      expect(mocks.settingsProps?.currentLocale).toBe("fr")
+      expect(mocks.settingsProps?.title).toBe("À propos")
+    } finally { view.unmount() }
+  })
+
+  test("verified URL lookup ignores cheap paths and replies from an older generation", blockProfile([]), async () => {
+    const oldState = states({ en: 2, enPublic: 1 })
+    const newState = states({ en: 2, enPublic: 2 })
+    let resolveOld!: (value: unknown) => void
+    const oldRead = new Promise<unknown>((resolve) => { resolveOld = resolve })
+    let resolveNew!: (value: unknown) => void
+    const newRead = new Promise<unknown>((resolve) => { resolveNew = resolve })
+    let calls = 0
+    mocks.convex.query.mockImplementation(async (reference?: unknown, args?: unknown) => {
+      if (getFunctionName(reference as never) !== "cms/pages:getForEdit") return noMenusQuery(reference)
+      expect(args).toMatchObject({ liveLocale: "en" })
+      return calls++ === 0 ? oldRead : newRead
+    })
+    const source = pageOf("About")
+    const cheapState = { ...oldState, locales: oldState.locales.map((entry) => ({ ...entry, livePath: "/cheap" })) }
+    const view = render(tab(source, cheapState))
+    try {
+      fireEvent.click(screen.getByTitle("Settings"))
+      expect(mocks.settingsProps?.livePath).toBeUndefined()
+      view.rerender(tab(source, newState))
+      await act(async () => { resolveOld({ publication: { ...oldState, locales: [{ ...oldState.locales[0], livePath: "/old" }] } }) })
+      expect(mocks.settingsProps?.livePath).toBeUndefined()
+      await act(async () => { resolveNew({ publication: { ...newState, locales: [{ ...newState.locales[0], livePath: "/new" }] } }) })
+      expect(mocks.settingsProps?.livePath).toBe("/new")
+      expect(mocks.settingsProps?.title).toBe("About")
+    } finally { view.unmount() }
+  })
+
+  test("a failed live URL lookup leaves the editor usable without a guessed URL", blockProfile([]), async () => {
+    const initial = states({ en: 2, enPublic: 1 })
+    mocks.convex.query.mockImplementation(async (reference?: unknown) => {
+      if (getFunctionName(reference as never) === "cms/pages:getForEdit") throw new Error("read failed")
+      return noMenusQuery(reference)
+    })
+    const view = render(tab(pageOf("About"), initial))
+    try {
+      fireEvent.click(screen.getByTitle("Settings"))
+      await act(async () => {})
+      expect(mocks.settingsProps?.livePath).toBeUndefined()
+      expect(mocks.settingsProps?.title).toBe("About")
+    } finally { view.unmount() }
+  })
+
+  test("own first publish freezes the numbered identifier and refreshes its live URL", blockProfile([]), async () => {
+    const hook = vi.spyOn(pageSaveHook, "usePageSave")
+    const initial = states({ en: 2, enPublic: 0 })
+    mocks.addressQuery = () => ({ parentChanged: false, entries: [{ locale: "en", changed: false, check: { kind: "free", locale: "en", path: "/contact-2" }, allocation: { wantedSlug: "contact", allocatedSlug: "contact-2", check: { kind: "taken", locale: "en", path: "/contact" }, newPath: "/contact-2" } }] })
+    mocks.publish.mockResolvedValueOnce({ publicGeneration: 1, snapshotId: "new-snapshot" as Id<"pagePublishedSnapshots">, publishedAt: 500 })
+    mocks.convex.query.mockImplementation(async (reference?: unknown) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/pages:getPrePublishChecklist") return { canPublish: true, blockers: [], warnings: [] }
+      if (name === "cms/pages:getForEdit") return { publication: { ...initial, locales: [{ ...initial.locales[0], publicGeneration: 1, livePath: "/contact-2" }] } }
+      return noMenusQuery(reference)
+    })
+    const source = { ...pageOf("Contact"), slug: "contact-2", status: "draft" as const }
+    const view = render(tab(source, initial))
+    try {
+      fireEvent.click(screen.getByTitle("Settings"))
+      const handlers = () => hook.mock.results.at(-1)!.value as ReturnType<typeof pageSaveHook.usePageSave>
+      await act(async () => { await handlers().publish() })
+      expect(mocks.publish).toHaveBeenCalledOnce()
+      expect(mocks.settingsProps?.livePath).toBe("/contact-2")
+      act(() => mocks.settingsProps!.onTitleChange("New heading"))
+      expect(mocks.settingsProps?.slug).toBe("contact-2")
+    } finally { view.unmount(); hook.mockRestore(); mocks.addressQuery = null }
+  })
+
   test.each(["Unarchive", "Unpublish"] as const)(
     "%s keeps EN+FR withdrawal status and clocks before refresh",
     blockProfile([]),
@@ -3502,7 +3648,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         getFunctionName(reference as never) ===
         "cms/pages:getPrePublishChecklist"
           ? { canPublish: true, blockers: [], warnings: [] }
-          : []
+          : noMenusQuery(reference)
       )
       const hook = vi.spyOn(pageSaveHook, "usePageSave")
       const props = publishedBilingualStates()
@@ -3667,7 +3813,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       mocks.convex.query.mockImplementation(async (reference?: unknown) =>
         getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
           ? { canPublish: true, blockers: [], warnings: [] }
-          : []
+          : noMenusQuery(reference)
       )
       mocks.saveDraft.mockResolvedValueOnce({
         updatedAt: 101, draftGeneration: 7, sharedDraftGeneration: 4,
@@ -3955,8 +4101,6 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       slug: "about",
       pageType: "page" as const,
       parentId: "",
-      authorIds: [],
-      tags: [],
       metaTitle: "",
       metaDescription: "",
       blocks: [],
@@ -4893,8 +5037,6 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       slug: "about",
       pageType: "page" as const,
       parentId: "",
-      authorIds: [],
-      tags: [],
       metaTitle: "",
       metaDescription: "",
       blocks: [],
@@ -4906,6 +5048,50 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       sharedFieldValues: {},
       localizedFieldValues: {},
     })
+
+    test(
+      "B503 fix9 target adapter acknowledges localized success before shared failure",
+      blockProfile([]),
+      async () => {
+        const hook = vi.spyOn(pageSaveHook, "usePageSave")
+        const handlers = () => hook.mock.results.at(-1)!.value as ReturnType<typeof pageSaveHook.usePageSave>
+        let commitLocalized!: (value: { generation: number }) => void
+        let failShared!: (error: Error) => void
+        mocks.targetSave.mockImplementationOnce(() => new Promise(resolve => { commitLocalized = resolve }))
+        mocks.sharedSave.mockImplementationOnce(() => new Promise((_, reject) => { failShared = reject }))
+        const view = render(<PageEditor page={pageOf("Saved A")} publication={states({})}
+          hasStaging={false} stagingUpdatedAt={undefined} targetDraftLocale="en" />)
+        try {
+          fireEvent.click(screen.getByTitle("SEO"))
+          act(() => {
+            mocks.seoProps!.onMetaDescriptionChange("SEO C")
+            mocks.seoProps!.onSeoOgImageChange("/social-c.png")
+          })
+          let saving!: Promise<boolean>
+          act(() => { saving = handlers().save() })
+          await waitFor(() => expect(mocks.targetSave).toHaveBeenCalledOnce())
+          expect(mocks.targetSave.mock.calls[0][0]).toMatchObject({
+            draft: { localized: { metaDescription: "SEO C" } },
+          })
+          act(() => {
+            mocks.seoProps!.onMetaDescriptionChange("")
+            mocks.seoProps!.onSeoOgImageChange("")
+          })
+          await act(async () => { commitLocalized({ generation: 3 }) })
+          expect(mocks.sharedSave).toHaveBeenCalledOnce()
+          mocks.confirm.mockResolvedValueOnce(false)
+          await act(async () => {
+            failShared(new ConvexError("PAGE_SHARED_DRAFT_STALE"))
+            expect(await saving).toBe(false)
+          })
+          expect(handlers().hasUnsaved).toBe(true)
+          view.unmount()
+          expect(readRecoveryDraft(pageId, "en")).toMatchObject({ metaDescription: "", seoOgImage: "" })
+        } finally {
+          hook.mockRestore()
+        }
+      }
+    )
 
     test(
       "E1-7a after a reload and a restore, a new write by the other tab is still refused",
@@ -4984,9 +5170,103 @@ describe("E1 a tab never saves over content it has not loaded", () => {
       }
     )
 
-    describe("a refused Save while the recovered draft waits", () => {
+    test.each(["Save", "Publish"])(
+      "B503 final-review2 blocker 2: B at generation 1 waits for Save C, then Restore and %s refuses its original base",
+      blockProfile([]),
+      async (action) => {
+        writeRecoveryDraft(pageId, {
+          ...copy("Recovered B"),
+          base: { draftGeneration: 1, sharedDraftGeneration: 4, lifecycleGeneration: 3 },
+        })
+        let acknowledge!: (value: { updatedAt: number; draftGeneration: number; sharedDraftGeneration: number }) => void
+        mocks.saveDraft.mockImplementationOnce(() => new Promise(resolve => { acknowledge = resolve }))
+        render(tab(pageOf("Saved A"), states({ en: 1 })))
+        type("Heading", "Saving C")
+        act(() => { mocks.blockProps.at(-1)!.onSave() })
+        await act(async () => { await Promise.resolve() })
+        expect(mocks.saveDraft).toHaveBeenCalledOnce()
+        expect(localizedOf(sent())).toMatchObject({ expectedGeneration: 1, draft: { localized: { title: "Saving C" } } })
+        const restore = screen.getByRole("button", { name: "Restore" })
+        expect(restore).toBeDisabled()
+        fireEvent.click(restore)
+        expect(screen.getByLabelText("Heading")).toHaveValue("Saving C")
+        await act(async () => {
+          acknowledge({ updatedAt: Date.now() + 1000, draftGeneration: 2, sharedDraftGeneration: 4 })
+        })
+        expect(restore).toBeEnabled()
+        await act(async () => fireEvent.click(restore))
+        await waitFor(() => expect(screen.getByLabelText("Heading")).toHaveValue("Recovered B"))
+        expect(readRecoveryDraft(pageId, "en")?.base?.draftGeneration).toBe(1)
+        // Model the server's strict generation refusal rather than accepting a
+        // stale write. The first write accepted C and advanced generation 2.
+        mocks.saveDraft.mockImplementation(async (args: { expectedLifecycleGeneration: number; localized?: { expectedGeneration: number } }) => {
+          if (args.expectedLifecycleGeneration !== 3 || args.localized?.expectedGeneration !== 2)
+            throw new Error(staleSaveMessage)
+          return { updatedAt: Date.now() + 2000, draftGeneration: 3, sharedDraftGeneration: 4 }
+        })
+        if (action === "Save") await save()
+        else await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })))
+        expect(localizedOf(sent())).toMatchObject({ expectedGeneration: 1 })
+        expect(mocks.publish).not.toHaveBeenCalled()
+        expect(screen.getByLabelText("Heading")).toHaveValue("Recovered B")
+        expect(toast.error).toHaveBeenCalled()
+      }
+    )
+
+    test.each(["acknowledgement", "failure"] as const)(
+      "B503 fix6: recovery choices and keyboard history wait for Save %s",
+      blockProfile([]),
+      async (outcome) => {
+        writeRecoveryDraft(pageId, copy("Recovered B"))
+        const rawB = window.sessionStorage.getItem(recoveryKey(pageId, "en"))
+        let acknowledge!: (value: { updatedAt: number; draftGeneration: number; sharedDraftGeneration: number }) => void
+        let reject!: (error: Error) => void
+        mocks.saveDraft.mockImplementationOnce(() => new Promise((resolve, fail) => {
+          acknowledge = resolve
+          reject = fail
+        }))
+        render(tab(pageOf("Saved A"), states({})))
+        type("Heading", "Saving C")
+        act(() => { mocks.blockProps.at(-1)!.onSave() })
+        await act(async () => { await Promise.resolve() })
+        expect(mocks.saveDraft).toHaveBeenCalledOnce()
+        const restore = screen.getByRole("button", { name: "Restore" })
+        const discard = screen.getByRole("button", { name: "Discard" })
+        expect(restore).toBeDisabled()
+        expect(discard).toBeDisabled()
+        fireEvent.click(restore)
+        fireEvent.click(discard)
+        expect(screen.getByLabelText("Heading")).toHaveValue("Saving C")
+        expect(window.sessionStorage.getItem(`${recoveryKey(pageId, "en")}:retained`)).toBe(rawB)
+        for (const shortcut of [
+          { key: "z", metaKey: true },
+          { key: "Z", ctrlKey: true },
+          { key: "z", metaKey: true, shiftKey: true },
+          { key: "y", ctrlKey: true },
+          { key: "я", ctrlKey: true },
+          { key: "Я", metaKey: true, shiftKey: true },
+        ]) {
+          expect(fireEvent.keyDown(screen.getByLabelText("Heading"), shortcut)).toBe(false)
+        }
+        // Ordinary input stays available while history actions wait.
+        type("Heading", "Newer D")
+        await act(async () => {
+          if (outcome === "failure") reject(new Error("Save failed"))
+          else acknowledge({ updatedAt: Date.now() + 1000, draftGeneration: 3, sharedDraftGeneration: 4 })
+        })
+        expect(restore).toBeEnabled()
+        expect(discard).toBeEnabled()
+        expect(screen.getByLabelText("Heading")).toHaveValue("Newer D")
+        expect(fireEvent.keyDown(screen.getByLabelText("Heading"), { key: "z", metaKey: true })).toBe(true)
+        // No queued Restore is replayed over D; a new, explicit click chooses B.
+        await act(async () => fireEvent.click(restore))
+        expect(screen.getByLabelText("Heading")).toHaveValue("Recovered B")
+      }
+    )
+
+    describe("a guarded action while the recovered draft waits", () => {
       const refusal =
-        "Restore or discard the recovered draft before saving or publishing."
+        "Restore or discard the recovered draft to continue."
       const bar = () =>
         screen.getByRole("button", { name: "Restore" }).closest(".bg-sky-50")
       const refusalAlert = () =>
@@ -5013,7 +5293,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           writeRecoveryDraft(pageId, copy("My unsaved words"))
           render(tab(pageOf("About"), states({})))
           type("Heading", "Typing while the bar waits")
-          await save()
+          await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })))
           expect(toast.error).not.toHaveBeenCalled()
           const alert = refusalAlert()
           expect(alert).toBeDefined()
@@ -5030,7 +5310,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           writeRecoveryDraft(pageId, copy("My unsaved words"))
           render(tab(pageOf("About"), states({})))
           type("Heading", "Typing while the bar waits")
-          await save()
+          await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })))
           expect(refusalAlert()).toBeDefined()
           await act(async () =>
             fireEvent.click(screen.getByRole("button", { name: choice }))
@@ -5089,7 +5369,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         getFunctionName(reference as never) ===
         "cms/pages:getPrePublishChecklist"
           ? { canPublish: true, blockers: [], warnings: [] }
-          : []
+          : noMenusQuery(reference)
       )
       mocks.publish.mockResolvedValueOnce({
         publicGeneration: 2,
@@ -5512,7 +5792,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     blockProfile([]),
     async (timing) => {
       const block = {
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id: "f1-block",
       }
       const source = {
@@ -5547,7 +5827,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
           mocks.blockProps.at(-1)!.onBlocksChange(
             mocks.blockProps.at(-1)!.blocks.map((current) => ({
               ...current,
-              primary: { ...current.primary, eyebrow: "Newer eyebrow" },
+              primary: { ...current.primary, submitLabel: "Newer label" },
             })) as Block[]
           )
         if (timing === "rendered") {
@@ -5568,17 +5848,17 @@ describe("E1 a tab never saves over content it has not loaded", () => {
         }
         expect(mocks.saveDraft).not.toHaveBeenCalled()
         expect(
-          (mocks.blockProps.at(-1)!.blocks[0]!.primary as { eyebrow?: string })
-            .eyebrow
-        ).toBe("Newer eyebrow")
+          (mocks.blockProps.at(-1)!.blocks[0]!.primary as { submitLabel?: string })
+            .submitLabel
+        ).toBe("Newer label")
         if (timing === "rendered")
           expect(screen.getByLabelText("Heading")).toHaveValue("Newer title")
         act(() => window.dispatchEvent(new Event("pagehide")))
         const copy = readRecoveryDraft(pageId, "en")!
         expect(
-          (copy.blocks[0] as unknown as { primary: { eyebrow?: string } })
-            .primary.eyebrow
-        ).toBe("Newer eyebrow")
+          (copy.blocks[0] as unknown as { primary: { submitLabel?: string } })
+            .primary.submitLabel
+        ).toBe("Newer label")
       } finally {
         view.unmount()
         seam.mockRestore()
@@ -5613,7 +5893,7 @@ describe("per-language identifier intent boundaries", () => {
     mocks.slotProps.length = 0
     mocks.checklistResult = { canPublish: true, blockers: [], warnings: [] }
     mocks.confirm.mockReset().mockResolvedValue(true)
-    mocks.convex.query.mockReset().mockImplementation(async () => [])
+    mocks.convex.query.mockReset().mockImplementation(noMenusQuery)
     mocks.retainedTargetRemedy = null
     mocks.seoProps = null
     mocks.saveDraft.mockReset().mockImplementation(async (args) => ({
@@ -5657,8 +5937,8 @@ describe("per-language identifier intent boundaries", () => {
       const state = {
         ...publication(),
         locales: [
-          publication().locales[0]!,
-          { ...publication().locales[0]!, locale: "fr" },
+          { ...publication().locales[0]!, publicGeneration: 0 },
+          { ...publication().locales[0]!, locale: "fr", publicGeneration: 0 },
         ],
       }
       const initialLocale =
@@ -5690,8 +5970,6 @@ describe("per-language identifier intent boundaries", () => {
               }),
           pageType: "page",
           parentId: "",
-          authorIds: [],
-          tags: [],
           metaTitle: "Recovered metadata",
           metaDescription: "",
           blocks: [],
@@ -5770,11 +6048,14 @@ describe("per-language identifier intent boundaries", () => {
           openSettings()
         } else {
           typeIdentifier("typed-match")
-          expect(query()).toMatchObject({
-            locale,
-            slug: "typed-match",
-            intent: "typed",
-          })
+          // B162: the address check runs 300 ms after the last keystroke.
+          await waitFor(() =>
+            expect(query()).toMatchObject({
+              locale,
+              slug: "typed-match",
+              intent: "typed",
+            })
+          )
           if (boundary === "cached target") {
             // Equal-to-title input keeps slugLinked=true: only durable intent can distinguish it.
             await switchTo(other)
@@ -5836,17 +6117,13 @@ describe("per-language identifier intent boundaries", () => {
         // Observe restored intent before any title edit can intentionally replace the identifier.
         expect(settings().currentLocale).toBe(locale)
         expect(settings().addressWasTyped).toBe(typed)
-        expect(query()).toMatchObject({ locale, slug: settings().slug })
+        await waitFor(() =>
+          expect(query()).toMatchObject({ locale, slug: settings().slug })
+        )
         if (typed || legacy) expect(query().intent).toBe("typed")
         else if (!numbered) expect(query().intent).toBe("generated")
-        if (numbered) {
-          expect(screen.getByText(/Occupied Contact/)).toBeVisible()
-          expect(screen.getByText(/Occupied Contact/)).toHaveTextContent(
-            locale === "fr" ? "/fr/contact-2" : "/contact-2"
-          )
-          expect(settings().slugLinked).toBe(true)
-        } else
-          expect(screen.queryByText(/Occupied Contact/)).not.toBeInTheDocument()
+        expect(screen.queryByText(/Occupied Contact/)).not.toBeInTheDocument()
+        if (numbered) expect(settings().slugLinked).toBe(true)
         // Identifier-preserving block/SEO merges must not change the address intent.
         act(() => mocks.blockProps.at(-1)!.onBlocksChange([]))
         dirtyMeta()
@@ -5880,7 +6157,7 @@ describe("per-language identifier intent boundaries", () => {
 describe("round4 loading availability provenance", () => {
   test(
     "a content-only Save while French availability is pending retains the real reloaded allocation and hint",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       vi.clearAllMocks()
       mocks.enabledLocales = ["en", "fr"]
@@ -5935,7 +6212,7 @@ describe("round4 loading availability provenance", () => {
         },
       })
       const body = {
-        ...createSampleBlock("rich-text-body"),
+        ...createSampleBlock("rich-text"),
         id: "allocation-body",
       } as Block
       const id = await owner.mutation(api.cms.pages.create, {
@@ -5964,7 +6241,7 @@ describe("round4 loading availability provenance", () => {
         .mockImplementation(async (reference) =>
           getFunctionName(reference as never) === "cms/pages:getForEdit"
             ? owner.query(api.cms.pages.getForEdit, { id })
-            : []
+            : noMenusQuery(reference)
         )
       mocks.saveDraft
         .mockReset()
@@ -6043,10 +6320,8 @@ describe("round4 loading availability provenance", () => {
         )
         try {
           fireEvent.click(screen.getByTitle("Settings"))
-          expect(screen.getByText(/Occupied Contact/)).toBeVisible()
-          expect(
-            screen.getByText(/Occupied Contact/).parentElement
-          ).toHaveTextContent("/fr/contact-2")
+          expect(screen.queryByText(/Occupied Contact/)).not.toBeInTheDocument()
+          expect(mocks.settingsProps!.slug).toBe("contact-2")
         } finally {
           reopened.unmount()
         }
@@ -6054,7 +6329,7 @@ describe("round4 loading availability provenance", () => {
         view.unmount()
         mocks.addressQuery = null
         mocks.addressHarness = false
-        mocks.convex.query.mockReset().mockResolvedValue([])
+        mocks.convex.query.mockReset().mockImplementation(noMenusQuery)
         mocks.saveDraft.mockReset()
         mocks.settingsProps = null
       }

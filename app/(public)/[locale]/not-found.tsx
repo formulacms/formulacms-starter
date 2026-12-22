@@ -15,7 +15,7 @@ export default function NotFound() {
   return (
     <section
       aria-labelledby="not-found-heading"
-      className="flex min-h-96 flex-col items-center justify-center gap-stack px-gutter py-section text-center"
+      className="flex min-h-96 flex-col items-center justify-center gap-stack px-6 py-section text-center"
     >
       <title>{messages.notFound.title}</title>
       <span className="text-caption tracking-widest text-on-surface-muted uppercase">

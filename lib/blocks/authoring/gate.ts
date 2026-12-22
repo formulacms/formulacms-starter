@@ -1,3 +1,4 @@
+import { HEADING_WARNING_RESULT, type HeadingWarning } from "./admission-feedback"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { existsSync, readFileSync } from "node:fs"
@@ -89,12 +90,13 @@ export async function runTypecheckGate(
 
 export async function runBlockGate(
   type: string,
-  root = process.cwd()
+  root = process.cwd(),
+  captureHeadingWarnings?: (warnings: HeadingWarning[]) => void
 ): Promise<void> {
   await runTypecheckGate(type, root)
   try {
     const require = createRequire(join(root, "package.json"))
-    await execFileAsync(
+    const { stdout } = await execFileAsync(
       process.execPath,
       [
         "--import",
@@ -108,6 +110,18 @@ export async function runBlockGate(
         maxBuffer: TYPECHECK_MAX_BUFFER,
       }
     )
+    for (const line of stdout.split("\n")) {
+      if (!line.startsWith(HEADING_WARNING_RESULT)) continue
+      try {
+        const result = JSON.parse(line.slice(HEADING_WARNING_RESULT.length))
+        if (result.type === type && Array.isArray(result.warnings) &&
+            result.warnings.every((flag: unknown) => flag === "count" || flag === "order")) {
+          captureHeadingWarnings?.([...new Set<HeadingWarning>(result.warnings)])
+          return
+        }
+      } catch { /* Other CLI output never becomes owner-facing advice. */ }
+    }
+    captureHeadingWarnings?.([])
   } catch (error) {
     throw new Error(
       `Generated block failed verification and was rolled back:\n${summarizeGateOutput(

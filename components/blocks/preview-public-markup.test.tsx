@@ -9,17 +9,17 @@ import type { BlockBodyRendererProps } from "@/components/content-types/types"
 
 // No omitted client module is resolved by a generated profile without values.
 // doMock applies before the subsequent dynamic public-renderer import.
-if (PREVIEW_ENTRY_CASES.some(({ kind }) => kind === "values")) {
-  vi.doMock("./contact-form-client", () => ({ ContactFormClient: () => <div data-public-contact-form="" /> }))
+if (PREVIEW_ENTRY_CASES.some(({ kind }) => kind === "contactForm")) {
+  vi.doMock("./contact-form-client", () => ({ ContactFormClient: ({ slots }: { slots: { submitLabel: React.ReactNode } }) => <div data-public-contact-form="">{slots.submitLabel}</div> }))
 }
 
 describe("B178 public markup parity", () => {
   it("compares only the example blocks; an owner's own block of the same kind is left out", () => {
-    // An owner copy of the FAQ example has the same fields but no baseline.
-    const withOwnerBlock = [...REGISTERED_BLOCK_TYPES, "faq-simple-copy-01"]
+    // An owner copy of the Hero example has the same fields but no baseline.
+    const withOwnerBlock = [...REGISTERED_BLOCK_TYPES, "hero-copy-01"]
     expect(() => previewEntryCases(withOwnerBlock)).not.toThrow()
     expect(previewEntryCases(withOwnerBlock)).toEqual(PREVIEW_ENTRY_CASES)
-    expect(previewEntryCases(["faq-simple-copy-01", "my-own-block"])).toEqual([])
+    expect(previewEntryCases(["hero-copy-01", "my-own-block"])).toEqual([])
     for (const { type, publicDigest } of PREVIEW_ENTRY_CASES)
       expect(publicDigest, type).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -40,6 +40,13 @@ describe("B178 public markup parity", () => {
         expect(triggers.length).toBeGreaterThan(0)
         expect(triggers.every((trigger) => trigger.tagName === "BUTTON")).toBe(true)
         expect(triggers[0].getAttribute("aria-expanded")).toBe("true")
+      } else if (kind === "contactForm") {
+        expect(Object.keys(block.primary).sort()).toEqual(["heading", "submitLabel", "thankYouMessage"])
+        expect(block).not.toHaveProperty("items")
+        expect(doc.querySelectorAll("a, p, article, aside")).toHaveLength(0)
+        expect(doc.querySelectorAll("h1,h2,h3,h4,h5,h6")).toHaveLength(1)
+        expect(doc.querySelector("[data-public-contact-form]")?.textContent).toBe("Send")
+        expect(doc.body.textContent).toBe("PageSend")
       } else expect(doc.querySelectorAll("a[href]").length).toBeGreaterThan(0)
       expect(createHash("sha256").update(html).digest("hex"),
         `${type}: public HTML differs from the example baseline in test-utils/preview-entry.testFixtures.ts`).toBe(publicDigest)

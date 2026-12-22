@@ -1,3 +1,4 @@
+import { HEADING_WARNING_RESULT } from "@/lib/blocks/authoring/admission-feedback"
 import { registerHooks } from "node:module"
 import { pathToFileURL } from "node:url"
 import { resolve as resolvePath } from "node:path"
@@ -120,6 +121,9 @@ for (const type of types as (typeof INSTALLED_BLOCK_TYPES)[number][]) {
   }
   if (result.warnings.length > 0) {
     console.warn(`${type} warnings:\n${result.warnings.join("\n")}`)
+  }
+  if (result.ok) {
+    console.log(`${HEADING_WARNING_RESULT}${JSON.stringify({ type, warnings: accessibility.headingWarnings })}`)
   }
   if (!result.ok) {
     console.error(`${type} failures:\n${result.failures.join("\n")}`)

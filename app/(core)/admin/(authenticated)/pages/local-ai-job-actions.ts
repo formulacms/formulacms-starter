@@ -46,11 +46,14 @@ export type LocalAiRefusal =
   | "AI_JOB_TARGET_HAS_CONTENT"
   | "AI_JOB_SOURCE_TOO_LARGE"
   | "AI_JOB_NOT_RESUMABLE"
+  | "AI_JOB_NOT_REVIEWABLE"
   | "AI_JOB_STILL_SETTLING"
   /** The content type's translation switch hides the target language. */
   | "CONTENT_TYPE_TRANSLATION_OFF"
   /** A wizard row uses a block the owner archived. */
   | "BLOCK_TYPE_ARCHIVED"
+  /** A wizard row uses a block whose module is off (a stale tab). */
+  | "AI_JOB_BLOCK_MODULE_OFF"
   /** The job's language was removed from the site (a stale tab). */
   | "LOCALE_NOT_ENABLED"
 
@@ -65,9 +68,11 @@ const CONVEX_REFUSALS = new Set<string>([
   "AI_JOB_TARGET_HAS_CONTENT",
   "AI_JOB_SOURCE_TOO_LARGE",
   "AI_JOB_NOT_RESUMABLE",
+  "AI_JOB_NOT_REVIEWABLE",
   "AI_JOB_STILL_SETTLING",
   "CONTENT_TYPE_TRANSLATION_OFF",
   "BLOCK_TYPE_ARCHIVED",
+  "AI_JOB_BLOCK_MODULE_OFF",
   "LOCALE_NOT_ENABLED",
 ])
 

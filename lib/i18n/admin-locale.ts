@@ -1,8 +1,12 @@
+import { cache } from "react";
 import { fetchAuthQuery } from "@/lib/auth/server";
 import { api } from "@/convex/_generated/api";
 import { getCachedSiteConfig } from "./site-config";
 import { SUPPORTED_LOCALES, FALLBACK_LOCALE, type Locale } from "./config";
 import { hasAdminDictionary, unsetAdminLocaleFor } from "./admin-dictionaries";
+
+import { isValidTimeZone } from "./time-zone";
+import { resolveTimePreferences } from "./time-preferences";
 
 const VALID_LOCALES = SUPPORTED_LOCALES as readonly string[];
 const REQUEST_FALLBACK_TIMEOUT_MS = 750;
@@ -25,7 +29,7 @@ function withRequestFallbackTimeout<T>(promise: Promise<T>): Promise<T> {
 }
 
 /**
- * Resolve the admin-UI locale for the current request:
+ * Resolve admin language and time preferences together for this request:
  *
  *   1. The signed-in user's stored `adminLocale` preference (userPreferences).
  *      A saved preference is independent of the site language and survives
@@ -34,28 +38,48 @@ function withRequestFallbackTimeout<T>(promise: Promise<T>): Promise<T> {
  *   2. `siteSettings.defaultLocale`, only when an admin dictionary exists for it.
  *   3. `FALLBACK_LOCALE` ("en").
  *
- * Read by `app/(core)/layout.tsx` to drive `<html lang>` and the next-intl
- * messages bundle. Unauthenticated requests skip step 1; failures bubble down
+ * Read by `i18n/request.ts` and Account; React cache shares the owner query.
+ * Unauthenticated requests skip step 1; failures bubble down
  * the chain rather than throwing so the admin can still boot if Convex is slow.
  */
-export async function resolveAdminLocale(): Promise<Locale> {
+export const resolveAdminPreferences = cache(async () => {
   try {
-    const pref = await withRequestFallbackTimeout(
-      fetchAuthQuery(api.cms.userPreferences.getAdminLocale, {}),
+    const saved = await withRequestFallbackTimeout(
+      fetchAuthQuery(api.cms.userPreferences.getAdminPreferences, {}),
     );
-    if (typeof pref === "string") {
-      return hasAdminDictionary(pref) ? pref : FALLBACK_LOCALE;
+    if (saved) {
+      return {
+        locale: saved.adminLocale != null
+          ? (hasAdminDictionary(saved.adminLocale) ? saved.adminLocale : FALLBACK_LOCALE)
+          : unsetAdminLocaleFor(coerce(saved.siteLocale)),
+        ...resolveTimePreferences(saved, saved.siteTimeZone),
+        savedTimeZone: isValidTimeZone(saved.timeZone) ? saved.timeZone : null,
+        // A stored site zone this runtime does not know reads as none, so
+        // Account never formats with it (review 2026-12-04).
+        siteTimeZone: isValidTimeZone(saved.siteTimeZone) ? saved.siteTimeZone : null,
+      };
     }
   } catch {
-    // Unauthenticated, or query unavailable (e.g. mid-deploy) — fall through.
+    // Unauthenticated, timed out or deploying: use the existing site fallback.
   }
-
   try {
     const site = await withRequestFallbackTimeout(getCachedSiteConfig());
-    return unsetAdminLocaleFor(coerce(site.defaultLocale));
+    return {
+      locale: unsetAdminLocaleFor(coerce(site.defaultLocale)),
+      ...resolveTimePreferences(null, site.timezone),
+      savedTimeZone: null,
+      siteTimeZone: isValidTimeZone(site.timezone) ? site.timezone : null,
+    };
   } catch {
-    // Convex unreachable — fall through to hardcoded fallback.
+    return {
+      locale: FALLBACK_LOCALE,
+      ...resolveTimePreferences(null, null),
+      savedTimeZone: null,
+      siteTimeZone: null,
+    };
   }
+});
 
-  return FALLBACK_LOCALE;
+export async function resolveAdminLocale(): Promise<Locale> {
+  return (await resolveAdminPreferences()).locale;
 }

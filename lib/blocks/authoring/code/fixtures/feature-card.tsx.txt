@@ -1,0 +1,106 @@
+// components/slices/features-grid/index.tsx
+import type { FeaturesGridSlice, ImageField, LinkField } from "@/lib/cms/types";
+import Image from "next/image";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+
+interface FeaturesGridProps {
+    slice: FeaturesGridSlice;
+    locale: string;
+}
+
+export default function FeaturesGrid({ slice, locale }: FeaturesGridProps) {
+    const { primary, items } = slice;
+
+    return (
+        <section className="py-24 lg:py-32 px-4 lg:px-12 bg-card" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <div className="container mx-auto">
+                {(primary?.title || primary?.subtitle) && (
+                    <div className="text-center mb-16">
+                        <span className="text-sm font-semibold text-secondary uppercase tracking-[0.15em] mb-4 block">
+                            Avantages
+                        </span>
+                        {primary?.title && (
+                            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-display font-semibold text-primary leading-tight mb-4" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
+                                {primary.title}
+                            </h2>
+                        )}
+                        {primary?.subtitle && (
+                            <div
+                                className="prose prose-lg max-w-2xl mx-auto text-muted-foreground [&_p]:leading-relaxed"
+                                dangerouslySetInnerHTML={{ __html: primary.subtitle }}
+                            />
+                        )}
+                    </div>
+                )}
+                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                    {items.map((feature, i) => (
+                        <FeatureCard
+                            key={i}
+                            icon={feature.icon}
+                            title={feature.title}
+                            description={feature.description}
+                            link={feature.link}
+                            locale={locale}
+                            index={i}
+                        />
+                    ))}
+                </div>
+            </div>
+        </section>
+    );
+}
+
+interface FeatureCardProps {
+    icon?: ImageField;
+    title: string;
+    description: string;
+    link?: LinkField;
+    locale: string;
+    index: number;
+}
+
+function FeatureCard({ icon, title, description, link, locale, index }: FeatureCardProps) {
+    return (
+        <div className="group p-8 bg-card rounded-2xl border border-border hover:border-secondary/30 hover:shadow-xl transition-all duration-500">
+            {/* Icon or number */}
+            {icon && icon.url && icon.enabled !== false ? (
+                <div className="w-14 h-14 bg-secondary/10 rounded-2xl flex items-center justify-center mb-6 relative overflow-hidden group-hover:bg-secondary/20 transition-colors">
+                    <Image
+                        src={icon.url}
+                        alt={icon.alt || title}
+                        fill
+                        className="object-contain p-3"
+                        sizes="56px"
+                        quality={90}
+                    />
+                </div>
+            ) : (
+                <div className="w-14 h-14 bg-secondary/10 rounded-2xl flex items-center justify-center mb-6 group-hover:bg-secondary/20 transition-colors">
+                    <span className="text-xl font-display font-semibold text-secondary" dir="ltr">
+                        {String(index + 1).padStart(2, '0')}
+                    </span>
+                </div>
+            )}
+
+            <h3 className="text-xl font-display font-medium text-foreground mb-3 group-hover:text-secondary transition-colors" style={{ fontFamily: "'Cormorant Garamond', serif" }}>
+                {title}
+            </h3>
+            <div
+                className="prose prose-sm max-w-none text-muted-foreground [&_p]:leading-relaxed"
+                dangerouslySetInnerHTML={{ __html: description }}
+            />
+            {link && link.url && (
+                <Link
+                    href={link.isExternal ? link.url : `/${locale}${link.url}`}
+                    target={link.target || (link.isExternal ? "_blank" : "_self")}
+                    rel={link.isExternal ? "noopener noreferrer" : undefined}
+                    className="mt-6 inline-flex items-center gap-2 text-sm font-medium text-secondary hover:text-accent transition-colors group/link"
+                >
+                    {link.label || "En savoir plus"}
+                    <ArrowUpRight className="w-4 h-4 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5" />
+                </Link>
+            )}
+        </div>
+    );
+}

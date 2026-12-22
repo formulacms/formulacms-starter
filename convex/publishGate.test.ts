@@ -1,7 +1,16 @@
+import { asFixtureCards, fixtureCardsType, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
 /// <reference types="vite/client" />
 
-import { translateChecklistItem } from "@/components/admin/page-editor/lib/checklist"
-import { blockProfile } from "@/test-utils/block-profile"
+import { blockChecklistItems, translateChecklistItem } from "@/components/admin/page-editor/lib/checklist"
+import { resolveChecklistTarget } from "@/components/admin/page-editor/lib/checklist-target-label"
+import { hasChecklistBlockField } from "@/components/admin/page-editor/lib/readiness"
+import fr from "@/messages/admin/fr.json"
+import { createTranslator } from "next-intl"
+import { blockProfile, installedBlockDefinition, isBlockTypeInstalled } from "@/test-utils/block-profile"
 import type { FunctionArgs } from "convex/server"
 import { ConvexError } from "convex/values"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -9,9 +18,9 @@ import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { createSampleBlock } from "./lib/blocks/sample"
-import { boolean, group, installedBlockDefs, list, relation, richText, select, text, type Block, type Primitive } from "./lib/blocks"
+import { boolean, group, icon, image, installedBlockDefs, list, relation, richText, select, text, type Block, type Primitive } from "./lib/blocks"
 import { walkDef } from "./lib/blocks/walk"
-import { contentTypeDefs, isActiveContentType } from "./lib/contentTypes"
+import { contentTypeDefs } from "./lib/contentTypes"
 import { collectPublicationPageLinks } from "./lib/documentReferences"
 import { blockFieldGaps } from "./lib/blocks/requiredFields"
 import { buildPrePublishChecklistWithReferences, type PrePublishChecklistItem } from "./lib/publishing/checklist"
@@ -81,7 +90,7 @@ async function transitionFixture(sourceLocale = "en", block: Block = hero()) {
     siteName: "Publish gate", timezone: "UTC", defaultLocale: sourceLocale,
   })
   const pageId = await f.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug: "gate", title: "Publish gate",
+    pageType: "page", status: "draft", slug: "gate", title: "Publish gate",
     content: { [sourceLocale]: { title: "Publish gate", blocks: [block] } },
   })
   const source = await publish(f, pageId, { locale: sourceLocale })
@@ -90,7 +99,7 @@ async function transitionFixture(sourceLocale = "en", block: Block = hero()) {
 
 // The Hero eyebrow is optional (owner 2026-11-28), so the empty required
 // Description is the invalid draft. The definition's own default is the empty value.
-const emptyHeroDescription = (installedBlockDefs["hero-with-image"].primary.config.fields as Record<string, Primitive>)
+const emptyHeroDescription = (installedBlockDefs["hero"].primary.config.fields as Record<string, Primitive>)
   .description.default as string
 
 /** Simulate a previously published snapshot, which could contain an empty
@@ -128,7 +137,7 @@ async function prepareDraft(
       pageId: f.pageId, locale, slug: "gate",
       expectedDraftGeneration, expectedLifecycleGeneration: 1,
       draft: {
-        pageType: "landing-page", localized: { title: "Publication", ...(heading === undefined ? {} : { heading }) },
+        pageType: "page", localized: { title: "Publication", ...(heading === undefined ? {} : { heading }) },
         blocks: [draftBlock],
       },
     })
@@ -148,8 +157,13 @@ async function prepareDraft(
 }
 
 // Reuse the filled descriptor fixture, changing only the field under test.
+// A filled page uses the owner's own links: the sample's example-domain links
+// raise the sample_link warning, tested on its own below.
 function hero() {
-  return createSampleBlock("hero-with-image")
+  const sample = createSampleBlock("hero")
+  return JSON.parse(JSON.stringify(sample).replace(
+    /:\/\/([a-z0-9-]+\.)*example\.(com|net|org)/g, "://owner.test"
+  )) as typeof sample
 }
 
 // The authority/settings setup follows publicationSnapshots/publicationPolicy.
@@ -157,7 +171,7 @@ async function fixture(en: Block, options: { fr?: Block; description?: string; b
   const f = app()
   await f.owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await f.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+    pageType: "page", status: "draft", slug: "home", title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   await f.t.run((ctx) => ctx.db.insert("siteSettings", {
@@ -165,7 +179,7 @@ async function fixture(en: Block, options: { fr?: Block; description?: string; b
     enabledLocales: options.fr ? ["en", "fr"] : ["en"], homePageId, updatedAt: Date.now(),
   }))
   const pageId = await f.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug: "gate", title: "Publish gate",
+    pageType: "page", status: "draft", slug: "gate", title: "Publish gate",
     content: {
       en: {
         title: "Publish gate",
@@ -203,7 +217,7 @@ function saveHero(
       slug: "gate",
       expectedGeneration,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Publish gate", metaDescription: "A complete English page.", ...(heading === undefined ? {} : { heading }) },
         blocks: [block],
       },
@@ -215,13 +229,14 @@ async function expectSelectedSnapshot(
   f: Site,
   pageId: Id<"pages">,
   locale: string,
-  snapshotId: Id<"pagePublishedSnapshots">
+  snapshotId: Id<"pagePublishedSnapshots">,
+  publicGeneration = 1
 ) {
   const state = await f.t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
     .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", locale))
     .unique())
   expect(state).toMatchObject({
-    currentSnapshotId: snapshotId, publicGeneration: 1, hasCurrentSnapshot: true,
+    currentSnapshotId: snapshotId, publicGeneration, hasCurrentSnapshot: true,
   })
 }
 
@@ -266,7 +281,7 @@ async function refusesWithoutWrites(
 async function refusesCodeWithoutWrites(
   f: Site,
   attempt: () => Promise<unknown>,
-  code: "SLUG_REQUIRED" | "PUBLICATION_REFERENCE_TARGET_MISSING" | "PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE"
+  code: "PUBLICATION_REFERENCE_TARGET_MISSING" | "PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE"
 ) {
   const before = await dumpPublicationState(f.t)
   const error = await attempt().catch((reason: unknown) => reason)
@@ -338,9 +353,10 @@ function replaceBlockField(block: Block, path: string, value: unknown): Block {
   return changed
 }
 
-const emptyLists: Array<{ type: "hero-with-image" | "faq-simple"; path: string }> = []
-const requiredFieldCases = (["hero-with-image", "faq-simple"] as const).flatMap((type) => {
-  const definition = installedBlockDefs[type]
+const emptyLists: Array<{ type: "hero" | "contact-form"; path: string }> = []
+// The contact form is optional: a starter without it builds no cases for it.
+const requiredFieldCases = (["hero", "contact-form"] as const).filter(isBlockTypeInstalled).flatMap((type) => {
+  const definition = installedBlockDefinition(type)
   // Expected blockers follow the definition (one rule, blockFieldGaps): a
   // link that declares `pairsWith` and its label are judged as one pair at
   // the link's address; an empty list row reports each required leaf.
@@ -365,7 +381,8 @@ const requiredFieldCases = (["hero-with-image", "faq-simple"] as const).flatMap(
     switch (def.kind) {
       case "text": add(""); break
       case "richText": add(def.default); break
-      case "image": add(placeholderHeroImage); break
+      // A required image holding the grey box publishes with a warning (own tests below).
+      case "image": break
       case "list":
         // A list's required rows are its `min` (seat ruling 2026-11-28, Option 1):
         // without one, an empty list is complete and publishes.
@@ -379,7 +396,7 @@ const requiredFieldCases = (["hero-with-image", "faq-simple"] as const).flatMap(
         add({ type: "anchor", anchor: "  " }, "blank anchor")
         break
       case "group":
-        if (type === "faq-simple") {
+        if (type === "contact-form") {
           const fields = def.config.fields as Record<string, Primitive>
           add(Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.default])))
         }
@@ -388,7 +405,7 @@ const requiredFieldCases = (["hero-with-image", "faq-simple"] as const).flatMap(
   }, { path: prefix })
   if (definition) {
     discover(definition.primary, "primary")
-    discover(definition.items, "items")
+    if ("items" in definition) discover(definition.items, "items")
   }
   return cases
 })
@@ -402,14 +419,20 @@ describe("B281 server Publish gate", () => {
       }
     }
     expect([...kinds].sort()).toEqual([
-      "boolean", "group", "image", "link", "list", "richText", "select", "text",
+      "boolean", "group", "icon", "image", "link", "list", "richText", "select", "text",
     ])
     const primary = group({
       enabled: boolean({ default: true }),
       style: select({ options: ["plain", "accent"], default: "plain" }),
+      // 2026-12-06: legacy optional storage still has required content.
       optionalGroup: group({ label: text() }).optional(),
+      buttonIcon: icon(),
+      iconPlacement: select({ options: ["left", "right"], default: "left" }),
     })
-    expect(requiredGaps({ primary: { enabled: false, style: "accent" } }, { primary })).toEqual([])
+    expect(requiredGaps({ primary: { enabled: false, style: "accent", optionalGroup: { label: "Content" }, buttonIcon: "Mail", iconPlacement: "right" } }, { primary })).toEqual([])
+    expect(requiredGaps({ primary: { enabled: false, style: "accent", optionalGroup: { label: "Content" }, buttonIcon: "" } }, { primary })).toEqual([
+      { path: "primary.buttonIcon", kind: "icon" },
+    ])
   })
 
   test("required containers report absent and short lists without hiding required row fields", () => {
@@ -427,7 +450,7 @@ describe("B281 server Publish gate", () => {
 
   test.each(requiredFieldCases)(
     "$type $path ($example) blocks both draft writers in EN and FR while Save stays open",
-    blockProfile(["hero-with-image", "faq-simple"]),
+    blockProfile(["hero", "contact-form"]),
     async ({ type, path, empty, kind, at, pair }) => {
       const filled = createSampleBlock(type)
       const invalid = replaceBlockField(filled, path, empty)
@@ -475,64 +498,92 @@ describe("B281 server Publish gate", () => {
     }
   )
 
-  // Seat ruling 2026-11-28 (Option 1): required rows come from the definition's
-  // `min`, read only through blockFieldGaps. The owner's Hero rule makes both
-  // buttons optional; faq-simple declares no `min` either (its rows' question
-  // and answer still block, above). Neither empty list stops Publish.
-  test.each(emptyLists)("an empty $type $path list without a minimum publishes in EN and FR", blockProfile(["hero-with-image", "faq-simple"]), async ({ type, path }) => {
+  // Owner 2026-12-06: lists need at least one item, even without a declared min.
+  test.each(emptyLists)("2026-12-06: empty $type $path lists save but refuse Publish in EN and FR", blockProfile(["hero", "contact-form"]), async ({ type, path }) => {
     const filled = createSampleBlock(type)
     const empty = replaceBlockField(filled, path, [])
     for (const locale of ["en", "fr"]) {
       const f = await fixture(filled, { fr: filled })
       const saved = await saveHero(f, f.pageId, empty, 1, locale)
-      const readiness = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale })
-      expect(readiness.blockers).toEqual([])
-      const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: saved.draftGeneration })
+      const params = { blockType: type, blockId: empty.id, fieldName: path }
+      await refusesWithoutWrites(f.t, () => publish(f, f.pageId, { locale, expectedDraftGeneration: saved.draftGeneration }), locale,
+        [{ code: "missing_required_block_field", params, field: `content.${locale}.blocks.${type}.${path}` }])
+      const repaired = await saveHero(f, f.pageId, filled, saved.draftGeneration!, locale)
+      const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: repaired.draftGeneration })
       await expectSelectedSnapshot(f, f.pageId, locale, result.snapshotId)
     }
   })
 
-  test("refuses an EN placeholder Hero image with PAGE_PUBLISH_BLOCKED and no publication writes", blockProfile(["hero-with-image"]), async () => {
+  test.each(["en", "fr"])("a grey placeholder Hero image warns and publishes in %s on both draft writers", blockProfile(["hero"]), async (locale) => {
     const block = hero()
-    const f = await fixture(block)
     block.primary.image = placeholderHeroImage
-    const saved = await saveHero(f, f.pageId, block, 1)
-    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
-    const params = { variant: "image", blockType: "hero-with-image", blockId: block.id, fieldName: "image" } as const
-    expect(checklist.blockers).toEqual([expect.objectContaining({
-      code: "missing_required_block_field", params, locales: ["en"],
-    })])
-    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
-      expectedDraftGeneration: saved.draftGeneration,
-    }), "en", [{ code: "missing_required_block_field", params, field: "content.en.blocks.hero-with-image.primary.image" }])
+    const params = { variant: "image", blockType: "hero", blockId: block.id, fieldName: "image" } as const
+    const field = `content.${locale}.blocks.hero.primary.image`
 
-    block.primary.image = await f.t.run(async (ctx) => {
-      const storageId = await ctx.storage.store(new Blob(["hero"], { type: "image/png" }))
-      const url = "https://example.test/hero.png"
-      await ctx.db.insert("media", {
-        filename: "hero.png", storageId, url, size: 4, mimeType: "image/png",
-        uploadedAt: Date.now(),
-      })
-      return { storageId, url, alt: "Mountain path", width: 1200, height: 800 }
-    })
-    const repaired = await saveHero(f, f.pageId, block, saved.draftGeneration!)
-    const result = await publish(f, f.pageId, { expectedDraftGeneration: repaired.draftGeneration })
-    await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)
+    const f = await fixture(block, { fr: block })
+    const saved = await saveHero(f, f.pageId, block, 1, locale)
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale })
+    expect(checklist.blockers).toEqual([])
+    expect(checklist.warnings.filter((item) => item.code === "placeholder_image")).toEqual([
+      expect.objectContaining({ severity: "warning", params, field, locales: [locale] }),
+    ])
+    const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: saved.draftGeneration })
+    await expectSelectedSnapshot(f, f.pageId, locale, result.snapshotId)
+
+    // The prepared draft arm (language transition) publishes it too.
+    const sourceLocale = locale === "en" ? "fr" : "en"
+    const prepared = await transitionFixture(sourceLocale)
+    const transitionId = await startTransition(prepared, "replace_content", sourceLocale)
+    const { save, prepare, draftGeneration } = await prepareDraft(prepared, transitionId, locale)
+    const staged = await save(block, draftGeneration)
+    const selected = await (await prepare(staged.generation))()
+    await expectSelectedSnapshot(prepared, prepared.pageId, locale, selected.snapshotId!)
   })
 
-  test("refuses an EN empty required Hero Description with PAGE_PUBLISH_BLOCKED and no publication writes", blockProfile(["hero-with-image"]), async () => {
+  test("2026-12-06: a missing Hero image saves but Publish waits for repair", blockProfile(["hero"]), async () => {
+    const block = hero()
+    block.primary.image = {} as typeof block.primary.image
+    const f = await fixture(block)
+    const saved = await saveHero(f, f.pageId, block, 1)
+    const params = { variant: "image", blockType: "hero", blockId: block.id, fieldName: "image" } as const
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, { expectedDraftGeneration: saved.draftGeneration }), "en",
+      [{ code: "missing_required_block_field", params, field: "content.en.blocks.hero.primary.image" }])
+  })
+
+  test.each(["en", "fr"])("incomplete %s draft keeps the previous snapshot, then repairs and publishes", blockProfile(["hero"]), async locale => {
+    const block = hero()
+    const f = await fixture(block, { fr: block })
+    const initial = await publish(f, f.pageId, { locale })
+    const releaseGeneration = (await f.t.run(ctx => ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", locale)).unique()))!.releaseGeneration
+    const invalid = replaceBlockField(block, "primary.description", emptyHeroDescription)
+    const saved = await saveHero(f, f.pageId, invalid, 1, locale)
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
+      locale, expectedDraftGeneration: saved.draftGeneration, expectedPublicGeneration: initial.publicGeneration,
+      expectedReleaseGeneration: releaseGeneration,
+    }), locale, [{ code: "missing_required_block_field", params: {
+      blockType: "hero", blockId: block.id, fieldName: "description",
+    }, field: `content.${locale}.blocks.hero.primary.description` }])
+    await expectSelectedSnapshot(f, f.pageId, locale, initial.snapshotId)
+    const repaired = await saveHero(f, f.pageId, block, saved.draftGeneration!, locale)
+    const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: repaired.draftGeneration,
+      expectedPublicGeneration: initial.publicGeneration, expectedReleaseGeneration: releaseGeneration })
+    await expectSelectedSnapshot(f, f.pageId, locale, result.snapshotId, initial.publicGeneration + 1)
+  })
+
+  test("refuses an EN empty required Hero Description with PAGE_PUBLISH_BLOCKED and no publication writes", blockProfile(["hero"]), async () => {
     const block = hero()
     const f = await fixture(block)
     block.primary.description = emptyHeroDescription
     const saved = await saveHero(f, f.pageId, block, 1)
     const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
     expect(checklist.blockers).toEqual([expect.objectContaining({
-      code: "missing_required_block_field", params: { fieldName: "description", blockType: "hero-with-image", blockId: block.id }, locales: ["en"],
+      code: "missing_required_block_field", params: { fieldName: "description", blockType: "hero", blockId: block.id }, locales: ["en"],
     })])
-    const params = { fieldName: "description", blockType: "hero-with-image", blockId: block.id }
+    const params = { fieldName: "description", blockType: "hero", blockId: block.id }
     await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
       expectedDraftGeneration: saved.draftGeneration,
-    }), "en", [{ code: "missing_required_block_field", params, field: "content.en.blocks.hero-with-image.primary.description" }])
+    }), "en", [{ code: "missing_required_block_field", params, field: "content.en.blocks.hero.primary.description" }])
 
     block.primary.description = hero().primary.description
     const repaired = await saveHero(f, f.pageId, block, saved.draftGeneration!)
@@ -540,16 +591,16 @@ describe("B281 server Publish gate", () => {
     await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)
   })
 
-  test("a never-published page with block and rich-text self-links publishes; two unpublished pages linking to each other still block", blockProfile(["hero-with-image", "rich-text-body"]), async () => {
+  test("a never-published page with block and rich-text self-links publishes; two unpublished pages linking to each other still block", blockProfile(["hero", "rich-text"]), async () => {
     const f = await fixture(hero())
     async function saveLinks(pageId: Id<"pages">, targetId: Id<"pages">, slug: string, blockSelfLink = false) {
       const block = hero()
       block.items[0]!.link = { type: "internal", pageId: blockSelfLink ? pageId : targetId }
-      const body = replaceBlockField(createSampleBlock("rich-text-body"), "primary.body", richTextLink(targetId))
+      const body = replaceBlockField(createSampleBlock("rich-text"), "primary.body", richTextLink(targetId))
       return f.owner.mutation(api.cms.publication.saveEditorDraft, {
         pageId, expectedLifecycleGeneration: 1,
         localized: { locale: "en", slug, expectedGeneration: 1, draft: {
-          pageType: "landing-page", localized: { title: "Linked page", metaDescription: "A page with links." },
+          pageType: "page", localized: { title: "Linked page", metaDescription: "A page with links." },
           blocks: [block, body],
         } },
       })
@@ -565,7 +616,7 @@ describe("B281 server Publish gate", () => {
     expect(selfReferences.every((ref) => ref.targetId === f.pageId)).toBe(true)
 
     const create = (slug: string) => f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug, title: slug,
+      pageType: "page", status: "draft", slug, title: slug,
       content: { en: { title: slug, blocks: [hero()] } },
     })
     const first = await create("first")
@@ -582,8 +633,22 @@ describe("B281 server Publish gate", () => {
     }
   })
 
-  test("an EN block link without descriptor relations refuses unpublished and missing targets without writes", blockProfile(["hero-with-image"]), async () => {
-    // The Landing page descriptor has no shared or localized relation fields.
+  test("a sample button with its label but no destination saves and blocks Publish", blockProfile(["hero"]), async () => {
+    const block = hero()
+    const f = await fixture(block)
+    block.items[0]!.link = { type: "none" }
+    const saved = await saveHero(f, f.pageId, block, 1)
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
+      expectedDraftGeneration: saved.draftGeneration,
+    }), "en", [{
+      code: "missing_required_block_field",
+      field: "content.en.blocks.hero.items[0].link",
+      params: { blockType: "hero", variant: "link_pair", blockId: block.id, fieldName: "[0].link" },
+    }])
+  })
+
+  test("an EN block link without descriptor relations refuses unpublished and missing targets without writes", blockProfile(["hero"]), async () => {
+    // The Page descriptor has no shared or localized relation fields.
     const block = hero()
     const f = await fixture(block)
     const targetId = await f.owner.mutation(api.cms.pages.create, {
@@ -609,11 +674,11 @@ describe("B281 server Publish gate", () => {
   test.each([
     { locale: "en", unpublished: "Unpublished target" },
     { locale: "fr", unpublished: "Cible non publiée" },
-  ] as const)("a $locale refusal names the linked page by its Content list title", blockProfile(["hero-with-image"]), async ({ locale, unpublished }) => {
+  ] as const)("a $locale refusal names the linked page by its Content list title", blockProfile(["hero"]), async ({ locale, unpublished }) => {
     const f = await fixture(hero(), { fr: hero() })
     // Never published, with its own title in each language.
     const unpublishedId = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "unpublished-target", title: "Unpublished target",
+      pageType: "page", status: "draft", slug: "unpublished-target", title: "Unpublished target",
       content: {
         en: { title: "Unpublished target", blocks: [] },
         fr: { title: "Cible non publiée", blocks: [] },
@@ -622,7 +687,7 @@ describe("B281 server Publish gate", () => {
     // Published in English only, then moved to Trash: FR has no title of its
     // own, so the reason uses the default language's title.
     const trashedId = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "old-page", title: "Old page",
+      pageType: "page", status: "draft", slug: "old-page", title: "Old page",
       content: { en: { title: "Old page", blocks: [] } },
     })
     await publish(f, trashedId)
@@ -648,35 +713,36 @@ describe("B281 server Publish gate", () => {
     }
   })
 
-  test.runIf(isActiveContentType("author"))("an empty required shared Author name blocks both locales", async () => {
-    const f = await fixture(hero(), { fr: hero() })
-    const pageId = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "author", status: "draft", name: "Writer", title: "Writer",
-      slug: "writer",
-      content: {
-        en: { title: "Writer", blocks: [] },
-        fr: { title: "Écrivain", blocks: [] },
+  // B293: Save accepts the exact draft the editor sends for an emptied
+  // Heading (title "" and an empty heading node); only Publish refuses it.
+  test("Save accepts the editor's empty-Heading draft; Publish still needs a Heading (EN)", async () => {
+    const f = await fixture(hero())
+    const saved = await f.owner.mutation(api.cms.publication.saveEditorDraft, {
+      pageId: f.pageId,
+      expectedLifecycleGeneration: 1,
+      localized: {
+        locale: "en", slug: "gate", expectedGeneration: 1,
+        draft: {
+          pageType: "page",
+          localized: {
+            title: "",
+            heading: JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 } }] }),
+            metaDescription: "A complete English page.",
+          },
+          blocks: [hero()],
+        },
       },
     })
-    const saved = await f.owner.mutation(api.cms.publication.saveSharedDraft, {
-      pageId,
-      expectedLifecycleGeneration: 1,
-      expectedSharedDraftGeneration: 1,
-      sharedFieldsJson: JSON.stringify({ name: "" }),
-    })
-    for (const locale of ["en", "fr"]) {
-      await refusesWithoutWrites(f.t, () => publish(f, pageId, {
-        locale, expectedSharedDraftGeneration: saved.generation,
-      }), locale, [{
-        code: "missing_required_field", params: { contentType: "author", fieldName: "name" }, field: "name",
-      }])
-    }
+    expect(saved.draftGeneration).toBe(2)
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
+      expectedDraftGeneration: saved.draftGeneration,
+    }), "en", [{ code: "missing_heading", field: "content.heading" }])
   })
 
-  test("alt text and opener order are warnings and do not stop Publish", blockProfile(["hero-with-image", "rich-text-body"]), async () => {
+  test("alt text and opener order are warnings and do not stop Publish", blockProfile(["hero", "rich-text"]), async () => {
     const block = hero()
     block.primary.image.alt = ""
-    const f = await fixture(block, { beforeHero: createSampleBlock("rich-text-body") })
+    const f = await fixture(block, { beforeHero: createSampleBlock("rich-text") })
     const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, {
       pageId: f.pageId, locale: "en",
     })
@@ -689,30 +755,132 @@ describe("B281 server Publish gate", () => {
     await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)
   })
 
-  test.each([
-    {
-      field: "an empty required Hero Description",
-      primary: { description: emptyHeroDescription },
-      params: { blockType: "hero-with-image", fieldName: "description" },
-    },
-    {
-      field: "a placeholder Hero image",
-      primary: { image: placeholderHeroImage },
-      params: { blockType: "hero-with-image", variant: "image" } as const,
-    },
-  ])("a prepared FR draft with $field returns PAGE_PUBLISH_BLOCKED without writes", blockProfile(["hero-with-image"]), async ({ primary, params }) => {
+  test("example-domain links warn once per field, name it, focus it and leave Publish open", blockProfile(["hero", "rich-text"]), async () => {
+    const block = hero()
+    const [button] = block.items
+    block.items = [
+      { ...button!, link: { type: "external", url: "https://example.com/demo" } },
+      { ...button!, link: { type: "external", url: "https://example.community/start" } },
+    ]
+    block.primary.eyebrowLink = { type: "external", url: "https://notexample.com/careers" }
+    const linked = (...hrefs: string[]) => JSON.stringify({ type: "doc", content: [{
+      type: "paragraph",
+      content: hrefs.map((href) => ({ type: "text", text: `Read ${href} `, marks: [{ type: "link", attrs: { href } }] })),
+    }] })
+    const body = replaceBlockField(createSampleBlock("rich-text"), "primary.body",
+      linked("https://docs.EXAMPLE.org/start", "https://example.net/second"))
+    const f = await fixture(block, { beforeHero: body })
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
+    expect(checklist.blockers).toEqual([])
+    const warnings = checklist.warnings.filter((item) => item.code === "sample_link")
+    expect(warnings).toEqual([
+      {
+        code: "sample_link", severity: "warning", locales: ["en"],
+        message: "EN rich-text still links to a sample address (docs.example.org). Replace it with your own link.",
+        params: { blockType: "rich-text", blockId: body.id, fieldName: "body" },
+        field: "content.en.blocks.rich-text.primary.body",
+      },
+      {
+        code: "sample_link", severity: "warning", locales: ["en"],
+        message: "EN hero still links to a sample address (example.com). Replace it with your own link.",
+        params: { blockType: "hero", blockId: block.id, fieldName: "[0].link" },
+        field: "content.en.blocks.hero.items[0].link",
+      },
+    ])
+
+    // The editor's "Edit text" action focuses the server's own field address.
+    const metadata = createTranslator({ locale: "fr", messages: fr.metadata })
+    const targets = warnings.map((item) => resolveChecklistTarget(item, metadata, "fr", "en", "Champ"))
+    expect(targets).toEqual([
+      expect.objectContaining({ locale: "en", blockId: body.id, fieldPath: "primary.body" }),
+      expect.objectContaining({ locale: "en", blockId: block.id, fieldPath: "items.0.link" }),
+    ])
+    expect(targets[1]!.fieldLabel).toMatch(/^Bannière › /)
+    expect(hasChecklistBlockField(warnings[0]!)).toBe(true)
+    const t = createTranslator({ locale: "fr", messages: fr.editor.prePublish.items })
+    expect(translateChecklistItem(warnings[1]!, t, { block: () => targets[1]!.fieldLabel }))
+      .toBe(`${targets[1]!.fieldLabel}\u202f: un lien pointe encore vers une adresse d’exemple (comme example.com). Remplacez-le par votre propre lien.`)
+
+    // A warning never refuses Publish; the editor's acknowledgement is client state.
+    const result = await publish(f, f.pageId)
+    await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)
+  })
+
+  // Every link variant that renders a URL is inspected: a Media link keeps the
+  // address it had as an External link when the owner switches its type.
+  test.each((["external", "media"] as const).flatMap((type) =>
+    ["example.com", "example.net", "example.org"].map((domain) => ({ type, domain }))
+  ))("a $type Hero button to $domain alone warns; look-alike hosts do not; Publish stays open", blockProfile(["hero"]), async ({ type, domain }) => {
+    const block = hero()
+    const f = await fixture(block)
+    const file = type === "media" ? await f.t.run(async (ctx) => {
+      const storageId = await ctx.storage.store(new Blob(["guide"], { type: "application/pdf" }))
+      const mediaId = await ctx.db.insert("media", {
+        filename: "guide.pdf", storageId, url: "https://owner.test/guide.pdf", size: 5,
+        mimeType: "application/pdf", uploadedAt: Date.now(),
+      })
+      return { mediaId }
+    }) : {}
+    const [first, second] = block.items
+    block.items = [
+      { ...first!, link: { type, url: `https://${domain}/demo`, ...file } },
+      { ...second!, link: { type, url: "https://example.community/start", ...file } },
+    ]
+    block.primary.eyebrowLink = { type, url: "https://notexample.com/careers", ...file }
+    const saved = await saveHero(f, f.pageId, block, 1)
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
+    expect(checklist.blockers).toEqual([])
+    expect(checklist.warnings.filter((item) => item.code === "sample_link")).toEqual([{
+      code: "sample_link", severity: "warning", locales: ["en"],
+      message: `EN hero still links to a sample address (${domain}). Replace it with your own link.`,
+      params: { blockType: "hero", blockId: block.id, fieldName: "[0].link" },
+      field: "content.en.blocks.hero.items[0].link",
+    }])
+    const result = await publish(f, f.pageId, { expectedDraftGeneration: saved.draftGeneration })
+    await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)
+  })
+
+  test("2026-12-06: stale URLs do not warn, but an empty link blocks Publish", blockProfile(["hero"]), async () => {
+    const block = hero()
+    const f = await fixture(block)
+    const [first, second] = block.items
+    block.primary.eyebrowLink = { type: "external", url: "https://www.example.net/careers" }
+    // Switching type keeps the old url; these variants never render it.
+    block.items = [
+      { ...first!, link: { type: "internal", pageId: f.pageId, url: "https://example.com/old" } },
+      { ...second!, link: { type: "anchor", anchor: "start", url: "https://example.org/old" } },
+    ]
+    let saved = await saveHero(f, f.pageId, block, 1)
+    const sampleLinks = async () => (await f.owner.query(api.cms.pages.getPrePublishChecklist, {
+      pageId: f.pageId, locale: "en",
+    })).warnings.filter((item) => item.code === "sample_link")
+    expect(await sampleLinks()).toEqual([{
+      code: "sample_link", severity: "warning", locales: ["en"],
+      message: "EN hero still links to a sample address (www.example.net). Replace it with your own link.",
+      params: { blockType: "hero", blockId: block.id, fieldName: "eyebrowLink" },
+      field: "content.en.blocks.hero.primary.eyebrowLink",
+    }])
+
+    block.primary.eyebrowLink = { type: "none", url: "https://example.com/careers" }
+    delete (block.primary as { eyebrowLinkLabel?: string }).eyebrowLinkLabel
+    saved = await saveHero(f, f.pageId, block, saved.draftGeneration!)
+    expect(await sampleLinks()).toEqual([])
+    await expect(publish(f, f.pageId, { expectedDraftGeneration: saved.draftGeneration })).rejects.toThrow("PAGE_PUBLISH_BLOCKED")
+  })
+
+  test("a prepared FR draft with an empty required Hero Description returns PAGE_PUBLISH_BLOCKED without writes", blockProfile(["hero"]), async () => {
     const f = await transitionFixture()
     const transitionId = await startTransition(f, "replace_content")
     const { row, save, prepare, draftGeneration } = await prepareDraft(f, transitionId, "fr")
     const source = hero()
-    const block = { ...source, primary: { ...source.primary, ...primary } }
+    const block = { ...source, primary: { ...source.primary, description: emptyHeroDescription } }
     const invalid = await save(block, draftGeneration)
     const attempt = await prepare(invalid.generation)
     const beforeTransitionRow = await row()
     await refusesWithoutWrites(f.t, attempt, "fr", [{
       code: "missing_required_block_field",
-      field: `content.fr.blocks.hero-with-image.primary.${"variant" in params ? "image" : "description"}`,
-      params: { ...params, blockId: block.id, ...("variant" in params ? { fieldName: "image" } : {}) },
+      field: "content.fr.blocks.hero.primary.description",
+      params: { blockType: "hero", fieldName: "description", blockId: block.id },
     }])
     expect(await row()).toEqual(beforeTransitionRow)
 
@@ -728,10 +896,10 @@ describe("B281 server Publish gate", () => {
     ])
   })
 
-  test("prepared block links keep Save open, refuse excluded targets and close deferred targets before activation", blockProfile(["hero-with-image"]), async () => {
+  test("prepared block links keep Save open, refuse excluded targets and close deferred targets before activation", blockProfile(["hero"]), async () => {
     const f = await transitionFixture()
     const createTarget = (slug: string) => f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug, title: slug,
+      pageType: "page", status: "draft", slug, title: slug,
       content: { en: { title: slug, blocks: [] } },
     })
     const destination = await createTarget("destination")
@@ -808,14 +976,16 @@ describe("B281 server Publish gate", () => {
     expect(await dumpPublicationState(f.t)).toEqual(beforeActivation)
   })
 
+  // A link in a list-item body: convex-test stores only shipped block types, so
+  // that case runs on the link collector with the test-only fixture block
+  // (convex/lib/blocks/body-contract.test.ts).
   test.each([
-    { type: "rich-text-body" as const, field: "primary.body" },
-    { type: "faq-simple" as const, field: "items[1].answer" },
-  ])("$type $field rich-text links refuse unavailable targets on both draft writers", blockProfile(["faq-simple", "rich-text-body"]), async ({ type, field }) => {
+    { type: "rich-text" as const, field: "primary.body" },
+  ])("$type $field rich-text links refuse unavailable targets on both draft writers", blockProfile(["rich-text"]), async ({ type, field }) => {
     const block = createSampleBlock(type)
     const target = async (f: Site, status: "unpublished" | "archived" | "missing" | "published") => {
       const pageId = await f.owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page", status: "draft", slug: status, title: status,
+        pageType: "page", status: "draft", slug: status, title: status,
         content: { en: { title: status, blocks: [] } },
       })
       if (status === "archived" || status === "published") await publish(f, pageId)
@@ -861,41 +1031,29 @@ describe("B281 server Publish gate", () => {
     { locale: "fr", shape: "one placeholder photo", multiple: false },
     { locale: "en", shape: "one placeholder among several photos", multiple: true },
     { locale: "fr", shape: "one placeholder among several photos", multiple: true },
-  ])("rich-text image Publish gate refuses $shape in $locale on both draft writers", blockProfile(["rich-text-body"]), async ({ locale, multiple }) => {
-    const block = createSampleBlock("rich-text-body")
-    const invalid = (sources: string[]) => replaceBlockField(
+  ])("rich-text image Publish gate warns for $shape in $locale and publishes on both draft writers", blockProfile(["rich-text"]), async ({ locale, multiple }) => {
+    const block = createSampleBlock("rich-text")
+    const withPlaceholder = (sources: string[]) => replaceBlockField(
       block, "primary.body",
       richTextImages(...(multiple
         ? [sources[0]!, placeholderHeroImage.url, sources[1]!]
         : [placeholderHeroImage.url]))
     )
-    const repaired = (sources: string[]) => replaceBlockField(
-      block, "primary.body", richTextImages(...sources)
-    )
-    const params = {
-      variant: "image" as const, blockType: block.type, blockId: block.id, fieldName: "body",
+    const warning = {
+      code: "placeholder_image" as const, severity: "warning" as const, locales: [locale],
+      params: { variant: "image" as const, blockType: block.type, blockId: block.id, fieldName: "body" },
+      field: `content.${locale}.blocks.rich-text.primary.body`,
     }
-    const refusal = [{ code: "missing_required_block_field" as const, params, field: `content.${locale}.blocks.rich-text-body.primary.body` }]
 
     const f = await fixture(block, { fr: block })
     const photos = await storeRichTextPhotos(f)
-    const saved = await saveHero(f, f.pageId, invalid(photos.map((photo) => photo.url)), 1, locale)
+    const saved = await saveHero(f, f.pageId, withPlaceholder(photos.map((photo) => photo.url)), 1, locale)
     const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale })
-    expect.soft(checklist.blockers).toEqual([
-      expect.objectContaining({ ...refusal[0], field: `content.${locale}.blocks.rich-text-body.primary.body` }),
+    expect(checklist.blockers).toEqual([])
+    expect(checklist.warnings.filter((item) => item.code === "placeholder_image")).toEqual([
+      expect.objectContaining(warning),
     ])
-    if (checklist.blockers[0]) {
-      const translate = vi.fn((key: string) => key)
-      expect(translateChecklistItem(checklist.blockers[0], translate)).toBe("missingImageInField")
-      expect(translate).toHaveBeenLastCalledWith("missingImageInField", expect.objectContaining({
-        context: "rich-text-body", field: "Body",
-      }))
-    }
-    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, {
-      locale, expectedDraftGeneration: saved.draftGeneration,
-    }), locale, refusal)
-    const valid = await saveHero(f, f.pageId, repaired(photos.map((photo) => photo.url)), saved.draftGeneration!, locale)
-    const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: valid.draftGeneration })
+    const result = await publish(f, f.pageId, { locale, expectedDraftGeneration: saved.draftGeneration })
     await expectSelectedSnapshot(f, f.pageId, locale, result.snapshotId)
 
     const sourceLocale = locale === "en" ? "fr" : "en"
@@ -903,10 +1061,8 @@ describe("B281 server Publish gate", () => {
     const transitionId = await startTransition(prepared, "replace_content", sourceLocale)
     const { save, prepare, draftGeneration } = await prepareDraft(prepared, transitionId, locale)
     const stagedPhotos = await storeRichTextPhotos(prepared)
-    const staged = await save(invalid(stagedPhotos.map((photo) => photo.url)), draftGeneration)
-    await refusesWithoutWrites(prepared.t, await prepare(staged.generation), locale, refusal)
-    const renewed = await save(repaired(stagedPhotos.map((photo) => photo.url)), staged.generation)
-    const selected = await (await prepare(renewed.generation))()
+    const staged = await save(withPlaceholder(stagedPhotos.map((photo) => photo.url)), draftGeneration)
+    const selected = await (await prepare(staged.generation))()
     await expectSelectedSnapshot(prepared, prepared.pageId, locale, selected.snapshotId!)
 
     for (const [site, records] of [[f, photos], [prepared, stagedPhotos]] as const) {
@@ -914,19 +1070,22 @@ describe("B281 server Publish gate", () => {
         .withIndex("by_pageId_and_locale_and_sourceKind", (q) =>
           q.eq("pageId", site.pageId).eq("locale", locale).eq("sourceKind", "current_public"))
         .collect())
-      expect(refs.map((ref) => ref.mediaId).sort()).toEqual(records.map((record) => record.mediaId).sort())
+      // Only real photos are referenced; the grey box is no Media item.
+      expect(refs.map((ref) => ref.mediaId).sort()).toEqual(
+        (multiple ? records : []).map((record) => record.mediaId).sort()
+      )
     }
   })
 
-  test("rich-text image Publish gate walks list items and shared and localized descriptor fields", blockProfile(["faq-simple", "rich-text-body"]), async () => {
-    const f = await fixture(createSampleBlock("rich-text-body"))
+  test("rich-text image Publish gate walks list items and shared and localized descriptor fields", blockProfile(["contact-form", "rich-text"]), async () => {
+    const f = await fixture(createSampleBlock("rich-text"))
     const page = (await f.t.run((ctx) => ctx.db.get("pages", f.pageId)))!
     const photo = richTextImages(placeholderHeroImage.url)
-    const faq = createSampleBlock("faq-simple")
-    const list = replaceBlockField(faq, "items[1].answer", photo)
-    // The installed FAQ answer and Heading contracts do not admit image nodes.
+    const faq = asFixtureCards(createSampleBlock(fixtureCardsType))
+    const list = replaceBlockField(fixtureAsBlock(faq), "items[1].body", photo)
+    // The installed contact item label and Heading contracts do not admit image nodes.
     // Exercise the checklist on those declared fields without expanding Save.
-    const sharedFields = contentTypeDefs["landing-page"].sharedFields as Record<string, Primitive>
+    const sharedFields = contentTypeDefs["page"].sharedFields as Record<string, Primitive>
     sharedFields.sampleGallery = richText({ profile: "full" })
     try {
       for (const locale of ["en", "fr"]) {
@@ -939,18 +1098,20 @@ describe("B281 server Publish gate", () => {
           const state = await f.t.run((ctx) => buildPrePublishChecklistWithReferences(
             ctx, candidate as typeof page, { defaultLocale: locale, enabledLocales: [locale] }, intent,
           ))
-          expect(state.blockers.filter((item) => item.params?.variant === "image")).toEqual([
+          // The grey box warns (never blocks), in every declared rich-text place.
+          expect(state.blockers.filter((item) => item.params?.variant === "image")).toEqual([])
+          expect(state.warnings.filter((item) => item.code === "placeholder_image")).toEqual([
             expect.objectContaining({
-              code: "missing_required_field", field: "sampleGallery",
-              params: { variant: "image", contentType: "landing-page", fieldName: "sampleGallery" },
+              code: "placeholder_image", severity: "warning", field: "sampleGallery",
+              params: { variant: "image", contentType: "page", fieldName: "sampleGallery" },
             }),
             expect.objectContaining({
-              code: "missing_required_field", field: `content.${locale}.heading`,
-              params: { variant: "image", contentType: "landing-page", fieldName: "heading" },
+              code: "placeholder_image", severity: "warning", field: `content.${locale}.heading`,
+              params: { variant: "image", contentType: "page", fieldName: "heading" },
             }),
             expect.objectContaining({
-              code: "missing_required_block_field", field: `content.${locale}.blocks.faq-simple.items[1].answer`,
-              params: { variant: "image", blockType: faq.type, blockId: faq.id, fieldName: "[1].answer" },
+              code: "placeholder_image", severity: "warning", field: `content.${locale}.blocks.fixture-cards.items[1].body`,
+              params: { variant: "image", blockType: faq.type, blockId: faq.id, fieldName: "[1].body" },
             }),
           ])
         }
@@ -960,7 +1121,77 @@ describe("B281 server Publish gate", () => {
     }
   })
 
-  test("the link walker visits a declared content-type rich-text field and Heading still rejects link marks on Save", blockProfile(["hero-with-image"]), async () => {
+  // The editor's readiness recomputes these items from unsaved blocks
+  // (blockChecklistItems); they must be the server's items, key for key.
+  test.each(["en", "fr"])("the editor's block-gap items equal the server checklist's in %s", blockProfile(["hero"]), async (locale) => {
+    const f = await fixture(hero())
+    const stored = (await f.t.run((ctx) => ctx.db.get("pages", f.pageId)))!
+    const block = hero()
+    block.primary.description = emptyHeroDescription
+    block.primary.image = placeholderHeroImage
+    block.items = [{ ...block.items[0]!, label: "" }, block.items[1]!]
+    const page = { ...stored, content: { [locale]: { title: "Gate", blocks: [block] } } } as typeof stored
+    const state = await f.t.run((ctx) => buildPrePublishChecklistWithReferences(
+      ctx, page, { defaultLocale: locale, enabledLocales: [locale] }, "edit",
+    ))
+    const gapCodes = new Set(["missing_required_block_field", "placeholder_image"])
+    // The editor never shows the server's English fallback message for these
+    // known codes, so it leaves it empty; everything else matches.
+    const shown = (items: PrePublishChecklistItem[]) => items.map((item) => ({ ...item, message: "" }))
+    const client = blockChecklistItems(block, locale)
+    expect(client.length).toBe(3)
+    expect(shown(state.blockers.filter((item) => gapCodes.has(item.code))))
+      .toEqual(client.filter((item) => item.severity === "blocker"))
+    expect(shown(state.warnings.filter((item) => gapCodes.has(item.code))))
+      .toEqual(client.filter((item) => item.severity === "warning"))
+  })
+
+  // No active content type declares a required image field, and the stored
+  // draft validators are fixed when the schema loads. So this declares one on
+  // the Page descriptor for the test (as above) and runs the checklist
+  // the Publish gate of both draft writers runs ("readiness" and "prepare").
+  test("a grey box in a required content-type image warns and passes the Publish gate; a missing one blocks (EN)", blockProfile(["hero"]), async () => {
+    const f = await fixture(hero())
+    const stored = (await f.t.run((ctx) => ctx.db.get("pages", f.pageId)))!
+    // A complete page apart from the field under test.
+    const heading = JSON.stringify(buildPMDocForContract("Publish gate", { contract: "title" }))
+    const page = { ...stored, content: { en: {
+      title: "Publish gate", heading, metaDescription: "A complete English page.", blocks: [hero()],
+    } } } as typeof stored
+    const sharedFields = contentTypeDefs["page"].sharedFields as Record<string, Primitive>
+    sharedFields.sampleCover = image()
+    try {
+      for (const intent of ["readiness", "prepare"] as const) {
+        const check = (sampleCover: unknown) => {
+          const candidate = { ...page, sampleCover }
+          return f.t.run((ctx) => buildPrePublishChecklistWithReferences(
+            ctx, candidate as typeof page, { defaultLocale: "en", enabledLocales: ["en"] }, intent,
+          ))
+        }
+        for (const greyBox of [placeholderHeroImage, {}]) {
+          const state = await check(greyBox)
+          expect(state.blockers).toEqual([])
+          expect(state.canPublish).toBe(true)
+          expect(state.warnings).toContainEqual(expect.objectContaining({
+            code: "placeholder_image", severity: "warning", field: "sampleCover",
+            params: { contentType: "page", fieldName: "sampleCover" },
+          }))
+        }
+        for (const missing of [undefined, null]) {
+          const state = await check(missing)
+          expect(state.blockers).toContainEqual(expect.objectContaining({
+            code: "missing_required_field", severity: "blocker", field: "sampleCover",
+            params: { contentType: "page", fieldName: "sampleCover" },
+          }))
+          expect(state.warnings.filter((item) => item.code === "placeholder_image")).toEqual([])
+        }
+      }
+    } finally {
+      delete sharedFields.sampleCover
+    }
+  })
+
+  test("the link walker visits a declared content-type rich-text field and Heading still rejects link marks on Save", blockProfile(["hero"]), async () => {
     const f = await fixture(hero())
     const page = (await f.t.run((ctx) => ctx.db.get("pages", f.pageId)))!
     const heading = richTextLink(f.pageId, { type: "heading", attrs: { level: 2 } })
@@ -973,12 +1204,12 @@ describe("B281 server Publish gate", () => {
     await expect(f.owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: f.pageId, locale: "en", slug: "gate",
       expectedDraftGeneration: 1, expectedLifecycleGeneration: 1,
-      draft: { pageType: "landing-page", localized: { title: "Linked heading", heading }, blocks: [hero()] },
+      draft: { pageType: "page", localized: { title: "Linked heading", heading }, blocks: [hero()] },
     })).rejects.toThrow("Invalid Heading: mark is not allowed by the contract")
     expect(await dumpPublicationState(f.t)).toEqual(before)
   })
 
-  test("JSON-looking plain text does not become a publish reference", blockProfile(["hero-with-image"]), async () => {
+  test("JSON-looking plain text does not become a publish reference", blockProfile(["hero"]), async () => {
     const block = hero()
     block.primary.eyebrow = richTextLink("bookkeeping-only")
     const f = await fixture(block)
@@ -988,7 +1219,7 @@ describe("B281 server Publish gate", () => {
 
   test.each(["heading", "address"] as const)(
     "an empty %s refuses both draft writers in EN and FR without writes",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async (field) => {
       const block = hero()
       const heading = field === "heading"
@@ -1002,10 +1233,11 @@ describe("B281 server Publish gate", () => {
             .unique()
           await ctx.db.patch("pageLocaleDrafts", row!._id, { slug: "" })
         })
+      // An empty address now refuses with the shared code, like the Heading.
       const assertRefused = (f: Site, attempt: () => Promise<unknown>, locale: string) =>
-        field === "heading"
-          ? refusesWithoutWrites(f.t, attempt, locale, [{ code: "missing_heading", field: "content.heading" }])
-          : refusesCodeWithoutWrites(f, attempt, "SLUG_REQUIRED")
+        refusesWithoutWrites(f.t, attempt, locale, [field === "heading"
+          ? { code: "missing_heading", field: "content.heading" }
+          : { code: "missing_address", field: "content.slug" }])
 
       for (const locale of ["en", "fr"]) {
         const f = await fixture(block, { fr: block })
@@ -1034,7 +1266,36 @@ describe("B281 server Publish gate", () => {
     }
   )
 
-  test("ordinary republish checks the frozen draft base when there is no working draft", blockProfile(["hero-with-image"]), async () => {
+
+  test("the checklist lists missing_address for a routable, non-Home page and never for Home", blockProfile(["hero"]), async () => {
+    const block = hero()
+    const f = await fixture(block)
+    const saved = await saveHero(f, f.pageId, block, 1)
+    const setAddress = (pageId: Id<"pages">, slug: string) => f.t.run(async (ctx) => {
+      const row = await ctx.db.query("pageLocaleDrafts")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en"))
+        .unique()
+      await ctx.db.patch("pageLocaleDrafts", row!._id, { slug })
+      return row!.generation
+    })
+    const blankAddress = (pageId: Id<"pages">) => setAddress(pageId, "")
+    await blankAddress(f.pageId)
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
+    expect(checklist.blockers).toEqual([
+      expect.objectContaining({ code: "missing_address", severity: "blocker", field: "content.slug", locales: ["en"] }),
+    ])
+    expect(saved.draftGeneration).toBeDefined()
+    await setAddress(f.pageId, "gate")
+
+    const homePageId = (await f.t.run((ctx) => ctx.db.query("siteSettings").unique()))!.homePageId!
+    const homeGeneration = await blankAddress(homePageId)
+    const home = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: homePageId, locale: "en" })
+    expect(home.blockers.filter((item) => item.code === "missing_address")).toEqual([])
+    // Home with an empty address still publishes, on the real mutation.
+    const result = await publish(f, homePageId, { expectedDraftGeneration: homeGeneration })
+    await expectSelectedSnapshot(f, homePageId, "en", result.snapshotId)
+  })
+  test("ordinary republish checks the frozen draft base when there is no working draft", blockProfile(["hero"]), async () => {
     const f = await transitionFixture()
     await leaveOldHeroDescriptionEmpty(f)
     const draft = await f.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
@@ -1045,33 +1306,29 @@ describe("B281 server Publish gate", () => {
       expectedPublicGeneration: 1, expectedReleaseGeneration: 1,
     }), "en", [{
       code: "missing_required_block_field",
-      field: "content.en.blocks.hero-with-image.primary.description",
-      params: { blockType: "hero-with-image", blockId: f.block.id, fieldName: "description" },
+      field: "content.en.blocks.hero.primary.description",
+      params: { blockType: "hero", blockId: f.block.id, fieldName: "description" },
     }])
   })
 
-  test("the frozen correction arm still selects a snapshot published before the gate", blockProfile(["hero-with-image"]), async () => {
+  test("2026-12-14: the frozen correction arm cannot select incomplete historical content", blockProfile(["hero"]), async () => {
     const f = await transitionFixture()
     await leaveOldHeroDescriptionEmpty(f)
     const { blockers } = await f.owner.query(api.cms.pages.getPrePublishChecklist, {
       pageId: f.pageId, locale: "en",
     })
     expect(blockers).toEqual([expect.objectContaining({
-      code: "missing_required_block_field", params: { blockType: "hero-with-image", blockId: f.block.id, fieldName: "description" },
+      code: "missing_required_block_field", params: { blockType: "hero", blockId: f.block.id, fieldName: "description" },
     })])
     await startTransition(f, "correct_label")
     const target = await f.t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
       .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", f.pageId).eq("locale", "fr"))
       .unique())
-    expect(target).toMatchObject({ hasCurrentSnapshot: true, publicGeneration: 1 })
-    const snapshot = await f.t.run(async (ctx) => {
-      const selected = (await ctx.db.get("pagePublishedSnapshots", target!.currentSnapshotId!))!
-      return ctx.db.get("pageLocalePublicationCandidates", selected.candidateId)
-    })
-    expect(JSON.parse(snapshot!.payloadJson).localized.content.blocks[0].primary.description).toBe(emptyHeroDescription)
+    expect(target?.hasCurrentSnapshot ?? false).toBe(false)
+    expect(await f.t.run((ctx) => ctx.db.get("pagePublishedSnapshots", f.source.snapshotId))).not.toBeNull()
   })
 
-  test("an FR-only required-field blocker does not refuse an EN publish or change FR state", blockProfile(["hero-with-image"]), async () => {
+  test("an FR-only required-field blocker does not refuse an EN publish or change FR state", blockProfile(["hero"]), async () => {
     const fr = hero()
     fr.primary.description = emptyHeroDescription
     const f = await fixture(hero(), { fr })
@@ -1086,7 +1343,7 @@ describe("B281 server Publish gate", () => {
       .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", f.pageId).eq("locale", "fr")).unique())).toEqual(frBefore)
   })
 
-  test("an SEO warning alone never refuses an EN publish", blockProfile(["hero-with-image"]), async () => {
+  test("an SEO warning alone never refuses an EN publish", blockProfile(["hero"]), async () => {
     const f = await fixture(hero(), { description: "" })
     const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
     expect(checklist.blockers).toEqual([])
@@ -1094,7 +1351,7 @@ describe("B281 server Publish gate", () => {
     await expect(publish(f, f.pageId)).resolves.toMatchObject({ locale: "en", publicGeneration: 1 })
   })
 
-  test("a fully filled EN page publishes and selects its new snapshot", blockProfile(["hero-with-image"]), async () => {
+  test("a fully filled EN page publishes and selects its new snapshot", blockProfile(["hero"]), async () => {
     const f = await fixture(hero())
     const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
     expect(checklist.blockers).toEqual([])
@@ -1132,3 +1389,25 @@ describe("B281 server Publish gate", () => {
     await selectedHome(f, "en")
   })
 })
+
+test.each((["en", "fr"] as const).flatMap(locale => (["external", "media"] as const).map(type => ({ locale, type }))))(
+  "review2 case 2: Publish refuses $type without a renderable destination in $locale and preserves publication",
+  blockProfile(["hero"]), async ({ locale, type }) => {
+    const block = hero()
+    const f = await fixture(block, { fr: hero() })
+    const mediaId = await f.t.run(async ctx => {
+      const storageId = await ctx.storage.store(new Blob(["file"], { type: "application/pdf" }))
+      return ctx.db.insert("media", { filename: "file.pdf", storageId, url: "https://owner.test/file.pdf", size: 4, mimeType: "application/pdf", uploadedAt: Date.now() })
+    })
+    block.primary.eyebrowLink = type === "external" ? { type, url: "#" } : { type, mediaId }
+    const saved = await saveHero(f, f.pageId, block, 1, locale)
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale })
+    expect(checklist.blockers).toContainEqual(expect.objectContaining({ code: "missing_required_block_field", field: `content.${locale}.blocks.hero.primary.eyebrowLink` }))
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, { locale, expectedDraftGeneration: saved.draftGeneration }), locale,
+      checklist.blockers.map(({ code, params, field }) => ({ code, params, field })))
+    block.primary.eyebrowLink = { type: "external", url: "https://owner.test/careers" }
+    const repaired = await saveHero(f, f.pageId, block, saved.draftGeneration!, locale)
+    const published = await publish(f, f.pageId, { locale, expectedDraftGeneration: repaired.draftGeneration })
+    await expectSelectedSnapshot(f, f.pageId, locale, published.snapshotId)
+  }
+)

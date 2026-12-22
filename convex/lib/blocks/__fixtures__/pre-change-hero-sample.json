@@ -1,6 +1,6 @@
 {
   "id": "930689e7-7fe5-46e8-b3e9-bce150ffc112",
-  "type": "hero-with-image",
+  "type": "hero",
   "enabled": true,
   "primary": {
     "eyebrow": "We're hiring!",
@@ -11,7 +11,7 @@
     },
     "description": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Powerful, self-serve product and growth analytics to help you convert, engage, and retain more.\"}]}]}",
     "image": {
-      "url": "/block-samples/hero-with-image.webp",
+      "url": "/block-samples/hero.webp",
       "width": 1500,
       "height": 1201,
       "alt": "Person standing in a creative studio"

@@ -1,4 +1,3 @@
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 // DATA-LOSS-FIXES case 1, phase A (test 5): a late per-field AI answer after
 // the owner switched language tabs. Harness copied from
 // host-await-lifetime.test.tsx, but SeoPanel and ContentTypeFieldsPanel stay
@@ -84,7 +83,7 @@ vi.mock("@/components/admin/contributions/history", () => ({
   ADMIN_HISTORY_BROWSER_BINDING: null,
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation:
@@ -93,6 +92,7 @@ vi.mock("convex/react", () => ({
       mocks.mutation(getFunctionName(reference as never), ...args),
   useQuery: (reference: unknown) => {
     const name = getFunctionName(reference as never)
+    if (name === "cms/blocks:getArchivedBlockTypes") return []
     if (name === "cms/owner:getOwnerSession") {
       return { ownerId: "owner-1", role: "admin" }
     }
@@ -114,7 +114,6 @@ vi.mock("convex/react", () => ({
     if (!key) return {}
     return { [key]: { canPublish: true, blockers: [], warnings: [] } }
   },
-  useQuery_experimental: () => ({ status: "success", data: [] }),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -174,27 +173,20 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function authorPage(frenchMetaTitle = "Titre FR"): Page {
+function fixturePage(frenchMetaTitle = "Titre FR"): Page {
   return {
     _id: pageId,
     _creationTime: 1,
     slug: "ada",
     localizedSlugs: {},
-    pageType: "author",
+    pageType: "page",
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    name: "Ada",
     content: {
-      en: { title: "Ada", blocks: [], metaTitle: "", roleTitle: "" },
-      fr: {
-        title: "Ada FR",
-        blocks: [],
-        metaTitle: frenchMetaTitle,
-        roleTitle: "Rôle FR",
-      },
+      en: { title: "Ada", blocks: [], metaTitle: "" },
+      fr: { title: "Ada FR", blocks: [], metaTitle: frenchMetaTitle },
     },
-    tags: [],
     createdBy: "owner-1",
   } as unknown as Page
 }
@@ -208,7 +200,7 @@ function mount(frenchMetaTitle?: string) {
   }
   const view = render(
     <PageEditor
-      page={authorPage(frenchMetaTitle)}
+      page={fixturePage(frenchMetaTitle)}
       hasStaging={false}
       stagingUpdatedAt={undefined}
       publication={{
@@ -286,33 +278,6 @@ test("SEO meta title: an English answer after a switch to French does not land i
   expect(document.getElementById("page-meta-title")).not.toHaveValue(
     "Titre FR"
   )
-})
-
-test.runIf(isActiveContentType("author"))("page-level localized field: an English answer after a switch to French does not land in French", async () => {
-  const { generate, answer } = mount()
-  const roleRow = () =>
-    document.querySelector<HTMLElement>(
-      '[data-block-field-path^="localized."][data-block-field-path$=".roleTitle"]'
-    )!
-  expect(roleRow().getAttribute("data-block-field-path")).toBe(
-    "localized.en.roleTitle"
-  )
-  const write = within(roleRow()).getByRole("button", { name: "Write" })
-  await act(async () => {
-    fireEvent.click(write)
-  })
-  await waitFor(() => expect(generate.run).toHaveBeenCalledTimes(1))
-  switchLocale("fr")
-  expect(roleRow().getAttribute("data-block-field-path")).toBe(
-    "localized.fr.roleTitle"
-  )
-  expect(within(roleRow()).getByRole("textbox")).toHaveValue("Rôle FR")
-  const stillMounted = write.isConnected
-  console.info(`[late-ai] roleTitle Write button mounted after switch: ${stillMounted}`)
-  await act(async () => answer.resolve("English AI role"))
-  expect(toast.error).toHaveBeenCalledWith(FIELD_CHANGED)
-  // Correct behavior: French keeps its own value.
-  expect(within(roleRow()).getByRole("textbox")).toHaveValue("Rôle FR")
 })
 
 test("SEO meta title: an English answer does not land in French when both are empty", async () => {

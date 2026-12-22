@@ -8,21 +8,22 @@ import { sampleFields, type SampleField } from "./sim-sample-state"
 import { initialTweakState, reducer } from "./visual-tweak-reducer"
 
 const fields = [
-  sampleFields(createSampleBlock("hero-agency")).find(
+  sampleFields(createSampleBlock("hero")).find(
     (field) => field.contract === "plain"
   )!,
-  sampleFields(createSampleBlock("faq-simple")).find(
-    (field) => field.path === "primary.body" && field.contract === "inline"
+  sampleFields(createSampleBlock("contact-form")).find(
+    (field) => field.path === "primary.submitLabel" && field.contract === "plain"
   )!,
-  sampleFields(createSampleBlock("faq-simple")).find(
-    (field) => field.path === "items.0.question"
+  sampleFields(createSampleBlock("contact-form")).find(
+    (field) => field.path === "primary.heading" && field.contract === "title"
   )!,
-  sampleFields(createSampleBlock("faq-simple")).find(
-    (field) => field.path === "items.0.answer"
+  sampleFields(createSampleBlock("rich-text")).find(
+    (field) => field.path === "primary.body"
   )!,
-  sampleFields(createSampleBlock("hero-agency")).find(
+  // No shipped block has a basic field; the Hero description is inline.
+  sampleFields(createSampleBlock("hero")).find(
     (field) =>
-      field.path === "primary.description" && field.contract === "basic"
+      field.path === "primary.description" && field.contract === "inline"
   )!,
 ]
 function serializedSeed(field: SampleField): string {
@@ -54,15 +55,11 @@ for (const profileRow of fields) {
         selection: { path: field.path, from: 2, to: 2 },
         group: "editor",
       })
-      for (const sparse of ["initial", "reset", "preset"]) {
+      for (const sparse of ["initial", "preset"]) {
         let state =
           sparse === "preset"
             ? reducer(initialTweakState, { kind: "preset", key: "other" })
-            : sparse === "reset"
-              ? reducer(reducer(initialTweakState, action(changed(field))), {
-                  kind: "resetSamples",
-                })
-              : initialTweakState
+            : initialTweakState
         state = reducer(state, action(changed(field)))
         state = reducer(state, action(changed(field))) // mandatory unchanged flush
         state = reducer(state, { kind: "undo" })

@@ -1,8 +1,5 @@
-import { blockProfile } from "@/test-utils/block-profile"
-import type { FaqSimpleBlock } from "@/convex/lib/blocks/faqSimple"
-import { render, screen } from "@testing-library/react"
+import { render } from "@testing-library/react"
 import { describe, expect, test } from "vitest"
-import { FaqSimple } from "./faq-simple"
 import { RichTextContent } from "./rich-text-content"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
@@ -29,96 +26,6 @@ describe("RF2a current-shape readers", () => {
     )
     expect(container.textContent).toContain("Future title")
     expect(container.querySelector("h3")).toBeNull()
-  })
-
-  test("FAQ displays legacy text and title docs as equivalent visible questions", blockProfile([]), () => {
-    const title = doc([
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [
-          { type: "text", text: "What", marks: [{ type: "bold" }] },
-          { type: "hardBreak" },
-          { type: "text", text: "now?" },
-        ],
-      },
-    ])
-    const block = {
-      id: "faq",
-      type: "faq-simple",
-      enabled: true,
-      primary: { heading: "FAQ", eyebrow: "", body: "" },
-      items: [{ question: title, answer: "" }],
-    } as unknown as FaqSimpleBlock
-    render(<FaqSimple block={block} ctx={ctx} />)
-    expect(screen.getByRole("button").textContent).toContain("What")
-    expect(screen.getByRole("button").textContent).toContain("now?")
-    expect(screen.getByRole("button").querySelector("strong")).not.toBeNull()
-  })
-
-  test("title questions keep link text but render no link element", blockProfile([]), () => {
-    const linkedTitle = doc([
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [
-          {
-            type: "text",
-            text: "Linked question",
-            marks: [{ type: "link", attrs: { href: "https://example.test" } }],
-          },
-        ],
-      },
-    ])
-    const block = {
-      id: "faq-linked",
-      type: "faq-simple",
-      enabled: true,
-      primary: { heading: "FAQ", eyebrow: "", body: "" },
-      items: [{ question: linkedTitle, answer: "Answer" }],
-    } as unknown as FaqSimpleBlock
-    const before = structuredClone(block)
-    render(<FaqSimple block={block} ctx={ctx} />)
-
-    expect(screen.getByRole("button").textContent).toContain("Linked question")
-    expect(screen.queryByRole("link")).toBeNull()
-    expect(block).toEqual(before)
-  })
-
-  test("title hard breaks and plain FAQ newlines render the same visible lines", blockProfile([]), () => {
-    const title = doc([
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [
-          { type: "text", text: "First" },
-          { type: "hardBreak" },
-          { type: "text", text: "Second" },
-        ],
-      },
-    ])
-    const block = {
-      id: "faq-linebreaks",
-      type: "faq-simple",
-      enabled: true,
-      primary: { heading: "FAQ", eyebrow: "", body: "" },
-      items: [
-        { question: title, answer: "Answer" },
-        { question: "First\nSecond", answer: "Answer" },
-      ],
-    } as unknown as FaqSimpleBlock
-    const before = structuredClone(block)
-    render(<FaqSimple block={block} ctx={ctx} />)
-    const questions = screen.getAllByRole("button")
-
-    expect(questions.map((question) => question.textContent)).toEqual([
-      "First Second",
-      "First Second",
-    ])
-    expect(
-      questions.map((question) => question.querySelectorAll("br").length)
-    ).toEqual([0, 0])
-    expect(block).toEqual(before)
   })
 
   test("title upcast removes link marks and edge-empty paragraphs", () => {

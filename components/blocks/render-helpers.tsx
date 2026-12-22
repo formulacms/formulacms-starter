@@ -2,24 +2,21 @@ import Link from "next/link"
 import { getImageProps } from "next/image"
 import { imagePresentation, type ImageFrame } from "@/lib/media/image-presentation"
 import {
-  CloudUpload,
-  Database,
-  Gauge,
-  GitBranch,
-  Globe,
-  Lock,
-  RefreshCw,
-  Rocket,
-  Server,
-  Settings,
-  Shield,
-  Zap,
+  AlertCircle,
+  CheckCircle,
+  HelpCircle,
+  Home,
+  Music,
+  Unlock,
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 import type { ImageField, ButtonField, CMSLinkField } from "@/convex/lib/blocks"
+import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import type { BlockIconName } from "@/lib/blocks/icon-names"
+import { isSystemIconName, type SystemIconName } from "@/convex/lib/blocks/iconNames"
+import { SYSTEM_ICON_COMPONENTS } from "@/components/blocks/system-icon-map"
 import {
   composeRel,
   linkToHref,
@@ -28,39 +25,57 @@ import {
 export { RichTextContent } from "./rich-text-content"
 
 /**
- * Curated lucide icon set a block may pick from via a `select` field. Kept
- * small and stable: the block-author agent emits these exact names as enum
- * options, and `BlockIcon` maps a stored value to the icon. Extend in review,
- * never with arbitrary names — an unknown value renders nothing.
- *
- * The name list itself lives in `lib/blocks/icon-names.ts` (the scaffolder and
- * both authoring prompts read it too); `satisfies` below makes `tsc` enforce
- * that this map covers exactly that list.
+ * The 12 names today's custom blocks store in a `select` icon field
+ * (`lib/blocks/icon-names.ts`; the scaffolder and both authoring prompts read
+ * that list too). The type below makes `tsc` fail if one of them ever stops
+ * being a system icon name, which the map covers.
  */
-const BLOCK_ICONS = {
-  CloudUpload,
-  Lock,
-  Server,
-  Database,
-  Shield,
-  Zap,
-  Rocket,
-  Globe,
-  Gauge,
-  RefreshCw,
-  GitBranch,
-  Settings,
-} satisfies Record<BlockIconName, LucideIcon>
+type EveryBlockIconIsASystemIcon<T extends SystemIconName> = T
+export type BlockIconNamesCovered = EveryBlockIconIsASystemIcon<BlockIconName>
 
-/** Render a curated lucide icon by name, or nothing for an unknown/empty value. */
+/**
+ * Lucide names that menus have always stored but that are not system icon
+ * names (they were renamed upstream). Kept so those stored values still draw.
+ */
+const MENU_ALIAS_ICONS = {
+  Music,
+  HelpCircle,
+  AlertCircle,
+  CheckCircle,
+  Home,
+  Unlock,
+} satisfies Record<string, LucideIcon>
+
+/**
+ * C2 drawing primitive only; callers must supply the live ctx.storage.getUrl result.
+ * DIRECT transport was pixel-proven on Oracle. No existing renderer switches yet.
+ * A legacy/pending/no result or an unsafe value always leaves the original image.
+ */
+export { iconMaskStyle } from "@/lib/media/icon-mask"
+
+/**
+ * Render a system icon by stored name: first the 311 system names, then the 6
+ * menu alias names. An empty or unknown value (a hand-edited name, a kebab-case
+ * name, "constructor") renders nothing and never throws. Server-renderable:
+ * the icons are static imports, there is no "use client". System icons use
+ * `currentColor`, so they follow the surrounding text colour.
+ */
 export function BlockIcon({
   name,
   className,
 }: {
-  name: string | undefined
+  name: unknown
   className?: string
 }) {
-  const Icon = name ? BLOCK_ICONS[name as BlockIconName] : undefined
+  if (isUploadedIconValue(name)) {
+    return typeof name.url === "string" && name.url ? <img alt="" src={name.url} width={24} height={24} className={cn("object-contain", className)} /> : null
+  }
+  if (typeof name !== "string") return null
+  const Icon = isSystemIconName(name)
+    ? SYSTEM_ICON_COMPONENTS[name]
+    : name && Object.hasOwn(MENU_ALIAS_ICONS, name)
+      ? MENU_ALIAS_ICONS[name as keyof typeof MENU_ALIAS_ICONS]
+      : undefined
   if (!Icon) return null
   return <Icon aria-hidden className={className} />
 }
@@ -103,10 +118,12 @@ export function BlockImage({
   fieldPath,
   ctx,
   placeholder = false,
+  placeholderAttributes,
 }: {
   image: ImageField | undefined
   /** Admin preview of an unreplaced placeholder image (kit only). */
   placeholder?: boolean
+  placeholderAttributes?: { width: number | undefined; height: number | undefined }
   className?: string
   /** Meaningful fallback for content images when the stored alt is blank. */
   altFallback?: string
@@ -158,6 +175,7 @@ export function BlockImage({
     // eslint-disable-next-line @next/next/no-img-element
     <img
       {...imageProps}
+      {...(placeholder ? placeholderAttributes : undefined)}
       alt={alt}
       data-placeholder-image={placeholder ? "true" : undefined}
       className={cn(
@@ -237,7 +255,7 @@ function buttonRenderEntries(
   return buttons.flatMap((button, sourceIndex) => {
     if (button.enabled === false) return []
     const linkAttrs = blockLinkAttrs(button.link, ctx)
-    if (!linkAttrs) return []
+    if (!linkAttrs && !ctx.previewLinklessButtons) return []
     const id = button.id?.trim()
     const key = !id
       ? JSON.stringify(["missing-id", sourceIndex])
@@ -290,7 +308,7 @@ export function blockLinkAttrs(
   }
 }
 
-/** Render a block's button items, skipping disabled or unresolved ones. */
+/** Render a block's button items, skipping disabled items and, outside the block editor, unresolved links. */
 export function BlockButtons({
   items,
   ctx,
@@ -327,16 +345,21 @@ export function BlockButtons({
               rendered: label,
             })
           : label
+        const renderedIcon = typeof icon === "string" && isSystemIconName(icon)
+          ? <BlockIcon name={icon} className="size-[1em] shrink-0" />
+          : icon && typeof icon === "object"
+            ? <BlockImage image={icon} className="size-4 shrink-0 object-contain" decorative />
+            : null
+        const hiddenIcon = renderedIcon ? <span aria-hidden={true} className="contents">{renderedIcon}</span> : null
         const content = (
           <>
-            <BlockImage
-              image={icon}
-              className="size-4 shrink-0 object-contain"
-              decorative
-            />
+            {button.iconPlacement !== "right" && hiddenIcon}
             {renderedLabel}
+            {button.iconPlacement === "right" && hiddenIcon}
           </>
         )
+        // eslint-disable-next-line jsx-a11y/anchor-is-valid -- Intentional HTML placeholder in the block editor, with no navigation or tab stop.
+        if (!linkAttrs) return <a key={key} className={classes}>{content}</a>
         return (
           <Link key={key} {...linkAttrs} className={classes}>
             {content}

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   health: { updateState: "failed" },
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useQuery: (ref: Parameters<typeof getFunctionName>[0]) => {
     switch (getFunctionName(ref)) {
       case "cms/settings:getSettings":

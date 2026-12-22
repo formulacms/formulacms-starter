@@ -1,21 +1,24 @@
-import { publicMediaUrls } from "../lib/mediaReferences"
+import { iconMediaByStorageId, publicMediaUrls } from "../lib/mediaReferences"
 import { ConvexError, v } from "convex/values"
 import { getActor } from "../lib/access/actor"
 import { paginationOptsValidator } from "convex/server"
 import {
   action,
+  internalAction,
   internalMutation,
   internalQuery,
   mutation,
   query,
 } from "../_generated/server"
 import { api, internal } from "../_generated/api"
+import type { MutationCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { requireOperationAccess } from "../lib/access/policy"
 import { rateLimiter } from "../lib/rateLimits"
 import { ensureTagsForLabels } from "./tags"
 import { assertIdBatchSize } from "../lib/pages/types"
-import { mediaDocValidator } from "../schema"
+import { iconColourValidator, mediaDocValidator, mediaKindValidator } from "../schema"
+import { classifyIconColour, ICON_COLOUR_MAX_BYTES, type IconColour } from "../lib/iconColour"
 import {
   assertMediaSoftDeleteAllowed,
   getMediaUsage,
@@ -29,6 +32,14 @@ import {
   purgeMediaBatch,
   purgeOneMedia,
 } from "../lib/media/purge"
+
+import { loadMenuImageIndex } from "../lib/media/usage"
+
+async function revalidateMediaMenus(ctx: MutationCtx, media: Doc<"media">) {
+  const index = await loadMenuImageIndex(ctx)
+  if (index.has(`storage:${media.storageId}`) || index.has(`url:${media.url}`))
+    await ctx.scheduler.runAfter(0, internal.cms.revalidate.revalidateMenus, {})
+}
 
 const MAX_REMOTE_IMAGE_SIZE = 10 * 1024 * 1024 // 10MB
 const MAX_MEDIA_LIST_LIMIT = 100
@@ -177,6 +188,21 @@ export const getById = query({
   },
 })
 
+export const iconFileByStorageId = query({
+  args: { storageId: v.id("_storage") },
+  returns: v.union(
+    mediaDocValidator.pick("_id", "filename", "mimeType", "kind", "width", "height"),
+    v.null()
+  ),
+  handler: async (ctx, { storageId }) => {
+    await requireOperationAccess(ctx)
+    const media = await iconMediaByStorageId(ctx, storageId)
+    if (!media) return null
+    const { _id, filename, mimeType, kind, width, height } = media
+    return { _id, filename, mimeType, kind, width, height }
+  },
+})
+
 export const getByName = query({
   args: { name: v.string() },
   returns: v.union(mediaDocValidator, v.null()),
@@ -247,13 +273,16 @@ const paginatedMediaValidator = v.object({
 
 /**
  * Cursor-paginated media list (plan 023 Phase 4 #2) for `usePaginatedQuery`,
- * newest first. Soft-deleted assets are filtered out of each page; mime-type
- * filtering stays client-side (it would shrink pages unpredictably here).
+ * newest first. Soft-deleted assets and nonmatching Kinds are filtered out of
+ * each native page, which can be short or empty. Keep the native cursor so the
+ * caller can continue loading. Missing Kind is Image. MIME filtering stays
+ * client-side.
  */
 export const listPaginated = query({
   args: {
     paginationOpts: paginationOptsValidator,
     folder: v.optional(v.string()),
+    kind: mediaKindValidator,
   },
   returns: paginatedMediaValidator,
   handler: async (ctx, args) => {
@@ -269,7 +298,11 @@ export const listPaginated = query({
     const result = await dbQuery.order("desc").paginate(args.paginationOpts)
     return {
       ...result,
-      page: result.page.filter((m) => m.deletedAt === undefined),
+      page: result.page.filter(
+        (m) =>
+          m.deletedAt === undefined &&
+          (args.kind === undefined || (m.kind ?? "image") === args.kind)
+      ),
     }
   },
 })
@@ -605,9 +638,67 @@ export const backfillImageDimensions = action({
   },
 })
 
+// Read authoritative metadata before an action touches the stored blob. No URL fetches.
+export const iconColourSource = internalQuery({
+  args: { mediaId: v.id("media"), storageId: v.id("_storage") },
+  handler: async (ctx, { mediaId, storageId }) => {
+    const media = await ctx.db.get("media", mediaId)
+    if (!media || media.deletedAt !== undefined || media.kind !== "icon" ||
+      media.storageId !== storageId || media.iconColour !== undefined) return null
+    return await ctx.db.system.get("_storage", storageId)
+  },
+})
+
+export const applyIconColour = internalMutation({
+  args: {
+    mediaId: v.id("media"), storageId: v.id("_storage"), iconColour: iconColourValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, { mediaId, storageId, iconColour }) => {
+    const media = await ctx.db.get("media", mediaId)
+    if (!media || media.deletedAt !== undefined || media.kind !== "icon" ||
+      media.storageId !== storageId || media.iconColour !== undefined) return null
+    // Only the derived field of this exact live alias may change.
+    await ctx.db.patch("media", mediaId, {
+      iconColour: iconColour.one && !/^#[0-9a-f]{6}$/.test(iconColour.light)
+        ? { one: false } : iconColour,
+    })
+    await revalidateMediaMenus(ctx, media)
+    return null
+  },
+})
+
+export const classifyStoredIcon = internalAction({
+  args: { mediaId: v.id("media"), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const source: { size: number; contentType?: string } | null =
+      await ctx.runQuery(internal.cms.media.iconColourSource, args)
+    if (!source) return null
+    let iconColour: IconColour = { one: false }
+    try {
+      // Exact MIME: absent, parameters, aliases and conflicting types fail closed.
+      if (source.contentType === "image/svg+xml" && source.size > 0 &&
+        source.size <= ICON_COLOUR_MAX_BYTES) {
+        const blob = await ctx.storage.get(args.storageId)
+        if (blob && blob.type === "image/svg+xml" && blob.size === source.size &&
+          blob.size <= ICON_COLOUR_MAX_BYTES) {
+          iconColour = classifyIconColour(new Uint8Array(await blob.arrayBuffer()))
+        }
+      }
+    } catch {
+      // A read/decode/parser failure must never make an upload fail or become yes.
+      iconColour = { one: false }
+    }
+    await ctx.runMutation(internal.cms.media.applyIconColour, { ...args, iconColour })
+    return null
+  },
+})
+
 export const create = mutation({
   args: {
     filename: v.string(),
+    kind: mediaKindValidator,
     storageId: v.id("_storage"),
     size: v.number(),
     mimeType: v.string(),
@@ -619,6 +710,8 @@ export const create = mutation({
   returns: v.id("media"),
   handler: async (ctx, args) => {
     const auth = await requireOperationAccess(ctx)
+    const stored = await ctx.db.system.get("_storage", args.storageId)
+    if (!stored) throw new ConvexError("Stored file not found")
     const url = await ctx.storage.getUrl(args.storageId)
     if (!url) throw new ConvexError("Failed to get storage URL")
 
@@ -626,11 +719,12 @@ export const create = mutation({
       ? await ensureTagsForLabels(ctx, args.tags)
       : undefined
 
-    return ctx.db.insert("media", {
+    const mediaId = await ctx.db.insert("media", {
       filename: args.filename,
+      kind: args.kind,
       storageId: args.storageId,
-      size: args.size,
-      mimeType: args.mimeType,
+      size: stored.size,
+      mimeType: stored.contentType ?? args.mimeType,
       width: args.width,
       height: args.height,
       folder: args.folder,
@@ -639,12 +733,19 @@ export const create = mutation({
       uploadedAt: Date.now(),
       uploadedBy: auth.tokenIdentifier,
     })
+    if (args.kind === "icon") {
+      await ctx.scheduler.runAfter(0, internal.cms.media.classifyStoredIcon, {
+        mediaId, storageId: args.storageId,
+      })
+    }
+    return mediaId
   },
 })
 
 export const update = mutation({
   args: {
     id: v.id("media"),
+    kind: mediaKindValidator,
     folder: v.optional(v.union(v.string(), v.null())),
     tags: v.optional(v.array(v.string())),
     focal: v.optional(v.union(focalPointValidator, v.null())),
@@ -657,6 +758,10 @@ export const update = mutation({
     const media = await ctx.db.get("media", id)
     if (!media) throw new ConvexError("Media not found")
     const patch: Partial<Doc<"media">> = {}
+    if (updates.kind !== undefined) {
+      patch.kind = updates.kind
+      if (updates.kind === "image") patch.iconColour = undefined
+    }
     // Omitted keeps the folder. `null` or a blank string clears it. A patch
     // value of `undefined` removes the field, so only set it when named.
     if (updates.folder !== undefined) {
@@ -675,6 +780,13 @@ export const update = mutation({
       patch.cropSize = updates.cropSize ?? undefined
     }
     await ctx.db.patch("media", id, patch)
+    if (updates.kind !== undefined) await revalidateMediaMenus(ctx, media)
+    if (updates.kind === "icon" && media.deletedAt === undefined &&
+      media.iconColour === undefined) {
+      await ctx.scheduler.runAfter(0, internal.cms.media.classifyStoredIcon, {
+        mediaId: id, storageId: media.storageId,
+      })
+    }
     return null
   },
 })
@@ -781,6 +893,7 @@ export const softDelete = mutation({
     if (!media) throw new ConvexError("Media not found")
     await assertMediaSoftDeleteAllowed(ctx, media)
     await ctx.db.patch("media", id, { deletedAt: Date.now() })
+    await revalidateMediaMenus(ctx, media)
     return null
   },
 })
@@ -793,6 +906,7 @@ export const restore = mutation({
     const media = await ctx.db.get("media", id)
     if (!media) throw new ConvexError("Media not found")
     await ctx.db.patch("media", id, { deletedAt: undefined })
+    await revalidateMediaMenus(ctx, media)
     return null
   },
 })

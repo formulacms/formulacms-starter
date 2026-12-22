@@ -29,7 +29,7 @@ async function publishTarget(t: ReturnType<typeof app>, slug: string, locale = "
   const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
   if (!settings?.homePageId) {
     const homePageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      pageType: "page", status: "draft", slug: "home", title: "Home",
       content: { en: { title: "Home", blocks: [] } },
     })
     await owner.run(async (ctx) => {
@@ -41,7 +41,7 @@ async function publishTarget(t: ReturnType<typeof app>, slug: string, locale = "
     })
   }
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug, defaultLocale: "en",
+    pageType: "page", status: "draft", slug, title: slug, defaultLocale: "en",
     content: { en: { title: slug, blocks: [] }, ...(locale === "fr" ? { fr: { title: slug, blocks: [] } } : {}) },
   })
   await owner.mutation(api.cms.publication.publishLocale, {

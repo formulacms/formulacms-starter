@@ -44,7 +44,7 @@ export function DefaultBlockBodyContent({
         <PageHeadingHost ctx={ctx} pageHeading={outline.pageHeading} />
       )}
       {blocks.length === 0 ? (
-        <p className="mx-auto mt-2 max-w-content px-gutter pb-gutter text-muted-foreground">
+        <p className="mx-auto mt-2 max-w-content px-6 pb-6 text-muted-foreground">
           {
             getPublicMessages(ctx.presentationLocale ?? ctx.locale).chrome[
               isHomePage ? "homeNoBlocks" : "noContent"

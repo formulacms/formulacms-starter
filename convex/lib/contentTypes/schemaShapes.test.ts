@@ -17,20 +17,20 @@ import schema, {
 } from "../../schema"
 
 /**
- * Synthetic testimonial-shaped descriptor — mirrors the shape plan 029 §C10
- * will register: `blockBody:false`, single localized `quote` field. Built here
+ * Synthetic pure-form descriptor — the shape plan 029 §C10 introduced
+ * (`blockBody:false`, single localized `quote` field). Built here
  * so the pure-form path is exercised without shipping the real descriptor.
  */
 const localizedFields = {
   quote: text({ multiline: true, placeholder: "Their words" }),
 } as const
 
-const testimonialDescriptor: ContentTypeDescriptor<
+const pureFormDescriptor: ContentTypeDescriptor<
   Record<string, never>,
   typeof localizedFields
 > = {
-  type: "testimonial",
-  label: { singular: "Testimonial", plural: "Testimonials" },
+  type: "quote",
+  label: { singular: "Quote", plural: "Quotes" },
   sharedFields: {},
   localizedFields,
   sharedValidator: v.object({}),
@@ -46,14 +46,14 @@ const testimonialDescriptor: ContentTypeDescriptor<
   },
   referenceCard: (doc) => ({
     id: doc._id as Id<"pages">,
-    type: "testimonial",
-    title: "Testimonial",
+    type: "quote",
+    title: "Quote",
   }),
 }
 
 describe("armLocalizedContentValidatorNoBlocks (plan 029 C8 dark-ship)", () => {
   it("omits `blocks` from the produced object shape", () => {
-    const arm = armLocalizedContentValidatorNoBlocks(testimonialDescriptor)
+    const arm = armLocalizedContentValidatorNoBlocks(pureFormDescriptor)
     // Convex `v.object({...})` exposes its shape via `.fields`.
     // `seo` and `cardExcerpt` are the per-language fields every arm carries
     // (ADR-0037 amendment, 2026-11-17).
@@ -62,14 +62,14 @@ describe("armLocalizedContentValidatorNoBlocks (plan 029 C8 dark-ship)", () => {
   })
 
   it("preserves the descriptor's declared localized fields", () => {
-    const arm = armLocalizedContentValidatorNoBlocks(testimonialDescriptor)
+    const arm = armLocalizedContentValidatorNoBlocks(pureFormDescriptor)
     // Same validator reference (structural identity — no wrapping).
     expect(arm.fields.quote).toBe(localizedFields.quote.validator)
   })
 
   it("stays in lockstep with the block-bearing counterpart: same fields minus `blocks`", () => {
-    const withBlocks = armLocalizedContentValidator(testimonialDescriptor)
-    const pure = armLocalizedContentValidatorNoBlocks(testimonialDescriptor)
+    const withBlocks = armLocalizedContentValidator(pureFormDescriptor)
+    const pure = armLocalizedContentValidatorNoBlocks(pureFormDescriptor)
     const withBlocksKeys = Object.keys(withBlocks.fields).filter((k) => k !== "blocks")
     const pureKeys = Object.keys(pure.fields)
     expect(pureKeys).toEqual(withBlocksKeys)
@@ -100,13 +100,13 @@ const formFields = { question: text({ placeholder: "Question" }) } as const
 const newTypes = {
   ...contentTypeDefs,
   "faq-item": {
-    ...testimonialDescriptor,
+    ...pureFormDescriptor,
     type: "faq-item",
     localizedValidator: v.object({ question: formFields.question.validator }),
-    capabilities: { ...testimonialDescriptor.capabilities, blockBody: true },
+    capabilities: { ...pureFormDescriptor.capabilities, blockBody: true },
   },
   "form-only": {
-    ...testimonialDescriptor,
+    ...pureFormDescriptor,
     type: "form-only",
   },
 }
@@ -114,10 +114,10 @@ const newTypes = {
 describe("draft table validators", () => {
   it("armLocalizedContentValidatorFor follows the blockBody capability", () => {
     expect(
-      armLocalizedContentValidatorFor(testimonialDescriptor).fields
+      armLocalizedContentValidatorFor(pureFormDescriptor).fields
     ).not.toHaveProperty("blocks")
     expect(
-      armLocalizedContentValidatorFor(contentTypeDefs.post).fields
+      armLocalizedContentValidatorFor(contentTypeDefs.page).fields
     ).toHaveProperty("blocks")
   })
 

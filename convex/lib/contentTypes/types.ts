@@ -47,12 +47,6 @@ export type ReferenceCard = {
   subtitle?: string
   href?: string
   imageMediaId?: Id<"media">
-  /**
-   * Editorial highlight flag. Optional — most types omit it. Post sets it
-   * from the descriptor's `featured` shared field so downstream card
-   * renderers can show a "Featured" badge. Plan 029 C10, ADR-0038 §Q9.b.
-   */
-  featured?: boolean
 }
 
 /**
@@ -154,6 +148,15 @@ export type ContentTypeCapabilities = {
    * Pipeline behavior; does not shape the row schema.
    */
   requiresBodyContent: boolean
+
+  /**
+   * Whether the admin offers Duplicate for this type (a numbered copy of the
+   * saved Page, ADR-0053). Needs a `routing` block, because the copy gets a
+   * numbered address. Absent ⇒ `false`.
+   *
+   * Pipeline behavior; does not shape the row schema.
+   */
+  duplicate?: boolean
 }
 
 // ─── The descriptor itself ────────────────────────────────────────────────
@@ -257,7 +260,7 @@ export type ContentTypeDescriptor<
    * SEO type mapping consumed by the public renderer's JSON-LD `@type` and
    * Open Graph `og:type` outputs (see `convex/lib/contentTypes/routing.ts`
    * `seoTypesForContentType`). Absent ⇒ defaults `WebPage` / `website` —
-   * the shape landing-page and page use. `post` sets `Article` / `article`.
+   * the shape page uses. `post` sets `Article` / `article`.
    * C5's author descriptor will set `Person` / `profile` here rather than
    * branching on `pageType` string checks in the renderer.
    *

@@ -1,7 +1,7 @@
 import { canonicalizeRendererBody } from "./canonicalize"
 import { validateRendererHeadings } from "./renderer-heading-rule"
 import type { RendererHeadingFieldAccess } from "./renderer-heading-rule"
-import { RENDERER_UNSAFE_RULES } from "./renderer-safety"
+import { HEAVY_INTERACTION_PACKAGES, RENDERER_UNSAFE_RULES } from "./renderer-safety"
 
 interface LintRule {
   re: RegExp
@@ -11,10 +11,32 @@ interface LintRule {
 const ARBITRARY_VALUE_RE =
   /\b(?:[a-z0-9-]+:)*(?:w|min-w|max-w|h|min-h|max-h|text|leading|tracking|bg|border|ring|fill|stroke|outline|decoration|shadow|inset|left|right|top|bottom|m|mx|my|mt|mr|mb|ml|p|px|py|pt|pr|pb|pl|gap|gap-x|gap-y|translate-x|translate-y|aspect|grid-cols|grid-rows|basis|flex|rounded)-\[[^\]]+\]/g
 
-const ALLOWED_ARBITRARY_VALUE_CLASSES = [
-  /^(?:[a-z0-9-]+:)*(?:h|min-h|max-h)-\[var\(--radix-[a-z0-9-]+\)\]$/,
-  /^(?:[a-z0-9-]+:)*(?:w|min-w|max-w|h|min-h|max-h)-\[[1-9]\d{0,3}px\]$/,
-]
+const unsignedNumber = /^(?:\d+(?:\.\d+)?|\.\d+)$/
+const dimension = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(px|rem|em|vh|vw|vmin|vmax|[sld]v[hw]|ch|ex|pt|cm|mm|in|%|deg)?$/
+
+// Keep literal utilities and named variants. Brackets belong only to the
+// final utility, never to a selector, property or breakpoint.
+export function isPlainArbitraryClass(token: string): boolean {
+  if (/^[\w:!./%-]+$/.test(token)) return true
+  const parts = token.replace(/^!/, "").split(":")
+  const utility = parts.pop()!.replace(/^!|!$/g, "")
+  if (!parts.every(part => /^(?:@?[\w-]+)(?:\/[\w-]+)?$/.test(part))) return false
+  if (/^@container(?:\/[\w-]+)?$/.test(utility)) return true
+  if (/^[\w./%-]+$/.test(utility)) return true
+
+  const match = /^-?([\w-]+)-\[([^\]]+)\]$/.exec(utility)
+  if (!match) return false
+  const [, name, value] = match
+  const size = dimension.exec(value)
+  if (size) return size[1] !== "deg" || /^(rotate|skew-x|skew-y)$/.test(name)
+  if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return true
+  if (/^(?:rgba?|hsla?|oklch|oklab)\((?:[\d.,%_]|none|deg)+(?:\/(?:[\d.,%_]|none|deg)+)?\)$/.test(value)) return true
+  const ratio = value.split("/")
+  return name === "aspect" && ratio.length === 2 && ratio.every(n => unsignedNumber.test(n))
+}
+
+// Existing hand-written renderers may size Radix content at runtime.
+const radixHeight = /^(?:[a-z0-9-]+:)*(?:h|min-h|max-h)-\[var\(--radix-[a-z0-9-]+\)\]$/
 
 const FIDELITY_RULES: LintRule[] = [
   {
@@ -26,30 +48,14 @@ const FIDELITY_RULES: LintRule[] = [
     msg: "client/admin dependency import — public block renderers must not pull Convex React, toasts, admin UI, or global providers into visitor routes",
   },
   {
-    re: /\bfrom\s+["'](?:framer-motion|motion\/react|gsap|@gsap\/react|animejs|swiper(?:\/react)?|embla-carousel-react|react-slick|three|@react-three\/fiber)["']/,
+    re: new RegExp(
+      `\\bfrom\\s+["'](?:${HEAVY_INTERACTION_PACKAGES.map((name) =>
+        name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+      ).join("|")})["']`
+    ),
     msg: "heavy interaction/animation dependency import — public block renderers must not pull animation, carousel, or 3D libraries into visitor routes by default",
   },
   ...RENDERER_UNSAFE_RULES,
-  {
-    re: /-\[#[0-9a-fA-F]{3,8}\]/,
-    msg: "hardcoded hex color — bind to a color token (bg-surface / text-on-surface / text-brand …)",
-  },
-  {
-    re: /\b(?:bg|text|border|ring|fill|stroke|divide|outline|decoration)-(?:white|black)\b/,
-    msg: "raw white/black color — use a surface/on-surface token, or scope the section with the `dark` class so tokens flip",
-  },
-  {
-    re: /\b(?:bg|text|border|ring|fill|stroke|from|to|via|divide|outline|decoration)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]{2,3}(?:\/[0-9]+)?\b/,
-    msg: "hardcoded Tailwind palette color — translate source colors to semantic tokens",
-  },
-  {
-    re: /\btext-[4-9]xl\b/,
-    msg: "raw fixed type size (text-4xl+) — use a fluid type-scale token (text-display / text-title / text-heading)",
-  },
-  {
-    re: /\btext-\[[0-9.]+(?:px|rem|em)\]/,
-    msg: "arbitrary font size — use a type-scale token",
-  },
 ]
 
 const QUALITY_WARNINGS: LintRule[] = [
@@ -71,16 +77,11 @@ function suggestCompliantClass(className: string): string | null {
 function lintArbitraryValues(code: string): string[] {
   const leak = [...code.matchAll(ARBITRARY_VALUE_RE)]
     .map((match) => match[0])
-    .find(
-      (className) =>
-        !ALLOWED_ARBITRARY_VALUE_CLASSES.some((allowed) =>
-          allowed.test(className)
-        )
-    )
+    .find(name => !isPlainArbitraryClass(name) && !radixHeight.test(name))
   if (!leak) return []
   const suggestion = suggestCompliantClass(leak)
   return [
-    `renderer style leak: arbitrary Tailwind value — use semantic tokens or standard utilities; only required runtime sizing is allow-listed (found "${leak}")` +
+    `renderer style leak: arbitrary Tailwind value — use a standard utility or a supported literal value (found "${leak}")` +
       (suggestion ? `; write "${suggestion}" instead` : ""),
   ]
 }

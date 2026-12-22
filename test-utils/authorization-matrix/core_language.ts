@@ -186,7 +186,7 @@ async function openRetainedDraftFixture(t: Site, owner: CallTarget, redirects: "
       releaseGeneration: 0, hasCurrentSnapshot: false, updatedAt: 1,
     })
     await ctx.db.insert("pageLocaleDrafts", {
-      pageId, locale: "fr", pageType: "landing-page", generation: 1,
+      pageId, locale: "fr", pageType: "page", generation: 1,
       slug: "accueil", content: { title: "Brouillon conserve", blocks: [] },
       updatedBy: snapshot!.attribution, createdAt: 1, updatedAt: 1,
     })
@@ -225,7 +225,7 @@ async function baseline(t: Site, state: MatrixState): Promise<Fixture> {
   await setupModuleLanguageState(t, state)
   return t.run(async (ctx) => {
     const pageId = await ctx.db.insert("pages", {
-      pageType: "landing-page", slug: "matrix", status: "draft",
+      pageType: "page", slug: "matrix", status: "draft",
       content: {}, createdAt: 1, updatedAt: 1,
     })
     const owner = await ctx.db.query("cmsOwner").unique()

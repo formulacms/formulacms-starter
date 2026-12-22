@@ -12,8 +12,8 @@ const ownerIdentity = {
   subject: "opener-owner",
   tokenIdentifier: "opener-owner",
 }
-const opener = () => createSampleBlock("hero-agency")
-const body = () => createSampleBlock("rich-text-body")
+const opener = () => createSampleBlock("hero")
+const body = () => createSampleBlock("rich-text")
 
 const apps: ReturnType<typeof convexTest>[] = []
 beforeEach(() => vi.useFakeTimers())
@@ -29,7 +29,7 @@ afterEach(async () => {
 describe("one page opener", () => {
   it(
     "accepts no opener or one first opener, including disabled occurrences",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    blockProfile(["hero", "rich-text"]),
     () => {
       expect(() => validateOpenerPlacement([body()])).not.toThrow()
       expect(() =>
@@ -39,7 +39,7 @@ describe("one page opener", () => {
   )
   it(
     "accepts a displaced opener and still refuses duplicate openers",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    blockProfile(["hero", "rich-text"]),
     () => {
       // Owner decision 2026-11-28: opener order is a Publish warning.
       expect(() => validateOpenerPlacement([body(), opener()])).not.toThrow()
@@ -50,7 +50,7 @@ describe("one page opener", () => {
   )
   it.each(["saveEditorDraft", "saveLocaleDraft"] as const)(
     "%s saves a misplaced opener and Publish proceeds with a warning",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    blockProfile(["hero", "rich-text"]),
     async (save) => {
       const t = convexTest({
         schema,
@@ -107,7 +107,7 @@ describe("one page opener", () => {
       )
       expect(stored?.generation).toBe(2)
       expect(stored?.content).toMatchObject({
-        blocks: [{ type: "rich-text-body" }, { type: "hero-agency" }],
+        blocks: [{ type: "rich-text" }, { type: "hero" }],
       })
       const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, {
         pageId, locale: "en",

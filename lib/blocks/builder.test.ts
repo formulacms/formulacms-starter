@@ -14,17 +14,25 @@ describe("createDefaultBlock", () => {
     expect(validate(blockValidator, block, { throw: true })).toBe(true)
   })
 
-  test("defaults include every registered primary field", blockProfile(["hero-agency"]), () => {
-    const hero = createInstalledDefaultBlock("hero-agency")
+  test("defaults include every registered primary field", blockProfile(["hero"]), () => {
+    const hero = createInstalledDefaultBlock("hero")
     expect(hero.primary).toEqual({
       eyebrow: "",
+      eyebrowLinkLabel: "",
+      eyebrowLink: { type: "none" },
       description: '{"type":"doc","content":[{"type":"paragraph"}]}',
+      image: {
+        url: "/block-placeholders/placeholder.png",
+        width: 1200,
+        height: 800,
+        alt: "",
+      },
     })
   })
 
-  test("defaults are cloned per call — no shared references", blockProfile(["hero-agency"]), () => {
-    const a = createInstalledDefaultBlock("hero-agency")
-    const b = createInstalledDefaultBlock("hero-agency")
+  test("defaults are cloned per call — no shared references", blockProfile(["hero"]), () => {
+    const a = createInstalledDefaultBlock("hero")
+    const b = createInstalledDefaultBlock("hero")
     expect(a.primary).not.toBe(b.primary)
     expect((a as { items: unknown[] }).items).not.toBe(
       (b as { items: unknown[] }).items
@@ -50,17 +58,15 @@ describe("block picker taxonomy", () => {
     ])
   })
 
-  test("homes shipped forms and body copy outside the misc fallback", blockProfile(["rich-text-body"]), () => {
-    expect(BLOCK_METADATA["rich-text-body"]!.group).toBe("body-copy")
-    // Form ships; Search metadata is available only in explicitly widened profiles.
+  test("homes shipped forms and body copy outside the misc fallback", blockProfile(["rich-text"]), () => {
+    expect(BLOCK_METADATA["rich-text"]!.group).toBe("body-copy")
+    // Form ships; the parked Site Search block has no picker metadata.
     const optionalMetadata: Partial<Record<string, BlockMetadata>> =
       BLOCK_METADATA
-    for (const [type, group] of [
-      ["contact-form", "forms"],
-      ["site-search", "misc"],
-    ] as const) {
+    for (const [type, group] of [["contact-form", "forms"]] as const) {
       const metadata = optionalMetadata[type]
       if (metadata) expect(metadata.group, type).toBe(group)
     }
+    expect(optionalMetadata["site-search"]).toBeUndefined()
   })
 })

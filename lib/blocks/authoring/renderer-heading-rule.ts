@@ -215,7 +215,10 @@ function governedFieldBindingFromJsx(
   attributes: ts.JsxAttributes,
   aliases: ReadonlyMap<string, RendererHeadingFieldAccess>
 ): GovernedFieldBinding {
-  if (name === "RichText" || name === "Text" || name === "KitImage") {
+  if (name === "RichText" ||
+    name === "Text" ||
+    name === "KitImage" ||
+    name === "KitIcon") {
     if (!jsxAttribute(attributes, "fieldPath")) return { state: "unresolved" }
     const path = attributeString(attributes, "fieldPath")
     const access = path ? accessFromPath(path) : null
@@ -530,6 +533,7 @@ function validateStrictRendererOutput(
     "Text",
     "Buttons",
     "KitImage",
+    "KitIcon",
     "RichTextContent",
     "BlockImage",
     "BlockButtons",
@@ -540,6 +544,7 @@ function validateStrictRendererOutput(
     "RichText",
     "Text",
     "KitImage",
+    "KitIcon",
     "RichTextContent",
     "BlockImage",
     "BlockButtons",
@@ -1098,7 +1103,7 @@ export function validateContractRendererHeadings(
         report(`field output cannot use role="heading" on <${host.name}>.`)
       }
       if (
-        ["RichText", "RichTextContent", "Text", "KitImage"].includes(
+        ["RichText", "RichTextContent", "Text", "KitImage", "KitIcon"].includes(
           host.name
         ) &&
         jsxAttribute(host.attributes, "headingLevel")

@@ -4,8 +4,11 @@ import { adminFieldMetadata } from "@/lib/i18n/admin-metadata"
 import { markStructuralListOperation } from "@/lib/editor-structure"
 
 import dynamic from "next/dynamic"
+import { useQuery } from "convex/react"
+import { api } from "@/convex/_generated/api"
+import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { useId, useLayoutEffect, useRef, useState } from "react"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import {
   FileDown,
@@ -24,6 +27,8 @@ import type {
   ImageField,
   Block,
 } from "@/convex/lib/blocks"
+import { readBlockDefinition } from "@/convex/lib/blocks"
+import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 import { buildFieldDoc } from "@/convex/lib/richtext/build"
 import {
@@ -41,12 +46,21 @@ import { ImageFieldEditor } from "./image-field-editor"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import { LinkPagePicker } from "./link-page-picker"
 import { MediaPicker } from "../media-picker"
+import { SystemIconPickerDialog } from "./system-icon-picker-dialog"
+import { ButtonsEditor } from "./buttons-editor"
+import { isButtonDefinition } from "@/lib/blocks/authoring/field-coverage"
+import type { ButtonField } from "@/convex/lib/blocks"
+import { BlockImage, BlockIcon } from "@/components/blocks/render-helpers"
+import { Button } from "@/components/ui/button"
+import { findPickerIcon, pickerIconLabel } from "@/lib/blocks/system-icon-search"
 import { RelationPicker, type RelationValue } from "./relation-picker"
 import type { PageType } from "@/convex/lib/pages/types"
 import { useConfirm, usePrompt } from "@/components/providers/confirm-provider"
 import { moveItem, useDragReorder } from "@/lib/use-drag-reorder"
 import { listItemKeys } from "@/lib/blocks/keys"
+import { isSiteRelativeAddress } from "@/lib/blocks/links"
 import { fieldHasContent, inputClass } from "./field-utils"
+import { RequiredMark } from "./required-mark"
 import type { LeafEditorKind } from "./editable-kinds"
 
 /**
@@ -110,6 +124,9 @@ export interface FieldGenerate {
    *  `enabled` are preserved by the caller; this returns only the editorial
    *  shape with structural fields at their schema defaults. */
   runBlock: (blockType: Block["type"], brief: string) => Promise<Block>
+  /** False for a block type `runBlock` refuses (deeper than the writer's list
+   *  levels): its "Write with AI" buttons are not offered. Absent: every type. */
+  writesBlock?: (blockType: Block["type"]) => boolean
   /** Operator-curated picker entries the Write dialog renders as a dropdown
    *  above the brief input. Empty / undefined hides the picker. */
   writeBriefs?: ReadonlyArray<{ label: string; body: string }>
@@ -148,12 +165,15 @@ export function Field({
   label,
   action,
   fieldPath,
+  required = false,
   children,
 }: {
   label: string
   /** Optional control rendered to the right of the label (e.g. AI translate). */
   action?: React.ReactNode
   fieldPath?: string
+  /** The block definition requires this field: the label shows the mark. */
+  required?: boolean
   children: React.ReactNode | ((controlId: string) => React.ReactNode)
 }) {
   const controlId = useId()
@@ -161,7 +181,7 @@ export function Field({
   return (
     <div className="space-y-1.5" data-block-field-path={fieldPath} role="group" aria-labelledby={labelId}>
       <div className="flex min-h-5 items-center justify-between gap-2">
-        <label id={labelId} htmlFor={typeof children === "function" ? controlId : undefined} className="block text-sm font-medium">{label}</label>
+        <label id={labelId} htmlFor={typeof children === "function" ? controlId : undefined} className="block text-sm font-medium">{label}{required && <RequiredMark />}</label>
         {action}
       </div>
       {typeof children === "function" ? children(controlId) : children}
@@ -576,6 +596,12 @@ function humanize(s: string): string {
     .trim()
 }
 
+/** A block field the block definition requires; other fields are never marked. */
+function isRequiredBlockField(blockType: string | undefined, path: string) {
+  const def = blockType ? readBlockDefinition(blockType) : undefined
+  return def ? isRequiredField(def, path) : false
+}
+
 interface WidgetProps {
   label: string
   fieldPath: string
@@ -583,6 +609,8 @@ interface WidgetProps {
   value: unknown
   /** When true, an emptied value is written back as `undefined` (omitted). */
   optional: boolean
+  /** The block definition requires this field (`isRequiredField`). */
+  required?: boolean
   onChange: (value: unknown) => void
   /** Active content locale used by locale-aware reference widgets. */
   locale: string
@@ -599,6 +627,7 @@ interface WidgetProps {
 function TextWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   optional,
@@ -637,6 +666,7 @@ function TextWidget({
     <Field
       label={label}
       fieldPath={fieldPath}
+      required={required}
       action={
         <FieldLocaleActions
           label={label}
@@ -661,6 +691,7 @@ function TextWidget({
           maxLength={cfg.maxLength}
           placeholder={cfg.placeholder}
           aria-label={label}
+          aria-required={required || undefined}
           className={`${inputClass} resize-y`}
         />
       ) : (
@@ -672,6 +703,7 @@ function TextWidget({
           maxLength={cfg.maxLength}
           placeholder={cfg.placeholder}
           aria-label={label}
+          aria-required={required || undefined}
           className={inputClass}
         />
       )}
@@ -683,6 +715,7 @@ function TextWidget({
 function RichTextWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   onChange,
@@ -732,6 +765,7 @@ function RichTextWidget({
     <Field
       label={label}
       fieldPath={fieldPath}
+      required={required}
       action={
         <FieldLocaleActions
           label={label}
@@ -749,11 +783,14 @@ function RichTextWidget({
       {(controlId) => (<>
       <RichTextEditor
         id={controlId}
+        fieldPath={fieldPath}
         value={currentValue}
         onChange={onChange}
         profile={profile}
         contract={contract.contract === "title" ? "title" : undefined}
+        titleDefaultLevel={contract.contract === "title" ? contract.headingDefaultLevel : undefined}
         label={label}
+        required={required}
         sourceValue={currentSource}
         translate={translate}
         generate={fieldGenerate}
@@ -764,7 +801,7 @@ function RichTextWidget({
   )
 }
 
-function SelectWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
+function SelectWidget({ label, fieldPath, required, def, value, onChange }: WidgetProps) {
   const cfg = def.config as {
     options: readonly string[]
     default: string
@@ -772,7 +809,7 @@ function SelectWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
   }
   const val = (value as string) ?? cfg.default
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       {(controlId) => (<>
       <select
         id={controlId}
@@ -791,9 +828,115 @@ function SelectWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
   )
 }
 
+/** Shared selected state for the button picker and its Position control. */
+export function hasSelectedIcon(value: unknown): boolean {
+  return Boolean(findPickerIcon(value) || (value && typeof value === "object" &&
+    (("storageId" in value && value.storageId) || ("url" in value && value.url))))
+}
+
+/**
+ * An `icon()` field: the picked system icon with its name, a button that opens
+ * the one shared picker dialog, and (only when the block marks the icon
+ * optional) "Remove". A stored name that is not in the list (a hand-edited
+ * value) shows as empty; the stored value stays until the owner picks again.
+ */
+export function IconWidget({
+  label,
+  fieldPath,
+  required,
+  value,
+  optional,
+  onChange,
+  legacyImage: suppliedLegacyImage,
+  def,
+}: Pick<WidgetProps, "label" | "fieldPath" | "required" | "value" | "optional" | "onChange"> & { legacyImage?: ImageField; def?: Primitive }) {
+  const t = useTranslations("editor.iconField")
+  const language = useLocale()
+  const [open, setOpen] = useState(false)
+  const openButtonRef = useRef<HTMLButtonElement>(null)
+  const legacyImage = suppliedLegacyImage ?? (
+    def?.kind === "icon" && def.config.acceptLegacyImages &&
+    value && typeof value === "object" && hasSelectedIcon(value)
+      ? value as ImageField : undefined
+  )
+  const picked = findPickerIcon(value)
+  const uploaded = isUploadedIconValue(value) ? value : undefined
+  const file = useQuery(api.cms.media.iconFileByStorageId, uploaded ? { storageId: uploaded.storageId } : "skip")
+  const hasUpload = Boolean(uploaded && file)
+  const hasLegacy = hasSelectedIcon(legacyImage) && !hasUpload
+  const displayImage = uploaded ?? legacyImage
+  const legacyUrls = useQuery(api.cms.media.getStorageUrls,
+    displayImage?.storageId && !displayImage.url
+      ? { storageIds: [displayImage.storageId] } : "skip")
+  const thumbnail = displayImage?.storageId && legacyUrls?.[displayImage.storageId]
+    ? { ...displayImage, url: legacyUrls[displayImage.storageId]! } : displayImage
+  const hasIcon = Boolean(picked || hasUpload || hasLegacy)
+  // The empty value of an optional field is omitted, of a required one "".
+  const emptyValue = optional ? undefined : ""
+  return (
+    <Field label={label} fieldPath={fieldPath} required={required}>
+      <div className="flex min-h-12 flex-wrap items-center gap-3 rounded-md border border-input p-2">
+        {hasLegacy ? (
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+            <BlockImage image={thumbnail} className="size-6 object-contain" decorative />
+          </span>
+        ) : hasUpload ? (
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+            <BlockIcon name={thumbnail} className="size-6 object-contain" />
+          </span>
+        ) : picked ? (
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+            <BlockIcon name={picked.name} className="size-6" />
+          </span>
+        ) : (
+          <span
+            aria-hidden
+            className="size-8 shrink-0 rounded-md border border-dashed border-input"
+          />
+        )}
+        <span
+          className={`min-w-0 flex-1 basis-24 break-words ${hasIcon ? "" : "text-muted-foreground"}`}
+        >
+          {hasLegacy ? legacyImage?.alt || t("selected") : hasUpload ? file?.filename : picked ? pickerIconLabel(picked, language) : t("none")}
+        </span>
+        <Button
+          ref={openButtonRef}
+          type="button"
+          variant="outline"
+          onClick={() => setOpen(true)}
+        >
+          {hasIcon ? t("change") : t("choose")}
+        </Button>
+        {hasIcon && optional && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              onChange(emptyValue)
+              openButtonRef.current?.focus()
+            }}
+          >
+            {t("remove")}
+          </Button>
+        )}
+      </div>
+      {(hasUpload || hasLegacy) && <p className="text-xs text-muted-foreground">{t("ownColours")}</p>}
+      <SystemIconPickerDialog
+        open={open}
+        onOpenChange={setOpen}
+        value={uploaded ?? picked?.name ?? (hasLegacy ? legacyImage : undefined)}
+        optional={optional}
+        onPick={(name) => onChange(name ?? emptyValue)}
+        returnFocusRef={openButtonRef}
+      />
+    </Field>
+  )
+}
+
 function BooleanWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   onChange,
@@ -805,7 +948,7 @@ function BooleanWidget({
   }
   const checked = typeof value === "boolean" ? value : cfg.default
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       <label className="flex items-start gap-2 text-sm">
         <input
           type="checkbox"
@@ -829,6 +972,7 @@ function BooleanWidget({
 function NumberWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   optional,
@@ -842,7 +986,7 @@ function NumberWidget({
   }
   const [editing, setEditing] = useState<string | null>(null)
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       {(controlId) => (<>
       <input
         id={controlId}
@@ -876,6 +1020,8 @@ function NumberWidget({
 function ImageWidget({
   label,
   fieldPath,
+  required,
+  def,
   value,
   optional,
   onChange,
@@ -884,10 +1030,12 @@ function ImageWidget({
     <div data-block-field-path={fieldPath}>
       <ImageFieldEditor
         label={label}
+        required={required}
         value={value as ImageField | undefined}
-        // A required image keeps its key as an empty image so the draft still
-        // saves; the publish checklist reports it as missing.
-        onChange={(img) => onChange(img ?? (optional ? undefined : {}))}
+        // Remove on a required image puts back its definition default, the
+        // grey box: the image's place is part of the block's design, and
+        // Publish only warns about it (Q5). An optional image clears.
+        onChange={(img) => onChange(img ?? (optional ? undefined : structuredClone(def.default ?? {})))}
       />
     </div>
   )
@@ -898,6 +1046,7 @@ const LINK_TYPES = ["internal", "external", "anchor", "media", "none"] as const
 function LinkWidget({
   label,
   fieldPath,
+  required,
   value,
   onChange,
   locale,
@@ -907,6 +1056,9 @@ function LinkWidget({
     type: "none",
   }) as CMSLinkField
   const [mediaOpen, setMediaOpen] = useState(false)
+  const siteAddressHintId = useId()
+  const showSiteAddressHint =
+    link.type === "external" && isSiteRelativeAddress(link.url ?? "")
   const linkTypeLabels: Record<(typeof LINK_TYPES)[number], string> = {
     internal: t("link.types.internal"),
     external: t("link.types.external"),
@@ -920,7 +1072,7 @@ function LinkWidget({
   }
 
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       {(controlId) => (<>
       <div className="space-y-2">
         <select
@@ -949,12 +1101,24 @@ function LinkWidget({
         {link.type === "external" && (
           <input
             type="url"
+            // The control a field focus (Edit text) lands on, not the type select.
+            data-field-focus=""
             value={link.url ?? ""}
             onChange={(event) => patch({ url: event.target.value })}
             placeholder={t("link.externalPlaceholder")}
             aria-label={t("link.externalLabel", { label })}
+            aria-describedby={showSiteAddressHint ? siteAddressHintId : undefined}
             className={inputClass}
           />
+        )}
+
+        {showSiteAddressHint && (
+          <p
+            id={siteAddressHintId}
+            className="text-xs text-amber-700 dark:text-amber-300"
+          >
+            {t("link.siteAddressHint")}
+          </p>
         )}
 
         {link.type === "anchor" && (
@@ -972,6 +1136,7 @@ function LinkWidget({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-field-focus=""
               onClick={() => setMediaOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-sm hover:bg-accent/50"
             >
@@ -1006,6 +1171,7 @@ function LinkWidget({
 function DateWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   optional,
@@ -1016,7 +1182,7 @@ function DateWidget({
   const inputValue =
     isDateTime && str ? str.replace(/Z$/, "").slice(0, 16) : str
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       {(controlId) => (<>
       <input
         id={controlId}
@@ -1042,6 +1208,7 @@ function DateWidget({
 function GeopointWidget({
   label,
   fieldPath,
+  required,
   value,
   optional,
   onChange,
@@ -1066,7 +1233,7 @@ function GeopointWidget({
   }
 
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       <div className="grid grid-cols-2 gap-2">
         <input
           type="number"
@@ -1094,6 +1261,7 @@ function GeopointWidget({
 function EmbedWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   optional,
@@ -1124,7 +1292,7 @@ function EmbedWidget({
   }
 
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       <div className="space-y-2">
         <input
           type="url"
@@ -1160,7 +1328,7 @@ function EmbedWidget({
   )
 }
 
-function TableWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
+function TableWidget({ label, fieldPath, required, def, value, onChange }: WidgetProps) {
   const t = useTranslations("editor.fields")
   const cfg = def.config as { minColumns?: number; maxColumns?: number }
   const table =
@@ -1169,14 +1337,13 @@ function TableWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
       : { rows: [] }
   const rows = Array.isArray(table.rows) ? table.rows : []
   const minColumns = Math.max(1, cfg.minColumns ?? 1)
-  const maxColumns = cfg.maxColumns ?? 12
-  const columnCount = Math.min(
-    maxColumns,
-    Math.max(
-      minColumns,
-      table.headerRow?.length ?? 0,
-      ...rows.map((row) => row.length)
-    )
+  // A limit only stops "Add column"; it never cuts stored columns. Without a
+  // limit, columns can always be added.
+  const maxColumns = cfg.maxColumns ?? Number.POSITIVE_INFINITY
+  const columnCount = Math.max(
+    minColumns,
+    table.headerRow?.length ?? 0,
+    ...rows.map((row) => row.length)
   )
   const hasHeader = Array.isArray(table.headerRow)
 
@@ -1253,7 +1420,7 @@ function TableWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
   }
 
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -1372,6 +1539,7 @@ function TableWidget({ label, fieldPath, def, value, onChange }: WidgetProps) {
 function RelationWidget({
   label,
   fieldPath,
+  required,
   def,
   value,
   optional,
@@ -1383,7 +1551,7 @@ function RelationWidget({
     tag?: string
   }
   return (
-    <Field label={label} fieldPath={fieldPath}>
+    <Field label={label} fieldPath={fieldPath} required={required}>
       <RelationPicker
         value={value as RelationValue | undefined}
         pageTypes={cfg.pageTypes}
@@ -1408,6 +1576,7 @@ const EDITOR_REGISTRY = {
   richText: RichTextWidget,
   boolean: BooleanWidget,
   select: SelectWidget,
+  icon: IconWidget,
   number: NumberWidget,
   image: ImageWidget,
   link: LinkWidget,
@@ -1444,7 +1613,15 @@ function FieldEditor({
 }) {
   const t = useTranslations("editor.fields")
   const tMetadata = useTranslations("metadata")
-  const metadata = adminFieldMetadata(def, name, tMetadata)
+  const adminLocale = useLocale()
+  const metadata = adminFieldMetadata(
+    def,
+    name,
+    tMetadata,
+    adminLocale,
+    blockType ? { blockType, path: fieldPath } : undefined,
+    locale
+  )
   // Container kinds recurse instead of resolving from the leaf registry, so a
   // `list`/`group` nested inside another group or list (e.g. a tier card's
   // benefit sub-list) is editable at any depth — not just at the top level.
@@ -1512,6 +1689,7 @@ function FieldEditor({
       def={metadata.def}
       value={value}
       optional={def.validator.isOptional === "optional"}
+      required={isRequiredBlockField(blockType, fieldPath)}
       onChange={onChange}
       locale={locale}
       sourceValue={typeof sourceValue === "string" ? sourceValue : undefined}
@@ -1721,10 +1899,17 @@ export function ListItemsEditor({
     onChange(nextItems)
   }
 
+  if (isButtonDefinition(def)) {
+    return <ButtonsEditor value={items as ButtonField[]} onChange={onChange} basePath={basePath} locale={locale} blockType={blockType} max={cfg.max} />
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <label className="block text-sm font-medium">{label}</label>
+        <label className="block text-sm font-medium">
+          {label}
+          {isRequiredBlockField(blockType, basePath) && <RequiredMark />}
+        </label>
         <button
           type="button"
           onClick={addItem}

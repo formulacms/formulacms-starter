@@ -1,27 +1,15 @@
 /// <reference types="vite/client" />
 
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { blockProfile, createInstalledSampleBlock } from "@/test-utils/block-profile"
+import { blockProfile } from "@/test-utils/block-profile"
 import { ConvexError, type Value } from "convex/values"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { refreshMenuReferences } from "./lib/menu/references"
-import { referrerContentTypes } from "./lib/documentReferences"
-import { isActiveContentType } from "./lib/contentTypes"
 import type { Block } from "./lib/blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
-
-// Pass-through spy: no shipped type relates to itself, so the self-reference
-// test below widens the derived referrer set for one call.
-vi.mock(import("./lib/documentReferences"), async (importOriginal) => {
-  const original = await importOriginal()
-  return {
-    ...original,
-    referrerContentTypes: vi.fn(original.referrerContentTypes),
-  }
-})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
@@ -52,7 +40,7 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -118,7 +106,7 @@ async function createStoredMedia(t: ReturnType<typeof convexTest>) {
 function imageBlock(storageId: Id<"_storage">): Block {
   return {
     id: "image",
-    type: "hero-with-image",
+    type: "hero",
     enabled: true,
     primary: {
       eyebrow: "Media",
@@ -136,7 +124,7 @@ function imageBlock(storageId: Id<"_storage">): Block {
         alt: "Referenced image",
       },
     },
-    items: createSampleBlock("hero-with-image").items,
+    items: createSampleBlock("hero").items,
   } as Block
 }
 
@@ -163,105 +151,6 @@ describe("snapshot Page destructive refusals", () => {
     expect((await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav).toEqual([])
   })
 
-  test.runIf(isActiveContentType("post") && isActiveContentType("author"))("a current published Post byline refuses Author deletion without treating candidate history as current", async () => {
-    const { t, owner } = await activeFixture()
-    const authorId = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "ada",
-      title: "Ada",
-      name: "Ada",
-      content: { en: { title: "Ada", blocks: [] } },
-    })
-    const postId = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug: "proof",
-      title: "Proof",
-      authorIds: [authorId],
-      content: { en: { title: "Proof", blocks: [createInstalledSampleBlock("rich-text-body")] } },
-    })
-    await publishEn(owner, authorId)
-    const postPublication = await publishEn(owner, postId)
-    const before = await t.run(async (ctx) => ({
-      authorState: await ctx.db
-        .query("pagePublicationPageStates")
-        .withIndex("by_pageId", (q) => q.eq("pageId", authorId))
-        .unique(),
-      references: await ctx.db
-        .query("pagePublicationDocumentReferences")
-        .withIndex("by_targetId_and_sourceKind_and_locale", (q) => q.eq("targetId", authorId))
-        .collect(),
-      intents: await ctx.db
-        .query("pagePublicationRevalidationIntents")
-        .withIndex("by_pageId_and_locale", (q) =>
-          q.eq("pageId", authorId)
-        )
-        .collect(),
-    }))
-
-    expect(
-      await rejectionData(
-        owner.mutation(api.cms.publication.softDeletePage, {
-          pageId: authorId,
-          expectedLifecycleGeneration: 1,
-        })
-      )
-    ).toEqual({
-      code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
-      posts: [
-        {
-          pageId: postId,
-          locale: "en",
-          sourcePath: "authorIds[0]",
-        },
-      ],
-      truncated: false,
-    })
-
-    const after = await t.run(async (ctx) => ({
-      authorState: await ctx.db
-        .query("pagePublicationPageStates")
-        .withIndex("by_pageId", (q) => q.eq("pageId", authorId))
-        .unique(),
-      references: await ctx.db
-        .query("pagePublicationDocumentReferences")
-        .withIndex("by_targetId_and_sourceKind_and_locale", (q) => q.eq("targetId", authorId))
-        .collect(),
-      intents: await ctx.db
-        .query("pagePublicationRevalidationIntents")
-        .withIndex("by_pageId_and_locale", (q) =>
-          q.eq("pageId", authorId)
-        )
-        .collect(),
-    }))
-    expect(after).toEqual(before)
-
-    await owner.mutation(api.cms.publication.withdrawLocale, {
-      pageId: postId,
-      locale: "en",
-      expectedSnapshotId: postPublication.snapshotId,
-      expectedPublicGeneration: postPublication.publicGeneration,
-      expectedLifecycleGeneration: 1,
-    })
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("pagePublicationDocumentReferences")
-          .withIndex("by_targetId_and_sourceKind_and_locale", (q) =>
-            q.eq("targetId", authorId).eq("sourceKind", "candidate")
-          )
-          .take(1)
-      )
-    ).toHaveLength(1)
-    await expect(
-      owner.mutation(api.cms.publication.softDeletePage, {
-        pageId: authorId,
-        expectedLifecycleGeneration: 1,
-      })
-    ).resolves.toEqual({ pageId: authorId, lifecycleGeneration: 2 })
-  })
-
   test("a published page that references itself does not block its own deletion", async () => {
     const { t, owner } = await activeFixture()
     const pageId = await owner.mutation(api.cms.pages.create, {
@@ -281,6 +170,7 @@ describe("snapshot Page destructive refusals", () => {
         targetType: "page",
         sourcePath: "related",
         referenceKind: "shared-field",
+        referenceOrigin: "relation",
         sourceKind: "current_public",
         sourceId: publication.snapshotId,
         publicGeneration: publication.publicGeneration,
@@ -289,23 +179,22 @@ describe("snapshot Page destructive refusals", () => {
         updatedAt: Date.now(),
       })
     )
-    vi.mocked(referrerContentTypes).mockReturnValueOnce(new Set(["page"]))
+    // The stored mark decides; no descriptor mock is needed.
     await expect(
       owner.mutation(api.cms.publication.softDeletePage, {
         pageId,
         expectedLifecycleGeneration: 1,
       })
     ).resolves.toEqual({ pageId, lifecycleGeneration: 2 })
-    expect(vi.mocked(referrerContentTypes)).toHaveBeenCalledWith("page")
   })
 })
 
 describe("media soft-delete destructive refusals", () => {
-  test("a snapshot Working Draft reference refuses before changing media or reference rows", blockProfile(["hero-with-image"]), async () => {
+  test("a snapshot Working Draft reference refuses before changing media or reference rows", blockProfile(["hero"]), async () => {
     const { t, owner } = await activeFixture()
     const media = await createStoredMedia(t)
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "draft-image",
       title: "Draft image",
@@ -353,11 +242,11 @@ describe("media soft-delete destructive refusals", () => {
     expect(after).toEqual(before)
   })
 
-  test("a current snapshot refuses, then candidate-only history permits the owner control", blockProfile(["hero-with-image"]), async () => {
+  test("a current snapshot refuses, then candidate-only history permits the owner control", blockProfile(["hero"]), async () => {
     const { t, owner } = await activeFixture()
     const media = await createStoredMedia(t)
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "published-image",
       title: "Published image",
@@ -374,7 +263,7 @@ describe("media soft-delete destructive refusals", () => {
       locale: "en",
       slug: "published-image",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Published image" },
         blocks: [],
       },

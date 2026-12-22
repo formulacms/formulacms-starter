@@ -78,6 +78,11 @@ export const SPACING_AXES = [
   "gap-y",
 ] as const
 
+// Keep the legacy spacing patcher restricted to SPACING_AXES.
+export const CORNER_AXES = ["rounded-tl", "rounded-tr", "rounded-bl", "rounded-br"] as const
+export type CornerAxis = (typeof CORNER_AXES)[number]
+export type StyleAxis = SpacingAxis | CornerAxis
+
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 
 /** Match a single utility on `axis` within a className, e.g. `py-section`,

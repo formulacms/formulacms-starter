@@ -1,7 +1,7 @@
 import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import type { Buffered } from "./publication-base"
 import { api } from "@/convex/_generated/api"
-import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { Doc } from "@/convex/_generated/dataModel"
 import type { FunctionReturnType } from "convex/server"
 import type { PrePublishChecklistParams } from "@/convex/lib/publishing/checklist"
 import { type Block } from "@/convex/lib/blocks"
@@ -105,8 +105,6 @@ export type PageEditorRecoveryDraft = PageHeadingContent & {
   addressWasTyped?: boolean
   pageType: Page["pageType"]
   parentId: string
-  authorIds: Id<"pages">[]
-  tags: string[]
   metaTitle: string
   metaDescription: string
   blocks: Block[]
@@ -127,3 +125,5 @@ export type PageEditorRecoveryDraft = PageHeadingContent & {
 
 export const staleSaveMessage =
   "This page changed since you opened it. Reload before saving, or save your current draft as a copy."
+
+export const refreshedPublishMessage = "Publication clocks refreshed; publish again."

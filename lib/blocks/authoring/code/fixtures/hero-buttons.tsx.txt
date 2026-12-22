@@ -1,0 +1,56 @@
+import { ArrowRight, ArrowUpRight } from 'lucide-react'
+
+const img = (id: string, w: number, h: number) =>
+  `https://images.unsplash.com/photo-${id}?w=${w}&h=${h}&fit=crop&auto=format`
+
+const buttons = (
+  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
+    <a href="#contact" className="btn btn-primary" style={{ minWidth: '15rem' }}>Request a proposal <ArrowRight size={18} /></a>
+    <a href="#features" className="btn btn-secondary" style={{ minWidth: '12rem' }}>How we work <ArrowUpRight size={18} /></a>
+  </div>
+)
+
+export function HeroText() {
+  return (
+    <section className="wrap" style={{ padding: 'var(--space-24) var(--space-8) var(--space-16)' }}>
+      <p className="kicker">New web agency — Amsterdam</p>
+      <h1 className="display" style={{ marginTop: 'var(--space-6)', maxWidth: '13ch', fontSize: 'clamp(3.25rem, 10vw, 9rem)' }}>
+        Websites built to last.
+      </h1>
+      <div className="grid-cells cols-2" style={{ marginTop: 'var(--space-16)' }}>
+        <p className="lead" style={{ maxWidth: 'none' }}>
+          Gridwork is a young studio of designers and engineers. We build clear, fast corporate websites for companies that want a partner who answers the phone.
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center' }}>{buttons}</div>
+      </div>
+    </section>
+  )
+}
+
+export function HeroImage() {
+  const cell = { padding: 0, minHeight: '12rem' } as const
+  return (
+    <section className="wrap" style={{ padding: 'var(--space-12) var(--space-8) var(--space-16)' }}>
+      <p className="kicker">New web agency — Amsterdam</p>
+      <h1 className="display" style={{ marginTop: 'var(--space-6)', fontSize: 'clamp(3.25rem, 10vw, 9rem)' }}>
+        Websites<br />built to last.
+      </h1>
+      <div className="grid-cells hero-mosaic" style={{ marginTop: 'var(--space-12)' }}>
+        <div className="grayscale hero-a" style={{ ...cell, minHeight: '26rem' }}>
+          <img src={img('1780733066623-73944b8a0f8f', 1000, 900)} alt="Designers collaborating at their desks" />
+        </div>
+        <div className="grayscale hero-b" style={cell}>
+          <img src={img('1604074131228-9d48b811bd80', 700, 400)} alt="Laptop on a wooden desk" />
+        </div>
+        <div className="hero-c" style={{ background: 'var(--color-accent)', color: '#fff', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 'var(--space-6)' }}>
+          <p style={{ fontSize: '1.25rem', fontWeight: 700, lineHeight: 1.3 }}>
+            Clear, fast corporate websites from a team that answers within one working day.
+          </p>
+          <a href="#contact" className="btn" style={{ background: 'var(--color-text)', borderColor: 'var(--color-text)', color: '#fff' }}>
+            Request a proposal <ArrowRight size={18} />
+          </a>
+        </div>
+      </div>
+    </section>
+  )
+}

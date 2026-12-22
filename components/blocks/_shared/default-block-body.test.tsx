@@ -14,13 +14,13 @@ const ctx: BlockRenderContext = {
 
 const heroBlock = {
   id: "s1" as string,
-  type: "hero-agency",
+  type: "hero",
   enabled: true,
   primary: { eyebrow: "", description: "Hero description" },
   items: [],
 } as unknown as Block
 
-function makePage(pageType: "landing-page" | "page") {
+function makePage(pageType: "page") {
   return {
     _id: `${pageType}:test` as Id<"pages">,
     _creationTime: 0,
@@ -42,8 +42,8 @@ describe("DefaultBlockBodyRenderer", () => {
   it.each([
     ["en", "Add blocks to your home page."],
     ["fr", "Ajoutez des blocs à votre page d’accueil."],
-  ])("shows the empty home message in %s only until blocks exist", blockProfile(["hero-agency"]), (locale, message) => {
-    const page = makePage("landing-page")
+  ])("shows the empty home message in %s only until blocks exist", blockProfile(["hero"]), (locale, message) => {
+    const page = makePage("page")
     const props = {
       page: page as never,
       content: { title: "Atelier Lune", heading: "Atelier Lune", blocks: [] } as never,
@@ -52,7 +52,6 @@ describe("DefaultBlockBodyRenderer", () => {
       locale,
       renderLocale: locale,
       defaultLocale: "en",
-      bylines: [],
       isHomePage: true,
     }
     const view = render(<DefaultBlockBodyRenderer {...props} />)
@@ -65,7 +64,7 @@ describe("DefaultBlockBodyRenderer", () => {
   it("keeps the ordinary empty message off Home", () => {
     const page = makePage("page")
     render(<DefaultBlockBodyRenderer page={page as never} content={page.content!.en! as never}
-      blocks={[]} ctx={ctx} locale="en" renderLocale="en" defaultLocale="en" bylines={[]} isHomePage={false} />)
+      blocks={[]} ctx={ctx} locale="en" renderLocale="en" defaultLocale="en" isHomePage={false} />)
     expect(screen.getByText("No content yet.")).toBeInTheDocument()
     expect(screen.queryByText("Add blocks to your home page.")).toBeNull()
   })
@@ -87,7 +86,6 @@ describe("DefaultBlockBodyRenderer", () => {
             locale="en"
             renderLocale="en"
             defaultLocale="en"
-            bylines={[]}
           />
         )
 

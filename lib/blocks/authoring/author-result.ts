@@ -94,13 +94,40 @@ function containsPresentationDecision(value: unknown): boolean {
   return false
 }
 
+const CLASSIFICATION_TEXT =
+  /\b(?:decision|triage|sections|contractSha256)\b["']?\s*:|new-presentation/
+
+/** A malformed fragment quoted in inline code inside a prose sentence, such as
+ * `{"type":"external","url":…}` in a review note, is discussion, not a proposal
+ * block. Fragments on their own line, in fences or carrying classification
+ * keys (escaped spellings included) stay refused. */
+function isInlineProseFragment(text: string, start: number, raw: string) {
+  if (/[\n`]/.test(raw)) return false
+  const decoded = raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16))
+  )
+  if (CLASSIFICATION_TEXT.test(decoded)) return false
+  const lineEnd = text.indexOf("\n", start)
+  const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start)
+  const after = text.slice(
+    start + raw.length,
+    lineEnd < 0 ? undefined : lineEnd
+  )
+  return (
+    before.split("`").length % 2 === 0 &&
+    after.includes("`") &&
+    /\w/.test(`${before}${after}`.replace(/`[^`]*`/g, ""))
+  )
+}
+
 function hasPresentationAttempt(text: string): boolean {
   let found = false
   for (const candidate of extractJsonObjectCandidates(text)) {
     if (!candidate.valid) {
       if (
-        /^\{\s*(?:"|[\w$]+\s*:)/.test(candidate.raw) ||
-        /^\[\s*(?:["{\[\d-]|true\b|false\b|null\b)/.test(candidate.raw)
+        (/^\{\s*(?:"|[\w$]+\s*:)/.test(candidate.raw) ||
+          /^\[\s*(?:["{\[\d-]|true\b|false\b|null\b)/.test(candidate.raw)) &&
+        !isInlineProseFragment(text, candidate.start, candidate.raw)
       ) {
         throw new Error("Phase 1 returned a malformed JSON proposal block.")
       }

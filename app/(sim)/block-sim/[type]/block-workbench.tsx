@@ -1,5 +1,7 @@
 "use client"
 
+import type { DuplicateCapability } from "./duplicate-block-dialog"
+
 /* eslint-disable @next/next/no-img-element -- snapshot URLs are local comparison artifacts, not site content */
 
 import {
@@ -8,18 +10,16 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from "react"
-import Link from "next/link"
+import { useLocale } from "next-intl"
 import {
   Image as ImageIcon,
-  ChevronDown,
   GitCompare,
-  Heading1,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Layers,
   Monitor,
+  Moon,
+  Sun,
   MousePointer2,
   SquareSquare,
   Smartphone,
@@ -38,11 +38,15 @@ import {
 } from "./block-preview"
 import { BlockCanvas } from "./block-canvas"
 import { BuilderSidebar } from "./builder-sidebar"
-import type { CanvasScale, ScaleMode as CanvasScaleMode } from "./canvas-scale"
-import { VisualTweakSaveBar } from "./block-tweak-inspector"
+import type { CanvasScale } from "./canvas-scale"
+import { VisualTweakSaveBar, VisualTweakStatus } from "./block-tweak-inspector"
 import type { SimFrameBridge } from "./sim-frame-bridge"
-import { useVisualTweak, VisualTweakProvider } from "./visual-tweak-store"
-import { SimModeControl, SimSampleControls } from "./sim-sample-controls"
+import {
+  useSimEmptyLook,
+  useVisualTweak,
+  VisualTweakProvider,
+} from "./visual-tweak-store"
+import { SimModeControl, SimContentLanguageControl } from "./sim-sample-controls"
 import type { ToolbarSpacingAxis } from "./block-tweak-toolbar-types"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 import {
@@ -61,14 +65,8 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import type { TypographyTokenValues } from "@/lib/blocks/visual-tweak/typography"
 import { SIM_ACCENT } from "./sim-accent"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { BlockOutline } from "./block-outline"
 import type { TargetEntry } from "@/lib/blocks/flatten-content"
 import {
   markSnapshotsFresh,
@@ -95,6 +93,11 @@ function serverPhoneViewportSnapshot() {
   return false
 }
 
+function subscribeContentLocale() {
+  // Only this workbench writes the preference, through its language control.
+  return () => {}
+}
+
 type CompareMode = "source-current" | "before-after"
 type SourceUrlPair = SnapshotPair
 
@@ -117,27 +120,54 @@ function postPreview(
 }
 
 export function BlockWorkbench({
+  duplicate,
   type,
   label,
   initialSourceUrls,
   typographyTokens,
+  previewWidths = BLOCK_PREVIEW_WIDTHS,
   initialSnapshot,
-  snapshotAction,
   outline,
+  enabledLocales = ["en"],
+  defaultLocale = "en",
 }: {
+  duplicate?: DuplicateCapability
   type: string
   label: string
   typographyTokens?: TypographyTokenValues
+  previewWidths?: Record<BlockPreviewView, number>
   initialSourceUrls: SourceUrlPair
   initialSnapshot: SnapshotState
-  snapshotAction: ReactNode
+  enabledLocales?: string[]
+  defaultLocale?: string
   outline: TargetEntry[]
 }) {
+  const fr = useLocale() === "fr"
+  const localeStorageKey = `nextcms:vt-content-locale:${type}`
+  const storedLocale = useSyncExternalStore<string | null>(
+    subscribeContentLocale,
+    () => {
+      try {
+        const stored = window.sessionStorage.getItem(localeStorageKey)
+        if (stored !== null && enabledLocales.includes(stored)) return stored
+      } catch {
+        // Editing still works when tab storage is unavailable.
+      }
+      return defaultLocale
+    },
+    () => enabledLocales.length > 1 ? null : defaultLocale
+  )
+  const [pickedLocale, setPickedLocale] = useState<{ type: string; locale: string } | null>(null)
+  const contentLocale = pickedLocale?.type === type && enabledLocales.includes(pickedLocale.locale)
+    ? pickedLocale.locale
+    : storedLocale
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light")
   const [view, setViewState] = useState<BlockPreviewView>("desktop")
   const [compareMode, setCompareModeState] =
     useState<CompareMode>("source-current")
   // The workbench owns selected field identity across frame revisions and devices.
   const [selected, setSelected] = useState<TargetInfo | null>(null)
+  const [availablePaths, setAvailablePaths] = useState<string[]>([])
   const selectedRef = useRef<TargetInfo | null>(null)
   const pendingLayerPath = useRef<string | null>(null)
   const selectedSourceHash = selected?.sourceHash
@@ -161,6 +191,14 @@ export function BlockWorkbench({
     window.dispatchEvent(new Event(BLOCK_TARGET_CLEAR_EVENT))
   }
   const clearRequested = useEffectEvent(() => dropSelection())
+
+  useEffect(() => {
+    function onParts(event: Event) {
+      setAvailablePaths((event as CustomEvent<string[]>).detail)
+    }
+    window.addEventListener("formulacms:sim-parts", onParts)
+    return () => window.removeEventListener("formulacms:sim-parts", onParts)
+  }, [])
 
   useEffect(() => {
     function onSelect(event: Event) {
@@ -214,9 +252,16 @@ export function BlockWorkbench({
     if (frameBridge.current?.flush() === false) return
     setViewState(next)
   }
-  const [canvasMode, setCanvasMode] = useState<CanvasScaleMode>("auto")
+  function setContentLocale(locale: string) {
+    if (frameBridge.current?.flush() === false) return
+    setPickedLocale({ type, locale })
+    try {
+      window.sessionStorage.setItem(localeStorageKey, locale)
+    } catch {
+      // The selection remains usable for this opening.
+    }
+  }
   const [showSource, setShowSource] = useState(false)
-  const [layersOpen, setLayersOpen] = useState(false)
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
   const phoneViewport = useSyncExternalStore(
     subscribePhoneViewport,
@@ -225,8 +270,6 @@ export function BlockWorkbench({
   )
   const inspectorRef = useRef<HTMLDivElement>(null)
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
-  const [showCode, setShowCode] = useState(false)
-  const [pageOpening, setPageOpening] = useState(false)
   const [canvasScale, setCanvasScale] = useState<CanvasScale>({
     scale: 1,
     effective: "1:1",
@@ -234,27 +277,20 @@ export function BlockWorkbench({
   })
   const [sourceUrls, setSourceUrls] = useState<SourceUrlPair>(initialSourceUrls)
   const [snapshots, setSnapshots] = useState<SnapshotState>(initialSnapshot)
-  const [frames, setFrames] = useState<
-    Record<BlockPreviewView, BlockPreviewFrame>
-  >({
-    desktop: {
-      width: BLOCK_PREVIEW_WIDTHS.desktop,
-      height: INITIAL_BLOCK_PREVIEW_HEIGHT,
-    },
-    tablet: {
-      width: BLOCK_PREVIEW_WIDTHS.tablet,
-      height: INITIAL_BLOCK_PREVIEW_HEIGHT,
-    },
-    mobile: {
-      width: BLOCK_PREVIEW_WIDTHS.mobile,
-      height: INITIAL_BLOCK_PREVIEW_HEIGHT,
-    },
+  const [heights, setHeights] = useState<Record<BlockPreviewView, number>>({
+    desktop: INITIAL_BLOCK_PREVIEW_HEIGHT,
+    tablet: INITIAL_BLOCK_PREVIEW_HEIGHT,
+    mobile: INITIAL_BLOCK_PREVIEW_HEIGHT,
   })
-  function handleFrameChange(frame: BlockPreviewFrame) {
-    setFrames((current) => ({
-      ...current,
-      [view]: frame,
-    }))
+  const frame = { width: previewWidths[view], height: heights[view] }
+  const deviceLabels = {
+    desktop: `${fr ? "Ordinateur" : "Desktop"} · ${previewWidths.desktop} px`,
+    tablet: `${fr ? "Tablette" : "Tablet"} · ${previewWidths.tablet} px`,
+    mobile: `Mobile · ${previewWidths.mobile} px`,
+  }
+
+  function handleFrameChange({ height }: BlockPreviewFrame) {
+    setHeights((current) => ({ ...current, [view]: height }))
   }
   function handleSourceChange(variant: ThumbnailVariant, url: string) {
     setSourceUrls((current) => ({ ...current, [variant]: url }))
@@ -306,26 +342,6 @@ export function BlockWorkbench({
   const phoneInspectorOpen =
     phoneViewport && mobileInspectorOpen && !snapshotView
   const effectiveShowSource = showSource && captureView !== null
-  const fitPercent =
-    !snapshotView && Number.isFinite(canvasScale.scale) && canvasScale.scale > 0
-      ? Math.round(canvasScale.scale * 100)
-      : null
-  const zoomLabel =
-    canvasMode === "auto" && fitPercent !== null
-      ? `Fit · ${fitPercent}%`
-      : canvasMode === "auto"
-        ? "Fit"
-        : canvasMode === "half"
-          ? "50%"
-          : canvasMode === "double"
-            ? "200%"
-            : "100%"
-  const scaleLabels = {
-    auto: "Fit",
-    half: "50%",
-    "one-to-one": "100%",
-    double: "200%",
-  }
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return
     const target = event.target instanceof HTMLElement ? event.target : null
@@ -347,20 +363,6 @@ export function BlockWorkbench({
       )
     )
       return
-    if (
-      event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey &&
-      event.key.toLowerCase() === "c"
-    ) {
-      if (!snapshotView) {
-        event.preventDefault()
-        setShowCode(!showCode)
-        setMobileInspectorOpen(true)
-      }
-      return
-    }
     if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       const next = ({ "1": "desktop", "2": "tablet", "3": "mobile" } as const)[
         event.key as "1" | "2" | "3"
@@ -413,249 +415,21 @@ export function BlockWorkbench({
     )
   }
 
-  return (
-    <VisualTweakProvider
-      type={type}
-      view={view}
-      typographyTokens={typographyTokens}
-    >
-      <section
-        aria-label="Block workbench"
-        className="grid h-dvh min-h-0 min-w-0 grid-cols-1 grid-rows-[132px_minmax(0,1fr)] [@media(width>760px)]:grid-cols-[46px_minmax(0,1fr)] [@media(width>760px)]:grid-rows-[48px_minmax(0,1fr)]"
-      >
-        <header
-          role="toolbar"
-          aria-label="Simulator toolbar"
-          className="flex h-full min-h-0 min-w-0 flex-wrap content-center items-center gap-1.5 border-b bg-background px-3 py-1.5 [@media(width>760px)]:col-span-2 [@media(width>760px)]:h-12 [@media(width>760px)]:min-h-0 [@media(width>760px)]:flex-nowrap [@media(width>760px)]:gap-3 [@media(width>760px)]:px-3"
-        >
-          <SimModeControl />
-          <div className="min-w-0 flex-1 [@media(max-width:760px)]:order-first [@media(max-width:760px)]:flex-none [@media(max-width:760px)]:basis-full">
-            <h2 className="truncate text-xs font-semibold">{label}</h2>
-            <Link
-              href="/admin/blocks"
-              className="text-[10px] text-muted-foreground"
-            >
-              All blocks
-            </Link>
-          </div>
-          <ToggleGroup
-            type="single"
-            value={view}
-            aria-label="Preview size"
-            className="[@media(max-width:760px)]:gap-1 [@media(max-width:760px)]:[&_button]:size-7 [@media(max-width:760px)]:[&_button]:min-w-7 [@media(max-width:760px)]:[&_button]:px-0"
-            size="sm"
-            onValueChange={(value) => {
-              if (value) setView(value as BlockPreviewView)
-            }}
-          >
-            <ToggleGroupItem
-              value="desktop"
-              aria-label="Desktop · 1280 px"
-              title="Desktop · 1280 px (1)"
-            >
-              <Monitor />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="tablet"
-              aria-label="Tablet · 768 px"
-              title="Tablet · 768 px (2)"
-            >
-              <Tablet />
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="mobile"
-              aria-label="Mobile · 390 px"
-              title="Mobile · 390 px (3)"
-            >
-              <Smartphone />
-            </ToggleGroupItem>
-          </ToggleGroup>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Zoom · ${zoomLabel}`}
-                className="[@media(max-width:760px)]:h-7 [@media(max-width:760px)]:px-2"
-              >
-                {zoomLabel}
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" aria-label="Canvas scale">
-              {Object.entries(scaleLabels).map(([value, text]) => (
-                <DropdownMenuItem
-                  key={value}
-                  aria-label={text}
-                  onSelect={() => setCanvasMode(value as CanvasScaleMode)}
-                >
-                  {text}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Shows the page Heading here (H1) — first heading becomes the page title (H1)"
-            title="Shows the page Heading here (H1) — first heading becomes the page title (H1)"
-            aria-pressed={pageOpening}
-            className="border-0 shadow-none aria-pressed:bg-muted [@media(max-width:760px)]:size-7"
-            onClick={() => {
-              if (frameBridge.current?.flush() !== false)
-                setPageOpening(!pageOpening)
-            }}
-          >
-            <Heading1 />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[@media(max-width:760px)]:size-7 [@media(width>760px)]:hidden"
-            aria-label={layersOpen ? "Hide side panel" : "Show side panel"}
-            onClick={() => setLayersOpen(!layersOpen)}
-          >
-            <PanelLeftOpen />
-          </Button>
-          <VisualTweakSaveBar compact />
-        </header>
-        <nav
-          aria-label="Panels"
-          className="hidden min-h-0 flex-col items-center border-r bg-background py-3 [@media(width>760px)]:flex"
-        >
-          <button
-            type="button"
-            aria-label="Layers"
-            aria-pressed={layersOpen}
-            title="Layers"
-            onClick={() => setLayersOpen(!layersOpen)}
-            className="flex w-full flex-col items-center gap-1 py-2 text-muted-foreground hover:text-foreground"
-          >
-            <Layers className="size-4" />
-            <span className="text-[9px]">Layers</span>
-          </button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="mt-auto"
-            aria-label={layersOpen ? "Hide side panel" : "Show side panel"}
-            title={layersOpen ? "Hide side panel" : "Show side panel"}
-            onClick={() => setLayersOpen(!layersOpen)}
-          >
-            {layersOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
-          </Button>
-        </nav>
-        <div
-          className={cn(
-            "relative grid min-h-0 min-w-0",
-            snapshotView
-              ? layersOpen
-                ? "[@media(width>760px)]:grid-cols-[280px_minmax(0,1fr)]"
-                : "[@media(width>760px)]:grid-cols-1"
-              : layersOpen
-                ? "[@media(width>760px)]:grid-cols-[280px_minmax(0,1fr)_280px]"
-                : "[@media(width>760px)]:grid-cols-[minmax(0,1fr)_280px]"
-          )}
-        >
-          {layersOpen && (
-            <div className="border-r bg-background [@media(max-width:760px)]:absolute [@media(max-width:760px)]:inset-y-0 [@media(max-width:760px)]:left-0 [@media(max-width:760px)]:z-40 [@media(max-width:760px)]:w-[280px]">
-              <BlockOutline
-                embedded
-                entries={outline}
-                activePath={selected?.path ?? null}
-                open={layersOpen}
-                onOpenChange={setLayersOpen}
-                onSelectPath={selectLayer}
-              />
-            </div>
-          )}
-          <div
-            aria-label="Simulator canvas"
-            className="relative h-full min-h-0 min-w-0 overflow-hidden bg-muted/30"
-            style={{
-              backgroundImage:
-                "radial-gradient(var(--border) 1px, transparent 1px)",
-              backgroundSize: "12px 12px",
-            }}
-          >
-            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2">
-              <SimSampleControls />
-            </div>
+  // Centered over the canvas, beside the 280px inspector. No transform, and an
+  // odd bar height for its 1px border, keep every button on whole pixels.
+  // The snapshot dot sits outside the row, so it never shifts the buttons.
+  const canvasTools = (
             <div
-              className="flex h-full flex-col overflow-auto px-6 py-14 [&>*]:shrink-0 [@media(max-width:760px)]:px-4 [@media(max-width:760px)]:py-24"
-              style={{ justifyContent: "safe center" }}
-            >
-              {snapshotView ? (
-                <div className="grid min-h-0 gap-4 xl:grid-cols-2">
-                  <WorkbenchPane label="Before">
-                    <SnapshotPane
-                      label="Before"
-                      blockLabel={label}
-                      view={view}
-                      url={beforeUrl}
-                      mode={canvasMode}
-                      frameWidth={BLOCK_PREVIEW_WIDTHS[view]}
-                      emptyMessage="Capture once, make a renderer tweak, then capture again to compare before and after."
-                    />
-                  </WorkbenchPane>
-                  <WorkbenchPane label="After">
-                    <SnapshotPane
-                      label="After"
-                      blockLabel={label}
-                      view={view}
-                      url={currentUrl}
-                      mode={canvasMode}
-                      frameWidth={BLOCK_PREVIEW_WIDTHS[view]}
-                      emptyMessage="Capture the current render to create the after snapshot."
-                    />
-                  </WorkbenchPane>
-                </div>
-              ) : (
-                <BlockCanvas
-                  key={type}
-                  type={type}
-                  selectedPath={selected?.path ?? null}
-                  view={view}
-                  frame={frames[view]}
-                  sourceUrl={sourceUrl}
-                  onSourceChange={handleSourceChange}
-                  onViewChange={setView}
-                  onFrameChange={handleFrameChange}
-                  onFrameBridge={(bridge) => {
-                    frameBridge.current = bridge
-                    if (bridge)
-                      bridge.readTargetPath = () =>
-                        frameBridge.current === bridge && bridge.current()
-                          ? (pendingLayerPath.current ??
-                            selectedRef.current?.path ??
-                            null)
-                          : null
-                  }}
-                  mode={canvasMode}
-                  showSource={effectiveShowSource}
-                  onScaleChange={setCanvasScale}
-                  pageOpening={pageOpening}
-                  caption={
-                    <FrameCaption
-                      label={label}
-                      view={view}
-                      width={BLOCK_PREVIEW_WIDTHS[view] * canvasScale.scale}
-                      clipped={canvasScale.clipped}
-                    />
-                  }
-                />
-              )}
-            </div>
-            <div
-              aria-label="Tools"
+              aria-label={fr ? "Outils" : "Tools"}
               role="toolbar"
               hidden={phoneInspectorOpen}
-              className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-lg border bg-background p-1 shadow-md [&[hidden]]:hidden [@media(max-width:760px)]:fixed [@media(max-width:760px)]:bottom-3 [@media(max-width:760px)]:z-5 [@media(max-width:760px)]:[&_button]:size-[34px] [@media(max-width:760px)]:[&_button]:min-w-[34px]"
+              className={phoneViewport ? "fixed bottom-3 left-1/2 z-5 flex -translate-x-1/2 items-center gap-1 rounded-lg border bg-background p-1 shadow-md [&[hidden]]:hidden [&_button]:size-[34px] [&_button]:min-w-[34px]" : "relative ml-3 flex shrink-0 items-center gap-1 min-[1280px]:absolute min-[1280px]:right-[280px] min-[1280px]:left-0 min-[1280px]:mx-auto min-[1280px]:w-fit"}
             >
               <ToggleGroup
                 type="single"
                 size="sm"
-                aria-label="Canvas view"
+                spacing={1}
+                aria-label={fr ? "Vue du canevas" : "Canvas view"}
                 value={
                   activeCompareMode === "before-after"
                     ? "before-after"
@@ -674,19 +448,19 @@ export function BlockWorkbench({
                 <ToggleGroupItem
                   value="edit"
                   className={SIM_ACCENT.pressedTool}
-                  aria-label="Select"
-                  title="Select"
+                  aria-label={fr ? "Sélectionner" : "Select"}
+                  title={fr ? "Sélectionner" : "Select"}
                 >
                   <MousePointer2 />
                 </ToggleGroupItem>
                 <ToggleGroupItem
                   value="reference"
                   className={SIM_ACCENT.pressedTool}
-                  aria-label="Compare with design reference"
+                  aria-label={fr ? "Comparer avec le modèle de référence" : "Compare with design reference"}
                   title={
                     captureView
-                      ? "Compare with design reference"
-                      : "Desktop and Mobile only"
+                      ? (fr ? "Comparer avec le modèle de référence" : "Compare with design reference")
+                      : (fr ? "Ordinateur et mobile uniquement" : "Desktop and Mobile only")
                   }
                   disabled={!captureView}
                 >
@@ -695,45 +469,187 @@ export function BlockWorkbench({
                 <ToggleGroupItem
                   value="before-after"
                   className={SIM_ACCENT.pressedTool}
-                  aria-label="Before / After"
+                  aria-label={fr ? "Avant / Après" : "Before / After"}
                   title={
-                    captureView ? "Before / After" : "Desktop and Mobile only"
+                    captureView ? (fr ? "Avant / Après" : "Before / After") : (fr ? "Ordinateur et mobile uniquement" : "Desktop and Mobile only")
                   }
                   disabled={!hasBeforeAfter}
                 >
                   <GitCompare />
                 </ToggleGroupItem>
               </ToggleGroup>
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-              <div
-                className="relative"
-                title={
-                  captureView ? "Take snapshot" : "Desktop and Mobile only"
-                }
-              >
-                <fieldset
-                  disabled={!captureView}
-                  aria-label="Snapshot"
-                  className="m-0 min-w-0 border-0 p-0"
-                >
-                  {snapshotAction}
-                </fieldset>
-                {captureView && snapshots.stale[captureView] && (
-                  <span
-                    role="img"
-                    aria-label="The After snapshot is out of date"
-                    title="The After snapshot is out of date"
-                    className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
-                  />
-                )}
-              </div>
+              {captureView && snapshots.stale[captureView] && (
+                <span role="img"
+                  aria-label={fr ? "La capture après modification n’est plus à jour" : "The After snapshot is out of date"}
+                  className={cn("size-1.5 rounded-full bg-amber-500", !phoneViewport && "absolute left-full ml-1")} />
+              )}
             </div>
+  )
+
+  // Start the multilingual canvas and its draft provider together, after the
+  // browser resolves the saved locale. The server cannot read tab storage.
+  if (contentLocale === null) return <WorkbenchSurface>{null}</WorkbenchSurface>
+
+  return (
+    <VisualTweakProvider
+      type={type}
+      view={view}
+      locale={contentLocale}
+      typographyTokens={typographyTokens}
+    >
+      <WorkbenchSurface>
+        <div className="min-w-0 [@media(width>760px)]:col-span-2">
+        <header
+          role="toolbar"
+          aria-label={fr ? "Barre d’outils de l’éditeur" : "Simulator toolbar"}
+          className="relative flex min-h-[49px] min-w-0 flex-wrap content-center items-center gap-1.5 border-b bg-background px-3 py-1.5 [@media(width>760px)]:col-span-2 min-[761px]:gap-1 min-[761px]:px-1.5 min-[1280px]:gap-4 min-[1280px]:px-3"
+        >
+          <SimModeControl />
+          <EditControls>{!phoneViewport && canvasTools}</EditControls>
+          <div className="hidden min-w-0 flex-1 [@media(width>760px)]:block" />
+          <ToggleGroup
+            type="single"
+            value={view}
+            spacing={1}
+            aria-label={fr ? "Taille de l’aperçu" : "Preview size"}
+            className="[@media(max-width:760px)]:gap-1 [@media(max-width:760px)]:[&_button]:size-7 [@media(max-width:760px)]:[&_button]:min-w-7 [@media(max-width:760px)]:[&_button]:px-0"
+            size="sm"
+            onValueChange={(value) => {
+              if (value) setView(value as BlockPreviewView)
+            }}
+          >
+            <ToggleGroupItem
+              value="desktop"
+              className={SIM_ACCENT.pressedTool}
+              aria-label={deviceLabels.desktop}
+              title={`${deviceLabels.desktop} (1)`}
+            >
+              <Monitor />
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="tablet"
+              className={SIM_ACCENT.pressedTool}
+              aria-label={deviceLabels.tablet}
+              title={`${deviceLabels.tablet} (2)`}
+            >
+              <Tablet />
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="mobile"
+              className={SIM_ACCENT.pressedTool}
+              aria-label={deviceLabels.mobile}
+              title={`${deviceLabels.mobile} (3)`}
+            >
+              <Smartphone />
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <div className="flex gap-0.5 [@media(max-width:760px)]:[&_button]:size-7 [@media(max-width:760px)]:[&_button]:min-w-7 [@media(max-width:760px)]:[&_button]:px-0">
+            {([
+              ["light", fr ? "Clair" : "Light", Sun],
+              ["dark", fr ? "Sombre" : "Dark", Moon],
+            ] as const).map(([theme, label, Icon]) => (
+              <Toggle
+                key={theme}
+                size="sm"
+                className={SIM_ACCENT.pressedTool}
+                aria-label={label}
+                title={label}
+                pressed={previewTheme === theme}
+                onPressedChange={() => setPreviewTheme(theme)}
+              >
+                <Icon />
+              </Toggle>
+            ))}
+          </div>
+          <SimContentLanguageControl
+            locale={contentLocale}
+            languages={enabledLocales}
+            onLocaleChange={setContentLocale}
+          />
+          <EditControls>
+          <VisualTweakSaveBar duplicate={duplicate} />
+          </EditControls>
+        </header>
+        <EditControls><VisualTweakStatus /></EditControls>
+        </div>
+        <WorkbenchBody snapshotView={snapshotView}>
+          <div
+            aria-label={fr ? "Canevas de l’éditeur" : "Simulator canvas"}
+            className="relative h-full min-h-0 min-w-0 overflow-hidden bg-gray-600"
+          >
+            <PreviewNotice />
+            <div
+              className="flex h-full flex-col overflow-auto px-6 py-14 [&>*]:shrink-0 [@media(max-width:760px)]:px-4 [@media(max-width:760px)]:py-24"
+              style={{ justifyContent: "safe center" }}
+            >
+              {snapshotView ? (
+                <div className="grid min-h-0 gap-4 xl:grid-cols-2">
+                  <WorkbenchPane label={fr ? "Avant" : "Before"}>
+                    <SnapshotPane
+                      label={fr ? "Avant" : "Before"}
+                      blockLabel={label}
+                      view={view}
+                      url={beforeUrl}
+                      frameWidth={frame.width}
+                      emptyMessage={fr ? "Prenez une capture, modifiez l’apparence, puis prenez une autre capture pour comparer avant et après." : "Capture once, make a renderer tweak, then capture again to compare before and after."}
+                    />
+                  </WorkbenchPane>
+                  <WorkbenchPane label={fr ? "Après" : "After"}>
+                    <SnapshotPane
+                      label={fr ? "Après" : "After"}
+                      blockLabel={label}
+                      view={view}
+                      url={currentUrl}
+                      frameWidth={frame.width}
+                      emptyMessage={fr ? "Capturez le rendu actuel pour créer l’image après modification." : "Capture the current render to create the after snapshot."}
+                    />
+                  </WorkbenchPane>
+                </div>
+              ) : (
+                <SampleCanvas
+                  key={type}
+                  type={type}
+                  selectedPath={selected?.path ?? null}
+                  view={view}
+                  frame={frame}
+                  sourceUrl={sourceUrl}
+                  onSourceChange={handleSourceChange}
+                  onViewChange={setView}
+                  onFrameChange={handleFrameChange}
+                  onFrameBridge={(bridge) => {
+                    frameBridge.current = bridge
+                    if (bridge)
+                      bridge.readTargetPath = () =>
+                        frameBridge.current === bridge && bridge.current()
+                          ? (pendingLayerPath.current ??
+                            selectedRef.current?.path ??
+                            null)
+                          : null
+                  }}
+                  showSource={effectiveShowSource}
+                  onScaleChange={setCanvasScale}
+                  locale={contentLocale}
+                  previewTheme={previewTheme}
+                  caption={
+                    <FrameCaption
+                      label={label}
+                      view={view}
+                      width={frame.width * canvasScale.scale}
+                      previewWidth={frame.width}
+                      clipped={canvasScale.clipped}
+                    />
+                  }
+                />
+              )}
+            </div>
+            <EditControls>
+            {phoneViewport && canvasTools}
             <Button
               variant="ghost"
               size="icon-sm"
               className="absolute top-[14px] right-2 z-[24] bg-background [@media(width>760px)]:hidden"
               ref={inspectorTriggerRef}
-              aria-label="Show spacing inspector"
+              aria-label={fr ? "Afficher les marges et les écarts" : "Show spacing inspector"}
               aria-controls="sim-inspector"
               aria-expanded={phoneInspectorOpen}
               aria-disabled={snapshotView}
@@ -743,7 +659,9 @@ export function BlockWorkbench({
             >
               <SquareSquare />
             </Button>
+            </EditControls>
           </div>
+          <EditControls>
           <div
             id="sim-inspector"
             ref={inspectorRef}
@@ -760,26 +678,48 @@ export function BlockWorkbench({
             }
           >
             <BuilderSidebar
-              showCode={showCode}
-              onShowCodeChange={setShowCode}
               type={type}
               outline={outline}
+              availablePaths={availablePaths}
+              onSelectPath={selectLayer}
               target={selected}
               sourceUrl={sourceUrl}
               referenceAvailable={captureView !== null}
               onPreview={previewSelection}
               onClose={dropSelection}
-              canvasMode={canvasMode}
               canvasScale={canvasScale}
               showSource={effectiveShowSource}
-              onCanvasModeChange={setCanvasMode}
               onShowSourceChange={setShowSource}
             />
           </div>
-        </div>
-      </section>
+          </EditControls>
+        </WorkbenchBody>
+      </WorkbenchSurface>
     </VisualTweakProvider>
   )
+}
+
+function WorkbenchSurface({ children }: { children: ReactNode }) {
+  return (
+    <section aria-label={useLocale() === "fr" ? "Éditeur de blocs" : "Block workbench"} className="grid h-dvh min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
+      {children}
+    </section>
+  )
+}
+
+function WorkbenchBody({ children, snapshotView }: { children: ReactNode; snapshotView: boolean }) {
+  const { mode } = useVisualTweak()
+  return <div className={cn("relative grid min-h-0 min-w-0", mode === "preview" || snapshotView ? "[@media(width>760px)]:grid-cols-1" : "[@media(width>760px)]:grid-cols-[minmax(0,1fr)_280px]")}>{children}</div>
+}
+
+function EditControls({ children }: { children: ReactNode }) {
+  return useVisualTweak().mode === "edit" ? children : null
+}
+
+function PreviewNotice() {
+  const { mode } = useVisualTweak()
+  const fr = useLocale() === "fr"
+  return mode === "preview" ? <p className="absolute top-3 left-1/2 z-10 max-w-[calc(100%-32px)] -translate-x-1/2 text-center text-sm text-background">{fr ? "Aperçu : les liens et les boutons fonctionnent. La modification est désactivée." : "Preview: links and buttons work. Editing is off."}</p> : null
 }
 
 function WorkbenchPane({
@@ -812,49 +752,44 @@ function WorkbenchPane({
   )
 }
 
+/** The canvas in the empty look the sample switch shows, if any. */
+function SampleCanvas(props: ComponentProps<typeof BlockCanvas>) {
+  const { mode } = useVisualTweak()
+  return <BlockCanvas {...props} look={useSimEmptyLook()} editingEnabled={mode === "edit"} />
+}
+
 function FrameCaption({
   label,
   view,
   width,
+  previewWidth,
   clipped = false,
 }: {
   label: string
   view: BlockPreviewView
   width: number | string
+  previewWidth: number
   clipped?: boolean
 }) {
-  const { scope } = useVisualTweak()
+  const fr = useLocale() === "fr"
   const DeviceIcon =
     view === "desktop" ? Monitor : view === "tablet" ? Tablet : Smartphone
-  const ScopeIcon = scope === "below-sm" ? Smartphone : Monitor
   return (
     <div
-      aria-label="Canvas frame caption"
-      className="mb-2 flex items-center gap-2 text-[11px] text-muted-foreground"
+      aria-label={fr ? "Dimensions du canevas" : "Canvas frame caption"}
+      className="mb-2 flex items-center gap-2 text-[11px] text-background"
       style={{
         width,
         maxWidth: "100%",
         marginInline: clipped ? undefined : "auto",
       }}
     >
-      <span className="text-xs font-semibold text-foreground">{label}</span>
+      <span className="text-xs font-semibold">{label}</span>
       <span aria-hidden>·</span>
       <DeviceIcon className="size-3" />
       <span className="[@media(max-width:760px)]:text-[10px]">
-        {BLOCK_PREVIEW_WIDTHS[view]}
+        {previewWidth}
       </span>
-      {scope !== "all" && (
-        <span
-          aria-label="Current appearance scope"
-          className={cn(
-            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]",
-            SIM_ACCENT.chip
-          )}
-        >
-          <ScopeIcon className="size-3" />
-          {scope === "below-sm" ? "< 640 px" : "≥ 640 px"}
-        </span>
-      )}
     </div>
   )
 }
@@ -862,7 +797,6 @@ function FrameCaption({
 function SnapshotPane({
   label,
   url,
-  mode,
   frameWidth,
   blockLabel,
   view,
@@ -870,12 +804,12 @@ function SnapshotPane({
 }: {
   label: string
   url: string | null
-  mode: CanvasScaleMode
   frameWidth: number
   blockLabel: string
   view: BlockPreviewView
   emptyMessage: string
 }) {
+  const fr = useLocale() === "fr"
   if (!url) {
     return (
       <div className="flex min-h-[404px] items-center justify-center rounded-md bg-muted/20 px-6 text-center text-sm text-muted-foreground">
@@ -889,31 +823,16 @@ function SnapshotPane({
       <FrameCaption
         label={blockLabel}
         view={view}
-        width={
-          mode === "auto"
-            ? "100%"
-            : frameWidth * (mode === "half" ? 0.5 : mode === "double" ? 2 : 1)
-        }
-        clipped={mode !== "auto"}
+        width="100%"
+        previewWidth={frameWidth}
+        clipped={false}
       />
       {/* react-doctor-disable-next-line react-doctor/nextjs-no-img-element */}
       <img
         src={url}
-        alt={`${label} snapshot`}
-        className={cn(
-          "block max-w-none",
-          mode === "auto" && "w-full",
-          mode !== "auto" && "w-auto"
-        )}
-        style={
-          mode === "auto"
-            ? undefined
-            : {
-                width:
-                  frameWidth *
-                  (mode === "half" ? 0.5 : mode === "double" ? 2 : 1),
-              }
-        }
+        alt={fr ? `Capture ${label}` : `${label} snapshot`}
+        className="block w-full"
+        style={{ maxWidth: frameWidth }}
       />
     </div>
   )

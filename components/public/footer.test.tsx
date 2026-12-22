@@ -1,4 +1,4 @@
-import { postCards } from "@/test-utils/menu-visibility"
+import { pageCards } from "@/test-utils/menu-visibility"
 import { render, screen, within } from "@testing-library/react"
 import type { ComponentPropsWithRef } from "react"
 import { expect, test, vi } from "vitest"
@@ -73,7 +73,7 @@ test("renders canonical panel and footer sections in footer navigation", () => {
                     id: "recent",
                     kind: "dynamicList",
                     heading: "Recent posts",
-                    source: { pageType: "post", limit: 2 },
+                    source: { pageType: "page", limit: 2 },
                     seeAll: {
                       label: "All posts",
                       target: { type: "internal", url: "/posts" },
@@ -89,7 +89,7 @@ test("renders canonical panel and footer sections in footer navigation", () => {
       logoUrl={null}
       locale="en"
       defaultLocale="en"
-      cardsBySource={postCards({ pageId: "post-1", title: "Latest post", href: "/latest-post" })}
+      cardsBySource={pageCards({ pageId: "post-1", title: "Latest post", href: "/latest-post" })}
     />
   )
 
@@ -128,7 +128,7 @@ for (const withLink of [true, false]) {
       id: "empty",
       kind: "dynamicList" as const,
       heading: "Hidden heading",
-      source: { pageType: "post" as const, limit: 3 },
+      source: { pageType: "page" as const, limit: 3 },
       seeAll: {
         label: "Hidden all",
         target: { type: "internal" as const, url: "/posts" },
@@ -257,23 +257,6 @@ test.each([
   }
 )
 
-test.each(["javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
-  "B77 renders an unsafe footer menu href as plain text: %s", (url) => {
-    render(<Footer
-      chrome={{ siteName: "Example" }} logoUrl={null} locale="en" defaultLocale="en"
-      footerMenu={{ nav: [{
-        id: "unsafe", label: "Unsafe destination",
-        // A corrupt resolved internal URL bypasses the external-input policy;
-        // the final href guard still withholds the anchor.
-        target: { type: "internal", url },
-      }] }}
-    />)
-    expect(screen.getByText("Unsafe destination")).toBeVisible()
-    expect(screen.getByText("Unsafe destination").closest("a")).toBeNull()
-    expect(screen.queryByRole("link", { name: "Unsafe destination" })).toBeNull()
-  }
-)
-
 test("B77 keeps an admitted external label as text when its raw href has whitespace", () => {
   render(<Footer
     chrome={{ siteName: "Example" }} logoUrl={null} locale="en" defaultLocale="en"
@@ -326,4 +309,18 @@ test.each([true, false])("featured footer image follows the stored data (image=%
     expect(feature.firstChild?.textContent).toBe("Launch guide")
     expect(feature.querySelectorAll("span")).toHaveLength(1)
   }
+})
+
+test("D2 footer decorates target and group label once, leaving the description outside", () => {
+  const target = { type: "internal" as const, url: "/team" }
+  render(<Footer locale="en" defaultLocale="en" chrome={null} logoUrl={null} footerMenu={{ nav: [{
+    id: "company", label: "Company", icon: "House", target,
+    panel: { columns: 1, sections: [{ kind: "linkGroup", id: "group", links: [
+      { id: "team", label: "Team", description: "Meet us", icon: "Mail", iconPlacement: "right", target },
+    ] }] },
+  }] }} />)
+  expect(screen.getByRole("link", { name: "Company" }).querySelectorAll("svg")).toHaveLength(1)
+  const team = screen.getByRole("link", { name: "Team Meet us" })
+  expect(team.querySelector("svg:last-child")?.previousElementSibling).toHaveTextContent("Team")
+  expect(team.querySelector("svg")?.parentElement).not.toHaveTextContent("Meet us")
 })

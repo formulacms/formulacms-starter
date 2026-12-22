@@ -69,7 +69,7 @@ export function occupiedDevPortMessage(config: DevServerOrigin): string {
 export type DevBundler = "turbopack" | "webpack"
 
 // Turbopack is the default for `pnpm dev`; FORMULACMS_DEV_BUNDLER=webpack
-// switches back without a code change. `next build --webpack` is unaffected.
+// switches back without a code change. Production builds still use Turbopack.
 export function resolveDevBundler(environment: {
   FORMULACMS_DEV_BUNDLER?: string
   [key: string]: string | undefined

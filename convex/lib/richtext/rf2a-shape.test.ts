@@ -1,16 +1,8 @@
-import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, test } from "vitest"
 import { resolveFieldContract } from "./contracts"
-import { toComparisonForm, toDescriptorComparisonForm } from "./comparison"
-import {
-  convertTransitionTitle,
-  readFieldText,
-  readTransitionField,
-  transitionForField,
-} from "./transitions"
+import { toComparisonForm } from "./comparison"
 import { toFieldShape } from "./shape"
-import { validateLegacy, validateStrict } from "./strict"
-import { group, text } from "../blocks/primitives"
+import { validateStrict } from "./strict"
 import { buildPMDocForContract } from "./build"
 
 const title = resolveFieldContract({
@@ -190,35 +182,6 @@ describe("RF2a field shape and transition readers", () => {
     expect(toFieldShape(title, normalized).value).toBe(normalized)
   })
 
-  test("role-default title round-trip and descriptor comparison preserve content", blockProfile([]), () => {
-    const source = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Why?" }],
-        },
-      ],
-    })
-    const inlineValue = toFieldShape(inline, source).value
-    expect(toFieldShape(title, inlineValue).value).toBe(source)
-    const row = group({ question: text() })
-    const before = { question: "Why?", itemId: "stable" }
-    const after = { question: source, itemId: "stable" }
-    expect(
-      toDescriptorComparisonForm(row, before, {
-        blockType: "faq-simple",
-        fieldPath: "items[0]",
-      })
-    ).toEqual(
-      toDescriptorComparisonForm(row, after, {
-        blockType: "faq-simple",
-        fieldPath: "items[0]",
-      })
-    )
-  })
-
   test("comparison flattens wrappers but preserves edge paragraphs and text/marks", () => {
     const a = JSON.stringify({
       type: "doc",
@@ -252,60 +215,6 @@ describe("RF2a field shape and transition readers", () => {
     )
   })
 
-  test("registered title comparison retains removed link addresses", blockProfile([]), () => {
-    const address = { blockType: "faq-simple", fieldPath: "items[0].question" }
-    const linked = (href: string) =>
-      JSON.stringify({
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 3 },
-            content: [
-              {
-                type: "text",
-                text: "Question",
-                marks: [{ type: "link", attrs: { href } }],
-              },
-            ],
-          },
-        ],
-      })
-    expect(
-      toComparisonForm("title", linked("https://one.example"), address)
-    ).not.toBe(
-      toComparisonForm("title", linked("https://two.example"), address)
-    )
-  })
-
-  test("registered comparison retains a leading empty paragraph", blockProfile([]), () => {
-    const address = { blockType: "faq-simple", fieldPath: "items[0].question" }
-    const leadingEmptyParagraph = JSON.stringify({
-      type: "doc",
-      content: [
-        { type: "paragraph" },
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Question" }],
-        },
-      ],
-    })
-    const question = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Question" }],
-        },
-      ],
-    })
-    expect(toComparisonForm("title", leadingEmptyParagraph, address)).not.toBe(
-      toComparisonForm("title", question, address)
-    )
-  })
-
   test("body comparisons canonicalize JSON formatting but preserve semantic changes", () => {
     const compact =
       '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Body","marks":[{"type":"bold"}]}]}]}'
@@ -328,82 +237,6 @@ describe("RF2a field shape and transition readers", () => {
     expect(toComparisonForm("basic", linked)).not.toBe(
       toComparisonForm("basic", changedLink)
     )
-  })
-
-  test("transition is exact-address only and recognizes valid canonical headings", blockProfile([]), () => {
-    const address = { blockType: "faq-simple", fieldPath: "items[0].question" }
-    const canonical = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Why?" }],
-        },
-      ],
-    })
-    expect(transitionForField(address)?.to).toBe("title")
-    expect(
-      transitionForField({ ...address, blockType: "other" })
-    ).toBeUndefined()
-    expect(readTransitionField(undefined, canonical)).toEqual({
-      kind: "plain",
-      value: canonical,
-    })
-    expect(readTransitionField(address, canonical)).toEqual({
-      kind: "title",
-      value: canonical,
-    })
-    expect(readFieldText(address, canonical)).toBe("Why?")
-    const twoHeadings = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "First" }],
-        },
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Second" }],
-        },
-      ],
-    })
-    expect(readTransitionField(address, twoHeadings)).toEqual({
-      kind: "plain",
-      value: twoHeadings,
-    })
-    const withBreak = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [
-            { type: "text", text: "First" },
-            { type: "hardBreak" },
-            { type: "text", text: "second" },
-          ],
-        },
-      ],
-    })
-    expect(readFieldText(address, withBreak)).toBe("First second")
-    expect(readFieldText(address, "first\nsecond")).toBe("first\nsecond")
-    const plainComparison = JSON.parse(
-      toComparisonForm("inline", "first\nsecond", address)
-    )
-    expect(plainComparison.content[0].content).toEqual([
-      { type: "text", text: "first second" },
-    ])
-    expect(
-      readTransitionField(address, '{"type":"doc","content":[null]}')
-    ).toEqual({ kind: "plain", value: '{"type":"doc","content":[null]}' })
-    expect(readTransitionField(address, "{malformed")).toEqual({
-      kind: "plain",
-      value: "{malformed",
-    })
-    expect(validateLegacy(title, canonical)).toEqual({ ok: true })
   })
 })
 
@@ -488,12 +321,5 @@ describe("one-line titles", () => {
     expect(toComparisonForm("title", doc([t("a c")]))).not.toBe(
       toComparisonForm("title", withSpace)
     )
-  })
-
-  test("the FAQ transition turns newlines into spaces", () => {
-    const address = { blockType: "faq-simple", fieldPath: "items[0].question" }
-    expect(
-      readFieldText(address, convertTransitionTitle(address, "Line one\nLine two")!.value)
-    ).toBe("Line one Line two")
   })
 })

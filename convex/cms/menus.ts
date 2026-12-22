@@ -33,11 +33,11 @@ import {
   retainMenuAddressTranslations,
   validateCanonicalWrite,
 } from "../lib/menu/canonicalWrite"
-import { publicMediaUrl } from "../lib/mediaReferences"
+import { isUploadedIconValue } from "../lib/blocks/primitives"
+import { iconMediaByStorageId, publicMediaUrl } from "../lib/mediaReferences"
 import { assertNewMenuImagesAvailable, assertNewMenuTargetsAvailable } from "../lib/menu/targetCheck"
 import { validateCanonicalMenu } from "../lib/menu/validate"
 import { getMenuBySlug } from "../lib/menu/key"
-import { resolveEffectiveHomePageId } from "../lib/pages/home"
 import { buildLocaleRelativePath } from "../lib/contentTypes/routing"
 import {
   readCurrentSnapshotProjection,
@@ -75,6 +75,27 @@ function normalizeMenuTargetUrls(
 
 async function scheduleMenuRevalidation(ctx: MutationCtx): Promise<void> {
   await ctx.scheduler.runAfter(0, internal.cms.revalidate.revalidateMenus, {})
+}
+
+function iconsByNode(nav: readonly NavItem[]) {
+  return new Map(nav.flatMap((item) => [item, ...panelSections(item.panel)
+    .flatMap(({ section }) => section.kind === "linkGroup" ? section.links : [])]
+    .map((node) => [node.id, node.icon] as const)))
+}
+
+async function assertNewMenuIconsAvailable(ctx: MutationCtx, previous: readonly NavItem[], next: readonly NavItem[]) {
+  const old = iconsByNode(previous)
+  const checked = new Set<Id<"_storage">>()
+  for (const [id, value] of iconsByNode(next)) {
+    if (!isUploadedIconValue(value)) continue
+    const before = old.get(id)
+    if (isUploadedIconValue(before) && before.storageId === value.storageId) continue
+    if (checked.has(value.storageId)) continue
+    const media = await iconMediaByStorageId(ctx, value.storageId, false)
+    if (!media || !await ctx.storage.getUrl(value.storageId))
+      throw new ConvexError("MENU_ICON_UNAVAILABLE")
+    checked.add(value.storageId)
+  }
 }
 
 async function insertCanonicalMenu(
@@ -176,6 +197,7 @@ export const saveCanonical = mutation({
     await assertNavNotLinkingPurgingPage(ctx, nav)
     await assertNewMenuTargetsAvailable(ctx, menu?.nav ?? [], nav)
     await assertNewMenuImagesAvailable(ctx, menu?.nav ?? [], nav)
+    await assertNewMenuIconsAvailable(ctx, menu?.nav ?? [], nav)
     let id: Id<"menus">
     if (menu) {
       id = menu._id
@@ -422,10 +444,7 @@ async function resolveCanonicalNav(
   ) {
     return []
   }
-  const homePageId =
-    authority === "snapshot_active"
-      ? (settings?.homePageId ?? null)
-      : await resolveEffectiveHomePageId(ctx, settings?.homePageId)
+  const homePageId = settings?.homePageId ?? null
   // M05 C6 (owner decision, 2026-09-15): untranslated nodes are omitted
   // with their subtree before any target is resolved, so an omitted node
   // costs no read and nothing falls back to the default language.
@@ -435,14 +454,22 @@ async function resolveCanonicalNav(
   const internalIds = new Set<Id<"pages">>()
   const storageIds = new Set<Id<"_storage">>()
   const imageUrls = new Set<string>()
+  const iconIds = new Set<Id<"_storage">>()
+  const collectIcon = (value: LocaleNavItem["icon"]) => {
+    if (isUploadedIconValue(value)) iconIds.add(value.storageId)
+  }
   const visitTarget = (value: Target | undefined) => {
     if (value?.type === "internal") internalIds.add(value.pageId)
   }
   for (const item of localized) {
     visitTarget(item.target)
+    collectIcon(item.icon)
     for (const section of sectionsOf(item)) {
       if (section.kind === "linkGroup") {
-        for (const link of section.links) visitTarget(link.target)
+        for (const link of section.links) {
+          visitTarget(link.target)
+          collectIcon(link.icon)
+        }
       } else if (section.kind === "dynamicList") {
         visitTarget(section.seeAll?.target)
       } else {
@@ -467,6 +494,7 @@ async function resolveCanonicalNav(
       if (url) urlByPageId.set(id, url)
     })
   )
+  for (const id of iconIds) storageIds.add(id)
   const urlByStorageId = new Map<Id<"_storage">, string>()
   await Promise.all(
     [...storageIds].map(async (id) => {
@@ -474,6 +502,15 @@ async function resolveCanonicalNav(
       if (url) urlByStorageId.set(id, url)
     })
   )
+  const icons = new Map<Id<"_storage">, Exclude<CanonicalResolvedNavItem["icon"], string | undefined>>()
+  await Promise.all([...iconIds].map(async (id) => {
+    const media = await iconMediaByStorageId(ctx, id, false)
+    if (!media) return
+    const url = urlByStorageId.get(id)
+    if (url) icons.set(id, { storageId: id, url, iconColour: media.iconColour })
+  }))
+  const icon = (value: LocaleNavItem["icon"]) =>
+    typeof value === "string" ? value : isUploadedIconValue(value) ? icons.get(value.storageId) : undefined
   const publicUrlByImageUrl = new Map<string, string>()
   await Promise.all(
     [...imageUrls].map(async (storedUrl) => {
@@ -515,6 +552,7 @@ async function resolveCanonicalNav(
           ...section,
           links: section.links.map((link) => ({
             ...link,
+            icon: icon(link.icon),
             target: target(link.target),
           })),
         }
@@ -549,6 +587,7 @@ async function resolveCanonicalNav(
 
   return localized.map((item) => ({
     ...item,
+    icon: icon(item.icon),
     target: item.target ? target(item.target) : undefined,
     panel: item.panel ? mapPanelSections(item.panel, sections) : undefined,
   }))

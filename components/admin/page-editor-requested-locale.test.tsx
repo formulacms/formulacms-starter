@@ -69,7 +69,7 @@ function mutation(name: string) {
   return fn
 }
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) =>
@@ -159,22 +159,9 @@ vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => null }))
 vi.mock("./page-editor/components/settings-panel", () => ({
   SettingsPanel: ({
     slug,
-    tags,
-    onTagsChange,
   }: Parameters<
     typeof import("./page-editor/components/settings-panel").SettingsPanel
-  >[0]) => (
-    <>
-      <span data-testid="address">{slug}</span>
-      <input
-        aria-label="Synthetic shared tags"
-        value={tags.join(",")}
-        onChange={(event) =>
-          onTagsChange(event.target.value ? event.target.value.split(",") : [])
-        }
-      />
-    </>
-  ),
+  >[0]) => <span data-testid="address">{slug}</span>,
 }))
 vi.mock("./page-editor/components/blocks-panel", () => ({
   BlocksPanel: () => null,
@@ -201,7 +188,7 @@ const source = {
   _id: "locale-page" as Id<"pages">, _creationTime: 1, pageType: "page",
   slug: "about", status: "draft", updatedAt: 100, createdAt: 100,
   content: { en: { title: "About", heading: headingDoc("About"), blocks: [] }, fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } },
-  tags: [], localizedSlugs: {}, createdBy: "owner-1",
+  localizedSlugs: {}, createdBy: "owner-1",
 } as Page
 const publication = {
   authority: "snapshot_active" as const, lifecycleGeneration: 3, sharedDraftGeneration: 4,
@@ -299,7 +286,7 @@ describe("requested editor locale", () => {
     mocks.siteConfig = undefined
     const germanPublication = {
       ...publication,
-      locales: ["en", "de"].map((locale) => ({ locale, draftGeneration: 2, publicGeneration: 1, releaseGeneration: 1 })),
+      locales: ["en", "de"].map((locale) => ({ locale, draftGeneration: 2, publicGeneration: locale === "en" ? 0 : 1, releaseGeneration: 1 })),
     }
     render(<PageEditor page={{ ...source, slug: "deutscher-name", content: { en: source.content!.en, de: { title: "Über uns", heading: headingDoc("Über uns"), blocks: [] } } } as Page}
       hasStaging={false} stagingUpdatedAt={undefined} publication={germanPublication} requestedLocale={requestedLocale} routeDefaultLocale="de" />)

@@ -80,28 +80,15 @@ describe("EM-1 optional Email family", () => {
     }
   )
 
-  test("Email off lists every dependant; all off in one review works", async () => {
+  test("Email off lists every cascaded dependant; all are stored off in one revision", async () => {
     const ids = ["email", "inbox", "form", "smtp", "resend"]
     const s = await site(ids)
-    const preview = await s.asOwner.query(api.cms.modules.preview, {
-      changes: [{ moduleId: "email", enabled: false }],
-    })
-    expect(
-      preview.blockers
-        .flatMap((b) =>
-          b.code === "DEPENDANT_ENABLED" ? [b.relatedModuleId] : []
-        )
-        .sort()
-    ).toEqual(["form", "inbox", "resend", "smtp"])
-    await expect(
-      toggle(s, [{ moduleId: "email", enabled: false }])
-    ).rejects.toThrow()
-    await expect(
-      toggle(
-        s,
-        ids.map((moduleId) => ({ moduleId, enabled: false }))
-      )
-    ).resolves.toMatchObject({ committed: true })
+    const preview = await s.asOwner.query(api.cms.modules.preview, { changes: [{ moduleId: "email", enabled: false }] })
+    expect(preview.blockers).toEqual([])
+    expect(preview.changes.filter((c) => c.cascadeFromModuleId === "email").map((c) => c.moduleId).sort()).toEqual(["form", "inbox", "resend", "smtp"])
+    await expect(toggle(s, [{ moduleId: "email", enabled: false }])).resolves.toMatchObject({ committed: true, configurationVersion: 2 })
+    expect(await s.t.run((ctx) => ctx.db.query("cmsModuleState").unique())).toMatchObject({ enabledModules: [], configurationVersion: 2 })
+    await expect(toggle(s, ids.map((moduleId) => ({ moduleId, enabled: false })))).resolves.toMatchObject({ committed: false, configurationVersion: 2 })
   })
 
   test("select refuses an off provider module; projection reports both module flags", async () => {
@@ -560,4 +547,31 @@ describe("EM-1 optional Email family", () => {
       provider: "console",
     })
   })
+})
+
+
+test("Email switch-off cascades atomically and keeps stored settings", async () => {
+  const s = await site(["email", "smtp", "resend", "inbox", "form"])
+  const stored = () => s.t.run(async (ctx) => ({ settings: await ctx.db.query("siteSettings").take(10), providers: await ctx.db.query("emailProviderState").take(10), messages: await ctx.db.query("formSubmissions").take(10) }))
+  const before = await stored()
+  const result = await toggle(s, [{ moduleId: "email", enabled: false }])
+  expect(result.changes.map((c) => c.moduleId).sort()).toEqual(["email", "form", "inbox", "resend", "smtp"])
+  expect(result.configurationVersion).toBe(2)
+  expect(await stored()).toEqual(before)
+  await toggle(s, [{ moduleId: "email", enabled: true }])
+  expect(await stored()).toEqual(before)
+  const state = await s.t.run((ctx) => ctx.db.query("cmsModuleState").unique())
+  expect(state!.enabledModules.map((m) => m.moduleId)).toEqual(["email"])
+})
+
+
+test("an explicit Email off / Form on contradiction writes nothing", async () => {
+  const s = await site(["email", "inbox", "form", "smtp", "resend"])
+  const rows = () => s.t.run(async (ctx) => ({ state: await ctx.db.query("cmsModuleState").collect(), provider: await ctx.db.query("emailProviderState").collect(), settings: await ctx.db.query("siteSettings").collect(), submissions: await ctx.db.query("formSubmissions").collect() }))
+  const before = await rows()
+  const changes = [{ moduleId: "email", enabled: false }, { moduleId: "form", enabled: true }]
+  const preview = await s.asOwner.query(api.cms.modules.preview, { changes })
+  expect(preview.blockers).toContainEqual({ code: "DEPENDENCY_NOT_LISTED", moduleId: "form", relatedModuleId: "email" })
+  await expect(toggle(s, changes)).rejects.toThrow("CMS_MODULE_TRANSITION_BLOCKED")
+  expect(await rows()).toEqual(before)
 })

@@ -20,7 +20,8 @@ import {
 } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import { useRouter } from "next/navigation"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
+import { formatLocalDate } from "@/lib/i18n/local-date-format"
 import { RotateCcw, Trash2 } from "lucide-react"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { toast } from "@/lib/toast"
@@ -458,7 +459,7 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
   const displayError = useCaughtError()
   const t = useTranslations("inventory.trash")
   const tContentType = useTranslations("sidebar.contentType")
-  const locale = useLocale()
+  const format = useFormatter()
   const router = useRouter()
   const convex = useConvex()
   const confirm = useConfirm()
@@ -815,7 +816,7 @@ function PagesTrash({ selected, setSelected }: SelectionProps) {
       const row = pageTitle(page, defaultLocale, t("untitled"))
       const changedAt = page.deletedAt ?? page.updatedAt
       const changedLabel = changedAt
-        ? new Date(changedAt).toLocaleDateString(locale)
+        ? formatLocalDate(format, changedAt)
         : "—"
       const typeKey = adminContentTypeSingularMessageKey(page.pageType)
       const typeLabel = typeKey
@@ -894,7 +895,7 @@ function ImagesTrash({ selected, setSelected }: SelectionProps) {
   const displayError = useCaughtError()
   const t = useTranslations("inventory.trash")
   const tBranding = useTranslations("settings.general.branding")
-  const locale = useLocale()
+  const format = useFormatter()
   const confirm = useConfirm()
   const names = useNames()
   const trashed = usePaginatedQuery(
@@ -1075,7 +1076,7 @@ function ImagesTrash({ selected, setSelected }: SelectionProps) {
         )}
         <span className="text-xs text-muted-foreground">
           {t("moved", {
-            date: new Date(image.deletedAt).toLocaleDateString(locale),
+            date: formatLocalDate(format, image.deletedAt),
           })}
         </span>
       </>

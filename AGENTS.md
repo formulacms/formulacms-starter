@@ -106,7 +106,7 @@ repair. `pnpm check:factories` checks both kinds and writes nothing.
 `pnpm build` runs it first, and `pnpm check:preflight` runs the same checks.
 Never edit a generated file by hand, and never delete or skip the check.
 
-The build checks only that the generated files match the manifests. It does not check a content type's fields and labels.
+The build checks definitions and generated files against the manifests, including stored field keys and routing. It does not check labels.
 `pnpm content-type:verify -- <type>` checks a type's fields and labels. Run it after any hand edit of `convex/lib/contentTypes/content-types.manifest.json`.
 
 ### Files that the release owns
@@ -127,6 +127,10 @@ The block and content-type registration files belong to your site. They are
 generated from `lib/blocks/blocks.manifest.json` and
 `convex/lib/contentTypes/content-types.manifest.json`, and they list your
 site's own block types and content types.
+
+Content-type outputs are six whole `*.generated.ts` files: the registry,
+page types, schema arms, input shapes, starter selection and renderers.
+The hand-written files import them and remain ordinary source files.
 
 - When the check reports a stale block registration file, run
   `pnpm blocks:sync`.

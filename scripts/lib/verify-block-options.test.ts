@@ -12,9 +12,9 @@ const BASE = {
 
 describe("parseVerifyBlockArgs", () => {
   test("keeps ordinary and release verification fidelity-strict", blockProfile([]), () => {
-    expect(parseVerifyBlockArgs(["hero-agency"])).toEqual({
+    expect(parseVerifyBlockArgs(["hero"])).toEqual({
       ...BASE,
-      requestedType: "hero-agency",
+      requestedType: "hero",
     })
     expect(parseVerifyBlockArgs(["--all-referenced"])).toEqual({
       ...BASE,
@@ -23,9 +23,9 @@ describe("parseVerifyBlockArgs", () => {
   })
 
   test("allows no-fidelity only for one generated block, never the release gate", blockProfile([]), () => {
-    expect(parseVerifyBlockArgs(["hero-agency", "--no-fidelity"])).toEqual({
+    expect(parseVerifyBlockArgs(["hero", "--no-fidelity"])).toEqual({
       ...BASE,
-      requestedType: "hero-agency",
+      requestedType: "hero",
       skipFidelity: true,
     })
     expect(() =>
@@ -46,10 +46,10 @@ describe("parseVerifyBlockArgs", () => {
 
   test("does not mistake the directory for a block name", blockProfile([]), () => {
     expect(
-      parseVerifyBlockArgs(["--candidates", "/tmp/run-a", "hero-agency"])
+      parseVerifyBlockArgs(["--candidates", "/tmp/run-a", "hero"])
     ).toEqual({
       ...BASE,
-      requestedType: "hero-agency",
+      requestedType: "hero",
       candidateDir: "/tmp/run-a",
     })
   })

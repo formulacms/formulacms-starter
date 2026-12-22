@@ -1,0 +1,4 @@
+export default function Choice({ show }: { show: boolean }) {
+  if (show) return <section>First</section>
+  return <section>Second</section>
+}

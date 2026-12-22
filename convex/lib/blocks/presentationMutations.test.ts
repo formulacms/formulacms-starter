@@ -14,14 +14,14 @@ import {
 let catalog: BlockPresentationCatalog
 beforeAll(async () => {
   const source = await readBlockPresentationCatalog()
-  const entry = source.entries.find((entry) => entry.type === "hero-with-image")!
+  const entry = source.entries.find((entry) => entry.type === "hero")!
   catalog = { ...source, entries: [...source.entries, { ...entry, id: "centered", label: "Test style" }] }
 })
 
 function block(
   presentationIdV1?: unknown,
   id = "hero-1",
-  type = "hero-with-image"
+  type = "hero"
 ) {
   return {
     id,
@@ -38,7 +38,7 @@ function centered(changes: Partial<BlockPresentationEntry>) {
   return {
     ...catalog,
     entries: catalog.entries.map((entry) =>
-      entry.type === "hero-with-image" && entry.id === "centered"
+      entry.type === "hero" && entry.id === "centered"
         ? { ...entry, ...changes }
         : entry
     ),
@@ -46,7 +46,7 @@ function centered(changes: Partial<BlockPresentationEntry>) {
 }
 
 describe("whole-content presentation mutation decisions", () => {
-  test("keeps legacy absence absent without modifying either bag", blockProfile(["hero-with-image"]), () => {
+  test("keeps legacy absence absent without modifying either bag", blockProfile(["hero"]), () => {
     const existingContent = content()
     const incoming = content({ ...block(), primary: { title: "Changed" } })
     const original = JSON.stringify([existingContent, incoming])
@@ -72,7 +72,7 @@ describe("whole-content presentation mutation decisions", () => {
   })
 
   test.each(["default", "centered"])(
-    "accepts new explicit %s only at the current source revision", blockProfile(["hero-with-image"]),
+    "accepts new explicit %s only at the current source revision", blockProfile(["hero"]),
     (id) => {
       for (const expectedPresentationCatalogRevision of [undefined, "stale"]) {
         expect(
@@ -94,7 +94,7 @@ describe("whole-content presentation mutation decisions", () => {
     }
   )
 
-  test("unchanged occurrence choice remains editable and reorderable without a revision", blockProfile(["hero-with-image"]), () => {
+  test("unchanged occurrence choice remains editable and reorderable without a revision", blockProfile(["hero"]), () => {
     const first = block("centered")
     const second = block("default", "hero-2")
     expect(
@@ -112,11 +112,11 @@ describe("whole-content presentation mutation decisions", () => {
 
   for (const profileRow of ["locale", "id", "type", "choice"]) {
     test.each([profileRow])(
-      "a changed %s cannot borrow retained assignment authority", blockProfile(profileRow === "type" ? ["hero-with-image", "hero-agency"] : ["hero-with-image"]),
+      "a changed %s cannot borrow retained assignment authority", blockProfile(profileRow === "type" ? ["hero", "rich-text"] : ["hero"]),
       (change) => {
         const incoming = block("centered")
         if (change === "id") incoming.id = "new-occurrence"
-        if (change === "type") incoming.type = "hero-agency"
+        if (change === "type") incoming.type = "rich-text"
         if (change === "choice") incoming.presentationIdV1 = "default"
         expect(
           decideBlockPresentationMutation(catalog, {
@@ -128,7 +128,7 @@ describe("whole-content presentation mutation decisions", () => {
     )
   }
 
-  test("a new explicit occurrence is new even when its Type and choice exist elsewhere", blockProfile(["hero-with-image"]), () => {
+  test("a new explicit occurrence is new even when its Type and choice exist elsewhere", blockProfile(["hero"]), () => {
     expect(
       decideBlockPresentationMutation(catalog, {
         existingContent: content(block("centered")),
@@ -143,7 +143,7 @@ describe("whole-content presentation mutation decisions", () => {
     })
   })
 
-  test("a changed choice or occurrence ID succeeds as a new assignment at the current revision", blockProfile(["hero-with-image"]), () => {
+  test("a changed choice or occurrence ID succeeds as a new assignment at the current revision", blockProfile(["hero"]), () => {
     for (const incoming of [block("default"), block("centered", "new-id")]) {
       expect(
         decideBlockPresentationMutation(catalog, {
@@ -180,7 +180,7 @@ describe("whole-content presentation mutation decisions", () => {
       retainedStatus: "fallback",
     },
   ])(
-    "retains $reason choices with qualified resolution but refuses new assignments", blockProfile(["hero-with-image"]),
+    "retains $reason choices with qualified resolution but refuses new assignments", blockProfile(["hero"]),
     ({ changes, reason, retainedStatus }) => {
       const current = centered(changes)
       const retained = content(block("centered"))
@@ -210,7 +210,7 @@ describe("whole-content presentation mutation decisions", () => {
     }
   )
 
-  test("retained unknown IDs remain stored with explicit default fallback, but cannot be assigned anew", blockProfile(["hero-with-image"]), () => {
+  test("retained unknown IDs remain stored with explicit default fallback, but cannot be assigned anew", blockProfile(["hero"]), () => {
     const retained = content(block("old-choice"))
     expect(
       decideBlockPresentationMutation(catalog, {
@@ -240,7 +240,7 @@ describe("whole-content presentation mutation decisions", () => {
   })
 
   test.each(["centered", "old-choice"])(
-    "trusted restore preserves historical %s without treating it as a new assignment", blockProfile(["hero-with-image"]),
+    "trusted restore preserves historical %s without treating it as a new assignment", blockProfile(["hero"]),
     (id) => {
       const historical = content(block(id))
       expect(
@@ -303,7 +303,7 @@ describe("whole-content presentation mutation decisions", () => {
     const absent = {
       ...catalog,
       installedTypes: catalog.installedTypes.filter(
-        (type) => type !== "hero-with-image"
+        (type) => type !== "hero"
       ),
     }
     for (const id of [undefined, "centered"]) {
@@ -330,11 +330,11 @@ describe("whole-content presentation mutation decisions", () => {
     }
   })
 
-  test("one unavailable fallback refuses the whole operation", blockProfile(["hero-with-image"]), () => {
+  test("one unavailable fallback refuses the whole operation", blockProfile(["hero"]), () => {
     const unavailable = {
       ...catalog,
       entries: catalog.entries.filter(
-        (entry) => !(entry.type === "hero-with-image" && entry.id === "default")
+        (entry) => !(entry.type === "hero" && entry.id === "default")
       ),
     }
     expect(
@@ -352,7 +352,7 @@ describe("whole-content presentation mutation decisions", () => {
     })
   })
 
-  test("removing explicit metadata is a default assignment requiring current revision while preserving absence", blockProfile(["hero-with-image"]), () => {
+  test("removing explicit metadata is a default assignment requiring current revision while preserving absence", blockProfile(["hero"]), () => {
     const incoming = content()
     expect(
       decideBlockPresentationMutation(catalog, {
@@ -388,7 +388,7 @@ describe("whole-content presentation mutation decisions", () => {
       const current = {
         ...catalog,
         entries: catalog.entries.map((entry) =>
-          entry.type === "hero-with-image" && entry.id === "default"
+          entry.type === "hero" && entry.id === "default"
             ? { ...entry, ...changes }
             : entry
         ),
@@ -407,7 +407,7 @@ describe("whole-content presentation mutation decisions", () => {
 describe("copy presentation normalization", () => {
   test(
     "a saved retired Hero choice stays editable against the live catalog",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async () => {
       const live = await readBlockPresentationCatalog()
       const source = content(block("centered"))
@@ -429,7 +429,7 @@ describe("copy presentation normalization", () => {
   )
   test(
     "strips a well-formed missing choice only from the new copy",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async () => {
       const live = await readBlockPresentationCatalog()
       const source = block("centered")
@@ -442,7 +442,7 @@ describe("copy presentation normalization", () => {
   )
   test.each(["", 42, null, "default\n"])(
     "leaves malformed choice %j for admission to refuse",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     (id) => {
       const copy = copyBlockWithAvailablePresentation(block(id), catalog)
       expect(copy.presentationIdV1).toBe(id)
@@ -453,7 +453,7 @@ describe("copy presentation normalization", () => {
   )
   test(
     "keeps catalog membership scoped to type and refuses archived assignments",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     () => {
       const archived = centered({ state: "archived" })
       const copy = copyBlockWithAvailablePresentation(
@@ -469,7 +469,7 @@ describe("copy presentation normalization", () => {
       ).toMatchObject({ status: "refused", reason: "presentation-archived" })
       expect(
         copyBlockWithAvailablePresentation(
-          block("centered", "other", "rich-text-body"),
+          block("centered", "other", "rich-text"),
           catalog
         )
       ).not.toHaveProperty("presentationIdV1")

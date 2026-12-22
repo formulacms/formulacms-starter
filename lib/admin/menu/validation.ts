@@ -8,7 +8,11 @@ import {
 } from "@/convex/lib/menu"
 import { menuTextLeaves } from "@/convex/lib/menu/canonical"
 import { isSameSiteMenuAddress } from "@/convex/lib/menu/validate"
-import { hasUnsafeUrlCharacters, isContactHref } from "@/convex/lib/linkSchemes"
+import {
+  hasUnsafeUrlCharacters,
+  isContactHref,
+  isHttpSchemeWithoutSlashes,
+} from "@/convex/lib/linkSchemes"
 import { guardOutboundUrl, OutboundUrlError } from "@/convex/lib/urlGuard"
 
 export type TargetIntent = Target["type"] | "none"
@@ -53,7 +57,7 @@ export function targetError(target: Target | undefined, intent?: TargetIntent, s
     try {
       if (!isSameSiteMenuAddress(url, siteUrl)) guardOutboundUrl(url)
       // URL parsing can silently remove controls or encode internal spaces.
-      if (hasUnsafeUrlCharacters(url) || /\s/.test(url)) return "url"
+      if (hasUnsafeUrlCharacters(url) || /\s/.test(url) || isHttpSchemeWithoutSlashes(url)) return "url"
     } catch (error) {
       if (error instanceof OutboundUrlError) return "url"
       throw error

@@ -43,12 +43,13 @@ const answerDoc = JSON.stringify({
   ],
 })
 
-const testimonial: AdminContentType = {
-  type: "testimonial",
-  singular: "Testimonial",
-  plural: "Testimonials",
-  routable: false,
-  dictionaryKey: "testimonial",
+// The fields come from `descriptorOverride`; the type only names the panel.
+const formType: AdminContentType = {
+  type: "page",
+  singular: "Page",
+  plural: "Pages",
+  routable: true,
+  dictionaryKey: "page",
 }
 
 function deferred<T>() {
@@ -75,7 +76,7 @@ function Host({
   })
   return (
     <ContentTypeFieldsPanel
-      contentType={testimonial}
+      contentType={formType}
       sharedValues={{}}
       localizedValues={localized}
       onSharedChange={() => {}}
@@ -170,7 +171,7 @@ function LocaleHost({
         Switch to French
       </button>
       <ContentTypeFieldsPanel
-        contentType={testimonial}
+        contentType={formType}
         sharedValues={{}}
         localizedValues={localized}
         onSharedChange={() => {}}
@@ -252,7 +253,7 @@ function StoryHost({
   })
   return (
     <ContentTypeFieldsPanel
-      contentType={testimonial}
+      contentType={formType}
       sharedValues={{}}
       localizedValues={localized}
       onSharedChange={() => {}}
@@ -325,7 +326,7 @@ function NotesHost({
   })
   return (
     <ContentTypeFieldsPanel
-      contentType={testimonial}
+      contentType={formType}
       sharedValues={{}}
       localizedValues={localized}
       onSharedChange={() => {}}

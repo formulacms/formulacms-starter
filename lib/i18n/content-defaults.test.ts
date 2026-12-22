@@ -1,14 +1,13 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import { createTranslator } from "next-intl"
 import { getContentDefault, type ContentDefaultKey } from "./content-defaults"
-import { formatMediaBytes, formatScheduleTime } from "./admin-format"
+import { formatMediaBytes } from "./admin-format"
 
 const keys: ContentDefaultKey[] = [
   "button",
   "menuItem",
-  "recentPosts",
   "seeAll",
   "importedPage",
   "recoveredDraft",
@@ -51,30 +50,7 @@ for (const [locale, messages] of [
         )
       }
     )
-    it("formats scheduled date in the browser zone with no zone suffix", () => {
-      vi.stubEnv("TZ", "America/Los_Angeles")
-      try {
-        const at = Date.UTC(2026, 8, 30, 18, 5)
-        const expected = new Date(at).toLocaleString(locale, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-          timeZone: "America/Los_Angeles",
-        })
-        const format = vi.spyOn(Date.prototype, "toLocaleString")
-        expect(formatScheduleTime(locale, at)).toBe(expected)
-        expect(format).toHaveBeenLastCalledWith(locale, {
-          month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-        })
-        format.mockRestore()
-      } finally {
-        vi.unstubAllEnvs()
-      }
-    })
-    it("omits absent schedule times", () => {
-      expect(formatScheduleTime(locale)).toBe("")
-    })
+
   })
 }
 it("uses English fallback only for unsupported content locales", () => {

@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
+import { useLocale } from "next-intl"
 import { SOURCE_IMAGE_UPDATED_EVENT } from "@/components/admin/blocks/block-sim-events"
 import type { ThumbnailVariant } from "@/lib/blocks/thumbnails"
 import { Button } from "@/components/ui/button"
@@ -17,7 +18,6 @@ import { cn } from "@/lib/utils"
 import {
   resolveCanvasScale,
   type CanvasScale,
-  type ScaleMode,
 } from "./canvas-scale"
 import {
   clampWipePct,
@@ -34,9 +34,9 @@ import {
   type Registration,
 } from "./registration"
 import type { SimFrameBridge } from "./sim-frame-bridge"
+import type { EmptyLook } from "@/lib/blocks/empty-looks"
 import { BlockPreview } from "./block-preview"
 import {
-  BLOCK_PREVIEW_WIDTHS,
   type BlockPreviewFrame,
   type BlockPreviewView,
 } from "./block-preview-frame"
@@ -70,11 +70,13 @@ export function BlockCanvas({
   onViewChange,
   onFrameChange,
   onFrameBridge,
-  mode,
   showSource,
   onScaleChange,
-  pageOpening,
   caption,
+  look,
+  locale = "en",
+  previewTheme,
+  editingEnabled = true,
 }: {
   type: string
   selectedPath?: string | null
@@ -85,12 +87,16 @@ export function BlockCanvas({
   onViewChange: (view: BlockPreviewView) => void
   onFrameChange: (frame: BlockPreviewFrame) => void
   onFrameBridge?: (bridge: SimFrameBridge | null) => void
-  mode: ScaleMode
   showSource: boolean
   onScaleChange: (scale: CanvasScale) => void
-  pageOpening?: boolean
   caption?: ReactNode
+  /** Render the block in one of its empty looks instead of its sample. */
+  locale?: string
+  previewTheme?: "light" | "dark"
+  editingEnabled?: boolean
+  look?: EmptyLook
 }) {
+  const fr = useLocale() === "fr"
   const renderRef = useRef<HTMLDivElement>(null)
   const availableWidth = useElementWidth(renderRef, 0)
   const storageKey = registrationKey(type, view)
@@ -124,12 +130,11 @@ export function BlockCanvas({
       )
   }, [storageKey])
 
-  const frameWidth = BLOCK_PREVIEW_WIDTHS[view]
+  const frameWidth = frame.width
   const resolution = resolveCanvasScale({
     availableWidth,
     frameWidth,
-    mode,
-  })
+    })
   const { scale, effective, clipped } = resolution
   const reportScaleChange = useEffectEvent(onScaleChange)
 
@@ -204,10 +209,10 @@ export function BlockCanvas({
 
       {alignmentPreview && (
         <p className="text-xs font-medium text-muted-foreground">
-          Alignment preview · {registration.aligned ? "Aligned" : "Unaligned"}
+          {fr ? "Aperçu de l’alignement" : "Alignment preview"} · {registration.aligned ? (fr ? "Aligné" : "Aligned") : (fr ? "Non aligné" : "Unaligned")}
           {registration.aligned
-            ? " — comparison modes are available."
-            : " — adjust the reference, then mark it aligned to unlock comparison modes."}
+            ? (fr ? " — les modes de comparaison sont disponibles." : " — comparison modes are available.")
+            : (fr ? " — ajustez le modèle de référence, puis confirmez l’alignement pour activer les modes de comparaison." : " — adjust the reference, then mark it aligned to unlock comparison modes.")}
         </p>
       )}
 
@@ -231,7 +236,7 @@ export function BlockCanvas({
             }}
           >
             <div
-              className="relative overflow-hidden rounded-md border bg-background shadow-sm"
+              className="relative overflow-hidden rounded-md border bg-gray-600 shadow-sm"
               style={{
                 width: frameWidth,
                 height: frame.height,
@@ -245,12 +250,16 @@ export function BlockCanvas({
                   type={type}
                   selectedPath={selectedPath}
                   view={view}
+                  frameWidth={frameWidth}
                   onViewChange={onViewChange}
                   onFrameChange={onFrameChange}
                   onFrameBridge={onFrameBridge}
                   showTabs={false}
-                  showOpeningControl={false}
-                  pageOpening={pageOpening}
+                  look={look}
+                  locale={locale}
+                  previewTheme={previewTheme}
+                  editingEnabled={editingEnabled}
+                  editorCanvas
                 />
               </div>
               {layerStyles && sourceUrl && (
@@ -334,6 +343,7 @@ function CompareControls({
   onWipePctChange: (percentage: number) => void
   onFlipHeldChange: (held: boolean) => void
 }) {
+  const fr = useLocale() === "fr"
   function updateNumber(field: "scale" | "offsetX" | "offsetY", value: number) {
     if (Number.isFinite(value)) onRegistrationChange({ [field]: value })
   }
@@ -342,9 +352,9 @@ function CompareControls({
     <div className="space-y-3 rounded-lg border bg-background p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-medium">Compare with reference</p>
+          <p className="text-sm font-medium">{fr ? "Comparer avec le modèle de référence" : "Compare with reference"}</p>
           <p className="text-xs text-muted-foreground">
-            Align the reference before using a shared view.
+            {fr ? "Alignez le modèle de référence avant d’utiliser une vue commune." : "Align the reference before using a shared view."}
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -356,11 +366,11 @@ function CompareControls({
             aria-pressed={alignmentPreview}
             onClick={onAlignmentPreview}
           >
-            Alignment preview
+            {fr ? "Aperçu de l’alignement" : "Alignment preview"}
           </Button>
           <div
             role="group"
-            aria-label="Comparison mode"
+            aria-label={fr ? "Mode de comparaison" : "Comparison mode"}
             className="flex flex-wrap gap-1.5"
           >
             {COMPARE_MODES.map((option) => {
@@ -375,11 +385,11 @@ function CompareControls({
                   variant={compareMode === option.value ? "default" : "outline"}
                   size="sm"
                   disabled={!available}
-                  title={available ? undefined : "Align the reference first"}
+                  title={available ? undefined : (fr ? "Alignez d’abord le modèle de référence" : "Align the reference first")}
                   aria-pressed={compareMode === option.value}
                   onClick={() => onCompareModeChange(option.value)}
                 >
-                  {option.label}
+                  {fr ? ({side: "Côte à côte", overlay: "Superposition", wipe: "Séparateur", flip: "Bascule"})[option.value] : option.label}
                 </Button>
               )
             })}
@@ -392,7 +402,7 @@ function CompareControls({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <Label htmlFor={`${type}-${view}-reference-scale`}>
-                Reference scale
+                {fr ? "Échelle du modèle de référence" : "Reference scale"}
               </Label>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {Math.round(registration.scale * 100)}%
@@ -413,7 +423,7 @@ function CompareControls({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={`${type}-${view}-reference-x`}>
-              Left / right (X)
+              {fr ? "Gauche / droite (X)" : "Left / right (X)"}
             </Label>
             <Input
               id={`${type}-${view}-reference-x`}
@@ -426,7 +436,7 @@ function CompareControls({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor={`${type}-${view}-reference-y`}>Up / down (Y)</Label>
+            <Label htmlFor={`${type}-${view}-reference-y`}>{fr ? "Haut / bas (Y)" : "Up / down (Y)"}</Label>
             <Input
               id={`${type}-${view}-reference-y`}
               type="number"
@@ -444,7 +454,7 @@ function CompareControls({
               size="sm"
               onClick={() => onRegistrationChange({ ...UNALIGNED })}
             >
-              Reset
+              {fr ? "Réinitialiser" : "Reset"}
             </Button>
             <Button
               type="button"
@@ -455,13 +465,13 @@ function CompareControls({
                 onRegistrationChange({ aligned: !registration.aligned })
               }
             >
-              {registration.aligned ? "Aligned ✓" : "Mark aligned"}
+              {registration.aligned ? (fr ? "Aligné ✓" : "Aligned ✓") : (fr ? "Confirmer l’alignement" : "Mark aligned")}
             </Button>
           </div>
         </div>
       ) : (
         <p className="border-t pt-3 text-xs text-muted-foreground">
-          Add a reference image in the pane below to align shared views.
+          {fr ? "Ajoutez un modèle de référence ci-dessous pour aligner les vues communes." : "Add a reference image in the pane below to align shared views."}
         </p>
       )}
 
@@ -469,7 +479,7 @@ function CompareControls({
         <div className="space-y-1.5 border-t pt-3">
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor={`${type}-${view}-source-opacity`}>
-              Reference opacity
+              {fr ? "Opacité du modèle de référence" : "Reference opacity"}
             </Label>
             <span className="text-xs text-muted-foreground tabular-nums">
               {Math.round(sourceOpacity * 100)}%
@@ -494,7 +504,7 @@ function CompareControls({
         <div className="space-y-1.5 border-t pt-3">
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor={`${type}-${view}-wipe-position`}>
-              Wipe divider
+              {fr ? "Position du séparateur" : "Wipe divider"}
             </Label>
             <span className="text-xs text-muted-foreground tabular-nums">
               {Math.round(wipePct)}%
@@ -531,7 +541,7 @@ function CompareControls({
             onKeyUp={() => onFlipHeldChange(false)}
             onBlur={() => onFlipHeldChange(false)}
           >
-            Hold to show reference
+            {fr ? "Maintenir pour afficher le modèle de référence" : "Hold to show reference"}
           </Button>
         </div>
       )}

@@ -1,3 +1,6 @@
+import { createFormatter } from "next-intl"
+import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
+import { formatRetirementDate } from "@/lib/i18n/local-date-format"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { getFunctionName, type FunctionReturnType } from "convex/server"
@@ -12,7 +15,7 @@ import { ADMIN_AI_SETTINGS_SERVER_BINDING } from "@/components/admin/contributio
 import { SettingsAiScreen, statusWord, type LocalToolStatus } from "./ai-settings-screen"
 
 const mocks = vi.hoisted(() => ({
-  gate: "on", status: undefined as unknown, creator: undefined as unknown, save: vi.fn(), saveCreator: vi.fn(), refreshLists: vi.fn(), validate: vi.fn(), checkLocal: vi.fn(), models: undefined as unknown, success: vi.fn(), refresh: vi.fn(), error: vi.fn(), info: vi.fn(), replace: vi.fn(), failStatus: false,
+  gate: "on", status: undefined as unknown, creator: undefined as unknown, save: vi.fn(), saveCreator: vi.fn(), refreshLists: vi.fn(), validate: vi.fn(), checkLocal: vi.fn(), models: undefined as unknown, success: vi.fn(), refresh: vi.fn(), error: vi.fn(), info: vi.fn(), replace: vi.fn(), failStatus: false, failModels: false, failCreator: false, pendingStatus: false, pendingCreator: false,
   queries: [] as [string, unknown][],
   urlListeners: new Set<() => void>(),
 }))
@@ -34,7 +37,7 @@ vi.mock("next/navigation", async () => {
   }
 })
 vi.mock("./contributions/ai-settings.actions", () => ({ checkLocalToolConnection: mocks.checkLocal }))
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: (reference: Parameters<typeof getFunctionName>[0]) => {
     expect(getFunctionName(reference)).toBe("cms/aiConnections:validateProductionConnection")
     return mocks.validate
@@ -43,15 +46,19 @@ vi.mock("convex/react", () => ({
     if (args === "skip") return undefined
     const name = getFunctionName(reference)
     mocks.queries.push([name, args])
-    if (name === "cms/aiSettings:blockCreator") return args === "skip" ? undefined : mocks.creator
+    if (name === "cms/aiSettings:blockCreator") {
+      if (mocks.failCreator) throw new Error("Block creator unavailable")
+      return args === "skip" || mocks.pendingCreator ? undefined : mocks.creator
+    }
     if (name === "cms/aiSettings:providerModels") {
       const { provider } = args as { provider: Assistant["provider"] }
+      if (mocks.failModels) throw new Error("Model list unavailable")
       if ((mocks.models as unknown) === "loading") return undefined
       return providerModelRows(provider)
     }
     expect(name).toBe("cms/aiSettings:status")
     if (mocks.failStatus) throw new Error("Status unavailable")
-    return mocks.status
+    return mocks.pendingStatus ? undefined : mocks.status
   },
   useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
     const name = getFunctionName(reference)
@@ -62,6 +69,11 @@ vi.mock("convex/react", () => ({
   },
 }))
 vi.mock("sonner", () => ({ toast: { success: mocks.success, error: mocks.error, info: mocks.info, dismiss: vi.fn() } }))
+
+const PAGE_CREATOR_OFFERS = {
+  "en": "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates, people, quotes or facts. If the brief does not give a fact (an address, a time, a price, a name), leave it out of the text rather than guess it; never write a placeholder or token for it.",
+  "fr": "Vous écrivez des pages web claires et chaleureuses. Phrases courtes, mots simples. Suivez le ton de la marque. N’inventez jamais de prix, de dates, de personnes, de citations ni de faits. Si le brief ne donne pas un fait (une adresse, une heure, un prix, un nom), omettez-le du texte plutôt que de le deviner ; n’écrivez jamais de texte de remplacement ni de jeton à sa place."
+} as const
 
 type Status = NonNullable<FunctionReturnType<typeof api.cms.aiSettings.status>>
 type Assistant = Status["assistants"][number]
@@ -147,7 +159,7 @@ function assistant(id: Assistant["id"] = "pageCreator") { return status().assist
 /** Renders the page; `local: false` renders the production body. */
 async function mount(locale: "en" | "fr" = "en", { local = true } = {}) {
   const page = local ? await AiSettingsPage() : await ADMIN_AI_SETTINGS_SERVER_BINDING!.renderSettingsPage({ isLocal: false })
-  return render(<NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}>{page}</NextIntlClientProvider>)
+  return render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}>{page}</NextIntlClientProvider>)
 }
 /** Opens a tab from the AI rail, in the browser only. */
 function openTab(tab: string) {
@@ -186,6 +198,10 @@ beforeEach(() => {
   setLocalKeys({ anthropic: true })
   mocks.gate = "on"
   mocks.failStatus = false
+  mocks.failModels = false
+  mocks.failCreator = false
+  mocks.pendingStatus = false
+  mocks.pendingCreator = false
   mocks.status = fixture()
   mocks.creator = creatorFixture()
   mocks.queries = []
@@ -294,7 +310,7 @@ test.each(["pageCreator", "translation", "help"] as const)("saved %s choice surv
   const choice = { model: tuple.model, name: "Gemini 3 Flash Preview", efforts: ["low", "medium", "high"] as Assistant["choices"]["openrouter"][number]["efforts"], providerDefault: "medium" as const }
   saved.choices.openrouter = [choice]
   saved.effectiveName = choice.name
-  const page = () => <NextIntlClientProvider locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="test-site" /></NextIntlClientProvider>
+  const page = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="test-site" /></NextIntlClientProvider>
   const view = render(page())
   // Instructions are the only edit. A catalog transition must not freeze or
   // submit an app-selected default along with them.
@@ -357,7 +373,7 @@ test("Translation offers model effort and unavailable Translation is hidden", as
   expect(effort("translation")).toBeEnabled()
   expect(effort("translation")).toHaveTextContent("High")
   assistant("translation").available = false
-  mounted.rerender(<NextIntlClientProvider locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
   expect(screen.queryByTestId("assistant-translation")).not.toBeInTheDocument()
 })
 
@@ -490,15 +506,152 @@ test("live site with no key: Provider stays available while Model is disabled", 
   expect(within(screen.getByTestId("assistant-reason-pageCreator")).getByRole("link")).toHaveAttribute("href", "?tab=anthropic-api")
 })
 
-test("instructions save and Reset clears the custom instructions", async () => {
+test("Reset fills current mother instructions and saves only on Save", async () => {
   assistant().instructions = "Custom directions"
   await mount()
   expect(writing().getByLabelText("Instructions")).toHaveValue("Custom directions")
   fireEvent.click(writing().getByRole("button", { name: "Reset to default" }))
-  expect(writing().getByRole("textbox")).toHaveValue(en.settings.aiScreen.tasks.pageCreator.prompt)
+  expect(writing().getByRole("textbox")).toHaveValue(PAGE_CREATOR_OFFERS.en)
   expect(writing().queryByRole("button", { name: "Reset to default" })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ id: "pageCreator" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ id: "pageCreator", instructions: PAGE_CREATOR_OFFERS.en }))
+})
+
+// B162 review 1, P3 and the guard over the AI readers: a read that fails
+// after a success keeps the screen and the owner's unsaved instructions, and
+// shows the local error with Try again.
+test.each(["failStatus", "failModels", "failCreator"] as const)("B162 %s after a success keeps the unsaved instructions and offers Try again", async (flag) => {
+  await mount()
+  fireEvent.change(writing().getByRole("textbox"), { target: { value: "Unsaved instructions" } })
+  expect(screen.queryByText(en.inventory.adminError.partFailed)).not.toBeInTheDocument()
+  mocks[flag] = true
+  fireEvent.change(writing().getByRole("textbox"), { target: { value: "Unsaved instructions, still typing" } })
+  expect(writing().getByRole("textbox")).toHaveValue("Unsaved instructions, still typing")
+  expect(screen.getByText(en.inventory.adminError.partFailed).closest("[role=alert]")).not.toBeNull()
+  expect(screen.getByText(en.inventory.adminError.changesSafe)).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: en.inventory.adminError.retry })).toBeInTheDocument()
+})
+
+// B162 fix round 2 (F2): a status read that fails at first load keeps the
+// screen's heading and subtitle, as Settings › General does.
+test.each(["en", "fr"] as const)("B162 %s: a failed first status read keeps the AI heading above the local error", async (locale) => {
+  const messages = locale === "en" ? en : fr
+  mocks.failStatus = true
+  await mount(locale)
+  expect(screen.getByRole("heading", { level: 1, name: messages.settings.aiScreen.title })).toBeInTheDocument()
+  expect(screen.getByText(messages.settings.aiScreen.description)).toBeInTheDocument()
+  expect(screen.getByText(messages.inventory.adminError.partFailed).closest("[role=alert]")).not.toBeNull()
+  expect(screen.getByRole("button", { name: messages.inventory.adminError.retry })).toBeInTheDocument()
+})
+
+// B162 fix round 2 (F9): the whole error layout leaves while the status read
+// runs again; focus stays in the page and lands on the recovered screen.
+test("B162 Try again on a failed first status read keeps focus out of <body>", async () => {
+  mocks.failStatus = true
+  await mount()
+  const retry = screen.getByRole("button", { name: en.inventory.adminError.retry })
+  retry.focus()
+  mocks.failStatus = false
+  await act(async () => {
+    fireEvent.click(retry)
+  })
+  const heading = await screen.findByRole("heading", { level: 1, name: en.settings.aiScreen.title })
+  expect(screen.queryByText(en.inventory.adminError.partFailed)).not.toBeInTheDocument()
+  expect(document.activeElement).not.toBe(document.body)
+  expect(document.activeElement).toContainElement(heading)
+})
+
+// B162 fix round 3 (F10, WCAG 2.2 SC 2.4.3): Try again from the keyboard on a
+// status read that never succeeded. While the read runs again (one render
+// with "skip", then pending) the heading and the error frame stay; when it
+// fails again, the same Try again keeps focus (round 5), so the next Enter works.
+test.each(["en", "fr"] as const)("B162 %s: a failed Try again from the keyboard keeps the same Try again focused and the heading", async (locale) => {
+  const messages = locale === "en" ? en : fr
+  const heading = () => screen.getByRole("heading", { level: 1, name: messages.settings.aiScreen.title })
+  const retry = () => screen.getByRole("button", { name: messages.inventory.adminError.retry })
+  mocks.failStatus = true
+  await mount(locale)
+  const button = retry()
+  button.focus()
+  expect(document.activeElement).toBe(button)
+  mocks.failStatus = false
+  mocks.pendingStatus = true
+  // A keyboard press on a button: keydown, then the click it activates.
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" })
+    fireEvent.click(document.activeElement!)
+  })
+  expect(heading()).toBeInTheDocument()
+  expect(retry()).toBe(button)
+  expect(document.activeElement).toBe(button)
+  // The read fails again; the Convex client renders the screen again.
+  mocks.pendingStatus = false
+  mocks.failStatus = true
+  await act(async () => {
+    window.history.pushState(null, "", "/admin/settings/ai?read=again")
+  })
+  expect(heading()).toBeInTheDocument()
+  expect(retry()).toBe(button)
+  expect(document.activeElement).toBe(button)
+})
+
+// The same, when the read fails again at once (as on a live deployment, in
+// the same task as the press), for the status and the Block creator reads.
+test.each(["failStatus", "failCreator"] as const)("B162 %s: a Try again from the keyboard that fails again at once keeps the same Try again focused", async (flag) => {
+  const retry = () => screen.getByRole("button", { name: en.inventory.adminError.retry })
+  mocks[flag] = true
+  await mount()
+  const button = retry()
+  button.focus()
+  expect(document.activeElement).toBe(button)
+  fireEvent.keyDown(document.activeElement!, { key: "Enter" })
+  fireEvent.click(document.activeElement!)
+  await act(async () => {})
+  expect(screen.getByRole("heading", { level: 1, name: en.settings.aiScreen.title })).toBeInTheDocument()
+  expect(retry()).toBe(button)
+  expect(document.activeElement).toBe(button)
+})
+
+// The same class for a Block creator read that failed at first load: while
+// Try again runs, the screen and its cards stay.
+test("B162 a Block creator Try again keeps the screen and the same focused Try again while it runs", async () => {
+  const retry = () => screen.getByRole("button", { name: en.inventory.adminError.retry })
+  mocks.failCreator = true
+  await mount()
+  const button = retry()
+  button.focus()
+  mocks.failCreator = false
+  mocks.pendingCreator = true
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" })
+    fireEvent.click(document.activeElement!)
+  })
+  expect(screen.getByRole("heading", { level: 1, name: en.settings.aiScreen.title })).toBeInTheDocument()
+  expect(writing().getByRole("textbox")).toBeInTheDocument()
+  expect(retry()).toBe(button)
+  mocks.pendingCreator = false
+  mocks.failCreator = true
+  await act(async () => {
+    window.history.pushState(null, "", "/admin/settings/ai?read=again")
+  })
+  expect(retry()).toBe(button)
+  expect(document.activeElement).toBe(button)
+})
+
+// B162: a Block creator or model list read that fails at first load shows
+// the screen with the local error; Save never writes a Block creator choice
+// it could not read.
+test.each(["failModels", "failCreator"] as const)("B162 %s at first load shows the screen and the local error; Save writes no Block creator", async (flag) => {
+  mocks[flag] = true
+  await mount()
+  expect(writing().getByRole("textbox")).toBeInTheDocument()
+  expect(screen.getByText(en.inventory.adminError.partFailed).closest("[role=alert]")).not.toBeNull()
+  expect(screen.getByRole("button", { name: en.inventory.adminError.retry })).toBeInTheDocument()
+  if (flag === "failCreator") expect(screen.queryByTestId("assistant-blockCreator")).not.toBeInTheDocument()
+  fireEvent.change(writing().getByRole("textbox"), { target: { value: "Unsaved instructions" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  expect(mocks.saveCreator).not.toHaveBeenCalled()
 })
 
 test("save refusal names the exact Save action and preserves edits", async () => {
@@ -516,7 +669,7 @@ test.each(["en", "fr"] as const)("AI off in %s: only the off line with its Modul
   expect(screen.getByTestId("assistants")).toBeInTheDocument()
   mocks.gate = "off"
   mocks.queries = []
-  mounted.rerender(<NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}>{await AiSettingsPage()}</NextIntlClientProvider>)
   expect(screen.getByTestId("ai-off")).toHaveTextContent(locale === "en" ? "AI is off. Turn it on in Modules." : "L’IA est désactivée. Activez-la dans Modules.")
   expect(screen.getByRole("link", { name: "Modules" })).toHaveAttribute("href", "/admin/settings/modules")
   expect(screen.queryByTestId("assistants")).not.toBeInTheDocument()
@@ -530,11 +683,11 @@ test("needs_setup renders the screen; gate loading and error hide it", async () 
   const mounted = await mount()
   expect(screen.getByTestId("assistants")).toBeInTheDocument()
   mocks.gate = "loading"
-  mounted.rerender(<NextIntlClientProvider locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
   expect(screen.queryByTestId("assistants")).not.toBeInTheDocument()
   mocks.gate = "error"
   const report = vi.spyOn(console, "error").mockImplementation(() => {})
-  mounted.rerender(<NextIntlClientProvider locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
   expect(screen.getByRole("alert")).toHaveTextContent("AI settings couldn't load")
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument()
   report.mockRestore()
@@ -664,7 +817,7 @@ test.each((["en", "fr"] as const).flatMap((locale) => (["anthropic", "openai", "
   const localKeys = { anthropic: false, openai: false, openrouter: false }
   // Render the same client tree again to deliver the next useQuery result.
   // Never call the server page/loader, refresh the router or remount the screen.
-  const client = () => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localKeys={localKeys} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localKeys={localKeys} siteFolder="/site" /></NextIntlClientProvider>
   const mounted = render(client())
   for (const id of ["pageCreator", "translation", "help"]) expect(screen.getByTestId(`assistant-status-${id}`)).toHaveAttribute("data-word", "notSetUp")
   const draft = within(screen.getByTestId("assistant-pageCreator")).getByRole("textbox")
@@ -715,7 +868,7 @@ test.each(["en", "fr"] as const)("%s: a connected OpenRouter key with no catalog
     item.defaults.openrouter = null
   }
   status().connections.find((connection) => connection.provider === "openrouter")!.state = "missing"
-  const client = () => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
   const mounted = render(client())
   for (const id of ["pageCreator", "translation", "help"]) expect(screen.getByTestId(`assistant-status-${id}`)).toHaveAttribute("data-word", "notSetUp")
   const connected = structuredClone(status())
@@ -775,7 +928,7 @@ test("model picker Refresh targets its provider and acknowledges a successful li
     openai: { status: "success", lastSuccessAt: Date.now() - 60_000, keyRefused: false },
   }
   const mounted = await mount()
-  const rerender = async () => mounted.rerender(<NextIntlClientProvider locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  const rerender = async () => mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
   fireEvent.click(writing().getByRole("button", { name: /^Page creator Model(: |$)/ }))
   expect(await screen.findByTestId("lists-updated")).toHaveTextContent(/Lists updated .*2020.* · Refresh/)
   mocks.refreshLists.mockRejectedValueOnce(new ConvexError({ kind: "RateLimited", name: "modelCatalogRefresh", retryAfter: 1000 }))
@@ -810,7 +963,7 @@ test("Block creator is absent and its query skipped outside local development", 
 })
 
 test("Block creator is absent when the page passes no local keys", async () => {
-  render(<NextIntlClientProvider locale="en" messages={en}>{await ADMIN_AI_SETTINGS_SERVER_BINDING!.renderSettingsPage({ isLocal: true })}</NextIntlClientProvider>)
+  render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await ADMIN_AI_SETTINGS_SERVER_BINDING!.renderSettingsPage({ isLocal: true })}</NextIntlClientProvider>)
   expect(screen.getByTestId("assistants")).toBeInTheDocument()
   expect(screen.queryByTestId("assistant-blockCreator")).not.toBeInTheDocument()
   expect(mocks.queries.filter(([name]) => name === "cms/aiSettings:blockCreator").every(([, args]) => args === "skip")).toBe(true)
@@ -914,7 +1067,42 @@ test("Block creator keeps a saved choice and Reset clears saved instructions", a
   // Empty means no instructions: no greyed sentence that is never sent.
   expect(creator().getByRole("textbox")).not.toHaveAttribute("placeholder")
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
-  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith({}))
+  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith({ instructions: "" }))
+})
+
+// L3a: the writer replaces the assistant object, so omitted notes are not a patch.
+test.each((["en", "fr"] as const).flatMap(locale =>
+  (["model", "effort"] as const).flatMap(edit =>
+    [undefined, "", "Keep owner notes"].map(instructions => ({ locale, edit, instructions })))))
+("creator draft presence $locale $edit keeps saved instructions ($instructions)", async ({ locale, edit, instructions }) => {
+  const data = { ...creatorFixture(), instructions }
+  mocks.creator = data
+  mocks.saveCreator.mockImplementation(async (args: { tuple?: Creator["tuple"]; instructions?: string }) => {
+    mocks.creator = { ...data, tuple: args.tuple ?? data.tuple, instructions: args.instructions }
+  })
+  await mount(locale)
+  const words = (locale === "fr" ? fr : en).settings.aiScreen
+  if (edit === "model") {
+    fireEvent.click(creator().getByRole("button", { name: new RegExp(`^${words.blockCreator.title} ${words.model}:`) }))
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Claude Sonnet 5.5" }))
+  } else {
+    fireEvent.click(effort("blockCreator"))
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: words.checks.efforts.low }))
+  }
+  fireEvent.click(screen.getByRole("button", { name: words.save }))
+  const tuple = { mode: "catalog", provider: "anthropic", model: edit === "model" ? "claude-sonnet-5-5" : "claude-opus-5-5", reasoning: { kind: "effort", effort: edit === "model" ? "high" : "low" } }
+  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith({ tuple, ...(instructions !== undefined ? { instructions } : {}) }))
+  expect((mocks.creator as Creator).instructions).toBe(instructions)
+  expect(mocks.save).not.toHaveBeenCalled()
+})
+
+test.each(["en", "fr"] as const)("creator draft presence %s typing then clearing missing instructions saves empty", async (locale) => {
+  await mount(locale)
+  const input = creator().getByRole("textbox")
+  fireEvent.change(input, { target: { value: "Temporary notes" } })
+  fireEvent.change(input, { target: { value: "" } })
+  fireEvent.click(screen.getByRole("button", { name: (locale === "fr" ? fr : en).settings.aiScreen.save }))
+  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith({ instructions: "" }))
 })
 
 test("the assistant badges are the same with and without the Block creator", async () => {
@@ -1026,7 +1214,7 @@ test("provider model checks retain real provider timestamps on rate limiting and
   const newer = { model: "new/discovered", name: "Newly offered", releasedAt: Date.now() - 60_000, efforts: ["high"] as const, providerDefault: "high" as const }
   assistant().choices.anthropic.push({ ...newer, efforts: [...newer.efforts] })
   status().catalogSync!.anthropic.lastSuccessAt = at + 60_000
-  mounted.rerender(<NextIntlClientProvider locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
+  mounted.rerender(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>{await AiSettingsPage()}</NextIntlClientProvider>)
   expect(within(screen.getByTestId("provider-models")).getByText("Newly offered").closest("li")).toHaveTextContent("New")
   expect(screen.getByTestId("models-checked").textContent).not.toBe(checked)
   openTab("openai-api")
@@ -1065,7 +1253,7 @@ test("Models waits for the first successful connection, uses the whole provider 
   status().catalogSync!.anthropic = { status: "never", keyRefused: false }
   const models = Array.from({ length: 400 }, (_, i) => ({ model: `provider/${i}`, name: `Provider model ${i}`, efforts: [] as [], providerDefault: null }))
   mocks.models = { anthropic: models }
-  const client = () => <NextIntlClientProvider locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
   const mounted = render(client())
   openTab("anthropic-api")
   expect(screen.queryByTestId("provider-models")).not.toBeInTheDocument()
@@ -1171,7 +1359,7 @@ test.each([
 ] as const)("%s uses the same code, reason and action for connection and Models failures", async (issue, statusCode, href) => {
   const connection = status().connections.find((entry) => entry.provider === "openrouter")!
   Object.assign(connection, { state: "unreachable", issue, statusCode })
-  const client = () => <NextIntlClientProvider locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
   const mounted = render(client())
   openTab("openrouter-api")
   const reason = screen.getByTestId("provider-error").textContent
@@ -1188,7 +1376,7 @@ test.each([
 
 test("a successful model check waits one hour for its provider; another provider and failed reads remain retryable", async () => {
   status().catalogSync!.anthropic.nextRefreshAt = Date.now() + 3_600_000
-  const client = () => <NextIntlClientProvider locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><SettingsAiScreen isLocal={false} siteFolder="/site" /></NextIntlClientProvider>
   const mounted = render(client())
   openTab("anthropic-api")
   expect(screen.getByTestId("check-models")).toBeDisabled()
@@ -1235,15 +1423,15 @@ test.each(["invalid-key", "busy", "network", "no-credit", "access-refused", "spe
   expect(screen.getByTestId("check-models")).not.toHaveAttribute("aria-describedby")
 })
 
-test.each(["en", "fr"] as const)("%s timestamps use local short zone names consistently", async (locale) => {
+test.each(["en", "fr"] as const)("%s timestamps use the request zone, style and 24-hour clock consistently", async (locale) => {
   const now = Date.now()
   status().connections[0].observedAt = now
   status().catalogSync!.anthropic.lastSuccessAt = now
   status().catalogSync!.anthropic.nextRefreshAt = now + 3_600_000
   await mount(locale)
   openTab("anthropic-api")
-  const zone = new Intl.DateTimeFormat(locale === "fr" ? "fr-CA" : "en-US", { timeZoneName: "short" }).formatToParts(now).find((part) => part.type === "timeZoneName")!.value
-  for (const id of ["connection-checked", "models-checked"]) expect(screen.getByTestId(id)).toHaveTextContent(zone)
+  const expected = new Intl.DateTimeFormat(locale, { timeZone: "America/Toronto", dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }).format(now)
+  for (const id of ["connection-checked", "models-checked"]) expect(screen.getByTestId(id)).toHaveTextContent(expected)
   expect(document.getElementById("models-next-check")).toHaveTextContent(locale === "en" ? "Available in 60 min" : "Disponible dans 60 min")
 })
 
@@ -1291,8 +1479,8 @@ test.each(["en", "fr"] as const)("%s picker names, checked state, keyboard and h
 
 // Retirement badges use the same regional date conventions as the screen.
 test.each([["en", "Dec 16, 2026"], ["fr", "16 déc. 2026"]])("retirement date uses the %s screen locale", async (locale, expected) => {
-  const { retireDate } = await import("./ai-settings-model-picker")
-  expect(retireDate(Date.UTC(2026, 11, 16), locale)).toBe(expected)
+  const format = createFormatter({ locale, timeZone: "America/Toronto", formats: adminDateTimeFormats({ clock: "h23", dateStyle: "medium" }) })
+  expect(formatRetirementDate(format, Date.UTC(2026, 11, 16))).toBe(expected)
 })
 
 // Batch 3n: observable owner requirements, independent of readiness defaults.
@@ -1329,7 +1517,7 @@ test.each((["en", "fr"] as const).flatMap((locale) =>
     item.choices[provider] = []
     item.defaults[provider] = null
   }
-  const page = () => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal={false} siteFolder="test-site" /></NextIntlClientProvider>
+  const page = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal={false} siteFolder="test-site" /></NextIntlClientProvider>
   const view = render(page())
   await chooseProvider(provider)
   const brand = provider === "anthropic" ? "Anthropic" : provider === "openai" ? "OpenAI" : "OpenRouter"
@@ -1575,8 +1763,7 @@ test.each(["en", "fr"] as const)("%s the Model menu footer uses the screen's tim
   await mount(locale)
   fireEvent.click(writing().getByRole("button", { name: new RegExp(`^${messages.tasks.pageCreator.title} ${messages.model}`) }))
   const footer = await screen.findByTestId("lists-updated")
-  expect(footer).toHaveTextContent(locale === "en" ? "3:04 PM" : "15 h 04")
-  expect(footer).not.toHaveTextContent("15:04")
+  expect(footer).toHaveTextContent(new Intl.DateTimeFormat(locale, { timeZone: "America/Toronto", timeStyle: "short", hourCycle: "h23" }).format(today))
 })
 
 // Owner, 2026-11-26: "also filter by model age descending.. we need to scroll in the list to see all claude models".
@@ -1863,7 +2050,7 @@ test.each(["en", "fr"] as const)("%s choosing a provider waits for its live list
     { model: "gpt-6-luna", name: "GPT-6 Luna", efforts: ["low", "high"], providerDefault: "low", releasedAt: 1 },
     ...extra,
   ].map(everyCard) })
-  const client = () => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
   const titles = { help: messages.tasks.help.title, pageCreator: messages.tasks.pageCreator.title, blockCreator: messages.blockCreator.title }
   const field = (id: keyof typeof titles) => within(screen.getByTestId(`assistant-${id}`)).getByRole("button", { name: new RegExp(`^${titles[id]} ${messages.model}`) })
   mocks.models = "loading"
@@ -1975,7 +2162,7 @@ test.each((['en', 'fr'] as const).flatMap(locale =>
     (['pageCreator', 'translation', 'help', 'blockCreator'] as const).map(id => ({ locale, state, id })))))
 ('review 11 $locale $id blocks Save while $state, then saves the filled tuple', async ({ locale, state, id }) => {
   const words = (locale === 'en' ? en : fr).settings.aiScreen
-  const client = () => <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
   const everyCard = (choice: object) => ({ ...choice, assistantChoices: Object.fromEntries(['pageCreator', 'translation', 'help', 'blockCreator'].map(card => [card, choice])) })
   const live = { openai: [
     { model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', efforts: ['low', 'medium'], providerDefault: 'medium', releasedAt: 2 },
@@ -2028,10 +2215,24 @@ test.each((["en", "fr"] as const).flatMap(locale => ([false, true] as const).map
   if (reset) fireEvent.click(creator().getByRole("button", { name: words.reset }))
   else fireEvent.change(creator().getByRole("textbox"), { target: { value: "Keep instructions independent" } })
   fireEvent.click(screen.getByRole("button", { name: words.save }))
-  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith(reset ? {} : { instructions: "Keep instructions independent" }))
+  await waitFor(() => expect(mocks.saveCreator).toHaveBeenCalledWith(reset ? { instructions: "" } : { instructions: "Keep instructions independent" }))
   await waitFor(() => expect(screen.getByTestId("ai-saved")).toHaveTextContent(words.saved))
   expect(mocks.success).not.toHaveBeenCalled()
   expect((mocks.creator as Creator).tuple).toEqual(data.tuple)
-  expect((mocks.creator as Creator).instructions).toBe(reset ? undefined : "Keep instructions independent")
+  expect((mocks.creator as Creator).instructions).toBe(reset ? "" : "Keep instructions independent")
   expect(mocks.error).not.toHaveBeenCalled()
+})
+
+// L3a: changing the admin language changes only Reset's unsaved offer.
+test.each((["en", "fr"] as const).flatMap(locale => [undefined, "", "Saved owner words"].map(saved => ({ locale, saved }))))("L3a $locale displays only saved instructions ($saved) and Reset stays unsaved", async ({ locale, saved }) => {
+  assistant().instructions = saved
+  await mount(locale)
+  const input = writing().getByRole("textbox")
+  expect(input).toHaveValue(saved ?? "")
+  fireEvent.click(writing().getByRole("button", { name: locale === "fr" ? fr.settings.aiScreen.reset : en.settings.aiScreen.reset }))
+  expect(input).toHaveValue(PAGE_CREATOR_OFFERS[locale])
+  expect(mocks.save).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: "" } })
+  fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? fr.settings.aiScreen.save : en.settings.aiScreen.save }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ id: "pageCreator", instructions: "" }))
 })

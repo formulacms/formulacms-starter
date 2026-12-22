@@ -135,3 +135,13 @@ test("renders canonical section controls in French", () => {
   expect(screen.getByLabelText("Largeur de la section")).toBeEnabled()
   expect(screen.getByLabelText("En-tête")).toHaveValue("À la une")
 })
+
+test.each([true, false])("D2 group icon field follows structure access %s", (canEditStructure) => {
+  render(<NextIntlClientProvider locale="en" messages={en}>
+    <CanonicalSectionEditor section={{ id: "group", kind: "linkGroup", links: [
+      { id: "mail", label: "Contact", target: { type: "external", url: "/contact" }, icon: "Mail" },
+    ] }} locale="en" canEditStructure={canEditStructure} onChange={vi.fn()} onDelete={vi.fn()}
+      onMoveUp={vi.fn()} onMoveDown={vi.fn()} isFirst isLast />
+  </NextIntlClientProvider>)
+  expect(Boolean(screen.queryByTestId("icon-picker"))).toBe(canEditStructure)
+})

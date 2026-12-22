@@ -1,11 +1,20 @@
-import type { Block } from "@/convex/lib/blocks"
+import { blockDefs, type Block } from "@/convex/lib/blocks"
+import type {
+  BlockCoverageException,
+  BlockDescriptorStructure,
+} from "@/convex/lib/blocks/identity"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { walkDef } from "@/convex/lib/blocks/walk"
 
 export type CoverageDescriptor = {
+  emptyLookApproved?: readonly string[]
   primary: Primitive
   items?: Primitive
   opensPage?: boolean
+  /** The optional module the block needs (definition fact). */
+  requiresModule?: string
+  /** The definition's own coverage exceptions; read before `exclusions`. */
+  coverage?: readonly BlockCoverageException[]
   preview?: {
     primary?: unknown
     items?: unknown
@@ -42,53 +51,12 @@ export type CoverageExclusion = {
   reason: string
 }
 
-/** The only block that may skip field coverage as a whole. The build reports
- * it as legacy with 0 fields covered and refuses any other whole-block entry. */
-export const LEGACY_WHOLE_BLOCK_TYPE = "cta-band"
-
-/** Source-owned migration inventory. These exceptions describe exact seams,
- * never an exemption for all text, custom components, client islands or links.
- * Every registered presentation uses the same descriptor inventory. */
-export const COVERAGE_EXCLUSIONS = [
-  {
-    type: "cta-band",
-    path: "*",
-    status: "legacy",
-    reason:
-      "Named CTA migration is separate; block selection and first-control form fallback remain.",
-  },
-  {
-    type: "features-icon-grid",
-    path: "items[].icon",
-    status: "structural",
-    reason: "BlockIcon is aria-hidden decoration.",
-  },
-  {
-    type: "hero-with-image",
-    path: "primary.eyebrowLink",
-    status: "structural",
-    reason:
-      "Announcement link destination; its authored label is bound separately.",
-  },
-  {
-    type: "contact-form",
-    path: "items[].link",
-    status: "structural",
-    reason:
-      "Contact value link destination; its visible value is bound separately.",
-  },
-  ...[
-    "successTitle", "successDescription", "submittingLabel",
-    "nameError", "emailError", "messageError", "formError",
-    "unavailableError", "throttledError", "networkError",
-  ].map((name) => ({
-    type: "contact-form",
-    path: `primary.${name}`,
-    status: "unsupported" as const,
-    reason:
-      "Conditional outcome copy: edit in the form panel; preview outcome row remains open in CF-1.",
-  })),
-] as const
+/** Each block definition's `coverage` rows (its exact exceptions), never an
+ * exemption for all text, custom components, client islands or links. Every
+ * registered presentation uses the same descriptor inventory. */
+export const COVERAGE_EXCLUSIONS: readonly CoverageExclusion[] = Object.values(
+  blockDefs as Readonly<Record<string, BlockDescriptorStructure>>
+).flatMap((def) => (def.coverage ?? []).map((row) => ({ type: def.type, ...row })))
 
 export const UNSUPPORTED_KIT_KINDS = [
   "date",
@@ -115,7 +83,9 @@ export function isButtonDefinition(def: Primitive): boolean {
     fields.variant?.kind === "select" &&
     fields.withIcon?.kind === "boolean" &&
     (fields.id === undefined || fields.id.kind === "text") &&
-    (fields.icon === undefined || fields.icon.kind === "image") &&
+    fields.icon?.kind === "icon" &&
+    fields.iconPlacement?.kind === "select" &&
+    JSON.stringify(fields.iconPlacement.config.options) === '["left","right"]' &&
     Object.keys(fields).every((name) =>
       [
         "id",
@@ -124,6 +94,7 @@ export function isButtonDefinition(def: Primitive): boolean {
         "variant",
         "withIcon",
         "icon",
+        "iconPlacement",
         "enabled",
       ].includes(name)
     )
@@ -142,11 +113,15 @@ export function fieldCoverageInventory(
   exclusions: readonly CoverageExclusion[] = COVERAGE_EXCLUSIONS
 ): FieldCoverage[] {
   const output: FieldCoverage[] = []
+  const rows: readonly CoverageExclusion[] = [
+    ...(descriptor.coverage ?? []).map((row) => ({ type, ...row })),
+    ...exclusions,
+  ]
   const inspect = (def: Primitive, path: string) =>
     walkDef(
       def,
       ({ def: field, path: at }) => {
-        const exception = exclusions.find(
+        const exception = rows.find(
           (entry) =>
             entry.type === type && (entry.path === "*" || entry.path === at)
         )
@@ -183,12 +158,12 @@ export function fieldCoverageInventory(
           kind: field.kind,
           status:
             exception?.status ??
-            (["text", "richText", "image"].includes(field.kind)
+            (["text", "richText", "image", "icon"].includes(field.kind)
               ? "bound"
               : "unsupported"),
           reason:
             exception?.reason ??
-            (["text", "richText", "image"].includes(field.kind)
+            (["text", "richText", "image", "icon"].includes(field.kind)
               ? "Descriptor-bound kit host required."
               : "No kit host for this kind; retain legacy block/form fallback. New visible generated fields are refused."),
         })

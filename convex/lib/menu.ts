@@ -3,6 +3,7 @@ import type { GenericValidator } from "convex/values"
 import type { Id } from "../_generated/dataModel"
 import type { PublicRelationCard } from "./contentTypes/publicProjection"
 import { imageField } from "./blocks/fields"
+import { icon } from "./blocks/primitives"
 
 export const DEFAULT_MENU_SLUGS = ["primary", "footer", "mobile"] as const
 
@@ -94,16 +95,27 @@ const sectionSpanValidator = v.union(
  * trees. Separate generic parameters keep label, target, and image inference
  * concrete instead of collapsing the leaves to a common supertype.
  */
+const menuIconValidator = icon().validator
+const iconPlacementValidator = v.union(v.literal("left"), v.literal("right"))
+const resolvedMenuIconValidator = v.union(v.string(), imageField.extend({
+  iconColour: v.optional(v.union(
+    v.object({ one: v.literal(false) }),
+    v.object({ one: v.literal(true), light: v.string() })
+  )),
+}))
+
 export function buildNavTree<
   L extends GenericValidator,
   T extends GenericValidator,
   I extends GenericValidator,
->(label: L, target: T, image: I) {
+  C extends GenericValidator,
+>(label: L, target: T, image: I, iconValue: C) {
   const link = v.object({
     id: v.string(),
     label,
     description: v.optional(label),
-    icon: v.optional(v.string()),
+    icon: v.optional(iconValue),
+    iconPlacement: v.optional(iconPlacementValidator),
     target,
     isDisabled: v.optional(v.boolean()),
   })
@@ -148,6 +160,8 @@ export function buildNavTree<
     id: v.string(),
     label,
     target: v.optional(target),
+    icon: v.optional(iconValue),
+    iconPlacement: v.optional(iconPlacementValidator),
     panel: v.optional(
       v.union(
         v.object({
@@ -176,7 +190,8 @@ export function buildNavTree<
 export const navItemValidator = buildNavTree(
   l10nValidator,
   targetValidator,
-  menuImageValidator
+  menuImageValidator,
+  menuIconValidator
 )
 export type NavItem = Infer<typeof navItemValidator>
 export type Panel = NonNullable<NavItem["panel"]>
@@ -195,7 +210,8 @@ export const localeMenuImageValidator = imageField
 export const localeNavItemValidator = buildNavTree(
   v.string(),
   targetValidator,
-  localeMenuImageValidator
+  localeMenuImageValidator,
+  menuIconValidator
 )
 export type LocaleNavItem = Infer<typeof localeNavItemValidator>
 export type LocalePanelSection = Extract<
@@ -223,7 +239,8 @@ export const canonicalResolvedImageValidator = v.object({
 export const canonicalResolvedNavItemValidator = buildNavTree(
   v.string(),
   canonicalResolvedTargetValidator,
-  canonicalResolvedImageValidator
+  canonicalResolvedImageValidator,
+  resolvedMenuIconValidator
 )
 export type CanonicalResolvedNavItem = Infer<
   typeof canonicalResolvedNavItemValidator

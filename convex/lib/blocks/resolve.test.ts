@@ -11,7 +11,7 @@ describe("collectRelationIds", () => {
     const registry = {
       "test-block": {
         primary: group({
-          featured: relation({ pageTypes: ["post"] }),
+          featured: relation({ pageTypes: ["page"] }),
         }),
         items: list(
           group({

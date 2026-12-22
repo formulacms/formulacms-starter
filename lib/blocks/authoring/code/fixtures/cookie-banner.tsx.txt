@@ -1,0 +1,16 @@
+import { useState } from 'react'
+
+export default function CookieBanner() {
+  const [shown, setShown] = useState(true)
+  if (!shown) return null
+  return (
+    <div role="dialog" aria-label="Cookie consent" style={{ position: 'fixed', left: 'var(--space-4)', right: 'var(--space-4)', bottom: 'var(--space-4)', maxWidth: '36rem', background: 'var(--color-bg)', border: '2px solid var(--color-text)', padding: 'var(--space-6)', zIndex: 50, display: 'grid', gap: 'var(--space-4)' }}>
+      <p style={{ fontWeight: 800 }}>We use cookies sparingly.</p>
+      <p style={{ color: 'var(--color-muted)', fontSize: '0.9375rem' }}>Essential cookies keep the site working. Analytics cookies are optional and help us improve it.</p>
+      <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+        <button className="btn btn-primary" onClick={() => setShown(false)}>Accept all</button>
+        <button className="btn btn-secondary" onClick={() => setShown(false)}>Essential only</button>
+      </div>
+    </div>
+  )
+}

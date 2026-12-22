@@ -22,16 +22,6 @@ export function formatMediaBytes(
   })
 }
 
-export function formatScheduleTime(locale: string, value?: number) {
-  if (!value) return ""
-  return new Date(value).toLocaleString(locale, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })
-}
-
 export function formatTranslationCount(translated: number, total: number) {
   return `${translated}/${total}`
 }

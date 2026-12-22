@@ -45,7 +45,7 @@ You need Node.js 22 or newer, pnpm 11 and git. You do not need a Convex account.
 
 4. Publish the home page:
    1. In the admin, open "Content". Select the title of the page marked "Home page".
-   2. The page is empty and shows "Choose content to add". Select "Add example" on "Rich Text Body".
+   2. The page is empty and shows "Choose content to add". Select "Add example" on "Rich text".
    3. Select "Save", then "Publish". When "Publish with warnings?" appears, select "Publish anyway". The warnings are about the empty SEO title and description.
    4. Open `http://localhost:3000` in a private window. You see your page.
 
@@ -100,7 +100,14 @@ pbpaste | pnpm exec convex env set OPENROUTER_API_KEY
 
 Otherwise run the command without a value. It asks for the key and shows it on screen while you type. For the hosted site, add `--prod`.
 
-The Block creator (Settings -> AI -> Block creator) runs on your computer during local development and does not use the Convex key. Add its own key as one line in `.env.local`, for example `FORMULACMS_DEV_OPENROUTER_API_KEY=<your key>` (`FORMULACMS_DEV_ANTHROPIC_API_KEY` and `FORMULACMS_DEV_OPENAI_API_KEY` also work). Only this key goes in `.env.local`; the Convex key, `RESEND_API_KEY` and the `EMAIL_SMTP_*` values never do.
+The Block creator (Settings -> AI -> Block creator) runs on your computer during local development. It needs the provider's Convex key above and its own key in `.env.local`. Set it up in this order:
+
+1. Settings -> Modules: turn AI on.
+2. Set the provider key in the Convex environment, as shown above, then press **Check connection** in Settings -> AI. This is the same step as for the other AI features.
+3. Add the Block creator's key for the same provider as one line in `.env.local`, for example `FORMULACMS_DEV_OPENROUTER_API_KEY=<your key>` (`FORMULACMS_DEV_ANTHROPIC_API_KEY` and `FORMULACMS_DEV_OPENAI_API_KEY` also work). The Block creator sends its requests with this key, from this computer. This key stays on this computer and is not sent to Convex.
+4. Settings -> AI -> Block creator: choose the provider and a model, then save.
+
+Only the Block creator's key goes in `.env.local`; the Convex key, `RESEND_API_KEY` and the `EMAIL_SMTP_*` values never do.
 
 ## Releases and upgrades
 

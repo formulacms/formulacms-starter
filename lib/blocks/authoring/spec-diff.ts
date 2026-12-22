@@ -64,6 +64,16 @@ function flattenSpec(spec: BlockSpec): FlatSpec {
   addValue(fields, "preview.primary", spec.preview?.primary)
   addValue(fields, "preview.items", spec.preview?.items)
   if (spec.primary.optional) addValue(fields, "primary.optional", true)
+  // Definition facts the Block creator carries (labels, sample copy, Markdown
+  // target, coverage): a change to them alone is a model change to apply.
+  addValue(fields, "facts.labels", spec.labels)
+  for (const [path, label] of Object.entries(spec.fieldLabels ?? {}))
+    addValue(fields, `facts.fieldLabels.${path}`, label)
+  addValue(fields, "facts.markdownImport", spec.markdownImport)
+  addValue(fields, "facts.coverage", spec.coverage)
+  for (const [language, copy] of Object.entries(spec.localizedSample ?? {}))
+    for (const [key, value] of Object.entries(copy))
+      addValue(fields, `facts.localizedSample.${language}.${key}`, value)
 
   flattenField(fields, "primary", spec.primary, { skipCurrentGroup: true })
   if (spec.items) {

@@ -11,6 +11,7 @@ import Link from "next/link"
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react"
 import { ConvexError } from "convex/values"
 import { useFormatter, useTranslations } from "next-intl"
+import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -724,10 +725,7 @@ function TransitionPageRow({
                   path:
                     row.retainedTarget.selection.path ??
                     t("page.retained.noAddress"),
-                  date: format.dateTime(
-                    row.retainedTarget.selection.publishedAt,
-                    { dateStyle: "medium", timeStyle: "short" }
-                  ),
+                  date: formatLocalDateTime(format, row.retainedTarget.selection.publishedAt),
                 })}
               </p>
               {row.retainedTarget.selection.seoTitle && (

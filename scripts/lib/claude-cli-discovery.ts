@@ -100,9 +100,9 @@ export function claudeOnPath(env: ToolEnvironment): string {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
     for (const name of names) {
-      const path = join(dir, name)
+      const path = join(/* turbopackIgnore: true */ dir, name)
       try {
-        if (!statSync(path).isFile()) continue
+        if (!statSync(/* turbopackIgnore: true */ path).isFile()) continue
         accessSync(path, constants.X_OK)
         return path
       } catch {

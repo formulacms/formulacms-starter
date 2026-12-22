@@ -1,16 +1,22 @@
-import { blockDefs, type Block } from "@/convex/lib/blocks"
-import { readBlock } from "@/convex/lib/blocks/identity"
+import { blockDefs, readBlockDefinition, type Block, type Primitive } from "@/convex/lib/blocks"
+import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
+import {
+  blockFieldGaps,
+  fieldPath,
+  type BlockFieldGap,
+} from "@/convex/lib/blocks/requiredFields"
 import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { countPageH1 } from "@/lib/blocks/count-page-h1"
 import { humanize } from "@/lib/humanize"
 import en from "@/messages/admin/en.json"
 import { ConvexError } from "convex/values"
+import { parseFieldPath } from "./field-path"
 import type { PrePublishChecklist } from "./types"
 import type { PrePublishChecklistItem } from "./types"
 
 export const CHECKLIST_FIELD_MESSAGE_KEYS = {
   name: "name",
   socials: "socials",
-  authorIds: "authorIds",
   tags: "tags",
   category: "category",
   featured: "featured",
@@ -54,6 +60,8 @@ const CHECKLIST_MESSAGE_KEYS = {
   missing_default_locale_content: "missingDefaultContent",
   missing_heading: "missingHeading",
   opener_not_first: "openerNotFirst",
+  h1_missing: "h1Missing",
+  h1_multiple: "h1Multiple",
   missing_seo_description: "missingSeoDescription",
   missing_enabled_locale_translation: "missingTranslation",
   missing_required_block_field: "missingBlockField",
@@ -61,6 +69,9 @@ const CHECKLIST_MESSAGE_KEYS = {
   missing_image_alt_text: "missingImageAlt",
   broken_internal_link: "missingTarget",
   archived_relation_target: "unpublishedTarget",
+  sample_link: "sampleLink",
+  missing_address: "missingAddress",
+  placeholder_image: "placeholderImage",
 } as const satisfies Record<KnownChecklistCode, ChecklistMessageKey>
 
 /** Use the same localized reason as readiness when the saved draft changes
@@ -139,6 +150,16 @@ export function translateChecklistItem(
   const blockType = params?.blockType
     ? (labels.blockType?.(params.blockType) ?? params.blockType)
     : t("blockType")
+  if (item.code === "sample_link") {
+    const resolved = labels.block && params?.blockType ? labels.block(item) : undefined
+    return resolved ? t("sampleLinkResolved", { label: resolved }) : t("sampleLink", { scope, blockType })
+  }
+  if (item.code === "placeholder_image") {
+    const resolved = labels.block && params?.blockType ? labels.block(item) : undefined
+    return t("placeholderImage", {
+      label: resolved ?? (labels.field?.(params?.fieldName ?? item.field ?? "") ?? params?.fieldName ?? item.field ?? t("field")),
+    })
+  }
   if (item.code === "missing_required_block_field") {
     const resolved = labels.block && params?.blockType ? labels.block(item) : undefined
     // One scope rule: a resolved "Block › Field" label carries no locale scope.
@@ -189,6 +210,7 @@ export function translateChecklistItem(
 
   return t(key, {
     locale,
+    count: String(params?.count ?? ""),
     scope,
     contentType,
     blockType,
@@ -223,4 +245,208 @@ export function withCurrentOpenerPlacement(
       message: en.editor.prePublish.items.openerNotFirst,
     })
   return { ...checklist, warnings }
+}
+
+/** Recompute only this language's H1 warnings from the current draft. */
+export function withCurrentH1Warnings(
+  checklist: PrePublishChecklist,
+  { blocks, locale, pageHeading, pageType }: {
+    blocks: Block[]
+    locale: string
+    pageHeading?: string
+    pageType: string
+  }
+): PrePublishChecklist {
+  const warnings = checklist.warnings.filter((item) =>
+    (item.code !== "h1_missing" && item.code !== "h1_multiple") || !item.locales?.includes(locale)
+  )
+  if (blocks.some((block) => readBlock(block).enabled !== false)) {
+    const count = countPageH1({ blocks, pageHeading, pageType })
+    if (count === 0 || (count !== null && count > 1)) {
+      warnings.push({
+        code: count === 0 ? "h1_missing" : "h1_multiple",
+        severity: "warning",
+        message: "",
+        ...(count > 1 ? { params: { count } } : {}),
+        field: "content.blocks",
+        locales: [locale],
+      })
+    }
+  }
+  return { ...checklist, warnings }
+}
+
+/** The field name relative to its root (`image`, `[0].image`), as the server
+ * checklist names it (convex/lib/publishing/checklist.ts `blockFieldName`). */
+function blockGapFieldName(locale: string, block: Pick<BlockStructure, "type">, path: string): string {
+  const root = path.startsWith("items") ? "items" : "primary"
+  const field = fieldPath(locale, block, path)
+  return field.slice(fieldPath(locale, block, root).length).replace(/^\./, "") || root
+}
+
+/**
+ * The one client mapping from a block gap (`blockFieldGaps`) to a readiness
+ * item. It emits what the server checklist emits for the same gap (code,
+ * severity, params, field and locales), so item keys, wording and warning
+ * acknowledgement match: a grey placeholder image is the warning
+ * `placeholder_image` (owner 2026-11-30); every other gap is the blocker
+ * `missing_required_block_field`. Its codes are known, so the shown text
+ * always comes from the dictionary (translateChecklistItem); the server's
+ * English fallback `message` is left empty.
+ */
+export function blockGapChecklistItem(
+  gap: BlockFieldGap,
+  block: Pick<BlockStructure, "id" | "type">,
+  locale: string
+): PrePublishChecklistItem {
+  const { id: blockId, type: blockType } = block
+  const fieldName = blockGapFieldName(locale, block, gap.path)
+  const field = fieldPath(locale, block, gap.path)
+  if (gap.code === "placeholder_image") {
+    return {
+      code: "placeholder_image",
+      severity: "warning",
+      message: "",
+      params: { variant: "image", blockType, blockId, fieldName },
+      field,
+      locales: [locale],
+    }
+  }
+  const variant = gap.kind === "image" ? "image"
+    : gap.code === "link_pair" ? "link_pair"
+      : gap.kind === "relation" ? "relation" : undefined
+  return {
+    code: "missing_required_block_field",
+    severity: "blocker",
+    message: "",
+    params: { ...(variant ? { variant } : {}), blockType, blockId, fieldName },
+    field,
+    locales: [locale],
+  }
+}
+
+/** Every gap of one block as readiness items (unknown block types have none). */
+export function blockChecklistItems(
+  block: Pick<BlockStructure, "id" | "type" | "primary" | "items">,
+  locale: string
+): PrePublishChecklistItem[] {
+  const definition = readBlockDefinition(block.type)
+  if (!definition) return []
+  return blockFieldGaps(definition, block as BlockStructure).map((gap) =>
+    blockGapChecklistItem(gap, block, locale)
+  )
+}
+
+/** The definition kind of the block field a checklist item points at. */
+function checklistBlockFieldKind(item: PrePublishChecklistItem, locale: string): string | undefined {
+  const type = item.params?.blockType
+  const definition = type ? readBlockDefinition(type) : undefined
+  const prefix = `content.${locale}.blocks.${type}.`
+  if (!definition || !item.field?.startsWith(prefix)) return
+  const [root, ...parts] = parseFieldPath(item.field.slice(prefix.length))
+  let def: Primitive | undefined = root === "primary" ? definition.primary : root === "items" ? definition.items : undefined
+  for (const part of parts) {
+    if (def?.kind === "group") def = (def.config.fields as Record<string, Primitive>)[part]
+    else if (def?.kind === "list" && /^\d+$/.test(part)) def = def.config.item as Primitive
+    else return
+  }
+  return def?.kind
+}
+
+/** Whether `blockChecklistItems` owns (and so can recompute) a server item of `locale`. */
+function isBlockGapItem(item: PrePublishChecklistItem, locale: string): boolean {
+  if (!item.locales?.includes(locale) || !item.field?.startsWith(`content.${locale}.blocks.`)) return false
+  if (item.code === "missing_required_block_field") return true
+  // A grey box inside rich text shares the code but is not a block gap: the
+  // server keeps reporting it until Save.
+  return item.code === "placeholder_image" && checklistBlockFieldKind(item, locale) === "image"
+}
+
+/**
+ * Readiness follows the unsaved blocks (B339): the server's block-gap items
+ * for `locale` are replaced by `blockFieldGaps` on the blocks being edited.
+ * Like the server, disabled blocks are skipped and a broken link on the same
+ * field replaces the required-field blocker. Publish still re-reads the
+ * server checklist.
+ */
+export function withCurrentBlockGaps(
+  checklist: PrePublishChecklist,
+  blocks: readonly Block[],
+  locale: string
+): PrePublishChecklist {
+  const enabled = blocks.map((block) => readBlock(block)).filter((block) => block.enabled)
+  const order = new Map(enabled.map((block, index) => [block.id, index]))
+  const brokenLinkFields = new Set(
+    checklist.blockers
+      .filter((item) => item.code === "broken_internal_link")
+      .map((item) => item.field)
+  )
+  /** The position of the block an item of this language belongs to. */
+  const blockIndex = (item: PrePublishChecklistItem) =>
+    item.locales?.includes(locale) && item.field?.startsWith(`content.${locale}.blocks.`) && item.params?.blockId
+      ? order.get(item.params.blockId)
+      : undefined
+  // As the server orders them: page-level items, then each block's gap items
+  // before that block's other items, in block order.
+  const replace = (items: PrePublishChecklistItem[], severity: PrePublishChecklistItem["severity"]) => {
+    const result = items.filter((item) => !isBlockGapItem(item, locale))
+    const kept = new Set(result)
+    enabled.forEach((block, index) => {
+      const added = blockChecklistItems(block, locale).filter((item) =>
+        item.severity === severity && !(severity === "blocker" && brokenLinkFields.has(item.field)))
+      if (added.length === 0) return
+      let at = result.findIndex((item) => kept.has(item) && (blockIndex(item) ?? -1) >= index)
+      if (at < 0) {
+        const before = result.findLastIndex((item) => blockIndex(item) !== undefined)
+        at = before < 0 ? result.length : before + 1
+      }
+      result.splice(at, 0, ...added)
+    })
+    return result
+  }
+  const blockers = replace(checklist.blockers, "blocker")
+  const warnings = replace(checklist.warnings, "warning")
+  return { ...checklist, canPublish: blockers.length === 0, blockers, warnings }
+}
+
+/**
+ * Readiness follows the unsaved Heading: the `missing_heading` blocker of
+ * `locale` is removed once `heading` is filled and, when `addMissing`, added
+ * while it is empty, before any Save. `addMissing` is false where the editor
+ * must not add one: a content type without a Page Heading, or a language with
+ * no saved version yet (its tab shows the missing language instead). The
+ * added item has the server's shape and place: Heading blockers come first,
+ * the default language first.
+ */
+export function withCurrentHeading(
+  checklist: PrePublishChecklist,
+  { locale, defaultLocale, heading, addMissing }: {
+    locale: string
+    defaultLocale: string
+    heading: string
+    addMissing: boolean
+  }
+): PrePublishChecklist {
+  const isOwn = (item: PrePublishChecklistItem) =>
+    item.code === "missing_heading" && item.locales?.includes(locale) === true
+  const empty = heading.trim().length === 0
+  const present = checklist.blockers.some(isOwn)
+  if (empty === present || (empty && !addMissing)) return checklist
+  let blockers: PrePublishChecklistItem[]
+  if (!empty) {
+    blockers = checklist.blockers.filter((item) => !isOwn(item))
+  } else {
+    const item: PrePublishChecklistItem = {
+      code: "missing_heading",
+      severity: "blocker",
+      message: en.editor.prePublish.items.missingHeading.replace("{locale}", locale.toUpperCase()),
+      field: "content.heading",
+      locales: [locale],
+    }
+    const at = locale === defaultLocale
+      ? 0
+      : checklist.blockers.findLastIndex((entry) => entry.code === "missing_heading") + 1
+    blockers = [...checklist.blockers.slice(0, at), item, ...checklist.blockers.slice(at)]
+  }
+  return { ...checklist, canPublish: blockers.length === 0, blockers }
 }

@@ -1,3 +1,4 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -8,9 +9,10 @@ import { SIM_FRAME_CONNECTED, type SimFrameWindow } from "./sim-frame-bridge"
 import { installSimTestBridge } from "./sim-frame-test-support"
 import { BLOCK_LAYER_READY_EVENT, BLOCK_REAPPLY_EVENT } from "./block-preview"
 import { VisualTweakProvider } from "./visual-tweak-store"
-import { VisualTweakSaveBar } from "./block-tweak-inspector"
+import { VisualTweakSaveBar, VisualTweakStatus } from "./block-tweak-inspector"
 import type { PendingTweakTarget, Viewport } from "./visual-tweak-reducer"
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: vi.fn(),
   undoSpacingBatchAction: vi.fn(),
 }))
@@ -38,7 +40,7 @@ const variants = [
   "safe-current",
 ] as const
 test.each(
-  (["all", "below-sm", "sm-and-up"] as Viewport[]).flatMap((scope) =>
+  (["desktop", "mobile", "tablet"] as Viewport[]).flatMap((scope) =>
     variants.map((variant) => ({ scope, variant }))
   )
 )(
@@ -63,18 +65,19 @@ test.each(
                 },
               ]
     for (const order of ["load-first", "targets-first"]) {
+      window.history.replaceState(null, "", `/admin/blocks/replay-${crypto.randomUUID()}`)
       const storedTarget = variant === "safe-current" ? current : original
       const stored = {
-        all: {},
-        "below-sm": {},
-        "sm-and-up": {},
+        desktop: {},
+        "mobile": {},
+        "tablet": {},
         [scope]: {
           [original.loc]: {
             pt: { target: storedTarget, suffix: "8", valueRem: 2 },
           },
         },
       }
-      const storageKey = "nextcms:vt-batch:hero-agency"
+      const storageKey = "nextcms:vt-batch:hero"
       window.sessionStorage.clear()
       window.sessionStorage.setItem(storageKey, JSON.stringify(stored))
       const before = Object.getOwnPropertyDescriptor(
@@ -99,11 +102,13 @@ test.each(
       vi.mocked(applySpacingBatchAction).mockClear()
       let mounted: ReturnType<typeof render> | undefined
       try {
-        for (let reload = 0; reload < 2; reload++) {
+        for (const opening of ["first", "same-opening-remount", "fresh"] as const) {
+          if (opening === "fresh")
+            window.history.replaceState(null, "", `/admin/blocks/replay-${crypto.randomUUID()}`)
           const start = batches.length
           mounted = render(
-            <VisualTweakProvider type="hero-agency" view="desktop">
-              <VisualTweakSaveBar compact />
+            <VisualTweakProvider type="hero" view="desktop">
+              <VisualTweakSaveBar /><VisualTweakStatus />
             </VisualTweakProvider>
           )
           if (order === "load-first") act(hello)
@@ -112,12 +117,25 @@ test.each(
             window.dispatchEvent(new Event(BLOCK_LAYER_READY_EVENT))
             window.dispatchEvent(new Event(BLOCK_LAYER_READY_EVENT))
           })
+          if (opening === "same-opening-remount") {
+            expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+            expect(screen.queryByRole("button", { name: "Keep" })).not.toBeInTheDocument()
+            expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled()
+          } else {
+            expect(screen.getAllByRole("alertdialog")).toHaveLength(1)
+            expect(screen.getByRole("button", { name: "Discard" })).toBeVisible()
+            fireEvent.click(screen.getByRole("button", { name: "Keep" }))
+          }
+          act(() => {
+            hello()
+            window.dispatchEvent(new Event(BLOCK_LAYER_READY_EVENT))
+          })
+          expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+          expect(screen.queryByRole("button", { name: "Keep" })).not.toBeInTheDocument()
+          expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled()
           const emitted = batches.slice(start)
           expect(emitted.length).toBeGreaterThan(0)
-          fireEvent.click(
-            screen.getByRole("button", { name: "Review appearance changes" })
-          )
-          if (safe) {
+if (safe) {
             expect(emitted.some((batch) => batch.length === 1)).toBe(true)
             for (const batch of emitted)
               for (const row of batch)
@@ -134,7 +152,7 @@ test.each(
             expect(
               screen.getByRole("button", { name: "Save appearance changes" })
             ).toBeDisabled()
-            expect(screen.getByRole("alert")).toBeVisible()
+            expect(screen.getByRole("status")).toBeVisible()
             fireEvent.keyDown(document.body, { key: "s", ctrlKey: true })
             expect(applySpacingBatchAction).not.toHaveBeenCalled()
           }

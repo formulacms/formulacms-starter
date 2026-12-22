@@ -12,7 +12,10 @@ import type {
 } from "@/lib/admin/content-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { useArchivedContentTypes } from "./use-archived-content-types"
+import {
+  isLastActiveContentType,
+  useArchivedContentTypes,
+} from "./use-archived-content-types"
 import { ContentTypeLifecyclePanel } from "./content-type-lifecycle-panel"
 import { ContentTypeLanguagesCard } from "./content-type-languages-card"
 import {
@@ -29,8 +32,6 @@ function fieldLabelMessageKey(key: string) {
       return "fieldLabels.name" as const
     case "socials":
       return "fieldLabels.socials" as const
-    case "authorIds":
-      return "fieldLabels.authorIds" as const
     case "tags":
       return "fieldLabels.tags" as const
     case "category":
@@ -146,6 +147,9 @@ export function ContentTypeDetail({
     archivedContentTypes.status === "ready"
       ? archivedContentTypes.archived.has(detail.type)
       : null
+  const lastActive =
+    archivedContentTypes.status === "ready" &&
+    isLastActiveContentType(detail.type, archivedContentTypes.archived)
   const usageItem = usage?.find((item) => item.type === detail.type)
   const singularKey = adminContentTypeSingularMessageKey(detail.type)
   const singularLabel = singularKey
@@ -207,6 +211,7 @@ export function ContentTypeDetail({
         type={detail.type}
         label={singularLabel}
         archived={archived}
+        lastActive={lastActive}
         starter={starter}
       />
 

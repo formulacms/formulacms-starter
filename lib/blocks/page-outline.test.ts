@@ -1,7 +1,12 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, it, vi } from "vitest"
-import { INSTALLED_BLOCK_TYPES, type Block } from "@/convex/lib/blocks"
+import {
+  INSTALLED_BLOCK_TYPES,
+  readBlockDefinition,
+  type Block,
+} from "@/convex/lib/blocks"
+import { FIXTURE_CARDS_TYPE, fixtureAsBlock, fixtureCardsOutline } from "@/test-utils/fixture-blocks"
 
 import {
   fieldHeadingLevel,
@@ -10,7 +15,7 @@ import {
   pageHeadingModeFor,
   resolvePageOutline,
   bodyHeadingLevels,
-  BLOCK_OUTLINE_DESCRIPTORS,
+  deriveOutlineDescriptor,
   validateOutlineDescriptor,
 } from "./page-outline"
 
@@ -43,7 +48,7 @@ const doc = (text: string) =>
     ],
   })
 function hero(id = "hero"): Block {
-  return { ...createSampleBlock("hero-with-image"), id }
+  return { ...createSampleBlock("hero"), id }
 }
 function outline(
   blocks: Block[],
@@ -62,7 +67,7 @@ describe("page-owned Heading outline", () => {
   it.each(["en", "fr"])(
     "only the first visible block can open the page in %s",
     (locale) => {
-      const section = createSampleBlock("faq-simple")
+      const section = createSampleBlock("rich-text")
       const first = hero("first")
       const later = hero("later")
       const disabled = { ...hero("disabled"), enabled: false }
@@ -82,18 +87,11 @@ describe("page-owned Heading outline", () => {
         doc("Page Heading")
       )
       expect(opening.fieldsByBlockId.later.pageHeading).toBeUndefined()
-      expect(
-        fieldHeadingLevel(opening.fieldsByBlockId.first, "primary.description")
-      ).toBe(2)
-      expect(
-        fieldHeadingLevel(opening.fieldsByBlockId.later, "primary.description")
-      ).toBe(2)
     }
   )
   it.each(["en", "fr"])(
     "a newly generated opener placed first receives the Heading in %s",
     (locale) => {
-      expect(BLOCK_OUTLINE_DESCRIPTORS["campaign-opener"]).toBeUndefined()
       const opener = {
         id: "campaign",
         type: "campaign-opener",
@@ -110,7 +108,7 @@ describe("page-owned Heading outline", () => {
         doc("Page Heading")
       )
       expect(
-        outline([createSampleBlock("faq-simple"), opener], "page", locale)
+        outline([createSampleBlock("rich-text"), opener], "page", locale)
           .hostRendersHeading
       ).toBe(true)
     }
@@ -134,9 +132,6 @@ describe("page-owned Heading outline", () => {
           ? "Votre matin commence ici"
           : "Your morning starts here"
       )
-      expect(
-        fieldHeadingLevel(result.fieldsByBlockId.hero, "primary.description")
-      ).toBe(3)
     }
   )
   it("renders no synthetic title when the page Heading is empty", () => {
@@ -175,33 +170,73 @@ describe("page-owned Heading outline", () => {
       })
     ).toEqual([])
   })
-  it("maps page, landing page and post to page mode, keeping Author owned", () => {
+  it("maps the shipped types and an unknown type to page mode", () => {
+    // An unknown type falls back to page mode.
     expect(
-      ["page", "landing-page", "post", "author"].map(pageHeadingModeFor)
-    ).toEqual(["page", "page", "page", "owned"])
+      ["page", "unknown-type"].map(pageHeadingModeFor)
+    ).toEqual(["page", "page"])
   })
-  it("declares opening policy for every registered source type", () => {
-    for (const type of INSTALLED_BLOCK_TYPES)
-      expect(BLOCK_OUTLINE_DESCRIPTORS[type]).toBeDefined()
-    for (const descriptor of Object.values(BLOCK_OUTLINE_DESCRIPTORS))
-      expect(validateOutlineDescriptor(descriptor)).toEqual([])
+  it("derives a valid outline for every installed type", () => {
+    for (const type of INSTALLED_BLOCK_TYPES) {
+      const descriptor = deriveOutlineDescriptor(readBlockDefinition(type))
+      expect(descriptor).toBeDefined()
+      expect(validateOutlineDescriptor(descriptor!)).toEqual([])
+    }
   })
+  it(
+    "derives the entries the shipped blocks declared by hand",
+    blockProfile(["hero", "rich-text", "contact-form"]),
+    () => {
+      const derived = (type: string) =>
+        deriveOutlineDescriptor(readBlockDefinition(type))
+      // The Hero description is one inline paragraph: no outline entry.
+      expect(derived("hero")).toEqual({ opensPage: true, fields: {} })
+      expect(derived("contact-form")).toEqual({
+        opensPage: false,
+        blockTitle: "primary.heading",
+        fields: {
+          "primary.heading": {},
+        },
+      })
+      expect(derived("rich-text")).toEqual({
+        opensPage: false,
+        blockTitle: "primary.heading",
+        fields: {
+          "primary.heading": {},
+          "primary.body": { parent: "primary.heading", kind: "body", profile: "full" },
+        },
+      })
+    }
+  )
   it(
     "counts rendered primary and same-item parents, including empty ancestors",
     blockProfile([]),
     () => {
-      const faq = createSampleBlock("faq-simple")
-      faq.primary.heading = doc("Section")
-      faq.items[0].question = "Question"
-      let field = outline([faq], "section").fieldsByBlockId[faq.id]
-      expect(fieldHeadingLevel(field, "items[0].question")).toBe(3)
-      expect(fieldHeadingLevel(field, "items[0].answer")).toBe(4)
-      faq.primary.heading = doc("")
-      field = outline([faq], "section").fieldsByBlockId[faq.id]
-      expect(fieldHeadingLevel(field, "items[0].question")).toBe(2)
-      faq.items[0].question = ""
-      field = outline([faq], "section").fieldsByBlockId[faq.id]
-      expect(fieldHeadingLevel(field, "items[0].answer")).toBe(2)
+      // The test-only fixture block nests a body under an item title.
+      const cards = {
+        id: "cards",
+        type: FIXTURE_CARDS_TYPE,
+        enabled: true,
+        primary: { heading: doc("Section") },
+        items: [{ icon: "", title: doc("Question"), body: doc("Answer") }],
+      }
+      const cardsOutline = () =>
+        resolvePageOutline({
+          blocks: [fixtureAsBlock(cards)],
+          locale: "en",
+          mode: "section",
+          pageHeading: doc("Page Heading"),
+          descriptors: { [FIXTURE_CARDS_TYPE]: fixtureCardsOutline },
+        }).fieldsByBlockId[cards.id]
+      let field = cardsOutline()
+      expect(fieldHeadingLevel(field, "items[0].title")).toBe(3)
+      expect(fieldHeadingLevel(field, "items[0].body")).toBe(4)
+      cards.primary.heading = doc("")
+      field = cardsOutline()
+      expect(fieldHeadingLevel(field, "items[0].title")).toBe(2)
+      cards.items[0]!.title = doc("")
+      field = cardsOutline()
+      expect(fieldHeadingLevel(field, "items[0].body")).toBe(2)
     }
   )
   it("rejects missing/non-heading parents, cycles and cross-item scope", () => {
@@ -238,7 +273,8 @@ describe("page-owned Heading outline", () => {
       ],
     }
     const before = JSON.stringify(document)
-    expect([...bodyHeadingLevels(document, 3).values()]).toEqual([3, 4])
+    // A stored level 1 is the site owner's H1; the other ranks start at 2.
+    expect([...bodyHeadingLevels(document, 3).values()]).toEqual([1, 2])
     expect(JSON.stringify(document)).toBe(before)
     expect(isOutlineFieldVisible(doc("Visible"))).toBe(true)
   })

@@ -28,6 +28,7 @@ const guarded = new Set([
     "publishLocaleInTransaction",
     "publishEmptyHomeInNewLanguage",
     "publishPreparedTargetLocale",
+    "selectFrozenPublication",
     "createTransitionTargetDraft",
   ].map((name) => `${publication}:${name}`),
   "convex/cms/settings.ts:bootstrapInstallation",

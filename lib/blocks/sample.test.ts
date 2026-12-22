@@ -5,7 +5,7 @@ import {
   blockProfileAny,
   blockProfile,
 } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { validate } from "convex-helpers/validators"
 import { createSampleBlock, hasCuratedPreview } from "./sample"
 import { BLOCK_TYPES, type BlockType } from "./builder"
@@ -15,7 +15,15 @@ import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { hasRenderer } from "@/components/blocks/block-registry"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { walkValue } from "@/convex/lib/blocks/walk"
-import { CONTACT_COPY } from "@/lib/forms/contact"
+import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
+import { fixtureButtonsType } from "@/test-utils/fixture-blocks"
+
+// A test-only button block without curated preview, readable but not
+// installed, so the installed-type loops below still cover shipped blocks only.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { installed: false })
+})
 
 type RichTextSample = { path: string; value: string; placeholder?: string; full: boolean; optional: boolean }
 
@@ -58,7 +66,7 @@ describe("createSampleBlock", () => {
     "%s never stores a writing prompt as sample rich text", blockProfileAny(BLOCK_TYPES),
     (type) => {
       // A placeholder is sample copy (lib/blocks/authoring/contracts.ts); the
-      // Rich Text Body once carried the editor prompt "Start writing…", which
+      // Rich text once carried the editor prompt "Start writing…", which
       // "Add the example" stored and published.
       for (const sample of richTextSamples(type)) {
         const plain = richTextToPlainText(sample.value)
@@ -77,6 +85,8 @@ describe("createSampleBlock", () => {
   test.skipIf(BLOCK_TYPES.length === 0).each(BLOCK_TYPES)(
     "%s fills a document body without sample copy with real prose", blockProfileAny(BLOCK_TYPES),
     (type) => {
+      // A curated preview is written sample copy; only the generic sampler is checked here.
+      if (hasCuratedPreview(type)) return
       for (const sample of richTextSamples(type)) {
         if (!sample.full || sample.placeholder !== undefined) continue
         const doc = JSON.parse(sample.value) as { content?: unknown[] }
@@ -115,35 +125,99 @@ describe("createSampleBlock", () => {
   )
 
   test.each([
-    ["fr", "fr"], ["fr-CA", "fr"], ["en", "en"], ["de", "en"], [undefined, "en"],
-  ] as const)("contact-form sample copy follows the %s tab", blockProfile(["contact-form"]), (locale, language) => {
-    const primary = createSampleBlock("contact-form", { locale }).primary as Record<string, unknown>
-    for (const [key, text] of Object.entries(CONTACT_COPY[language])) expect(primary[key]).toBe(text)
+    ["en", "en", "Get in touch"],
+    ["fr", "fr", "Contactez-nous"],
+    ["es", "es", "Ponte en contacto"],
+    ["it", "it", "Contattaci"],
+    ["pt", "pt", "Entre em contato"],
+    ["pt-br", "pt", "Entre em contato"],
+    ["nl", "nl", "Neem contact op"],
+    ["sv", "sv", "Kontakta oss"],
+    ["pl", "pl", "Skontaktuj się z nami"],
+    ["ru", "ru", "Свяжитесь с нами"],
+    ["tr", "tr", "Bizimle iletişime geçin"],
+    ["hi", "hi", "हमसे संपर्क करें"],
+    ["zh", "zh", "联系我们"],
+    ["ja", "ja", "お問い合わせ"],
+    ["ko", "ko", "문의하기"],
+    ["fr-CA", "fr", "Contactez-nous"],
+    ["de", "en", "Get in touch"],
+    [undefined, "en", "Get in touch"],
+  ] as const)("contact-form sample copy follows the %s tab", blockProfile(["contact-form"]), (locale, language, heading) => {
+    const block = createSampleBlock("contact-form", { locale })
+    const primary = block.primary as Record<string, unknown>
+    expect(Object.keys(primary).sort()).toEqual(["heading", "submitLabel", "thankYouMessage"])
+    expect(richTextToPlainText(primary.heading as string)).toBe(heading)
+    expect(primary.submitLabel).toBe(CONTACT_EDITABLE_DEFAULTS[language].submitLabel)
+    expect(primary.thankYouMessage).toBe(CONTACT_EDITABLE_DEFAULTS[language].thankYouMessage)
+    expect(validate(blockValidator, block, { throw: true })).toBe(true)
+    expect(() => validateBlocksRichText([block])).not.toThrow()
   })
 
-  test("a block without localized sample copy ignores the tab language", blockProfile(["hero-agency"]), () => {
+  test("O10/Q1/Q2: contact-form accepts only the three approved editable fields", blockProfile(["contact-form"]), () => {
+    const block = createSampleBlock("contact-form")
+    const validator = blockDefs["contact-form"].validator
+    const primary = block.primary as Record<string, unknown>
+    expect(validate(validator, { ...block, primary: { heading: primary.heading } })).toBe(true)
+    for (const key of ["eyebrow", "body", "privacyNote", "formTitle", "formDescription", "nameLabel", "namePlaceholder", "nameError", "emailLabel", "emailPlaceholder", "emailError", "messageLabel", "messagePlaceholder", "messageError", "submittingLabel", "successTitle", "successMessage", "throttleMessage", "networkMessage"]) {
+      expect(validate(validator, { ...block, primary: { ...primary, [key]: "Removed copy" } }), key).toBe(false)
+    }
+    expect(validate(validator, { ...block, items: [] })).toBe(false)
+  })
+
+  test("a block without localized sample copy ignores the tab language", () => {
     const strip = (block: unknown) => JSON.stringify(block).replace(/"id":"[^"]+"/g, "")
-    expect(strip(createSampleBlock("hero-agency", { locale: "fr" }))).toBe(strip(createSampleBlock("hero-agency")))
+    const type = fixtureButtonsType as BlockType
+    expect(strip(createSampleBlock(type, { locale: "fr" }))).toBe(strip(createSampleBlock(type)))
+  })
+
+  test.each([
+    ["hero", [
+      ["primary.eyebrow", "Nous recrutons !"],
+      ["primary.eyebrowLinkLabel", "Rejoignez notre équipe à distance"],
+      ["primary.description", "Des analyses produit et de croissance puissantes, en libre-service, pour mieux convertir, engager et fidéliser."],
+      ["items.0.label", "Démo"],
+      ["items.1.label", "S’inscrire"],
+      ["primary.image.alt", "Personne debout dans un atelier de création"],
+    ]],
+    ["rich-text", [
+      ["primary.heading", "Un point de départ clair"],
+      ["primary.body", "Un travail réussi commence par une idée claire."],
+    ]],
+  ] as const)("%s added in the French tab has French text in every listed field", blockProfile(["hero", "rich-text"]), (type, expected) => {
+    const read = (block: unknown, path: string) => {
+      const value = path.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)?.[key], block)
+      return typeof value === "string" && value.startsWith("{") ? richTextToPlainText(value) : value
+    }
+    const french = createSampleBlock(type, { locale: "fr-CA" })
+    const english = createSampleBlock(type, { locale: "en" })
+    for (const [path, text] of expected) {
+      expect(read(french, path), path).toContain(text)
+      expect(read(english, path), path).not.toBe(read(french, path))
+    }
+    expect(validate(blockValidator, french)).toBe(true)
+    expect(() => validateBlocksRichText([french])).not.toThrow()
   })
 
   test("fills text and rich-text content for previews", blockProfile([]), () => {
-    const hero = createSampleBlock("hero-agency")
+    const hero = createSampleBlock("hero")
     const primary = hero.primary as Record<string, unknown>
     expect(primary.eyebrow).toBeTruthy()
     expect(primary).not.toHaveProperty("title")
-    expect(primary.description).toContain("Web design")
+    expect(primary.description).toContain("Powerful, self-serve")
     expect((hero as { items: unknown[] }).items.length).toBeGreaterThan(0)
   })
 
-  test("uses positional button variants for hero previews", blockProfile([]), () => {
-    const hero = createSampleBlock("hero-agency") as { items: ButtonField[] }
-    expect(hero.items.map((button) => button.variant)).toEqual([
+  test("uses positional button variants for buttons without curated preview", () => {
+    const block = createSampleBlock(fixtureButtonsType) as { items: ButtonField[] }
+    expect(hasCuratedPreview(fixtureButtonsType)).toBe(false)
+    expect(block.items.map((button) => button.variant)).toEqual([
       "primary",
       "link",
     ])
   })
 
-  for (const profileRow of ["hero-agency", "hero-with-image"] as const) {
+  for (const profileRow of [fixtureButtonsType, "hero"] as const) {
     test.each([profileRow])("%s assigns a unique id to every generated button", blockProfile([]),
       (type) => {
         const block = createSampleBlock(type) as {
@@ -157,19 +231,19 @@ describe("createSampleBlock", () => {
     )
   }
 
-  test("hero-with-image preview matches its committed design reference content", blockProfile([]), () => {
-    const hero = createSampleBlock("hero-with-image")
+  test("hero preview matches its committed design reference content", blockProfile([]), () => {
+    const hero = createSampleBlock("hero")
 
     expect(hero.primary.eyebrow).toBe("We're hiring!")
     expect(hero.primary.eyebrowLinkLabel).toBe("Join our remote team")
-    expect(richTextToPlainText(blockDefs["hero-with-image"].preview.pageHeading.en)).toBe(
+    expect(richTextToPlainText(blockDefs["hero"].preview.pageHeading.en)).toBe(
       "Your morning starts here"
     )
     expect(richTextToPlainText(hero.primary.description)).toBe(
       "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more."
     )
     expect(hero.primary.image).toMatchObject({
-      url: "/block-samples/hero-with-image.webp",
+      url: "/block-samples/hero.webp",
       width: 1500,
       height: 1201,
     })
@@ -179,15 +253,15 @@ describe("createSampleBlock", () => {
     ])
   })
 
-  test("keeps stored hero-with-image blocks valid without the new CTA label", blockProfile([]), () => {
-    const hero = createSampleBlock("hero-with-image")
+  test("keeps stored hero blocks valid without the new CTA label", blockProfile([]), () => {
+    const hero = createSampleBlock("hero")
     delete hero.primary.eyebrowLinkLabel
 
     expect(validate(blockValidator, hero, { throw: true })).toBe(true)
   })
 
-  test("a placeholder-filled design is not treated as settled content", blockProfile([]), () => {
+  test("a placeholder-filled design is not treated as settled content", blockProfile(["contact-form"]), () => {
     // Guards the negative side of the check the verifier's rule 3 depends on.
-    expect(hasCuratedPreview("faq-simple")).toBe(false)
+    expect(hasCuratedPreview("contact-form")).toBe(false)
   })
 })

@@ -68,7 +68,7 @@ beforeEach(() => {
 it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (%s)", async (locale) => {
   reads.publicQuery.mockResolvedValue({ form: false })
   const result = await buildBlockRenderContext({
-    blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" }, items: [] }],
+    blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" },  }],
     renderLocale: locale, defaultLocale: "en", isPreview: false, languageVersion: 1, publicPath: "/contact",
   })
   expect(result.moduleAvailability).toEqual({ form: false })
@@ -78,7 +78,7 @@ it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (
 
 it("private draft preview carries the non-submitting signal and fresh module visibility", async () => {
   reads.publicQuery.mockResolvedValue({ form: false })
-  const result = await buildBlockRenderContext({ blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" }, items: [] }], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })
+  const result = await buildBlockRenderContext({ blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" },  }], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })
   expect(result.isPreview).toBe(true)
   expect(result.moduleAvailability).toEqual({ form: false })
   expect(getFunctionName(reads.publicQuery.mock.calls[0]![0])).toBe("cms/modules:publicBlockAvailability")

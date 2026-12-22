@@ -28,9 +28,11 @@ until promotion. Keep a recovery plan and before-images appropriate to the
 actual content change: relaxing a validator cannot restore deleted fields.
 Do not automatically run migrations during deployment.
 
-For generator-owned tables, follow the `@content-type-codegen` markers in
-`convex/schema.ts` back to their generator inputs. Never hand-edit between
-those markers. The current content-type registration generator rebuilds union
+For generator-owned tables, follow the import of
+`convex/lib/contentTypes/schemaArms.generated.ts` in `convex/schema.ts` back to
+the content-type manifest and descriptors. Generated content-type outputs are
+whole files. Never hand-edit them; run `pnpm content-types:sync`, then
+`pnpm typecheck` to repair them. The content-type registration generator rebuilds union
 validators from registered descriptors; its input format has **no staged
 validator setting**. Changes to descriptor validators can widen the enforced
 shape, but cannot represent an independent staged target. Staging such a table
@@ -61,7 +63,7 @@ export default defineSchema({
 Deploy the widening before writers rely on it:
 
 ```sh
-npx convex deploy
+pnpm deploy:backend
 ```
 
 Update every writer to store numeric values and omit `legacy`; retain tolerant
@@ -122,7 +124,7 @@ entry point in owner code when needed. Nothing starts on deploy.
 Deploy the definitions, preview a batch, then explicitly start the migration:
 
 ```sh
-npx convex deploy
+pnpm deploy:backend
 npx convex run schemaMigration:run '{"dryRun":true}'
 npx convex run schemaMigration:run '{}'
 npx convex run --component migrations lib:getStatus '{}'
@@ -167,7 +169,7 @@ unsupported. A full `v.object(...)` also describes an entire target rather than
 a field patch. Do not introduce `v.any()` as an escape hatch.
 
 ```sh
-npx convex deploy
+pnpm deploy:backend
 npx convex deploy --dry-run
 ```
 
@@ -187,7 +189,7 @@ restart the idempotent migration when appropriate:
 ```sh
 npx convex run schemaMigration:run '{"reset":true}'
 npx convex run --component migrations lib:getStatus '{}'
-npx convex deploy
+pnpm deploy:backend
 npx convex deploy --dry-run
 ```
 
@@ -216,7 +218,7 @@ before deploying; remove legacy read branches when they are no longer needed.
 
 ```sh
 npx convex deploy --dry-run
-npx convex deploy
+pnpm deploy:backend
 ```
 
 The promotion preview should report that it applies the staged schema **without

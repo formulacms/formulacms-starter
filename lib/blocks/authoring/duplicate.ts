@@ -1,0 +1,302 @@
+import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import ts from "typescript"
+import { readBlockDefinition } from "@/convex/lib/blocks"
+import { scanCss, walkCss } from "@/lib/design-system/css-scan"
+import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
+import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
+import { LIBRARY_BLOCK_MANIFEST, MODULE_BLOCK_TYPES, readListFile, readListSource } from "../../site/list-source"
+import { assertSiteBlockWritable, blockPaths } from "../../site/paths"
+import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
+import { admitBlockSpec } from "./factory-policy"
+import { rendererComponentName, toCamel, toPascal } from "./naming"
+import { rootFile } from "./paths"
+import { persistCreation, type BlockPersistenceStage } from "./persist"
+import { findBlockCreationReferenceConflicts } from "./create"
+import { readManifest, registrationIdentifiers } from "./registration"
+import { withBlockWrite } from "./write-lock"
+import { isBlockNameError } from "./name-reservation"
+
+export type DuplicateError = "nameRefusal" | "empty" | "invalid" | "taken" | "source" | "presentation" | "stale" | "failed" | "field"
+export type DuplicateResult = { reason: DuplicateError; field?: string } | { type: string }
+type Checks = {
+  catalog: () => Promise<BlockPresentationCatalog>
+  unused: (type: string) => Promise<boolean>
+  root?: string
+  afterStage?: (stage: BlockPersistenceStage) => void | Promise<void>
+}
+
+class Refusal extends Error {
+  constructor(readonly code: DuplicateError) { super(code) }
+}
+function refuse(code: DuplicateError): never { throw new Refusal(code) }
+
+async function snapshot(type: string, root: string) {
+  if (typeof type !== "string" || MODULE_BLOCK_TYPES.includes(type)) refuse("source")
+  const paths = blockPaths(type, root)
+  const source = readListSource(root)
+  rootFile(root, source.blocks)
+  rootFile(root, LIBRARY_BLOCK_MANIFEST)
+  const entries = await readManifest(root)
+  const matches = entries.filter(item => item.type === type)
+  if (matches.length !== 1) refuse("source")
+  const entry = matches[0]
+  if (!entry || entry.selected === false) refuse("source")
+  const style = rootFile(root, paths.style)
+  const [descriptor, renderer, css] = await Promise.all([
+    readFile(rootFile(root, paths.descriptor), "utf8"),
+    readFile(rootFile(root, paths.renderer), "utf8"),
+    existsSync(style) ? readFile(style, "utf8") : null,
+  ])
+  const revision = createHash("sha256")
+    .update(JSON.stringify([paths, entry, descriptor, renderer, css])).digest("hex")
+  return { entry, entries, paths, descriptor, renderer, css, revision }
+}
+
+export async function duplicateRevision(type: string, root = process.cwd()) {
+  try { return (await snapshot(type, root)).revision } catch { return null }
+}
+
+type Edit = { start: number; end: number; value: string }
+function edit(source: string, edits: Edit[]) {
+  for (const { start, end, value } of edits.sort((a, b) => b.start - a.start))
+    source = source.slice(0, start) + value + source.slice(end)
+  return source
+}
+
+function scopedCss(css: string, from: string, to: string) {
+  const scan = scanCss(css)
+  if (scan.issues.length) refuse("source")
+  const edits: Edit[] = []
+  walkCss(scan.nodes, (node, parents) => {
+    if (node.kind === "comment") return
+    if (node.kind === "declaration" && parents.length === 1) return
+    if (node.kind !== "rule" || parents.length) refuse("source")
+    const scope = `[data-block="${from}"]`
+    if (![scope, `.dark ${scope}`, `${scope}:not(:where(.dark *))`].includes(node.selector)) refuse("source")
+    edits.push({ start: node.selectorStart, end: node.selectorEnd,
+      value: node.selector.replace(scope, `[data-block="${to}"]`) })
+  })
+  return edit(css, edits)
+}
+
+function property(object: ts.Expression, key: string) {
+  if (!ts.isObjectLiteralExpression(object)) refuse("source")
+  const found = object.properties.find(p => p.name &&
+    (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === key)
+  if (!found || !ts.isPropertyAssignment(found)) refuse("source")
+  return found.initializer
+}
+
+const shared = new Set([
+  "convex/values", "./primitives", "./fields", "../richtext/build",
+  "@/convex/lib/blocks/primitives", "@/convex/lib/blocks/fields",
+  "@/convex/lib/richtext/build", "@/lib/blocks/page-outline", "@/lib/blocks/links",
+  "@/components/block-kit", "./render-helpers", "@/components/blocks/render-helpers",
+  "@/convex/lib/blocks", "react", "lucide-react", "@/lib/utils",
+])
+
+// Preserve formatting, user strings, field names and every renderer expression.
+// Only descriptor discriminators, display labels and module bindings move.
+function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean) {
+  const file = ts.createSourceFile(renderer ? "renderer.tsx" : "descriptor.ts",
+    source, ts.ScriptTarget.Latest, true)
+  if (Reflect.get(file, "parseDiagnostics")?.length) refuse("source")
+  const edits: Edit[] = []
+  const replace = (node: ts.Node, value: string) =>
+    edits.push({ start: node.getStart(file), end: node.end, value })
+  const names = new Map([
+    [toCamel(from) + "Def", toCamel(to) + "Def"],
+    [toPascal(from) + "Block", toPascal(to) + "Block"],
+    ...(renderer ? [[rendererComponentName(from), rendererComponentName(to)] as const]
+      : [[toCamel(from) + "Block", toCamel(to) + "Block"] as const]),
+  ])
+  const destinationNames = new Set(names.values())
+  let found = false
+  let primary: ts.Expression | undefined
+  const headingEdits: Edit[] = []
+  function discriminator(node: ts.Expression | undefined) {
+    if (!node || !ts.isStringLiteral(node) || node.text !== from) refuse("source")
+    replace(node, JSON.stringify(to))
+  }
+  function visit(node: ts.Node) {
+    if (ts.isImportDeclaration(node)) {
+      const path = node.moduleSpecifier
+      if (!ts.isStringLiteral(path)) refuse("source")
+      if (renderer && (path.text === "@/convex/lib/blocks/" + toCamel(from) ||
+          path.text === `@/site/blocks/${from}/descriptor` || path.text === "./descriptor"))
+        replace(path, '"@/convex/lib/blocks"')
+      else if (!shared.has(path.text)) refuse("source")
+    }
+    if (ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||
+      ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        node.expression.getText(file) === "require")) refuse("source")
+    // Refuse capture by another binding (including kit imports) in this module.
+    if (ts.isIdentifier(node) && destinationNames.has(node.text) && !names.has(node.text)
+        && !(ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent)))
+      refuse("invalid")
+    if (ts.isIdentifier(node) && names.has(node.text)) {
+      const parent = node.parent
+      if (!(ts.isPropertyAssignment(parent) && parent.name === node) &&
+          !(ts.isPropertyAccessExpression(parent) && parent.name === node))
+        replace(node, names.get(node.text)!)
+    }
+    // The legacy slot is required in the new descriptor. Preserve its entire
+    // header subtree while dropping only that slot's optional rendering guard.
+    if (renderer && ts.isBinaryExpression(node)
+        && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        && node.left.getText(file) === "hasHeading" && ts.isParenthesizedExpression(node.right)
+        && ts.isJsxElement(node.right.expression)
+        && node.right.expression.openingElement.tagName.getText(file) === "header"
+        && node.right.getText(file).includes('fieldPath="primary.heading"'))
+      headingEdits.push({ start: node.getStart(file), end: node.right.getStart(file), value: "" })
+    if (renderer && ts.isFunctionDeclaration(node) && node.name?.text === rendererComponentName(from))
+      found = !!node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+    if (!renderer && ts.isVariableDeclaration(node) && node.initializer) {
+      const object = node.initializer
+      if (node.name.getText(file) === toCamel(from) + "Def") {
+        found = true
+        const type = property(object, "type")
+        discriminator(ts.isAsExpression(type) ? type.expression : type)
+        const validator = property(object, "validator")
+        if (!ts.isCallExpression(validator) || validator.expression.getText(file) !== "v.object")
+          refuse("source")
+        const literal = property(validator.arguments[0]!, "type")
+        if (!ts.isCallExpression(literal) || literal.expression.getText(file) !== "v.literal")
+          refuse("source")
+        discriminator(literal.arguments[0])
+        if (ts.isObjectLiteralExpression(object) && object.properties.some(p =>
+          p.name?.getText(file).replace(/["']/g, "") === "labels")) {
+          const labels = property(object, "labels")
+          if (!ts.isObjectLiteralExpression(labels)) refuse("source")
+          for (const locale of labels.properties) {
+            if (!ts.isPropertyAssignment(locale)) refuse("source")
+            replace(property(locale.initializer, "label"), JSON.stringify(label))
+          }
+        }
+      }
+      if (node.name.getText(file) === "primary" && ts.isCallExpression(object))
+        primary = object.arguments[0]
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  if (!found) refuse("source")
+  // Check imports before loading the descriptor. Only its field contracts
+  // determine whether the new type needs the legacy heading made required.
+  return (requireHeading: boolean) => {
+    if (!requireHeading) return edit(source, edits)
+    if (!renderer) {
+      if (!primary) refuse("source")
+      const heading = property(primary, "heading")
+      if (!ts.isCallExpression(heading) || !ts.isPropertyAccessExpression(heading.expression)
+          || heading.expression.name.text !== "optional") refuse("source")
+      replace(heading, heading.expression.expression.getText(file))
+    }
+    return edit(source, [...edits, ...headingEdits])
+  }
+}
+
+// Inspect only the registration targets. Both local imports and public
+// re-exports can collide, including type-only names erased at runtime.
+function checkRegistrationNames(root: string, type: string) {
+  const targets = registrationIdentifiers(type).map(([path, names]) => ({
+    path: rootFile(root, path), names,
+  })).filter(({ path }) => existsSync(path))
+  const program = ts.createProgram(targets.map(t => t.path), {
+    noResolve: true, noLib: true, types: [], jsx: ts.JsxEmit.Preserve,
+  })
+  const checker = program.getTypeChecker()
+  for (const { path, names } of targets) {
+    const file = program.getSourceFile(path)
+    if (!file) refuse("failed")
+    const moduleSymbol = checker.getSymbolAtLocation(file)
+    const symbols = checker.getSymbolsInScope(file, ts.SymbolFlags.ModuleMember)
+    if (moduleSymbol) symbols.push(...checker.getExportsOfModule(moduleSymbol))
+    const occupied = new Set(symbols.map(symbol => symbol.name))
+    if (names.some(name => occupied.has(name))) refuse("taken")
+  }
+}
+
+export async function duplicateBlock(from: string, expected: string, name: string,
+  checks: Checks): Promise<DuplicateResult> {
+  const root = checks.root ?? process.cwd()
+  let validating = false
+  try {
+    if (typeof name !== "string") refuse("invalid")
+    const label = name.trim()
+    if (!label) refuse("empty")
+    const type = label.toLowerCase().replace(/\s+/g, "-")
+    if (label.length > 80 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(type)
+      || toCamel(type).includes("-")
+      || ["constructor", "prototype", "index", "new", "create", "verify"].includes(type)) refuse("invalid")
+    return await withBlockWrite(root, { block: type, source: "duplicate" }, async () => {
+      const current = await snapshot(from, root)
+      if (current.revision !== expected) refuse("stale")
+      async function available(latest: typeof current) {
+        if (latest.revision !== expected) refuse("stale")
+        const library = readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") as typeof latest.entries
+        const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, "-")
+        for (const entry of [...latest.entries, ...library]) {
+          const labels = readBlockDefinition(entry.type)?.labels
+          if (entry.type === type || normalized(entry.label) === type ||
+              (labels && labels.en.label === entry.label && normalized(labels.fr.label) === type))
+            refuse("taken")
+        }
+        assertSiteBlockWritable(type, root, true)
+        const targets = blockPaths(type, root)
+        if (Object.values(targets).some(path => existsSync(rootFile(root, path)))) refuse("taken")
+        if ((await findBlockCreationReferenceConflicts(type, root)).length) refuse("taken")
+        checkRegistrationNames(root, type)
+      }
+      await available(current)
+      const check = async () => {
+        validating = false
+        if (!(await checks.unused(type))) refuse("taken")
+        const catalog = await checks.catalog()
+        const variants = catalog.entries.filter(e => e.type === from)
+        const resolution = resolveBlockPresentation(catalog, {
+          type: from, presentationId: "default", intent: "new-assignment",
+          expectedCatalogRevision: catalog.revision,
+        })
+        if (variants.length !== 1 || variants[0]?.rendererSource !== current.paths.renderer ||
+            resolution.status !== "resolved" || resolution.resolvedId !== "default" ||
+            Object.hasOwn(SITE_PRESENTATION_DEFAULTS, from)) refuse("presentation")
+        // No backend calls between this reread and exclusive creation.
+        await available(await snapshot(from, root))
+      }
+      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false)
+      const bindRenderer = prepareRebind(current.renderer, from, type, label, true)
+      const styleSource = scopedCss(current.css ?? "", from, type)
+      validating = true
+      const def = await loadCurrentBlockDefinition(root, current.entry)
+      if (def.requiresModule || !def.preview?.primary) refuse("source")
+      const spec = blockDefinitionToSpec(from, def, current.entry, true)
+      const { heading, body } = spec.primary.fields
+      const requireHeading = heading?.kind === "richText" && heading.optional === true
+        && heading.config.contract === "title" && heading.config.heading?.role === "blockTitle"
+        && body?.kind === "richText"
+        && body.config.headingFloor?.parent === "primary.heading"
+      const descriptorSource = bindDescriptor(requireHeading)
+      const rendererSource = bindRenderer(requireHeading)
+      if (requireHeading) delete heading.optional
+      spec.type = type
+      spec.label = label
+      spec.preview = def.preview
+      admitBlockSpec(spec)
+      await persistCreation(spec, { root, styleSource, afterStage: async stage => {
+        await checks.afterStage?.(stage)
+        if (stage === "cleanup" && !(await checks.unused(type))) refuse("taken")
+      } },
+        { descriptorSource, rendererSource, check })
+      return { type }
+    })
+  } catch (error) {
+    if (isBlockNameError(error)) throw error
+    if (error instanceof Refusal) return { reason: error.code }
+    if (!validating) return { reason: "failed" }
+    const field = error instanceof Error && error.message.match(/\b(primary(?:\.\w+|\[\])+|items)\b/)?.[1]
+    return field ? { reason: "field", field } : { reason: "source" }
+  }
+}

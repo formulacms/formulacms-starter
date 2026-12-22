@@ -25,7 +25,6 @@ describe("PageRenderer", () => {
         locale="en"
         renderLocale="en"
         defaultLocale="en"
-        bylines={[]}
       />
     )
 
@@ -33,22 +32,17 @@ describe("PageRenderer", () => {
       screen.getByRole("heading", { name: "Page title" })
     ).toBeInTheDocument()
   })
+  it("forwards Home identity to the shared empty body", () => {
+    render(<PageRenderer page={page as never} content={page.content!.en! as never}
+      blocks={[]} ctx={{ locale: "en", defaultLocale: "en", pagePaths: {} }}
+      locale="en" renderLocale="en" defaultLocale="en" isHomePage />)
+    expect(screen.getByText("Add blocks to your home page.")).toBeInTheDocument()
+  })
 
-  it("rejects another content type", () => {
-    const otherPage = { ...page, pageType: "landing-page" }
-    const { container } = render(
-      <PageRenderer
-        page={otherPage as never}
-        content={otherPage.content!.en! as never}
-        blocks={[]}
-        ctx={{ locale: "en", defaultLocale: "en", pagePaths: {} }}
-        locale="en"
-        renderLocale="en"
-        defaultLocale="en"
-        bylines={[]}
-      />
-    )
-
-    expect(container.firstChild).toBeNull()
+  it("keeps the home-page empty text off other pages", () => {
+    render(<PageRenderer page={page as never} content={page.content!.en! as never}
+      blocks={[]} ctx={{ locale: "en", defaultLocale: "en", pagePaths: {} }}
+      locale="en" renderLocale="en" defaultLocale="en" />)
+    expect(screen.queryByText("Add blocks to your home page.")).not.toBeInTheDocument()
   })
 })

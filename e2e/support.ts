@@ -1,17 +1,17 @@
-import { expect, type APIRequestContext, type Browser, type Page } from "playwright/test"
+import { expect, type Browser, type Page } from "playwright/test"
 import { ConvexHttpClient } from "convex/browser"
-import { ConvexError } from "convex/values"
 import { createTranslator } from "next-intl"
 // Playwright loads specs as ES modules here ("type": "module"), and Node
 // refuses a JSON import without this attribute.
 import en from "../messages/admin/en.json" with { type: "json" }
 import fr from "../messages/admin/fr.json" with { type: "json" }
-import { selectE2ERun, stageStartState, type DisposableCaseName } from "./selection"
-
-export { en, fr }
-// The admin passes these same display names (capitalised endonyms) into its
-// locale-name placeholders.
-export { getLocaleDisplayName } from "../lib/i18n/config"
+import {
+  INSTALLED_BLOCK_TYPES,
+  isEditorialTextPrimitive,
+  readInstalledBlockDefinition,
+  type Primitive,
+} from "../convex/lib/blocks"
+import { createSampleBlock } from "../convex/lib/blocks/sample"
 
 export type AdminLocale = "en" | "fr"
 
@@ -29,25 +29,9 @@ export function adminTranslator(locale: AdminLocale) {
   return createTranslator({ locale, messages: adminMessages(locale) })
 }
 
-export async function pageTranslator(page: Page) {
-  return adminTranslator(await adminLocale(page))
-}
-
-export function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
 export function required(name: string): string {
   const value = process.env[name]
   if (!value) throw new Error(`${name} is required for this E2E scenario`)
-  return value
-}
-
-export function requiredNumber(name: string): number {
-  const value = Number(required(name))
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${name} must be a non-negative safe integer`)
-  }
   return value
 }
 
@@ -64,7 +48,7 @@ export function localPath(name: string): string {
 }
 
 /** Signs in by username through the sign-in form (it posts to /auth/signin). */
-export async function signIn(page: Page, username: string, password: string) {
+async function signIn(page: Page, username: string, password: string) {
   await page.goto("/sign-in")
   const messages = adminMessages(await adminLocale(page))
   await expect(page.getByRole("heading", { name: messages.auth.signIn.form.title })).toBeVisible()
@@ -79,102 +63,6 @@ export async function ownerPage(browser: Browser): Promise<Page> {
   const page = await context.newPage()
   await signIn(page, required("FR6_E2E_OWNER_USERNAME"), required("FR6_E2E_OWNER_PASSWORD"))
   return page
-}
-
-export async function assertNotFoundWithNoindex(request: APIRequestContext, path: string) {
-  const response = await request.get(path, { failOnStatusCode: false })
-  expect([200, 404]).toContain(response.status())
-  const body = await response.text()
-  expect(body).toMatch(/<meta[^>]+name=["']robots["'][^>]+noindex|<meta[^>]+content=["'][^"']*noindex/)
-  return response
-}
-
-export async function assertPublicPath(request: APIRequestContext, path: string, marker: string) {
-  const response = await request.get(path, { failOnStatusCode: false })
-  expect(response.ok()).toBe(true)
-  expect(await response.text()).toContain(marker)
-  return response
-}
-
-export async function sitemap(request: APIRequestContext): Promise<string> {
-  const response = await request.get("/sitemap.xml")
-  expect(response.ok()).toBe(true)
-  return response.text()
-}
-
-/**
- * Allowlisted P7 evidence for one public path. The recorder keeps response
- * metadata and derived booleans only; callers retain the HTML in memory for
- * assertions but never attach it as evidence.
- */
-export async function publicLifecycleProbe(request: APIRequestContext, path: string) {
-  const html = await request.get(path, {
-    maxRedirects: 0,
-    failOnStatusCode: false,
-  })
-  const rsc = await request.get(path, {
-    headers: { RSC: "1" },
-    maxRedirects: 0,
-    failOnStatusCode: false,
-  })
-  const body = await html.text()
-  const headers = html.headers()
-  const sitemapXml = await sitemap(request)
-  return {
-    status: html.status(),
-    rscStatus: rsc.status(),
-    location: headers.location ?? null,
-    cache: headers["x-nextjs-cache"] ?? null,
-    cacheControl: headers["cache-control"] ?? null,
-    lang: body.match(/<html[^>]*\blang=["']([^"']+)["']/i)?.[1] ?? null,
-    noindex: /<meta[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex/i.test(body),
-    inSitemap: sitemapXml.includes(new URL(path, localOrigin()).href),
-    body,
-  }
-}
-
-export function publicLifecycleEvidence(
-  probe: Awaited<ReturnType<typeof publicLifecycleProbe>>
-) {
-  const { body, ...evidence } = probe
-  void body
-  return evidence
-}
-
-export function requireDisposable(expectedStart: string) {
-  if (process.env.FORMULACMS_DISPOSABLE_TARGET !== "1") {
-    throw new Error("Disposable E2E specs require FORMULACMS_DISPOSABLE_TARGET=1")
-  }
-  if (process.env.FR6_E2E_START_STATE !== expectedStart) {
-    throw new Error(`Disposable E2E spec requires recognized start state: ${expectedStart}`)
-  }
-}
-
-/**
- * Staged disposable specs run one stage per invocation. The environment must
- * select this exact case and stage, with the stage's start-state token.
- */
-export function requireDisposableStage(caseName: DisposableCaseName, stage: string) {
-  const selection = selectE2ERun(process.env)
-  if (
-    selection.family !== "disposable" ||
-    selection.caseName !== caseName ||
-    selection.stage !== stage
-  ) {
-    throw new Error(
-      `This spec is stage ${stage} of the ${caseName} case; set FR6_E2E_DISPOSABLE_CASE=${caseName} and FR6_E2E_STAGE=${stage}`
-    )
-  }
-  const expected = stageStartState(caseName, stage)
-  if (selection.startState !== expected) {
-    throw new Error(`Stage ${stage} requires FR6_E2E_START_STATE=${expected}`)
-  }
-}
-
-export async function assertOwnerServer(page: Page) {
-  await page.goto("/admin")
-  await expect(page).toHaveURL(/\/admin(?:\/|$)/)
-  await expect(page.locator("html")).toHaveAttribute("lang", /^(en|fr)$/)
 }
 
 function localConvexClient() {
@@ -227,49 +115,55 @@ export async function clientFor(page: Page): Promise<ConvexHttpClient> {
   })
 }
 
-export function anonymousClient(): ConvexHttpClient {
-  return localConvexClient()
-}
+/** A block the preview click-timing spec seeds, and the field paths it clicks. */
+export type ClickSeed = { type: string; field: string; below?: string }
 
-export async function expectConvexDenial(action: Promise<unknown>, code: string) {
-  let caught: unknown
-  try {
-    await action
-  } catch (error) {
-    caught = error
-  }
-  expect(caught).toBeInstanceOf(ConvexError)
-  expect((caught as ConvexError<string>).data).toBe(code)
-}
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize)
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, canonicalize(nested)])
-    )
-  }
-  return value
-}
-
-/** Stable comparison for owner-control snapshots that contain only Convex values. */
-export function controlSnapshot(value: unknown): string {
-  return JSON.stringify(canonicalize(value))
-}
+const twoWords = (text: string | undefined) => /\S+\s+\S/.test(text ?? "")
 
 /**
- * Assert both the exact Convex refusal and that the caller-selected control
- * rows did not move. The action is a thunk so the before snapshot is complete
- * before the attempted write starts.
+ * The blocks the preview click-timing spec seeds, picked from the installed
+ * block registry by capability, so the spec names no block type and fits any
+ * starter. Only blocks the picker offers with "Add example" count (installed,
+ * no module needed). `opener`: the first block that opens the page (as the
+ * first block it shows the page Heading in the preview) with a one-line plain
+ * text field of at least two words in its example; `below` is its first rich
+ * text field. `body`: the first other block with a rich text field that
+ * holds several paragraphs (contract `basic` or `full`); the spec writes the
+ * two paragraphs it clicks, since an example may have only one.
+ * Undefined when no installed block has the capability.
  */
-export async function expectConvexDenialWithoutChange(
-  readControl: () => Promise<unknown>,
-  action: () => Promise<unknown>,
-  code: string
-) {
-  const before = controlSnapshot(await readControl())
-  await expectConvexDenial(action(), code)
-  expect(controlSnapshot(await readControl())).toBe(before)
+export function clickTimingSeeds(): { opener?: ClickSeed; body?: ClickSeed } {
+  const seeds: { opener?: ClickSeed; body?: ClickSeed } = {}
+  for (const type of INSTALLED_BLOCK_TYPES) {
+    const definition = readInstalledBlockDefinition(type)
+    if (definition.requiresModule) continue
+    const fields = Object.entries(definition.primary.config.fields as Record<string, Primitive>)
+    const example = createSampleBlock(type).primary as Record<string, unknown>
+    const value = (key: string) => (typeof example[key] === "string" ? (example[key] as string) : "")
+    if (definition.opensPage && !seeds.opener) {
+      const line = fields.find(
+        ([key, field]) =>
+          isEditorialTextPrimitive(field) &&
+          field.kind === "text" &&
+          field.config.multiline !== true &&
+          twoWords(value(key))
+      )
+      const below = fields.find(([, field]) => field.kind === "richText")
+      if (line)
+        seeds.opener = {
+          type,
+          field: `primary.${line[0]}`,
+          ...(below ? { below: `primary.${below[0]}` } : {}),
+        }
+    }
+    if (!definition.opensPage && !seeds.body) {
+      const body = fields.find(
+        ([, field]) =>
+          field.kind === "richText" &&
+          (field.config.contract === "basic" || field.config.contract === "full")
+      )
+      if (body) seeds.body = { type, field: `primary.${body[0]}` }
+    }
+  }
+  return seeds
 }

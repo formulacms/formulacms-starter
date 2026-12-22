@@ -3,7 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { render } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { ButtonField } from "@/convex/lib/blocks"
+import { BLOCK_ICON_NAMES } from "@/lib/blocks/icon-names"
+import { MENU_ICON_NAMES } from "@/convex/lib/menu"
+import { SYSTEM_ICON_NAMES } from "@/convex/lib/blocks/iconNames"
 import {
+  BlockIcon,
+  iconMaskStyle,
   RichTextContent,
   BlockButtons,
   BlockImage,
@@ -344,6 +349,41 @@ describe("BlockButtons identity", () => {
       }
       expect(container.firstElementChild).not.toHaveClass("public-cta-focus")
     }
+  })
+
+  const linkless = [
+    { ...button("a"), label: "Explore", withIcon: true, icon: SYSTEM_ICON_NAMES[0] },
+    { ...button("off"), enabled: false },
+    { ...button("b"), label: "Join" },
+  ]
+
+  it("keeps both unlinked labels editable in inert block editor anchors", () => {
+    const { container } = render(
+      <BlockButtons items={linkless} fieldPath="primary.buttons" ctx={{
+        ...ctx,
+        previewLinklessButtons: true,
+        previewField: ({ fieldPath, rendered }) => <span data-field={fieldPath}>{rendered}</span>,
+      }} />
+    )
+    const anchors = Array.from(container.querySelectorAll("a"))
+    expect(anchors.map(a => a.textContent)).toEqual(["Explore", "Join"])
+    expect(anchors.map(a => a.querySelector("[data-field]")?.getAttribute("data-field")))
+      .toEqual(["primary.buttons.0.label", "primary.buttons.2.label"])
+    expect(anchors[0]?.querySelector('[aria-hidden="true"]')).toBeTruthy()
+    for (const anchor of anchors) {
+      expect(anchor.classList.contains("public-cta-focus")).toBe(true)
+      expect(anchor.matches("[href],[tabindex],[role]")).toBe(false)
+    }
+  })
+
+  it("omits the entire unlinked group on public pages and in the page editor", () => {
+    const previewField = vi.fn()
+    for (const context of [ctx, { ...ctx, previewField }]) {
+      expect(renderToStaticMarkup(
+        <BlockButtons items={linkless} fieldPath="primary.buttons" ctx={context} />
+      )).toBe("")
+    }
+    expect(previewField).not.toHaveBeenCalled()
   })
 
   it("keeps a linked button's DOM identity through reorder", () => {
@@ -692,5 +732,135 @@ describe("BlockImage clean same-document CSS", () => {
     expect(container.querySelector("img")?.hasAttribute("style")).toBe(false)
     unmount()
     expect(container.querySelector("style")).toBeNull()
+  })
+})
+
+describe("BlockIcon", () => {
+  it("contains a 48x24 uploaded icon without changing its size attributes", () => {
+    const { container, unmount } = render(<BlockIcon name={{ storageId: "s1", url: "/wide.png", width: 48, height: 24 }} className="size-6" />)
+    expect(container.querySelector("img")).toHaveClass("object-contain", "size-6")
+    expect(container.querySelector("img")).toHaveAttribute("width", "24")
+    expect(container.querySelector("img")).toHaveAttribute("height", "24")
+    unmount()
+  })
+  const svg = (name: string | undefined, className?: string) =>
+    renderToStaticMarkup(<BlockIcon name={name} className={className} />)
+
+  it("case 1: draws a Lucide system icon and a brand logo, hidden from assistive tech, with the class passed through", () => {
+    for (const name of ["Mail", "BrandGithub"]) {
+      const html = svg(name, "size-5 text-primary")
+      expect(html, name).toMatch(/^<svg\b/)
+      expect(html).toContain('aria-hidden="true"')
+      expect(html).toContain("size-5 text-primary")
+      expect(html).toContain('stroke="currentColor"')
+    }
+  })
+
+  it("draws every one of the 311 system names", () => {
+    for (const name of SYSTEM_ICON_NAMES) expect(svg(name), name).toMatch(/^<svg\b/)
+  })
+
+  it("case 3: today's 12 block names and 45 menu names still draw the same icon", () => {
+    for (const name of [...BLOCK_ICON_NAMES, ...MENU_ICON_NAMES])
+      expect(svg(name), name).toMatch(/^<svg\b/)
+  })
+
+  it("keeps drawing the six historical menu names that are not system names (old callers)", () => {
+    for (const name of ["Music", "HelpCircle", "AlertCircle", "CheckCircle", "Home", "Unlock"]) {
+      expect(SYSTEM_ICON_NAMES as readonly string[]).not.toContain(name)
+      expect(svg(name), name).toMatch(/^<svg\b/)
+    }
+  })
+
+  it("a block name draws the same markup as before the system list existed", () => {
+    expect(svg("CloudUpload")).toContain("lucide-cloud-upload")
+  })
+
+  it("case 4: an empty, hand-edited or unknown name draws nothing and does not throw", () => {
+    for (const bad of [undefined, "", " ", "NotAnIcon", "cloud-upload", "mail", "brand-github", "constructor", "__proto__", "toString", "hasOwnProperty"])
+      expect(svg(bad), String(bad)).toBe("")
+  })
+})
+
+describe("D1b button icons", () => {
+  const ctx = { locale: "en", defaultLocale: "en", pagePaths: {} }
+  const base: ButtonField = { id: "cta", label: "Contact", link: { type: "external", url: "https://example.com" }, enabled: true, withIcon: true }
+  it.each([undefined, "left", "right"] as const)("system Mail placement %s keeps label as accessible name", (iconPlacement) => {
+    const { getByRole } = render(<BlockButtons items={[{ ...base, icon: "Mail", iconPlacement }]} ctx={ctx} />)
+    const link = getByRole("link", { name: "Contact" })
+    expect(link.querySelector("svg")).toHaveAttribute("stroke", "currentColor")
+    expect(link.querySelector("svg")?.closest('[aria-hidden="true"]')).not.toBeNull()
+    expect(link.firstElementChild?.textContent).toBe(iconPlacement === "right" ? "Contact" : "")
+    expect(link.lastElementChild?.textContent).toBe(iconPlacement === "right" ? "" : "Contact")
+  })
+  it.each(["en", "fr"])("system button icons follow label size while historical images retain size-4: %s", (locale) => {
+    const { getByRole, rerender } = render(<BlockButtons items={[{ ...base, icon: "Mail" }]} ctx={{ ...ctx, locale }} />)
+    const link = getByRole("link", { name: "Contact" })
+    expect(link.querySelector("svg")).toHaveClass("size-[1em]", "shrink-0")
+    expect(link.querySelector("svg")).not.toHaveClass("size-4")
+    expect(link.querySelector("svg")?.closest('[aria-hidden="true"]')).not.toBeNull()
+    rerender(<BlockButtons items={[{ ...base, icon: { url: "/old.png" } }]} ctx={{ ...ctx, locale }} />)
+    expect(link.querySelector("img")).toHaveClass("size-4", "object-contain")
+    expect(link.querySelector("img")).not.toHaveClass("size-[1em]")
+    expect(link.querySelector("img")).toHaveAttribute("alt", "")
+    expect(link.querySelector("img")?.closest('[aria-hidden="true"]')).not.toBeNull()
+  })
+  it("old Image-kind and new Icon-kind identical bytes keep exactly the BlockImage path", () => {
+    const icon = { storageId: "same-file", url: "/old.svg", alt: "Must not name the link", width: 24, height: 24 } as NonNullable<Exclude<ButtonField["icon"], string>>
+    const oldImage = { ...base, icon }
+    const newIcon = { ...base, icon: structuredClone(icon) }
+    const html = (row: ButtonField) => renderToStaticMarkup(<BlockButtons items={[row]} ctx={ctx} />)
+    expect(html(oldImage)).toBe(html(newIcon))
+    const { getByRole } = render(<BlockButtons items={[{ ...newIcon, iconPlacement: "right" }]} ctx={ctx} />)
+    const link = getByRole("link", { name: "Contact" })
+    const expected = renderToStaticMarkup(<BlockImage image={icon} className="size-4 shrink-0 object-contain" decorative />)
+    expect(html(oldImage)).toContain(expected)
+    expect(link.lastElementChild?.querySelector("img")).toHaveAttribute("src", "/old.svg")
+    expect(link.lastElementChild).toHaveAttribute("aria-hidden", "true")
+  })
+  it("URL-only old image uses BlockImage and hidden leftover or invalid name adds no host or gap", () => {
+    const icon = { url: "/legacy.png", alt: "Legacy" }
+    const { getByRole, rerender } = render(<BlockButtons items={[{ ...base, icon }]} ctx={ctx} />)
+    const link = getByRole("link", { name: "Contact" })
+    expect(link.querySelector("img")).toHaveAttribute("alt", "")
+    for (const row of [{ ...base, icon, withIcon: false }, { ...base, icon: "unknown" }]) {
+      rerender(<BlockButtons items={[row]} ctx={ctx} />)
+      expect(link.innerHTML).toBe("<span>Contact</span>")
+    }
+  })
+})
+
+
+describe("iconMaskStyle C2 DIRECT primitive", () => {
+  const url = "https://calm-lion.convex.cloud/api/storage/abc-123"
+  const yes = { one: true, light: "#e8f1fc" }
+  it("emits centered contained alpha masks with WebKit support only in dark", () => {
+    expect(iconMaskStyle({ dark: true, url, iconColour: yes })).toEqual({
+      backgroundColor: "#e8f1fc", maskImage: `url("${url}")`, WebkitMaskImage: `url("${url}")`,
+      maskMode: "alpha", maskPosition: "center", WebkitMaskPosition: "center",
+      maskSize: "contain", WebkitMaskSize: "contain", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat",
+    })
+    expect(iconMaskStyle({ dark: true, url: "http://127.0.0.1:4890/api/storage/abc-123", iconColour: yes })).toBeDefined()
+    expect(iconMaskStyle({ dark: true, url: "https://storage.convex.dev/file?storageId=abc-123", iconColour: yes })).toBeDefined()
+  })
+  it.each([undefined, null, { one: false }, {}, { one: true }, { one: "true", light: "#ffffff" },
+    { one: true, light: "red" }, { one: true, light: "#fff" }, { one: true, light: "#ffffff; color:red" },
+    { one: true, light: "url(https://evil.test)" }, { one: true, light: "var(--x)" },
+  ])("no override for absent/no/unsafe verdict %j", (iconColour) => {
+    expect(iconMaskStyle({ dark: true, url, iconColour })).toBeUndefined()
+  })
+  it("never changes light mode", () => {
+    expect(iconMaskStyle({ dark: false, url, iconColour: yes })).toBeUndefined()
+  })
+  it.each([undefined, null, {}, "", "javascript:alert(1)", "data:image/svg+xml,x", "blob:abc", "//evil.test/x",
+    "/api/storage/abc", "/_next/image?url=x&w=96&q=75", "https://evil.test/api/storage/abc",
+    "https://evil.convex.cloud.evil.test/api/storage/abc", "https://a.convex.cloud/api/storage/a#x",
+    "https://a.convex.cloud/api/storage/a?x=1", "https://user:pw@a.convex.cloud/api/storage/a",
+    "https://a.convex.cloud/api/storage/a%22", "https://a.convex.cloud/api/storage/a%0a",
+    "https://a.convex.cloud/api/storage/a\\evil", "https://a.convex.cloud/api/storage/a\n",
+    'https://a.convex.cloud/api/storage/a");color:red;/*',
+    "https://a.convex.cloud/other", "http://evil.test/api/storage/a",
+  ])("rejects unsafe URLs %j", (url) => {
+    expect(iconMaskStyle({ dark: true, url, iconColour: yes })).toBeUndefined()
   })
 })

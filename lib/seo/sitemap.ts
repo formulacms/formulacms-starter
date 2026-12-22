@@ -22,7 +22,7 @@ const CONFIG_FALLBACK = {
   enabledLocales: ["en"],
   homePageId: null as string | null,
   siteUrl: "",
-  timezone: "UTC",
+  timezone: null as string | null,
   languageVersion: 0,
 }
 

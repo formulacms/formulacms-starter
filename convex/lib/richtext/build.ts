@@ -280,14 +280,15 @@ function plainBlockText(token: Token): string {
     : (generic.raw ?? generic.text ?? "")
 }
 
-/** The allowed heading level nearest to `depth`, or undefined when none is allowed. */
+/** The allowed AI heading level nearest to `depth`, excluding owner-chosen H1. */
 function nearestLevel(depth: number, spec: ProfileSpec): number | undefined {
   if (!spec.nodes.has("heading")) return undefined
   let best: number | undefined
   for (const level of spec.headingLevels)
     if (
-      best === undefined ||
-      Math.abs(level - depth) < Math.abs(best - depth)
+      level !== 1 &&
+      (best === undefined ||
+        Math.abs(level - depth) < Math.abs(best - depth))
     )
       best = level
   return best

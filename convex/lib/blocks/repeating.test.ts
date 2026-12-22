@@ -74,4 +74,10 @@ describe("primary-list descriptor policy", () => {
     for (const structural of ["image", "destination", "relatedPage", "style", "identity"])
       expect(instructions).not.toContain(structural)
   })
+
+  test("2026-12-19: a list with no declared maximum is not given one, and no list limits are stated", () => {
+    const instructions = primaryListInstructions(group({ logos: list(group({ name: text() })) }))
+    expect(instructions).toContain("primary.logos: provide a JSON array with 0 or more rows.")
+    expect(instructions).not.toMatch(/24|Supported limits/)
+  })
 })

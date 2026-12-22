@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest"
+import { MODULE_CATALOG } from "../../../lib/modules/catalog"
+import { MODULE_OWNED_BLOCKER_MODULE_IDS, MODULE_SWITCH_OFF_STEPS } from "../../cms/modules"
 import { previewModuleTransition } from "./lifecycle"
 import { resolveEffectiveModuleStateFromEnabled } from "./state"
 
@@ -15,10 +17,14 @@ describe("module transition blockers", () => {
     ])
   })
 
-  test("turning Inbox off while Form is on names only the enabled dependant", () => {
-    expect(codes(["email", "inbox", "form"], "inbox", false)).toEqual([
-      "DEPENDANT_ENABLED:inbox:form",
+  test("turning Inbox off while Form is on cascades to Form and leaves Email on", () => {
+    const preview = previewModuleTransition(snapshot(["email", "inbox", "form"]), [{ moduleId: "inbox", enabled: false }])
+    expect(preview.blockers).toEqual([])
+    expect(preview.changes).toEqual([
+      { moduleId: "inbox", fromEnabled: true, toEnabled: false },
+      { moduleId: "form", fromEnabled: true, toEnabled: false, cascadeFromModuleId: "inbox" },
     ])
+    expect(preview.readiness.find((m) => m.moduleId === "email")!.enabled).toBe(true)
   })
 
   test("turning Inbox off with Form already off has no blocker", () => {
@@ -43,4 +49,33 @@ describe("module transition blockers", () => {
       "REQUIRED_MODULE:publication:publication",
     ])
   })
+})
+
+
+test("catalog switch-off contract: only strategic modules own blockers", () => {
+  for (const descriptor of MODULE_CATALOG) {
+    const switchOff = "switchOff" in descriptor ? descriptor.switchOff : undefined
+    if (descriptor.required) expect(switchOff).toBeUndefined()
+    else expect(["replaceable", "strategic"]).toContain(switchOff)
+    if (MODULE_OWNED_BLOCKER_MODULE_IDS.some((id) => id === descriptor.id)) expect(switchOff).toBe("strategic")
+    else if (!descriptor.required) expect(switchOff).toBe("replaceable")
+  }
+  expect(MODULE_OWNED_BLOCKER_MODULE_IDS).toEqual(["multilingual"])
+})
+
+test("every switch-off step belongs to an optional module of the catalog", () => {
+  for (const moduleId of MODULE_SWITCH_OFF_STEPS.keys()) {
+    const descriptor = MODULE_CATALOG.find((entry) => entry.id === moduleId)
+    expect(descriptor, moduleId).toBeDefined()
+    expect(descriptor!.required, moduleId).toBe(false)
+  }
+  // A new step is a reviewed addition, as for the module-owned blockers above.
+  expect([...MODULE_SWITCH_OFF_STEPS.keys()]).toEqual(["ai"])
+})
+
+test("Email off, Form explicitly on is contradictory; Form off alone changes nothing else", () => {
+  const current = snapshot(["email", "smtp", "resend", "inbox", "form"])
+  const conflict = previewModuleTransition(current, [{ moduleId: "email", enabled: false }, { moduleId: "form", enabled: true }])
+  expect(conflict.blockers).toContainEqual({ code: "DEPENDENCY_NOT_LISTED", moduleId: "form", relatedModuleId: "email" })
+  expect(previewModuleTransition(current, [{ moduleId: "form", enabled: false }]).changes).toEqual([{ moduleId: "form", fromEnabled: true, toEnabled: false }])
 })

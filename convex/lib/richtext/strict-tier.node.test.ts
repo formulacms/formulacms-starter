@@ -1,6 +1,6 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { richText, group, list, text, EMPTY_PM_DOC } from "../blocks/primitives"
 
 import {
@@ -13,6 +13,14 @@ import { isRichTextEmpty } from "./emptiness"
 import { richTextToPlainText } from "./pmText"
 import { prepareLegacyRichText } from "../../../lib/rich-text/legacy-html"
 import { prepareBlockTitles } from "../../../lib/rich-text/title-write"
+import { FIXTURE_CARDS_TYPE, asFixtureCards, fixtureAsBlock, fixtureCardsType } from "@/test-utils/fixture-blocks"
+
+// The test-only fixture block carries basic bodies in list items; no shipped
+// block has that shape.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
 
 const profiles = ["inline", "basic", "full"] as const
 const paragraph = (value = "Body") =>
@@ -33,9 +41,9 @@ const invalid = [
   nested,
 ]
 function blockWith(value: string) {
-  const sample = createSampleBlock("hero-with-image")
-  if (sample.type !== "hero-with-image")
-    throw new Error("Expected Hero with Image")
+  const sample = createSampleBlock("hero")
+  if (sample.type !== "hero")
+    throw new Error("Expected Hero")
   return { ...sample, primary: { ...sample.primary, description: value } }
 }
 
@@ -81,12 +89,11 @@ describe("RF5 canonical authored strict tier", () => {
     expect(() => validateBlocksRichText([block])).toThrow()
   })
   test("registered legacy items enforce strict body admission too", blockProfile([]), () => {
-    const sample = createSampleBlock("faq-simple")
-    if (sample.type !== "faq-simple") throw new Error("Expected FAQ")
-    const invalid = {
+    const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
+    const invalid = fixtureAsBlock({
       ...sample,
-      items: [{ ...sample.items[0], answer: nested }],
-    }
+      items: [{ ...sample.items[0]!, body: nested }],
+    })
     expect(() => writeBlockFields(invalid, "en")).toThrow()
     expect(() => validateBlocksRichText([invalid])).toThrow()
   })
@@ -158,7 +165,7 @@ describe("RF5 exact trusted legacy copy", () => {
       if (attack === "record") options.trustedSource.recordId = ""
       if (attack === "version") options.trustedSource.version = undefined
       if (attack === "occurrence") source.id = "other"
-      if (attack === "type") Reflect.set(source, "type", "hero-agency")
+      if (attack === "type") Reflect.set(source, "type", "rich-text")
       if (attack === "duplicate")
         options.trustedSource.content.en.blocks.push(structuredClone(source))
       if (attack === "path") Reflect.set(source.primary, "description", undefined)
@@ -181,15 +188,18 @@ describe("RF5 exact trusted legacy copy", () => {
       ).toThrow()
     })
   }
-  test("an explicit locale mapping preserves canonical basic heading bytes", blockProfile([]), () => {
+  test("an explicit locale mapping preserves canonical inline paragraph bytes", blockProfile([]), () => {
     const original = blockWith(
       JSON.stringify({
         type: "doc",
         content: [
           {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "Source" }],
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Source", marks: [{ type: "bold" }] },
+              { type: "hardBreak" },
+              { type: "text", text: "line" },
+            ],
           },
         ],
       })
@@ -205,9 +215,9 @@ describe("RF5 exact trusted legacy copy", () => {
       },
     }
     const written = writeBlockFields(original, "fr", options).value
-    if (written.type !== "hero-with-image")
-      throw new Error("Expected Hero with Image")
-    expect(validateStrict("basic", written.primary.description)).toEqual({
+    if (written.type !== "hero")
+      throw new Error("Expected Hero")
+    expect(validateStrict("inline", written.primary.description)).toEqual({
       ok: true,
     })
     expect(() =>
@@ -230,8 +240,8 @@ describe("RF5 exact trusted legacy copy", () => {
     }
     const options = { readLegacyShapes: true, trustedSource }
     const written = writeBlockFields(original, "fr", options).value
-    if (written.type !== "hero-with-image")
-      throw new Error("Expected Hero with Image")
+    if (written.type !== "hero")
+      throw new Error("Expected Hero")
     expect(written.primary.description).toBe(original.primary.description)
     expect(() =>
       validateBlocksRichText([written], "write", { options, locale: "fr" })
@@ -265,7 +275,7 @@ describe("RF5 exact trusted legacy copy", () => {
   })
 
   test("genuine FAQ inline body still converts heading shape into a paragraph", blockProfile([]), () => {
-    const original = createSampleBlock("faq-simple")
+    const original = createSampleBlock("hero")
     const heading = JSON.stringify({
       type: "doc",
       content: [
@@ -276,7 +286,7 @@ describe("RF5 exact trusted legacy copy", () => {
         },
       ],
     })
-    original.primary.body = heading
+    original.primary.description = heading
     const written = writeBlockFields(original, "fr", {
       readLegacyShapes: true,
       trustedSource: {
@@ -287,12 +297,12 @@ describe("RF5 exact trusted legacy copy", () => {
         destinationLocale: "fr",
       },
     }).value
-    if (written.type !== "faq-simple") throw new Error("Expected FAQ Simple")
-    expect(JSON.parse(written.primary.body!).content[0].type).toBe("paragraph")
-    expect(validateStrict("inline", written.primary.body!)).toEqual({
+    if (written.type !== "hero") throw new Error("Expected Contact form")
+    expect(JSON.parse(written.primary.description!).content[0].type).toBe("paragraph")
+    expect(validateStrict("inline", written.primary.description!)).toEqual({
       ok: true,
     })
-    expect(original.primary.body).toBe(heading)
+    expect(original.primary.description).toBe(heading)
   })
 })
 
@@ -309,7 +319,7 @@ describe("RF5 parent preparation", () => {
       const source = blockWith(body)
       const adopted = prepareBlockTitles([source], "en")
       const output = adopted.value[0].primary as typeof source.primary
-      expect(validateStrict("basic", output.description)).toEqual({ ok: true })
+      expect(validateStrict("inline", output.description)).toEqual({ ok: true })
       expect(source.primary.description).toBe(body)
       expect(prepareBlockTitles(adopted.value, "en", adopted.reports)).toEqual(
         adopted
@@ -370,25 +380,25 @@ describe("RF5 canonical empty producer contract", () => {
 })
 
 test("RF5 parent prepares registered full primary and basic item bodies", blockProfile([]), () => {
-  const full = createSampleBlock("rich-text-body")
-  const faq = createSampleBlock("faq-simple")
-  if (full.type !== "rich-text-body" || faq.type !== "faq-simple")
+  const full = createSampleBlock("rich-text")
+  const cards = asFixtureCards(createSampleBlock(fixtureCardsType))
+  if (full.type !== "rich-text")
     throw new Error("Expected registered body descriptors")
   const body = "<h2>Heading</h2><p><em>Body</em> <a href='/target'>link</a></p>"
   const incoming = [
     { ...full, primary: { ...full.primary, body } },
-    { ...faq, items: [{ ...faq.items[0], answer: body }] },
+    fixtureAsBlock({ ...cards, items: [{ ...cards.items[0]!, body }] }),
   ]
   const before = JSON.stringify(incoming)
   const adopted = prepareBlockTitles(incoming, "en")
   const nextFull = adopted.value[0]
-  const nextFaq = adopted.value[1]
-  if (nextFull.type !== "rich-text-body" || nextFaq.type !== "faq-simple")
+  const nextCards = asFixtureCards(adopted.value[1])
+  if (nextFull.type !== "rich-text" || nextCards.type !== FIXTURE_CARDS_TYPE)
     throw new Error("Expected registered body descriptors")
   expect(validateStrict("full", nextFull.primary.body)).toEqual({ ok: true })
-  expect(validateStrict("basic", nextFaq.items[0].answer)).toEqual({ ok: true })
+  expect(validateStrict("basic", nextCards.items[0]!.body)).toEqual({ ok: true })
   expect(nextFull.primary.body).toContain('"href":"/target"')
-  expect(nextFaq.items[0].answer).toContain('"type":"italic"')
+  expect(nextCards.items[0]!.body).toContain('"type":"italic"')
   expect(JSON.stringify(incoming)).toBe(before)
   expect(prepareBlockTitles(adopted.value, "en", adopted.reports)).toEqual(adopted)
 })
@@ -468,7 +478,7 @@ test("RF5 repaired identity view cannot broaden original title HTML preservation
   const original = {
     en: {
       blocks: ["Body", "Other body"].map((body) => ({
-        ...createSampleBlock("features-icon-grid"),
+        ...createSampleBlock("contact-form"),
         id: "duplicate",
         primary: { heading: "<p>Legacy title</p>", body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: body }] }] }) },
       })),

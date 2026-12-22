@@ -41,7 +41,7 @@ import { snapshotPickerRowForPage, type PagePickerRow } from "./pages"
  * Fairness across allowed types: each type gets its own per-type cap that
  * matches the final `limit`, so a dense first type can't crowd out later
  * types the caller also asked about (regression: a `.slice(0, limit)` on
- * concatenated per-type results hid landing-page targets whenever the post
+ * concatenated per-type results hid page targets whenever the post
  * scan filled the window).
  */
 
@@ -58,8 +58,7 @@ const SNAPSHOT_PROJECTION_BUDGET = 100
 // the validator without narrowing the domain type breaks Convex's return-type
 // check. Tightening to `pageTypeValidator` on both sides is deferred to C6
 // (vocabulary sweep) alongside the descriptor-registry cleanup, so callers
-// switching on `card.type === "post"` today rely on the descriptor honoring
-// its own slug — a lightweight test in C5 will lock this contract.
+// switching on `card.type` rely on the descriptor honoring its own slug.
 const referenceCardValidator = v.object({
   id: v.id("pages"),
   type: v.string(),
@@ -69,13 +68,6 @@ const referenceCardValidator = v.object({
   subtitle: v.optional(v.string()),
   href: v.optional(v.string()),
   imageMediaId: v.optional(v.id("media")),
-  // Plan 029 C10 task 15: `ReferenceCard.featured` (types.ts) has carried
-  // this since an earlier C10 task, but this validator never declared it —
-  // every post resolved through `getReferenceCard` / `searchTargets` threw
-  // "Unexpected field `featured`" the moment a real caller hit this path
-  // (see convex/relations.test.ts). Optional so cards from descriptors that
-  // never set it (author, page, …) are unaffected.
-  featured: v.optional(v.boolean()),
 })
 
 type ResolvedCard = NonNullable<ReturnType<typeof resolveReferenceCardForDoc>>
@@ -204,7 +196,7 @@ export const searchTargets = query({
 
     // Round-robin interleave so the visible window shows something from every
     // type the caller asked about — otherwise a `.slice(0, limit)` on a naive
-    // concat hides all landing-pages behind a dense post scan.
+    // concat hides all pages behind a dense post scan.
     const interleaved: NonNullable<
       ReturnType<typeof resolveReferenceCardForDoc>
     >[] = []

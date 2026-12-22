@@ -1,7 +1,8 @@
 import { v } from "convex/values"
 import { describe, expect, test, vi } from "vitest"
 import { blockDefs } from "../blocks"
-import { group, list, relation, text } from "../blocks/primitives"
+import { group, image, link, list, relation, richText, text, type Primitive } from "../blocks/primitives"
+import { buildPMDocForContract } from "../richtext/build"
 import { pageHeadingFields } from "../contentTypes/perLanguageFields"
 import { contentTypeDefs, CONTENT_TYPES } from "../contentTypes"
 import type {
@@ -9,7 +10,7 @@ import type {
   DescriptorFieldMap,
 } from "../contentTypes/types"
 import { blockDefinitionProblems } from "./blocks"
-import { contentTypeDefinitionProblems } from "./check"
+import { contentTypeDefinitionProblems, type ContentTypeManifestEntry } from "./check"
 import { formatDefinitionProblems } from "./common"
 
 const baseLocalized = { title: text().public() }
@@ -30,7 +31,14 @@ function descriptor(
       Object.entries(fields).map(([name, field]) => [name, field.validator])
     )
   return {
-    ...contentTypeDefs.job,
+    ...contentTypeDefs.page,
+    // A type without the page Heading, so the base needs no `heading` field,
+    // and without Duplicate, which refuses shared fields.
+    capabilities: {
+      ...contentTypeDefs.page.capabilities,
+      pageHeading: false,
+      duplicate: false,
+    },
     type,
     sharedFields: shared,
     localizedFields: localized,
@@ -49,6 +57,16 @@ function onlyProblem(
 ) {
   expect(problems.map((problem) => problem.rule)).toEqual([rule])
   return problems[0]
+}
+
+function manifestEntry(definition: ContentTypeDescriptor): ContentTypeManifestEntry {
+  return {
+    type: definition.type,
+    blockBody: definition.capabilities.blockBody,
+    pathPrefix: definition.routing?.pathPrefix,
+    sharedFieldKeys: Object.keys(definition.sharedValidator.fields),
+    localizedFieldKeys: Object.keys(definition.localizedValidator.fields),
+  }
 }
 
 describe("today's registries", () => {
@@ -78,14 +96,46 @@ describe("content type rules", () => {
     expect(contentTypeDefinitionProblems({definitions:{event:{...plain, capabilities:valid.capabilities}}}).some(p => p.field === "heading")).toBe(true)
   })
 
+  test("duplicate-shared-fields: a duplicable type has no shared fields", () => {
+    const duplicable = (parts: Parameters<typeof descriptor>[1]) => {
+      const base = descriptor("event", { ...parts, pathPrefix: "events" })
+      return { ...base, capabilities: { ...base.capabilities, duplicate: true } }
+    }
+    expect(contentTypeDefinitionProblems({ definitions: { event: duplicable({}) } })).toEqual([])
+    const problem = onlyProblem(
+      contentTypeDefinitionProblems({
+        definitions: { event: duplicable({ shared: { venue: text().public() } }) },
+      }),
+      "duplicate-shared-fields"
+    )
+    expect(problem.message).toContain('Content type "event"')
+    // A stored-only shared field is refused too: the copy would drop it.
+    const storedOnly = { ...duplicable({}), sharedValidator: v.object({ venue: v.string() }) }
+    expect(
+      contentTypeDefinitionProblems({ definitions: { event: storedOnly } }).map((p) => p.rule)
+    ).toContain("duplicate-shared-fields")
+  })
+
+  test("duplicate-needs-routing: a duplicable type has routing", () => {
+    const base = descriptor("event")
+    const unrouted = { ...base, capabilities: { ...base.capabilities, duplicate: true } }
+    const problem = onlyProblem(
+      contentTypeDefinitionProblems({ definitions: { event: unrouted } }),
+      "duplicate-needs-routing"
+    )
+    expect(problem.message).toContain('Content type "event"')
+    const routed = { ...unrouted, routing: { pathPrefix: "events" } }
+    expect(contentTypeDefinitionProblems({ definitions: { event: routed } })).toEqual([])
+  })
+
   test("key-mismatch names the key and the descriptor type", () => {
     const problem = onlyProblem(
-      contentTypeDefinitionProblems({ definitions: { event: descriptor("job") } }),
+      contentTypeDefinitionProblems({ definitions: { event: descriptor("product") } }),
       "key-mismatch"
     )
     expect(problem.type).toBe("event")
     expect(problem.message).toContain('Content type "event"')
-    expect(problem.message).toContain('"job"')
+    expect(problem.message).toContain('"product"')
   })
 
   test("duplicate-type: two descriptors with one type", () => {
@@ -100,8 +150,8 @@ describe("content type rules", () => {
     const problems = contentTypeDefinitionProblems({
       definitions: { a: descriptor("a") },
       entries: [
-        { type: "a", module: "mod", exportName: "aType" },
-        { type: "a", module: "mod", exportName: "aType" },
+        { ...manifestEntry(descriptor("a")), module: "mod", exportName: "aType" },
+        { ...manifestEntry(descriptor("a")), module: "mod", exportName: "aType" },
       ],
     })
     expect(problems).toHaveLength(3)
@@ -116,14 +166,14 @@ describe("content type rules", () => {
     const problem = onlyProblem(
       contentTypeDefinitionProblems({
         definitions: {
-          job: descriptor("job", { shared: { status: text().public() } }),
+          event: descriptor("event", { shared: { status: text().public() } }),
         },
       }),
       "reserved-field"
     )
-    expect(problem).toMatchObject({ type: "job", field: "status" })
+    expect(problem).toMatchObject({ type: "event", field: "status" })
     expect(problem.message).toBe(
-      'Content type "job", field "status": reserved-field — the live page row already stores "status"; rename the field.'
+      'Content type "event", field "status": reserved-field — the live page row already stores "status"; rename the field.'
     )
   })
 
@@ -131,7 +181,7 @@ describe("content type rules", () => {
     const problem = onlyProblem(
       contentTypeDefinitionProblems({
         definitions: {
-          job: descriptor("job", { shared: { pageId: text().public() } }),
+          event: descriptor("event", { shared: { pageId: text().public() } }),
         },
       }),
       "reserved-field"
@@ -144,21 +194,21 @@ describe("content type rules", () => {
     const problem = onlyProblem(
       contentTypeDefinitionProblems({
         definitions: {
-          job: descriptor("job", {
+          event: descriptor("event", {
             localized: { ...baseLocalized, blocks: text().public() },
           }),
         },
       }),
       "reserved-field"
     )
-    expect(problem).toMatchObject({ type: "job", field: "blocks" })
+    expect(problem).toMatchObject({ type: "event", field: "blocks" })
     expect(problem.message).toContain("localized content")
   })
 
   test("missing-title: absent, not text, or optional", () => {
     const run = (localized: DescriptorFieldMap) =>
       contentTypeDefinitionProblems({
-        definitions: { job: descriptor("job", { localized }) },
+        definitions: { event: descriptor("event", { localized }) },
       })
     for (const localized of [
       { summary: text().public() },
@@ -166,7 +216,7 @@ describe("content type rules", () => {
       { title: text().optional() },
     ] as DescriptorFieldMap[]) {
       const problem = onlyProblem(run(localized), "missing-title")
-      expect(problem).toMatchObject({ type: "job", field: "title" })
+      expect(problem).toMatchObject({ type: "event", field: "title" })
     }
   })
 
@@ -174,7 +224,7 @@ describe("content type rules", () => {
     const run = (localizedValidator: ContentTypeDescriptor["localizedValidator"]) =>
       contentTypeDefinitionProblems({
         definitions: {
-          job: { ...descriptor("job"), localizedValidator },
+          event: { ...descriptor("event"), localizedValidator },
         },
       })
     for (const [label, validator] of [
@@ -186,7 +236,7 @@ describe("content type rules", () => {
         run(validator as ContentTypeDescriptor["localizedValidator"]),
         "missing-title"
       )
-      expect(problem, label).toMatchObject({ type: "job", field: "title" })
+      expect(problem, label).toMatchObject({ type: "event", field: "title" })
     }
     expect(run(v.object({ title: v.string() }))).toEqual([])
   })
@@ -194,11 +244,11 @@ describe("content type rules", () => {
   test("relation-target: a top-level and a nested relation to an unknown type", () => {
     const shared = {
       boss: relation({ pageTypes: ["ghost" as never] }),
-      team: group({ lead: relation({ pageTypes: ["job", "phantom" as never] }) }),
+      team: group({ lead: relation({ pageTypes: ["event" as never, "phantom" as never] }) }),
       peers: list(relation({ pageTypes: ["spirit" as never] })),
     } as DescriptorFieldMap
     const problems = contentTypeDefinitionProblems({
-      definitions: { job: descriptor("job", { shared }) },
+      definitions: { event: descriptor("event", { shared }) },
     })
     expect(problems.map((p) => p.rule)).toEqual([
       "relation-target",
@@ -242,7 +292,7 @@ describe("content type rules", () => {
     expect(extra.field).toBe("topic")
   })
 
-  test("validator-parity: only post's legacy stored category is exempt", () => {
+  test("validator-parity: a stored-only category is no longer exempt on any type", () => {
     const stray = {
       ...descriptor("note"),
       sharedValidator: v.object({ category: text().optional().validator }),
@@ -251,34 +301,6 @@ describe("content type rules", () => {
       contentTypeDefinitionProblems({ definitions: { note: stray } }),
       "validator-parity"
     )
-    const post = {
-      ...stray,
-      type: "post",
-    } as ContentTypeDescriptor
-    expect(
-      contentTypeDefinitionProblems({ definitions: { post } })
-    ).toEqual([])
-  })
-
-  test("post-only-field: tags and authorIds belong to post", () => {
-    const news = descriptor("news", {
-      shared: { tags: list(text()).optional() },
-    })
-    const problem = onlyProblem(
-      contentTypeDefinitionProblems({ definitions: { news } }),
-      "post-only-field"
-    )
-    expect(problem.message).toBe(
-      'Content type "news", field "tags": post-only-field — the admin editor supports this field only on "post"; rename the field.'
-    )
-    // The same field on post is fine, and so is another name on another type.
-    const post = descriptor("post", {
-      shared: { tags: list(text()).optional() },
-    })
-    const ok = descriptor("ok", { shared: { labels: list(text()).optional() } })
-    expect(
-      contentTypeDefinitionProblems({ definitions: { post, ok } })
-    ).toEqual([])
   })
 
   test("duplicate-path-prefix: non-empty repeats; empty may repeat", () => {
@@ -307,6 +329,72 @@ describe("content type rules", () => {
       ["active-type", "a"],
       ["active-type", "zzz"],
     ])
+  })
+})
+
+describe("content-type manifest parity", () => {
+  const event = descriptor("event", {
+    pathPrefix: "events",
+    shared: { venue: text().public(), startsAt: text().public() },
+    localized: { title: text().public(), summary: text().public() },
+  })
+
+  test("matching manifest rows and registry loads without rows remain valid", () => {
+    expect(contentTypeDefinitionProblems({ definitions: { event } })).toEqual([])
+    expect(contentTypeDefinitionProblems({
+      definitions: { event }, entries: [manifestEntry(event)],
+    })).toEqual([])
+  })
+
+  test.each([
+    ["blockBody", { blockBody: !event.capabilities.blockBody }, "descriptor blockBody capability"],
+    ["pathPrefix", { pathPrefix: "other-events" }, "descriptor pathPrefix"],
+    ["sharedFieldKeys", { sharedFieldKeys: ["venue", "startsAt", "venueNote"] }, "shared validator fields"],
+    ["localizedFieldKeys", { localizedFieldKeys: ["title", "summary", "venueNote"] }, "localized validator fields"],
+    ["shared key order", { sharedFieldKeys: ["startsAt", "venue"] }, "shared validator fields"],
+    ["localized key order", { localizedFieldKeys: ["summary", "title"] }, "localized validator fields"],
+  ])("refuses manifest drift in %s, including inactive types", (_name, change, diagnostic) => {
+    const problem = onlyProblem(contentTypeDefinitionProblems({
+      definitions: { event }, activeTypes: [], entries: [{ ...manifestEntry(event), ...change }],
+    }), "validator-parity")
+    expect(problem.message).toContain(`${diagnostic} do${diagnostic.endsWith("fields") ? "" : "es"} not match manifest.`)
+  })
+
+  test("checks descriptor type against its manifest row as well as its registry key", () => {
+    const problems = contentTypeDefinitionProblems({
+      definitions: { event: { ...event, type: "other" } },
+      entries: [manifestEntry(event)],
+    })
+    expect(problems.some(({ message }) => message.includes("descriptor type does not match manifest."))).toBe(true)
+  })
+
+  test("refuses a manifest type with no registered descriptor", () => {
+    const problems = contentTypeDefinitionProblems({
+      definitions: { event }, entries: [{ ...manifestEntry(event), type: "missing" }],
+    })
+    expect(problems.some(({ type, message }) => type === "missing" && message.includes("no registered descriptor"))).toBe(true)
+  })
+
+  test.each([[undefined, ""], ["", undefined]] as const)(
+    "distinguishes descriptor prefix %s from manifest prefix %s",
+    (stored, manifest) => {
+      const definition = descriptor("event", { pathPrefix: stored })
+      const problem = onlyProblem(contentTypeDefinitionProblems({
+        definitions: { event: definition },
+        entries: [{ ...manifestEntry(definition), pathPrefix: manifest }],
+      }), "validator-parity")
+      expect(problem.message).toContain("descriptor pathPrefix does not match manifest.")
+    }
+  )
+
+  test("compares stored keys even when declared localized fields differ", () => {
+    const definition = { ...event, localizedValidator: v.object({ title: v.string(), storedOnly: v.string() }) }
+    const entry = manifestEntry(definition)
+    expect(contentTypeDefinitionProblems({ definitions: { event: definition }, entries: [entry] })).toEqual([])
+    expect(contentTypeDefinitionProblems({
+      definitions: { event: definition },
+      entries: [{ ...entry, localizedFieldKeys: Object.keys(definition.localizedFields) }],
+    }).map(({ message }) => message)).toContainEqual(expect.stringContaining("localized validator fields do not match manifest."))
   })
 })
 
@@ -386,11 +474,198 @@ describe("block rules", () => {
   })
 })
 
+describe("block definition facts", () => {
+  const primary = group({
+    eyebrow: text(),
+    body: richText({ profile: "full" }),
+    note: richText({ profile: "inline" }),
+    eyebrowLink: link(),
+    eyebrowLinkLabel: text({ shownWith: ["eyebrow", "eyebrowLink"] }),
+  })
+  const items = list(group({ label: text(), link: link() }))
+  const facts = {
+    type: "facts",
+    primary,
+    items,
+    validator: v.object({ type: v.literal("facts") }),
+  }
+  const check = (extra: Record<string, unknown>) =>
+    blockDefinitionProblems({ definitions: { facts: { ...facts, ...extra } } })
+  const rules = (extra: Record<string, unknown>) =>
+    check(extra).map((p) => [p.rule, p.field])
+
+  test("well-formed facts pass", () => {
+    expect(
+      check({
+        labels: {
+          en: { label: "Facts", description: "A test block." },
+          fr: { label: "Faits", description: "Un bloc de test." },
+        },
+        fieldLabels: {
+          "primary.eyebrow": { en: "Eyebrow", fr: "Surtitre" },
+          items: { en: "Items", fr: "Éléments" },
+          "items[].label": { en: "Label", fr: "Libellé" },
+        },
+        markdownImport: { bodyField: "primary.body" },
+        coverage: [
+          { path: "items[].link", status: "structural", reason: "A destination." },
+        ],
+      })
+    ).toEqual([])
+  })
+
+  test("block-labels: each language needs a label and a description", () => {
+    expect(
+      rules({
+        labels: {
+          en: { label: "Facts", description: " " },
+          fr: { label: "", description: "Un bloc de test." },
+        },
+      })
+    ).toEqual([
+      ["block-labels", "labels"],
+      ["block-labels", "labels"],
+    ])
+  })
+
+  test("field-labels: the path is a field, and both strings are filled", () => {
+    expect(
+      rules({
+        fieldLabels: {
+          "primary.missing": { en: "Missing", fr: "Absent" },
+          "items[]": { en: "Row", fr: "Ligne" },
+          primary: { en: "Primary", fr: "Principal" },
+          "items[].label": { en: "Label", fr: "" },
+        },
+      })
+    ).toEqual([
+      ["field-labels", "primary.missing"],
+      ["field-labels", "items[]"],
+      ["field-labels", "primary"],
+      ["field-labels", "items[].label"],
+    ])
+  })
+
+  // The importer writes one direct `primary` key, with full-profile content
+  // (headings, code, images, tables). A nested, repeated or basic body field
+  // would receive a literal dotted key or content its profile refuses.
+  test.each([
+    ["primary.content.body", "move the body field to the top of primary"],
+    ["primary.sections[].body", "move the body field to the top of primary"],
+    ["primary.summary", "full profile"],
+  ])("markdown-import: %s is refused with its repair", (bodyField, repair) => {
+    const nested = group({
+      ...(primary.config.fields as Record<string, Primitive>),
+      summary: richText({ profile: "basic" }),
+      content: group({ body: richText({ profile: "full" }) }),
+      sections: list(group({ body: richText({ profile: "full" }) })),
+    })
+    const problems = check({ primary: nested, markdownImport: { bodyField } })
+    expect(problems.map((p) => [p.rule, p.field])).toEqual([["markdown-import", "markdownImport"]])
+    expect(problems[0]!.message).toContain(repair)
+    expect(check({ primary: nested, markdownImport: { bodyField: "primary.body" } })).toEqual([])
+  })
+
+  test.each(["primary.note", "primary.eyebrow", "primary.missing", "items[].label"])(
+    "markdown-import: %s is not a full-profile primary rich-text field",
+    (bodyField) => {
+      expect(rules({ markdownImport: { bodyField } })).toEqual([
+        ["markdown-import", "markdownImport"],
+      ])
+    }
+  )
+
+  test("coverage-path: the path resolves in coverage syntax", () => {
+    expect(
+      rules({
+        coverage: [
+          { path: "items[0].link", status: "structural", reason: "Indexed." },
+          { path: "primary.cta", status: "unsupported", reason: "Unknown." },
+          { path: "primary.eyebrowLink", status: "structural", reason: "" },
+        ],
+      })
+    ).toEqual([
+      ["coverage-path", "items[0].link"],
+      ["coverage-path", "primary.cta"],
+      ["coverage-path", "primary.eyebrowLink"],
+    ])
+  })
+
+  test("localized-sample: paths resolve to text and values pass the field contract", () => {
+    const doc = (text: string, contract: "full" | "inline" | "title") =>
+      JSON.stringify(buildPMDocForContract(text, { contract }))
+    const withImage = {
+      primary: group({ ...primary.config.fields, picture: image() }),
+      items: list(group({ label: text(), link: link() }), { max: 2 }),
+    }
+    expect(
+      rules({
+        ...withImage,
+        localizedSample: {
+          fr: {
+            eyebrow: "Surtitre",
+            "primary.body": doc("Un texte.", "full"),
+            "items[1].label": "Libellé",
+            "primary.picture.alt": "Une image",
+          },
+        },
+      })
+    ).toEqual([])
+    expect(
+      rules({
+        ...withImage,
+        localizedSample: {
+          fr: {
+            "primary.missing": "Absent",
+            "items[].label": "Sans numéro",
+            "items[2].label": "Trop loin",
+            "primary.eyebrowLink": "Pas du texte",
+            "primary.picture.url": "/x.png",
+            "primary.eyebrow": " ",
+            "primary.body": "pas un document",
+            "primary.note": doc("Un titre", "title"),
+          },
+        },
+      })
+    ).toEqual([
+      ["localized-sample", "localizedSample.fr.primary.missing"],
+      ["localized-sample", "localizedSample.fr.items[].label"],
+      ["localized-sample", "localizedSample.fr.items[2].label"],
+      ["localized-sample", "localizedSample.fr.primary.eyebrowLink"],
+      ["localized-sample", "localizedSample.fr.primary.picture.url"],
+      ["localized-sample", "localizedSample.fr.primary.eyebrow"],
+      ["localized-sample", "localizedSample.fr.primary.body"],
+      ["localized-sample", "localizedSample.fr.primary.note"],
+    ])
+  })
+
+  test("localized-sample: the shipped blocks' sample copy passes", () => {
+    expect(
+      blockDefinitionProblems({ definitions: blockDefs }).filter(
+        (problem) => problem.rule === "localized-sample"
+      )
+    ).toEqual([])
+  })
+
+  test("shown-with: every name is another field of the same group", () => {
+    const broken = group({
+      eyebrow: text({ shownWith: ["eyebrow"] }),
+      label: text({ shownWith: ["eyebrowLink"] }),
+    })
+    const rows = list(group({ label: text({ shownWith: ["eyebrow"] }) }))
+    expect(rules({ primary: broken, items: rows })).toEqual([
+      ["shown-with", "primary.eyebrow"],
+      ["shown-with", "primary.label"],
+      ["shown-with", "items[].label"],
+    ])
+  })
+})
+
 describe("reporting", () => {
   test("every problem in one set is reported and formatted", () => {
     const problems = contentTypeDefinitionProblems({
       definitions: {
-        job: descriptor("job", {
+        event: descriptor("event", {
           shared: { status: text().public() },
           localized: { summary: text().public() },
         }),

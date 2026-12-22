@@ -57,43 +57,35 @@ export const CONTACT_FIELDS = [
   { name: "message", type: "textarea", minLength: CONTACT_LIMITS.messageMin, maxLength: CONTACT_LIMITS.messageMax },
 ] as const
 
-export const CONTACT_COPY = {
-  en: {
-    successTitle: "Thanks — we got your message.",
-    successDescription: "We'll get back to you shortly at the email you provided.",
-    formTitle: "Send us a message",
-    formDescription: "Fill out this form and we'll get back to you shortly.",
-    nameLabel: "Name", namePlaceholder: "Your name", nameError: "Enter your name.",
-    emailLabel: "Email", emailPlaceholder: "you@example.com", emailError: "Enter a valid email address.",
-    messageLabel: "Message", messagePlaceholder: "How can we help?",
-    messageError: `Enter a message of at least ${CONTACT_LIMITS.messageMin} characters.`,
-    formError: "Check your name, email address and message (at least 10 characters).",
-    unavailableError: "The form is not available right now.",
-    throttledError: "Too many messages. Try again in {minutes} minutes.",
-    networkError: "Your message could not be sent. Check your connection and try again.",
-    submitLabel: "Send message", submittingLabel: "Sending...",
-  },
-  fr: {
-    successTitle: "Merci, nous avons bien reçu votre message.",
-    successDescription: "Nous vous répondrons bientôt à l'adresse e-mail fournie.",
-    formTitle: "Envoyez-nous un message",
-    formDescription: "Remplissez ce formulaire et nous vous répondrons bientôt.",
-    nameLabel: "Nom", namePlaceholder: "Votre nom", nameError: "Saisissez votre nom.",
-    emailLabel: "E-mail", emailPlaceholder: "vous@exemple.com", emailError: "Saisissez une adresse e-mail valide.",
-    messageLabel: "Message", messagePlaceholder: "Comment pouvons-nous vous aider ?",
-    messageError: `Saisissez un message d'au moins ${CONTACT_LIMITS.messageMin} caractères.`,
-    formError: "Vérifiez votre nom, votre adresse e-mail et votre message (au moins 10 caractères).",
-    unavailableError: "Le formulaire n'est pas disponible pour le moment.",
-    throttledError: "Trop de messages. Réessayez dans {minutes} minutes.",
-    networkError: "Votre message n'a pas pu être envoyé. Vérifiez votre connexion et réessayez.",
-    submitLabel: "Envoyer le message", submittingLabel: "Envoi...",
-  },
-} satisfies Record<string, Record<string, string>>
+/** Editable contact copy, shared by new-block samples and visitor fallbacks. */
+export const CONTACT_EDITABLE_DEFAULTS = {
+  en: { submitLabel: "Send message", thankYouMessage: "Thank you for your message. We’ll get back to you soon." },
+  fr: { submitLabel: "Envoyer le message", thankYouMessage: "Merci pour votre message. Nous vous répondrons bientôt." },
+  es: { submitLabel: "Enviar mensaje", thankYouMessage: "Gracias por tu mensaje. Te responderemos pronto." },
+  it: { submitLabel: "Invia messaggio", thankYouMessage: "Grazie per il tuo messaggio. Ti risponderemo presto." },
+  pt: { submitLabel: "Enviar mensagem", thankYouMessage: "Obrigado pela sua mensagem. Responderemos em breve." },
+  nl: { submitLabel: "Bericht verzenden", thankYouMessage: "Bedankt voor je bericht. We nemen binnenkort contact met je op." },
+  sv: { submitLabel: "Skicka meddelande", thankYouMessage: "Tack för ditt meddelande. Vi återkommer snart." },
+  pl: { submitLabel: "Wyślij wiadomość", thankYouMessage: "Dziękujemy za wiadomość. Wkrótce odpowiemy." },
+  ru: { submitLabel: "Отправить сообщение", thankYouMessage: "Спасибо за ваше сообщение. Мы скоро вам ответим." },
+  tr: { submitLabel: "Mesaj gönder", thankYouMessage: "Mesajınız için teşekkür ederiz. En kısa sürede size dönüş yapacağız." },
+  hi: { submitLabel: "संदेश भेजें", thankYouMessage: "आपके संदेश के लिए धन्यवाद। हम जल्द ही आपसे संपर्क करेंगे।" },
+  zh: { submitLabel: "发送消息", thankYouMessage: "感谢您的留言。我们会尽快回复您。" },
+  ja: { submitLabel: "メッセージを送信", thankYouMessage: "お問い合わせありがとうございます。近日中にご返信いたします。" },
+  ko: { submitLabel: "메시지 보내기", thankYouMessage: "메시지를 보내 주셔서 감사합니다. 곧 답변드리겠습니다." },
+} satisfies Record<string, { submitLabel: string; thankYouMessage: string }>
 
-export type ContactFormCopy = { [K in keyof typeof CONTACT_COPY.en]: string }
-/** The engine's normally visible copy; conditional outcomes remain explicit. */
-export const CONTACT_VISIBLE_COPY_KEYS = (Object.keys(CONTACT_COPY.en) as Array<keyof ContactFormCopy>)
-  .filter((key) => !key.endsWith("Error") && !key.startsWith("success") && key !== "submittingLabel")
+export type ContactFormCopy = {
+  formTitle: string; nameLabel: string; namePlaceholder: string; nameError: string
+  emailLabel: string; emailPlaceholder: string; emailError: string
+  messageLabel: string; messagePlaceholder: string; messageError: string
+  formError: string; unavailableError: string; networkError: string
+  throttledError: Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }
+  submittingLabel: string; required: string; messageRequirement: string
+  errorCount: Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }
+  submitLabel: string
+}
+
 export type ContactRefusal =
   // `fields` names the inputs the server refused; never Zod messages.
   | { kind: "validation"; fields?: ContactFieldKey[] }
@@ -105,25 +97,16 @@ export const CONTACT_REFUSAL_COPY = {
   network: "networkError", throttled: "throttledError",
 } as const satisfies Record<ContactRefusal["kind"], keyof ContactFormCopy>
 
-export function getContactFormCopy(locale?: string): ContactFormCopy {
-  return locale?.toLowerCase().startsWith("fr") ? CONTACT_COPY.fr : CONTACT_COPY.en
-}
-
-export function resolveContactFormCopy(primary: Partial<ContactFormCopy>, locale?: string): ContactFormCopy {
-  return Object.fromEntries(Object.entries(getContactFormCopy(locale)).map(([key, value]) => {
-    const authored = primary[key as keyof ContactFormCopy]
-    return [key, typeof authored === "string" && authored.trim() ? authored : value]
-  })) as ContactFormCopy
-}
-
 export function contactRefusalText(
   refusal: ContactRefusal,
+  locale: string | undefined,
   copy: ContactFormCopy
 ): string {
-  const text = copy[CONTACT_REFUSAL_COPY[refusal.kind]]
-  if (refusal.kind !== "throttled") return text
-  const minutes = String(Math.max(1, Math.ceil(refusal.retryAfter / 60_000)))
-  return text.includes("{minutes}") ? text.replaceAll("{minutes}", minutes) : `${text} (${minutes} min)`
+  if (refusal.kind !== "throttled") return copy[CONTACT_REFUSAL_COPY[refusal.kind]]
+  const minutes = Math.max(1, Math.ceil(refusal.retryAfter / 60_000))
+  const rule = pluralRule(locale, minutes)
+  const text = copy.throttledError[rule] ?? copy.throttledError.other
+  return text.includes("{minutes}") ? text.replaceAll("{minutes}", String(minutes)) : `${text} (${minutes} min)`
 }
 
 export type ContactFieldKey = (typeof CONTACT_FIELDS)[number]["name"]
@@ -134,14 +117,24 @@ export function contactFieldErrorText(field: ContactFieldKey, copy: ContactFormC
   return copy[`${field}Error`]
 }
 
-export function contactErrorCountText(count: number, locale?: string): string {
-  return locale?.toLowerCase().startsWith("fr")
-    ? `${count} ${count === 1 ? "erreur" : "erreurs"}.`
-    : `${count} ${count === 1 ? "error" : "errors"}.`
+/**
+ * Plural category for a fixed text. Every catalogue carries one, other, few
+ * and many, so an unknown or malformed locale falls back to English rules.
+ * No import: plain-Node definition checks load this file in a copied app.
+ */
+function pluralRule(locale: string | undefined, count: number): Intl.LDMLPluralRule {
+  try {
+    return new Intl.PluralRules(locale?.trim() || "en").select(count)
+  } catch {
+    return new Intl.PluralRules("en").select(count)
+  }
+}
+
+export function contactErrorCountText(count: number, locale: string | undefined, copy: ContactFormCopy): string {
+  const rule = pluralRule(locale, count)
+  return (copy.errorCount[rule] ?? copy.errorCount.other).replaceAll("{count}", String(count))
 }
 
 export type ContactPayload = z.output<typeof contactPayloadSchema>
 export type ContactFormInput = z.input<typeof contactFormSchema>
 export type ContactFormData = z.output<typeof contactFormSchema>
-
-export const CONTACT_REQUIREMENTS = { en: { required: "required", message: "at least 10 characters" }, fr: { required: "obligatoire", message: "au moins 10 caractères" } } as const

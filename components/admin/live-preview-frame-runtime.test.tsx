@@ -14,7 +14,6 @@ import { usePresentationLocale } from "@/components/public/presentation-locale"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { render } from "@/test-utils/admin-i18n"
 import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
-import type { PublicByline } from "@/components/content-types"
 import { blockDefs, type Block } from "@/convex/lib/blocks"
 import { captureBlockOccurrence } from "./page-editor/lib/block-occurrence"
 import {
@@ -22,6 +21,7 @@ import {
   type PageLivePreviewProps,
 } from "./live-preview-frame"
 import { LivePreviewFrameRuntime } from "./live-preview-frame-runtime"
+import { RichTextHistoryGuard } from "./rich-text-editor"
 import { supportsLivePreviewFrame } from "./live-preview-page-type"
 import {
   REGISTERED_CONTENT_TYPES,
@@ -132,9 +132,14 @@ const pm = (text: string) =>
   })
 const block = {
   id: "hero",
-  type: "hero-agency",
+  type: "hero",
   enabled: true,
-  primary: { eyebrow: "Agency", description: pm("Copy") },
+  primary: {
+    eyebrow: "Agency",
+    eyebrowLink: { type: "none" },
+    description: pm("Copy"),
+    image: {},
+  },
   items: [],
 } satisfies Block
 const input: LiveFrameInput = {
@@ -144,7 +149,7 @@ const input: LiveFrameInput = {
   locale: "en",
   defaultLocale: "en",
   languageVersion: 2,
-  pageType: "landing-page",
+  pageType: "page",
   title: "Title",
   blocks: [block],
   selectedBlockId: null,
@@ -172,7 +177,7 @@ beforeEach(() => {
     const value = controls.overrides.has(key)
       ? controls.overrides.get(key)
       : name === "cms/pages:getForEdit"
-        ? { page: { pageType: "landing-page" } }
+        ? { page: { pageType: "page" } }
         : name === "cms/settings:getSiteConfig"
           ? configResult
           : {}
@@ -196,7 +201,7 @@ const distinctActiveQueryArgs = () => {
 function setup(
   config = { defaultLocale: "en", enabledLocales: ["en"], languageVersion: 2 },
   runtimeInput: LiveFrameInput = input,
-  pageType: "landing-page" | "page" | "post" | "author" = "landing-page"
+  pageType: "page" = "page"
 ) {
   const callbacks = {
     selectBlock: vi.fn(),
@@ -241,9 +246,9 @@ function setup(
   return { ...view, bridge, callbacks, props, input: runtimeInput }
 }
 describe("child frame context and generation", () => {
-  it("preview subscribes to descriptor-required modules and follows toggles", blockProfile(["hero-agency"]), () => {
-    const original = blockDefs["hero-agency"]
-    Reflect.set(blockDefs, "hero-agency", { ...original, requiresModule: "form" })
+  it("preview subscribes to descriptor-required modules and follows toggles", blockProfile(["hero"]), () => {
+    const original = blockDefs["hero"]
+    Reflect.set(blockDefs, "hero", { ...original, requiresModule: "form" })
     const query = queryKey("cms/modules:publicBlockAvailability", {})
     controls.overrides.set(query, undefined)
     try {
@@ -256,7 +261,7 @@ describe("child frame context and generation", () => {
         expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
       }
     } finally {
-      Reflect.set(blockDefs, "hero-agency", original)
+      Reflect.set(blockDefs, "hero", original)
     }
   })
   it("NEW keeps the existing bridge live when pagehide retains the document in BFCache", blockProfile([]), () => {
@@ -346,7 +351,7 @@ describe("child frame context and generation", () => {
     }
     const parentProps: PageLivePreviewProps = {
       pageId: "page-id",
-      pageType: "landing-page",
+      pageType: "page",
       languageVersion: 2,
       title: "Draft Page",
       blocks: [draftBlock],
@@ -356,11 +361,15 @@ describe("child frame context and generation", () => {
       onSelectBlock: vi.fn(),
       onSelectField: vi.fn(),
       onInlineEditCommit: vi.fn(),
-      onOpenSavedPreview: vi.fn(),
       onSave: vi.fn(),
       onActiveEditConflict: vi.fn(),
     }
-    const parentView = render(<LivePreviewFrame {...parentProps} />)
+    const parent = (pending: boolean) => (
+      <RichTextHistoryGuard disabled={pending} isPending={() => pending}>
+        <LivePreviewFrame {...parentProps} />
+      </RichTextHistoryGuard>
+    )
+    const parentView = render(parent(false))
     const frame = parentView.getByTitle("Draft Page") as HTMLIFrameElement
     const child = frame.contentWindow as LiveFrameWindow
     const sessionId = new URL(frame.src).searchParams.get("session")!
@@ -397,6 +406,13 @@ describe("child frame context and generation", () => {
     act(() => dispatch(ready))
     await waitFor(() => expect(parentView.queryByRole("status")).toBeNull())
     expect(frame.style.visibility).toBe("visible")
+
+    const replace = vi.spyOn(runtimeView.bridge, "replaceInput")
+    for (const pending of [true, false]) {
+      parentView.rerender(parent(pending))
+      expect(replace).toHaveBeenLastCalledWith(expect.objectContaining({ historyActionsPending: pending }))
+      expect(runtimeView.getByText("Draft Page")).toBeInTheDocument()
+    }
 
     const readyPacket = ready as Record<string, unknown>
     act(() =>
@@ -574,7 +590,7 @@ describe("child frame context and generation", () => {
     expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
   })
   it.each(
-    (["landing-page", "page", "post", "author"] as const).filter(
+    (["page"] as const).filter(
       isActiveContentType
     )
   )(
@@ -753,7 +769,7 @@ const linkedBlock = (id: string): Block => ({
 })
 const imageBlock = (id: string): Block => ({
   id,
-  type: "hero-with-image",
+  type: "hero",
   enabled: true,
   primary: {
     eyebrow: "",
@@ -817,8 +833,7 @@ describe("NEW B2 query safety", () => {
   )
   it.each([
     "permission",
-    "testimonial",
-    "job",
+    "unregistered-type",
     "locale",
     "defaultLocale",
     "languageVersion",
@@ -827,7 +842,7 @@ describe("NEW B2 query safety", () => {
     (kind) => {
       const view = setup()
       const before = JSON.stringify(input)
-      if (kind === "permission" || kind === "testimonial" || kind === "job")
+      if (kind === "permission" || kind === "unregistered-type")
         setQuery(
           "cms/pages:getForEdit",
           { id: "page" },
@@ -902,7 +917,7 @@ describe("NEW B2 query safety", () => {
       { id: "page" },
       {
         page: {
-          pageType: "landing-page",
+          pageType: "page",
           content: { en: { title: "Server value" } },
         },
       }
@@ -1059,7 +1074,7 @@ describe("NEW B2 query safety", () => {
     const catalog = {
       version: "block-presentations-v1" as const,
       revision: "pinned-source-contract",
-      installedTypes: ["hero-agency"],
+      installedTypes: ["hero"],
       contractDigests: {},
       entries: [],
     }
@@ -1078,92 +1093,9 @@ describe("NEW B2 query safety", () => {
   })
 })
 
-type RenderedPage = ReactElement<{
-  page: Record<string, unknown>
-  content: Record<string, unknown>
-  bylines: PublicByline[]
-}>
-const renderedPage = () =>
-  controls.renderPage!([block], {} as BlockRenderContext) as RenderedPage
-
 it.each(REGISTERED_CONTENT_TYPES.filter(supportsLivePreviewFrame))(
   "gives the previewed type %s a block-body renderer",
   (type) => {
     expect(getContentTypeRenderer(type).kind).toBe("blockBody")
   }
 )
-
-describe("unsaved content-type fields in the live frame", () => {
-  it("shows an author's unsaved name, socials and role title, dropping invalid values", { ...blockProfile([]), skip: !isActiveContentType("author") }, async () => {
-    setQuery("cms/pages:getForEdit", { id: "page" }, { page: { pageType: "author" } })
-    const socials = [{ platform: "GitHub", url: "https://github.com/ada" }]
-    const view = setup(
-      undefined,
-      {
-        ...input,
-        pageType: "author",
-        sharedFields: { name: "Ada Draft", socials, pageType: "post" },
-        localizedFields: { roleTitle: "Editor", title: "ignored" },
-      },
-      "author"
-    )
-    await waitFor(() =>
-      expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
-    )
-    const element = renderedPage()
-    expect(element.props.page).toMatchObject({
-      pageType: "author",
-      name: "Ada Draft",
-      socials,
-    })
-    expect(element.props.content).toMatchObject({
-      title: "Title",
-      roleTitle: "Editor",
-    })
-    act(() => {
-      view.bridge.replaceInput({
-        ...view.input,
-        sharedFields: { name: 42, socials: [] },
-        localizedFields: { roleTitle: "Lead" },
-      })
-    })
-    const next = renderedPage()
-    expect(next.props.page.name).toBeUndefined()
-    expect(next.props.page.socials).toEqual([])
-    expect(next.props.content.roleTitle).toBe("Lead")
-  })
-
-  it("resolves a Post's unsaved authors in order with the public byline rules", { ...blockProfile([]), skip: !isActiveContentType("post") }, async () => {
-    setQuery("cms/pages:getForEdit", { id: "page" }, { page: { pageType: "post" } })
-    const args = (authorPageId: string) => ({
-      authorPageId,
-      locale: "en",
-      languageVersion: 2,
-    })
-    const lead = { name: "Lead", roleTitle: "Editor", avatarUrl: null }
-    const second = { name: "Second", avatarUrl: "https://cdn/x.png" }
-    setQuery("cms/pages:getPublicByline", args("b"), second)
-    setQuery("cms/pages:getPublicByline", args("a"), lead)
-    // Not published in this language: the public page leaves it out.
-    setQuery("cms/pages:getPublicByline", args("hidden"), null)
-    const view = setup(
-      undefined,
-      { ...input, pageType: "post", authorIds: ["a", "hidden", "b"] },
-      "post"
-    )
-    await waitFor(() =>
-      expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
-    )
-    expect(renderedPage().props.bylines).toEqual([lead, second])
-    act(() => {
-      view.bridge.replaceInput({ ...view.input, authorIds: ["b", "a"] })
-    })
-    await waitFor(() =>
-      expect(renderedPage().props.bylines).toEqual([second, lead])
-    )
-    act(() => {
-      view.bridge.replaceInput({ ...view.input, authorIds: [] })
-    })
-    await waitFor(() => expect(renderedPage().props.bylines).toEqual([]))
-  })
-})

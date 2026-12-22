@@ -1,4 +1,4 @@
-import { toCamel } from "./naming"
+import { blockModulePaths, readListSource } from "../../site/list-source"
 
 const DEFAULT_ERROR_LINE_COUNT = 24
 
@@ -26,18 +26,21 @@ export function summarizeGateOutput(
 export function summarizeBlockGateOutput(
   output: string,
   type: string,
-  lineCount = DEFAULT_ERROR_LINE_COUNT
+  lineCount = DEFAULT_ERROR_LINE_COUNT,
+  root = process.cwd()
 ): string {
+  const source = readListSource(root)
+  const modules = blockModulePaths(type, source)
   const needles = [
-    `convex/lib/blocks/${toCamel(type)}.ts`,
-    `components/blocks/${type}.tsx`,
+    modules.descriptor,
+    modules.renderer,
     "convex/lib/blocks/index.ts",
     "lib/blocks/builder.ts",
     // Every registration writes here, and it is where a bad descriptor usually
     // surfaces — without it the focused excerpt falls back to raw gate output
     // on the file blocks most often break in.
     "components/blocks/block-registry.tsx",
-    "lib/blocks/blocks.manifest.json",
+    source.blocks,
   ]
   const lines = output.split(/\r?\n/)
   const focused = uniqueLines(

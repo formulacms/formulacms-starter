@@ -3,7 +3,6 @@ import {
   LOCALIZED_CONTENT_FIELD_NAMES,
   STAGING_ROW_FIELD_NAMES,
 } from "../../../convex/lib/pages/storageFields"
-import { POST_ONLY_SHARED_FIELDS } from "../../../convex/lib/definitions/check"
 import { pageHeadingFields } from "../../../convex/lib/contentTypes/perLanguageFields"
 
 export type ContentFieldSpec =
@@ -96,6 +95,7 @@ export type ContentTypeCapabilitiesSpec = {
   scheduling: boolean
   presence: boolean
   requiresBodyContent: boolean
+  duplicate?: boolean
 }
 
 export type ContentTypeSpec = {
@@ -486,6 +486,12 @@ function parseCapabilities(value: unknown): ContentTypeCapabilitiesSpec {
   if (!result.blockBody && result.requiresBodyContent) {
     fail("requiresBodyContent cannot be true when blockBody is false")
   }
+  if (value.duplicate !== undefined) {
+    if (typeof value.duplicate !== "boolean") {
+      fail("capabilities.duplicate must be boolean")
+    }
+    if (value.duplicate) result.duplicate = true
+  }
   return result
 }
 
@@ -570,6 +576,13 @@ function parseContentTypeSpec(value: unknown): ContentTypeSpec {
   // Routable factory types own the Heading and browser Title. The Heading
   // itself is supplied by pageHeadingFields in the emitted descriptor, never
   // restated in a JSON spec. writePageHeading derives the plain card title.
+  if (capabilities.duplicate && value.routing === undefined) {
+    fail("capabilities.duplicate requires routing (a copy needs a numbered address)")
+  }
+  // Duplicate copies system fields only (cms/publication.ts duplicatePage).
+  if (capabilities.duplicate && Object.keys(sharedFields).length > 0) {
+    fail("capabilities.duplicate requires empty sharedFields (a copy writes system fields only)")
+  }
   if (value.routing !== undefined) {
     capabilities.pageHeading = true
     localizedFields.title ??= { kind: "text", public: true }
@@ -613,17 +626,6 @@ function parseContentTypeSpec(value: unknown): ContentTypeSpec {
   for (const field of Object.keys(sharedFields)) {
     if (RESERVED_SHARED_FIELDS.has(field)) {
       fail(`sharedFields.${field} conflicts with a system field`)
-    }
-  }
-  // The load-time check refuses the same fields (`post-only-field`); refusing
-  // here stops `content-type:new` before it writes a file.
-  if (type !== "post") {
-    for (const field of POST_ONLY_SHARED_FIELDS) {
-      if (field in sharedFields) {
-        fail(
-          `sharedFields.${field}: the admin editor supports this field only on "post"; rename the field.`
-        )
-      }
     }
   }
   for (const field of Object.keys(localizedFields)) {

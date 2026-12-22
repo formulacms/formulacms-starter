@@ -348,7 +348,10 @@ export async function runPageOutlineLocally(
   if (!preflight.userPromptTemplate) {
     throw new Error("Content generation prompt configuration is unavailable.")
   }
-  const blockTypes = pageCreatorBlockTypes(preflight.archivedBlockTypes ?? [])
+  const blockTypes = pageCreatorBlockTypes(
+    preflight.archivedBlockTypes ?? [],
+    preflight.blockModuleAvailability ?? {}
+  )
   const generationInput = buildPageOutlineGenerationInput({
     systemTemplate: AGENTS["page-creator"].defaultSystemPrompt,
     userTemplate: preflight.userPromptTemplate,

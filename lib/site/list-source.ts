@@ -1,0 +1,75 @@
+import { toCamel } from "../blocks/authoring/naming"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { readPlace } from "../place"
+
+export const LIBRARY_BLOCK_MANIFEST = "lib/blocks/blocks.manifest.json"
+export const LIBRARY_CONTENT_TYPE_MANIFEST = "convex/lib/contentTypes/content-types.manifest.json"
+export const SITE_BLOCK_MANIFEST = "site/blocks.manifest.json"
+export const SITE_CONTENT_TYPE_MANIFEST = "site/content-types.manifest.json"
+
+/** Module state is database-owned; these blocks are always statically registered. */
+export const MODULE_BLOCK_TYPES: readonly string[] = ["contact-form"]
+
+export type ListSource = Readonly<{
+  blocks: string
+  contentTypes: string
+}>
+
+export function readListSource(root = process.cwd()): ListSource {
+  const place = readPlace(root)
+  if (place === "mother") {
+    if (existsSync(join(root, "site")))
+      console.warn("Ignoring site/ in mother; the library manifests remain authoritative.")
+    return { blocks: LIBRARY_BLOCK_MANIFEST, contentTypes: LIBRARY_CONTENT_TYPE_MANIFEST }
+  }
+  const blocks = existsSync(join(root, SITE_BLOCK_MANIFEST))
+  const contentTypes = existsSync(join(root, SITE_CONTENT_TYPE_MANIFEST))
+  if (blocks && contentTypes)
+    return { blocks: SITE_BLOCK_MANIFEST, contentTypes: SITE_CONTENT_TYPE_MANIFEST }
+  if (blocks || contentTypes)
+    throw new Error(`Missing ${blocks ? SITE_CONTENT_TYPE_MANIFEST : SITE_BLOCK_MANIFEST}; both site manifests are required.`)
+  // TRANSITION C2/S1: today's children have neither site manifest. C2 adds
+  // deleted-site refusal; S1 removes this single compatibility branch.
+  return { blocks: LIBRARY_BLOCK_MANIFEST, contentTypes: LIBRARY_CONTENT_TYPE_MANIFEST }
+}
+
+/** Site lists use a versioned envelope; accept today's array shape as well. */
+export function listEntries(value: unknown, kind: "blocks" | "contentTypes"): unknown {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const envelope = value as Record<string, unknown>
+    if (envelope.$format !== 1) throw new Error(`Unsupported ${kind} manifest $format.`)
+    return envelope[kind]
+  }
+  return value
+}
+
+export function readListFile(root: string, path: string, kind: "blocks" | "contentTypes"): unknown {
+  const value: unknown = JSON.parse(readFileSync(join(root, path), "utf8"))
+  return path === SITE_BLOCK_MANIFEST || path === SITE_CONTENT_TYPE_MANIFEST
+    ? listEntries(value, kind)
+    : value
+}
+
+/** Tooling paths only. Generated registries carry their own plain path map. */
+export function blockModulePaths(type: string, source?: ListSource) {
+  const site = source?.blocks === SITE_BLOCK_MANIFEST && !MODULE_BLOCK_TYPES.includes(type)
+  const camel = toCamel(type)
+  return site
+    ? {
+        descriptor: `site/blocks/${type}/descriptor.ts`,
+        renderer: `site/blocks/${type}/renderer.tsx`,
+        style: `site/blocks/${type}/custom.css`,
+      }
+    : {
+        descriptor: `convex/lib/blocks/${camel}.ts`,
+        renderer: `components/blocks/${type}.tsx`,
+        style: `components/blocks/${type}.custom.css`,
+      }
+}
+
+export function contentTypeDescriptorModule(type: string, module: string, source?: ListSource): string {
+  return source?.contentTypes === SITE_CONTENT_TYPE_MANIFEST
+    ? `../../../site/content-types/${type}/descriptor`
+    : `./${module}`
+}

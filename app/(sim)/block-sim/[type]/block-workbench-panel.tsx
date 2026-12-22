@@ -1,3 +1,5 @@
+import { blockPaths } from "@/lib/site/paths"
+import { getCachedSiteConfig } from "@/lib/i18n/site-config"
 import { readSimulatorTypography } from "./read-typography"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
@@ -11,32 +13,46 @@ import {
   type ThumbnailSlot,
   type ThumbnailVariant,
 } from "@/lib/blocks/thumbnails"
-import { SnapshotButton } from "./snapshot-button"
 import { isComparisonSnapshotStale } from "./snapshot-freshness"
+import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
+import { spacingPreviewWidths } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import type { DuplicateResult } from "@/lib/blocks/authoring/duplicate"
 import { BlockWorkbench } from "./block-workbench"
 
 /** The admin Block Editor and simulator use one sample/selection/write surface. */
 export async function BlockWorkbenchPanel({
   type,
   label,
+  duplicateAction,
 }: {
+  duplicateAction?: (type: string, revision: string, name: string) => Promise<DuplicateResult>
   type: BlockType
   label: string
 }) {
-  const [sourceImages, snapshots, typographyTokens] = await Promise.all([
+  const [sourceImages, snapshots, typographyTokens, screenSizes] = await Promise.all([
     getSourceReferences(type),
     getCapturedSnapshots(type),
     readSimulatorTypography(),
+    readSpacingScreenSizes(process.cwd()),
   ])
+  const revision = duplicateAction
+    ? await (await import("@/lib/blocks/authoring/duplicate")).duplicateRevision(type)
+    : null
+  const site = await getCachedSiteConfig()
   return (
     <BlockWorkbench
       key={type}
+      duplicate={duplicateAction && revision ? {
+        type, revision, action: duplicateAction.bind(null, type, revision),
+      } : undefined}
       type={type}
       label={label}
+      enabledLocales={site.enabledLocales}
+      defaultLocale={site.defaultLocale}
       initialSourceUrls={sourceImages}
       typographyTokens={typographyTokens}
+      previewWidths={spacingPreviewWidths(screenSizes)}
       initialSnapshot={snapshots}
-      snapshotAction={<SnapshotButton type={type} iconOnly />}
       outline={flattenBlockContent(createSampleBlock(type))}
     />
   )
@@ -64,7 +80,7 @@ async function getCapturedSnapshots(type: string): Promise<{
   const desktopFile = comparisonSnapshotFile(type, "desktop", "current")
   const mobileFile = comparisonSnapshotFile(type, "mobile", "current")
   const sourceFiles = [
-    join(process.cwd(), "components", "blocks", `${type}.tsx`),
+    join(/* turbopackIgnore: true */ process.cwd(), blockPaths(type).renderer),
     join(process.cwd(), "app", "globals.css"),
   ]
   const [

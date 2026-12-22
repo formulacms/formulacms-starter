@@ -370,17 +370,9 @@ const PHASE_ORDER: readonly DefaultMigrationCursorPhase[] = [
 ]
 
 function nextPhase(
-  phase: DefaultMigrationCursorPhase,
-  redirectsEffective: boolean
+  phase: DefaultMigrationCursorPhase
 ): DefaultMigrationCursorPhase {
-  let index = PHASE_ORDER.indexOf(phase) + 1
-  while (
-    !redirectsEffective &&
-    (PHASE_ORDER[index] === "old_default_manual_rules" ||
-      PHASE_ORDER[index] === "new_default_manual_rules")
-  ) {
-    index += 1
-  }
+  const index = PHASE_ORDER.indexOf(phase) + 1
   return PHASE_ORDER[index] ?? "validation"
 }
 
@@ -687,7 +679,7 @@ export async function stepDefaultMigrationInTransaction(
   const counts = addCounts(migration.counts, batch.delta)
   const following =
     batch.cursor === "phase_done"
-      ? nextPhase(phase, live.redirectsEffective)
+      ? nextPhase(phase)
       : phase
   if (following === "validation") {
     // The caller schedules validation (step 4) like any other step.
@@ -1280,7 +1272,8 @@ async function readClaimStep(
         })
         if (shadow === "to_current") delta.shadowedByCurrent++
         else delta.shadowedByHistorical++
-      } else if (live.redirectsEffective) {
+      } else {
+        // Retained rules are also considered while their module is off.
         const rules = await ctx.db
           .query("redirects")
           .withIndex("by_locale_fromPath", (q) =>

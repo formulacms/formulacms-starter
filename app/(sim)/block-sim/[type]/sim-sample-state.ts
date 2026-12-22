@@ -14,6 +14,7 @@ import {
   type RichTextContractConfig,
 } from "@/convex/lib/richtext/contracts"
 import { validateDoc } from "@/convex/lib/richtext/profiles"
+import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { extensionsForContract } from "@/lib/rich-text/extensions"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { normalizePreviewInlineDocument } from "@/components/admin/preview-inline-document"
@@ -24,6 +25,18 @@ export type SampleField = {
   value: string
 }
 export type SampleValues = Record<string, string>
+/** Restoring the session value also protects repairs to a legacy blank sample. */
+export function retainSampleText(
+  field: SampleField,
+  value: string,
+  before = field.value
+): string {
+  const empty =
+    field.contract === "plain"
+      ? (text: string) => !text.trim()
+      : isRichTextEmpty
+  return empty(value) && !empty(before) ? before : value
+}
 export type SampleSelection = { path: string; from: number; to: number } | null
 export const canonicalSamplePath = (path: string) =>
   path.replace(/\[(\d+)\]/g, ".$1")
@@ -31,8 +44,8 @@ export const canonicalSamplePath = (path: string) =>
 // shipped examples: the simulator's click editing is part of the block factory.
 const INSTALLED: ReadonlySet<string> = new Set(INSTALLED_BLOCK_TYPES)
 
-/** The descriptor owns the contract. No simulator schema or display sidecar. */
-export function sampleFields(block: Block): SampleField[] {
+/** The block editor only passes the block. Descriptor tooling can also check its heading sample. */
+export function sampleFields(block: Block, pageHeading?: string): SampleField[] {
   if (!INSTALLED.has(block.type)) return []
   const def = readBlockDefinition(block.type) as {
     primary: Primitive
@@ -48,7 +61,6 @@ export function sampleFields(block: Block): SampleField[] {
     ? A
     : never) => {
     if (
-      result.length >= 10 ||
       typeof value !== "string" ||
       key === "icon" ||
       !isEditorialTextPrimitive(def)
@@ -67,6 +79,8 @@ export function sampleFields(block: Block): SampleField[] {
   walkValue(def.primary, block.primary, visit, "primary")
   if (def.items)
     walkValue(def.items, (block as { items?: unknown }).items, visit, "items")
+  if (pageHeading !== undefined)
+    result.push({ path: "page.heading", contract: "title", value: pageHeading })
   return result
 }
 
@@ -212,13 +226,25 @@ export function projectSamples<T extends Block>(
   }
   return next
 }
+const sampleStoragePrefix = (type: string) =>
+  `formulacms:sim-samples:v1:${encodeURIComponent(type)}:`
 export const sampleStorageKey = (
   type: string,
   presentation: string,
   locale: string,
   preset: string
 ) =>
-  `formulacms:sim-samples:v1:${[type, presentation, locale, preset].map(encodeURIComponent).join(":")}`
+  `${sampleStoragePrefix(type)}${[presentation, locale, preset].map(encodeURIComponent).join(":")}`
+/** Snapshot keys before removal; include every stored language/presentation. */
+export function sampleStorageKeys(storage: Pick<Storage, "length" | "key">, type: string): string[] {
+  const prefix = sampleStoragePrefix(type)
+  const keys: string[] = []
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index)
+    if (key?.startsWith(prefix)) keys.push(key)
+  }
+  return keys
+}
 export function readSampleStorage(
   storage: Pick<Storage, "getItem">,
   key: string,
@@ -228,9 +254,19 @@ export function readSampleStorage(
     const parsed: unknown = JSON.parse(storage.getItem(key) ?? "{}")
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       return {}
-    const entries = Object.entries(parsed)
+    // Refused empties are omitted, not treated as corruption of the whole
+    // draft. This includes pre-existing raw blank rich-text strings.
+    // Reserved metadata from older drafts is readable but has no authority.
+    const entries = Object.entries(parsed).filter(([path]) => !path.startsWith("__")).filter(([path, value]) => {
+      const field = fields.find((field) => field.path === path)
+      return (
+        !field ||
+        typeof value !== "string" ||
+        retainSampleText(field, value) === value
+      )
+    })
     if (
-      entries.length > 10 ||
+      entries.length > fields.length ||
       entries.some(
         ([path, value]) =>
           !fields.some(
@@ -244,14 +280,26 @@ export function readSampleStorage(
     return {}
   }
 }
+/** Missing metadata stays missing: legacy recovery must use Discard, never a new baseline. */
+export function readSampleStorageExpected(storage: Pick<Storage, "getItem">, key: string): SampleValues {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(key) ?? "null")
+    const expected = value && typeof value === "object" ? (value as Record<string, unknown>).__expected : null
+    return expected && typeof expected === "object" && !Array.isArray(expected)
+      ? Object.fromEntries(Object.entries(expected).filter(([, value]) => typeof value === "string")) as SampleValues : {}
+  } catch { return {} }
+}
 export function writeSampleStorage(
   storage: Pick<Storage, "setItem">,
   key: string,
   values: SampleValues,
-  fields: SampleField[]
+  fields: SampleField[],
+  // Retain the old argument slot for callers; revisions are no longer stored.
+  _legacyRevision?: string | null,
+  expected?: SampleValues
 ): boolean {
   if (
-    Object.keys(values).length > 10 ||
+    Object.keys(values).length > fields.length ||
     Object.entries(values).some(
       ([path, value]) =>
         !fields.some(
@@ -261,7 +309,7 @@ export function writeSampleStorage(
   )
     return false
   try {
-    storage.setItem(key, JSON.stringify(values))
+    storage.setItem(key, JSON.stringify({ ...values, ...(expected === undefined ? {} : { __expected: expected }) }))
     return true
   } catch {
     return false

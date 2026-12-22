@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "vitest"
 import { api } from "./_generated/api"
-import { CONTENT_TYPES, isActiveContentType } from "./lib/contentTypes"
+import { CONTENT_TYPES } from "./lib/contentTypes"
 import schema from "./schema"
 import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
 
@@ -80,74 +80,60 @@ describe("Content Type usage", () => {
         .query(api.cms.contentTypes.getContentTypeUsage, {})
     ).rejects.toThrow("CMS_OWNER_REQUIRED")
   })
-
-  // Frozen Team role evidence; re-home under T01/T02 without weakening it
-  // into Community owner-only assertions. Community has no viewer tier, so
-  // `nav.content-types:view` has no Community authority to deny.
-  test.skip("does not expose the usage catalog to viewers", async () => {
-    const t = convexTest(schema, modules)
-    const asViewer = t.withIdentity({
-      subject: "viewer-1",
-      email: "viewer@example.com",
-    })
-
-    await expect(
-      asViewer.query(api.cms.contentTypes.getContentTypeUsage, {})
-    ).rejects.toThrow(/UNAUTHORIZED.*nav\.content-types:view/)
-  })
 })
 
 describe("Content Type archive lifecycle", () => {
   test("requires authentication to read archive metadata", async () => {
     const t = convexTest(schema, modules)
-    await seedSiteSettings(t, ["post"])
+    await seedSiteSettings(t, ["page"])
 
     await expect(
       t.query(api.cms.contentTypes.getArchivedContentTypes, {})
     ).rejects.toThrow(/unauthenticated/i)
   })
 
-  test("normalizes archive state and blocks create until restored, while an existing page still saves", { skip: !isActiveContentType("post") }, async () => {
+  test("normalizes archive state and blocks create until restored, while an existing page still saves", async () => {
     const t = convexTest(schema, modules)
     await seedCommunityOwner(t, OWNER)
-    await seedSiteSettings(t, ["page", "page", "not-active"])
+    await seedSiteSettings(t, ["not-active"])
     const asOwner = t.withIdentity(OWNER)
 
-    const postId = await asOwner.mutation(api.cms.pages.create, {
-      pageType: "post",
+    const pageId = await asOwner.mutation(api.cms.pages.create, {
+      pageType: "page",
       status: "draft",
-      slug: "existing-post",
-      title: "Existing post",
+      slug: "existing-page",
+      title: "Existing page",
     })
     await expect(
       asOwner.query(api.cms.contentTypes.getArchivedContentTypes, {})
-    ).resolves.toEqual(["page"])
-    await expect(
-      asOwner.mutation(api.cms.contentTypes.setContentTypeArchived, {
-        type: "post",
-        archived: true,
-      })
-    ).resolves.toEqual(["page", "post"])
+    ).resolves.toEqual([])
+    for (let i = 0; i < 2; i++)
+      await expect(
+        asOwner.mutation(api.cms.contentTypes.setContentTypeArchived, {
+          type: "page",
+          archived: true,
+        })
+      ).resolves.toEqual(["page"])
 
     await expect(
       asOwner.mutation(api.cms.pages.create, {
-        pageType: "post",
+        pageType: "page",
         status: "draft",
-        title: "Blocked post",
+        title: "Blocked page",
       })
     ).rejects.toThrow(/archived/i)
 
     await expect(
       asOwner.mutation(api.cms.publication.saveEditorDraft, {
-        pageId: postId,
+        pageId,
         expectedLifecycleGeneration: 1,
         localized: {
           locale: "en",
-          slug: "existing-post",
+          slug: "existing-page",
           expectedGeneration: 1,
           draft: {
-            pageType: "post",
-            localized: { title: "Existing post updated" },
+            pageType: "page",
+            localized: { title: "Existing page updated" },
             blocks: [],
           },
         },
@@ -155,15 +141,15 @@ describe("Content Type archive lifecycle", () => {
     ).resolves.toBeDefined()
     await expect(
       asOwner.mutation(api.cms.contentTypes.setContentTypeArchived, {
-        type: "post",
+        type: "page",
         archived: false,
       })
-    ).resolves.toEqual(["page"])
+    ).resolves.toEqual([])
     await expect(
       asOwner.mutation(api.cms.pages.create, {
-        pageType: "post",
+        pageType: "page",
         status: "draft",
-        title: "Restored post",
+        title: "Restored page",
       })
     ).resolves.toBeDefined()
   })
@@ -177,29 +163,10 @@ describe("Content Type archive lifecycle", () => {
       t
         .withIdentity(UNRELATED)
         .mutation(api.cms.contentTypes.setContentTypeArchived, {
-          type: "post",
+          type: "page",
           archived: true,
         })
     ).rejects.toThrow("CMS_OWNER_REQUIRED")
-  })
-
-  // Frozen Team role evidence; re-home under T01/T02 without weakening it
-  // into Community owner-only assertions. Community grants no `settings:update`
-  // permission array, so an editor tier cannot be denied one.
-  test.skip("keeps archive mutation restricted to settings administrators", async () => {
-    const t = convexTest(schema, modules)
-    await seedSiteSettings(t)
-    const asEditor = t.withIdentity({
-      subject: "editor-1",
-      email: "editor@example.com",
-    })
-
-    await expect(
-      asEditor.mutation(api.cms.contentTypes.setContentTypeArchived, {
-        type: "post",
-        archived: true,
-      })
-    ).rejects.toThrow(/UNAUTHORIZED.*settings:update/)
   })
 
   test("rejects unknown content types before changing settings", async () => {

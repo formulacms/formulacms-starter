@@ -1,41 +1,66 @@
+import type { HeadingWarning } from "./admission-feedback"
+import { blockPaths, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
+import { MODULE_BLOCK_TYPES, readListSource } from "../../site/list-source"
+import { readPlace } from "../../place"
+import {
+  withBlockWrite,
+  recordBlockFile,
+  writeBlockFileAtomically,
+  assertBlockWritesReady,
+} from "./write-lock"
 import { resolveFieldContract } from "../../../convex/lib/richtext/contracts"
 import type { RichTextContractConfig } from "../../../convex/lib/richtext/contracts"
+import { visitProseMirrorNodes } from "../links"
+import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { validateStrict } from "../../../convex/lib/richtext/strict"
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { readFile, stat, unlink } from "node:fs/promises"
 import { validate } from "convex-helpers/validators"
 import * as LucideIcons from "lucide-react"
 import {
+  resolveBlockSpecPreview,
   scaffoldBlock,
+  settleBlockSpecPreview,
+  settlePreviewValue,
+  synthesizedPreviewValue,
+  specFieldsByPath,
   specToPrimitive,
+  withLiveFacts,
   type FieldSpec,
   type BlockSpec,
 } from "./scaffold"
 import { analyzeBlockUpdate } from "./update-safety"
+import { button, imagePrimitive } from "@/convex/lib/blocks/fields"
 import type { Primitive } from "@/convex/lib/blocks"
 import {
   canonicalizeRendererBody,
   spacingRemStepFromCss,
   type CanonicalizedClass,
 } from "./canonicalize"
-import { blockTypeToSpec } from "./despec"
-import type { BlockType } from "@/convex/lib/blocks"
+import { blockTypeToCurrentAdmissionSpec, blockTypeToCurrentSpecs } from "./despec"
+import { fromCodeCannotAdapt, fromCodeRendererFailure } from "./renderer-expression-rule"
 import { isPageType, type PageType } from "@/convex/lib/pages/types"
 import {
-  MANIFEST_PATH,
+  BLOCK_STYLES_PATH,
   manifestToRegistrations,
   readManifest,
   syncRegistration,
   writeManifest,
   type BlockManifestEntry,
 } from "./registration"
-import { blockReferencePaths } from "./reference"
+import { blockOriginalReferencePaths, blockReferencePaths } from "./reference"
+import { referenceContractPath, removeReferenceContractEntry } from "./reference-contract"
 import { BLOCK_GROUPS, type BlockOrigin } from "@/lib/blocks/builder"
 import {
   comparisonSnapshotFilename,
   thumbnailFilename,
 } from "@/lib/blocks/thumbnails"
-import { fromCamel, toCamel, toPascal } from "./naming"
+import {
+  blockReleaseFilePaths,
+  fromCamel,
+  rendererComponentName,
+  toCamel,
+  toPascal,
+} from "./naming"
 import {
   assertAuthoringPath,
   assertAuthoringPaths,
@@ -51,19 +76,30 @@ import type {
   RendererFieldContractResolution,
   RendererHeadingFieldAccess,
 } from "./renderer-heading-rule"
-import { assertNewBlockPolicy } from "./factory-policy"
-import { validateRendererBindings } from "./renderer-binding-rule"
+import {
+  admitBlockSpec,
+  assertEditorialContent,
+  assertCompleteSample,
+  BlockAdmissionError,
+  assertFieldHasNoAs,
+  existingAdmissionExemptions,
+} from "./factory-policy"
+import {
+  normalizeRequiredFieldGuards,
+  validateRendererBindings,
+} from "./renderer-binding-rule"
 import { withFileRollback } from "../../factories/file-rollback"
 import { assertSeedFreeRetirement } from "./retirement-source"
 import {
-  getStarterShipList,
   removeStarterShippedIfPresent,
   STARTER_SHIP_LIST_PATH,
 } from "@/lib/blocks/starter-ship"
+import { isButtonDefinition } from "./field-coverage"
 
 type JsonRecord = Record<string, unknown>
 
 export type PersistedBlock = {
+  headingWarnings?: HeadingWarning[]
   type: string
   label: string
   files: string[]
@@ -92,12 +128,14 @@ export type BlockReferenceCleanup = {
 export type BlockPersistenceStage =
   | "descriptor"
   | "renderer"
+  | "style"
   | "manifest"
   | "registration:index"
   | "registration:builder"
   | "registration:block-list"
   | "registration:block-sim"
   | "registration:tweak-loc-types"
+  | "registration:block-styles"
   | "cleanup"
 
 export type BlockPersistencePreviewFile = {
@@ -175,8 +213,14 @@ function assertPrimitiveHasValidDefault(def: Primitive, path: string): void {
   }
 
   if (def.kind === "richText" && typeof def.default === "string") {
-    const checked = validateStrict(resolveFieldContract(def.config), def.default)
-    if (!checked.ok) fail(`${path} default does not satisfy its rich-text profile: ${checked.error}`)
+    const checked = validateStrict(
+      resolveFieldContract(def.config),
+      def.default
+    )
+    if (!checked.ok)
+      fail(
+        `${path} default does not satisfy its rich-text profile: ${checked.error}`
+      )
   }
 
   if (def.kind === "group") {
@@ -191,7 +235,6 @@ function assertPrimitiveHasValidDefault(def: Primitive, path: string): void {
   }
 }
 
-const RENDERER_BODY_MAX_BYTES = 12_000
 /** Shape rules for a JSX *body fragment* — meaningless for a whole file, so
  *  they stay here rather than moving to the shared table below. */
 const RENDERER_BODY_SHAPE: RendererRule[] = [
@@ -248,11 +291,6 @@ function assertRendererBodyIsSafe(
 ): void {
   const trimmed = body.trim()
   if (!trimmed) fail("renderer body is empty")
-  if (trimmed.length > RENDERER_BODY_MAX_BYTES) {
-    fail(
-      `renderer body is too large (${trimmed.length} > ${RENDERER_BODY_MAX_BYTES} bytes)`
-    )
-  }
   if (!trimmed.startsWith("<section")) {
     fail("renderer body must start with <section as its single root element")
   }
@@ -262,8 +300,10 @@ function assertRendererBodyIsSafe(
   if (!newCreation) {
     for (const reason of validateRendererHeadings(trimmed, (access) => {
       const field = fieldSpecAtAccess(spec, access)
-      return field?.kind === "richText" &&
+      return (
+        field?.kind === "richText" &&
         resolveFieldContract(field.config).contract === "inline"
+      )
     })) {
       fail(`renderer body rejected: ${reason}`)
     }
@@ -283,6 +323,42 @@ function assertRendererBodyIsSafe(
   )
   if (contractFailures.length > 0) {
     fail(`renderer body rejected: ${contractFailures.join("; ")}`)
+  }
+}
+
+// From code output is refused with the converter's own sentence; the
+// technical reason stays in the error cause.
+function assertFromCodeRendererBody(
+  body: string | undefined,
+  spec: BlockSpec
+): asserts body is string {
+  const failure =
+    body === undefined
+      ? "the body is missing"
+      : fromCodeRendererFailure(body, spec.primary.fields)
+  if (failure) throw new Error(fromCodeCannotAdapt, { cause: failure })
+}
+
+// Scaffolding wraps the checked body and indents it; field coverage may
+// rewrite guards. Neither may change a From code body before the write.
+function assertFromCodeBodyKept(rendererSource: string, body: string): void {
+  const open = "\n  const content = (\n"
+  const close = "\n  )\n  return ctx.previewKitBlock ? ctx.previewKitBlock(content) : content\n}\n"
+  const from = rendererSource.indexOf(open)
+  const to = rendererSource.lastIndexOf(close)
+  const kept =
+    from >= 0 &&
+    to >= from + open.length &&
+    rendererSource.indexOf(open, from + 1) < 0 &&
+    rendererSource
+      .slice(from + open.length, to)
+      .split("\n")
+      .map((line) => (!line || line.startsWith("    ") ? line.slice(4) : "\0"))
+      .join("\n") === body
+  if (!kept) {
+    throw new Error(fromCodeCannotAdapt, {
+      cause: "the From code body changed after its check",
+    })
   }
 }
 
@@ -312,6 +388,101 @@ function optString(obj: JsonRecord, key: string): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== "string") fail(`${key} must be a string`)
   return value
+}
+
+function optStringList(
+  obj: JsonRecord,
+  label: string,
+  key: string
+): string[] | undefined {
+  const value = obj[key]
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    fail(`${label} must be an array of strings`)
+  return value
+}
+
+/** Sibling field names reach generated JSX, so each must be an identifier. */
+function shownWithNames(
+  config: JsonRecord,
+  path: string
+): string[] | undefined {
+  const names = optStringList(config, `${path}.config.shownWith`, "shownWith")
+  names?.forEach(validateFieldName)
+  return names
+}
+
+/** Definition facts are checked against the descriptor at registry load
+ * (convex/lib/definitions/blocks.ts); here only their JSON shape. */
+function optFacts(
+  raw: JsonRecord
+): Pick<
+  BlockSpec,
+  "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample" | "emptyLookApproved"
+> {
+  const text = (value: unknown) => typeof value === "string"
+  const label = (value: unknown) =>
+    isRecord(value) && text(value.label) && text(value.description)
+  if (
+    raw.labels !== undefined &&
+    !(isRecord(raw.labels) && label(raw.labels.en) && label(raw.labels.fr))
+  )
+    fail("labels must give en and fr, each with a label and a description")
+  if (
+    raw.fieldLabels !== undefined &&
+    !(
+      isRecord(raw.fieldLabels) &&
+      Object.values(raw.fieldLabels).every(
+        (entry) => isRecord(entry) && text(entry.en) && text(entry.fr)
+      )
+    )
+  )
+    fail("fieldLabels must map each field path to en and fr text")
+  if (
+    raw.markdownImport !== undefined &&
+    !(isRecord(raw.markdownImport) && text(raw.markdownImport.bodyField))
+  )
+    fail("markdownImport.bodyField must be a string")
+  if (
+    raw.coverage !== undefined &&
+    !(
+      Array.isArray(raw.coverage) &&
+      raw.coverage.every(
+        (entry) =>
+          isRecord(entry) &&
+          text(entry.path) &&
+          text(entry.reason) &&
+          (entry.status === "structural" || entry.status === "unsupported")
+      )
+    )
+  )
+    fail("coverage must list { path, status, reason } entries")
+  if (
+    raw.localizedSample !== undefined &&
+    !(
+      isRecord(raw.localizedSample) &&
+      Object.values(raw.localizedSample).every(
+        (copy) => isRecord(copy) && Object.values(copy).every(text)
+      )
+    )
+  )
+    fail("localizedSample must map each language to field paths and their text")
+  if (raw.emptyLookApproved !== undefined && !(Array.isArray(raw.emptyLookApproved) && raw.emptyLookApproved.every(text)))
+    fail("emptyLookApproved must be a list of optional field paths")
+  const facts = {
+    emptyLookApproved: raw.emptyLookApproved,
+    labels: raw.labels,
+    fieldLabels: raw.fieldLabels,
+    markdownImport: raw.markdownImport,
+    coverage: raw.coverage,
+    localizedSample: raw.localizedSample,
+  } as Pick<
+    BlockSpec,
+    "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample" | "emptyLookApproved"
+  >
+  return Object.fromEntries(
+    Object.entries(facts).filter(([, value]) => value !== undefined)
+  )
 }
 
 function optNumber(obj: JsonRecord, key: string): number | undefined {
@@ -394,12 +565,7 @@ function relationPageTypes(
 
 function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
   if (!isRecord(rawInput)) fail(`${path} must be an object`)
-  if (Object.hasOwn(rawInput, "as")) {
-    fail(`${path}.as is not supported; use a rich-text heading contract`)
-  }
-  if (isRecord(rawInput.config) && Object.hasOwn(rawInput.config, "as")) {
-    fail(`${path}.config.as is not supported; use a rich-text heading contract`)
-  }
+  assertFieldHasNoAs(rawInput, path, "parser")
 
   // Models routinely emit `{ kind: "button" }` instead of the documented
   // `{ kind: "ref", ref: "button" }` shape — accept both so a prompt slip
@@ -428,6 +594,8 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           // The default (translatable) is omitted.
           translatable:
             optBoolean(config, "translatable") === false ? false : undefined,
+          ownerOnly: optBoolean(config, "ownerOnly") === true ? true : undefined,
+          shownWith: shownWithNames(config, path),
         },
       }
     }
@@ -458,12 +626,12 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           !isRecord(raw.config.heading) ||
           !["blockTitle", "itemTitle"].includes(String(raw.config.heading.role))
         )
-          fail(`${path}.config.heading.role is invalid`)
+          throw new BlockAdmissionError("title-contract", `Invalid BlockSpec: ${path}.config.heading.role is invalid`, "title-role")
         if (
           raw.config.heading.parent !== undefined &&
           typeof raw.config.heading.parent !== "string"
         )
-          fail(`${path}.config.heading.parent must be a string`)
+          throw new BlockAdmissionError("heading-floor-parent", `Invalid BlockSpec: ${path}.config.heading.parent must be a string`, "parent-invalid")
         config.heading = {
           role: raw.config.heading.role as "blockTitle" | "itemTitle",
           ...(typeof raw.config.heading.parent === "string"
@@ -476,7 +644,7 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           !isRecord(raw.config.headingFloor) ||
           typeof raw.config.headingFloor.parent !== "string"
         )
-          fail(`${path}.config.headingFloor.parent is required`)
+          throw new BlockAdmissionError("heading-floor-parent", `Invalid BlockSpec: ${path}.config.headingFloor.parent is required`, "parent-missing")
         config.headingFloor = { parent: raw.config.headingFloor.parent }
       }
       config.placeholder = optString(raw.config, "placeholder")
@@ -484,6 +652,7 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
       return { kind, ...optionalFlag(raw), config }
     }
     case "image":
+    case "icon":
       return { kind, ...optionalFlag(raw) }
     case "link": {
       const config = isRecord(raw.config)
@@ -778,6 +947,7 @@ function validatePreviewValue(
 
 /** Validate only supplied preview values; omitted values are synthesized later. */
 export function assertBlockSpecPreview(spec: BlockSpec): void {
+  if (spec.renamedFrom !== undefined) fail("renamedFrom is reserved; field renames are not supported")
   const preview = spec.preview
   if (preview === undefined) return
 
@@ -804,8 +974,119 @@ export function assertBlockSpecPreview(spec: BlockSpec): void {
   }
 }
 
-function validateBlockSpec(raw: unknown): BlockSpec {
+function settleProposedDoc(field: Extract<FieldSpec, { kind: "richText" }>, value: string) {
+  if (!value.trimStart().startsWith("{")) return value
+  let doc: unknown
+  try {
+    doc = JSON.parse(value)
+  } catch {
+    return value // Leave malformed JSON to strict validation.
+  }
+  if (!isRecord(doc) || doc.type !== "doc") return value
+  let removedImage = false
+  visitProseMirrorNodes(doc, (node) => {
+    if (Array.isArray(node.marks)) {
+      const marks = node.marks.filter(mark => !isRecord(mark) || mark.type !== "link")
+      if (marks.length) node.marks = marks
+      else delete node.marks
+    }
+    if (!Array.isArray(node.content)) return
+    const kept = node.content.filter(child => !isRecord(child) || child.type !== "image")
+    if (kept.length === node.content.length) return
+    removedImage = true
+    // Quotes and table cells still need a block after losing their only image.
+    node.content = kept.length ? kept : [{ type: "paragraph" }]
+  })
+  const clean = JSON.stringify(doc)
+  return removedImage && isRichTextEmpty(clean)
+    ? synthesizedPreviewValue(field, "copy", 0) as string
+    : clean
+}
+
+// The model supplies sample copy and styling. Only the page editor can
+// choose destinations and trusted page or Media references.
+function settleProposedValue(field: FieldSpec, value: unknown): unknown {
+  if (field.kind === "group" && isRecord(value)) {
+    for (const [key, child] of Object.entries(field.fields)) {
+      const needsDefault = !child.optional &&
+        ["image", "link", "relation", "ref", "select", "icon", "embed"].includes(child.kind)
+      if (hasOwn(value, key) || needsDefault) {
+        value[key] = settleProposedValue(child, value[key])
+      }
+    }
+  } else if (field.kind === "list" && Array.isArray(value)) {
+    return value.map((row) => settleProposedValue(field.item, row))
+  } else if (field.kind === "richText" && typeof value === "string") {
+    return settleProposedDoc(field, value)
+  } else if (field.kind === "embed") {
+    return synthesizedPreviewValue(field, "embed", 0)
+  } else if (field.kind === "link" || field.kind === "relation") {
+    return specToPrimitive(field).default
+  } else if (field.kind === "select") {
+    return typeof value === "string" && field.config.options.includes(value)
+      ? value : field.config.default
+  } else if (field.kind === "icon") {
+    return settlePreviewValue(field, value)
+  } else if (field.kind === "ref") {
+    // The shared button embeds a link, two selects and an optional icon.
+    const sample: JsonRecord = { ...button.default }
+    if (isRecord(value)) {
+      const fields = button.config.fields
+      for (const key of ["label", "variant", "withIcon", "iconPlacement", "enabled"] as const) {
+        if (hasOwn(value, key) && validate(fields[key].validator, value[key]))
+          sample[key] = value[key]
+      }
+      if (sample.withIcon || hasOwn(value, "icon"))
+        sample.icon = settlePreviewValue({ kind: "icon", optional: !sample.withIcon }, value.icon)
+    }
+    return sample
+  } else if (field.kind === "image") {
+    return {
+      ...imagePrimitive.default,
+      alt: isRecord(value) && typeof value.alt === "string" ? value.alt : "",
+    }
+  }
+  return value
+}
+
+export function parseProposedBlockSpecJson(specJson: string) {
+  const raw: unknown = JSON.parse(specJson)
+  const spec = validateBlockSpec(raw, true)
+  // Carry the same cleaned preview into Create and every renderer retry.
+  return { spec, specJson: JSON.stringify(raw, null, 2) }
+}
+
+/** Creation only; registered definitions and ordinary updates are never
+ * judged here. A new block that holds a paired link (a destination with a
+ * separately bound label, a button included) may declare only exact,
+ * non-visible coverage rows, so no row can excuse the pair's proof. */
+export function assertNewPairedLinkCoverage(
+  spec: Pick<BlockSpec, "type" | "primary" | "items" | "coverage">
+): void {
+  if (!spec.coverage?.length) return
+  const fields = specFieldsByPath(spec)
+  // A button list is either a `button` reference or an inline group of the
+  // same shape; field coverage exempts both by the same predicate.
+  const buttonList = (field: FieldSpec | Primitive) => field.kind === "list" && "item" in field &&
+    ((field.item as FieldSpec).kind === "ref" || isButtonDefinition(specToPrimitive(field as FieldSpec)))
+  const paired = [...fields.values()].some((field) => field.kind === "ref" || buttonList(field) ||
+    (field.kind === "link" && typeof (field.config as { pairsWith?: unknown } | undefined)?.pairsWith === "string"))
+  if (!paired) return
+  for (const { path, status } of spec.coverage) {
+    const field = path === "primary" || path.endsWith("[]") ? undefined : fields.get(path)
+    const what = path === "*" ? "wildcard"
+      : !field ? "unknown"
+      : buttonList(field) ? "whole button list"
+      : status === "structural" && ["text", "richText", "image", "icon"].includes(field.kind) ? "visible field"
+      : undefined
+    if (what)
+      throw new Error(`field coverage ${spec.type}: ${path}: ${what} coverage cannot excuse a paired link on a new block`)
+  }
+}
+
+function validateBlockSpec(raw: unknown, proposal = false, creation = proposal): BlockSpec {
   if (!isRecord(raw)) fail("root must be an object")
+  if (raw.renamedFrom !== undefined) fail("renamedFrom is reserved; field renames are not supported")
 
   const type = reqString(raw, "type")
   if (!KEBAB.test(type)) fail("type must be kebab-case")
@@ -844,6 +1125,13 @@ function validateBlockSpec(raw: unknown): BlockSpec {
     }
   }
 
+  if (proposal && isRecord(raw.preview)) {
+    if (hasOwn(raw.preview, "primary"))
+      raw.preview.primary = settleProposedValue(primary, raw.preview.primary)
+    if (items && Array.isArray(raw.preview.items))
+      raw.preview.items = raw.preview.items.map((row) => settleProposedValue(items.item, row))
+  }
+
   let aiHint: BlockSpec["aiHint"]
   if (raw.aiHint !== undefined) {
     if (!isRecord(raw.aiHint)) fail("aiHint must be an object")
@@ -860,7 +1148,7 @@ function validateBlockSpec(raw: unknown): BlockSpec {
     }
   }
 
-  const spec: BlockSpec = {
+  const declared: BlockSpec = {
     type,
     label,
     description,
@@ -885,7 +1173,25 @@ function validateBlockSpec(raw: unknown): BlockSpec {
             }
           : fail("preview must be an object"),
     aiHint,
+    ...optFacts(raw),
   }
+  // A new block's own rows are judged before dead rows are pruned.
+  if (creation) assertNewPairedLinkCoverage(declared)
+  const parsed = withLiveFacts(declared)
+  // Localized copy overrides the preview when the page editor inserts a sample.
+  if (proposal && parsed.localizedSample) {
+    for (const copy of Object.values(parsed.localizedSample)) {
+      for (const [key, value] of Object.entries(copy)) {
+        const path = key.replace(/\[\d+\]/g, "").split(".")
+        const root = /[.[]/.test(key) ? path.shift() : "primary"
+        const field = fieldSpecAtAccess(parsed, { root: root === "items" ? "item" : "primary", path })
+        if (field?.kind === "richText") copy[key] = settleProposedDoc(field, value)
+      }
+    }
+    raw.localizedSample = parsed.localizedSample
+  }
+  // Settle icons (S7) and plain-text rich text before strict preview checks.
+  const spec = settleBlockSpecPreview(parsed)
   assertBlockSpecPreview(spec)
   return spec
 }
@@ -906,25 +1212,20 @@ function inferBlockGroup({
   return "misc"
 }
 
-export function parseBlockSpecJson(specJson: string): BlockSpec {
+/** `newBlock` marks the creation parse of a new Block Type; ordinary
+ * updates leave it out and are not judged again. */
+export function parseBlockSpecJson(
+  specJson: string,
+  { newBlock = false }: { newBlock?: boolean } = {}
+): BlockSpec {
   try {
-    return validateBlockSpec(JSON.parse(specJson))
+    return validateBlockSpec(JSON.parse(specJson), false, newBlock)
   } catch (error) {
     if (error instanceof SyntaxError) {
       fail("JSON could not be parsed")
     }
     throw error
   }
-}
-
-function toSingularCamel(type: string): string {
-  const camel = toCamel(type)
-  return camel.endsWith("s") ? camel.slice(0, -1) : camel
-}
-
-function toSingularPascal(type: string): string {
-  const pascal = toPascal(type)
-  return pascal.endsWith("s") ? pascal.slice(0, -1) : pascal
 }
 
 function toScreamingSnake(type: string): string {
@@ -954,9 +1255,8 @@ async function writeNewSource(
   source: string
 ): Promise<void> {
   const target = rootFile(root, file)
-  await mkdir(dirname(target), { recursive: true })
   assertAuthoringPath(root, target)
-  await writeFile(target, source, { flag: "wx" })
+  writeBlockFileAtomically(root, file, source, { exclusive: true })
 }
 
 async function writeExistingSource(
@@ -964,15 +1264,19 @@ async function writeExistingSource(
   file: string,
   source: string
 ): Promise<void> {
-  await writeFile(rootFile(root, file), source)
+  writeBlockFileAtomically(root, file, source)
 }
 
-async function removeSourceIfExists(root: string, file: string): Promise<void> {
+async function removeSourceIfExists(
+  root: string,
+  file: string
+): Promise<boolean> {
   const target = rootFile(root, file)
-  if (await fileExists(target)) {
-    assertAuthoringPath(root, target)
-    await unlink(target)
-  }
+  if (!(await fileExists(target))) return false
+  assertAuthoringPath(root, target)
+  recordBlockFile(root, file, null)
+  await unlink(target)
+  return true
 }
 
 function registeredBlockTypes(source: string): Set<string> {
@@ -1004,25 +1308,28 @@ function assertSafeBlockUpdate(
 
 /** Shared preflight/final admission: CLI dry-run, creation and the retained
  * admin action all pass through these persistence entry points. */
-function assertGeneratedFieldCoverage(spec: BlockSpec, source: string): void {
+function assertGeneratedFieldCoverage(spec: BlockSpec, source: string): string {
+  const descriptor = {
+    primary: specToPrimitive(spec.primary),
+    preview: spec.preview?.primary === undefined ? resolveBlockSpecPreview(spec) : spec.preview,
+    ...(spec.items
+      ? {
+          items: specToPrimitive({
+            kind: "list",
+            item: spec.items.item,
+            config: { min: spec.items.min, max: spec.items.max },
+          }),
+        }
+      : {}),
+    ...(spec.coverage ? { coverage: spec.coverage } : {}),
+  }
+  const normalized = normalizeRequiredFieldGuards(source, spec.type, descriptor)
   const failures = validateRendererBindings(
-    source,
-    spec.type,
-    {
-      primary: specToPrimitive(spec.primary),
-      ...(spec.items
-        ? {
-            items: specToPrimitive({
-              kind: "list",
-              item: spec.items.item,
-              config: { min: spec.items.min, max: spec.items.max },
-            }),
-          }
-        : {}),
-    },
-    true
+    normalized, spec.type, descriptor, true
   )
   if (failures.length) throw new Error(failures.join("\n"))
+  assertCompleteSample(spec)
+  return normalized
 }
 
 function topLevelFields(spec: BlockSpec): Map<string, "primary" | "item"> {
@@ -1052,14 +1359,15 @@ function unrenderedTopLevelFields(
   fields: { name: string; scope: "primary" | "item" }[],
   rendererSource: string
 ): string[] {
+  const accesses = new Set(rendererSource.match(/(?<![\w$])(?:(?:primary|item)\.[\w$]+|block\.items(?![\w$]))/g))
   return fields
     .filter(({ name, scope }) => {
-      const accesses =
+      const access =
         scope === "primary"
-          ? [`primary.${name}`]
+          ? `primary.${name}`
           : name === "items"
-            ? ["block.items"]
-            : [`item.${name}`]
+            ? "block.items"
+            : `item.${name}`
       // The current scaffold binds the whole button list through the typed kit.
       const boundButtonList =
         scope === "item" &&
@@ -1067,10 +1375,7 @@ function unrenderedTopLevelFields(
         /<Buttons\b[^>]*\bfields=\{fields\}[^>]*\bfieldPath=(["'])items\1/s.test(
           rendererSource
         )
-      return (
-        !boundButtonList &&
-        !accesses.some((access) => rendererSource.includes(access))
-      )
+      return !boundButtonList && !accesses.has(access)
     })
     .map(({ name }) => name)
 }
@@ -1097,7 +1402,9 @@ function referencedBlockTypes(source: string): Set<string> {
   )) {
     types.add(match[1]!)
   }
-  for (const match of source.matchAll(/\bblockDefs\.([a-z][A-Za-z0-9]*)\b/g)) {
+  for (const match of source.matchAll(
+    /\bblockDefs\.([a-z][A-Za-z0-9]*(?:_[0-9][A-Za-z0-9]*)*)\b/g
+  )) {
     types.add(fromCamel(match[1]!))
   }
   return types
@@ -1125,9 +1432,10 @@ function removeAssembleBlockCalls(source: string, type: string): string {
 }
 
 function removeTestBlocksNamingBlock(source: string, type: string): string {
+  // `hero` must not match inside `hero-copy-01`: a dash continues the name.
   return source.replace(
     new RegExp(
-      `\\n\\s*test\\(\\s*["'][^"']*\\b${escapeRegExp(type)}\\b[^"']*["'][\\s\\S]*?\\n\\s*\\}\\)(?=\\n\\s*(?:test\\(|\\}\\)|$))`,
+      `\\n\\s*test\\(\\s*["'][^"']*(?<![\\w-])${escapeRegExp(type)}(?![\\w-])[^"']*["'][\\s\\S]*?\\n\\s*\\}\\)(?=\\n\\s*(?:test\\(|\\}\\)|$))`,
       "g"
     ),
     ""
@@ -1144,28 +1452,35 @@ function removeResponseFixture(source: string, type: string): string {
   )
 }
 
+/**
+ * The names the funnel generates for a block, as one regex alternation: the
+ * renderer (`RichTextSection`), its `*Block` type, and its descriptor and def.
+ * Only these are removed, as whole identifiers: a kit export (`RichText`) or a
+ * longer block's names (`HeroCopy`, `heroWithTestimonialOverlay`) stay.
+ */
+function ownBlockIdentifiers(type: string): string {
+  const camel = toCamel(type)
+  return [
+    rendererComponentName(type),
+    `${toPascal(type)}Block`,
+    `${camel}Block`,
+    `${camel}Def`,
+  ]
+    .map(escapeRegExp)
+    .join("|")
+}
+
 function removeTypeImport(source: string, type: string): string {
-  const pascal = escapeRegExp(toPascal(type))
-  const singularPascal = escapeRegExp(toSingularPascal(type))
+  const names = ownBlockIdentifiers(type)
   return source
-    .replace(
-      new RegExp(`,\\s*(?:${pascal}|${singularPascal})(?:Item)?\\b`, "g"),
-      ""
-    )
-    .replace(
-      new RegExp(`\\b(?:${pascal}|${singularPascal})(?:Item)?\\s*,\\s*`, "g"),
-      ""
-    )
+    .replace(new RegExp(`,\\s*(?:${names})(?![\\w$])`, "g"), "")
+    .replace(new RegExp(`(?<![\\w$])(?:${names})\\s*,\\s*`, "g"), "")
 }
 
 function removeTypeSpecificFunctions(source: string, type: string): string {
-  const camel = escapeRegExp(toCamel(type))
-  const singularCamel = escapeRegExp(toSingularCamel(type))
-  const pascal = escapeRegExp(toPascal(type))
-  const singularPascal = escapeRegExp(toSingularPascal(type))
   return source.replace(
     new RegExp(
-      `\\nfunction\\s+(?:${camel}\\w*|${singularCamel}\\w*|\\w*${pascal}\\w*|\\w*${singularPascal}\\w*)\\s*\\([\\s\\S]*?\\n\\}(?=\\n\\n(?:function|/\\*\\*|export|const|$))`,
+      `\\nfunction\\s+(?:${ownBlockIdentifiers(type)})\\s*\\([\\s\\S]*?\\n\\}(?=\\n\\n(?:function|/\\*\\*|export|const|$))`,
       "g"
     ),
     ""
@@ -1200,71 +1515,67 @@ export async function cleanupRetiredBlockReferences(
     registeredTypes?: ReadonlySet<string>
   } = {}
 ): Promise<BlockReferenceCleanup> {
-  const registered =
-    options.registeredTypes ??
-    registeredBlockTypes(await readSource(root, INDEX_PATH))
-  const sourceByFile = await Promise.all(
-    BLOCK_REFERENCE_CLEANUP_FILES.map(async (file) => {
-      if (!(await fileExists(rootFile(root, file)))) return undefined
-      return { file, source: await readSource(root, file) }
-    })
-  )
-  const existingSources = sourceByFile.filter(
-    (
-      item
-    ): item is {
-      file: (typeof BLOCK_REFERENCE_CLEANUP_FILES)[number]
-      source: string
-    } => item !== undefined
-  )
-  const retired = new Set<string>()
-  for (const { source } of existingSources) {
-    for (const type of referencedBlockTypes(source)) {
-      if (!registered.has(type)) retired.add(type)
+  if (isSiteBlockSource(root)) return { removedTypes: [], files: [] }
+  const run = async () => {
+    const registered =
+      options.registeredTypes ??
+      registeredBlockTypes(await readSource(root, INDEX_PATH))
+    const sourceByFile = await Promise.all(
+      BLOCK_REFERENCE_CLEANUP_FILES.map(async (file) => {
+        if (!(await fileExists(rootFile(root, file)))) return undefined
+        return { file, source: await readSource(root, file) }
+      })
+    )
+    const existingSources = sourceByFile.filter(
+      (
+        item
+      ): item is {
+        file: (typeof BLOCK_REFERENCE_CLEANUP_FILES)[number]
+        source: string
+      } => item !== undefined
+    )
+    const retired = new Set<string>()
+    for (const { source } of existingSources) {
+      for (const type of referencedBlockTypes(source)) {
+        if (!registered.has(type)) retired.add(type)
+      }
     }
-  }
 
-  const files: string[] = []
-  for (const { file, source } of existingSources) {
-    let next = source
-    for (const type of retired) {
-      next = cleanupSourceForBlockType(next, type)
+    const files: string[] = []
+    for (const { file, source } of existingSources) {
+      let next = source
+      for (const type of retired) {
+        next = cleanupSourceForBlockType(next, type)
+      }
+      if (next !== source) {
+        if (!options.dryRun) await writeExistingSource(root, file, next)
+        files.push(file)
+      }
     }
-    if (next !== source) {
-      if (!options.dryRun) await writeExistingSource(root, file, next)
-      files.push(file)
-    }
-  }
 
-  return { removedTypes: [...retired].sort(), files }
+    return { removedTypes: [...retired].sort(), files }
+  }
+  if (options.dryRun) {
+    assertBlockWritesReady(root)
+    return run()
+  }
+  return withBlockWrite(
+    root,
+    { block: "blocks", source: "cleanupRetiredBlockReferences" },
+    run
+  )
 }
 
-/**
- * Which side of the catalog's provenance split a newly authored block lands on.
- *
- * The question is *which repository the funnel ran in*, not who ran it: a block
- * authored in the engine is part of what formulacms ships and belongs under
- * "System blocks", while one authored in a starter or an agency fork is the
- * owner's own and belongs under "Your blocks". `scripts/starter/ship-list.json`
- * is the documented engine-vs-starter signal (see `lib/blocks/starter-ship.ts`)
- * — it is deliberately kept off the generator's output allowlist, so it never
- * resolves anywhere but the engine.
- *
- * Returns `undefined` rather than `"system"` in the engine so shipped entries
- * stay origin-free in the manifest; `manifestToRegistrations` already reads an
- * absent origin as "system".
- */
-async function authoredBlockOrigin(
-  root: string
-): Promise<BlockOrigin | undefined> {
-  return (await getStarterShipList(root)) === null ? "user" : undefined
+/** Authored provenance is determined only by the committed place marker. */
+async function authoredBlockOrigin(root: string): Promise<BlockOrigin> {
+  return readPlace(root) === "mother" ? "system" : "user"
 }
 
 /** The manifest's view of a block — its slug plus the picker metadata the
  *  generated `BLOCK_METADATA` projects (ADR-0021). */
 function specToManifestEntry(
   spec: BlockSpec,
-  origin: BlockOrigin | undefined
+  origin: BlockOrigin
 ): BlockManifestEntry {
   return {
     type: spec.type,
@@ -1272,7 +1583,8 @@ function specToManifestEntry(
     description: spec.description,
     icon: spec.icon,
     group: spec.group,
-    ...(origin ? { origin } : {}),
+    origin,
+    admission: { exempt: [] },
   }
 }
 
@@ -1291,29 +1603,40 @@ async function siteSpacingRemStep(root: string): Promise<number | null> {
   }
 }
 
-export function blockCreationPersistencePaths(spec: BlockSpec): string[] {
-  const scaffold = scaffoldBlock(spec)
+/** The empty style file a new block gets, or null for a module block (it has none). */
+function newBlockStylePath(type: string, root: string): string | null {
+  return MODULE_BLOCK_TYPES.includes(type) ? null : blockPaths(type, root).style
+}
+
+export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot()): string[] {
+  const scaffold = scaffoldBlock(spec, { root })
+  const stylePath = newBlockStylePath(spec.type, root)
   return [
     scaffold.descriptorPath,
     scaffold.rendererPath,
-    MANIFEST_PATH,
+    ...(stylePath ? [stylePath] : []),
+    readListSource(root).blocks,
     INDEX_PATH,
+    BLOCK_STYLES_PATH,
     "lib/blocks/builder.ts",
     "components/blocks/block-registry.tsx",
     "components/blocks/block-sim-registry.tsx",
     "components/blocks/tweak-loc-modules.d.ts",
-    ...BLOCK_REFERENCE_CLEANUP_FILES,
+    ...(isSiteBlockSource(root) ? [] : BLOCK_REFERENCE_CLEANUP_FILES),
   ]
 }
 
 export async function previewBlockSpecPersistence(
-  spec: BlockSpec,
-  options: { rendererBody?: string; root?: string } = {}
+  inputSpec: BlockSpec,
+  options: { rendererBody?: string; root?: string; styleSource?: string } = {}
 ): Promise<BlockPersistencePreview> {
-  assertNewBlockPolicy(spec)
+  assertNewPairedLinkCoverage(inputSpec)
+  const spec = settleBlockSpecPreview(inputSpec)
+  admitBlockSpec(spec)
   const root = options.root ?? projectRoot()
   assertBlockSpecHasValidDefaults(spec)
   assertBlockSpecPreview(spec)
+  assertEditorialContent(spec)
   const canonical =
     options.rendererBody === undefined
       ? undefined
@@ -1326,12 +1649,17 @@ export async function previewBlockSpecPersistence(
   }
   const scaffold = scaffoldBlock(spec, {
     customRendererBody: rendererBody,
+    root,
   })
-  assertGeneratedFieldCoverage(spec, scaffold.rendererSource)
+  scaffold.rendererSource = assertGeneratedFieldCoverage(
+    spec, scaffold.rendererSource
+  )
   const descriptorExists = await fileExists(
     rootFile(root, scaffold.descriptorPath)
   )
   const rendererExists = await fileExists(rootFile(root, scaffold.rendererPath))
+  const stylePath = newBlockStylePath(spec.type, root)
+  const styleExists = stylePath ? await fileExists(rootFile(root, stylePath)) : false
   const entries = await readManifest(root)
   const manifestConflict = entries.some((entry) => entry.type === spec.type)
   const conflicts = [
@@ -1341,6 +1669,7 @@ export async function previewBlockSpecPersistence(
     ...(rendererExists
       ? [`Renderer already exists: ${scaffold.rendererPath}`]
       : []),
+    ...(styleExists ? [`Style file already exists: ${stylePath}`] : []),
     ...(manifestConflict
       ? [`Block "${spec.type}" is already registered.`]
       : []),
@@ -1353,6 +1682,7 @@ export async function previewBlockSpecPersistence(
     : await syncRegistration(manifestToRegistrations(next), {
         root,
         dryRun: true,
+        assumeStyleFiles: stylePath ? [stylePath] : [],
       })
   const cleanup = await cleanupRetiredBlockReferences(root, {
     dryRun: true,
@@ -1379,8 +1709,16 @@ export async function previewBlockSpecPersistence(
         path: scaffold.rendererPath,
         action: rendererExists ? "conflict" : "create",
       },
+      ...(stylePath
+        ? [
+            {
+              path: stylePath,
+              action: styleExists ? "conflict" : "create",
+            } satisfies BlockPersistencePreviewFile,
+          ]
+        : []),
       {
-        path: MANIFEST_PATH,
+        path: readListSource(root).blocks,
         action: manifestConflict ? "conflict" : "update",
       },
       ...synced.files.map((path): BlockPersistencePreviewFile => ({
@@ -1399,110 +1737,168 @@ export async function previewBlockSpecPersistence(
 }
 
 export async function persistBlockSpec(
-  spec: BlockSpec,
+  inputSpec: BlockSpec,
   rootOrOptions:
     | string
     | {
+        assertNameUnused?: () => Promise<void>
         rendererBody?: string
+        /** Already-built content of the block's own style file (default empty). */
+        styleSource?: string
         root?: string
+        /** Server-set only, never client input: the body is From code converter
+         *  output, so it must keep that converter's grammar up to the write. */
+        fromCode?: true
         afterStage?: (stage: BlockPersistenceStage) => void | Promise<void>
       } = {}
+): Promise<PersistedBlock> {
+  return persistCreation(inputSpec, rootOrOptions)
+}
+
+/** Internal creation transaction. Duplicate supplies only server-read, rebound
+ * sources. Both routes share admission, coverage, exclusive writes and rollback. */
+export async function persistCreation(
+  inputSpec: BlockSpec,
+  rootOrOptions: NonNullable<Parameters<typeof persistBlockSpec>[1]>,
+  copy?: { descriptorSource: string; rendererSource: string; check: () => Promise<void> }
 ): Promise<PersistedBlock> {
   const options =
     typeof rootOrOptions === "string" ? { root: rootOrOptions } : rootOrOptions
   const root = options.root ?? projectRoot()
-  assertNewBlockPolicy(spec)
-  assertBlockSpecHasValidDefaults(spec)
-  assertBlockSpecPreview(spec)
-  // Canonicalize BEFORE the safety assert and the gate: a bracket value with an
-  // exact standard-utility equivalent is a legal intent in an illegal dialect,
-  // and rejecting it would discard an otherwise-good generation over spelling.
-  const canonical =
-    options.rendererBody === undefined
-      ? undefined
-      : canonicalizeRendererBody(options.rendererBody, {
-          spacingRemStep: await siteSpacingRemStep(root),
+  assertNewPairedLinkCoverage(inputSpec)
+  const spec = settleBlockSpecPreview(inputSpec)
+  assertSiteBlockWritable(spec.type, root, true)
+  return withBlockWrite(
+    root,
+    { block: spec.type, source: "persistBlockSpec" },
+    async () => {
+      admitBlockSpec(spec)
+      assertBlockSpecHasValidDefaults(spec)
+      assertBlockSpecPreview(spec)
+      assertEditorialContent(spec)
+      // Canonicalize BEFORE the safety assert and the gate: a bracket value with an
+      // exact standard-utility equivalent is a legal intent in an illegal dialect,
+      // and rejecting it would discard an otherwise-good generation over spelling.
+      const canonical =
+        options.rendererBody === undefined
+          ? undefined
+          : canonicalizeRendererBody(options.rendererBody, {
+              spacingRemStep: await siteSpacingRemStep(root),
+            })
+      const rendererBody = canonical?.body
+      if (options.fromCode) assertFromCodeRendererBody(rendererBody, spec)
+      if (rendererBody !== undefined) {
+        assertRendererBodyIsSafe(rendererBody, spec, true)
+      }
+      const scaffold = scaffoldBlock(spec, {
+        customRendererBody: rendererBody,
+        root,
+      })
+      if (copy) {
+        scaffold.descriptorSource = copy.descriptorSource
+        scaffold.rendererSource = copy.rendererSource
+      }
+      scaffold.rendererSource = assertGeneratedFieldCoverage(
+        spec, scaffold.rendererSource
+      )
+      if (options.fromCode) assertFromCodeBodyKept(scaffold.rendererSource, rendererBody!)
+      const descriptorTarget = rootFile(root, scaffold.descriptorPath)
+      const rendererTarget = rootFile(root, scaffold.rendererPath)
+      const stylePath = newBlockStylePath(spec.type, root)
+
+      if (await fileExists(descriptorTarget)) {
+        throw new Error(`Descriptor already exists: ${scaffold.descriptorPath}`)
+      }
+      if (await fileExists(rendererTarget)) {
+        throw new Error(`Renderer already exists: ${scaffold.rendererPath}`)
+      }
+      if (stylePath && (await fileExists(rootFile(root, stylePath)))) {
+        throw new Error(`Style file already exists: ${stylePath}`)
+      }
+
+      // Final source/ownership check outside rollback. A refusal must never
+      // restore snapshots over a conflicting writer's files.
+      if (copy) await copy.check()
+      const entries = await readManifest(root)
+      if (entries.some((entry) => entry.type === spec.type)) {
+        throw new Error(`Block "${spec.type}" is already registered.`)
+      }
+      await options.assertNameUnused?.()
+      const next = [
+        ...entries,
+        specToManifestEntry(spec, await authoredBlockOrigin(root)),
+      ]
+
+      const rollbackPaths = blockCreationPersistencePaths(spec, root)
+
+      return withFileRollback(root, rollbackPaths, async () => {
+        await writeNewSource(
+          root,
+          scaffold.descriptorPath,
+          scaffold.descriptorSource
+        )
+        await options.afterStage?.("descriptor")
+        await writeNewSource(
+          root,
+          scaffold.rendererPath,
+          scaffold.rendererSource
+        )
+        await options.afterStage?.("renderer")
+        // Empty unless the caller passes built content (the design's values):
+        // the owner writes the rules. It exists before the sync below so the
+        // generated index lists it in the same write.
+        if (stylePath) {
+          await writeNewSource(root, stylePath, options.styleSource ?? "")
+          await options.afterStage?.("style")
+        }
+        await writeManifest(root, next)
+        await options.afterStage?.("manifest")
+        const synced = await syncRegistration(manifestToRegistrations(next), {
+          root,
+          afterWrite: (file) =>
+            options.afterStage?.(
+              file === "blockRegistry"
+                ? "registration:block-list"
+                : file === "blockSim"
+                  ? "registration:block-sim"
+                  : file === "tweakLocTypes"
+                    ? "registration:tweak-loc-types"
+                    : file === "blockStyles"
+                      ? "registration:block-styles"
+                      : `registration:${file}`
+            ),
         })
-  const rendererBody = canonical?.body
-  if (rendererBody !== undefined) {
-    assertRendererBodyIsSafe(rendererBody, spec, true)
-  }
-  const scaffold = scaffoldBlock(spec, {
-    customRendererBody: rendererBody,
-  })
-  assertGeneratedFieldCoverage(spec, scaffold.rendererSource)
-  const descriptorTarget = rootFile(root, scaffold.descriptorPath)
-  const rendererTarget = rootFile(root, scaffold.rendererPath)
+        const cleanup = await cleanupRetiredBlockReferences(root, {
+          registeredTypes: new Set(next.map((entry) => entry.type)),
+        })
+        await options.assertNameUnused?.()
+        await options.afterStage?.("cleanup")
+        const rendererSource = await readSource(root, scaffold.rendererPath)
+        const unrenderedFields = unrenderedTopLevelFields(
+          [...topLevelFields(spec).entries()].map(([name, scope]) => ({
+            name,
+            scope,
+          })),
+          rendererSource
+        )
 
-  if (await fileExists(descriptorTarget)) {
-    throw new Error(`Descriptor already exists: ${scaffold.descriptorPath}`)
-  }
-  if (await fileExists(rendererTarget)) {
-    throw new Error(`Renderer already exists: ${scaffold.rendererPath}`)
-  }
-
-  const entries = await readManifest(root)
-  if (entries.some((entry) => entry.type === spec.type)) {
-    throw new Error(`Block "${spec.type}" is already registered.`)
-  }
-  const next = [
-    ...entries,
-    specToManifestEntry(spec, await authoredBlockOrigin(root)),
-  ]
-
-  const rollbackPaths = blockCreationPersistencePaths(spec)
-
-  return withFileRollback(root, rollbackPaths, async () => {
-    await writeNewSource(
-      root,
-      scaffold.descriptorPath,
-      scaffold.descriptorSource
-    )
-    await options.afterStage?.("descriptor")
-    await writeNewSource(root, scaffold.rendererPath, scaffold.rendererSource)
-    await options.afterStage?.("renderer")
-    await writeManifest(root, next)
-    await options.afterStage?.("manifest")
-    const synced = await syncRegistration(manifestToRegistrations(next), {
-      root,
-      afterWrite: (file) =>
-        options.afterStage?.(
-          file === "blockRegistry"
-            ? "registration:block-list"
-            : file === "blockSim"
-              ? "registration:block-sim"
-              : file === "tweakLocTypes"
-                ? "registration:tweak-loc-types"
-                : `registration:${file}`
-        ),
-    })
-    const cleanup = await cleanupRetiredBlockReferences(root, {
-      registeredTypes: new Set(next.map((entry) => entry.type)),
-    })
-    await options.afterStage?.("cleanup")
-    const rendererSource = await readSource(root, scaffold.rendererPath)
-    const unrenderedFields = unrenderedTopLevelFields(
-      [...topLevelFields(spec).entries()].map(([name, scope]) => ({
-        name,
-        scope,
-      })),
-      rendererSource
-    )
-
-    return {
-      type: spec.type,
-      label: spec.label,
-      files: [
-        scaffold.descriptorPath,
-        scaffold.rendererPath,
-        MANIFEST_PATH,
-        ...synced.files,
-        ...cleanup.files,
-      ],
-      unrenderedFields,
-      canonicalized: [...(canonical?.changes ?? [])],
+        return {
+          type: spec.type,
+          label: spec.label,
+          files: [
+            scaffold.descriptorPath,
+            scaffold.rendererPath,
+            ...(stylePath ? [stylePath] : []),
+            readListSource(root).blocks,
+            ...synced.files,
+            ...cleanup.files,
+          ],
+          unrenderedFields,
+          canonicalized: [...(canonical?.changes ?? [])],
+        }
+      })
     }
-  })
+  )
 }
 
 export async function renameBlockMetadata(
@@ -1510,93 +1906,113 @@ export async function renameBlockMetadata(
   label: string,
   root = projectRoot()
 ): Promise<RenamedBlock> {
-  const blockType = validateBlockType(type)
-  const nextLabel = validateBlockLabel(label)
-  const entries = await readManifest(root)
-  if (!entries.some((entry) => entry.type === blockType)) {
-    failBlock(`block "${blockType}" does not have registration metadata.`)
-  }
-  const next = entries.map((entry) =>
-    entry.type === blockType ? { ...entry, label: nextLabel } : entry
-  )
-  const manifestChanged = await writeManifest(root, next)
-  const synced = await syncRegistration(manifestToRegistrations(next), {
+  assertSiteBlockWritable(type, root)
+  return withBlockWrite(
     root,
-    only: ["builder"],
-  })
-  const cleanup = await cleanupRetiredBlockReferences(root, {
-    registeredTypes: new Set(next.map((entry) => entry.type)),
-  })
+    { block: type, source: "renameBlockMetadata" },
+    async () => {
+      const blockType = validateBlockType(type)
+      const nextLabel = validateBlockLabel(label)
+      const entries = await readManifest(root)
+      if (!entries.some((entry) => entry.type === blockType)) {
+        failBlock(`block "${blockType}" does not have registration metadata.`)
+      }
+      const entry = entries.find((item) => item.type === blockType)!
+      const admissionSpec = await blockTypeToCurrentAdmissionSpec(root, entry)
+      admitBlockSpec(admissionSpec, entry.admission.exempt)
+      const next = entries.map((entry) =>
+        entry.type === blockType ? { ...entry, label: nextLabel } : entry
+      )
+      const manifestChanged = await writeManifest(root, next)
+      const synced = await syncRegistration(manifestToRegistrations(next), {
+        root,
+        only: ["builder"],
+      })
+      const cleanup = await cleanupRetiredBlockReferences(root, {
+        registeredTypes: new Set(next.map((entry) => entry.type)),
+      })
 
-  return {
-    type: blockType,
-    label: nextLabel,
-    files: [
-      ...(manifestChanged ? [MANIFEST_PATH] : []),
-      ...synced.files,
-      ...cleanup.files,
-    ],
-  }
+      return {
+        type: blockType,
+        label: nextLabel,
+        files: [
+          ...(manifestChanged ? [readListSource(root).blocks] : []),
+          ...synced.files,
+          ...cleanup.files,
+        ],
+      }
+    }
+  )
 }
 
 export async function updateBlockType(
-  spec: BlockSpec,
+  inputSpec: BlockSpec,
   opts: { usageCount: number },
   root = projectRoot()
 ): Promise<UpdatedBlock> {
-  const blockType = validateBlockType(spec.type)
-  assertBlockSpecHasValidDefaults(spec)
-  assertBlockSpecPreview(spec)
-  const scaffold = scaffoldBlock(spec)
-  const descriptorPath = scaffold.descriptorPath
-  const rendererPath = scaffold.rendererPath
-
-  const entries = await readManifest(root)
-  if (!entries.some((entry) => entry.type === blockType)) {
-    failBlock(`block "${blockType}" is not registered`)
-  }
-  if (!(await fileExists(rootFile(root, descriptorPath)))) {
-    failBlock(`descriptor does not exist: ${descriptorPath}`)
-  }
-
-  const previousSpec = blockTypeToSpec(blockType as BlockType)
-  assertSafeBlockUpdate(previousSpec, spec, opts.usageCount)
-
-  // Only the descriptor (fields) and the block's picker metadata can change on
-  // an update; the slug — and therefore index.ts/block-list registration — is
-  // fixed, so we regenerate builder.ts alone.
-  // An update keeps the entry's installed selection and provenance. Re-deriving
-  // it here would relabel a system block as the owner's the first time it is
-  // edited inside a starter.
-  const next = entries.map((entry) =>
-    entry.type === blockType
-      ? { ...entry, ...specToManifestEntry(spec, entry.origin) }
-      : entry
-  )
-  await writeExistingSource(root, descriptorPath, scaffold.descriptorSource)
-  const manifestChanged = await writeManifest(root, next)
-  const synced = await syncRegistration(manifestToRegistrations(next), {
+  const spec = settleBlockSpecPreview(inputSpec)
+  assertSiteBlockWritable(spec.type, root)
+  return withBlockWrite(
     root,
-    only: ["builder"],
-  })
+    { block: spec.type, source: "updateBlockType" },
+    async () => {
+      const blockType = validateBlockType(spec.type)
+      const entries = await readManifest(root)
+      const entry = entries.find((item) => item.type === blockType)
+      if (!entry) failBlock(`block "${blockType}" is not registered`)
+      const { spec: previousSpec, admissionSpec: previousAdmissionSpec } =
+        await blockTypeToCurrentSpecs(root, entry)
+      assertSafeBlockUpdate(previousSpec, spec, opts.usageCount)
+      admitBlockSpec(spec, existingAdmissionExemptions(previousAdmissionSpec, entry.admission.exempt))
+      assertBlockSpecHasValidDefaults(spec)
+      assertBlockSpecPreview(spec)
+      assertEditorialContent(spec, previousSpec)
+      assertCompleteSample(spec)
+      const scaffold = scaffoldBlock(spec, { root })
+      const descriptorPath = scaffold.descriptorPath
+      const rendererPath = scaffold.rendererPath
 
-  const rendererSource = await readSource(root, rendererPath)
-  const topLevelAdded = addedTopLevelFields(previousSpec, spec)
-  const unrenderedFields = unrenderedTopLevelFields(
-    topLevelAdded,
-    rendererSource
+      if (!(await fileExists(rootFile(root, descriptorPath)))) {
+        failBlock(`descriptor does not exist: ${descriptorPath}`)
+      }
+
+      // Only the descriptor (fields) and the block's picker metadata can change on
+      // an update; the slug — and therefore index.ts/block-list registration — is
+      // fixed, so we regenerate builder.ts alone.
+      // An update keeps the entry's installed selection and provenance. Re-deriving
+      // it here would relabel a system block as the owner's the first time it is
+      // edited inside a starter.
+      const next = entries.map((entry) =>
+        entry.type === blockType
+          ? { ...entry, ...specToManifestEntry(spec, entry.origin), admission: entry.admission }
+          : entry
+      )
+      await writeExistingSource(root, descriptorPath, scaffold.descriptorSource)
+      const manifestChanged = await writeManifest(root, next)
+      const synced = await syncRegistration(manifestToRegistrations(next), {
+        root,
+        only: ["builder"],
+      })
+
+      const rendererSource = await readSource(root, rendererPath)
+      const topLevelAdded = addedTopLevelFields(previousSpec, spec)
+      const unrenderedFields = unrenderedTopLevelFields(
+        topLevelAdded,
+        rendererSource
+      )
+
+      return {
+        type: blockType,
+        label: spec.label,
+        files: [
+          descriptorPath,
+          ...(manifestChanged ? [readListSource(root).blocks] : []),
+          ...synced.files,
+        ],
+        unrenderedFields,
+      }
+    }
   )
-
-  return {
-    type: blockType,
-    label: spec.label,
-    files: [
-      descriptorPath,
-      ...(manifestChanged ? [MANIFEST_PATH] : []),
-      ...synced.files,
-    ],
-    unrenderedFields,
-  }
 }
 
 export async function updateBlockRendererBody(
@@ -1604,33 +2020,43 @@ export async function updateBlockRendererBody(
   rendererBody: string,
   root = projectRoot()
 ): Promise<UpdatedBlockRenderer> {
-  const blockType = validateBlockType(type)
-  const canonical = canonicalizeRendererBody(rendererBody, {
-    spacingRemStep: await siteSpacingRemStep(root),
-  }).body
+  assertSiteBlockWritable(type, root)
+  return withBlockWrite(
+    root,
+    { block: type, source: "updateBlockRendererBody" },
+    async () => {
+      const blockType = validateBlockType(type)
+      const canonical = canonicalizeRendererBody(rendererBody, {
+        spacingRemStep: await siteSpacingRemStep(root),
+      }).body
 
-  const entries = await readManifest(root)
-  if (!entries.some((entry) => entry.type === blockType)) {
-    failBlock(`block "${blockType}" is not registered`)
-  }
+      const entries = await readManifest(root)
+      if (!entries.some((entry) => entry.type === blockType)) {
+        failBlock(`block "${blockType}" is not registered`)
+      }
 
-  const spec = blockTypeToSpec(blockType as BlockType)
-  assertRendererBodyIsSafe(canonical, spec)
-  const scaffold = scaffoldBlock(spec, {
-    customRendererBody: canonical,
-  })
-  const rendererPath = scaffold.rendererPath
-  if (!(await fileExists(rootFile(root, rendererPath)))) {
-    failBlock(`renderer does not exist: ${rendererPath}`)
-  }
+      const entry = entries.find((item) => item.type === blockType)!
+      const { spec, admissionSpec } = await blockTypeToCurrentSpecs(root, entry)
+      admitBlockSpec(admissionSpec, entry.admission.exempt)
+      assertRendererBodyIsSafe(canonical, spec)
+      const scaffold = scaffoldBlock(spec, {
+        customRendererBody: canonical,
+        root,
+      })
+      const rendererPath = scaffold.rendererPath
+      if (!(await fileExists(rootFile(root, rendererPath)))) {
+        failBlock(`renderer does not exist: ${rendererPath}`)
+      }
 
-  await writeExistingSource(root, rendererPath, scaffold.rendererSource)
+      await writeExistingSource(root, rendererPath, scaffold.rendererSource)
 
-  return {
-    type: blockType,
-    label: spec.label,
-    files: [rendererPath],
-  }
+      return {
+        type: blockType,
+        label: spec.label,
+        files: [rendererPath],
+      }
+    }
+  )
 }
 
 /**
@@ -1641,23 +2067,40 @@ export async function updateBlockRendererBody(
  * thumbnail/reference assets and the files `cleanupRetiredBlockReferences` edits,
  * so a gate-failed deletion could leave those deleted-and-unrestored.
  */
-export function blockDeletionSnapshotPaths(type: string): string[] {
-  const camel = toCamel(type)
+export function blockDeletionSnapshotPaths(type: string, root = projectRoot()): string[] {
+  const paths = blockPaths(type, root)
   return [
-    MANIFEST_PATH,
-    STARTER_SHIP_LIST_PATH,
+    readListSource(root).blocks,
+    ...(isSiteBlockSource(root) ? [] : [STARTER_SHIP_LIST_PATH]),
     INDEX_PATH,
+    BLOCK_STYLES_PATH,
     "lib/blocks/builder.ts",
     "components/blocks/block-registry.tsx",
     "components/blocks/block-sim-registry.tsx",
     "components/blocks/tweak-loc-modules.d.ts",
-    `convex/lib/blocks/${camel}.ts`,
-    `components/blocks/${type}.tsx`,
+    paths.descriptor,
+    paths.renderer,
+    paths.style,
+    ...blockOwnedTestPaths(type, root),
     ...thumbnailPaths(type),
     ...comparisonSnapshotPaths(type),
     ...blockReferencePaths(type),
-    ...BLOCK_REFERENCE_CLEANUP_FILES,
+    ...(isSiteBlockSource(root) ? [...blockOriginalReferencePaths(type, root), referenceContractPath(root)] : []),
+    ...(isSiteBlockSource(root) ? [] : BLOCK_REFERENCE_CLEANUP_FILES),
   ]
+}
+
+/** The tests a block type owns by exact name. They import its descriptor or
+ *  renderer, so they go with them; another block's tests (`hero-copy`) and
+ *  shared tests stay. */
+function blockOwnedTestPaths(type: string, root: string): string[] {
+  if (isSiteBlockSource(root)) {
+    const paths = blockPaths(type, root)
+    return [paths.descriptorTest, paths.rendererTest]
+  }
+  return blockReleaseFilePaths(type).filter((path) =>
+    /\.test\.tsx?$/.test(path)
+  )
 }
 
 /** The four catalog-thumbnail variants as repo-relative paths. Spelled by
@@ -1685,60 +2128,94 @@ export async function deleteBlockType(
   type: string,
   root = projectRoot()
 ): Promise<DeletedBlock> {
-  const blockType = validateBlockType(type)
-  assertAuthoringPaths(
+  assertSiteBlockWritable(type, root)
+  return withBlockWrite(
     root,
-    blockDeletionSnapshotPaths(blockType).map((path) => rootFile(root, path))
+    { block: type, source: "deleteBlockType" },
+    async () => {
+      const blockType = validateBlockType(type)
+      assertAuthoringPaths(
+        root,
+        blockDeletionSnapshotPaths(blockType, root).map((path) =>
+          rootFile(root, path)
+        )
+      )
+      const {
+        descriptor: descriptorPath,
+        renderer: rendererPath,
+        style: stylePath,
+      } = blockPaths(blockType, root)
+
+      const entries = await readManifest(root)
+      const next = entries.filter((entry) => entry.type !== blockType)
+
+      // Independent local callers share the seed-free refusal. The action also
+      // runs this before its final backend read; this last local read catches a
+      // supported seed source introduced while that read was in flight.
+      await assertSeedFreeRetirement(root)
+
+      // Keep rollback-covered writes sequential: Promise.all rejects before other
+      // writes necessarily settle, which could race the caller's file restore.
+      const removedReferenceContracts: string[] = []
+      if (isSiteBlockSource(root)) {
+        for (const variant of ["desktop", "mobile"] as const) {
+          if (await removeReferenceContractEntry({ type: blockType, variant, root }))
+            removedReferenceContracts.push(`${referenceContractPath(root)} (${variant})`)
+        }
+      }
+      await writeManifest(root, next)
+      const shipList = isSiteBlockSource(root) ? undefined : await removeStarterShippedIfPresent(blockType, root)
+      // Remove the style file before the sync: the generated index lists only
+      // files that exist, so the sync then drops its import. Older blocks have none.
+      const removedStyle = await removeSourceIfExists(root, stylePath)
+      const synced = await syncRegistration(manifestToRegistrations(next), {
+        root,
+      })
+      await removeSourceIfExists(root, descriptorPath)
+      await removeSourceIfExists(root, rendererPath)
+      const removedTests: string[] = []
+      for (const testPath of blockOwnedTestPaths(blockType, root)) {
+        if (await removeSourceIfExists(root, testPath))
+          removedTests.push(testPath)
+      }
+
+      if (isSiteBlockSource(root)) removeEmptySiteBlockDirectory(root, `site/blocks/${blockType}`)
+
+      // Remove the block's on-disk artifacts too (F9) so a deleted block leaves
+      // nothing behind to resurrect: the four block-sim thumbnail variants and the
+      // design reference images. Root-relative (never cwd-based) so a delete run
+      // against a test root can't touch the real repo's public assets.
+      const assetPaths = [
+        ...thumbnailPaths(blockType),
+        ...comparisonSnapshotPaths(blockType),
+        ...blockReferencePaths(blockType),
+        ...(isSiteBlockSource(root) ? blockOriginalReferencePaths(blockType, root) : []),
+      ]
+      // A failed removal must settle before the caller restores snapshots. An
+      // earlier Promise.all rejection could leave a late unlink racing rollback.
+      for (const assetPath of assetPaths) {
+        await removeSourceIfExists(root, assetPath)
+      }
+
+      const cleanup = await cleanupRetiredBlockReferences(root, {
+        registeredTypes: new Set(next.map((entry) => entry.type)),
+      })
+
+      return {
+        type: blockType,
+        files: [
+          descriptorPath,
+          rendererPath,
+          ...(removedStyle ? [stylePath] : []),
+          ...removedTests,
+          readListSource(root).blocks,
+          ...(shipList?.changed ? [STARTER_SHIP_LIST_PATH] : []),
+          ...assetPaths,
+          ...removedReferenceContracts,
+          ...synced.files,
+          ...cleanup.files,
+        ],
+      }
+    }
   )
-  const camel = toCamel(blockType)
-  const descriptorPath = `convex/lib/blocks/${camel}.ts`
-  const rendererPath = `components/blocks/${blockType}.tsx`
-
-  const entries = await readManifest(root)
-  const next = entries.filter((entry) => entry.type !== blockType)
-
-  // Independent local callers share the seed-free refusal. The action also
-  // runs this before its final backend read; this last local read catches a
-  // supported seed source introduced while that read was in flight.
-  await assertSeedFreeRetirement(root)
-
-  // Keep rollback-covered writes sequential: Promise.all rejects before other
-  // writes necessarily settle, which could race the caller's file restore.
-  await writeManifest(root, next)
-  const shipList = await removeStarterShippedIfPresent(blockType, root)
-  const synced = await syncRegistration(manifestToRegistrations(next), { root })
-  await removeSourceIfExists(root, descriptorPath)
-  await removeSourceIfExists(root, rendererPath)
-
-  // Remove the block's on-disk artifacts too (F9) so a deleted block leaves
-  // nothing behind to resurrect: the four block-sim thumbnail variants and the
-  // design reference images. Root-relative (never cwd-based) so a delete run
-  // against a test root can't touch the real repo's public assets.
-  const assetPaths = [
-    ...thumbnailPaths(blockType),
-    ...comparisonSnapshotPaths(blockType),
-    ...blockReferencePaths(blockType),
-  ]
-  // A failed removal must settle before the caller restores snapshots. An
-  // earlier Promise.all rejection could leave a late unlink racing rollback.
-  for (const assetPath of assetPaths) {
-    await removeSourceIfExists(root, assetPath)
-  }
-
-  const cleanup = await cleanupRetiredBlockReferences(root, {
-    registeredTypes: new Set(next.map((entry) => entry.type)),
-  })
-
-  return {
-    type: blockType,
-    files: [
-      descriptorPath,
-      rendererPath,
-      MANIFEST_PATH,
-      ...(shipList?.changed ? [STARTER_SHIP_LIST_PATH] : []),
-      ...assetPaths,
-      ...synced.files,
-      ...cleanup.files,
-    ],
-  }
 }

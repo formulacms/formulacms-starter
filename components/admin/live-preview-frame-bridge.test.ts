@@ -1,3 +1,17 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 import { applyPageHeadingCommit, capturePageHeading } from "./preview-inline-session"
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
@@ -40,13 +54,23 @@ const pm = (text: string) =>
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
+// A contact card label is the kept block's rich-text item field (an item title).
+const itemTitle = (text: string) =>
+  JSON.stringify({
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text }] },
+    ],
+  })
 const block = {
   id: "hero",
-  type: "hero-agency",
+  type: "hero",
   enabled: true,
   primary: {
     eyebrow: "Agency",
+    eyebrowLink: { type: "none" },
     description: pm("First"),
+    image: {},
   },
   items: [],
 } satisfies Block
@@ -55,7 +79,7 @@ const input: LiveFrameInput = {
   sessionId: "session-id",
   pageId: "page-id",
   locale: "en",
-  pageType: "landing-page",
+  pageType: "page",
   defaultLocale: "en",
   languageVersion: 2,
   title: "Title",
@@ -85,15 +109,15 @@ function registerSyntheticFrameBlock<
   const matches = members.flatMap((member, index) => {
     if (member.kind !== "object") return []
     const type = member.fields.type
-    return type?.kind === "literal" && type.value === "features-icon-grid"
+    return type?.kind === "literal" && type.value === "hero"
       ? [index]
       : []
   })
   if (matches.length !== 1)
-    throw new Error("Expected exactly one registered features-icon-grid member")
+    throw new Error("Expected exactly one registered hero member")
   const [index] = matches
   if (index === undefined)
-    throw new Error("Expected a registered features-icon-grid member")
+    throw new Error("Expected a registered hero member")
   members[index] = withBlockOccurrencePresentation(validator)
   return { members, originalMembers } satisfies BlockValidatorSnapshot
 }
@@ -137,7 +161,7 @@ it("accepts a well-formed retained choice without rewriting frame input", blockP
 })
 
 it.each(
-  ["page", "landing-page", "post", "author"].filter(isActiveContentType)
+  ["page"].filter(isActiveContentType)
 )("accepts a %s frame input", blockProfile([]), (pageType) => {
   expect(validLiveFrameInput({ ...input, pageType })).toBe(true)
 })
@@ -145,26 +169,17 @@ it.each(
 it.each([
   { sharedFields: null },
   { localizedFields: ["roleTitle"] },
-  { authorIds: "author-1" },
-  { authorIds: ["author-1", ""] },
 ])("refuses malformed unsaved field values %j", blockProfile([]), (extra) => {
   expect(validLiveFrameInput({ ...input, pageType: "page", ...extra })).toBe(
     false
   )
 })
 
-it("keeps only declared fields with valid values", () => {
-  expect(
-    liveFrameFieldValues("author", "sharedFields", {
-      name: "Ada",
-      socials: [{ platform: "GitHub" }],
-      pageType: "post",
-    })
-  ).toEqual({ name: "Ada" })
-  expect(liveFrameFieldValues("post", "localizedFields", undefined)).toEqual({})
+it("keeps nothing when no unsaved values are sent", () => {
+  expect(liveFrameFieldValues("page", "localizedFields", undefined)).toEqual({})
 })
 
-it.each(["testimonial", "job", "", undefined])(
+it.each(["unregistered-type", "", undefined])(
   "refuses a frame input of type %j",
   blockProfile([]),
   (pageType) => {
@@ -486,8 +501,8 @@ describe("B1 serializable frame admission", () => {
 
 it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfile([]), () => {
   expect.assertions(8 + blockValidator.members.length)
-  const original = blockDefs["features-icon-grid"]
-  const installedOriginal = installedBlockDefinition("features-icon-grid")
+  const original = blockDefs["hero"]
+  const installedOriginal = installedBlockDefinition("hero")
   const details = list(
     group({
       title: richText({ profile: "inline" }),
@@ -501,17 +516,17 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     items,
     validator: v.object({
       id: v.string(),
-      type: v.literal("features-icon-grid"),
+      type: v.literal("hero"),
       enabled: v.boolean(),
       primary: original.primary.validator,
       items: items.validator,
     }),
   }
   const validatorSnapshot = registerSyntheticFrameBlock(def.validator)
-  Reflect.set(blockDefs, "features-icon-grid", def)
-  Reflect.set(installedBlockDefs, "features-icon-grid", def)
+  Reflect.set(blockDefs, "hero", def)
+  Reflect.set(installedBlockDefs, "hero", def)
   try {
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("hero")
     Reflect.set(block, "items", [
       {
         label: "parent",
@@ -585,8 +600,8 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     }
     childCallbacks.change({ ...binding, frameBinding })
     const parentBlock = parent.blocks[0]
-    if (!parentBlock || parentBlock.type !== "features-icon-grid") {
-      throw new Error("Expected the features icon grid parent block")
+    if (!parentBlock || parentBlock.type !== "hero") {
+      throw new Error("Expected the hero parent block")
     }
     const changed = structuredClone(parentBlock)
     const changedItems = structuredClone(parentBlock.items)
@@ -603,16 +618,16 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     expect(callbacks.commit).not.toHaveBeenCalled()
     expect(callbacks.conflict).toHaveBeenCalledOnce()
     const refusedBlock = parent.blocks[0]
-    if (!refusedBlock || refusedBlock.type !== "features-icon-grid") {
-      throw new Error("Expected the refused features icon grid parent block")
+    if (!refusedBlock || refusedBlock.type !== "hero") {
+      throw new Error("Expected the refused hero parent block")
     }
     expect(JSON.stringify(refusedBlock.items)).toContain(
       '"label":"parent changed"'
     )
   } finally {
     restoreSyntheticFrameBlock(validatorSnapshot)
-    Reflect.set(blockDefs, "features-icon-grid", original)
-    Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+    Reflect.set(blockDefs, "hero", original)
+    Reflect.set(installedBlockDefs, "hero", installedOriginal)
     expectSyntheticFrameBlockRestored(validatorSnapshot)
   }
 })
@@ -621,8 +636,8 @@ function withPrimaryRepeatedField(
   depth: 1 | 2,
   run: (block: Block, fieldPath: string) => void
 ) {
-  const original = blockDefs["features-icon-grid"]
-  const installedOriginal = installedBlockDefinition("features-icon-grid")
+  const original = blockDefs["hero"]
+  const installedOriginal = installedBlockDefinition("hero")
   const details = list(
     group({
       copy: richText({ profile: "inline" }),
@@ -646,17 +661,17 @@ function withPrimaryRepeatedField(
     primary,
     validator: v.object({
       id: v.string(),
-      type: v.literal("features-icon-grid"),
+      type: v.literal("hero"),
       enabled: v.boolean(),
       primary: primary.validator,
       items: original.items.validator,
     }),
   }
   const validatorSnapshot = registerSyntheticFrameBlock(def.validator)
-  Reflect.set(blockDefs, "features-icon-grid", def)
-  Reflect.set(installedBlockDefs, "features-icon-grid", def)
+  Reflect.set(blockDefs, "hero", def)
+  Reflect.set(installedBlockDefs, "hero", def)
   try {
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("hero")
     const fieldPath =
       depth === 1 ? "primary.cards.0.title" : "primary.cards.0.details.0.copy"
     if (depth === 1) {
@@ -682,8 +697,8 @@ function withPrimaryRepeatedField(
     run(block, fieldPath)
   } finally {
     restoreSyntheticFrameBlock(validatorSnapshot)
-    Reflect.set(blockDefs, "features-icon-grid", original)
-    Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+    Reflect.set(blockDefs, "hero", original)
+    Reflect.set(installedBlockDefs, "hero", installedOriginal)
     expectSyntheticFrameBlockRestored(validatorSnapshot)
   }
 }
@@ -848,11 +863,11 @@ it.each([1, 2] as const)(
 
 it("NEW P3 root-items controller acknowledges its own echo and accepts two commits", blockProfile([]), () => {
   expect.assertions(12)
-  const block = createSampleBlock("features-icon-grid")
+  const block = asFixtureCards(createSampleBlock(fixtureCardsType))
   const sourceBefore = JSON.stringify(block)
   let parent: LiveFrameInput = {
     ...input,
-    blocks: [block],
+    blocks: [fixtureAsBlock(block)],
     contentEpoch: 7,
   }
   const callbacks: LiveFrameCallbacks = {
@@ -896,7 +911,7 @@ it("NEW P3 root-items controller acknowledges its own echo and accepts two commi
     parent.blocks,
     parent.locale,
     block.id,
-    "items.0.body",
+    "items.0.title",
     7
   )
   expect(binding).not.toBeNull()
@@ -915,7 +930,7 @@ it("NEW P3 root-items controller acknowledges its own echo and accepts two commi
   }
   childCallbacks.change(sessionCommit)
   expect(callbacks.change).toHaveBeenCalledOnce()
-  const first = { ...sessionCommit, value: pm("first own commit") }
+  const first = { ...sessionCommit, value: itemTitle("first own commit") }
   expect(childCallbacks.commit(first)).toBe(true)
   const receipt = pageFieldEcho(parent.blocks)
   expect(receipt).toBeDefined()
@@ -924,12 +939,12 @@ it("NEW P3 root-items controller acknowledges its own echo and accepts two commi
   const active = controller.handle.capture()
   expect(active).not.toBeNull()
   if (!active) throw new Error("Expected the acknowledged active capture")
-  const second = { ...active, value: pm("second own commit") }
+  const second = { ...active, value: itemTitle("second own commit") }
   expect(childCallbacks.commit(second)).toBe(true)
   expect(callbacks.commit).toHaveBeenCalledTimes(2)
-  const updated = parent.blocks[0]
-  if (!updated || updated.type !== "features-icon-grid") {
-    throw new Error("Expected the updated features icon grid")
+  const updated = asFixtureCards(parent.blocks[0])
+  if (!updated || updated.type !== "fixture-cards") {
+    throw new Error("Expected the updated contact form")
   }
   expect(JSON.stringify(updated.items)).toContain("second own commit")
   expect(JSON.stringify(block)).toBe(sourceBefore)

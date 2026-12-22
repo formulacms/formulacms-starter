@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   wasLocalePublished,
   adoptLocaleBase,
+  adoptPublicClocks,
   buildSessionBase,
   cloneBase,
   dropLocaleBase,
@@ -41,6 +42,35 @@ function payload(over: {
     ],
   }
 }
+
+describe("public clock adoption", () => {
+  it("copies only public state when draft, shared and lifecycle match", () => {
+    const base = payload({ fr: 5 })
+    const fresh = structuredClone(base)
+    fresh.locales[0]!.publicGeneration = 9
+    fresh.locales[0]!.releaseGeneration = 8
+    fresh.locales[0]!.state = "published"
+    const expected = structuredClone(base)
+    Object.assign(expected.locales[0]!, { publicGeneration: 9, releaseGeneration: 8, state: "published" })
+    expect(adoptPublicClocks(base, fresh, "en")).toBe(true)
+    expect(base).toEqual(expected)
+  })
+
+  it.each(["missing", "locale", "draft", "shared", "lifecycle"] as const)(
+    "never changes the held base when %s differs", (kind) => {
+      const base = payload({})
+      const before = structuredClone(base)
+      const fresh = structuredClone(base)
+      fresh.locales[0]!.publicGeneration = 99
+      if (kind === "locale") fresh.locales = []
+      if (kind === "draft") fresh.locales[0]!.draftGeneration++
+      if (kind === "shared") fresh.sharedDraftGeneration++
+      if (kind === "lifecycle") fresh.lifecycleGeneration++
+      expect(adoptPublicClocks(base, kind === "missing" ? undefined : fresh, "en")).toBe(false)
+      expect(base).toEqual(before)
+    }
+  )
+})
 
 describe("session generation base", () => {
   it("clones the payload it mounts with", () => {

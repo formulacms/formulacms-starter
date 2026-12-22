@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   message: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useQuery: () => mocks.health,
   useMutation: () => mocks.requeue,
 }))

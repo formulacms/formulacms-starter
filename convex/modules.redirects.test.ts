@@ -11,13 +11,13 @@ import {
 } from "./lib/modules/state"
 import schema from "./schema"
 
-// M01d: the Redirects disable blocker (recovery design RG10, RG11, B7, B9,
+// M01d: advisory Redirects switch-off consequences (RG10, RG11, B7, B9,
 // C8–C10; M01d-P1–P7). Behavior is driven through the registered
 // `cms.modules`, `cms.redirects`, `cms.publication` and `cms.pages` entry
 // points. Direct writes only seed rows that no guarded entry can produce.
 const modules = import.meta.glob("./**/*.ts")
 
-// P5 observable: count every evaluation of the real blocker, and optionally
+// P5 observable: count every evaluation of the real consequence reader, and optionally
 // make it throw, without changing what it reads.
 const blockerProbe = vi.hoisted(() => ({
   calls: 0,
@@ -29,12 +29,12 @@ vi.mock("./lib/redirects/disableBlocker", async (importOriginal) => {
     await importOriginal<typeof import("./lib/redirects/disableBlocker")>()
   return {
     ...actual,
-    readRedirectsDisableBlockers: async (
-      ctx: Parameters<typeof actual.readRedirectsDisableBlockers>[0]
+    readRedirectsSwitchOffConsequences: async (
+      ctx: Parameters<typeof actual.readRedirectsSwitchOffConsequences>[0]
     ) => {
       blockerProbe.calls += 1
       if (blockerProbe.failure) throw blockerProbe.failure
-      return await actual.readRedirectsDisableBlockers(ctx)
+      return await actual.readRedirectsSwitchOffConsequences(ctx)
     },
   }
 })
@@ -88,7 +88,7 @@ async function publishTarget(owner: Caller, slug: string) {
   const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
   if (!settings?.homePageId) {
     const homePageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      pageType: "page", status: "draft", slug: "home", title: "Home",
       content: { en: { title: "Home", blocks: [] } },
     })
     await owner.run(async (ctx) => {
@@ -100,7 +100,7 @@ async function publishTarget(owner: Caller, slug: string) {
     })
   }
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug,
+    pageType: "page", status: "draft", slug, title: slug,
     content: { en: { title: slug, blocks: [] } },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
@@ -135,56 +135,30 @@ function commitRedirects(owner: Caller, version: number, enabled: boolean) {
   })
 }
 
-describe("M01d Redirects disable blocker", () => {
-  test("P1: the blocker appears in preview and is rechecked in commit, so a stale preview cannot bypass a newly created rule", async () => {
+describe("M01d Redirects switch-off consequences", () => {
+  test("P1: consequences appear only in preview; a new rule never refuses a reviewed commit", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
-
     const stale = await previewRedirects(owner, false)
-    expect(stale.changes).toEqual([
-      { moduleId: "redirects", fromEnabled: true, toEnabled: false },
-    ])
+    expect(stale.changes).toEqual([{ moduleId: "redirects", fromEnabled: true, toEnabled: false }])
     expect(stale.blockers).toEqual([])
-
+    expect(stale.consequences).toEqual([])
     await publishTarget(owner, "p1-target")
-
     const ruleId = await owner.mutation(api.cms.redirects.create, {
-      fromPath: "/p1-new",
-      locale: "en",
-      toPath: "/p1-target",
-      statusCode: 301,
+      fromPath: "/p1-new", locale: "en", toPath: "/p1-target", statusCode: 301,
     })
-    // Creating a rule does not advance the configuration version, so only the
-    // commit's own blocker read can refuse the stale reviewed transition.
-    await expect(
-      owner.mutation(api.cms.modules.commit, {
-        expectedConfigurationVersion: stale.configurationVersion,
-        changes: stale.changes.map(({ moduleId, toEnabled }) => ({
-          moduleId,
-          enabled: toEnabled,
-        })),
-      })
-    ).rejects.toThrow(BLOCKED)
-    await expect(redirectsGuard(t)).resolves.toMatchObject({ effective: true })
-    expect(await moduleStateRows(t)).toMatchObject([
-      {
-        configurationVersion: 1,
-        enabledModules: [{ moduleId: "redirects", configVersion: 1 }],
-      },
-    ])
-
-    await expect(previewRedirects(owner, false)).resolves.toMatchObject({
-      blockers: [
-        {
-          code: "REDIRECT_RULES_PRESENT",
-          moduleId: "redirects",
-          ruleCount: 1,
-          moreRules: false,
-          rules: [{ ruleId, fromPath: "/p1-new" }],
-        },
-      ],
-    })
+    expect((await previewRedirects(owner, false)).consequences).toEqual([{
+      code: "REDIRECT_RULES_PRESENT", moduleId: "redirects", ruleCount: 1, moreRules: false,
+      rules: [{ ruleId, fromPath: "/p1-new", locale: "en" }],
+    }])
+    const before = await redirectRows(t)
+    await expect(commitRedirects(owner, stale.configurationVersion, false)).resolves.toMatchObject({ committed: true })
+    expect(await redirectRows(t)).toEqual(before)
+    await expect(redirectsGuard(t)).resolves.toMatchObject({ effective: false })
+    expect(await moduleStateRows(t)).toMatchObject([{ configurationVersion: 2, enabledModules: [] }])
+    await commitRedirects(owner, 2, true)
+    expect(await redirectRows(t)).toEqual(before)
   })
 
   test("names every row by ID, source path and language, in source-path order, without reading destination or provenance", async () => {
@@ -205,7 +179,8 @@ describe("M01d Redirects disable blocker", () => {
     })
 
     const preview = await previewRedirects(owner, false)
-    expect(preview.blockers).toEqual([
+    expect(preview.blockers).toEqual([])
+    expect(preview.consequences).toEqual([
       {
         code: "REDIRECT_RULES_PRESENT",
         moduleId: "redirects",
@@ -217,16 +192,20 @@ describe("M01d Redirects disable blocker", () => {
         ],
       },
     ])
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(BLOCKED)
+    const before = await redirectRows(t)
+    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({ committed: true })
+    expect(await redirectRows(t)).toEqual(before)
+    await commitRedirects(owner, 2, true)
+    expect(await redirectRows(t)).toEqual(before)
   })
 
-  test("lists at most 100 identities and flags that more rules exist", async () => {
+  test("lists the first 20 identities and counts at most 1,001 stored rules", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
     await t.run(async (ctx) => {
       const now = Date.now()
-      for (let index = 0; index < 101; index += 1) {
+      for (let index = 0; index < 1001; index += 1) {
         await ctx.db.insert("redirects", {
           fromPath: `/bulk-${String(index).padStart(3, "0")}`,
           toPath: "/bulk-target",
@@ -238,126 +217,70 @@ describe("M01d Redirects disable blocker", () => {
       }
     })
 
-    const [blocker] = (await previewRedirects(owner, false)).blockers
+    const [blocker] = (await previewRedirects(owner, false)).consequences
     expect(blocker).toMatchObject({
       code: "REDIRECT_RULES_PRESENT",
-      ruleCount: 101,
+      ruleCount: 1001,
       moreRules: true,
     })
     const rules = blocker && "rules" in blocker ? blocker.rules : []
-    expect(rules).toHaveLength(100)
+    expect(rules).toHaveLength(20)
     expect(rules[0]?.fromPath).toBe("/bulk-000")
-    expect(rules[99]?.fromPath).toBe("/bulk-099")
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(BLOCKED)
+    expect(rules[19]?.fromPath).toBe("/bulk-019")
+    const before = await redirectRows(t)
+    await commitRedirects(owner, 1, false)
+    expect(await redirectRows(t)).toEqual(before)
+    await commitRedirects(owner, 2, true)
+    expect(await redirectRows(t)).toEqual(before)
   })
 
-  test("P2: enable, refused disable, disable and re-enable write or delete no redirects rows", async () => {
+  test("P2: enable, disable and re-enable preserve rows; removed rows are not restored", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
-    // A retained row that predates enablement.
-    const retainedId = await seedRule(t, {
-      fromPath: "/p2-retained",
-      toPath: "/p2-target",
-      statusCode: 301,
-    })
+    const retainedId = await seedRule(t, { fromPath: "/p2-retained", toPath: "/p2-target", statusCode: 301 })
     const initial = await redirectRows(t)
     expect(initial).toHaveLength(1)
-
     await enableRedirectsForTest(owner)
     expect(await redirectRows(t)).toEqual(initial)
-
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(BLOCKED)
+    await commitRedirects(owner, 1, false)
     expect(await redirectRows(t)).toEqual(initial)
-
-    await owner.mutation(api.cms.redirects.remove, { id: retainedId })
-    expect(await redirectRows(t)).toEqual([])
-    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({
-      committed: true,
-      configurationVersion: 2,
-    })
-    expect(await redirectRows(t)).toEqual([])
-
-    // A row retained while disabled survives re-enable unchanged, and enable
-    // restores nothing that the owner removed.
-    await seedRule(t, {
-      fromPath: "/p2-while-off",
-      toPath: "/p2-target",
-      statusCode: 302,
-    })
+    await seedRule(t, { fromPath: "/p2-while-off", toPath: "/p2-target", statusCode: 302 })
     const whileOff = await redirectRows(t)
-    await expect(commitRedirects(owner, 2, true)).resolves.toMatchObject({
-      committed: true,
-      configurationVersion: 3,
-    })
+    await expect(commitRedirects(owner, 2, true)).resolves.toMatchObject({ committed: true, configurationVersion: 3 })
     expect(await redirectRows(t)).toEqual(whileOff)
+    await owner.mutation(api.cms.redirects.remove, { id: retainedId })
+    const removed = await redirectRows(t)
+    expect(removed).toHaveLength(1)
+    expect(removed.some((row) => row._id === retainedId)).toBe(false)
+    await commitRedirects(owner, 3, false)
+    expect(await redirectRows(t)).toEqual(removed)
+    await commitRedirects(owner, 4, true)
+    expect(await redirectRows(t)).toEqual(removed)
   })
 
-  test("P3: a present manual rule blocks disable and keeps resolving; after owner removal disable commits; re-enable restores nothing and a new rule resolves", async () => {
+  test("P3: a retained manual rule stops resolving while off and resolves again unchanged", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
     await publishTarget(owner, "p3-new")
-    const ruleId = await owner.mutation(api.cms.redirects.create, {
-      fromPath: "/p3-old",
-      locale: "en",
-      toPath: "/p3-new",
-      statusCode: 301,
-    })
-
-    await expect(previewRedirects(owner, false)).resolves.toMatchObject({
-      blockers: [
-        {
-          code: "REDIRECT_RULES_PRESENT",
-          ruleCount: 1,
-          rules: [{ ruleId, fromPath: "/p3-old" }],
-        },
-      ],
-    })
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(BLOCKED)
-    expect((await redirectRows(t)).map((row) => row._id)).toEqual([ruleId])
-    await expect(
-      t.query(api.cms.redirects.resolve, {
-        languageVersion: 0,
-        path: "/p3-old",
-        locale: "en",
-      })
-    ).resolves.toEqual({ destination: "/p3-new", statusCode: 301 })
-
+    const ruleId = await owner.mutation(api.cms.redirects.create, { fromPath: "/p3-old", locale: "en", toPath: "/p3-new", statusCode: 301 })
+    await expect(previewRedirects(owner, false)).resolves.toMatchObject({ blockers: [], consequences: [{ code: "REDIRECT_RULES_PRESENT", ruleCount: 1, rules: [{ ruleId, fromPath: "/p3-old" }] }] })
+    const before = await redirectRows(t)
+    const resolve = () => t.query(api.cms.redirects.resolve, { languageVersion: 0, path: "/p3-old", locale: "en" })
+    expect(await resolve()).toEqual({ destination: "/p3-new", statusCode: 301 })
+    await commitRedirects(owner, 1, false)
+    expect(await redirectRows(t)).toEqual(before)
+    expect(await resolve()).toBeNull()
+    await expect(commitRedirects(owner, 2, true)).resolves.toMatchObject({ committed: true, configurationVersion: 3 })
+    expect(await redirectRows(t)).toEqual(before)
+    expect(await resolve()).toEqual({ destination: "/p3-new", statusCode: 301 })
     await owner.mutation(api.cms.redirects.remove, { id: ruleId })
-    await expect(previewRedirects(owner, false)).resolves.toMatchObject({
-      blockers: [],
-    })
-    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({
-      committed: true,
-      configurationVersion: 2,
-    })
-    await expect(commitRedirects(owner, 2, true)).resolves.toMatchObject({
-      committed: true,
-      configurationVersion: 3,
-    })
     expect(await redirectRows(t)).toEqual([])
-    await expect(
-      t.query(api.cms.redirects.resolve, {
-        languageVersion: 0,
-        path: "/p3-old",
-        locale: "en",
-      })
-    ).resolves.toBeNull()
-
+    expect((await previewRedirects(owner, false)).blockers).toEqual([])
+    expect(await resolve()).toBeNull()
     await publishTarget(owner, "p3-after-target")
-    await owner.mutation(api.cms.redirects.create, {
-      fromPath: "/p3-after",
-      locale: "en",
-      toPath: "/p3-after-target",
-      statusCode: 302,
-    })
-    await expect(
-      t.query(api.cms.redirects.resolve, {
-        languageVersion: 0,
-        path: "/p3-after",
-        locale: "en",
-      })
-    ).resolves.toEqual({ destination: "/p3-after-target", statusCode: 302 })
+    await owner.mutation(api.cms.redirects.create, { fromPath: "/p3-after", locale: "en", toPath: "/p3-after-target", statusCode: 302 })
+    await expect(t.query(api.cms.redirects.resolve, { languageVersion: 0, path: "/p3-after", locale: "en" })).resolves.toEqual({ destination: "/p3-after-target", statusCode: 302 })
   })
 
   test("P6: after a disable commit the next resolve returns null, even for a retained row", async () => {
@@ -365,7 +288,7 @@ describe("M01d Redirects disable blocker", () => {
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
     await publishTarget(owner, "p6-new")
-    const ruleId = await owner.mutation(api.cms.redirects.create, {
+    await owner.mutation(api.cms.redirects.create, {
       fromPath: "/p6-old",
       locale: "en",
       toPath: "/p6-new",
@@ -378,19 +301,9 @@ describe("M01d Redirects disable blocker", () => {
         locale: "en",
       })
     ).resolves.toEqual({ destination: "/p6-new", statusCode: 301 })
-    await owner.mutation(api.cms.redirects.remove, { id: ruleId })
-    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({
-      committed: true,
-    })
-
-    // The same source path retained while disabled, as a stale key set would
-    // still route it to `resolve`: the disabled guard withholds it.
-    await seedRule(t, {
-      fromPath: "/p6-old",
-      toPath: "/p6-new",
-      statusCode: 301,
-      origin: "manual",
-    })
+    const before = await redirectRows(t)
+    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({ committed: true })
+    expect(await redirectRows(t)).toEqual(before)
     await expect(
       t.query(api.cms.redirects.resolve, {
         languageVersion: 0,
@@ -401,6 +314,8 @@ describe("M01d Redirects disable blocker", () => {
     await expect(
       t.query(api.cms.redirects.listActiveKeys, { languageVersion: 0 })
     ).resolves.toEqual([])
+    await commitRedirects(owner, 2, true)
+    expect(await redirectRows(t)).toEqual(before)
   })
 
   test("P7: Redirects reports ready/not_required in both states and registers no readiness provider", async () => {
@@ -433,14 +348,14 @@ describe("M01d Redirects disable blocker", () => {
 async function installHistoricalFixture(t: App, owner: Caller) {
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "m01d-page",
     title: "M01d page",
@@ -482,7 +397,7 @@ async function installHistoricalFixture(t: App, owner: Caller) {
     await ctx.db.insert("pageLocaleDrafts", {
       pageId,
       locale: "en",
-      pageType: "landing-page",
+      pageType: "page",
       generation: 2,
       slug: "m01d-page-v2",
       content: { title: "English v2", blocks: [] },
@@ -544,16 +459,16 @@ describe("M01d required Publication stays outside the blocker", () => {
       locale: "en",
       snapshotId: second.snapshotId,
       destinationPath: "/m01d-page-v2",
-      statusCode: 307,
+      statusCode: 308,
     })
   })
 })
 
-describe("M01d blocker evaluation scope", () => {
-  test("P5: a transition that does not change Redirects never evaluates the blocker; a Redirects disable evaluates it in preview and again in commit", async () => {
+describe("M01d consequence evaluation scope", () => {
+  test("P5: a transition that does not change Redirects never evaluates the blocker; a Redirects disable evaluates consequences in preview only", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
-    // A row that would block, so any evaluation would be visible as a blocker.
+    // A retained row makes any consequence evaluation observable.
     await seedRule(t, {
       fromPath: "/p5-rule",
       toPath: "/p5-target",
@@ -607,14 +522,18 @@ describe("M01d blocker evaluation scope", () => {
     expect(blockerProbe.calls).toBe(0)
 
     await expect(previewRedirects(owner, false)).resolves.toMatchObject({
-      blockers: [{ code: "REDIRECT_RULES_PRESENT", ruleCount: 1 }],
+      blockers: [], consequences: [{ code: "REDIRECT_RULES_PRESENT", ruleCount: 1 }],
     })
     expect(blockerProbe.calls).toBe(1)
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(BLOCKED)
-    expect(blockerProbe.calls).toBe(2)
+    const before = await redirectRows(t)
+    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({ committed: true })
+    expect(await redirectRows(t)).toEqual(before)
+    await commitRedirects(owner, 2, true)
+    expect(await redirectRows(t)).toEqual(before)
+    expect(blockerProbe.calls).toBe(1)
   })
 
-  test("a failing blocker read fails only a Redirects-disabling preview or commit, atomically, and never reads as no blockers", async () => {
+  test("a failing consequence read fails the preview; commit never rereads it", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await enableRedirectsForTest(owner)
@@ -623,21 +542,19 @@ describe("M01d blocker evaluation scope", () => {
     await expect(previewRedirects(owner, false)).rejects.toThrow(
       "m01d blocker read failed"
     )
-    await expect(commitRedirects(owner, 1, false)).rejects.toThrow(
-      "m01d blocker read failed"
-    )
-    await expect(redirectsGuard(t)).resolves.toMatchObject({ effective: true })
+    await expect(commitRedirects(owner, 1, false)).resolves.toMatchObject({ committed: true })
+    await expect(redirectsGuard(t)).resolves.toMatchObject({ effective: false })
     expect(await moduleStateRows(t)).toMatchObject([
-      { configurationVersion: 1 },
+      { configurationVersion: 2 },
     ])
 
     // Requests that do not change Redirects are unaffected by the failure.
     await expect(
       owner.query(api.cms.modules.preview, { changes: [] })
     ).resolves.toMatchObject({ blockers: [] })
-    await expect(commitRedirects(owner, 1, true)).resolves.toMatchObject({
+    await expect(commitRedirects(owner, 2, false)).resolves.toMatchObject({
       committed: false,
     })
-    expect(blockerProbe.calls).toBe(2)
+    expect(blockerProbe.calls).toBe(1)
   })
 })

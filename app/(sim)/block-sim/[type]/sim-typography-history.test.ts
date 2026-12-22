@@ -11,7 +11,7 @@ const typography: Action = {
 }
 const spacing: Action = {
   kind: "set",
-  scope: "all",
+  scope: "desktop",
   path: "loc",
   axis: "pt",
   edit: {
@@ -46,15 +46,15 @@ test("sample, spacing and role previews share one ordered Undo/Redo history", ()
   })
   state = reducer(state, { kind: "undo" })
   expect(state.typography).toEqual({})
-  expect(state.edits.all.loc.pt?.suffix).toBe("8")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("8")
   state = reducer(state, { kind: "undo" })
-  expect(state.edits.all).toEqual({})
+  expect(state.edits.desktop).toEqual({})
   expect(state.samples.default["primary.eyebrow"]).toBe("Edited")
   state = reducer(state, { kind: "undo" })
   expect(state.samples.default).toEqual({})
   for (let i = 0; i < 3; i++) state = reducer(state, { kind: "redo" })
   expect(state.typography.body?.["font-size"]?.after).toBe("1.0625rem")
-  expect(state.edits.all.loc.pt?.suffix).toBe("8")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("8")
   expect(state.samples.default["primary.eyebrow"]).toBe("Edited")
 })
 
@@ -90,7 +90,7 @@ test("a return to source removes its row; no-ops/refusals preserve redo", () => 
   expect(state.future).toEqual([])
 })
 
-test("discarding previews is one undoable step and does not discard sample text", () => {
+test("discarding previews and sample text is one undoable step", () => {
   let state = reducer(initialTweakState, typography)
   state = reducer(state, spacing)
   state = reducer(state, {
@@ -101,11 +101,11 @@ test("discarding previews is one undoable step and does not discard sample text"
   })
   state = reducer(state, { kind: "clearEdits" })
   expect(state.typography).toEqual({})
-  expect(state.edits.all).toEqual({})
-  expect(state.samples.default["primary.eyebrow"]).toBe("Sample")
+  expect(state.edits.desktop).toEqual({})
+  expect(state.samples.default["primary.eyebrow"]).toBeUndefined()
   state = reducer(state, { kind: "undo" })
   expect(state.typography.body?.["font-size"]?.after).toBe("1.0625rem")
-  expect(state.edits.all.loc.pt?.suffix).toBe("8")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("8")
 })
 
 test("spacing source-save reconciliation never persists or marks role previews saved", () => {
@@ -114,7 +114,7 @@ test("spacing source-save reconciliation never persists or marks role previews s
     kind: "reconcileSave",
     rows: [
       {
-        scope: "all",
+        scope: "desktop",
         path: "loc",
         axis: "pt",
         suffix: "8",

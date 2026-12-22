@@ -1,3 +1,5 @@
+import { withBlockWrite, recordBlockFile } from "./write-lock"
+import { assertSiteBlockWritable } from "../../site/paths"
 import { stat, unlink } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import { localStateDirectory } from "@/lib/local-state/directory"
@@ -7,7 +9,7 @@ import { normalizeReferenceImage } from "./reference-normalize"
 import { DESIGN_WIDTH_REQUIRED, isDesignWidth } from "./design-width"
 import {
   deviceScaleFactor,
-  REFERENCE_CONTRACT_PATH,
+  referenceContractPath,
   removeReferenceContractEntry,
   writeReferenceContractEntry,
   dprWarning,
@@ -35,7 +37,7 @@ const EXT_BY_MEDIA_TYPE: Record<string, string> = {
   "image/png": "png",
   "image/webp": "webp",
 }
-const BLOCK_REFERENCE_EXTENSIONS = Object.values(EXT_BY_MEDIA_TYPE)
+export const BLOCK_REFERENCE_EXTENSIONS = Object.values(EXT_BY_MEDIA_TYPE)
 /** Every normalized comparison baseline is a PNG, whatever the upload was. */
 const NORMALIZED_REFERENCE_EXTENSION = "png"
 const BLOCK_TYPE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
@@ -52,8 +54,8 @@ export type BlockReference = {
 
 export type BlockReferenceVariant = ReferenceVariant
 
-function projectFile(relativePath: string): string {
-  return join(process.cwd(), relativePath)
+function projectFile(relativePath: string, root = process.cwd()): string {
+  return join(/* turbopackIgnore: true */ root, relativePath)
 }
 
 function extensionFor(mediaType: string): string {
@@ -101,7 +103,8 @@ export function blockOriginalReferencePaths(
 function variantPersistencePaths(
   type: string,
   variant: BlockReferenceVariant,
-  originals: string
+  originals: string,
+  root: string
 ): string[] {
   const basename = basenameFor(type, variant)
   return [
@@ -111,7 +114,7 @@ function variantPersistencePaths(
     ...BLOCK_REFERENCE_EXTENSIONS.map(
       (ext) => `${originals}/${basename}.${ext}`
     ),
-    REFERENCE_CONTRACT_PATH,
+    referenceContractPath(root),
   ]
 }
 
@@ -133,11 +136,13 @@ export function blockReferenceArtifactPaths(
   return [
     `${REFERENCE_DIR}/${basename}.${NORMALIZED_REFERENCE_EXTENSION}`,
     `${originalsDirectory(root)}/${basename}.${extensionFor(mediaType)}`,
-    REFERENCE_CONTRACT_PATH,
+    referenceContractPath(root),
   ]
 }
 
-export function decodeBlockReferenceDataUrl(input: BlockReferenceInput): Buffer {
+export function decodeBlockReferenceDataUrl(
+  input: BlockReferenceInput
+): Buffer {
   extensionFor(input.mediaType)
   const expectedPrefix = `data:${input.mediaType};base64,`
   if (!input.dataUrl.startsWith(expectedPrefix)) {
@@ -160,13 +165,14 @@ export function decodeBlockReferenceDataUrl(input: BlockReferenceInput): Buffer 
 
 async function firstExistingLocalReference(
   directory: string,
-  basename: string
+  basename: string,
+  root = process.cwd()
 ): Promise<string | null> {
   for (const ext of BLOCK_REFERENCE_EXTENSIONS) {
     const relativePath = `${directory}/${basename}.${ext}`
-    const target = projectFile(relativePath)
+    const target = projectFile(relativePath, root)
     try {
-      const info = await stat(target)
+      const info = await stat(/* turbopackIgnore: true */ target)
       if (info.isFile()) return relativePath
     } catch {
       // Try the next supported extension.
@@ -229,76 +235,85 @@ export async function persistBlockReference({
   root = process.cwd(),
   additionalBlockTypes,
 }: PersistBlockReferenceInput): Promise<PersistedBlockReference> {
-  if (!BLOCK_TYPE.test(type)) {
-    throw new Error("Block type must be kebab-case.")
-  }
-  if (variant !== "desktop" && variant !== "mobile") {
-    throw new Error("Pick either the desktop or the mobile design.")
-  }
-  const sourceExt = extensionFor(mediaType)
-  if (!isDesignWidth(cssWidth)) throw new Error(DESIGN_WIDTH_REQUIRED)
-  if (source.byteLength === 0) {
-    throw new Error("Reference snapshot is empty.")
-  }
-  if (source.byteLength > MAX_REFERENCE_BYTES) {
-    throw new Error("Reference snapshot is too large.")
-  }
-
-  const basename = basenameFor(type, variant)
-  const originals = originalsDirectory(root)
-  const referencePath = `${REFERENCE_DIR}/${basename}.${NORMALIZED_REFERENCE_EXTENSION}`
-  const originalPath = `${originals}/${basename}.${sourceExt}`
-
-  const { image: normalized, written } = await withFileRollback(
+  assertSiteBlockWritable(type, root, additionalBlockTypes?.includes(type) ?? false)
+  return withBlockWrite(
     root,
-    variantPersistencePaths(type, variant, originals),
+    { block: type, source: "persistBlockReference" },
     async () => {
-      const image = await normalizeReferenceImage(source)
-      if (image.png.byteLength > MAX_REFERENCE_BYTES) {
-        throw new Error(
-          "That design is too large to store as a comparison baseline. Crop it to the section it shows."
-        )
+      if (!BLOCK_TYPE.test(type)) {
+        throw new Error("Block type must be kebab-case.")
+      }
+      if (variant !== "desktop" && variant !== "mobile") {
+        throw new Error("Pick either the desktop or the mobile design.")
+      }
+      const sourceExt = extensionFor(mediaType)
+      if (!isDesignWidth(cssWidth)) throw new Error(DESIGN_WIDTH_REQUIRED)
+      if (source.byteLength === 0) {
+        throw new Error("Reference snapshot is empty.")
+      }
+      if (source.byteLength > MAX_REFERENCE_BYTES) {
+        throw new Error("Reference snapshot is too large.")
       }
 
-      await writeFileAtomically(join(root, referencePath), image.png)
-      await removeSiblingReferences(
+      const basename = basenameFor(type, variant)
+      const originals = originalsDirectory(root)
+      const referencePath = `${REFERENCE_DIR}/${basename}.${NORMALIZED_REFERENCE_EXTENSION}`
+      const originalPath = `${originals}/${basename}.${sourceExt}`
+
+      const { image: normalized, written } = await withFileRollback(
         root,
-        REFERENCE_DIR,
-        basename,
-        NORMALIZED_REFERENCE_EXTENSION
+        variantPersistencePaths(type, variant, originals, root),
+        async () => {
+          const image = await normalizeReferenceImage(source)
+          if (image.png.byteLength > MAX_REFERENCE_BYTES) {
+            throw new Error(
+              "That design is too large to store as a comparison baseline. Crop it to the section it shows."
+            )
+          }
+
+          recordBlockFile(root, referencePath, image.png)
+          await writeFileAtomically(join(root, referencePath), image.png)
+          await removeSiblingReferences(
+            root,
+            REFERENCE_DIR,
+            basename,
+            NORMALIZED_REFERENCE_EXTENSION
+          )
+
+          recordBlockFile(root, originalPath, source)
+          await writeFileAtomically(join(root, originalPath), source)
+          await removeSiblingReferences(root, originals, basename, sourceExt)
+
+          const written = await writeReferenceContractEntry({
+            type,
+            variant,
+            entry: {
+              cssWidth,
+              sectionCropAccepted,
+              provenance,
+              sha256: image.sha256,
+            },
+            root,
+            additionalBlockTypes,
+          })
+          return { image, written }
+        }
       )
 
-      await writeFileAtomically(join(root, originalPath), source)
-      await removeSiblingReferences(root, originals, basename, sourceExt)
-
-      const written = await writeReferenceContractEntry({
-        type,
-        variant,
-        entry: {
-          cssWidth,
-          sectionCropAccepted,
-          provenance,
-          sha256: image.sha256,
-        },
-        root,
-        additionalBlockTypes,
-      })
-      return { image, written }
+      const scale = deviceScaleFactor(normalized.width, cssWidth)
+      return {
+        path: referencePath,
+        url: `/${referencePath.replace(/^public\//, "")}`,
+        originalPath,
+        sha256: normalized.sha256,
+        width: normalized.width,
+        height: normalized.height,
+        deviceScaleFactor: scale,
+        warning: dprWarning(scale),
+        keptDeclaredGeometry: written.keptDeclaredGeometry,
+      }
     }
   )
-
-  const scale = deviceScaleFactor(normalized.width, cssWidth)
-  return {
-    path: referencePath,
-    url: `/${referencePath.replace(/^public\//, "")}`,
-    originalPath,
-    sha256: normalized.sha256,
-    width: normalized.width,
-    height: normalized.height,
-    deviceScaleFactor: scale,
-    warning: dprWarning(scale),
-    keptDeclaredGeometry: written.keptDeclaredGeometry,
-  }
 }
 
 async function removeSiblingReferences(
@@ -310,8 +325,9 @@ async function removeSiblingReferences(
   await Promise.all(
     BLOCK_REFERENCE_EXTENSIONS.filter((ext) => ext !== keepExt).map(
       async (ext) => {
+        recordBlockFile(root, `${directory}/${basename}.${ext}`, null)
         try {
-          await unlink(join(root, `${directory}/${basename}.${ext}`))
+          await unlink(join(/* turbopackIgnore: true */ root, `${directory}/${basename}.${ext}`))
         } catch {
           // Missing stale siblings are expected.
         }
@@ -325,33 +341,42 @@ async function removeSiblingReferences(
  * entry behind would be a "contract without an image" defect the repository
  * integrity check reports.
  */
-export async function deleteBlockReference(type: string): Promise<string[]> {
-  if (!BLOCK_TYPE.test(type)) {
-    throw new Error("Block type must be kebab-case.")
-  }
-  const removed: string[] = []
-  const originals = originalsDirectory(process.cwd())
-  for (const directory of [REFERENCE_DIR, originals]) {
-    for (const variant of ["desktop", "mobile"] as const) {
-      const path = await firstExistingLocalReference(
-        directory,
-        basenameFor(type, variant)
-      )
-      if (!path) continue
-      try {
-        await unlink(projectFile(path))
-        removed.push(path)
-      } catch {
-        // The file vanished between stat and unlink; treat as already gone.
+export async function deleteBlockReference(type: string, root = process.cwd()): Promise<string[]> {
+  assertSiteBlockWritable(type, root)
+  return withBlockWrite(
+    root,
+    { block: type, source: "deleteBlockReference" },
+    async () => {
+      if (!BLOCK_TYPE.test(type)) {
+        throw new Error("Block type must be kebab-case.")
       }
+      const removed: string[] = []
+      const originals = originalsDirectory(root)
+      for (const directory of [REFERENCE_DIR, originals]) {
+        for (const variant of ["desktop", "mobile"] as const) {
+          const path = await firstExistingLocalReference(
+            directory,
+            basenameFor(type, variant),
+            root
+          )
+          if (!path) continue
+          try {
+            recordBlockFile(root, path, null)
+            await unlink(projectFile(path, root))
+            removed.push(path)
+          } catch {
+            // The file vanished between stat and unlink; treat as already gone.
+          }
+        }
+      }
+      for (const variant of ["desktop", "mobile"] as const) {
+        if (await removeReferenceContractEntry({ type, variant, root })) {
+          removed.push(`${referenceContractPath(root)} (${variant})`)
+        }
+      }
+      return removed
     }
-  }
-  for (const variant of ["desktop", "mobile"] as const) {
-    if (await removeReferenceContractEntry({ type, variant })) {
-      removed.push(`${REFERENCE_CONTRACT_PATH} (${variant})`)
-    }
-  }
-  return removed
+  )
 }
 
 export async function getBlockReference(

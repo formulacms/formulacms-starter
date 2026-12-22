@@ -1,3 +1,5 @@
+import { readListSource, blockModulePaths, listEntries, LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../lib/site/list-source"
+import { asManifestOriginError, resolveBlockManifest } from "../../lib/blocks/authoring/registration"
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open, realpath, rename, rm } from "node:fs/promises"
@@ -10,7 +12,12 @@ import { pathToFileURL } from "node:url"
 import { register, type NamespacedUnregister } from "tsx/esm/api"
 import { parseConfigFileTextToJson } from "typescript"
 import { api } from "../../convex/_generated/api.js"
-import { findSourceRepositoryAtOrAbove } from "./source-repository"
+import { asBlockWriteRefusal, readPlace } from "../../lib/place"
+import { assertSiteBlockWritable } from "../../lib/site/paths"
+import {
+  assertBlockWritesReady,
+  withBlockWrite,
+} from "../../lib/blocks/authoring/write-lock"
 
 // The CLI's own Convex Auth session, kept in the app root and git-ignored.
 // Only the tokens are stored; the password never is.
@@ -71,9 +78,12 @@ function refuse(code: keyof typeof REFUSALS): never {
 
 /** Never forward provider, filesystem or argument errors that could contain credentials. */
 export function blockAuthoringFailure(error: unknown): string {
-  return error instanceof BlockAuthoringCliRefusal
-    ? error.message
-    : "Block authoring refused."
+  if (error instanceof BlockAuthoringCliRefusal) return error.message
+  return (
+    asBlockWriteRefusal(error)?.message ??
+    asManifestOriginError(error)?.message ??
+    "Block authoring refused."
+  )
 }
 
 export type BlockAuthoringOptions = {
@@ -270,26 +280,28 @@ async function boundedRegularFile(path: string): Promise<Buffer> {
 
 /** entrypointPath comes from the trusted executable's import.meta.url, never an operator flag.
  * The one check that a folder may run the CLI: not in production, this folder's own entry script, and
- * no formulacms source repository at or above it. Any site qualifies, cloned or created; the creation
+ * a positive child place marker. Any site qualifies, cloned or created; the creation
  * receipt is not read. It does not authenticate a backend or attest provenance. */
 export async function assertBlockAuthoringApplication(
   appRoot: string,
   entrypointPath: string
 ): Promise<string> {
   if (process.env.NODE_ENV === "production") refuse("production")
+  let root: string
   try {
-    const root = await realpath(resolve(appRoot))
+    root = await realpath(resolve(appRoot))
     if (
       (await realpath(entrypointPath)) !==
       join(root, "scripts/author-blocks.ts")
     )
       refuse("application")
-    if (findSourceRepositoryAtOrAbove(root) !== null) refuse("application")
-    return root
   } catch (error) {
     if (error instanceof BlockAuthoringCliRefusal) throw error
     return refuse("application")
   }
+  // Keep a damaged/missing place refusal typed instead of masking it as an app error.
+  if (readPlace(root) === "mother") refuse("application")
+  return root
 }
 
 async function readProtectedDataFile(
@@ -705,7 +717,8 @@ async function localTypes(
     const { assertAuthoringPaths } = await appModule<
       typeof import("../../lib/blocks/authoring/paths")
     >(root, loader, "lib/blocks/authoring/paths.ts")
-    assertAuthoringPaths(root, [join(root, "lib/blocks/blocks.manifest.json")])
+    const listSource = readListSource(root)
+    assertAuthoringPaths(root, [join(root, listSource.blocks)])
     const [{ readManifest }, { readBlockModelSourceRevision }] =
       await Promise.all([
         appModule<typeof import("../../lib/blocks/authoring/registration")>(
@@ -723,6 +736,8 @@ async function localTypes(
     // inputs independently so a changed non-selected descriptor or shared field
     // source cannot leave a stale compiled frame looking current after auth.
     const sharedPaths = [
+      "lib/site/list-source.ts",
+      "lib/place.ts",
       "convex/lib/blocks/index.ts",
       "convex/lib/blocks/fields.ts",
       "convex/lib/blocks/primitives.ts",
@@ -735,6 +750,7 @@ async function localTypes(
       "convex/lib/richtext/emptiness.ts",
       "convex/lib/richtext/profiles.ts",
       "convex/lib/pages/types.ts",
+      "convex/lib/pages/pageTypes.generated.ts",
       "lib/blocks/authoring/registration.ts",
       "lib/blocks/authoring/model-source-revision.ts",
       "lib/blocks/authoring/despec.ts",
@@ -742,13 +758,16 @@ async function localTypes(
       "lib/blocks/authoring/naming.ts",
       "lib/blocks/authoring/paths.ts",
       "lib/blocks/icon-names.ts",
+      "convex/lib/blocks/iconNames.ts",
     ]
     const revisionPaths = [
+      ".formulacms/place.json",
+      ...(listSource.blocks === SITE_BLOCK_MANIFEST ? [LIBRARY_BLOCK_MANIFEST] : []),
       "lib/blocks/builder.ts",
-      "lib/blocks/blocks.manifest.json",
+      listSource.blocks,
       ...manifest.flatMap(({ type: registeredType }) => [
-        `convex/lib/blocks/${registeredType.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase())}.ts`,
-        `components/blocks/${registeredType}.tsx`,
+        blockModulePaths(registeredType, listSource).descriptor,
+        blockModulePaths(registeredType, listSource).renderer,
       ]),
       ...sharedPaths,
     ].map((path) => join(root, path))
@@ -786,9 +805,14 @@ async function localTypes(
         loader,
         "lib/blocks/authoring/despec.ts"
       ),
-      appModule<{
-        default: typeof import("../../lib/blocks/blocks.manifest.json")
-      }>(root, loader, "lib/blocks/blocks.manifest.json"),
+      Promise.all([
+        appModule<{ default: unknown }>(root, loader, listSource.blocks),
+        listSource.blocks === SITE_BLOCK_MANIFEST
+          ? appModule<{ default: unknown }>(root, loader, LIBRARY_BLOCK_MANIFEST)
+          : Promise.resolve(undefined),
+      ]).then(([selected, modules]) => ({ default: resolveBlockManifest(listSource,
+        listSource.blocks === SITE_BLOCK_MANIFEST ? listEntries(selected.default, "blocks") : selected.default,
+        modules?.default) })),
       appModule<typeof import("../../convex/lib/blocks/authoringState")>(
         root,
         loader,
@@ -800,8 +824,9 @@ async function localTypes(
     // JSON imports infer origin as string. Compare primitive metadata after
     // readManifest has validated the actual file, without asserting its type.
     const metadata = (
-      entries: readonly (Omit<(typeof manifest)[number], "origin"> & {
+      entries: readonly (Omit<(typeof manifest)[number], "origin" | "admission"> & {
         origin?: string
+        admission: { exempt: readonly string[] }
       })[]
     ) =>
       entries.map((entry) => [
@@ -810,7 +835,8 @@ async function localTypes(
         entry.description,
         entry.icon,
         entry.group,
-        entry.origin ?? "system",
+        entry.origin,
+        entry.admission.exempt,
         entry.selected !== false,
       ])
     if (
@@ -830,7 +856,7 @@ async function localTypes(
         manifest: entry,
         registered: true,
         installed: installedTypes.includes(entry.type),
-        origin: entry.origin ?? "system",
+        origin: entry.origin,
         sourceRevision: await readBlockModelSourceRevision(entry.type, root),
         ...(type
           ? {
@@ -849,13 +875,17 @@ async function localTypes(
       contractState: blockAuthoringContractState(),
       catalogSourceRevision,
     }
-  } catch {
+  } catch (error) {
+    const origin = asManifestOriginError(error)
+    if (origin) throw origin
     return refuse("source")
   }
 }
 
 async function creationCommand(
   options: BlockAuthoringOptions,
+  token: SessionToken,
+  transport: BlockAuthoringReadTransport,
   root: string,
   loader: NamespacedUnregister,
   current: Awaited<ReturnType<typeof localTypes>>,
@@ -880,15 +910,17 @@ async function creationCommand(
       registeredTypes: catalog.registeredTypes,
     }
   }
+  const readUsage = async (type: string) => {
+    if (!transport.usage) refuse("backend")
+    return authoritativeUsage(await transport.usage(options.backendUrl, await token(), type, false))
+  }
   // Parse/preview failures are sanitized before apply. Review covers the real
   // deterministic scaffold, defaults, complete file footprint and conflicts.
   let review: Awaited<ReturnType<typeof service.reviewBlockModelCreation>>
   try {
-    review = await service.reviewBlockModelCreation(
-      request,
-      { readCatalog },
-      root
-    )
+    review = options.command === "review-create"
+      ? await service.reviewBlockModelCreation(request, { readCatalog, readUsage }, root)
+      : await service.previewBlockModelCreation(request, { readCatalog }, root)
   } catch (error) {
     if (error instanceof BlockAuthoringCliRefusal) throw error
     return refuse("spec")
@@ -911,6 +943,7 @@ async function creationCommand(
         { ...request, specJson: review.normalizedSpecJson },
         {
           readCatalog,
+          readUsage,
           runCreationGate: (type, selectedRoot) =>
             gate.runBlockGate(type, selectedRoot),
         },
@@ -1269,13 +1302,9 @@ async function assertCleanupTargetAbsent(
     const { assertAuthoringPaths } = await appModule<
       typeof import("../../lib/blocks/authoring/paths")
     >(root, loader, "lib/blocks/authoring/paths.ts")
-    const paths = [
-      join(
-        root,
-        `convex/lib/blocks/${type.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase())}.ts`
-      ),
-      join(root, `components/blocks/${type}.tsx`),
-    ]
+    const { blockPaths } = await appModule<typeof import("../../lib/site/paths")>(root, loader, "lib/site/paths.ts")
+    const modules = blockPaths(type, root)
+    const paths = [modules.descriptor, modules.renderer].map((path) => join(root, path))
     assertAuthoringPaths(root, paths)
     for (const path of paths) {
       try {
@@ -1340,8 +1369,27 @@ export async function runBlockAuthoringCommand(
     options.appRoot,
     entrypointPath
   )
-  return withSessionLock(root, () =>
-    lockedCommand(options, root, entrypointPath, transport)
+  if (options.type && ["create", "update-model", "update-renderer", "delete"].includes(options.command))
+    assertSiteBlockWritable(options.type, root, options.command === "create")
+  const run = () =>
+    withSessionLock(root, () =>
+      lockedCommand(options, root, entrypointPath, transport)
+    )
+  if (
+    options.command === "list" ||
+    options.command === "detail" ||
+    options.command.startsWith("review-")
+  ) {
+    assertBlockWritesReady(root)
+    return run()
+  }
+  return withBlockWrite(
+    root,
+    {
+      block: options.type ?? "catalog",
+      source: `blocks:author:${options.command}`,
+    },
+    run
   )
 }
 
@@ -1457,7 +1505,7 @@ async function lockedCommand(
         operationsJson!
       )
     if (options.command === "review-create" || options.command === "create")
-      return await creationCommand(options, root, loader, current, specJson!)
+      return await creationCommand(options, token, transport, root, loader, current, specJson!)
     if (options.command === "retry-cleanup") {
       await assertCleanupTargetAbsent(
         root,

@@ -1,4 +1,6 @@
 "use client"
+
+import { RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 import {
   cloneElement,
   isValidElement,
@@ -26,15 +28,17 @@ import type { Block } from "@/convex/lib/blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
   fieldHeadingLevel,
-  type resolvePageOutline,
+  resolvePageOutline,
 } from "@/lib/blocks/page-outline"
 import { flattenBlockContent } from "@/lib/blocks/flatten-content"
 import type { TweakTargetMetadata } from "./tweak-target"
+import type { SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { BlockTargetLayer } from "./block-target-layer"
 import { SimSizeReporter } from "./sim-size-reporter"
 import {
   canonicalSamplePath,
   canonicalSampleValue,
+  retainSampleText,
   projectSamples,
   sampleFields,
   validSampleValue,
@@ -63,14 +67,17 @@ export function SimSampleFrame({
   context,
   outline,
   targets,
+  screenSizes,
 }: {
   seed: Block
   context: BlockRenderContext
   outline: ReturnType<typeof resolvePageOutline>
   targets: TweakTargetMetadata[]
+  screenSizes?: SpacingScreenSizes
 }) {
   const fields = sampleFields(seed)
   const fieldsKey = JSON.stringify(fields)
+  const sampleIdentity = JSON.stringify([seed.type, context.locale])
   const [typography, setTypography] = useState<TypographyPreviewEdits>({})
   const [values, setValues] = useState<SampleValues>({})
   const valuesRef = useRef(values)
@@ -90,7 +97,7 @@ export function SimSampleFrame({
   const editRevision = useRef(0)
   const replayRevision = useRef(-1)
   const resetRevision = useRef(-1)
-  function change(value: string) {
+  function change(value: string, restore?: string) {
     const current = activeRef.current,
       bridge = bridgeRef.current
     if (!current || !bridge || !validSampleValue(current.field, value)) return
@@ -106,6 +113,7 @@ export function SimSampleFrame({
       revision: ++editRevision.current,
       path: current.field.path,
       value,
+      restore,
       selection,
     })
     if (!accepted) return
@@ -113,8 +121,19 @@ export function SimSampleFrame({
     publishValues(valuesRef.current)
   }
   const selected = useRef({ from: 1, to: 1 })
+  function restoreEmpty() {
+    const current = activeRef.current
+    if (!current) return
+    const value = valuesRef.current[current.field.path] ?? current.value
+    const retained = retainSampleText(current.field, value, current.value)
+    // Even after native Undo has returned to nonempty text, its redo stack can
+    // still contain the refused empty value. End that transient history too.
+    change(retained, current.value)
+    if (retained !== value) controller.current?.replay(retained)
+  }
   function commit(write = true, alreadyFlushed = false) {
     if (write && !alreadyFlushed) controller.current?.flush()
+    if (write) restoreEmpty()
     // Changed Reset finishes without publishing the old native document. Old
     // callbacks are invalid before selection/group completion can re-enter us.
     activeRef.current = null
@@ -142,6 +161,7 @@ export function SimSampleFrame({
     const bridge: SimFrameBridge = {
       generation,
       sessionId: "",
+      sampleIdentity,
       acceptedParentRevision: 0,
       lastReplaceRevision: 0,
       appliedRevision: 0,
@@ -152,7 +172,7 @@ export function SimSampleFrame({
       fields,
       targets: targets.map((target) => ({
         ...target,
-        label: target.tag,
+        label: "Container",
         path: target.loc,
       })),
       editorSessionId: () => activeRef.current?.id ?? null,
@@ -172,7 +192,7 @@ export function SimSampleFrame({
         )
           return false
         if (
-          Object.keys(input.values).length > 10 ||
+          Object.keys(input.values).length > fields.length ||
           Object.entries(input.values).some(
             ([path, value]) =>
               !fields.some(
@@ -228,6 +248,7 @@ export function SimSampleFrame({
         if (!bridge.current()) return false
         const value = controller.current?.flush()
         if (value?.composing) return false
+        restoreEmpty()
         callbacks.current?.groupEnd()
         return true
       },
@@ -264,7 +285,9 @@ export function SimSampleFrame({
     }
     const history = (event: KeyboardEvent | InputEvent) => {
       const intent = historyIntent(event)
-      if (!intent || modeRef.current !== "edit" || !bridge.flush()) return
+      if (!intent || modeRef.current !== "edit") return
+      if (controller.current?.flush()?.composing) return
+      callbacks.current?.groupEnd()
       event.preventDefault()
       event.stopImmediatePropagation()
       callbacks.current?.history(intent)
@@ -293,7 +316,7 @@ export function SimSampleFrame({
       bridgeRef.current = null
       callbacks.current = null
     }
-  }, [fieldsKey, targets])
+  }, [fieldsKey, sampleIdentity, targets])
 
   // Acknowledge replacement only after React has committed its projected DOM.
   useLayoutEffect(() => {
@@ -308,12 +331,23 @@ export function SimSampleFrame({
 
   const projected = projectSamples(seed, values)
   const entries = flattenBlockContent(projected)
+  if (targets.some((target) => target.tag === "PageHeading")) entries.push({ path: "page.heading", fieldLabel: "Page heading", kind: "richText", text: outline.pageHeading ?? "" })
+  if (targets.some((target) => target.tag === "Buttons")) entries.push({ path: "items", fieldLabel: "Buttons", kind: "text", text: "" })
   // The active native field keeps its existing render seed until it finishes.
-  const renderedBlock = projectSamples(
+  const editedBlock = projectSamples(
     projected,
     active ? { [active.field.path]: active.value } : {}
   )
-  function intercept(path: string, rendered: ReactNode) {
+  function intercept(path: string, rendered: ReactNode, kind?: string) {
+    if (path === "page.heading" && isValidElement<Record<string, unknown>>(rendered)) {
+      return cloneElement(rendered, {
+        "data-sim-field": path,
+        "aria-description": context.locale === "fr" ? "En lecture seule" : "Read only",
+      })
+    }
+    // Images are selectable parts, but never editable sample text.
+    if (kind === "image" && isValidElement<Record<string, unknown>>(rendered))
+      return cloneElement(rendered, { "data-sim-field": canonicalSamplePath(path) })
     const field = fields.find(
       (field) => field.path === canonicalSamplePath(path)
     )
@@ -334,9 +368,10 @@ export function SimSampleFrame({
           fieldPath={field.path}
           label={field.path}
           initialPoint={active.point}
+          isEmptyRequired={(value) => retainSampleText(field, value, active.value) !== value}
           className={
             block
-              ? "prose max-w-none prose-neutral dark:prose-invert"
+              ? RICH_TEXT_PROSE_CLASSES
               : undefined
           }
           simulator={{
@@ -427,22 +462,32 @@ export function SimSampleFrame({
   }
   const ctx: BlockRenderContext = {
     ...context,
+    previewLinklessButtons: true,
     previewRichText: ({ fieldPath, rendered }) =>
       intercept(fieldPath, rendered),
-    previewField: ({ fieldPath, rendered }) => intercept(fieldPath, rendered),
+    previewField: ({ fieldPath, kind, rendered }) => intercept(fieldPath, rendered, kind),
   }
   return (
     <>
+      <style>{`
+        [data-public-simulator] [data-sim-field="page.heading"] { cursor: default; user-select: none; }
+        html[data-sim-mode="preview"] [data-public-simulator],
+        html[data-sim-mode="preview"] [data-public-simulator] * { cursor: default; }
+        html[data-sim-mode="preview"] [data-public-simulator] a,
+        html[data-sim-mode="preview"] [data-public-simulator] a *,
+        html[data-sim-mode="preview"] [data-public-simulator] button,
+        html[data-sim-mode="preview"] [data-public-simulator] button * { cursor: pointer; }
+      `}</style>
       <style data-sim-typography="">{simulatorTypographyStyles(typography)}</style>
       <PublicSurface data-public-simulator="" data-block-preview-root="">
         <BlockList
-          blocks={[renderedBlock]}
+          blocks={[editedBlock]}
           ctx={ctx}
           outline={outline}
           registry={BLOCK_SIM_COMPONENTS}
         />
       </PublicSurface>
-      <BlockTargetLayer entries={entries} targets={targets} typographyRevision={JSON.stringify(typography)} />
+      <BlockTargetLayer entries={entries} targets={targets} screenSizes={screenSizes} typographyRevision={JSON.stringify(typography)} />
       <SimSizeReporter />
     </>
   )

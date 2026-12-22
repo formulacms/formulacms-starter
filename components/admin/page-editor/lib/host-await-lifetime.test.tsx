@@ -1,4 +1,3 @@
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 import type { ReactNode } from "react"
 import type { AdminAiTranslationHostProps } from "@/components/admin/contributions/ai-translation"
 import type { AdminPageHistoryHostProps } from "@/components/admin/contributions/history"
@@ -14,6 +13,16 @@ import {
 } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
+
+// Trash, Archive and Unpublish read the page's live menus first (B230/B225/B251).
+async function noMenusQuery(reference?: unknown): Promise<unknown> {
+  return getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+    ? { slugs: [], truncated: false }
+    : (getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers" ||
+          getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants")
+      ? { pages: [], more: 0 }
+      : []
+}
 import { beforeEach, afterEach, expect, test, vi } from "vitest"
 import { toast } from "sonner"
 import { readRecoveryDraft, writeRecoveryDraft } from "../lib/recovery"
@@ -134,7 +143,7 @@ vi.mock(
   }
 )
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation:
@@ -287,7 +296,6 @@ function page(): Page {
     createdAt: 100,
     updatedAt: 100,
     content: { en: { title: "About", blocks: [] } },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -341,7 +349,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.settings = null
   mocks.fields = null
-  mocks.convex.query.mockReset().mockResolvedValue([])
+  mocks.convex.query.mockReset().mockImplementation(noMenusQuery)
   mocks.enabledLocales = ["en", "fr"]
   mocks.remedy = null
   mocks.lock = { status: "available" }
@@ -358,13 +366,10 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-function mount(copyFields = false) {
+function mount() {
   const publicationState = publication()
   const source = {
     ...page(),
-    // `featured` is a shared descriptor field; the category moved into each
-    // language (ADR-0037 amendment, 2026-11-17).
-    ...(copyFields ? { pageType: "post", featured: true } : {}),
     content: {
       en: { title: "About", blocks: [] },
       fr: { title: "À propos", blocks: [] },
@@ -434,7 +439,12 @@ test.each(
           ? copyTarget()
           : []
       )
-    const view = mount(site === "conflict")
+    const view = mount()
+    // An edit the conflict copy carries to the new page.
+    if (site === "conflict")
+      act(() => {
+        mocks.fields!.onLocalizedChange({ metaDescription: "Carried" })
+      })
     const mutation = deferred<unknown>()
     const names = {
       claim: "cms/pages:acquirePageEditorLock",
@@ -509,9 +519,6 @@ test.each(
         ([name]) => name === "cms/publication:saveEditorDraft"
       )?.[1]
       expect(copied).toMatchObject({ pageId: "new-page" })
-      expect(JSON.parse(copied.shared.sharedFieldsJson)).toMatchObject({
-        featured: true,
-      })
       expect(
         mocks.mutation.mock.calls.filter(
           ([name]) => name === "cms/pages:create"
@@ -537,7 +544,7 @@ test.each([
       isMine: site === "release",
       lock: { name: "Other", lastActiveAt: 100 },
     }
-  const view = mount(site === "conflict")
+  const view = mount()
   if (site === "conflict")
     await act(async () => {
       await mocks.hookArgs!.onSaveConflict()
@@ -629,7 +636,8 @@ test.each(["force", "retained", "delete", "conflict"] as const)(
           name: site === "force" ? "Take over" : /Delete.*draft/i,
         })
       )
-    expect(mocks.confirm).toHaveBeenCalledOnce()
+    // Trash reads the page's live menus before it asks (B230).
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
     switchLocale("fr")
     switchLocale("en")
     await act(async () => {
@@ -739,194 +747,6 @@ test.each(["pull", "push", "participant"] as const)(
   }
 )
 
-test.runIf(isActiveContentType("post")).each(["en", "fr"] as const)(
-  "conflict copy writes only target descriptor fields and tokens (locale=%s)",
-  async (locale) => {
-    const view = mount(true)
-    if (locale === "fr") switchLocale(locale)
-    // Exercise the generic localized-bag seam with a declared post field.
-    // Author-only extras cannot be copied: the host explicitly refuses authors.
-    act(() => {
-      mocks.fields!.onLocalizedChange({ metaDescription: `Copy ${locale}` })
-    })
-    const originalPublication = structuredClone(view.publicationState)
-    const originalDraft = structuredClone(view.source)
-    const targetPublication = {
-      authority: "snapshot_active" as const,
-      lifecycleGeneration: 11,
-      sharedDraftGeneration: 12,
-      locales: [
-        {
-          locale,
-          draftGeneration: 13,
-          publicGeneration: 0,
-          releaseGeneration: 0,
-        },
-      ],
-    }
-    mocks.convex.query.mockResolvedValue({
-      page: {
-        ...view.source,
-        _id: "new-page",
-        slug: "copy-allocated-2",
-        localizedSlugs: { [locale]: "copy-allocated-2" },
-      },
-      hasStaging: true,
-      publication: targetPublication,
-    })
-    mocks.mutation.mockImplementation(async (name: string) =>
-      name === "cms/pages:create"
-        ? "new-page"
-        : { updatedAt: 102, draftGeneration: 14, sharedDraftGeneration: 13 }
-    )
-    await act(async () => {
-      await mocks.hookArgs!.onSaveConflict()
-    })
-    const writes = mocks.mutation.mock.calls.filter(([name]) =>
-      [
-        "cms/publication:saveEditorDraft",
-        "cms/publication:saveLocaleDraft",
-        "cms/publication:saveSharedDraft",
-      ].includes(name)
-    )
-    expect(writes.filter(([, args]) => args.pageId === pageId)).toEqual([])
-    expect(view.publicationState).toEqual(originalPublication)
-    expect(view.source).toEqual(originalDraft)
-    expect(writes).toHaveLength(1)
-    const [name, args] = writes[0]!
-    expect(args.pageId).toBe("new-page")
-    expect(name).toBe("cms/publication:saveEditorDraft")
-    expect(
-      mocks.convex.query.mock.calls
-        .map(([reference, queryArgs]) => [
-          getFunctionName(reference as never),
-          queryArgs,
-        ])
-        .filter(([name]) => name === "cms/pages:getForEdit")
-    ).toEqual([["cms/pages:getForEdit", { id: "new-page" }]])
-    expect(args).toMatchObject({
-      expectedLifecycleGeneration: 11,
-      shared: { expectedGeneration: 12 },
-      localized: {
-        locale,
-        slug: "copy-allocated-2",
-        expectedGeneration: 13,
-        draft: {
-          pageType: "post",
-          localized: { metaDescription: `Copy ${locale}` },
-          blocks: [],
-        },
-      },
-    })
-    expect(JSON.parse(args.shared.sharedFieldsJson)).toMatchObject({
-      featured: true,
-    })
-    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
-      "Recovered draft saved as a new page"
-    )
-    expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/admin/pages/new-page")
-    view.unmount()
-  }
-)
-
-test.each(["query", "missing", "write"] as const)(
-  "snapshot conflict-copy carry-over stays best-effort on %s failure",
-  async (failure) => {
-    const view = mount(true)
-    const original = structuredClone(view.publicationState)
-    if (failure === "query")
-      mocks.convex.query.mockRejectedValue(new Error("Target read refused"))
-    else
-      mocks.convex.query.mockResolvedValue(
-        failure === "missing" ? null : copyTarget()
-      )
-    mocks.mutation.mockImplementation(async (name: string) => {
-      if (name === "cms/publication:saveEditorDraft")
-        throw new Error("Target write refused")
-      return name === "cms/pages:create" ? "new-page" : { updatedAt: 101 }
-    })
-    await act(async () => {
-      await mocks.hookArgs!.onSaveConflict()
-    })
-    expect(
-      mocks.mutation.mock.calls.filter(([name]) => name === "cms/pages:create")
-    ).toHaveLength(1)
-    const writes = mocks.mutation.mock.calls.filter(
-      ([name]) => name === "cms/publication:saveEditorDraft"
-    )
-    expect(writes).toHaveLength(failure === "write" ? 1 : 0)
-    for (const [, args] of writes) expect(args.pageId).toBe("new-page")
-    expect(view.publicationState).toEqual(original)
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
-      "Recovered draft saved as a new page"
-    )
-    expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/admin/pages/new-page")
-    view.unmount()
-  }
-)
-
-test.each(["query", "write"] as const)(
-  "snapshot conflict copy keeps submitted target and ignores stale %s completion",
-  async (boundary) => {
-    const view = mount(true)
-    const original = structuredClone(view.publicationState)
-    const pendingTarget = deferred<unknown>()
-    const pendingWrite = deferred<unknown>()
-    mocks.convex.query.mockImplementation(() =>
-      boundary === "query"
-        ? pendingTarget.promise
-        : Promise.resolve(copyTarget())
-    )
-    mocks.mutation.mockImplementation((name: string) => {
-      if (name === "cms/publication:saveEditorDraft") {
-        return boundary === "write"
-          ? pendingWrite.promise
-          : Promise.resolve({ updatedAt: 102, sharedDraftGeneration: 13 })
-      }
-      return Promise.resolve(name === "cms/pages:create" ? "new-page" : {})
-    })
-    let pending!: Promise<void>
-    act(() => {
-      pending = mocks.hookArgs!.onSaveConflict()
-    })
-    await waitFor(() => {
-      if (boundary === "query")
-        expect(
-          mocks.convex.query.mock.calls.filter(
-            ([reference]) =>
-              getFunctionName(reference as never) === "cms/pages:getForEdit"
-          )
-        ).toHaveLength(1)
-      else
-        expect(
-          mocks.mutation.mock.calls.some(
-            ([name]) => name === "cms/publication:saveEditorDraft"
-          )
-        ).toBe(true)
-    })
-    switchLocale("fr")
-    await act(async () => {
-      pendingTarget.resolve(copyTarget())
-      pendingWrite.resolve({ updatedAt: 102, sharedDraftGeneration: 13 })
-      await pending
-    })
-    const writes = mocks.mutation.mock.calls.filter(
-      ([name]) => name === "cms/publication:saveEditorDraft"
-    )
-    expect(writes).toHaveLength(1)
-    expect(writes[0]![1]).toMatchObject({
-      pageId: "new-page",
-      expectedLifecycleGeneration: 11,
-      shared: { expectedGeneration: 12 },
-    })
-    expect(writes[0]![1].localized).toBeUndefined()
-    expect(view.publicationState).toEqual(original)
-    expectSilent()
-    view.unmount()
-  }
-)
-
 // fad4bec8: the delete reads the lifecycle at submission, after the
 // confirmation. E1: the value it reads is this tab's own base, which a
 // transition made by this tab while the dialog was open has advanced.
@@ -949,14 +769,15 @@ test("review snapshot delete uses the lifecycle this tab's own transition set du
   })
   const panel = settings()
   act(() => panel.onDelete?.())
-  expect(mocks.confirm).toHaveBeenCalledOnce()
+  // Trash reads the page's live menus before it asks (B230).
+  await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
   await act(async () => {
     panel.onArchive?.()
   })
-  expect(mocks.confirm).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(2))
   expect(mocks.confirm).toHaveBeenNthCalledWith(
     2,
-    expect.objectContaining({ title: "Archive this page?" })
+    expect.objectContaining({ title: expect.stringMatching(/^Archive “.+”\?$/) })
   )
   await waitFor(() =>
     expect(
@@ -998,7 +819,8 @@ test("review snapshot delete keeps the lifecycle this tab loaded when a refresh 
   })
   const panel = settings()
   act(() => panel.onDelete?.())
-  expect(mocks.confirm).toHaveBeenCalledOnce()
+  // Trash reads the page's live menus before it asks (B230).
+  await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
   view.rerender(
     <PageEditor
       page={view.source}

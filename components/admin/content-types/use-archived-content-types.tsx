@@ -26,6 +26,22 @@ export function useArchivedContentTypes(): ArchivedContentTypesState {
     : { status: "ready", archived }
 }
 
+/**
+ * Whether `type` is the last active content type that is not archived; after
+ * archiving it, no content type can create new pages.
+ */
+export function isLastActiveContentType(
+  type: string,
+  archived: ReadonlySet<string>,
+  active: readonly string[] = CONTENT_TYPES
+): boolean {
+  return (
+    active.includes(type) &&
+    !archived.has(type) &&
+    active.every((other) => other === type || archived.has(other))
+  )
+}
+
 function ArchivedContentTypesUnavailable() {
   const t = useTranslations("editor.contentTypeAvailability")
 

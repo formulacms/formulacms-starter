@@ -21,7 +21,11 @@ export function normalizePreviewInlineDocument(
     ...(index ? [{ type: "hardBreak" }, { type: "hardBreak" }] : []),
     ...(block.content ?? []),
   ])
-  const value = { type: "doc", content: [{ type: "paragraph", content }] }
+  const h1 = contract === "title" && document.content?.length === 1 &&
+    document.content[0].type === "heading" && document.content[0].attrs?.level === 1
+  const value = { type: "doc", content: [h1
+    ? { type: "heading", attrs: { level: 1 }, content }
+    : { type: "paragraph", content }] }
   if (contract !== "title") return value
   const shaped = toFieldShape(
     resolvedContract ?? resolveFieldContract("title"),

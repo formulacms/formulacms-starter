@@ -91,8 +91,23 @@ test.each([
   "https://10.0.0.1",
   "https://user:pass@example.com",
   "ftp://example.com",
+  // B664: no "//" after the scheme.
+  "https:evil.com/x", "HTTPS:evil.com/x", "http:evil.com", "https:/..//evil.com", "http:/x",
 ])("uses the authoritative URL guard: %s", (url) => {
   expect(targetError({ type: "external", url })).toBe("url")
+})
+
+test.each(["https://example.com", "HTTPS://example.com/a", "mailto:owner@example.com", "tel:+15145550123"])(
+  "B664 keeps a well-formed address valid, shared and French: %s", (url) => {
+    expect(targetError({ type: "external", url })).toBeUndefined()
+    expect(targetError({ type: "external", url: "https://example.com", localizedUrls: { fr: url } })).toBeUndefined()
+  }
+)
+
+test("B664 refuses a French address with no // after the scheme", () => {
+  expect(targetError({
+    type: "external", url: "https://example.com", localizedUrls: { fr: "https:evil.com/x" },
+  })).toBe("url")
 })
 
 test("accepts public HTTP(S) and refuses a Page intent retaining an old URL", () => {
@@ -122,7 +137,7 @@ test.each(["main", "footer"])(
       {
         id: "list",
         kind: "dynamicList",
-        source: { pageType: "post", limit: 3 },
+        source: { pageType: "page", limit: 3 },
         seeAll: { label: "All", target: { type: "external", url: "/bad" } },
       },
       {
@@ -206,7 +221,7 @@ test("copy overwrite detection includes text in both regions but ignores structu
             {
               id: "list",
               kind: "dynamicList",
-              source: { pageType: "post", limit: 3 },
+              source: { pageType: "page", limit: 3 },
               seeAll: {
                 label: "All",
                 target: { type: "external", url: "https://example.com" },
@@ -233,7 +248,7 @@ test("public empty-list projection preserves input and drops all-hidden panels i
           id: "list",
           kind: "dynamicList" as const,
           heading: "Hidden",
-          source: { pageType: "post" as const, limit: 3 },
+          source: { pageType: "page" as const, limit: 3 },
         },
       ],
     },

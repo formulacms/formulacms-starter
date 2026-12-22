@@ -25,7 +25,7 @@ import {
   type MenuCardsBySource,
 } from "@/convex/lib/menu"
 import { cn } from "@/lib/utils"
-import { MenuIcon } from "@/components/menu-icons"
+import { MenuLabel } from "@/components/menu-icons"
 
 const columnClass = {
   1: "grid-cols-1",
@@ -164,11 +164,8 @@ function FooterSection({
               target={link.target}
               className="flex items-start gap-2 text-body text-on-surface-muted hover:text-on-surface"
             >
-              {link.icon && (
-                <MenuIcon name={link.icon} className="mt-0.5 size-4 shrink-0" />
-              )}
               <span>
-                {link.label}
+                <MenuLabel item={link} />{" "}
                 {link.description && (
                   <span className="block text-caption">{link.description}</span>
                 )}
@@ -225,7 +222,7 @@ export function Footer({
 
   return (
     <footer className="border-t border-border bg-surface-2">
-      <div className="mx-auto max-w-content px-gutter py-section">
+      <div className="mx-auto max-w-content px-6 py-section">
         <div className="grid grid-cols-1 gap-section md:grid-cols-2 lg:grid-cols-3">
           {/* Brand + contact column */}
           <div className="flex flex-col gap-stack">
@@ -285,16 +282,16 @@ export function Footer({
               aria-label={messages.footerNavigation}
               className="flex flex-col gap-stack lg:col-span-2"
             >
-              <ul className="grid gap-gutter md:grid-cols-2">
+              <ul className="grid gap-6 md:grid-cols-2">
                 {navItems.map((item) => {
                   return (
-                    <li key={item.id} className="space-y-gutter">
+                    <li key={item.id} className="space-y-6">
                       {item.target ? (
                         <FooterTargetLink
                           target={item.target}
                           className="text-body font-semibold text-on-surface hover:text-brand"
                         >
-                          {item.label}
+                          <MenuLabel item={item} />
                         </FooterTargetLink>
                       ) : (
                         <h2 className="text-body font-semibold text-on-surface hover:text-brand">
@@ -303,10 +300,10 @@ export function Footer({
                       )}
                       {item.panel && (
                         <>
-                          <div className="grid gap-gutter sm:grid-cols-2">
+                          <div className="grid gap-6 sm:grid-cols-2">
                             {isColumnPanel(item.panel) ? (
                               <div
-                                className={`col-span-full grid gap-gutter ${columnClass[(item.panel.columns.length || 1) as 1 | 2 | 3 | 4]}`}
+                                className={`col-span-full grid gap-6 ${columnClass[(item.panel.columns.length || 1) as 1 | 2 | 3 | 4]}`}
                               >
                                 {item.panel.columns.map((column) => (
                                   <div key={column.id}>
@@ -331,7 +328,7 @@ export function Footer({
                             )}
                           </div>
                           {item.panel.footer && (
-                            <div className="grid gap-gutter border-t pt-gutter sm:grid-cols-2">
+                            <div className="grid gap-6 border-t pt-6 sm:grid-cols-2">
                               {item.panel.footer.sections.map((section) => (
                                 <FooterSection
                                   key={section.id}
@@ -351,7 +348,7 @@ export function Footer({
           )}
         </div>
 
-        <Separator className="my-gutter" />
+        <Separator className="my-6" />
 
         {/* Bottom bar: copyright + social icons */}
         <div className="flex flex-col gap-stack md:flex-row md:items-center md:justify-between">
@@ -364,7 +361,7 @@ export function Footer({
           </span>
 
           {hasSocial && (
-            <div className="flex flex-wrap items-center gap-gutter text-on-surface-muted">
+            <div className="flex flex-wrap items-center gap-6 text-on-surface-muted">
               {chrome?.socialFacebook && (
                 <a
                   href={chrome.socialFacebook}

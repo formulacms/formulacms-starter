@@ -337,12 +337,6 @@ describe("LocaleSwitcher", () => {
       expect(document.cookie).not.toContain("NEXT_LOCALE")
       cookieWrite.mockRestore()
     })
-
-    test("localePath (used by menus) keeps the default language unprefixed", async () => {
-      const { localePath } = await import("./locale-path")
-      expect(localePath("en", "en", "/about")).toBe("/about")
-      expect(localePath("fr", "en", "/a-propos")).toBe("/fr/a-propos")
-    })
   })
 
   test("speaks the current page's language", () => {

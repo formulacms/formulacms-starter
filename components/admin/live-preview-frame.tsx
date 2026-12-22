@@ -8,12 +8,12 @@ import {
   type ReactNode,
 } from "react"
 import type { Editor } from "@tiptap/core"
-import { Toolbar, type PreviewToolbarInfo } from "./rich-text-editor"
+import { Toolbar, useRichTextHistoryAction, type PreviewToolbarInfo } from "./rich-text-editor"
 import { usePhoneViewport } from "./use-phone-viewport"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
 import { useTheme } from "next-themes"
 import { useTranslations } from "next-intl"
-import { ExternalLink, Monitor, Smartphone, Tablet } from "lucide-react"
+import { Monitor, Smartphone, Tablet } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { Block } from "@/convex/lib/blocks"
 import type {
@@ -45,8 +45,6 @@ export type PageLivePreviewProps = {
   /** Unsaved descriptor field values; the frame shows them live. */
   sharedFieldValues?: Record<string, unknown>
   localizedFieldValues?: Record<string, unknown>
-  /** Unsaved Post author selection, lead author first. */
-  authorIds?: string[]
   locale: string
   defaultLocale: string
   pageId?: string
@@ -69,7 +67,6 @@ export type PageLivePreviewProps = {
   onActiveEditChange?(commit: PreviewInlineEditCommit | null): void
   onActiveEditConflict?(): void
   onSave(): void
-  onOpenSavedPreview(): void
   /** Extra control at the right end of the toolbar (the editor's "Hide preview"). */
   toolbarEnd?: ReactNode
 }
@@ -92,9 +89,6 @@ export function LivePreviewFrame(props: PageLivePreviewProps) {
           <div className="@container flex">{props.toolbarEnd}</div>
         )}
         <p role="status">{t("frameUnsupported")}</p>
-        <button type="button" onClick={props.onOpenSavedPreview}>
-          {t("saved")}
-        </button>
       </div>
     )
   return (
@@ -156,6 +150,7 @@ function BoundLivePreviewFrame(
   }
 ) {
   const t = useTranslations("editor.livePreview")
+  const historyAction = useRichTextHistoryAction()
   const { resolvedTheme } = useTheme()
   const [sessionId] = useState(() => crypto.randomUUID())
   const [pickedViewport, setViewport] = useState<keyof typeof VIEWPORTS | null>(null)
@@ -203,13 +198,13 @@ function BoundLivePreviewFrame(
     blocks: props.blocks,
     sharedFields: props.sharedFieldValues,
     localizedFields: props.localizedFieldValues,
-    authorIds: props.authorIds,
     contentEpoch: props.contentEpoch ?? 0,
     selectedBlockId: props.selectedBlockId,
     // Editing in the preview is always on, except while the editor blocks
     // it (a recovered draft waits, a repeated conflict, a lock) or the
     // preview needs a reload.
     inlineEditingEnabled: !props.inlineEditingBlocked && status !== "updated",
+    historyActionsPending: historyAction.disabled,
     mode: resolvedTheme === "dark" ? "dark" : "light",
     ...(props.draftRevision !== undefined && props.getDraftRevision
       ? {
@@ -421,10 +416,6 @@ function BoundLivePreviewFrame(
             <option value="75">75%</option>
             <option value="100">100%</option>
           </select>
-          <button type="button" onClick={props.onOpenSavedPreview}>
-            <ExternalLink className="mr-1 inline size-4" />
-            {t("saved")}
-          </button>
         </div>
         {props.toolbarEnd}
       </div>

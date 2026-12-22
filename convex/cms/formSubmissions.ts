@@ -17,7 +17,7 @@
 
 import { ConvexError, v } from "convex/values"
 import { paginationOptsValidator } from "convex/server"
-import { env, internalMutation, mutation, query, type MutationCtx } from "../_generated/server"
+import { env, mutation, query, type MutationCtx } from "../_generated/server"
 import type { Doc } from "../_generated/dataModel"
 import { api, internal } from "../_generated/api"
 import { eraseContactEmailEvents, getEmailSendBlockReason, queueFormulaCmsEmail } from "../email"
@@ -505,56 +505,5 @@ export const getCounts = query({
       unread: unreadRows.length,
       failed: failedRows.length,
     }
-  },
-})
-
-// ─── Retention ──────────────────────────────────────────────────────────────
-
-/**
- * 180 days in milliseconds.
- *
- * Longer than the 90-day window on `aiAuditLog` and `webhookDeliveries`
- * because these rows are business correspondence, not telemetry — an operator
- * may legitimately want to look back further than a quarter. Still bounded:
- * this was the only growing table in the schema with no policy at all, and the
- * rows carry submitter PII, so keeping them forever is both a storage cost and
- * a data-minimization problem.
- */
-const SUBMISSION_RETENTION_MS = 180 * 24 * 60 * 60 * 1000
-
-/** Rows deleted per transaction — same shape as the other purge crons. */
-const SUBMISSION_PURGE_BATCH = 200
-
-/**
- * Daily cron target: delete submissions past the retention boundary.
- *
- * Mirrors `aiAuditLog.purgeExpired` exactly — a full batch self-continues via
- * the scheduler so a backlog drains without any single mutation growing
- * unbounded, and a short batch is the fixpoint (rows older than the cutoff
- * only ever shrink), so the chain always terminates.
- *
- * No auth: this runs from the scheduler, not a user request.
- */
-export const purgeExpiredSubmissions = internalMutation({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx): Promise<number> => {
-    const cutoff = Date.now() - SUBMISSION_RETENTION_MS
-    const expired = await ctx.db
-      .query("formSubmissions")
-      .withIndex("by_createdAt", (q) => q.lt("createdAt", cutoff))
-      .take(SUBMISSION_PURGE_BATCH)
-    await Promise.all(expired.map(async (row) => {
-      await eraseContactEmailEvents(ctx, row)
-      await ctx.db.delete("formSubmissions", row._id)
-    }))
-    if (expired.length === SUBMISSION_PURGE_BATCH) {
-      await ctx.scheduler.runAfter(
-        0,
-        internal.cms.formSubmissions.purgeExpiredSubmissions,
-        {}
-      )
-    }
-    return expired.length
   },
 })

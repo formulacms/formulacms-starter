@@ -73,3 +73,19 @@ test("C3 narrowed verification reports duplicate and invalid canonical rows", as
     invalidCanonical: { count: 1, slugSamples: ["primary"] },
   })
 })
+
+test("D2 canonical verifier accepts all legacy names and shared uploaded icons without migration", async () => {
+  const { MENU_ICON_NAMES } = await import("./lib/menu")
+  const t = convexTest(schema, modules)
+  await t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(new Blob(["icon"]))
+    await ctx.db.insert("menus", {
+      slug: "primary", updatedAt: 1,
+      nav: [{ id: "media", label: { en: "Media" }, icon: { storageId }, iconPlacement: "right" },
+        ...MENU_ICON_NAMES.map((icon) => ({ id: icon, label: { en: icon }, icon }))],
+    })
+  })
+  expect(await t.query(internal.menuCanonicalCutover.verifyNarrowed, {})).toMatchObject({
+    ok: true, rowCount: 1, invalidCanonical: { count: 0, slugSamples: [] },
+  })
+})

@@ -68,7 +68,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: (reference: unknown) => {
     mocks.actionNames.push(getFunctionName(reference as never))
     return vi.fn()
@@ -199,9 +199,10 @@ const pageId = "page-1" as Id<"pages">
 function bodyBlock(id: string, body: string): Block {
   return {
     id,
-    type: "rich-text-body",
+    type: "rich-text",
     enabled: true,
-    primary: { body },
+    // Owner 2026-12-06: isolate the language warning with complete copy.
+    primary: { heading: headingDoc(body), body: JSON.stringify(buildPMDocForContract(body, { contract: "full" })) },
   } as Block
 }
 
@@ -225,7 +226,6 @@ function localizedPage(): Page {
         blocks: [bodyBlock("block-fr", "Corps Français")],
       },
     },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -399,7 +399,7 @@ describe("PageEditor all-off admin profile", () => {
           code: "archived_relation_target",
           severity: "blocker",
           message: '"Dr. Ada" isn\'t published in FR.',
-          field: "authorIds[0]",
+          field: "people[0]",
           locales: ["fr"],
         },
       ],

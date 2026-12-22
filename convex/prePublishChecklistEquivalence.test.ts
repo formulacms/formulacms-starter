@@ -194,12 +194,18 @@ const legacyAddress = (item: PrePublishChecklistItem): PrePublishChecklistItem =
 // blocker's message names its field. Everything else stays compared exactly.
 const b281AltTextWarning = (item: PrePublishChecklistItem): PrePublishChecklistItem =>
   item.code === "missing_image_alt_text" ? { ...item, severity: "warning" } : item
-const b281ImageMessageNamesField = (item: PrePublishChecklistItem): PrePublishChecklistItem =>
+// Required-fields unit (PR A): the grey placeholder image is a warning, never a
+// blocker. The old image blocker becomes the `placeholder_image` warning with
+// the same field and params; its message names the field.
+const placeholderImageIsAWarning = (item: PrePublishChecklistItem): PrePublishChecklistItem =>
   item.code === "missing_required_block_field" && item.params?.variant === "image"
-    ? { ...item, message: item.message.replace(/\.$/, ` in ${item.params.fieldName}.`) }
+    ? {
+        ...item, code: "placeholder_image", severity: "warning",
+        message: `${item.locales![0].toUpperCase()} ${item.params.blockType} still shows the grey placeholder image in ${item.params.fieldName}.`,
+      }
     : item
 const legacyExpected = (item: PrePublishChecklistItem) =>
-  b281ImageMessageNamesField(b281AltTextWarning(legacyAddress(item)))
+  placeholderImageIsAWarning(b281AltTextWarning(legacyAddress(item)))
 // The checklist normalizes reference ids before reading them (#245).
 const fakeDb = <T,>(get: T) => ({ get, normalizeId: (_table: string, id: string) => id })
 
@@ -213,6 +219,7 @@ async function compare(block: Block, locale = "en") {
   const actual = await buildPrePublishChecklistWithReferences(ctx, pageFor([block], locale), { defaultLocale: locale, enabledLocales: [locale] })
   const current = [...actual.blockers, ...actual.warnings].filter((item) => item.field?.startsWith(`content.${locale}.blocks.`) && (
     item.code === "missing_required_block_field" || item.code === "missing_image_alt_text" ||
+    item.code === "placeholder_image" ||
     (item.code === "broken_internal_link" && item.params?.variant === "missing_link_target")
   ))
   expect(get.mock.calls.map(([, id]) => id).sort()).toEqual([...references.keys()].sort())
@@ -235,14 +242,15 @@ const nestedRow = group({
 const filledRow = { body: heading, photo: { url: "/real.png", alt: "Real image" }, related: { pageId: "pages:reference" }, caption: "Read", destination: { type: "external", url: "/read" } }
 const enabledRow = group({ enabled: boolean({ default: true }), caption: text() })
 const enabledOuterRow = group({ enabled: boolean({ default: true }), caption: text(), rows: list(enabledRow) })
+// Owner 2026-12-06: omitted parts, both sides of links and one active row are required.
 const cases: Case[] = [
-  { name: "optional ancestor omitted", definition: { primary: optionalGroup }, block: custom(), removed: ["extra.body:text", "extra.photo:image"] },
+  { name: "optional ancestor omitted", definition: { primary: optionalGroup }, block: custom(), removed: ["extra.photo:image"], added: ["extra.photo:image"] },
   { name: "optional ancestor partly filled activates its required children", definition: { primary: optionalGroup }, block: custom({ extra: { body: heading, photo: { url: PLACEHOLDER_IMAGE_URL } } }) },
   { name: "list below min", definition: { primary: group({}), items: list(group({ caption: text() }), { min: 2 }) }, block: custom({}, [{ caption: "One row" }]), added: ["items:text"] },
   { name: "disabled row does not satisfy list minimum", definition: { primary: group({}), items: list(group({ enabled: boolean({ default: true }), caption: text() }), { min: 2 }) }, block: custom({}, [{ enabled: true, caption: "Active" }, { enabled: false, caption: "" }]), removed: ["[1].caption:text"], added: ["items:text"], schemaValid: true },
   { name: "label-only link", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "none" } }), added: ["destination:link_pair"] },
   { name: "destination-only link", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "external", url: "/read" } }), added: ["destination:link_pair"] },
-  { name: "optional empty link pair", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "none" } }) },
+  { name: "optional empty link pair", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "none" } }), added: ["destination:link_pair"] },
   { name: "whitespace-only URL with a label is an empty destination (M5)", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "external", url: "   " } }), added: ["destination:link_pair"] },
   { name: "whitespace-only anchor with a label is an empty destination (M5)", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "anchor", anchor: " " } }), added: ["destination:link_pair"] },
   { name: "required date/datetime empty follows the all-required-fields rule", definition: { primary: group({ date: date(), time: datetime() }) }, block: custom({ date: "", time: " " }), added: ["date:text", "time:text"] },
@@ -250,9 +258,9 @@ const cases: Case[] = [
   { name: "required placeholder image", definition: { primary: group({ photo: image() }) }, block: custom({ photo: { url: PLACEHOLDER_IMAGE_URL } }) },
   { name: "storage-backed image takes precedence over placeholder URL", definition: { primary: group({ photo: image() }) }, block: custom({ photo: { storageId: "storage:real", url: PLACEHOLDER_IMAGE_URL, alt: "Stored" } }) },
   { name: "image alt, missing internal target and reference reads", definition: { primary: group({ photo: image(), target: link(), related: relation({ pageTypes: ["page"] }) }) }, block: custom({ photo: { url: "/real.png", alt: "" }, target: { type: "internal" }, related: { pageId: "pages:reference" } }) },
-  { name: "disabled outer row suppresses required descendants", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: false, caption: "", rows: [{ enabled: true, caption: "" }] }]), removed: ["[0].caption:text", "[0].rows[0].caption:text"], schemaValid: true },
-  { name: "disabled inner row suppresses its empty required caption", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: true, caption: "Outer", rows: [{ enabled: false, caption: "" }] }]), removed: ["[0].rows[0].caption:text"], schemaValid: true },
-  { name: "disabled outer sibling does not hide an enabled empty sibling", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: false, caption: "", rows: [] }, { enabled: true, caption: "", rows: [] }]), removed: ["[0].caption:text"], schemaValid: true },
+  { name: "disabled outer row suppresses required descendants", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: false, caption: "", rows: [{ enabled: true, caption: "" }] }]), removed: ["[0].caption:text", "[0].rows[0].caption:text"], added: ["items:text"], schemaValid: true },
+  { name: "disabled inner row suppresses its empty required caption", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: true, caption: "Outer", rows: [{ enabled: false, caption: "" }] }]), removed: ["[0].rows[0].caption:text"], added: ["[0].rows:text"], schemaValid: true },
+  { name: "disabled outer sibling does not hide an enabled empty sibling", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: false, caption: "", rows: [] }, { enabled: true, caption: "", rows: [] }]), removed: ["[0].caption:text"], added: ["[1].rows:text"], schemaValid: true },
   { name: "disabled inner sibling does not hide an enabled empty sibling", definition: { primary: group({}), items: list(enabledOuterRow) }, block: custom({}, [{ enabled: true, caption: "Outer", rows: [{ enabled: false, caption: "" }, { enabled: true, caption: "" }] }]), removed: ["[0].rows[0].caption:text"], schemaValid: true },
   { name: "two list levels with group/image/link/relation rows", definition: { primary: group({}), items: list(group({ rows: list(nestedRow) })) }, block: custom({}, [{ rows: [filledRow, { ...filledRow, body: EMPTY_PM_DOC, photo: { url: PLACEHOLDER_IMAGE_URL }, related: {}, destination: { type: "none" } }] }]), added: ["[0].rows[1].destination:link_pair"] },
 ]
@@ -280,8 +288,10 @@ describe("P5 legacy/shared checklist equivalence table", () => {
     expect(result.removed.map(signature).sort()).toEqual(removed.sort())
     expect(result.added.map(signature).sort()).toEqual(added.sort())
     for (const item of result.current) {
-      expect(item.code).toMatch(/^(missing_required_block_field|missing_image_alt_text|broken_internal_link)$/)
-      expect(item.severity).toBe(item.code === "missing_image_alt_text" ? "warning" : "blocker")
+      expect(item.code).toMatch(/^(missing_required_block_field|missing_image_alt_text|placeholder_image|broken_internal_link)$/)
+      expect(item.severity).toBe(
+        item.code === "missing_image_alt_text" || item.code === "placeholder_image" ? "warning" : "blocker"
+      )
       expect(item.locales).toEqual(["en"])
       if (item.code === "missing_required_block_field") expect(item.params).toMatchObject({ blockType: block.type, blockId: block.id, fieldName: expect.any(String) })
     }
@@ -292,7 +302,7 @@ describe("P5 legacy/shared checklist equivalence table", () => {
     await t.withIdentity(owner).mutation(api.cms.settings.bootstrapInstallation, { siteName: "P5 setup", timezone: "UTC", defaultLocale: "en" })
     const config = await t.query(api.cms.settings.getSiteConfig, {})
     const home = await t.query(api.cms.pages.getPublicPageById, { id: config.homePageId!, locale: "en", languageVersion: config.languageVersion })
-    if (!home || home.pageType !== "landing-page" || !home.content.en) throw new Error("Missing setup Home")
+    if (!home || home.pageType !== "page" || !home.content.en) throw new Error("Missing setup Home")
     expect(home.content.en.blocks).toEqual([])
     for (const block of home.content.en.blocks) {
       const result = await compare(block)
@@ -336,7 +346,7 @@ test.each(["en", "fr"])("%s nested list addresses use canonical bytes and resolv
   }
   for (const gap of blockFieldGaps(definition, block)) {
     const field = fieldPath(locale, block, gap.path)
-    const target = resolveChecklistTarget({ code: "missing_required_block_field", severity: "blocker", message: "", field, locales: [locale], params: { blockType: block.type, blockId: block.id } }, (key) => key, locale, "Field")
+    const target = resolveChecklistTarget({ code: "missing_required_block_field", severity: "blocker", message: "", field, locales: [locale], params: { blockType: block.type, blockId: block.id } }, (key) => key, "en", locale, "Field")
     expect(target.fieldPath).toBe(parseFieldPath(gap.path).join("."))
     const item = current.find((item) => parseFieldPath(item.field!.slice(`content.${locale}.blocks.${block.type}.`.length)).join(".") === target.fieldPath)!
     expect(item.field).toBe(field)
@@ -389,7 +399,7 @@ describe.each(["en", "fr"])("Fix4 canonical emitted addresses %s", (locale) => {
     for (const spelling of [dotted, bracket, legacy]) {
       expect(parseFieldPath(spelling)).toEqual(dotted.split("."))
       expect(fieldPath(locale, block, spelling)).toBe(literal)
-      const target = resolveChecklistTarget({ ...result.current[0], field: `content.${locale}.blocks.p5-required-block.${spelling}` }, (key) => key, locale, "Field")
+      const target = resolveChecklistTarget({ ...result.current[0], field: `content.${locale}.blocks.p5-required-block.${spelling}` }, (key) => key, "en", locale, "Field")
       expect(target.fieldPath).toBe(dotted)
     }
   })

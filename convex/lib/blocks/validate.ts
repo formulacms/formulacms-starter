@@ -2,12 +2,15 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import {
   preservesTitleAt,
+  preservesStoredValueAt,
   preservesLegacyRichTextAt,
   isLegacyTitleHtml,
   type WriteOptions,
 } from "../richtext/write"
-import { ConvexError } from "convex/values"
-import type { Primitive } from "./primitives"
+import { ConvexError, compareValues } from "convex/values"
+import { validate } from "convex-helpers/validators"
+import { imageField } from "./fields"
+import { isPrimitiveValueEmpty, isUploadedIconValue, type Primitive } from "./primitives"
 import { type Block } from "./index"
 import { walkFieldMap, walkValue } from "./walk"
 import {
@@ -19,6 +22,36 @@ import { toFieldShape, type RemovedRichTextLink } from "../richtext/shape"
 import { validateLegacy, validateStrict } from "../richtext/strict"
 import { convertTransitionTitle } from "../richtext/transitions"
 import { hasUniqueBlockIds, INVALID_BLOCK_IDENTITY_MESSAGE } from "./identity"
+import { isSystemIconName } from "./iconNames"
+import type { QueryCtx } from "../../_generated/server"
+import { iconMediaByStorageId } from "../mediaReferences"
+
+/** Error code of a write that carries an icon name outside the system list. */
+export const ICON_NAME_UNKNOWN = "ICON_NAME_UNKNOWN"
+
+/** An uploaded icon must resolve to a live Media alias with Kind Icon. */
+export const ICON_MEDIA_INVALID = "ICON_MEDIA_INVALID"
+
+/** The write gate accepts names, live uploaded icons, or trusted unchanged values. */
+export async function assertIconValueAcceptable(
+  ctx: QueryCtx,
+  def: Primitive,
+  value: unknown,
+  context: { unchanged: boolean }
+): Promise<void> {
+  if (typeof value === "string" || value === undefined || value === null) {
+    if (isPrimitiveValueEmpty(def, value)) return
+  }
+  if (isSystemIconName(value) || context.unchanged) return
+  // Buttons historically accepted the complete image() shape, without a Media-kind gate.
+  if (def.config.acceptLegacyImages === true && validate(imageField, value)) return
+  if (isUploadedIconValue(value)) {
+    const media = await iconMediaByStorageId(ctx, value.storageId)
+    if (media?.kind === "icon") return
+    throw new ConvexError(ICON_MEDIA_INVALID)
+  }
+  throw new ConvexError(ICON_NAME_UNKNOWN)
+}
 
 /**
  * Write-path rich-text enforcement (ADR-0009).
@@ -223,6 +256,98 @@ export function validateBlocksRichText(
     if (def.items) {
       walkValue(def.items, (block as { items?: unknown }).items, check("items"))
     }
+  }
+}
+
+/** Compare uploaded objects by value while reusing the trusted-source guard. */
+function preservesIconValueAt(
+  preservation: { options: WriteOptions; locale: string },
+  block: Block,
+  path: string,
+  value: unknown
+): boolean {
+  const { options, locale } = preservation
+  if (preservesStoredValueAt(options, locale, block, path, value)) return true
+  if (!isUploadedIconValue(value)) return false
+  const source = options.trustedSource
+  if (!isRecord(source?.content)) return false
+  const content = source.content[source.sourceLocale ?? locale]
+  if (!isRecord(content) || !Array.isArray(content.blocks)) return false
+  let original: unknown = content.blocks.find(
+    (row: unknown) => isRecord(row) && row.id === block.id && row.type === block.type
+  )
+  for (const segment of path.replace(/\[(\d+)\]/g, ".$1").split(".")) {
+    if (!original || typeof original !== "object") return false
+    original = (original as Record<string, unknown>)[segment]
+  }
+  return isUploadedIconValue(original) && compareValues(value, original) === 0 &&
+    preservesStoredValueAt(options, locale, block, path, original)
+}
+
+/**
+ * Write-tier icon check over a set of blocks: the one owner of "may these
+ * blocks be stored with these icon names". Walks `icon()` leaves only and calls
+ * {@link assertIconValueAcceptable}; rich text is not touched (that stays with
+ * {@link validateBlocksRichText}, whose behaviour this does not change). Pass
+ * `preservation` (see {@link storedContentPreservation}) when the writer holds
+ * the stored content, so an unchanged stored value is never refused; without
+ * it every non-empty value is checked in full.
+ */
+export async function validateBlocksIcons(
+  ctx: QueryCtx,
+  blocks: readonly Block[],
+  preservation?: { options: WriteOptions; locale: string }
+): Promise<void> {
+  const leaves: Array<() => Promise<void>> = []
+  for (const block of blocks) {
+    const def = readBlockDefinition(readBlock(block).type)
+    if (!def) continue
+    const check =
+      (root: string) => (leaf: { def: Primitive; value: unknown; path: string }) => {
+        if (leaf.def.kind !== "icon") return
+        const path = leaf.path
+          ? `${root}${leaf.path.startsWith("[") ? "" : "."}${leaf.path}`
+          : root
+        leaves.push(() => assertIconValueAcceptable(ctx, leaf.def, leaf.value, {
+          unchanged:
+            preservation !== undefined &&
+            preservesIconValueAt(preservation, block, path, leaf.value),
+        }))
+      }
+    walkValue(
+      def.primary,
+      (block as { primary?: unknown }).primary,
+      check("primary")
+    )
+    if (def.items) {
+      walkValue(def.items, (block as { items?: unknown }).items, check("items"))
+    }
+  }
+  for (const check of leaves) await check()
+}
+
+/**
+ * The stored working content of one language, as the "unchanged value" source
+ * for the icon write check. `baseline` must come from a
+ * record read inside the current mutation. Without stored content there is no
+ * source, and every non-empty value is checked in full.
+ */
+export function storedContentPreservation(
+  locale: string,
+  baseline: unknown,
+  recordId: string | undefined,
+  version: string | number | undefined
+): { options: WriteOptions; locale: string } | undefined {
+  if (baseline === undefined || baseline === null) return undefined
+  return {
+    locale,
+    options: {
+      trustedSource: {
+        recordId: recordId ?? "stored-base",
+        version: version ?? 0,
+        content: { [locale]: baseline },
+      },
+    },
   }
 }
 

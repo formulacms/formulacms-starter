@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useAction, useMutation, useQueries, useQuery } from "convex/react"
 import type { FunctionArgs, FunctionReturnType } from "convex/server"
 import { ConvexError } from "convex/values"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import Link from "next/link"
 import { GripVertical, Loader2, Plus, Sparkles, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
@@ -156,6 +156,7 @@ function WizardBody({
 }) {
   const t = useTranslations("pages.aiWrite.wizard")
   const displayError = useCaughtError()
+  const adminLocale = useLocale()
   const { active, writeJobs, localTool, ready } = useWritingState()
   // Optional starting briefs: AI-off null and refused reads hide the picker.
   const { presets } = useQueries(open && ready ? PRESETS_REQUEST : NO_PRESETS_REQUEST) as {
@@ -305,7 +306,22 @@ function WizardBody({
       )
         setRefused(true)
       else if (runsElsewhere(error)) setElsewhere(true)
-      else setStartError(displayError(error, t("startFailed")))
+      else if (
+        error instanceof ConvexError &&
+        error.data === "AI_JOB_BLOCK_MODULE_OFF"
+      ) {
+        // The live list no longer offers that block, so its menu cannot show
+        // it: name the section and the block when they are known.
+        const index = rows.findIndex((row) => !blockTypes.some((type) => type === row.type))
+        setStartError(
+          index >= 0
+            ? t("startBlockModuleOffNamed", {
+                index: index + 1,
+                block: adminBlockMetadata(rows[index].type, adminLocale)?.label ?? rows[index].type,
+              })
+            : t("startBlockModuleOff")
+        )
+      } else setStartError(displayError(error, t("startFailed")))
     }
     setStarting(false)
   }
@@ -595,7 +611,7 @@ function OutlineStep({
 }) {
   const t = useTranslations("pages.aiWrite.wizard")
   const tSettings = useTranslations("editor.settings")
-  const metadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="-mx-6 min-h-0 flex-1 space-y-4 overflow-y-auto px-6">
@@ -699,7 +715,7 @@ function OutlineStep({
                 >
                   {blockTypes.map((type) => (
                     <option key={type} value={type}>
-                      {adminBlockMetadata(type, metadata)?.label ?? type}
+                      {adminBlockMetadata(type, adminLocale)?.label ?? type}
                     </option>
                   ))}
                 </select>

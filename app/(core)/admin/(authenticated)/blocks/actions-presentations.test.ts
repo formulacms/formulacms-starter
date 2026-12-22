@@ -26,7 +26,7 @@ vi.mock("@/lib/owner-server", () => ({
   requireInstallationOwner: mocks.requireInstallationOwner,
 }))
 vi.mock("@/convex/lib/blocks", () => ({
-  REGISTERED_BLOCK_TYPES: ["hero-with-image"],
+  REGISTERED_BLOCK_TYPES: ["hero"],
 }))
 vi.mock("./gate", () => ({
   runBlockGate: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("./gate", () => ({
 import { setPresentationArchivedAction } from "./actions"
 
 const request = {
-  type: "hero-with-image",
+  type: "hero",
   presentationId: "centered",
   archived: true,
   expectedCatalogRevision: "current-catalog-revision",
@@ -46,26 +46,26 @@ function catalog(archived: boolean): BlockPresentationCatalog {
   return {
     version: "block-presentations-v1",
     revision: archived ? "archived-revision" : "restored-revision",
-    installedTypes: ["hero-with-image"],
-    contractDigests: { "hero-with-image": "owned-contract" },
+    installedTypes: ["hero"],
+    contractDigests: { "hero": "owned-contract" },
     entries: [
       {
-        type: "hero-with-image",
+        type: "hero",
         id: "default",
         label: "Default",
         state: "active",
         installed: true,
         contractSha256: "owned-contract",
-        rendererSource: "components/blocks/hero-with-image.tsx",
+        rendererSource: "components/blocks/hero.tsx",
       },
       {
-        type: "hero-with-image",
+        type: "hero",
         id: "centered",
         label: "Centered",
         state: archived ? "archived" : "active",
         installed: true,
         contractSha256: "owned-contract",
-        rendererSource: "components/blocks/hero-with-image-centered.tsx",
+        rendererSource: "components/blocks/hero-centered.tsx",
       },
     ],
   }
@@ -103,7 +103,7 @@ test.each([true, false])(
     expect(mocks.query).not.toHaveBeenCalled()
     expect(mocks.revalidate.mock.calls).toEqual([
       ["/admin/blocks"],
-      ["/admin/blocks/hero-with-image"],
+      ["/admin/blocks/hero"],
     ])
     const orderedCalls = [
       mocks.requireAuth,

@@ -12,9 +12,16 @@ export type DefinitionRule =
   | "missing-title"
   | "relation-target"
   | "validator-parity"
-  | "post-only-field"
   | "duplicate-path-prefix"
   | "active-type"
+  | "duplicate-shared-fields"
+  | "duplicate-needs-routing"
+  | "block-labels"
+  | "field-labels"
+  | "markdown-import"
+  | "coverage-path"
+  | "shown-with"
+  | "localized-sample"
 
 export type DefinitionProblem = {
   kind: "content type" | "block"

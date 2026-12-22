@@ -609,7 +609,8 @@ export const getBlockUsageSummary = query({
     // Block-usage report is an owner-only settings surface.
     await requireOperationAccess(ctx)
     if (forRetirement) await assertRetirementAllowed(ctx, type)
-    const [scan, settings, history] = await Promise.all([
+    const [firstUse, scan, settings, history] = await Promise.all([
+      ctx.db.query("blockTypeFirstUses").withIndex("by_type", (q) => q.eq("type", type)).unique(),
       scanLiveBlockUsage(ctx, type, { stopAtFirst: false }),
       ctx.db.query("siteSettings").first(),
       ctx.db
@@ -664,7 +665,7 @@ export const getBlockUsageSummary = query({
     return {
       archived: (settings?.archivedBlockTypes ?? []).includes(type),
       complete: scan.complete,
-      hasHistory: history !== null,
+      hasHistory: history !== null || firstUse !== null,
       pageCount: byPage.size,
       deletedPageCount,
       // An unfinished scan never reports 0.

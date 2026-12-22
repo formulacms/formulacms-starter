@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   unavailablePaths: [] as string[],
   publishedAt: Date.UTC(2026, 9, 8, 14, 23, 45),
 }))
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useQuery: (reference: unknown, args: unknown) => {
     const name = getFunctionName(reference as never)
     if (name === "cms/settings:getSiteConfig") return { defaultLocale: "en" }
@@ -225,13 +225,8 @@ test("French admin copy, dates and refusal stay French while restoring English c
   expect(
     screen.getByText(
       new Intl.DateTimeFormat("fr", {
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric",
-        second: "numeric",
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
+        timeZone: "America/Toronto",
       }).format(mocks.publishedAt)
     )
   ).toBeInTheDocument()
@@ -299,7 +294,7 @@ test.each([
   }
 )
 
-test("history restore keeps the same-type holder suffix hidden for posts", async () => {
+test("history restore keeps the same-type holder suffix hidden for pages", async () => {
   mocks.restore.mockResolvedValue({
     locale: "fr",
     draftGeneration: 4,
@@ -317,8 +312,8 @@ test("history restore keeps the same-type holder suffix hidden for posts", async
           path: "/old",
           holder: {
             pageId: "holder",
-            pageType: "post",
-            title: "Existing post",
+            pageType: "page",
+            title: "Existing page",
           },
         },
       },
@@ -328,7 +323,7 @@ test("history restore keeps the same-type holder suffix hidden for posts", async
     <SnapshotHistoryPanelSlot
       pageId={pageId}
       restoreBlocked
-      pageType="post"
+      pageType="page"
       snapshotRestore={{ locale: "fr" }}
       readSnapshotRestore={() => expectations}
       onRestored={vi.fn()}
@@ -336,8 +331,8 @@ test("history restore keeps the same-type holder suffix hidden for posts", async
   )
   fireEvent.click(screen.getByRole("button", { name: "Restore draft" }))
   await waitFor(() => expect(mocks.success).toHaveBeenCalled())
-  expect(String(mocks.success.mock.calls[0]![0])).toContain("Existing post")
-  expect(String(mocks.success.mock.calls[0]![0])).not.toContain("(Post)")
+  expect(String(mocks.success.mock.calls[0]![0])).toContain("Existing page")
+  expect(String(mocks.success.mock.calls[0]![0])).not.toContain("(Page)")
 })
 
 // Both the migrated wrapper and deferred Sonner consumers share this test double.

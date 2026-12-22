@@ -161,7 +161,9 @@ export function usePageRowActions() {
         return t("toast.releaseReplacement")
       default:
         // Anything else is worded as the editor words it (linked pages that
-        // are not published in this language, and so on).
+        // are not published in this language, and so on). An empty address
+        // refuses Publish as PAGE_PUBLISH_BLOCKED (missing_address), worded
+        // by the checklist copy before this fallback.
         return pageSaveErrorMessage(error, displayError(error, fallback), {
           PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE: tSave(
             "publication.targetLocaleUnavailable"
@@ -170,7 +172,6 @@ export function usePageRowActions() {
             "publication.targetMissing"
           ),
           PUBLICATION_REFERENCE_LIMIT: tSave("publication.referenceLimit"),
-          SLUG_REQUIRED: tSave("slugRequired"),
           PAGE_HOME_LIFECYCLE_REFUSED: tSave("homeArchiveRefused"),
           PUBLICATION_MEDIA_REFERENCE_MISSING: tSave("publication.imageMissing"),
           PUBLICATION_MEDIA_STORAGE_MISSING: tSave("publication.imageMissing"),

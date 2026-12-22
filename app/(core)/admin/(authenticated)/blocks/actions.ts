@@ -1,5 +1,11 @@
 "use server"
 
+import type { AdmissionRefusal, HeadingWarning } from "@/lib/blocks/authoring/admission-feedback"
+import { assertNameUnused } from "@/lib/blocks/authoring/name-reservation"
+import { blockNameAdminMessage, admissionRefusal, withBlockAdmissionResult } from "@/lib/blocks/authoring/write-action"
+
+import { withBlockWriteAction, withBlockWriteTextAction } from "@/lib/blocks/authoring/write-action"
+import { withBlockWrite } from "@/lib/blocks/authoring/write-lock"
 import { revalidatePath } from "next/cache"
 import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
@@ -72,10 +78,17 @@ export async function setBlockArchivedAction({
   await requireAuth("Sign in to manage blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
-  await fetchAuthMutation(api.cms.blockLibrary.setBlockArchived, {
-    type,
-    archived,
-  })
+  await withBlockWriteAction(() =>
+    withBlockWrite(
+      process.cwd(),
+      { block: type, source: "admin:archive" },
+      () =>
+        fetchAuthMutation(api.cms.blockLibrary.setBlockArchived, {
+          type,
+          archived,
+        })
+    )
+  )
   revalidatePath("/admin/blocks")
   revalidatePath(`/admin/blocks/${type}`)
 }
@@ -119,7 +132,7 @@ export async function setStarterShippedAction({
     "Only the installation owner can curate starter Block Types."
   )
   const { setStarterShipped } = await import("@/lib/blocks/starter-ship")
-  await setStarterShipped(type, shipped)
+  await withBlockWriteAction(() => setStarterShipped(type, shipped))
   revalidatePath("/admin/blocks")
   revalidatePath(`/admin/blocks/${type}`)
 }
@@ -130,18 +143,22 @@ export async function renameBlockAction({
 }: {
   type: string
   label: string
-}): Promise<RenamedBlock> {
+}): Promise<RenamedBlock | AdmissionRefusal> {
   await requireAuth("Sign in to edit blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
-  const { renameBlockMetadata } = await loadBlockAuthoring()
+  return withBlockAdmissionResult(async () => {
+    const { renameBlockMetadata } = await loadBlockAuthoring()
 
-  const result = await renameBlockMetadata(type, label)
+    const result = await withBlockWriteAction(() =>
+      renameBlockMetadata(type, label)
+    )
 
-  revalidatePath("/admin/blocks")
-  revalidatePath(`/admin/blocks/${result.type}`)
+    revalidatePath("/admin/blocks")
+    revalidatePath(`/admin/blocks/${result.type}`)
 
-  return result
+    return result
+  })
 }
 
 export async function deleteBlockAction({
@@ -156,32 +173,34 @@ export async function deleteBlockAction({
     await loadBlockService()
   let result: DeleteBlockResult
   try {
-    result = await deleteBlockModelForCurrentRequest(
-      { type },
-      {
-        assertRetirementAllowed: (type) =>
-          fetchAuthQuery(
-            api.cms.blockLibrary.assertBlockTypeRetirementAllowed,
-            {
+    result = await withBlockWriteAction(() =>
+      deleteBlockModelForCurrentRequest(
+        { type },
+        {
+          assertRetirementAllowed: (type) =>
+            fetchAuthQuery(
+              api.cms.blockLibrary.assertBlockTypeRetirementAllowed,
+              {
+                type,
+              }
+            ),
+          readRetirementUsage: (type) =>
+            fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, {
               type,
-            }
-          ),
-        readRetirementUsage: (type) =>
-          fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, {
-            type,
-            forRetirement: true,
-          }),
-        cleanupArchive: (type) =>
-          fetchAuthMutation(
-            api.cms.blockLibrary.cleanupDeletedBlockTypeArchive,
-            {
-              type,
-            }
-          ),
-        runDeletionGate: () => runTypecheckGate(),
-        forceGateFailure: shouldForceBlockDeletionGateFailure,
-      },
-      process["cwd"]()
+              forRetirement: true,
+            }),
+          cleanupArchive: (type) =>
+            fetchAuthMutation(
+              api.cms.blockLibrary.cleanupDeletedBlockTypeArchive,
+              {
+                type,
+              }
+            ),
+          runDeletionGate: () => runTypecheckGate(),
+          forceGateFailure: shouldForceBlockDeletionGateFailure,
+        },
+        process["cwd"]()
+      )
     )
   } catch (error) {
     // System blocks are never deleted (ADR-0045 amendment, 2026-11-22).
@@ -234,6 +253,7 @@ export async function reviewBlockModelAction({
   expectedType: string
   expectedSourceRevision: string
 }): Promise<
+  | AdmissionRefusal
   | { status: "reviewed"; specJson: string }
   | {
       status: "refused"
@@ -266,10 +286,9 @@ export async function reviewBlockModelAction({
   let spec
   try {
     spec = parseBlockSpecJson(specJson)
-  } catch {
-    return (await baseIsCurrent())
-      ? { status: "refused", reason: "invalid_spec" }
-      : stale
+  } catch (error) {
+    if (!(await baseIsCurrent())) return stale
+    return await admissionRefusal(error) ?? { status: "refused", reason: "invalid_spec" }
   }
   if (!(await baseIsCurrent())) return stale
   if (spec.type !== expectedType)
@@ -285,23 +304,60 @@ export async function updateBlockAction({
   specJson: string
   expectedType: string
   expectedSourceRevision: string
-}): Promise<UpdatedBlock | { status: "refused"; reason: "stale_source" }> {
+}): Promise<UpdatedBlock | AdmissionRefusal | { status: "refused"; reason: "stale_source" }> {
   await requireAuth("Sign in to edit blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
-  const { updateBlockModel } = await loadBlockService()
-  const result = await updateBlockModel(
-    { specJson, expectedType, expectedSourceRevision },
-    {
-      readUsage: (type) =>
-        fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }),
-      runModelGate: (type) => runBlockGate(type),
-    },
-    process["cwd"]()
-  )
-  if ("status" in result) return result
-  revalidatePath("/admin/blocks")
-  revalidatePath(`/admin/blocks/${result.type}`)
-  revalidatePath(`/block-sim/${result.type}`)
-  return result
+  return withBlockAdmissionResult(async () => {
+    const { updateBlockModel } = await loadBlockService()
+    const result = await withBlockWriteTextAction(() =>
+      updateBlockModel(
+        { specJson, expectedType, expectedSourceRevision },
+        {
+          readUsage: (type) =>
+            fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }),
+          async runModelGate(type) {
+            let warnings: HeadingWarning[] = []
+            await runBlockGate(type, undefined, (result) => { warnings = result })
+            return warnings
+          },
+        },
+        process["cwd"]()
+      )
+    )
+
+    if ("status" in result) return result
+    revalidatePath("/admin/blocks")
+    revalidatePath(`/admin/blocks/${result.type}`)
+    revalidatePath(`/block-sim/${result.type}`)
+    return result
+  })
+}
+
+export async function duplicateBlockAction(type: string, revision: string, name: string) {
+  try {
+    await requireAuth("Sign in to manage blocks.")
+    assertLocalBlockWrite()
+    await requireInstallationOwner("Only the installation owner can edit blocks.")
+    if (!(REGISTERED_BLOCK_TYPES as readonly string[]).includes(type))
+      return { reason: "source" } as const
+    const { duplicateBlock } = await import("@/lib/blocks/authoring/duplicate")
+    const result = await duplicateBlock(type, revision, name, {
+      catalog: () => fetchAuthQuery(api.cms.blocks.getPresentationCatalog, {}),
+      unused: async (key) => {
+        await assertNameUnused(key, (type) =>
+          fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }))
+        return true
+      },
+    })
+    if ("type" in result) {
+      revalidatePath("/admin/blocks")
+      revalidatePath(`/admin/blocks/${result.type}`)
+    }
+    return result
+  } catch (error) {
+    const message = await blockNameAdminMessage(error)
+    if (message) return { reason: "nameRefusal", field: message } as const
+    return { reason: "failed" } as const
+  }
 }

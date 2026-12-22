@@ -1,3 +1,6 @@
+import { blockPaths } from "@/lib/site/paths"
+import { readOriginalClassSource } from "@/lib/blocks/visual-tweak/class-operation-files"
+import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
 import { PublicSurface } from "@/components/ui/public-surface"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { readFile } from "node:fs/promises"
@@ -11,9 +14,11 @@ import {
 import {
   INSTALLED_BLOCK_TYPES,
   blockDefs,
+  readBlockDefinition,
   type Block,
 } from "@/convex/lib/blocks"
 import { createCoverageFixtures } from "@/lib/blocks/authoring/coverage-fixtures"
+import { emptyLookBlock, isEmptyLook } from "@/lib/blocks/empty-looks"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { BlockType } from "@/lib/blocks/builder"
 import { getBlockCatalogItem } from "@/lib/blocks/catalog"
@@ -29,7 +34,13 @@ export async function BlockSimDevPage({
   const { type } = await params
   if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type)) notFound()
 
-  const { bare, opening, coverage } = await searchParams
+  const {
+    bare,
+    canvas,
+    coverage,
+    look,
+    locale: requestedLocale,
+  } = await searchParams
   const fixture =
     coverage === undefined
       ? undefined
@@ -37,16 +48,21 @@ export async function BlockSimDevPage({
           (entry) => entry.id === coverage
         )
   if (coverage !== undefined && !fixture) notFound()
+  if (look !== undefined && !isEmptyLook(look)) notFound()
+  const locale = requestedLocale === "fr" ? "fr" : "en"
   const block = fixture
     ? (fixture.block as Block)
-    : createSampleBlock(type as BlockType)
+    : look !== undefined
+      ? emptyLookBlock(type, look)
+      : createSampleBlock(type as BlockType, { locale })
   const ctx = {
-    locale: "en",
+    locale,
     defaultLocale: "en",
     pagePaths: {},
     relationCards: createSampleRelationCards([block]),
   }
 
+  const definition = blockDefs[type as BlockType]
   const outline = resolvePageOutline({
     blocks: [block],
     pageHeading: (
@@ -55,7 +71,7 @@ export async function BlockSimDevPage({
       }
     ).preview?.pageHeading?.[ctx.locale],
     locale: ctx.locale,
-    mode: bare !== "thumb" && opening === "1" ? "page" : "section",
+    mode: bare !== "thumb" && "opensPage" in definition && definition.opensPage ? "page" : "section",
   })
   if (bare === "thumb") {
     const presentationCatalog = await readBlockPresentationCatalog()
@@ -65,7 +81,11 @@ export async function BlockSimDevPage({
         className="flex min-h-screen flex-col items-center justify-center bg-background"
       >
         <div className="mx-auto w-full max-w-[960px]">
-          {!outline.openerBlockId && <h1 className="sr-only">{type}</h1>}
+          {!outline.openerBlockId && (
+            <h1 className="sr-only">
+              {readBlockDefinition(type)?.labels?.[locale].label ?? type}
+            </h1>
+          )}
           <BlockList
             blocks={[block]}
             ctx={{ ...ctx, presentationCatalog }}
@@ -76,11 +96,27 @@ export async function BlockSimDevPage({
     )
   }
   if (bare) {
-    const tweakTargets = await getTweakTargets(type)
+    const [tweakTargets, screenSizes] = await Promise.all([
+      getTweakTargets(type),
+      readSpacingScreenSizes(process.cwd()),
+    ])
     // Live preview target for the responsive iframe (?bare=1). Wrapper is not
     // min-h-screen: the block's intrinsic height drives the parent iframe size.
     return (
-      <div className="bg-background">
+      <div className={canvas === "1" ? "bg-gray-600" : "bg-background"}>
+        {canvas === "1" && (
+          <style data-block-editor-canvas="">{`
+            html { scrollbar-gutter: auto; }
+            @layer base {
+              html, body { background-color: var(--color-gray-600); }
+              /* Below renderer utilities and inline styles: an explicit block
+                 background keeps its public appearance. */
+              :where([data-block-preview-root] > div > *) {
+                background-color: var(--background);
+              }
+            }
+          `}</style>
+        )}
         {/* Belt to the target layer's suspenders: block link/button navigation
             at capture phase from the moment the document parses — BEFORE React
             hydrates and attaches the picker's own click handler. Without this,
@@ -103,12 +139,17 @@ export async function BlockSimDevPage({
             layer could only derive the root as the leaves' lowest common
             ancestor, which lands on the inner content div and leaves the
             renderer root unselectable. */}
-        {!outline.openerBlockId && <h1 className="sr-only">{type}</h1>}
+        {!outline.openerBlockId && (
+          <h1 className="sr-only">
+            {readBlockDefinition(type)?.labels?.[locale].label ?? type}
+          </h1>
+        )}
         <SimSampleFrame
           seed={block}
           context={ctx}
           outline={outline}
           targets={tweakTargets}
+          screenSizes={screenSizes}
         />
       </div>
     )
@@ -127,7 +168,7 @@ export async function BlockSimDevPage({
 }
 
 async function getTweakTargets(type: string): Promise<TweakTargetMetadata[]> {
-  const file = `components/blocks/${type}.tsx`
-  const source = await readFile(join(process.cwd(), file), "utf8")
-  return tweakTargetsForSource(source, file)
+  const file = blockPaths(type).renderer
+  const source = await readFile(join(/* turbopackIgnore: true */ process.cwd(), file), "utf8")
+  return tweakTargetsForSource(source, file, await readOriginalClassSource(process.cwd(), type, source))
 }

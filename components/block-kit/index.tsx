@@ -1,13 +1,14 @@
 import type { ReactElement, ReactNode } from "react"
-import { createElement } from "react"
+import { cloneElement, createElement, isValidElement } from "react"
 import type { GenericValidator, Infer } from "convex/values"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import {
   isPrimitiveValueEmpty,
+  isUploadedIconValue,
   PLACEHOLDER_IMAGE_URL,
 } from "@/convex/lib/blocks/primitives"
 import type { Block, ButtonField, ImageField } from "@/convex/lib/blocks"
-import type { ImageFrame } from "@/lib/media/image-presentation"
+import { MAX_IMAGE_DIMENSION, type ImageFrame } from "@/lib/media/image-presentation"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 import {
   resolveFieldContract,
@@ -21,7 +22,12 @@ import {
 import { toFieldShape } from "@/convex/lib/richtext/shape"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { RichTextContent } from "@/components/blocks/rich-text-content"
-import { BlockButtons, BlockImage } from "@/components/blocks/render-helpers"
+import {
+  BlockButtons,
+  BlockIcon,
+  BlockImage,
+} from "@/components/blocks/render-helpers"
+import { cn } from "@/lib/utils"
 import { parseFieldPath } from "./field-path"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
@@ -31,6 +37,8 @@ import {
   type BlockFieldOutline,
   type OutlineField,
 } from "@/lib/blocks/page-outline"
+import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
 import { HeadingSlot } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
 export { Accordion, type AccordionRow } from "./accordion"
@@ -91,6 +99,7 @@ export type BlockFieldPath<D, Kind extends string = string> = D extends {
 export type RichTextPath<D> = BlockFieldPath<D, "richText">
 export type TextPath<D> = BlockFieldPath<D, "text">
 export type ImagePath<D> = BlockFieldPath<D, "image">
+export type IconPath<D> = BlockFieldPath<D, "icon">
 type RichTextProfilePath<
   P,
   Prefix extends string,
@@ -363,16 +372,67 @@ export function bindBlockFields<D extends BlockDescriptor, S>(
   }
 }
 
+/**
+ * An empty required text, rich-text or icon field keeps its host in the editor
+ * preview (the kit's preview context, with the editor's interception), so the
+ * owner sees where it goes and can write into it. Never a title-contract field
+ * (headings stay out of the outline); public renders still hide it.
+ */
+function keepsEmptyRequiredHost<D extends BlockDescriptor>(
+  fields: BoundBlockFields<D, unknown>,
+  field: ResolvedField,
+  intercepted: boolean,
+  ctx: BlockRenderContext | undefined
+): boolean {
+  if (!intercepted || !(ctx?.isPreview || ctx?.previewKitBlock)) return false
+  const { kind, config } = field.descriptor
+  if (kind !== "text" && kind !== "richText" && kind !== "icon") return false
+  if (
+    kind === "richText" &&
+    resolveFieldContract(config as RichTextContractConfig).contract === "title"
+  )
+    return false
+  // Legacy renderers can omit a storage-optional host in an empty look.
+  // Publish still requires its value, independently of the host.
+  return !isOptionalField(field.descriptor) && isRequiredField(
+    fields.descriptor as unknown as Parameters<typeof isRequiredField>[0],
+    field.fieldPath,
+    fields.block
+  )
+}
+
+/**
+ * True when the editor preview keeps the slot of this empty required field.
+ * A renderer that hides its whole block when every field is empty asks this
+ * first, so a new block still shows the slot the owner writes into. Public
+ * and draft preview renders always get false.
+ */
+export function keepsEmptyRequiredSlot<D extends BlockDescriptor>(
+  fields: BoundBlockFields<D, unknown>,
+  fieldPath: NoInfer<BlockFieldPath<D>>,
+  ctx: BlockRenderContext | undefined
+): boolean {
+  const field = fields.resolve(fieldPath)
+  if (!field || !fields.isEmpty(fieldPath)) return false
+  const intercepted =
+    field.descriptor.kind === "richText"
+      ? Boolean(ctx?.previewRichText)
+      : Boolean(ctx?.previewField)
+  return keepsEmptyRequiredHost(fields, field, intercepted, ctx)
+}
+
 function previewField(
   ctx: BlockRenderContext | undefined,
   field: ResolvedField,
-  rendered: ReactNode
+  rendered: ReactNode,
+  emptyRequired = false
 ): ReactNode {
   return ctx?.previewField
     ? ctx.previewField({
         fieldPath: field.fieldPath,
         kind: field.descriptor.kind,
         rendered,
+        ...(emptyRequired ? { emptyRequired } : {}),
       })
     : rendered
 }
@@ -391,12 +451,13 @@ export function PageHeading({
   outline = ctx.outline,
   className,
   id,
+  ...stampProps
 }: {
   ctx: BlockRenderContext
   outline?: Pick<BlockFieldOutline, "base" | "pageHeading">
   className?: string
   id?: string
-}): ReactElement | null {
+} & StampProps): ReactElement | null {
   const value = outline?.pageHeading
   if (!value || !isOutlineFieldVisible(value)) return null
   // Outside any block (no opener), the admin preview still edits it in place
@@ -407,6 +468,7 @@ export function PageHeading({
     )) as ReactElement
   const resolved = resolveFieldContract({ contract: "title" })
   const rendered = HeadingSlot({
+    ...stampProps,
     level: outline!.base,
     className,
     id,
@@ -470,13 +532,17 @@ export function RichText<D extends BlockDescriptor>({
   }): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
-  if (!field || fields.isEmpty(path)) return null
+  if (!field) return null
+  const emptyRequired =
+    fields.isEmpty(path) &&
+    keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewRichText), ctx)
+  if (fields.isEmpty(path) && !emptyRequired) return null
   const resolved = resolveFieldContract(
     field.descriptor.config as RichTextContractConfig
   )
   const outline = kitFieldOutline(fields, ctx)
   const profile = resolved.profile ?? "inline"
-  const semanticHost =
+  const chosenHost =
     resolved.contract === "title"
       ? host === "inline"
         ? "span"
@@ -484,6 +550,9 @@ export function RichText<D extends BlockDescriptor>({
       : headingLevel
         ? `h${headingLevel}`
         : (as ?? (profile === "inline" ? "span" : "div"))
+  // An empty slot is never a real heading: it would enter the page outline.
+  const semanticHost =
+    emptyRequired && /^h[1-6]$/.test(chosenHost) ? "div" : chosenHost
   // The kit owns the semantic host and therefore intercepts it once. Keep
   // link/media context for rendered rich text while avoiding the legacy
   // RichTextContent interception that would stamp its inner host as well.
@@ -498,7 +567,7 @@ export function RichText<D extends BlockDescriptor>({
           previewRichText: undefined,
         }
       : undefined
-  const inner = (
+  const inner = emptyRequired ? null : (
     <RichTextContent
       value={kitDisplayValue(
         field.value as string,
@@ -529,6 +598,7 @@ export function RichText<D extends BlockDescriptor>({
           : undefined,
       className: className ?? "",
       rendered,
+      ...(emptyRequired ? { emptyRequired } : {}),
     }) as ReactElement
   }
   return previewField(ctx, field, rendered) as ReactElement
@@ -550,13 +620,17 @@ export function Text<D extends BlockDescriptor>({
 } & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
-  if (!field || fields.isEmpty(path)) return null
+  if (!field) return null
+  const emptyRequired =
+    fields.isEmpty(path) &&
+    keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewField), ctx)
+  if (fields.isEmpty(path) && !emptyRequired) return null
   const rendered = createElement(
     as,
     { className, ...stampProps },
-    String(field.value ?? "")
+    emptyRequired ? "" : String(field.value ?? "")
   )
-  return previewField(ctx, field, rendered) as ReactElement
+  return previewField(ctx, field, rendered, emptyRequired) as ReactElement
 }
 
 export function Buttons<D extends BlockDescriptor>({
@@ -565,25 +639,75 @@ export function Buttons<D extends BlockDescriptor>({
   ctx,
   className,
   onBrand,
+  ...stampProps
 }: {
   fields: BoundBlockFields<D, unknown>
   fieldPath: NoInfer<ButtonListPath<D>>
   ctx: BlockRenderContext
   className?: string
   onBrand?: boolean
-}): ReactElement | null {
+} & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
   if (!field || fields.isEmpty(path)) return null
-  return (
-    <BlockButtons
-      items={field.value as ButtonField[]}
-      ctx={ctx}
-      className={className}
-      onBrand={onBrand}
-      fieldPath={field.fieldPath}
-    />
-  )
+  const rendered = BlockButtons({ items: field.value as ButtonField[], ctx, className, onBrand, fieldPath: field.fieldPath })
+  return isValidElement<StampProps>(rendered) ? cloneElement(rendered, stampProps) : null
+}
+
+function placeholderDimension(value?: string) {
+  if (value && /^[1-9]\d*$/.test(value) && Number(value) <= MAX_IMAGE_DIMENSION) return Number(value)
+}
+
+function placeholderDimensions(size?: string) {
+  if (typeof size !== "string") return
+  const parts = size.split("x")
+  if (parts.length !== 2) return
+  const width = placeholderDimension(parts[0])
+  const height = placeholderDimension(parts[1])
+  if (width && height) return { width, height }
+}
+
+function sizedPlaceholderUrl(natural: { width: number; height: number }) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${natural.width}" height="${natural.height}"><rect width="100%" height="100%" fill="#a3a3a3"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+export function isPlaceholderImageSource(src: string | null | undefined): boolean {
+  if (src === PLACEHOLDER_IMAGE_URL) return true
+  if (!src?.startsWith("data:image/svg+xml,")) return false
+  // Recover only candidate dimensions. The entire encoded resource must match.
+  const match = /width%3D%22(\d+)%22%20height%3D%22(\d+)%22/.exec(src)
+  if (!match) return false
+  const width = placeholderDimension(match[1])
+  const height = placeholderDimension(match[2])
+  return !!width && !!height && src === sizedPlaceholderUrl({ width, height })
+}
+
+type PlaceholderSizing = {
+  /** A lone pasted dimension constrains only that axis of the empty image. */
+  width?: string
+  height?: string
+  /** Pasted width and height attributes, in WxH pixels, for the empty image only. */
+  placeholderSize?: string
+  /** Intrinsic SVG size in WxH pixels, independent of the element attributes. */
+  placeholderNaturalSize?: string
+}
+
+function placeholderImage(image: ImageField, sizing: PlaceholderSizing) {
+  const attributes = placeholderDimensions(sizing.placeholderSize)
+  const natural = placeholderDimensions(sizing.placeholderNaturalSize) ?? attributes
+  const width = placeholderDimension(sizing.width)
+  const height = placeholderDimension(sizing.height)
+  // Clear the optimizer's hints on each automatic axis, including for the default PNG.
+  const placeholderAttributes = !attributes && (natural || width || height) ? { width, height } : undefined
+  if (!natural) return { image: { ...image, url: PLACEHOLDER_IMAGE_URL }, placeholderAttributes }
+
+  // The resource sets the loaded ratio. Only pasted attributes should
+  // constrain the element when CSS supplies just one dimension.
+  return {
+    image: { ...image, ...(attributes ?? natural), url: sizedPlaceholderUrl(natural) },
+    placeholderAttributes,
+  }
 }
 
 export function KitImage<D extends BlockDescriptor>({
@@ -591,6 +715,10 @@ export function KitImage<D extends BlockDescriptor>({
   fieldPath,
   ctx,
   className,
+  width,
+  height,
+  placeholderSize,
+  placeholderNaturalSize,
   altFallback,
   decorative = false,
   priority = false,
@@ -598,6 +726,7 @@ export function KitImage<D extends BlockDescriptor>({
   fill = false,
   frame = "aspect",
   bleed = false,
+  ...stampProps
 }: {
   fields: BoundBlockFields<D, unknown>
   fieldPath: NoInfer<ImagePath<D>>
@@ -610,37 +739,99 @@ export function KitImage<D extends BlockDescriptor>({
   fill?: boolean
   frame?: ImageFrame
   bleed?: boolean
-}): ReactElement | null {
+} & PlaceholderSizing & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
   if (!field) return null
-  // A placeholder counts as empty (Publish refuses it), so public renders show
-  // nothing. Admin previews show the placeholder image itself, so the owner
-  // sees an image to replace instead of a blank area.
+  // A required image that is still the placeholder shows the grey box on
+  // every render: its place is part of the block's design until the owner
+  // replaces it. An optional one shows it only in admin previews, so the
+  // owner sees an image to replace instead of a blank area.
   const placeholder =
     fields.isEmpty(path) &&
-    Boolean(ctx?.isPreview || ctx?.previewKitBlock) &&
-    typeof field.value === "object" &&
-    field.value !== null
+    ((Boolean(ctx?.isPreview || ctx?.previewKitBlock) &&
+      typeof field.value === "object" &&
+      field.value !== null) ||
+      (!isOptionalField(field.descriptor) && isRequiredField(
+        fields.descriptor as unknown as Parameters<typeof isRequiredField>[0],
+        field.fieldPath,
+        fields.block
+      )))
   if (fields.isEmpty(path) && !placeholder) return null
-  return (
-    <BlockImage
-      image={
-        placeholder
-          ? { ...(field.value as ImageField), url: PLACEHOLDER_IMAGE_URL }
-          : (field.value as ImageField)
-      }
-      placeholder={placeholder}
-      className={className}
-      altFallback={altFallback}
-      decorative={decorative}
-      priority={priority}
-      sizes={sizes}
-      fill={fill}
-      frame={frame}
-      bleed={bleed}
-      fieldPath={field.fieldPath}
-      ctx={ctx}
-    />
+  const rendered = BlockImage({
+    ...(placeholder
+      ? placeholderImage(field.value as ImageField, { width, height, placeholderSize, placeholderNaturalSize })
+      : { image: field.value as ImageField }),
+    placeholder, className, altFallback, decorative, priority, sizes, fill, frame, bleed, fieldPath: field.fieldPath, ctx,
+  })
+  return isValidElement<StampProps>(rendered) ? cloneElement(rendered, stampProps) : null
+}
+
+export type IconPlace = "left" | "right" | "tile"
+
+const ICON_HOST_CLASS: Record<IconPlace, string> = {
+  // Inside the text line: the icon follows the text size (1em square).
+  left: "inline-grid size-[1em] shrink-0 place-items-center align-middle",
+  right: "inline-grid size-[1em] shrink-0 place-items-center align-middle",
+  // Alone, above the heading: a 48 px brand square, 12 px corners.
+  tile: "grid size-12 shrink-0 place-items-center rounded-xl bg-brand text-brand-foreground",
+}
+
+/**
+ * One system icon, by the field's stored name. The host is a native `span` so
+ * the editor preview can mark it (a click selects the field in the side panel;
+ * the picker opens from the side panel only) and the stamp props reach every
+ * icon, including those that forward no props. `place` is the block's own
+ * design, written in its code: `left` or `right` puts the icon in the text
+ * line (1em square, before or after the heading text, the renderer decides the
+ * order), `tile` draws it alone in a 48 px brand-colour square above the
+ * heading. `className` goes on the host and is merged last, so a colour or
+ * size from the block's style file replaces the default. An empty value or a
+ * name outside the system list draws nothing on the public page; in the editor
+ * preview a required icon in that state keeps its empty host so the owner can
+ * still click it. Server-renderable.
+ */
+export function KitIcon<D extends BlockDescriptor>({
+  fields,
+  fieldPath,
+  ctx,
+  place,
+  className,
+  ...stampProps
+}: {
+  fields: BoundBlockFields<D, unknown>
+  fieldPath: NoInfer<IconPath<D>>
+  ctx?: BlockRenderContext
+  place: IconPlace
+  className?: string
+} & StampProps): ReactElement | null {
+  const path = fieldPath as BlockFieldPath<D>
+  const field = fields.resolve(path)
+  if (!field) return null
+  // Only a system icon name draws. Any other stored value (a hand-edited or
+  // old name, even one of BlockIcon's historical menu aliases) is treated like
+  // an empty value: nothing on the public page, and the empty host of a
+  // required icon in the editor preview.
+  const unusable = fields.isEmpty(path) || !(isSystemIconName(field.value) || (isUploadedIconValue(field.value) && typeof field.value.url === "string" && field.value.url))
+  const emptyRequired =
+    unusable &&
+    keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewField), ctx)
+  if (unusable && !emptyRequired) return null
+  const icon = emptyRequired
+    ? null
+    : BlockIcon({
+        name: field.value,
+        className: cn("object-contain", place === "tile" ? "size-6" : "size-full"),
+      })
+  if (!emptyRequired && !icon) return null
+  const rendered = createElement(
+    "span",
+    {
+      "data-icon-place": place,
+      ...stampProps,
+      className: cn(ICON_HOST_CLASS[place], className),
+    },
+    icon
   )
+  return previewField(ctx, field, rendered, emptyRequired) as ReactElement
 }

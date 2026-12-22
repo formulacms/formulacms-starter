@@ -1,7 +1,8 @@
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { api } from "./_generated/api"
+import { api, internal } from "./_generated/api"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import type { Id } from "./_generated/dataModel"
 import type { MutationCtx } from "./_generated/server"
@@ -98,6 +99,11 @@ const DUMPED_TABLES = [
   "pagePublicationRevalidationIntents",
   "pageRevisions",
   "pageSearch",
+  "blockOccurrenceUsage",
+  "blockOccurrenceSources",
+  "blockOccurrenceSourceMembers",
+  "blockOccurrenceCounts",
+  "blockOccurrenceCountState",
 ] as const
 
 function dumpState(t: TestApp) {
@@ -114,14 +120,14 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "cafe",
     title: "Café",
@@ -190,7 +196,7 @@ function revisionRow(pageId: Id<"pages">) {
     reason: "publish" as const,
     status: "published" as const,
     slug: "cafe",
-    pageType: "landing-page" as const,
+    pageType: "page" as const,
     metadata: { title: "Café", locales: ["en"], summary: [] },
   }
 }
@@ -293,7 +299,7 @@ describe("F08b publication contribution transaction boundary", () => {
       locale: "en",
       slug: "cafe",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Edited" },
         blocks: [],
       },
@@ -316,7 +322,7 @@ describe("F08b publication contribution transaction boundary", () => {
         locale: "en",
         slug: "cafe",
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "Edited again" },
           blocks: [],
         },
@@ -399,7 +405,7 @@ describe("F08b publication contribution transaction boundary", () => {
     await expect(publishEn(t, owner, pageId)).resolves.toMatchObject({ publicGeneration: 1 })
     const selected = await t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
       .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en")).unique())
-    expect(selected).toMatchObject({ pageType: "landing-page", publicSince: selected!.currentPublishedAt })
+    expect(selected).toMatchObject({ pageType: "page", publicSince: selected!.currentPublishedAt })
   })
 
   test("a Search failure rolls back History's row and the whole publication", async () => {
@@ -429,6 +435,49 @@ describe("F08b publication contribution transaction boundary", () => {
     )
     expect(calls).toEqual(["history", "index"])
     expect(await dumpState(t)).toEqual(before)
+  })
+
+  test("a move participant failure rolls back both child selections, refs and deferred occurrences", async () => {
+    const { t, owner, pageId } = await activeFixture()
+    await publishEn(t, owner, pageId)
+    const children: Id<"pages">[] = []
+    for (const slug of ["first", "second"]) {
+      const child = await owner.mutation(api.cms.pages.create, {
+        pageType: "page", status: "draft", slug, title: slug,
+        content: { en: { title: slug, blocks: [{ id: "body", type: "rich-text", enabled: true,
+          primary: { // Owner 2026-12-06: publication fixtures fill every required content field.
+ heading: createSampleBlock("rich-text").primary.heading, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Visit", marks: [{ type: "link", attrs: { href: "/cafe", pageId, target: null, rel: null } }] }] }] }) },
+        }] } },
+      })
+      await owner.mutation(api.cms.publication.saveEditorDraft, {
+        pageId: child, expectedLifecycleGeneration: 1,
+        shared: { expectedGeneration: 1, parentId: pageId },
+      })
+      await publishEn(t, owner, child)
+      children.push(child)
+    }
+    await owner.mutation(api.cms.publication.saveLocaleDraft, {
+      pageId, locale: "en", slug: "moved", expectedDraftGeneration: 1,
+      expectedLifecycleGeneration: 1,
+      draft: { pageType: "page", localized: { title: "Café" }, blocks: [] },
+    })
+    await publishEn(t, owner, pageId)
+    const calls: Id<"pages">[] = []
+    slots.history = async (ctx, event) => {
+      calls.push(event.pageId)
+      await ctx.db.insert("pageRevisions", revisionRow(event.pageId))
+      if (calls.length === 2) throw new Error("MOVE_PARTICIPANT_FAILED")
+    }
+    const before = await dumpState(t)
+    expect(before.pagePublicationDocumentReferences!.length).toBeGreaterThan(0)
+    expect(before.blockOccurrenceSources!.length).toBeGreaterThan(0)
+    const jobsBefore = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())
+    await expect(t.mutation(internal.cms.publication.movePublishedDescendants, {
+      rootPageId: pageId, locale: "en",
+    })).rejects.toThrow("MOVE_PARTICIPANT_FAILED")
+    expect(calls).toEqual(children)
+    expect(await dumpState(t)).toEqual(before)
+    expect(await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual(jobsBefore)
   })
 
   test("withdrawal and lifecycle transitions roll back on a participant failure", async () => {
@@ -529,7 +578,7 @@ describe("F08b publication contribution transaction boundary", () => {
       locale: "en",
       slug: "cafe-renamed",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Renamed" },
         blocks: [],
       },
@@ -590,10 +639,10 @@ describe("F08b publication contribution transaction boundary", () => {
         "async function transitionLifecycle",
         "export const archivePage = mutation"
       ),
-      // F09a Language-domain direct arms run the same step 10 contributions.
+      // The shared selector owns prepared and address-only contributions.
       between(
-        "export async function publishPreparedTargetLocale",
-        "export async function withdrawPreparedTargetLocale"
+        "async function selectFrozenPublication",
+        "export async function publishPreparedTargetLocale"
       ),
       between(
         "export async function withdrawPreparedTargetLocale",
@@ -607,6 +656,20 @@ describe("F08b publication contribution transaction boundary", () => {
       ).toHaveLength(1)
       expect(body).not.toMatch(/\btry\s*\{|\bcatch\b/)
     }
+    const prepared = between("export async function publishPreparedTargetLocale", "export async function withdrawPreparedTargetLocale")
+    expect(prepared.match(/await selectFrozenPublication\(/g)).toHaveLength(1)
+    expect(prepared).toContain("arm: input.arm")
+    expect(prepared).not.toMatch(/runPublicationContributions\(|\btry\s*\{|\bcatch\b/)
+    const mover = between("async function moveFrozenPublishedDescendant", "export const movePublishedDescendants")
+    expect(mover).toContain('arm: "frozen"')
+    expect(mover.match(/await selectFrozenPublication\(/g)).toHaveLength(1)
+    // Its sole catch surrounds synchronous size encoding, before selection.
+    const sizeCheck = mover.match(/try \{([\s\S]*?)\} catch \(error\) \{([\s\S]*?)\n  \}/)
+    expect(sizeCheck).not.toBeNull()
+    expect(sizeCheck![1]!.trim()).toBe("serializeLocalePublicationCandidate(payload)")
+    expect(sizeCheck![2]).toContain('error.data === "PUBLISHED_SNAPSHOT_PAYLOAD_TOO_LARGE"')
+    expect(sizeCheck![2]).toContain("throw error")
+    expect(mover.slice(mover.indexOf("await selectFrozenPublication"))).not.toMatch(/\btry\s*\{|\bcatch\b/)
     expect(
       publicationSource.match(/runPublicationContributions\(/g)
     ).toHaveLength(5)

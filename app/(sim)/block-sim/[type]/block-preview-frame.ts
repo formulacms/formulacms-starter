@@ -1,4 +1,6 @@
-export type BlockPreviewView = "desktop" | "tablet" | "mobile"
+import type { SpacingScreen } from "@/lib/blocks/visual-tweak/responsive-spacing"
+
+export type BlockPreviewView = SpacingScreen
 
 export type BlockPreviewFrame = {
   width: number

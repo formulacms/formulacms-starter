@@ -266,13 +266,12 @@ export async function returnToSingleLanguageInTransaction(
 
 /**
  * One `take(1)` probe each for what becomes public again with the locale
- * (R4-H5): a current selection and, while Redirects is effective, a
+ * (R4-H5): a current selection and, regardless of Redirects state, a
  * locale-scoped manual rule. Shared by add and the owner's advisory query.
  */
 export async function readLocaleReveal(
   ctx: Ctx,
-  locale: string,
-  redirectsEffective: boolean
+  locale: string
 ): Promise<boolean> {
   const [selections, rules] = await Promise.all([
     ctx.db
@@ -281,12 +280,10 @@ export async function readLocaleReveal(
         q.eq("hasCurrentSnapshot", true).eq("locale", locale)
       )
       .take(1),
-    redirectsEffective
-      ? ctx.db
-          .query("redirects")
-          .withIndex("by_locale_fromPath", (q) => q.eq("locale", locale))
-          .take(1)
-      : Promise.resolve([]),
+    ctx.db
+      .query("redirects")
+      .withIndex("by_locale_fromPath", (q) => q.eq("locale", locale))
+      .take(1),
   ])
   return selections.length > 0 || rules.length > 0
 }
@@ -301,7 +298,7 @@ export type AddLanguageArgs = {
 /**
  * Add and reveal (contract Sequences › Add and reveal), in the caller's
  * transaction. One `take(1)` probe each for what becomes public again with
- * the locale (R4-H5): a current selection and, while Redirects is effective,
+ * the locale (R4-H5): a current selection and, regardless of Redirects state,
  * a locale-scoped manual rule. Empty probes commit a plain `add` and ignore
  * any supplied preview. Otherwise only a matching, fully reviewed `reveal`
  * preview commits, and it is consumed (M16). Writes the authority, the
@@ -344,7 +341,7 @@ export async function addLanguageInTransaction(
   if (state.locales.includes(locale)) fail("LOCALE_ALREADY_ENABLED")
 
   const [reveals, shadowsDefaultPath] = await Promise.all([
-    readLocaleReveal(ctx, locale, live.redirectsEffective),
+    readLocaleReveal(ctx, locale),
     hasLocalePrefixShadow(ctx, live, locale),
   ])
   let preview: ImpactPreview | null = null
@@ -537,7 +534,8 @@ export async function readLocaleAddressConflicts(
     found.push(...former(exact), ...former(descendant))
   }
 
-  if (inputs.redirectsEffective) {
+  {
+    // Retained rules will return when Redirects is enabled again.
     const [ruleExact, ruleDescendant] = await Promise.all([
       ctx.db
         .query("redirects")
@@ -620,7 +618,7 @@ export async function addLanguageSilentlyInTransaction(
   if (state.locales.includes(locale)) fail("LOCALE_ALREADY_ENABLED")
 
   const [reveals, shadowing] = await Promise.all([
-    readLocaleReveal(ctx, locale, live.redirectsEffective),
+    readLocaleReveal(ctx, locale),
     hasLocalePrefixShadow(ctx, live, locale),
   ])
   if (shadowing) {

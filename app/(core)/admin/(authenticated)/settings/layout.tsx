@@ -20,6 +20,7 @@ import { ADMIN_AUTHORING_TOOLS_BROWSER_BINDING } from "@/components/admin/contri
 
 import { useModuleGate } from "@/components/admin/admin-module-state-provider"
 import { showsModuleEntry } from "@/components/admin/module-gate"
+import { PartErrorBoundary } from "@/components/admin/part-load-error"
 
 type NavItem = { key: string; href: string; icon: LucideIcon; exact: boolean }
 
@@ -70,7 +71,7 @@ export default function SettingsLayout({
   const headingId = useId()
 
   // The parent (authenticated) layout already pads its <main> (p-6 lg:p-8) and
-  // sets min-h-screen, so this sub-layout adds only a sidebar + a left gutter —
+  // sets min-h-screen, so this sub-layout adds only a sidebar + left space —
   // no extra outer padding (avoids double-padding) and no own min-height.
   return (
     <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-0">
@@ -103,7 +104,10 @@ export default function SettingsLayout({
         </nav>
       </aside>
 
-      <div className="min-w-0 flex-1 lg:pl-6">{children}</div>
+      {/* B162 backstop: a failed section keeps the Settings navigation. */}
+      <div className="min-w-0 flex-1 lg:pl-6">
+        <PartErrorBoundary>{children}</PartErrorBoundary>
+      </div>
     </div>
   )
 }

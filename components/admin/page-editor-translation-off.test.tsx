@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   } as PrePublishChecklist,
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: () =>
@@ -136,7 +136,6 @@ function mount(options: {
       en: { title: "About", blocks: [] },
       fr: { title: "À propos", blocks: [] },
     },
-    tags: [],
     createdBy: "owner-1",
   } as Page
   const view = render(
@@ -224,15 +223,4 @@ test("the Home page stays in every language", () => {
   })
   expect(screen.queryByTestId("translation-off-notice")).toBeNull()
   expect(publishButton(header)).toBeEnabled()
-})
-
-test("another content type's switch has no effect here", () => {
-  mount({
-    locale: "en",
-    requestedLocale: "fr",
-    pageType: "page",
-    entries: ENTRIES,
-    untranslated: [{ pageType: "landing-page", locale: "en" }],
-  })
-  expect(screen.queryByTestId("translation-off-notice")).toBeNull()
 })

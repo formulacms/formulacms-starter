@@ -153,7 +153,7 @@ async function saveDraft(
     locale,
     slug,
     draft: {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title },
       blocks: [],
     } as never,
@@ -1281,7 +1281,7 @@ test.each([false, true])(
     })
     const settings = (await t.run((ctx) => ctx.db.query("siteSettings").unique()))!
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "private-source",
       title: "Private source",

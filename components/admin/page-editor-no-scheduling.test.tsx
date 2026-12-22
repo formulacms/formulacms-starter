@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
   } as PrePublishChecklist,
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: () =>
@@ -129,7 +129,6 @@ function page(status: Page["status"], extra: Partial<Page>): Page {
     createdAt: 100,
     updatedAt: 100,
     content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
-    tags: [],
     createdBy: "owner-1",
     ...extra,
   } as Page
@@ -347,19 +346,12 @@ describe("PageEditor shared header action semantics", () => {
         expect(singleAction(copy.preview)).toBeEnabled()
       }
 
-      const publishName =
-        scenario.status === "published" ? copy.publishChanges : copy.publish
       if (privateDraft || scenario.status === "archived") {
         expect(
           header.queryByRole("button", { name: copy.publish })
         ).not.toBeInTheDocument()
-        expect(
-          header.queryByRole("button", {
-            name: copy.publishChanges,
-          })
-        ).not.toBeInTheDocument()
       } else {
-        const publish = singleAction(publishName)
+        const publish = singleAction(copy.publish)
         if (scenario.publishEnabled) expect(publish).toBeEnabled()
         else expect(publish).toBeDisabled()
       }
@@ -424,8 +416,8 @@ describe("PageEditor shared header action semantics", () => {
       })
       expect(save).toBeEnabled()
       if (!privateDraft && scenario.status !== "archived") {
-        if (blocked) expect(singleAction(publishName)).toBeDisabled()
-        else expect(singleAction(publishName)).toBeEnabled()
+        if (blocked) expect(singleAction(copy.publish)).toBeDisabled()
+        else expect(singleAction(copy.publish)).toBeEnabled()
 
         fireEvent.keyDown(singleAction(copy.moreActions), { key: "Enter" })
         expect(

@@ -100,12 +100,4 @@ crons.cron(
 
 // AI model lists update only after explicit owner checks.
 
-// Retention remains active even while Form or Inbox is disabled.
-crons.cron(
-  "form-submissions purge",
-  "0 2 * * *",
-  internal.cms.formSubmissions.purgeExpiredSubmissions,
-  {}
-)
-
 export default crons

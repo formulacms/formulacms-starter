@@ -29,14 +29,19 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog"
 import {
+  readSampleSourceAction,
   applySpacingBatchAction,
   undoSpacingBatchAction,
 } from "./read-renderer-source"
-import { spacingBatchEditId, type SpacingBatchEdit } from "./spacing-batch"
+import { captureBlockThumbnail } from "./actions"
+import type { SampleValueEdit } from "@/lib/blocks/authoring/sample-values"
+import { appearanceError, spacingBatchEditId, type SpacingBatchEdit } from "./spacing-batch"
 import {
   emptyScopedEdits,
   initialTweakState,
+  spacingEdits,
   reducer,
   scopedEditCount,
   type AxisEdit,
@@ -49,30 +54,37 @@ import {
 import type { BlockPreviewView } from "./block-preview-frame"
 import {
   BLOCK_APPLIED_EVENT,
+  BLOCK_TARGET_CLEAR_REQUEST_EVENT,
+  BLOCK_HIGHLIGHT_EVENT,
   BLOCK_LAYER_READY_EVENT,
+  BLOCK_SAMPLES_APPLIED_EVENT,
   BLOCK_REAPPLY_EVENT,
   BLOCK_REAPPLY_RESULT_EVENT,
 } from "./block-preview"
 import type {
-  ToolbarSpacingAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
+import type { ToolbarSpacingAxis } from "./visual-tweak-reducer"
 import type {
   TypographyPreviewEdits,
   TypographyStep,
   TypographyTokenValues,
 } from "@/lib/blocks/visual-tweak/typography"
-import { SNAPSHOT_STALE_EVENT } from "@/components/admin/blocks/block-sim-events"
+import { SNAPSHOT_STALE_EVENT, SNAPSHOT_UPDATED_EVENT, type SnapshotUpdatedDetail } from "@/components/admin/blocks/block-sim-events"
 import type {
   ClassTweakDiff,
   TweakScope,
 } from "@/lib/blocks/visual-tweak/class-operations"
 import {
   emitScopedSpacingUtility,
+  operationGroup,
+  cornerProperties,
+  isCorner,
   findExpectedSpacingUtility,
 } from "@/lib/blocks/visual-tweak/spacing-operation"
 
 import {
+  currentSimBridge,
   SIM_FRAME_CONNECTED,
   historyIntent,
   type SimFrameBridge,
@@ -80,22 +92,82 @@ import {
 } from "./sim-frame-bridge"
 import {
   validSampleValue,
+  canonicalSampleValue,
+  sampleFields,
   readSampleStorage,
+  readSampleStorageExpected,
+  retainSampleText,
   writeSampleStorage,
   sampleStorageKey,
+  sampleStorageKeys,
   type SampleField,
   type SampleValues,
 } from "./sim-sample-state"
+import { createSampleBlock } from "@/lib/blocks/sample"
 import { buildSamplePresets, SAMPLE_PRESETS } from "./sim-sample-presets"
+import { isEmptyLook, type EmptyLook } from "@/lib/blocks/empty-looks"
 import type {
   PreviewInlineFormat,
   PreviewInlineTextState,
 } from "@/components/admin/preview-inline-editor"
 
+// During Undo the inspector renders before the previous preview is cleared.
+export const cornerBaselines = new WeakMap<HTMLElement, Map<string, string>>()
+
+type SavedCheckpoint = {
+  id: string
+  diffs: ClassTweakDiff[]
+  sampleDefaults?: Record<string, SampleValues>
+  sampleScope?: string
+}
+function isSavedCheckpoint(value: unknown): value is SavedCheckpoint {
+  if (!value || typeof value !== "object") return false
+  const receipt = value as Partial<SavedCheckpoint>
+  return typeof receipt.id === "string" && Array.isArray(receipt.diffs) &&
+    (receipt.sampleScope === undefined || typeof receipt.sampleScope === "string") &&
+    (receipt.sampleDefaults === undefined ||
+      (receipt.sampleDefaults !== null && typeof receipt.sampleDefaults === "object" && !Array.isArray(receipt.sampleDefaults) &&
+        Object.values(receipt.sampleDefaults).every((sample) => sample !== null && typeof sample === "object" && !Array.isArray(sample) && Object.values(sample).every((value) => typeof value === "string"))))
+}
+
+type RecoveryOpening = { path: string; entry?: string; checked: Set<string>; prompted: boolean }
+type RecoveryWindow = Window & {
+  __formulacmsBlockOpening?: RecoveryOpening
+  navigation?: { currentEntry?: { key: string } }
+}
+/** The browser opening owns this check, not a provider or frame mount. */
+function recoveryOpening(): RecoveryOpening {
+  const browser = window as RecoveryWindow
+  const path = browser.location.pathname
+  const entry = browser.navigation?.currentEntry?.key
+  const current = browser.__formulacmsBlockOpening
+  if (current?.path === path && current.entry === entry) return current
+  return browser.__formulacmsBlockOpening = { path, entry, checked: new Set(), prompted: false }
+}
+
 /** sessionStorage key for a block's unsaved batch — scoped per block type so
  *  two sim tabs on different blocks don't clobber each other. */
 function batchStorageKey(type: string): string {
   return `nextcms:vt-batch:${type}`
+}
+
+function hasStoredSampleDraft(storage: Storage, type: string, fields: SampleField[]): boolean {
+  return sampleStorageKeys(storage, type).some((key) => {
+    const parts = key.split(":")
+    if (parts.length !== 7) return false
+    try {
+      const defaults: Record<string, SampleValues> = buildSamplePresets(type, fields, decodeURIComponent(parts[5]!))
+      const preset = decodeURIComponent(parts[6]!)
+      if (!Object.hasOwn(defaults, preset)) return false
+      const baseline = defaults[preset]!
+      return Object.entries(readSampleStorage(storage, key, fields)).some(([path, value]) => {
+        const field = fields.find((field) => field.path === path)
+        return field && baseline[path] !== undefined && canonicalSampleValue(field, value) !== canonicalSampleValue(field, baseline[path])
+      })
+    } catch {
+      return false
+    }
+  })
 }
 
 /** Flatten the keyed batch to the wire shape the reconcile channel forwards into
@@ -118,61 +190,34 @@ function flattenEdits(edits: ScopedEdits): {
     remove?: boolean
     expected?: string
   }[] = []
-  for (const scope of ["all", "below-sm", "sm-and-up"] as const) {
-    for (const axes of Object.values(edits[scope])) {
-      for (const [axis, edit] of Object.entries(axes)) {
-        if (edit && !edit.disabledReason) {
-          out.push({
-            loc: edit.target.loc,
-            axis,
-            valueRem: edit.valueRem,
-            scope,
-            sourceHash: edit.target.sourceHash,
-            ...(edit.remove ? { remove: true, expected: edit.expected } : {}),
-          })
-        }
-      }
-    }
+  for (const { scope, axis, edit } of spacingEdits(edits)) {
+    if (!edit.disabledReason && (!isCorner(axis) || edit.remove)) out.push({
+      loc: edit.target.loc,
+      axis,
+      valueRem: edit.valueRem,
+      scope,
+      sourceHash: edit.target.sourceHash,
+      ...(edit.remove ? { remove: true, expected: edit.expected } : {}),
+    })
   }
   return out
 }
 
-/** The approved device defaults: Desktop uses base classes, Tablet sm:, Mobile max-sm:. */
-function viewportFor(view: BlockPreviewView): Viewport {
-  return view === "mobile"
-    ? "below-sm"
-    : view === "tablet"
-      ? "sm-and-up"
-      : "all"
-}
-
 /** Read a persisted batch back from sessionStorage, tolerating absent/garbage
- *  values and the pre-Item-8 flat shape (returns an empty scoped batch rather
- *  than throwing or mis-loading). */
+ *  values and layouts written before the three ranges were separated. */
 function readStoredBatch(type: string): ScopedEdits {
   if (typeof window === "undefined") return emptyScopedEdits()
   try {
     const raw = window.sessionStorage.getItem(batchStorageKey(type))
     if (!raw) return emptyScopedEdits()
     const parsed = JSON.parse(raw)
-    // Only accept the current per-viewport shape; a stale flat batch from before
-    // Item 8 is dropped rather than loaded into the wrong scope.
+    const scopes = Object.keys(emptyScopedEdits())
     if (
-      parsed &&
-      typeof parsed === "object" &&
-      parsed.all &&
-      typeof parsed.all === "object" &&
-      parsed["below-sm"] &&
-      typeof parsed["below-sm"] === "object" &&
-      parsed["sm-and-up"] &&
-      typeof parsed["sm-and-up"] === "object"
-    ) {
-      return {
-        all: parsed.all as PendingEdits,
-        "below-sm": parsed["below-sm"] as PendingEdits,
-        "sm-and-up": parsed["sm-and-up"] as PendingEdits,
-      }
-    }
+      parsed && typeof parsed === "object" &&
+      Object.keys(parsed).length === scopes.length &&
+      scopes.every((scope) => parsed[scope] && typeof parsed[scope] === "object" && !Array.isArray(parsed[scope]))
+    ) return parsed as ScopedEdits
+    window.sessionStorage.removeItem(batchStorageKey(type))
     return emptyScopedEdits()
   } catch {
     return emptyScopedEdits()
@@ -183,8 +228,6 @@ export interface VisualTweakContextValue {
   activeText: ({ field: SampleField } & PreviewInlineTextState) | null
   samples: SampleValues
   preset: string
-  setPreset(key: string): void
-  resetSamples(): void
   mode: "edit" | "preview"
   setMode(mode: "edit" | "preview"): void
   formatSample(command: PreviewInlineFormat): boolean
@@ -198,23 +241,19 @@ export interface VisualTweakContextValue {
   status: ToolbarStatus | null
   failures: PendingEditFailure[]
   scope: TweakScope
-  setScope: (scope: TweakScope) => void
   savedCheckpoint: { id: string; diffs: ClassTweakDiff[] } | null
   undoSaved: () => void
-  pendingRows: Array<{
-    id: string
-    loc: string
-    tag: string
-    sourceHash: string
-    label: string
-    scope: TweakScope
-    group: string
-    before: string
-    after: string
-    templateWide: boolean
-  }>
   /** Number of unsaved axis edits across all elements. */
   editCount: number
+  /** True while a spacing field holds a typed, valid value that would change
+   *  something but has not been committed yet (it commits on blur or Enter).
+   *  It only enables Save early, so the mouse-down that blurs the field lands
+   *  on an enabled button and the click is delivered (B580). It writes no edit
+   *  and no undo step. */
+  typedPending: boolean
+  /** A spacing field reports whether it holds such a typed value. `key` names
+   *  the field, so each one raises and clears only its own signal. */
+  setTypedPending: (key: string, pending: boolean) => void
   /** Whether there's a prior batch state to step back to. */
   canUndo: boolean
   /** Whether an undone batch state can be re-applied. */
@@ -237,11 +276,16 @@ export interface VisualTweakContextValue {
   save: () => void
   /** Drop the batch and reload the preview to wipe the inline styles. */
   discard: () => void
-  resetTarget: (path: string) => void
   clearStatus: () => void
 }
 
 const VisualTweakContext = createContext<VisualTweakContextValue | null>(null)
+
+/** The empty look the sample switch shows, outside the store: none. */
+export function useSimEmptyLook(): EmptyLook | undefined {
+  const preset = useContext(VisualTweakContext)?.preset
+  return isEmptyLook(preset) ? preset : undefined
+}
 
 export function useVisualTweak(): VisualTweakContextValue {
   const ctx = useContext(VisualTweakContext)
@@ -260,7 +304,7 @@ export function VisualTweakProvider({
   children,
 }: {
   type: string
-  /** The active preview view chooses the initial explicit breakpoint scope. */
+  /** The active preview view is the scope of every spacing edit. */
   view: BlockPreviewView
   presentation?: string
   locale?: string
@@ -269,14 +313,39 @@ export function VisualTweakProvider({
 }) {
   const [state, dispatch] = useReducer(reducer, initialTweakState)
   const stateRef = useRef(state)
-  const latestRef = useRef<{
-    state: State
-    save: () => void | Promise<void>
-  }>({ state, save: () => {} })
+  const saveRef = useRef<() => void | Promise<void>>(() => {})
 
   const bridgeRef = useRef<SimFrameBridge | null>(null)
   const [fields, setFields] = useState<SampleField[]>([])
+  const sampleIdentity = JSON.stringify([type, locale])
   const sampleScope = JSON.stringify([type, presentation, locale])
+  const sampleScopeRef = useRef(sampleScope)
+  const adminLocale = typeof document === "undefined" ? "en" : document.documentElement.lang
+  const savedSampleDefaults = useRef(new Map<string, { before: SampleValues; values: SampleValues }>())
+  const [recovered, setRecovered] = useState<string[]>([])
+  const [batchHydratedType, setBatchHydratedType] = useState<string | null>(null)
+  function recoveredDraft(key: string, dirty: boolean) {
+    const opening = recoveryOpening()
+    const check = key.startsWith("batch:") ? key : `samples:${type}`
+    if (opening.checked.has(check)) return
+    // Remember a clean check too: later frame reconnects read our live draft.
+    opening.checked.add(check)
+    if (dirty && !opening.prompted) {
+      opening.prompted = true
+      setRecovered((keys) => [...keys, key])
+    }
+  }
+  useEffect(() => {
+    const opening = recoveryOpening()
+    return () => {
+      const browser = window as RecoveryWindow
+      if (browser.__formulacmsBlockOpening === opening && browser.location.pathname !== opening.path)
+        delete browser.__formulacmsBlockOpening
+    }
+  }, [])
+  function acknowledgeRecovery() {
+    setRecovered((keys) => keys.filter((key) => key !== `batch:${type}` && key !== sampleScope))
+  }
   const [mode, setModeState] = useState<"edit" | "preview">("edit")
   const [activeText, setActiveText] =
     useState<VisualTweakContextValue["activeText"]>(null)
@@ -284,7 +353,9 @@ export function VisualTweakProvider({
   const [sessionId] = useState(() => crypto.randomUUID())
   const lastEdit = useRef({ generation: "", editorSessionId: "", revision: 0 })
   function flushSample() {
-    return bridgeRef.current?.flush() !== false
+    const bridge = bridgeRef.current
+    if (!bridge || !bridge.current()) return true
+    return bridge.flush()
   }
   const replaceFrame = useEffectEvent(
     (
@@ -293,6 +364,7 @@ export function VisualTweakProvider({
         State,
         | "samples"
         | "sampleDefaults"
+        | "sampleStorageScope"
         | "preset"
         | "selection"
         | "reapplyNonce"
@@ -300,15 +372,18 @@ export function VisualTweakProvider({
         | "typography"
       >
     ) => {
+      if (bridge.sampleIdentity !== undefined && bridge.sampleIdentity !== sampleIdentity) return false
+      const scopedSamplesReady = current.sampleStorageScope === sampleScope
+      if (!scopedSamplesReady && bridge.fields.length) return false
       const input: SimFrameInput = {
         generation: bridge.generation,
         sessionId,
         revision: ++bridge.incomingRevision,
-        values: {
+        values: scopedSamplesReady ? {
           ...current.sampleDefaults[current.preset],
           ...current.samples[current.preset],
-        },
-        selection: current.selection,
+        } : {},
+        selection: scopedSamplesReady ? current.selection : null,
         replay: current.reapplyNonce,
         reset: current.resetNonce,
         mode: modeRef.current,
@@ -320,13 +395,27 @@ export function VisualTweakProvider({
   )
   useLayoutEffect(() => {
     stateRef.current = state
+    sampleScopeRef.current = sampleScope
     modeRef.current = mode
-    latestRef.current = { state, save }
+  })
+  const allowedFrameFields = useEffectEvent((bridge: SimFrameBridge) => {
+    if (bridge.sampleIdentity !== undefined && bridge.sampleIdentity !== sampleIdentity) return null
+    return sampleFields(createSampleBlock(type as Parameters<typeof createSampleBlock>[0], { locale }))
   })
   useEffect(() => {
     function connect(event: Event) {
       const bridge = (event as CustomEvent<SimFrameBridge>).detail
-      if (!bridge?.generation || bridge.fields.length > 10) return
+      if (!bridge?.generation) return
+      let allowed: SampleField[] | null
+      try {
+        allowed = allowedFrameFields(bridge)
+      } catch {
+        return
+      }
+      if (!allowed) return
+      const paths = new Set(bridge.fields.map((field) => field.path))
+      if (paths.size !== bridge.fields.length || bridge.fields.length > allowed.length ||
+          bridge.fields.some((field) => !allowed.some((item) => item.path === field.path && item.contract === field.contract && validSampleValue(item, field.value)))) return
       if (
         bridgeRef.current === bridge &&
         bridgeRef.current.generation === bridge.generation
@@ -358,6 +447,7 @@ export function VisualTweakProvider({
         },
         change(edit) {
           if (
+            stateRef.current.sampleStorageScope !== sampleScopeRef.current ||
             bridgeRef.current !== bridge ||
             !bridge.current() ||
             edit.generation !== bridge.generation ||
@@ -378,14 +468,22 @@ export function VisualTweakProvider({
           )
             return false
           lastEdit.current = edit
-          dispatch({
-            kind: "sample",
-            path: edit.path,
-            value: edit.value,
-            field,
-            selection: edit.selection,
-            group: edit.editorSessionId,
-          })
+          if (edit.restore !== undefined) {
+            const action = { kind: "sampleRestore" as const, field, value: edit.restore }
+            stateRef.current = reducer(stateRef.current, action)
+            dispatch(action)
+          } else {
+            const action = {
+              kind: "sample" as const,
+              path: edit.path,
+              value: edit.value,
+              field,
+              selection: edit.selection,
+              group: edit.editorSessionId,
+            }
+            stateRef.current = reducer(stateRef.current, action)
+            dispatch(action)
+          }
           return true
         },
         groupEnd() {
@@ -395,7 +493,7 @@ export function VisualTweakProvider({
           dispatch({ kind: intent })
         },
         save() {
-          void latestRef.current.save()
+          void saveRef.current()
         },
       })
       dispatch({ kind: "targets", targets: bridge.targets })
@@ -413,6 +511,7 @@ export function VisualTweakProvider({
       replaceFrame(bridgeRef.current, {
         samples: state.samples,
         sampleDefaults: state.sampleDefaults,
+        sampleStorageScope: state.sampleStorageScope,
         preset: state.preset,
         selection: state.selection,
         reapplyNonce: state.reapplyNonce,
@@ -422,6 +521,7 @@ export function VisualTweakProvider({
   }, [
     state.samples,
     state.sampleDefaults,
+    state.sampleStorageScope,
     state.preset,
     state.selection,
     state.reapplyNonce,
@@ -431,42 +531,65 @@ export function VisualTweakProvider({
   ])
   useEffect(() => {
     if (!fields.length) return
-    const defaults = buildSamplePresets(type, fields)
+    const defaults = buildSamplePresets(type, fields, locale)
+    const ownDefaults = savedSampleDefaults.current.get(sampleStorageKey(type, presentation, locale, "default"))
+    if (ownDefaults) {
+      // Bridge defaults may lag our own write. Stop masking each field as soon
+      // as the definition changes, whether to our saved value or an outside edit.
+      const waiting = Object.fromEntries(Object.entries(ownDefaults.values).filter(
+        ([path, value]) => value !== ownDefaults.before[path] && defaults.default[path] === ownDefaults.before[path]
+      ))
+      defaults.default = { ...defaults.default, ...waiting }
+      if (!Object.keys(waiting).length) savedSampleDefaults.current.delete(sampleStorageKey(type, presentation, locale, "default"))
+      else savedSampleDefaults.current.set(sampleStorageKey(type, presentation, locale, "default"), { before: ownDefaults.before, values: waiting })
+    }
     let stored: Record<string, SampleValues> = {}
+    const expected: Record<string, SampleValues> = {}
+    let storedDraft = false
     try {
       const storage = window.localStorage
+      // The opening belongs to the block, not the language currently shown.
+      // Stored keys also cover languages no longer in the site's settings.
+      storedDraft = hasStoredSampleDraft(storage, type, fields)
       stored = Object.fromEntries(
-        SAMPLE_PRESETS.map((preset) => [
-          preset.key,
-          readSampleStorage(
-            storage,
-            sampleStorageKey(type, presentation, locale, preset.key),
-            fields
-          ),
-        ])
+        SAMPLE_PRESETS.map((preset) => {
+          const key = sampleStorageKey(type, presentation, locale, preset.key)
+          const values = readSampleStorage(storage, key, fields)
+          expected[preset.key] = readSampleStorageExpected(storage, key)
+          return [preset.key, values]
+        })
       )
     } catch {
       /* A blocked storage getter falls back to curated memory. */
     }
-    dispatch({ kind: "samplePresets", scope: sampleScope, defaults, stored })
+    // Browser storage is only available after hydration. Prompt before replay.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    recoveredDraft(sampleScope, storedDraft)
+    dispatch({ kind: "samplePresets", scope: sampleScope, defaults, stored, expected, fields })
   }, [fields, type, presentation, locale, sampleScope])
   useEffect(() => {
     if (state.sampleStorageScope !== sampleScope || !fields.length) return
     try {
       const storage = window.localStorage
-      for (const preset of SAMPLE_PRESETS)
-        writeSampleStorage(
-          storage,
-          sampleStorageKey(type, presentation, locale, preset.key),
-          { ...state.sampleDefaults[preset.key], ...state.samples[preset.key] },
-          fields
-        )
+      for (const preset of SAMPLE_PRESETS) {
+        const draft = Object.fromEntries(Object.entries(state.samples[preset.key] ?? {}).filter(([path, value]) => {
+          const field = fields.find((field) => field.path === path)
+          const baseline = state.sampleDefaults[preset.key]?.[path]
+          return field && baseline !== undefined && canonicalSampleValue(field, retainSampleText(field, value)) !== canonicalSampleValue(field, baseline)
+        }))
+        const key = sampleStorageKey(type, presentation, locale, preset.key)
+        if (Object.keys(draft).length) {
+          writeSampleStorage(storage, key, draft, fields, undefined, state.sampleExpected[preset.key])
+        }
+        else storage.removeItem(key)
+      }
     } catch {
       /* Browser memory is optional; the in-memory editor stays usable. */
     }
   }, [
     state.samples,
     state.sampleDefaults,
+    state.sampleExpected,
     fields,
     type,
     presentation,
@@ -474,73 +597,105 @@ export function VisualTweakProvider({
     sampleScope,
     state.sampleStorageScope,
   ])
-  const [selection, setSelection] = useState({ view, scope: viewportFor(view) })
-  if (selection.view !== view) {
-    setSelection({ view, scope: viewportFor(view) })
-  }
-  const scope = selection.view === view ? selection.scope : viewportFor(view)
-  function setScope(next: TweakScope) {
-    setSelection({ view, scope: next })
-  }
-  const [savedCheckpoint, setSavedCheckpoint] = useState<{
-    id: string
-    diffs: ClassTweakDiff[]
-  } | null>(null)
+  const scope = view
+  const [checkpointHistory, setCheckpointHistory] = useState<{ type: string; receipts: SavedCheckpoint[] }>({ type, receipts: [] })
+  const savedCheckpoints = checkpointHistory.type === type ? checkpointHistory.receipts : []
+  const savedCheckpoint = savedCheckpoints.at(-1) ?? null
 
-  // Device changes select their matching scope; manual choices remain until the next device change.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(`block-save-checkpoint:${type}`)
+      const parsed: unknown = raw ? JSON.parse(raw) : null
+      // Older tabs stored one receipt. Keep it as the first entry of the history.
+      const receipts = Array.isArray(parsed) ? parsed : parsed === null ? [] : [parsed]
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the tab's external checkpoint store upon hydration.
+      setCheckpointHistory({ type, receipts: receipts.every(isSavedCheckpoint) ? receipts : [] })
+    } catch { setCheckpointHistory({ type, receipts: [] }) }
+  }, [type])
+
+  function rememberCheckpoints(receipts: SavedCheckpoint[]) {
+    setCheckpointHistory({ type, receipts })
+    try {
+      const key = `block-save-checkpoint:${type}`
+      if (receipts.length) sessionStorage.setItem(key, JSON.stringify(receipts))
+      else sessionStorage.removeItem(key)
+    } catch { /* The filesystem checkpoint remains authoritative. */ }
+  }
+
+  // Keys of the spacing fields that hold a typed value not yet committed.
+  const [typedKeys, setTypedKeys] = useState<readonly string[]>([])
+  function setTypedPending(key: string, pending: boolean) {
+    setTypedKeys((keys) => {
+      if (keys.includes(key) === pending) return keys
+      return pending ? [...keys, key] : keys.filter((other) => other !== key)
+    })
+  }
+
   const scopedEdits = state.edits[scope]
-  const editCount = scopedEditCount(state.edits)
-  const blockedReason = Object.values(state.edits)
+
+  // The frame's spacing dispatcher only handles padding, margin and gap.
+  // Mirror admitted corner edits on the connected canvas. Token removals
+  // still go through the frame so its normal CSS fallback owns the result.
+  useLayoutEffect(() => {
+    let restore: (() => void)[] = []
+    function clear() {
+      for (const undo of restore) undo()
+      restore = []
+    }
+    function previewCorners() {
+      clear()
+      const bridge = bridgeRef.current
+      if (!bridge?.current()) return
+      const frame = Array.from(document.querySelectorAll("iframe"))
+        .find((candidate) => currentSimBridge(candidate.contentWindow) === bridge)
+      const doc = frame?.contentDocument
+      if (!doc) return
+      for (const { axis, edit, scope: screen } of spacingEdits(state.edits)) {
+        if (screen !== scope || !isCorner(axis) || edit.remove || edit.disabledReason) continue
+        if (!bridge.targets.some((item) => item.loc === edit.target.loc && item.sourceHash === edit.target.sourceHash)) continue
+        const property = cornerProperties[axis]
+        for (const element of doc.querySelectorAll<HTMLElement>("[data-tweak-loc]")) {
+          if (element.dataset.tweakLoc !== edit.target.loc) continue
+          const previous = element.style.getPropertyValue(property)
+          const baseline = cornerBaselines.get(element) ?? new Map<string, string>()
+          baseline.set(property, doc.defaultView!.getComputedStyle(element).getPropertyValue(property))
+          cornerBaselines.set(element, baseline)
+          element.style.setProperty(property, `${edit.valueRem * 16}px`)
+          restore.push(() => {
+            baseline.delete(property)
+            element.style.setProperty(property, previous)
+          })
+        }
+      }
+    }
+    previewCorners()
+    window.addEventListener(BLOCK_LAYER_READY_EVENT, previewCorners)
+    window.addEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewCorners)
+    return () => {
+      clear()
+      window.removeEventListener(BLOCK_LAYER_READY_EVENT, previewCorners)
+      window.removeEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewCorners)
+    }
+  }, [scope, state.edits, fields])
+  function pendingSamples(current: State): SampleValueEdit[] {
+    if (current.sampleStorageScope !== sampleScope) return []
+    return Object.entries(current.samples.default ?? {}).flatMap(([path, value]) => {
+      const field = fields.find((field) => field.path === path)
+      const baseline = current.sampleDefaults.default?.[path]
+      return field && baseline !== undefined && canonicalSampleValue(field, retainSampleText(field, value)) !== canonicalSampleValue(field, baseline)
+        ? [{ locale, path, value: retainSampleText(field!, value), expected: current.sampleExpected.default?.[path] }] : []
+    })
+  }
+  const editCount = scopedEditCount(state.edits) + pendingSamples(state).length
+  const staleDraft = Object.values(state.edits)
     .flatMap((pending) => Object.values(pending))
     .flatMap((axes) => Object.values(axes))
     .find((edit) => edit?.disabledReason)?.disabledReason
+  const blockedReason = staleDraft ? appearanceError("save", "hash-mismatch", adminLocale) : undefined
   const canUndo = state.past.length > 0
   const canRedo = state.future.length > 0
-  const pendingRows = Object.entries(state.edits).flatMap(
-    ([rawScope, pending]) =>
-      Object.values(pending).flatMap((axes) =>
-        Object.entries(axes).flatMap(([axis, edit]) => {
-          if (!edit) return []
-          const scope = rawScope as TweakScope
-          const spacingAxis = axis as ToolbarSpacingAxis
-          const expected = findExpectedSpacingUtility(
-            edit.target.sourceClassTokens,
-            spacingAxis,
-            scope
-          )
-          const next = emitScopedSpacingUtility(spacingAxis, edit.suffix, scope)
-          const beforeTokens = edit.target.sourceClassTokens
-          const afterTokens = edit.remove
-            ? beforeTokens.filter((token) => token !== edit.expected)
-            : expected
-              ? beforeTokens.map((token) => (token === expected ? next : token))
-              : [...beforeTokens, next]
-          return [
-            {
-              id: JSON.stringify([
-                edit.admissionKey ?? edit.target.loc,
-                scope,
-                axis,
-              ]),
-              loc: edit.target.loc,
-              tag: edit.target.tag,
-              sourceHash: edit.target.sourceHash,
-              label: edit.target.label,
-              scope,
-              group: `spacing:${axis}`,
-              before: beforeTokens.join(" "),
-              after: afterTokens.join(" "),
-              templateWide: edit.target.templateWide,
-            },
-          ]
-        })
-      )
-  )
-
-  // Latest *visible-scope* batch, readable from stable event listeners without
-  // re-subscribing on every nudge. Tracks the current scope so a view switch
-  // re-applies the right viewport's optimistic
-  // styles. Updated in an effect (not during render) per the React 19 rules.
+  // Reconcile can run after a view change or frame reload. Its receiver
+  // applies only the current frame's range to the latest admitted batch.
   const editsRef = useRef(state.edits)
   useEffect(() => {
     editsRef.current = state.edits
@@ -551,22 +706,27 @@ export function VisualTweakProvider({
   // admitted reducer state may publish preview edits.
   useEffect(() => {
     const stored = readStoredBatch(type)
-    if (scopedEditCount(stored) > 0) {
+    const dirty = scopedEditCount(stored) > 0
+    if (dirty) {
       dispatch({ kind: "load", edits: stored })
     }
+    // Restore the external draft and gate writes through the same React commit.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    recoveredDraft(`batch:${type}`, dirty)
+    setBatchHydratedType(type)
   }, [type])
 
   // Persist every batch change so the work survives a reload; clear the key when
   // the batch empties (Save / Discard) so a stale batch never resurrects.
   useEffect(() => {
-    if (typeof window === "undefined") return
+    if (typeof window === "undefined" || batchHydratedType !== type) return
     const key = batchStorageKey(type)
     if (scopedEditCount(state.edits) === 0) {
       window.sessionStorage.removeItem(key)
     } else {
       window.sessionStorage.setItem(key, JSON.stringify(state.edits))
     }
-  }, [state.edits, type])
+  }, [state.edits, type, batchHydratedType])
 
   // When targeting comes (back) online in the iframe — first load, Fast Refresh,
   // or post-Save HMR reload — re-apply the whole batch so the render reflects the
@@ -612,17 +772,43 @@ export function VisualTweakProvider({
     )
   }, [state.reapplyNonce, view])
 
+  // A synchronous sample replacement can overtake an already queued reapply
+  // message. Reconcile after its DOM commit using the latest admitted batch.
+  useEffect(() => {
+    function onSamplesApplied() {
+      window.dispatchEvent(
+        new CustomEvent(BLOCK_REAPPLY_EVENT, {
+          detail: { edits: flattenEdits(editsRef.current) },
+        })
+      )
+    }
+    window.addEventListener(BLOCK_SAMPLES_APPLIED_EVENT, onSamplesApplied)
+    return () => window.removeEventListener(BLOCK_SAMPLES_APPLIED_EVENT, onSamplesApplied)
+  }, [])
+
   // Latest state + save handler, read by the always-mounted keyboard listener
   // without re-subscribing every render. Updated in an effect per React 19 rules.
   // Keyboard shortcuts for the batch (Item 5): Cmd/Ctrl+Z undo, Shift+Cmd/Ctrl+Z
   // (or Cmd/Ctrl+Y) redo, Cmd/Ctrl+S Save. Skipped while an input/textarea/
   // contenteditable belongs to the same simulator history owner.
   useEffect(() => {
+    function inDialog(event: Event) {
+      return event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')
+    }
+    // Native Undo can target the last edited field behind an open dialog.
+    // Leave dialog edits native, but cancel background history before it
+    // can change either the field or the workbench batch.
+    function cancelBackgroundHistory(event: Event) {
+      if (!document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return false
+      event.preventDefault()
+      return true
+    }
     function onKey(event: KeyboardEvent) {
+      if (inDialog(event)) return
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       if (event.isComposing) return
       const key = event.key.toLowerCase()
-      const { save: latestSave } = latestRef.current
+      if ((key === "z" || key === "y") && cancelBackgroundHistory(event)) return
       if (key === "z" && !event.shiftKey) {
         if (!flushSample()) return
         event.preventDefault()
@@ -633,12 +819,12 @@ export function VisualTweakProvider({
         dispatch({ kind: "redo" })
       } else if (key === "s") {
         event.preventDefault()
-        void latestSave()
+        void saveRef.current()
       }
     }
     function beforeInput(event: InputEvent) {
       const intent = historyIntent(event)
-      if (!intent || !flushSample()) return
+      if (!intent || inDialog(event) || cancelBackgroundHistory(event) || !flushSample()) return
       event.preventDefault()
       dispatch({ kind: intent })
     }
@@ -650,28 +836,54 @@ export function VisualTweakProvider({
     }
   }, [])
 
+  const reapplyDeferred = useRef(false)
   // Surface a warning if a reload couldn't re-apply part of the batch, rather
   // than letting the count and the render diverge silently (plan item 2).
   useEffect(() => {
     function onResult(event: Event) {
       const missing = (event as CustomEvent).detail?.missing ?? 0
+      if (missing > 0 && stateRef.current.saving) {
+        reapplyDeferred.current = true
+        return
+      }
       if (missing > 0) {
         dispatch({
           kind: "status",
           status: {
+            source: "reapply",
             kind: "error",
             message:
-              `${missing} pending change${missing === 1 ? "" : "s"} couldn't ` +
-              `be re-applied to the reloaded preview — Save to persist them, or ` +
-              `Discard.`,
+              adminLocale === "fr"
+                ? `Impossible de réappliquer ${missing} modification${missing === 1 ? "" : "s"} en attente à l’aperçu rechargé. Enregistrez ou abandonnez ces modifications.`
+                : `${missing} pending change${missing === 1 ? "" : "s"} couldn't be re-applied to the reloaded preview — Save to persist them, or Discard.`,
           },
         })
+      } else {
+        // Reducer ownership makes this atomic even for consecutive results;
+        // a successful reconcile must never erase a Save/Undo error or success.
+        dispatch({ kind: "clearReapplyWarning" })
       }
     }
     window.addEventListener(BLOCK_REAPPLY_RESULT_EVENT, onResult)
     return () =>
       window.removeEventListener(BLOCK_REAPPLY_RESULT_EVENT, onResult)
-  }, [])
+  }, [adminLocale])
+
+  useEffect(() => {
+    if (state.saving || !reapplyDeferred.current) return
+    reapplyDeferred.current = false
+    window.dispatchEvent(new CustomEvent(BLOCK_REAPPLY_EVENT, {
+      detail: { edits: flattenEdits(editsRef.current) },
+    }))
+  }, [state.saving])
+
+  function beginSourceWrite() {
+    if (stateRef.current.status?.source === "reapply") {
+      reapplyDeferred.current = true
+      dispatch({ kind: "clearReapplyWarning" })
+    }
+    dispatch({ kind: "saving", value: true })
+  }
 
   function stepTypography(step: TypographyStep) {
     if (state.saving || !flushSample()) return
@@ -729,82 +941,97 @@ export function VisualTweakProvider({
         stablePath?: string
       }
     >()
-    for (const [rawScope, pending] of Object.entries(state.edits) as [
-      Viewport,
-      PendingEdits,
-    ][]) {
-      for (const [path, axes] of Object.entries(pending)) {
-        for (const [axis, edit] of Object.entries(axes)) {
-          if (edit) {
-            const spacingAxis = axis as ToolbarSpacingAxis
-            const next = emitScopedSpacingUtility(
-              spacingAxis,
-              edit.suffix,
-              rawScope
-            )
-            if (edit.disabledReason || (edit.remove && !edit.expected)) {
-              dispatch({
-                kind: "status",
-                status: {
-                  kind: "error",
-                  message:
-                    edit.disabledReason ??
-                    "The original spacing token is no longer available.",
-                },
-              })
-              return
-            }
-            const common = {
-              target: edit.target.loc,
-              tag: edit.target.tag,
-              scope: rawScope,
-              group: `spacing:${spacingAxis}` as const,
-              sourceHash: edit.target.sourceHash,
-            }
-            const row: SpacingBatchEdit = edit.remove
-              ? {
-                  ...common,
-                  kind: "class.remove",
-                  expected: edit.expected!,
-                  postcondition: { kind: "class-absent" },
-                }
-              : {
-                  ...common,
-                  kind: "class.replace",
-                  expected: findExpectedSpacingUtility(
-                    edit.target.sourceClassTokens,
-                    spacingAxis,
-                    rawScope
-                  ),
-                  next,
-                  postcondition: { kind: "class-token", value: next },
-                }
-            batch.push(row)
-            submitted.set(spacingBatchEditId(row), {
-              scope: rawScope,
-              path,
-              axis: spacingAxis,
-              suffix: edit.suffix,
-              sourceHash: edit.target.sourceHash,
-              stablePath: edit.target.sourcePath,
-            })
-          }
-        }
+    for (const { scope: rawScope, path, axis, edit } of spacingEdits(state.edits)) {
+      const spacingAxis = axis as ToolbarSpacingAxis
+      const next = emitScopedSpacingUtility(
+        spacingAxis,
+        edit.suffix,
+        rawScope
+      )
+      if (edit.disabledReason || (edit.remove && !edit.expected)) {
+        dispatch({
+          kind: "status",
+          status: {
+            kind: "error",
+            message: appearanceError("save", "hash-mismatch", adminLocale),
+          },
+        })
+        return
       }
+      const common = {
+        target: edit.target.loc,
+        tag: edit.target.tag,
+        scope: rawScope,
+        group: operationGroup(spacingAxis),
+        sourceHash: edit.target.sourceHash,
+      }
+      const row: SpacingBatchEdit = edit.remove
+        ? {
+            ...common,
+            kind: "class.remove",
+            expected: edit.expected!,
+            postcondition: { kind: "class-absent" },
+          }
+        : {
+            ...common,
+            kind: "class.replace",
+            expected: findExpectedSpacingUtility(
+              edit.target.sourceClassTokens,
+              spacingAxis,
+              rawScope
+            ),
+            next,
+            postcondition: { kind: "class-token", value: next },
+          }
+      batch.push(row)
+      submitted.set(spacingBatchEditId(row), {
+        scope: rawScope,
+        path,
+        axis: spacingAxis,
+        suffix: edit.suffix,
+        sourceHash: edit.target.sourceHash,
+        stablePath: edit.target.sourcePath,
+      })
     }
-    if (batch.length === 0) return
-    dispatch({ kind: "saving", value: true })
+    const sampleEdits = pendingSamples(stateRef.current)
+    if (batch.length === 0 && sampleEdits.length === 0) return
+    const sampleKey = sampleStorageKey(type, presentation, locale, "default")
+    if (sampleEdits.some(edit => edit.expected === undefined)) {
+      dispatch({ kind: "status", status: { kind: "error", message: appearanceError("save", "hash-mismatch", adminLocale) } })
+      return
+    }
+    beginSourceWrite()
     dispatch({ kind: "status", status: null })
     try {
-      const res = await applySpacingBatchAction({ type, edits: batch })
+      const sampleDefaultsBefore = stateRef.current.sampleDefaults
+      const sampleValues = Object.fromEntries(Object.entries({ ...stateRef.current.sampleDefaults.default, ...stateRef.current.samples.default }).map(([path, value]) => {
+        const field = fields.find((field) => field.path === path)
+        return [path, field ? retainSampleText(field, value) : value]
+      }))
+      // Read a fresh whole-file revision for the atomic write race; field
+      // expectations, retained with the draft, detect intervening content edits.
+      const receipt = sampleEdits.length ? await readSampleSourceAction(type) : null
+      if (receipt && !receipt.ok) {
+        dispatch({ kind: "status", status: { kind: "error", message: appearanceError("save", receipt.code, adminLocale) } })
+        return
+      }
+      const draftHash = receipt?.ok ? receipt.sourceHash : ""
+      const res = await applySpacingBatchAction({ type, edits: batch, ...(sampleEdits.length ? { samples: { sourceHash: draftHash, edits: sampleEdits } } : {}) })
       if (res.ok) {
+        if (res.files.length > 0) {
+          window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
+        }
+        rememberCheckpoints([...savedCheckpoints, { id: res.checkpointId, diffs: res.diffs, ...(sampleEdits.length ? { sampleDefaults: sampleDefaultsBefore, sampleScope } : {}) }])
+        // Keep Undo and another Save disabled until the shipped capture settles.
+        // Source writes already succeeded, so capture failure must still reconcile them.
+        const captureOk = await refreshSavedPicture(res.checkpointId)
         dispatch({
           kind: "reconcileSave",
           sourceHash: res.sourceHash,
           diffs: res.diffs,
           targets: res.targets?.map((target) => ({
             ...target,
-            label: target.tag,
+            label: "Container",
             path: target.sourcePath ?? target.loc,
           })),
           rows: res.results.flatMap((result) => {
@@ -814,28 +1041,30 @@ export function VisualTweakProvider({
                   {
                     ...row,
                     status: result.status,
-                    ...(result.reason ? { reason: result.reason } : {}),
+                    ...(result.status === "skipped" ? { reason: appearanceError("save", undefined, adminLocale) } : {}),
                   },
                 ]
               : []
           }),
         })
-        if (res.files.length > 0) {
-          window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
+        if (sampleEdits.length) {
+          dispatch({ kind: "samplesSaved", values: { default: sampleValues }, scope: sampleScope, preserveNewer: true, written: { default: sampleEdits.map((edit) => edit.path) } })
+          savedSampleDefaults.current.set(sampleKey, { before: sampleDefaultsBefore.default ?? {}, values: Object.fromEntries(sampleEdits.map((edit) => [edit.path, edit.value])) })
         }
-        setSavedCheckpoint({ id: res.checkpointId, diffs: res.diffs })
+        if (res.files.length > 0) setSourceReloadRevision((revision) => revision + 1)
         dispatch({
           kind: "status",
           status: {
-            kind: res.skipped ? "error" : "applied",
-            message:
-              `Saved ${res.applied} change${res.applied === 1 ? "" : "s"}` +
-              (res.skipped
-                ? `. ${res.skipped} change${res.skipped === 1 ? " is" : "s are"} still pending.`
-                : "."),
+            kind: !captureOk || res.skipped ? "error" : "applied",
+            message: res.skipped
+              ? appearanceError("save", undefined, adminLocale)
+              : captureOk
+                ? (adminLocale === "fr" ? "Modifications enregistrées. Image du bloc actualisée." : "Changes saved. Add block picture refreshed.")
+                : (adminLocale === "fr" ? "Modifications enregistrées. L’image du bloc n’a pas été actualisée. Si le problème persiste, contactez votre développeur." : "Changes saved. The block picture could not be refreshed. If this keeps happening, ask your developer for help."),
           },
         })
       } else {
+        const message = appearanceError("save", res.code, adminLocale)
         if (res.results) {
           dispatch({
             kind: "reconcileSave",
@@ -846,7 +1075,7 @@ export function VisualTweakProvider({
                     {
                       ...row,
                       status: "skipped" as const,
-                      reason: result.reason,
+                      reason: message,
                     },
                   ]
                 : []
@@ -855,28 +1084,47 @@ export function VisualTweakProvider({
         }
         dispatch({
           kind: "status",
-          status: { kind: "error", message: res.error },
+          status: { kind: "error", message },
         })
       }
-    } catch (error) {
+    } catch {
       dispatch({
         kind: "status",
         status: {
           kind: "error",
-          message: error instanceof Error ? error.message : "Save failed.",
+          message: appearanceError("save", undefined, adminLocale),
         },
       })
+    } finally {
+      dispatch({ kind: "saving", value: false })
     }
-    dispatch({ kind: "saving", value: false })
   }
 
+  useLayoutEffect(() => {
+    saveRef.current = save
+  })
+
+  const [sourceReloadRevision, setSourceReloadRevision] = useState(0)
+  useEffect(() => {
+    if (!sourceReloadRevision) return
+    // Save, Undo and Discard must commit before the canvas
+    // reload flushes its editor. HMR alone can leave the old source mounted.
+    window.dispatchEvent(new Event(BLOCK_APPLIED_EVENT))
+  }, [sourceReloadRevision])
+
   function discard() {
-    if (!flushSample() || state.saving) return
+    if (!flushSample() || state.saving) return false
+    try {
+      const storage = window.localStorage
+      for (const key of sampleStorageKeys(storage, type)) storage.removeItem(key)
+    } catch { /* Optional browser storage can be unavailable. */ }
+    // Discard is undoable; retain field provenance for any restored history.
     dispatch({ kind: "clearEdits" })
     dispatch({ kind: "status", status: null })
     // Reload the preview so the dev-only inline styles are wiped and the render
     // reverts to the committed source.
-    window.dispatchEvent(new Event(BLOCK_APPLIED_EVENT))
+    setSourceReloadRevision((revision) => revision + 1)
+    return true
   }
 
   function clearStatus() {
@@ -893,41 +1141,78 @@ export function VisualTweakProvider({
     dispatch({ kind: "redo" })
   }
 
+  async function refreshSavedPicture(checkpointId?: string) {
+    try {
+      const result = await captureBlockThumbnail(type, checkpointId)
+      if (!result.ok) return false
+      try { sessionStorage.setItem(`block-snapshot-version:${type}`, String(result.version)) } catch { /* Storage is optional. */ }
+      window.dispatchEvent(new CustomEvent<SnapshotUpdatedDetail>(SNAPSHOT_UPDATED_EVENT, {
+        detail: { type, before: result.before, version: result.version },
+      }))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async function undoSaved() {
     if (!savedCheckpoint || state.saving || !flushSample()) return
-    dispatch({ kind: "saving", value: true })
-    const result = await undoSpacingBatchAction({
-      type,
-      checkpointId: savedCheckpoint.id,
-    })
-    if (result.ok) {
-      setSavedCheckpoint(null)
+    beginSourceWrite()
+    try {
+      const result = await undoSpacingBatchAction({ type, checkpointId: savedCheckpoint.id })
+      if (!result.ok) {
+        dispatch({ kind: "status", status: { kind: "error", message: appearanceError("undo", result.code, adminLocale) } })
+        return
+      }
+      // The server restored this receipt; optional picture refresh cannot undo that.
+      rememberCheckpoints(savedCheckpoints.slice(0, -1))
+      const captureOk = result.picturesRestored || await refreshSavedPicture()
+      if (result.picturesRestored) {
+        try { sessionStorage.setItem(`block-snapshot-version:${type}`, String(result.version)) } catch { /* Optional cache hint. */ }
+        window.dispatchEvent(new CustomEvent<SnapshotUpdatedDetail>(SNAPSHOT_UPDATED_EVENT, { detail: { type, before: result.picturesBefore ?? { desktop: false, mobile: false }, version: result.version } }))
+      }
+      if (savedCheckpoint.sampleDefaults && savedCheckpoint.sampleScope === sampleScope)
+        dispatch({ kind: "samplesSaved", values: savedCheckpoint.sampleDefaults, scope: sampleScope })
+      if (savedCheckpoint.sampleDefaults && savedCheckpoint.sampleScope) {
+        const [savedType, savedPresentation, savedLocale] = JSON.parse(savedCheckpoint.sampleScope) as string[]
+        const key = sampleStorageKey(savedType, savedPresentation, savedLocale, "default")
+        const values = savedCheckpoint.sampleDefaults.default
+        let expected: SampleValues = {}
+        try { expected = readSampleStorageExpected(window.localStorage, key) } catch { /* Optional storage. */ }
+        const before = savedCheckpoint.sampleScope === sampleScope
+          ? stateRef.current.sampleDefaults.default ?? {}
+          : { ...savedSampleDefaults.current.get(key)?.values, ...expected }
+        savedSampleDefaults.current.set(key, { before, values })
+        // Rebase known provenance only. Undo must not certify a legacy draft.
+        const rebased = Object.fromEntries(Object.entries(expected ?? {}).map(([path, before]) => [path, values[path] ?? before]))
+        try {
+          const storage = window.localStorage
+          const draft = readSampleStorage(storage, key, fields)
+          // The restored locale may not be visible. Persist now so reloading
+          // before visiting it cannot recover the pre-Undo expectations.
+          if (Object.keys(draft).length) writeSampleStorage(storage, key, draft, fields, undefined, rebased)
+        } catch { /* Browser memory is optional. */ }
+      }
       dispatch({
         kind: "sourceRestored",
-        targets:
-          result.targets?.map((target) => ({
-            ...target,
-            label: target.tag,
-            path: target.sourcePath ?? target.loc,
-          })) ?? [],
+        beforeHash: result.previousSourceHash,
+        afterHash: result.sourceHash,
+        targets: result.targets?.map((target) => ({
+          ...target, label: "Container", path: target.sourcePath ?? target.loc,
+        })) ?? [],
       })
-      window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
-      window.dispatchEvent(new Event(BLOCK_APPLIED_EVENT))
-      dispatch({
-        kind: "status",
-        status: {
-          kind: "applied",
-          message:
-            "Restored the previous saved source. Edit history was cleared to match it.",
-        },
-      })
-    } else {
-      dispatch({
-        kind: "status",
-        status: { kind: "error", message: result.error },
-      })
+      setSourceReloadRevision((revision) => revision + 1)
+      dispatch({ kind: "status", status: {
+        kind: captureOk ? "applied" : "error",
+        message: captureOk
+          ? (adminLocale === "fr" ? "Version précédente restaurée. Image du bloc actualisée." : "Previous version restored. Add block picture refreshed.")
+          : (adminLocale === "fr" ? "Version précédente restaurée. L’image du bloc n’a pas été actualisée. Si le problème persiste, contactez votre développeur." : "Previous version restored. The block picture could not be refreshed. If this keeps happening, ask your developer for help."),
+      } })
+    } catch {
+      dispatch({ kind: "status", status: { kind: "error", message: appearanceError("undo", undefined, adminLocale) } })
+    } finally {
+      dispatch({ kind: "saving", value: false })
     }
-    dispatch({ kind: "saving", value: false })
   }
 
   // The keyboard listener reads the latest Save closure. Undo/Redo consume the
@@ -937,23 +1222,24 @@ export function VisualTweakProvider({
     activeText,
     samples: state.samples[state.preset] ?? {},
     preset: state.preset,
-    setPreset(key) {
-      if (flushSample() && ["default", "stress", "french"].includes(key))
-        dispatch({ kind: "preset", key })
-    },
-    resetSamples() {
-      if (flushSample()) dispatch({ kind: "resetSamples" })
-    },
     mode,
     setMode(next) {
-      if (flushSample()) setModeState(next)
+      if (!flushSample()) return
+      if (next === "preview") {
+        window.dispatchEvent(new Event(BLOCK_TARGET_CLEAR_REQUEST_EVENT))
+        window.dispatchEvent(
+          new CustomEvent(BLOCK_HIGHLIGHT_EVENT, {
+            detail: { path: null, mode: "select" },
+          })
+        )
+      }
+      setModeState(next)
     },
     formatSample(command) {
       return bridgeRef.current?.format(command) ?? false
     },
     // Expose only the current viewport's block — consumers key by path→axis and
     // stay scope-agnostic (Item 8). `editCount` below still totals every scope.
-    resetTarget: (path) => dispatch({ kind: "resetTarget", path, scope }),
     edits: scopedEdits,
     typography: state.typography,
     typographyTokens,
@@ -965,11 +1251,11 @@ export function VisualTweakProvider({
       : state.status,
     failures: Object.values(state.failures),
     scope,
-    setScope,
     savedCheckpoint,
     undoSaved,
-    pendingRows,
     editCount,
+    typedPending: typedKeys.length > 0,
+    setTypedPending,
     canUndo,
     canRedo,
     undo,
@@ -984,6 +1270,18 @@ export function VisualTweakProvider({
   return (
     <VisualTweakContext.Provider value={value}>
       {children}
+      <AlertDialog open={recovered.includes(`batch:${type}`) || recovered.includes(sampleScope)} onOpenChange={(open) => { if (!open) acknowledgeRecovery() }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{adminLocale === "fr" ? "Modifications non enregistrées" : "Unsaved changes"}</AlertDialogTitle>
+            <AlertDialogDescription>{adminLocale === "fr" ? "Vous avez des modifications non enregistrées pour ce bloc. Voulez-vous les conserver ou les abandonner ?" : "You have unsaved changes for this block. Keep or discard them?"}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={state.saving} onClick={(event) => { event.preventDefault(); if (discard()) acknowledgeRecovery() }}>{adminLocale === "fr" ? "Abandonner" : "Discard"}</AlertDialogCancel>
+            <AlertDialogAction disabled={state.saving} onClick={acknowledgeRecovery}>{adminLocale === "fr" ? "Conserver" : "Keep"}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </VisualTweakContext.Provider>
   )
 }

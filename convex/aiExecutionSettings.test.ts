@@ -127,6 +127,7 @@ async function app(on = true) {
     })
     return ctx.db.insert("siteSettings", {
       siteName: "Execution",
+        timezone: "America/Toronto",
       aiRuntime: { assistants: { ...savedFixtureAssistants("openai"), help: savedFixtureAssistants("anthropic").help } },
       siteUrl: "https://example.test",
       defaultLocale: "en",
@@ -138,7 +139,7 @@ async function app(on = true) {
   return { t, owner, settingsId }
 }
 const field = {
-  blockType: "hero-with-image",
+  blockType: "hero",
   fieldLabel: "Title",
   locale: "en",
   brief: "Describe our service",
@@ -244,7 +245,7 @@ test("S2b refused key blocks its assistant only, before provider or admission", 
   ).toEqual([])
 })
 
-test("S2b explicit tuple overrides agent model and prepends stored instructions to the contract", async () => {
+test("S2b model-only save keeps stored instructions and the explicit tuple overrides the agent model", async () => {
   const { t, owner, settingsId } = await app()
   await t.run(async (ctx) => {
     await ctx.db.patch("siteSettings", settingsId, {
@@ -271,6 +272,9 @@ test("S2b explicit tuple overrides agent model and prepends stored instructions 
       },
       updatedAt: 1,
     })
+  })
+  await owner.mutation(api.cms.aiSettings.setAssistant, {
+    id: "writing", tuple: taskProfileTuple("openai", "editorial-copy"),
   })
   await owner.action(api.agents.contentWriter.generateField, field)
   const call = fake.generate.mock.calls[0]![0]
@@ -327,14 +331,8 @@ test.each([undefined, "", "  "])(
     )
     await owner.action(api.agents.contentWriter.generateField, field)
     const prompt = fake.generate.mock.calls[0]![0].instructions
-    const expected =
-      "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts."
     expect(
-      prompt.startsWith(
-        instructions === undefined
-          ? `${expected}\n\n`
-          : "You are a professional content writer."
-      )
+      prompt.startsWith("You are a professional content writer.")
     ).toBe(true)
     expect(prompt).toContain("Output ONLY the requested labeled fields.")
   }

@@ -20,15 +20,12 @@ vi.mock("@/convex/lib/richtext/write", async (importActual) => {
 import { prepareBlockTitles, prepareBlockTitleDraft } from "./title-write"
 
 function hero(id: string, title?: string): Block {
-  const sample = createSampleBlock("features-icon-grid")
+  const sample = createSampleBlock("rich-text")
   return {
     ...sample,
     id,
     primary: { ...sample.primary, ...(title ? { heading: title } : {}) },
-    items: sample.items.map((row, index) => ({
-      ...row,
-      itemId: `${id}-row-${index}`,
-    })),
+
   } as Block
 }
 

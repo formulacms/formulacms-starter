@@ -123,7 +123,7 @@ async function publishArgs(t: T, pageId: Id<"pages">, locale: string) {
 
 async function createPage(owner: Caller, slug: string, locales: string[]) {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -931,12 +931,12 @@ describe("U2 setDefaultLanguage: the silent change", () => {
     await withdraw(site, retireId, "fr")
     expect(await resolveAs(t, "fr", "/retire-me")).toEqual({
       authority: "snapshot_active",
-      disposition: "unclaimed",
+      disposition: "historical_unavailable",
     })
     void homeId
   })
 
-  test("4c. known limit: an old pointed row answers again when N later unpublishes a path it never shadowed", async () => {
+  test("4c. withdrawing a pre-switch claim retires continuity even after Trash releases history", async () => {
     const site = await mlSite()
     const { t, aboutId, owner } = site
     // fr already publishes /taken before the switch, so no claim retires or
@@ -951,12 +951,26 @@ describe("U2 setDefaultLanguage: the silent change", () => {
       disposition: "current",
     })
     await withdraw(site, takenId, "fr")
-    // U3 (D3a): about is current in fr, so the request locale wins.
-    expect(await resolveAs(t, "fr", "/taken")).toMatchObject({
-      disposition: "historical_redirect",
-      pageId: aboutId,
-      locale: "fr",
+    expect(await resolveAs(t, "fr", "/taken")).toEqual({
+      authority: "snapshot_active",
+      disposition: "historical_unavailable",
     })
+    const pointed = await t.run((ctx) =>
+      ctx.db.query("siteDefaultLanguageRoutes").first()
+    )
+    expect(pointed).toMatchObject({
+      retiredAt: expect.any(Number),
+      retiredReason: "to_historical",
+    })
+    await owner.mutation(api.cms.publication.softDeletePage, {
+      pageId: takenId,
+      expectedLifecycleGeneration: 1,
+    })
+    expect(await resolveAs(t, "fr", "/taken")).toEqual({
+      authority: "snapshot_active",
+      disposition: "unclaimed",
+    })
+    expect(await t.run((ctx) => ctx.db.get("siteDefaultLanguageRoutes", pointed!._id))).toEqual(pointed)
   })
 
   test("5. F08 frozen home aliases validate independent of the current default", async () => {
@@ -982,7 +996,7 @@ describe("U2 setDefaultLanguage: the silent change", () => {
         snapshotId: state.currentSnapshotId,
         publicGeneration: state.publicGeneration,
         destinationPath: "/",
-        statusCode: 307,
+        statusCode: 308,
       }
     }
     // fr is not the default: the localized alias is valid today.

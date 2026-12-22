@@ -30,9 +30,9 @@ function cloneDefault(def: Primitive): unknown {
 
 /**
  * Extract the shared-field bag from a Page doc, filling in primitive
- * defaults for any missing required key. System-owned shared fields (e.g.
- * `post.tags` → Internal Labels) are excluded because the generic panel
- * doesn't render them; they save via their existing system paths.
+ * defaults for any missing required key. System-owned shared fields are
+ * excluded because the generic panel doesn't render them; they save via
+ * their existing system paths.
  */
 export function extractSharedFieldValues(
   page: Page,

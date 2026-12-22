@@ -1,3 +1,4 @@
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
 import { blockProfile } from "@/test-utils/block-profile"
@@ -12,9 +13,8 @@ import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { enableRedirectsForTest } from "../redirectsTestHelpers"
-import { isActiveContentType } from "./lib/contentTypes"
 import schema from "./schema"
-import { heroWithImageDef } from "./lib/blocks/heroWithImage"
+import { heroDef, type CMSLinkField } from "./lib/blocks"
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
@@ -24,9 +24,12 @@ const OWNER = {
 
 const bodyBlock = (id: string, text: string) => ({
   id,
-  type: "rich-text-body" as const,
+  type: "rich-text" as const,
   enabled: true,
   primary: {
+    // Owner 2026-12-06: publication fixtures fill every required content field.
+
+    heading: createSampleBlock("rich-text").primary.heading,
     body: JSON.stringify({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text }] }],
@@ -73,14 +76,14 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "café",
     title: "Café",
@@ -125,7 +128,7 @@ afterEach(() => {
 describe("F08a corrective authority and ownership proof", () => {
   test.each(["mediaId", "storageId"] as const)(
     "primary link by %s survives editor saves, publication and clearing the draft",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async (identity) => {
       const { t, owner, pageId } = await activeFixture()
       const media = await t.run(async (ctx) => {
@@ -142,13 +145,14 @@ describe("F08a corrective authority and ownership proof", () => {
       })
       const block = {
         id: "primary-download",
-        type: "hero-with-image" as const,
+        type: "hero" as const,
         enabled: true,
         primary: {
-          ...heroWithImageDef.preview.primary,
-          eyebrowLink: { type: "media" as const, [identity]: media[identity] },
+          ...heroDef.preview.primary,
+          // A mediaId tracks ownership; its URL supplies the public destination.
+          eyebrowLink: { type: "media" as const, [identity]: media[identity], ...(identity === "mediaId" ? { url: "https://example.test/download.pdf" } : {}) } as CMSLinkField,
         },
-        items: heroWithImageDef.preview.items.map((item) => ({
+        items: heroDef.preview.items.map((item) => ({
           ...item,
           itemId: `download-${item.id}`,
         })),
@@ -162,7 +166,7 @@ describe("F08a corrective authority and ownership proof", () => {
             slug: "download",
             expectedGeneration: generation,
             draft: {
-              pageType: "landing-page",
+              pageType: "page",
               localized: { title: "Download" },
               blocks,
             },
@@ -363,7 +367,7 @@ describe("F08a corrective authority and ownership proof", () => {
     const homeId = configured.homePageId!
     expect(await t.run((ctx) => ctx.db.get("pages", homeId))).toMatchObject({
       status: "draft",
-      pageType: "landing-page",
+      pageType: "page",
       slug: "home",
     })
     expect(
@@ -400,7 +404,7 @@ describe("F08a corrective authority and ownership proof", () => {
     expect(published!.publicGeneration).toBe(1)
     await expect(
       owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "published",
         title: "Bypass",
       })
@@ -523,7 +527,7 @@ describe("F08a corrective authority and ownership proof", () => {
   test("the real editor command saves locale and hierarchy atomically with independent clocks", async () => {
     const { t, owner, pageId } = await activeFixture()
     const parentId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "parent",
       title: "Parent",
@@ -538,7 +542,7 @@ describe("F08a corrective authority and ownership proof", () => {
         slug: "atomic-edit",
         expectedGeneration: 1,
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "Atomic edit" },
           blocks: [],
         },
@@ -572,7 +576,7 @@ describe("F08a corrective authority and ownership proof", () => {
           slug: "locale-only",
           expectedGeneration: 2,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Locale only" },
             blocks: [],
           },
@@ -610,7 +614,7 @@ describe("F08a corrective authority and ownership proof", () => {
           slug: "must-roll-back",
           expectedGeneration: 2,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Must roll back" },
             blocks: [],
           },
@@ -656,7 +660,7 @@ describe("F08a corrective authority and ownership proof", () => {
 
   test(
     "saving a draft keeps a removed required image as an empty image",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async () => {
       const { t, owner, pageId } = await activeFixture()
       // The editor writes `{}` when the owner removes a required image; the
@@ -669,14 +673,14 @@ describe("F08a corrective authority and ownership proof", () => {
           slug: "no-image",
           expectedGeneration: 1,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "No image" },
             blocks: [
               {
                 id: "hero",
-                type: "hero-with-image" as const,
+                type: "hero" as const,
                 enabled: true,
-                primary: { ...heroWithImageDef.preview.primary, image: {} },
+                primary: { ...heroDef.preview.primary, image: {} },
                 items: [],
               },
             ],
@@ -718,7 +722,7 @@ describe("F08a corrective authority and ownership proof", () => {
       locale: "en",
       slug: "edited",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Edited" },
         blocks: [],
       },
@@ -739,7 +743,7 @@ describe("F08a corrective authority and ownership proof", () => {
 
   test(
     "retained admin preview reads current drafts and never overlays legacy staging",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const { t, owner, pageId, homeId } = await activeFixture()
       await publishEn(owner, pageId)
@@ -752,7 +756,7 @@ describe("F08a corrective authority and ownership proof", () => {
         locale: "en",
         slug: "current-draft",
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "Current Working Draft" },
           blocks: [bodyBlock("current", "Current draft copy")],
         },
@@ -766,7 +770,7 @@ describe("F08a corrective authority and ownership proof", () => {
         })
         await ctx.db.insert("pageStaging", {
           pageId,
-          pageType: "landing-page",
+          pageType: "page",
           slug: "legacy-staging",
           updatedAt: 999,
           content: { en: { title: "Retained legacy staging", blocks: [] } },
@@ -818,6 +822,7 @@ describe("F08a corrective authority and ownership proof", () => {
           _id: pageId,
           localizedTitles: expect.objectContaining({ en: "Café ☕" }),
           status: "draft",
+          livePaths: {},
         }),
       ])
     )
@@ -886,7 +891,7 @@ describe("F08a corrective authority and ownership proof", () => {
     const owner = t.withIdentity(OWNER)
     await expect(
       owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         slug: "no-authority",
         title: "No authority",
@@ -940,7 +945,7 @@ describe("F08a corrective authority and ownership proof", () => {
     })
     await expect(
       owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         title: "Blocked",
       })
@@ -948,7 +953,7 @@ describe("F08a corrective authority and ownership proof", () => {
     await t.run(async (ctx) => {
       await ctx.db.insert("pages", {
         slug: "legacy",
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -1108,7 +1113,7 @@ describe("F08a corrective authority and ownership proof", () => {
     expect(
       await t.query(api.cms.pages.listRecentPublicRelationCards, {
         languageVersion: 0,
-        pageType: "landing-page",
+        pageType: "page",
         locale: "en",
         limit: 12,
       })
@@ -1164,177 +1169,6 @@ describe("F08a corrective authority and ownership proof", () => {
       system: { cardImageMediaId: media.mediaId },
     })
   })
-
-  test(
-    "document references own every source arm and failed same-locale capture rolls back",
-    { ...blockProfile(["rich-text-body"]), skip: blockProfile(["rich-text-body"]).skip || !isActiveContentType("post") || !isActiveContentType("author") },
-    async () => {
-      const { t, owner } = await activeFixture()
-      const authorId = await owner.mutation(api.cms.pages.create, {
-        pageType: "author",
-        status: "draft",
-        slug: "ada",
-        title: "Ada",
-        name: "Ada",
-        content: { en: { title: "Ada", blocks: [] } },
-      })
-      const postId = await owner.mutation(api.cms.pages.create, {
-        pageType: "post",
-        status: "draft",
-        slug: "proof",
-        title: "Proof",
-        authorIds: [authorId],
-        content: {
-          en: {
-            title: "Proof",
-            blocks: [bodyBlock("proof-en", "English proof")],
-          },
-          fr: {
-            title: "Preuve",
-            blocks: [bodyBlock("proof-fr", "Preuve française")],
-          },
-        },
-      })
-      expect(
-        await t.run((ctx) =>
-          ctx.db
-            .query("pagePublicationDocumentReferences")
-            .withIndex("by_targetId_and_sourceKind_and_locale", (q) => q.eq("targetId", authorId))
-            .collect()
-        )
-      ).toEqual([
-        expect.objectContaining({ pageId: postId, sourceKind: "shared_draft" }),
-      ])
-
-      await publishEn(owner, authorId)
-      const enPublish = await publishEn(owner, postId)
-      const enRefs = await t.run((ctx) =>
-        ctx.db
-          .query("pagePublicationDocumentReferences")
-          .withIndex("by_targetId_and_sourceKind_and_locale", (q) => q.eq("targetId", authorId))
-          .collect()
-      )
-      expect(enRefs).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            pageId: postId,
-            locale: "en",
-            sourceKind: "candidate",
-            sourceId: enPublish.candidateId,
-            targetLocale: "en",
-          }),
-          expect.objectContaining({
-            pageId: postId,
-            locale: "en",
-            sourceKind: "current_public",
-            sourceId: enPublish.snapshotId,
-            targetLocale: "en",
-          }),
-        ])
-      )
-
-      const enChecklist = await owner.query(
-        api.cms.pages.getPrePublishChecklist,
-        { pageId: postId, locale: "en" }
-      )
-      expect(
-        enChecklist.blockers.filter((item) =>
-          item.field?.startsWith("authorIds")
-        )
-      ).toHaveLength(0)
-
-      const frChecklist = await owner.query(
-        api.cms.pages.getPrePublishChecklist,
-        { pageId: postId, locale: "fr" }
-      )
-      expect(frChecklist.canPublish).toBe(false)
-      expect(
-        frChecklist.blockers.filter((item) =>
-          item.field?.startsWith("authorIds")
-        )
-      ).toEqual([
-        expect.objectContaining({
-          code: "archived_relation_target",
-          severity: "blocker",
-          message: expect.stringContaining("FR"),
-        }),
-      ])
-
-      const before = await t.run(async (ctx) => ({
-        candidates: await ctx.db
-          .query("pageLocalePublicationCandidates")
-          .withIndex("by_pageId_and_locale_and_createdAt", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        releases: await ctx.db
-          .query("pageLocalePublicationReleases")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        snapshots: await ctx.db
-          .query("pagePublishedSnapshots")
-          .withIndex("by_pageId_and_locale_and_generation", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        localeState: await ctx.db
-          .query("pageLocalePublicationStates")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .unique(),
-      }))
-      await expect(
-        owner.mutation(api.cms.publication.publishLocale, {
-          pageId: postId,
-          locale: "fr",
-          expectedDraftGeneration: 1,
-          expectedSharedDraftGeneration: 1,
-          expectedPublicGeneration: 0,
-          expectedLifecycleGeneration: 1,
-          expectedReleaseGeneration: 0,
-        })
-      ).rejects.toMatchObject({
-        data: {
-          code: "PAGE_PUBLISH_BLOCKED",
-          locale: "fr",
-          blockers: [{
-            code: "archived_relation_target",
-            params: { contentType: "post", localeSpecific: true },
-          }],
-        },
-      })
-      const after = await t.run(async (ctx) => ({
-        candidates: await ctx.db
-          .query("pageLocalePublicationCandidates")
-          .withIndex("by_pageId_and_locale_and_createdAt", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        releases: await ctx.db
-          .query("pageLocalePublicationReleases")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        snapshots: await ctx.db
-          .query("pagePublishedSnapshots")
-          .withIndex("by_pageId_and_locale_and_generation", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .collect(),
-        localeState: await ctx.db
-          .query("pageLocalePublicationStates")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", postId).eq("locale", "fr")
-          )
-          .unique(),
-      }))
-      expect(after).toEqual(before)
-    }
-  )
 
   test("preview tokens are owner, Page, locale, path, and expiry bound", async () => {
     const { t, owner, pageId, homeId } = await activeFixture()
@@ -1451,7 +1285,7 @@ async function reproPublish(
 }
 async function reproCreate(owner: ReproOwner, slug: string) {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -1478,7 +1312,7 @@ async function reproStage(
       slug,
       expectedGeneration: state?.draftGeneration ?? 0,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Edited" },
         blocks: [bodyBlock("body", "[plain] <text> {value}")],
       },
@@ -1504,7 +1338,7 @@ async function reproRows(t: ReproApp) {
 describe("CVX-REPRO-1 ordinary publication", () => {
   test.each(["self", "child", "grandchild"] as const)(
     "F02 refuses %s parent atomically",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async (kind) => {
       const { t, owner, pageId } = await activeFixture()
       await reproPublish(t, owner, pageId)
@@ -1556,7 +1390,7 @@ describe("CVX-REPRO-1 ordinary publication", () => {
 
   test(
     "F02 valid reparent and unchanged parent still publish",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const { t, owner, pageId } = await activeFixture()
       const parent = await reproCreate(owner, "parent")
@@ -1580,34 +1414,15 @@ describe("CVX-REPRO-1 ordinary publication", () => {
 
   for (const profileRow of [
     "seo",
-    "descriptor",
     "parent",
     "combined",
   ] as const) {
     test.each([profileRow])(
       "F03 publishes %s edit with immutable base and other locale",
-      {
-        ...blockProfile(profileRow === "descriptor" ? [] : ["rich-text-body"]),
-        skip: blockProfile(profileRow === "descriptor" ? [] : ["rich-text-body"]).skip || (profileRow === "descriptor" && !isActiveContentType("author")),
-      },
+      blockProfile(["rich-text"]),
       async (kind) => {
-        const { t, owner, pageId: landing } = await activeFixture()
-        const pageId =
-          kind === "descriptor"
-            ? await owner.mutation(api.cms.pages.create, {
-                pageType: "author",
-                status: "draft",
-                slug: "author",
-                title: "Author",
-                name: "Before",
-                content: {
-                  en: { title: "Author", blocks: [] },
-                  fr: { title: "Auteur", blocks: [] },
-                },
-              })
-            : landing
-        if (kind !== "descriptor")
-          await reproStage(t, owner, pageId, undefined, "en", "café")
+        const { t, owner, pageId } = await activeFixture()
+        await reproStage(t, owner, pageId, undefined, "en", "café")
         await reproPublish(t, owner, pageId)
         await reproPublish(t, owner, pageId, "fr")
         const englishPublic = await t.query(api.cms.pages.getPublicPageById, {
@@ -1632,13 +1447,11 @@ describe("CVX-REPRO-1 ordinary publication", () => {
           expectedLifecycleGeneration: 1,
           shared: {
             expectedGeneration: shared.generation,
-            ...(kind === "descriptor"
-              ? { sharedFieldsJson: JSON.stringify({ name: "After" }) }
-              : kind === "parent"
-                ? { parentId }
-                : // The social image is the shared seo value left (ADR-0037
-                  // amendment, 2026-11-17); noindex is stored in each language.
-                  { seo: { ogImage: "/shared-social.png" } }),
+            ...(kind === "parent"
+              ? { parentId }
+              : // The social image is the shared seo value left (ADR-0037
+                // amendment, 2026-11-17); noindex is stored in each language.
+                { seo: { ogImage: "/shared-social.png" } }),
           },
           ...(kind === "combined"
             ? {
@@ -1647,7 +1460,7 @@ describe("CVX-REPRO-1 ordinary publication", () => {
                   slug: "café",
                   expectedGeneration: english.draftGeneration,
                   draft: {
-                    pageType: "landing-page" as const,
+                    pageType: "page" as const,
                     localized: { title: "Changed" },
                     blocks: [],
                   },
@@ -1718,9 +1531,7 @@ describe("CVX-REPRO-1 ordinary publication", () => {
           (row) => row._id === snapshot.candidateId
         )!
         const payload = JSON.parse(candidate.payloadJson)
-        if (kind === "descriptor")
-          expect(payload.shared.descriptor.name).toBe("After")
-        else if (kind === "parent")
+        if (kind === "parent")
           expect(payload.shared.system.parentId).toBe(parentId)
         else
           expect(payload.shared.system.seo).toEqual({
@@ -1871,7 +1682,7 @@ describe("CVX-REPRO-1 prepared publication siblings", () => {
         expectedDraftGeneration: initial.state?.draftGeneration ?? 0,
         expectedLifecycleGeneration: 1,
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "Prepared" },
           blocks: [],
         },

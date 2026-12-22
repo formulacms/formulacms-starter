@@ -19,7 +19,7 @@ import {
   isColumnPanel,
   type MenuCardsBySource,
 } from "@/convex/lib/menu"
-import { MenuIcon } from "@/components/menu-icons"
+import { MenuLabel } from "@/components/menu-icons"
 import { cn } from "@/lib/utils"
 import {
   NavigationMenu,
@@ -241,11 +241,8 @@ function PanelSectionView({
               pathname={pathname}
               className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
             >
-              {link.icon && (
-                <MenuIcon name={link.icon} className="mt-0.5 size-4 shrink-0" />
-              )}
               <span>
-                <span className="block">{link.label}</span>
+                <span className="block"><MenuLabel item={link} /></span>{" "}
                 {link.description && (
                   <span className="block text-xs text-on-surface-muted">
                     {link.description}
@@ -313,7 +310,7 @@ export function MainNav({
               <NavigationMenuContent
                 style={{
                   maxWidth:
-                    "min(var(--container-content), calc(100vw - (var(--spacing-gutter) * 2)))",
+                    "min(var(--container-content), calc(100vw - 3rem))",
                 }}
                 className={cn(
                   "end-0 start-auto z-50 min-w-64 border bg-surface-3 p-4 text-on-surface shadow-md",
@@ -331,7 +328,7 @@ export function MainNav({
                     pathname={pathname}
                     className="mb-4 block font-medium"
                   >
-                    {item.label}
+                    <MenuLabel item={item} />
                   </TargetLink>
                 )}
                 {isColumnPanel(item.panel) ? (
@@ -382,7 +379,7 @@ export function MainNav({
                 pathname={pathname}
                 className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
               >
-                {item.label}
+                <MenuLabel item={item} />
               </TargetLink>
             </NavigationMenuItem>
           )

@@ -76,10 +76,14 @@ Release 0.5.3 also supports fresh installs only: the v0.5.2 to v0.5.3 hop is
 `unsupported`, and the checker refuses it
 with exit 1. Start a new site and a new Convex deployment from v0.5.3; do not
 merge or pull it into a 0.5.2 site or reuse that site’s backend.
+Release 0.5.4 also supports fresh installs only: the v0.5.3 to v0.5.4 hop is
+`unsupported`, and the checker refuses it
+with exit 1. Start a new site and a new Convex deployment from v0.5.4; do not
+merge or pull it into a 0.5.3 site or reuse that site’s backend.
 From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2 and 0.5.3) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3 and 0.5.4) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for exact tagged source-to-target paths. Validate a
 named hop before merging it:
@@ -678,9 +682,9 @@ against the deployment can take over the site.
 
 ## Author and member identity
 
-The starter ships two content types: Page and Landing page. The Post and
-Author types stay in the formulacms engine and are not active in a generated
-site, so a new site has no Authors to create or maintain.
+The starter ships one content type: Page. The Post and Author types stay in
+the formulacms engine and are not active in a generated site, so a new site
+has no Authors to create or maintain.
 
 Authors are not linked to member accounts. The unused `authorMemberLinks` table
 was removed on 2026-11-17 (owner decision), and no Author operation depended

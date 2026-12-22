@@ -1,15 +1,14 @@
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 import { Trash2 } from "lucide-react"
 import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import {
+  displayPath,
   usePageAddressMessages,
   type AddressAvailability,
 } from "@/lib/admin/page-address-messages"
 import { useFormatter, useTranslations } from "next-intl"
 import { Badge } from "@/components/ui/badge"
-import type { Id } from "@/convex/_generated/dataModel"
 import type { Locale } from "@/lib/i18n/config"
-import { TagField } from "../../tag-field"
 import {
   FieldLocaleActions,
   type FieldGenerate,
@@ -23,7 +22,6 @@ import {
   adminContentTypes,
 } from "@/lib/admin/content-types"
 import { contentTypeDefs } from "@/convex/lib/contentTypes"
-import { MultiRelationPicker } from "../../relation-picker"
 import { HeadingInput } from "./heading-input"
 
 type SettingsPanelProps = {
@@ -36,15 +34,13 @@ type SettingsPanelProps = {
   heading?: string
   slug: string
   slugLinked: boolean
-  slugLocalizes: boolean
-  slugIsSaved: boolean
-  effectiveBaseSlug: string
+  livePath?: string
   pageType: Page["pageType"]
   parentId: string
-  authorIds: Id<"pages">[]
-  tags: string[]
   parentOptions: PageSummaryRow[]
   addressAvailability?: AddressAvailability
+  /** The local error shown in place of the address check when it failed. */
+  addressCheckError?: ReactNode
   addressWasTyped?: boolean
   fieldSourceTitle: string
   fieldSourceHeading?: string
@@ -54,8 +50,6 @@ type SettingsPanelProps = {
   onHeadingChange?(value: string): void
   onSlugChange(value: string): void
   onParentIdChange(value: string): void
-  onAuthorIdsChange(value: Id<"pages">[]): void
-  onTagsChange(value: string[]): void
   // Absent while the owner writes a new-language version: archiving or
   // deleting acts on the whole page, including the live site.
   onArchive?: () => void
@@ -71,15 +65,12 @@ export function SettingsPanel({
   heading,
   slug,
   slugLinked,
-  slugLocalizes,
-  slugIsSaved,
-  effectiveBaseSlug,
+  livePath,
   pageType,
   parentId,
-  authorIds,
-  tags,
   parentOptions,
   addressAvailability,
+  addressCheckError,
   addressWasTyped,
   fieldSourceTitle,
   fieldSourceHeading,
@@ -89,8 +80,6 @@ export function SettingsPanel({
   onHeadingChange,
   onSlugChange,
   onParentIdChange,
-  onAuthorIdsChange,
-  onTagsChange,
   onArchive,
   onDelete,
 }: SettingsPanelProps) {
@@ -105,10 +94,6 @@ export function SettingsPanel({
     !addressAvailability?.parentChanged &&
     addressEntry
       ? addressMessages.field(addressEntry.check, pageType)
-      : null
-  const numberedHint =
-    !addressWasTyped && slug === addressEntry?.allocation?.allocatedSlug
-      ? addressMessages.allocation(addressEntry, "S2b", null, pageType)
       : null
   const format = useFormatter()
   const t = useTranslations("editor.settings")
@@ -146,16 +131,6 @@ export function SettingsPanel({
               <span className="text-xs font-normal text-muted-foreground">
                 ({currentLocale.toUpperCase()})
               </span>
-              {pageType === "testimonial" && (
-                // Plan 029 C10 §Q9.b + ADR-0038 — testimonial title is
-                // classified admin-only, used as the editor-facing
-                // identifier ("Grace Hopper @ Yale, 1980"). Hint makes the
-                // "never rendered publicly" behavior discoverable in the
-                // Settings panel instead of a surprise at first publish.
-                <span className="ml-2 text-xs font-normal text-muted-foreground">
-                  {t("internalIdentifier")}
-                </span>
-              )}
             </label>
             {richHeading !== undefined ? (
               <FieldLocaleActions
@@ -216,17 +191,6 @@ export function SettingsPanel({
                   ({currentLocale.toUpperCase()})
                 </span>
               </span>
-              {slugLocalizes && (
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
-                    slugIsSaved
-                      ? "bg-success/10 text-success"
-                      : "bg-warning/10 text-warning"
-                  }`}
-                >
-                  {slugIsSaved ? t("saved") : t("notSaved")}
-                </span>
-              )}
             </label>
             <input
               id="page-slug"
@@ -237,45 +201,27 @@ export function SettingsPanel({
               placeholder={slugify(title)}
               className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
             />
-            <p className="text-xs text-muted-foreground">
-              {slugLinked
-                ? t("slugLinkedHint")
-                : currentLocale === defaultLocale
-                  ? t("defaultSlugHint")
-                  : t("localizedSlugHint", {
-                      locale: currentLocale.toUpperCase(),
-                    })}
-            </p>
-            {currentLocale !== defaultLocale &&
-              (slugLocalizes ? (
-                <p
-                  className={`text-xs font-medium ${
-                    slugIsSaved ? "text-success" : "text-warning"
-                  }`}
-                >
-                  {slugIsSaved
-                    ? t("savedSlug", {
-                        locale: currentLocale.toUpperCase(),
-                        slug,
-                      })
-                    : t("unsavedSlug", {
-                        locale: currentLocale.toUpperCase(),
-                        slug,
-                      })}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  {t("defaultLocaleSlug", { slug: effectiveBaseSlug })}
-                </p>
-              ))}
-            {numberedHint && (
-              <p className="text-xs text-muted-foreground">{numberedHint}</p>
-            )}
             {slugRefusal && (
               <p role="alert" className="text-xs text-destructive">
                 {slugRefusal}
               </p>
             )}
+            {addressCheckError}
+          </div>
+        )}
+
+        {routable && (
+          <div className="space-y-1.5 p-4">
+            <label htmlFor="page-live-url" className="block text-sm font-medium">
+              {t("url")}
+            </label>
+            <input
+              id="page-live-url"
+              type="text"
+              readOnly
+              value={livePath === undefined ? "" : displayPath(currentLocale, livePath, defaultLocale)}
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+            />
           </div>
         )}
 
@@ -312,13 +258,10 @@ export function SettingsPanel({
                 p.localizedTitles?.[currentLocale] ||
                 p.localizedTitles?.[defaultLocale] ||
                 p.slug
-              const localeSlug =
-                (currentLocale !== defaultLocale &&
-                  p.localizedSlugs?.[currentLocale]) ||
-                p.slug
+              const path = p.livePaths?.[currentLocale]
               return (
                 <option key={p._id} value={p._id}>
-                  {label} (/{localeSlug})
+                  {label} {path === undefined ? t("notPublished") : displayPath(currentLocale, path, defaultLocale)}
                 </option>
               )
             })}
@@ -348,34 +291,6 @@ export function SettingsPanel({
                 ) : null
               })}
         </div>
-
-        {pageType === "post" && (
-          <div className="space-y-1.5 p-4">
-            <p className="block text-sm font-medium">{t("authors")}</p>
-            <MultiRelationPicker
-              pageTypes={["author"]}
-              value={authorIds}
-              onChange={onAuthorIdsChange}
-              locale={currentLocale}
-              ariaLabel={t("postByline")}
-            />
-            <p className="text-xs text-muted-foreground">{t("authorsHint")}</p>
-          </div>
-        )}
-
-        {pageType === "post" && (
-          <div className="space-y-1.5 p-4">
-            <label htmlFor="page-tags" className="block text-sm font-medium">
-              {t("tags")}
-            </label>
-            <TagField id="page-tags" value={tags} onChange={onTagsChange} />
-            <p className="text-xs text-muted-foreground">
-              {t.rich("tagsHint", {
-                code: (chunks) => <code>{chunks}</code>,
-              })}
-            </p>
-          </div>
-        )}
 
         <div className="space-y-1.5 p-4">
           <p className="block text-sm font-medium">{t("status")}</p>

@@ -32,8 +32,6 @@ describe("RF2a recovery readers", () => {
         slug: "draft",
         pageType: "landing",
         parentId: "",
-        authorIds: [],
-        tags: [],
         metaTitle: "",
         metaDescription: "",
         seoNoIndex: false,
@@ -44,7 +42,7 @@ describe("RF2a recovery readers", () => {
         blocks: [
           {
             id: "hero",
-            type: "hero-agency",
+            type: "hero",
             enabled: true,
             primary: { title: heading, description: "" },
             items: [{ itemId: "row-1", id: "button-1", label: "Go" }],

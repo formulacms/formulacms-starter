@@ -1,5 +1,5 @@
 "use client"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import {
   Bold,
   Strikethrough,
@@ -9,12 +9,18 @@ import {
   Superscript,
   Ellipsis,
   CornerDownLeft,
-  Pilcrow,
   List,
   ListOrdered,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Popover,
   PopoverContent,
@@ -37,39 +43,8 @@ const more = [
   { command: "subscript", label: "Subscript", icon: Subscript },
   { command: "superscript", label: "Superscript", icon: Superscript },
 ] as const
-const blocks = [
-  { command: "paragraph", label: "Paragraph", icon: Pilcrow },
-  { command: "bulletList", label: "Bullets", icon: List },
-  { command: "orderedList", label: "Numbering", icon: ListOrdered },
-  { command: "heading", label: "Heading", icon: null },
-  { command: "subheading", label: "Subheading", icon: null },
-] as const
-export function SimTypographyBadge() {
-  const { activeText, mode } = useVisualTweak()
-  if (!activeText || activeText.field.contract === "plain" || mode !== "edit")
-    return null
-  const emptyHeading =
-    activeText.block === "heading" && activeText.headingLevel === null
-  const level = activeText.headingLevel
-    ? `H${activeText.headingLevel}`
-    : emptyHeading
-      ? "—"
-      : "P"
-  return (
-    <Badge
-      variant="outline"
-      aria-label={
-        emptyHeading
-          ? "Empty heading — omitted from output"
-          : `Current text block ${level}`
-      }
-    >
-      {level}
-    </Badge>
-  )
-}
-
 export function SimTextFormatting() {
+  const fr = useLocale() === "fr"
   const t = useTranslations("accessibility")
   const { activeText, mode, formatSample } = useVisualTweak()
   if (!activeText || activeText.field.contract === "plain" || mode !== "edit")
@@ -87,15 +62,16 @@ export function SimTextFormatting() {
     )
     if (changed) formatSample(changed.command)
   }
+  const markLabels: Record<string, string> = { Emphasis: "Emphase", Strong: "Gras", Strikethrough: "Barré", Underline: "Souligné", Highlight: "Surligné", Subscript: "Indice", Superscript: "Exposant" }
   const preventFocus = (event: React.MouseEvent) => event.preventDefault()
   return (
-    <div className="flex flex-col gap-2" onMouseDownCapture={preventFocus}>
-      <SimInspectorSection name="character-style" label="Character style">
+    <div data-preview-inline-toolbar="" className="flex flex-col gap-2" onMouseDownCapture={preventFocus}>
+      <SimInspectorSection name="character-style" label={fr ? "Style de caractères" : "Character style"}>
         <div className="flex flex-wrap items-center gap-1">
           <ToggleGroup
             type="multiple"
             size="sm"
-            aria-label="Character style"
+            aria-label={fr ? "Style de caractères" : "Character style"}
             value={activeText.marks}
             onValueChange={(value) => marks(value, primary)}
           >
@@ -103,8 +79,8 @@ export function SimTextFormatting() {
               <ToggleGroupItem
                 key={command}
                 value={command}
-                aria-label={label}
-                title={command === "italic" ? "Emphasis (<em>)" : label}
+                aria-label={fr ? markLabels[label] : label}
+                title={fr ? markLabels[label] : label}
                 className={SIM_ACCENT.pressedTool}
               >
                 {Icon ? <Icon /> : <em>em</em>}
@@ -116,13 +92,14 @@ export function SimTextFormatting() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="More text formatting"
-                title="More"
+                aria-label={fr ? "Autres mises en forme" : "More text formatting"}
+                title={fr ? "Plus" : "More"}
               >
                 <Ellipsis />
               </Button>
             </PopoverTrigger>
             <PopoverContent
+              data-preview-inline-toolbar=""
               aria-label={t("textFormatting")}
               align="start"
               className="w-auto max-w-[calc(100vw-2rem)] p-2"
@@ -133,7 +110,7 @@ export function SimTextFormatting() {
               <ToggleGroup
                 type="multiple"
                 size="sm"
-                aria-label="More character styles"
+                aria-label={fr ? "Autres styles de caractères" : "More character styles"}
                 value={activeText.marks}
                 onValueChange={(value) => marks(value, more)}
               >
@@ -141,8 +118,8 @@ export function SimTextFormatting() {
                   <ToggleGroupItem
                     key={command}
                     value={command}
-                    aria-label={label}
-                    title={label}
+                    aria-label={fr ? markLabels[label] : label}
+                    title={fr ? markLabels[label] : label}
                     className={SIM_ACCENT.pressedTool}
                   >
                     <Icon />
@@ -154,8 +131,8 @@ export function SimTextFormatting() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Line break"
-            title="Line break"
+            aria-label={fr ? "Saut de ligne" : "Line break"}
+            title={fr ? "Saut de ligne" : "Line break"}
             onClick={() => formatSample("lineBreak")}
           >
             <CornerDownLeft />
@@ -163,51 +140,63 @@ export function SimTextFormatting() {
         </div>
       </SimInspectorSection>
       {block && (
-        <SimInspectorSection name="paragraph-style" label="Paragraph style">
+        <SimInspectorSection
+          name="paragraph-style"
+          label={fr ? "Style de paragraphe" : "Paragraph style"}
+        >
+          <Select
+            value={
+              activeText.headingLevel ? `H${activeText.headingLevel}` : "P"
+            }
+            onValueChange={(value) => {
+              if (value === "P") formatSample("paragraph")
+              else if (`H${activeText.headingLevel}` !== value) {
+                const rank = activeText.paragraphStyles?.find(
+                  (option) => option.value === value
+                )?.rank
+                if (rank) formatSample(rank === 2 ? "heading" : "subheading")
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              aria-label={fr ? "Style de paragraphe" : "Paragraph style"}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent data-preview-inline-toolbar="">
+              <SelectGroup>
+                <SelectItem value="P">
+                  {fr ? "Paragraphe" : "Paragraph"}
+                </SelectItem>
+                {activeText.paragraphStyles?.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.value}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <ToggleGroup
             type="single"
             size="sm"
-            aria-label="Text block"
-            value={activeText.relativeHeading ?? activeText.block}
+            value={activeText.block}
             onValueChange={(value) => {
-              const command =
-                value || activeText.relativeHeading || activeText.block
-              if (blocks.some((item) => item.command === command))
-                formatSample(command as PreviewInlineFormat)
+              if (value) formatSample(value as PreviewInlineFormat)
             }}
           >
-            {blocks.map(({ command, label, icon: Icon }) => {
-              const result =
-                command === "heading"
-                  ? activeText.headingResult
-                  : command === "subheading"
-                    ? activeText.subheadingResult
-                    : undefined
-              const tooltip =
-                command === "heading"
-                  ? "Heading — one level below the block title"
-                  : command === "subheading"
-                    ? "Subheading — two levels below"
-                    : label
-              const resultLabel =
-                result === "empty"
-                  ? "—"
-                  : result === "unavailable"
-                    ? "Unavailable"
-                    : result
-              return (
-                <ToggleGroupItem
-                  key={command}
-                  value={command}
-                  className={SIM_ACCENT.pressedTool}
-                  aria-label={resultLabel ? `${label} ${resultLabel}` : label}
-                  title={tooltip}
-                  disabled={result === "unavailable"}
-                >
-                  {Icon ? <Icon /> : <span>{resultLabel ?? label}</span>}
-                </ToggleGroupItem>
-              )
-            })}
+            <ToggleGroupItem
+              value="bulletList"
+              aria-label={fr ? "Puces" : "Bullets"}
+            >
+              <List />
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="orderedList"
+              aria-label={fr ? "Numérotation" : "Numbering"}
+            >
+              <ListOrdered />
+            </ToggleGroupItem>
           </ToggleGroup>
         </SimInspectorSection>
       )}

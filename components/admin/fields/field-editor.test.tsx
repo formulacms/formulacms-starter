@@ -1,3 +1,9 @@
+import { fixtureCardsDef } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  Object.assign((await import("@/test-utils/fixture-blocks")).fixtureCardsDef, { fieldLabels: { "items.title": {en:"Title",fr:"Titre"}, "items.body": {en:"Body",fr:"Texte"} } })
+  return withFixtureBlocks(await importOriginal())
+})
 import { useState } from "react"
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, it, vi } from "vitest"
@@ -19,13 +25,14 @@ import {
   text,
   richText,
 } from "@/convex/lib/blocks/primitives"
-import { validateStrict } from "@/convex/lib/richtext/strict"
-import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { isStructuralListOperation } from "@/lib/editor-structure"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import { toast } from "@/lib/toast"
-import { FieldsEditor } from "./field-editor"
+import { FieldsEditor, ListItemsEditor } from "./field-editor"
+import type { Editor } from "@tiptap/core"
+import { closeHistory } from "@tiptap/pm/history"
+import { installedBlockDefs } from "@/convex/lib/blocks"
 
 const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
@@ -64,23 +71,6 @@ function makeMockFields(): Record<string, Primitive> {
       })
     ).optional(),
   }
-}
-
-function faqTitleWithBreak(first: string, second: string): string {
-  return JSON.stringify({
-    type: "doc",
-    content: [
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [
-          { type: "text", text: first },
-          { type: "hardBreak" },
-          { type: "text", text: second },
-        ],
-      },
-    ],
-  })
 }
 
 describe("FieldsEditor", () => {
@@ -127,7 +117,7 @@ describe("FieldsEditor", () => {
         localizedTitles: { fr: "Le guide complet" },
         localePublicationStates: { fr: "draft" },
         status: "draft",
-        pageType: "landing-page",
+        pageType: "page",
       },
       {
         _id: "page_cible",
@@ -135,7 +125,7 @@ describe("FieldsEditor", () => {
         localizedTitles: { fr: "Cible publiée" },
         localePublicationStates: { fr: "published" },
         status: "published",
-        pageType: "landing-page",
+        pageType: "page",
       },
     ]
     mocks.useQuery.mockImplementation((reference) =>
@@ -146,7 +136,7 @@ describe("FieldsEditor", () => {
 
     render(
       <FieldsEditor
-        fields={{ target: relation({ pageTypes: ["landing-page"] }) }}
+        fields={{ target: relation({ pageTypes: ["page"] }) }}
         value={{}}
         onChange={() => {}}
         basePath="test"
@@ -226,7 +216,8 @@ describe("FieldsEditor", () => {
   })
 
   it.each([
-    ["required", false, {}],
+    // The grey box, the image field's definition default (Q5).
+    ["required", false, image().default],
     ["optional", true, undefined],
   ] as const)(
     "a removed %s image leaves a value the draft can save",
@@ -299,136 +290,6 @@ describe("FieldsEditor", () => {
     expect(container.firstElementChild).toHaveAttribute("dir", "ltr")
   })
 
-  it("reads a registered FAQ title's stored break as a space in a single-line control", blockProfile([]), () => {
-    const onChange = vi.fn<(value: Record<string, unknown>) => void>()
-    render(
-      <ConfirmProvider>
-        <FieldsEditor
-          fields={{ question: text() }}
-          value={{ question: faqTitleWithBreak("First", "Second") }}
-          onChange={onChange}
-          basePath="items.0"
-          locale="en"
-          blockType="faq-simple"
-        />
-      </ConfirmProvider>
-    )
-
-    const question = screen.getByRole("textbox", { name: "Question" })
-    expect(question.tagName).toBe("INPUT")
-    expect(question).toHaveValue("First Second")
-    fireEvent.change(question, { target: { value: "First edit Second" } })
-    expect(onChange).toHaveBeenCalledWith({
-      question: "First edit Second",
-    })
-  })
-
-  it("keeps the adopted FAQ control unchanged and emits canonical literal questions", blockProfile([]), () => {
-    const onChange = vi.fn<(value: Record<string, unknown>) => void>()
-    render(
-      <ConfirmProvider>
-        <FieldsEditor
-          fields={{
-            question: richText({
-              contract: "title",
-              heading: { role: "itemTitle", parent: "primary.heading" },
-            }),
-          }}
-          value={{ question: faqTitleWithBreak("First", "Second") }}
-          onChange={onChange}
-          basePath="items.0"
-          locale="fr"
-          blockType="faq-simple"
-        />
-      </ConfirmProvider>
-    )
-    const question = screen.getByRole("textbox", { name: "Question" })
-    expect(question.tagName).toBe("INPUT")
-    expect(question).toHaveValue("First Second")
-    const literal = '{"type":"doc","content":[]} <b>Question?</b>'
-    fireEvent.change(question, { target: { value: literal } })
-    const value = onChange.mock.calls[0][0].question as string
-    expect(validateStrict("title", value)).toEqual({ ok: true })
-    expect(
-      readFieldText(
-        { blockType: "faq-simple", fieldPath: "items[0].question" },
-        value
-      )
-    ).toBe(literal)
-  })
-
-  it("keeps every typed space when a FAQ question is typed one key at a time", blockProfile([]), () => {
-    // Review P1 (2026-11-04): the controlled input gets the stored value back on
-    // every key; a trimmed title turned "What is" into "Whatis".
-    const fields = {
-      question: richText({
-        contract: "title",
-        heading: { role: "itemTitle", parent: "primary.heading" },
-      }),
-    }
-    function Controlled() {
-      const [value, setValue] = useState<Record<string, unknown>>({ question: "" })
-      return (
-        <FieldsEditor
-          fields={fields}
-          value={value}
-          onChange={setValue}
-          basePath="items.0"
-          locale="fr"
-          blockType="faq-simple"
-        />
-      )
-    }
-    render(
-      <ConfirmProvider>
-        <Controlled />
-      </ConfirmProvider>
-    )
-    const typed = "What is it?"
-    for (let at = 1; at <= typed.length; at += 1) {
-      const question = screen.getByRole("textbox", { name: "Question" })
-      fireEvent.change(question, {
-        target: { value: (question as HTMLInputElement).value + typed[at - 1] },
-      })
-    }
-    expect(screen.getByRole("textbox", { name: "Question" })).toHaveValue(typed)
-  })
-
-  it("uses a single-line control when only the registered FAQ source has a hard break", blockProfile([]), async () => {
-    const onChange = vi.fn<(value: Record<string, unknown>) => void>()
-    const run = vi.fn(async (value: string) => value)
-    render(
-      <ConfirmProvider>
-        <FieldsEditor
-          fields={{ question: text() }}
-          value={{ question: "" }}
-          sourceValues={{ question: faqTitleWithBreak("Source", "question") }}
-          onChange={onChange}
-          basePath="items.0"
-          locale="fr"
-          blockType="faq-simple"
-          translate={{
-            sourceLocale: "en",
-            supportsPlainText: true,
-            supportsRichText: false,
-            run,
-          }}
-        />
-      </ConfirmProvider>
-    )
-
-    const question = screen.getByRole("textbox", { name: "Question" })
-    expect(question.tagName).toBe("INPUT")
-    fireEvent.click(screen.getByRole("button", { name: /translate/i }))
-    await waitFor(() => {
-      expect(run).toHaveBeenCalledWith("Source question", "text", {
-        blockType: "faq-simple",
-        fieldPath: "items.0.question",
-      })
-      expect(onChange).toHaveBeenCalledWith({ question: "Source question" })
-    })
-  })
-
   it.each([
     ["a refused Save stays quiet", new PageSaveRefusedError(), 0],
     ["another failure still reports", new Error("route down"), 1],
@@ -441,13 +302,13 @@ describe("FieldsEditor", () => {
     render(
       <ConfirmProvider>
         <FieldsEditor
-          fields={{ question: text() }}
-          value={{ question: "" }}
-          sourceValues={{ question: "Source" }}
+          fields={{ label: text() }}
+          value={{ label: "" }}
+          sourceValues={{ label: "Source" }}
           onChange={vi.fn()}
           basePath="items.0"
           locale="fr"
-          blockType="faq-simple"
+          blockType="fixture-cards"
           translate={{
             sourceLocale: "en",
             supportsPlainText: true,
@@ -531,7 +392,9 @@ describe("title and description rich-text fields", () => {
     fireEvent.keyDown(surface, { key: "Enter", shiftKey: true })
     const json = JSON.stringify(editor.getJSON())
     expect(json.split('"hardBreak"').length - 1).toBe(0)
-    expect(json.split('"type":"paragraph"').length - 1).toBe(1)
+    // A title is one heading node (H1 choice, 2026-12-09).
+    expect(json.split('"type":"heading"').length - 1).toBe(1)
+    expect(json.split('"type":"paragraph"').length - 1).toBe(0)
     expect(editor.state.doc.textContent).toBe("ab")
   })
 
@@ -676,4 +539,190 @@ it.each([
   }
   expect(checkbox.labels).toHaveLength(1)
   expect(view.getByRole("group", { name: "Featured" })).toContainElement(checkbox)
+})
+
+// A2 owner order 2026-12-01: standard text editing in every multi-paragraph
+// field. Enter starts a paragraph, Shift+Enter breaks the line, Backspace at
+// a paragraph start joins it to the one before, Undo and Redo replay each
+// step and a two-paragraph paste stays two paragraphs (TipTap's defaults).
+const twoParagraphs = JSON.stringify({ type: "doc", content: ["Hello world", "Second"].map((text) => ({
+  type: "paragraph", content: [{ type: "text", text }],
+})) })
+/** Every shipped block's inline rich-text field (the Hero description, when installed). */
+const shippedInlineFields = Object.entries(installedBlockDefs).flatMap(([type, def]) =>
+  Object.entries(((def as { primary?: Primitive }).primary?.config.fields ?? {}) as Record<string, Primitive>)
+    .filter(([, field]) => field.kind === "richText" && (field.config as { contract?: string }).contract === "inline")
+    .map(([name, field]) => [`the ${type} ${name} field`, field] as const))
+it.each([
+  ...shippedInlineFields,
+  ["a Rich text body", richText({ contract: "full" })],
+] as const)("form: %s edits text the standard way", blockProfile([]), async (_name, def) => {
+  const values: string[] = []
+  function Host() {
+    const [value, setValue] = useState<Record<string, unknown>>({ body: twoParagraphs })
+    return <FieldsEditor fields={{ body: def }} value={value} basePath="primary" locale="en"
+      onChange={(next) => { values.push(String(next.body)); setValue(next) }} />
+  }
+  render(<ConfirmProvider><Host /></ConfirmProvider>)
+  const surface = await screen.findByRole("textbox")
+  const editor = (surface as HTMLElement & { editor: Editor }).editor
+  expectStandardEditing(editor, surface)
+  expect(JSON.parse(values.at(-1)!).content).toHaveLength(3)
+})
+
+/** Drives one editor through the standard editing steps; rich-text-editor.test.tsx has its preview twin. */
+function expectStandardEditing(editor: Editor, surface: HTMLElement) {
+  const texts = () => editor.getJSON().content!.map((block) =>
+    (block.content ?? []).map((node) => node.type === "text" ? (node as { text?: string }).text : "\n").join(""))
+  const press = (key: string, init: KeyboardEventInit = {}) => act(() => {
+    editor.view.dispatch(closeHistory(editor.state.tr))
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }))
+  })
+  expect(texts()).toEqual(["Hello world", "Second"])
+  act(() => { editor.commands.setTextSelection(6) })
+  press("Enter")
+  expect(texts()).toEqual(["Hello", " world", "Second"])
+  press("Enter", { shiftKey: true })
+  expect(texts()).toEqual(["Hello", "\n world", "Second"])
+  act(() => { editor.commands.setTextSelection(8) })
+  press("Backspace")
+  expect(texts()).toEqual(["Hello\n world", "Second"])
+  for (const expected of [["Hello", "\n world", "Second"], ["Hello", " world", "Second"], ["Hello world", "Second"]]) {
+    press("z", { ctrlKey: true })
+    expect(texts()).toEqual(expected)
+  }
+  for (const expected of [["Hello", " world", "Second"], ["Hello", "\n world", "Second"], ["Hello\n world", "Second"]]) {
+    press("y", { ctrlKey: true })
+    expect(texts()).toEqual(expected)
+  }
+  act(() => { editor.commands.focus("end") })
+  act(() => {
+    fireEvent.paste(surface, { clipboardData: { getData: (type: string) => type === "text/html" ? "<p>One</p><p>Two</p>" : "", types: ["text/html"] } })
+  })
+  expect(texts()).toEqual(["Hello\n world", "SecondOne", "Two"])
+}
+
+describe("Required mark on block fields", () => {
+  const marks = (container: HTMLElement) =>
+    Object.fromEntries(
+      [...container.querySelectorAll("label")].flatMap((label) => {
+        const name = label.firstChild?.textContent?.trim()
+        if (!name) return []
+        const star = label.querySelector("[aria-hidden]")
+        const spoken = label.querySelector(".sr-only")?.textContent
+        return [[name, star?.textContent === "*" ? spoken : null]]
+      })
+    )
+
+  it.each([
+    ["en", "required", { eyebrow: "Eyebrow", description: "Description", image: "Image" }],
+    ["fr", "obligatoire", { eyebrow: "Surtitre", description: "Description", image: "Image" }],
+  ] as const)(
+    "2026-12-06: %s marks every Hero editorial field as required",
+    blockProfile(["hero"]),
+    (locale, spoken, names) => {
+      const def = installedBlockDefs.hero
+      const sample = def.preview.primary
+      const { container } = render(
+        <ConfirmProvider>
+          <FieldsEditor
+            fields={def.primary.config.fields as Record<string, Primitive>}
+            value={sample}
+            onChange={vi.fn()}
+            basePath="primary"
+            locale="en"
+            blockType="hero"
+          />
+        </ConfirmProvider>,
+        { locale }
+      )
+      const shown = marks(container)
+      expect(shown[names.eyebrow]).toBe(spoken)
+      expect(shown[names.description]).toBe(spoken)
+      expect(shown[names.image]).toBe(spoken)
+      expect(
+        Object.entries(shown).filter(([, mark]) => mark).map(([name]) => name)
+      ).toEqual([names.eyebrow,
+        locale === "en" ? "Eyebrow Link Label" : "Libellé du lien de surtitre",
+        locale === "en" ? "Eyebrow Link" : "Lien du surtitre",
+        names.description, names.image])
+    }
+  )
+
+  it("2026-12-06: a list and every editorial row field are marked required", blockProfile(["contact-form"]), () => {
+    const def = fixtureCardsDef
+    const { container } = render(
+      <ConfirmProvider>
+        <ListItemsEditor
+          label="Items"
+          def={def.items}
+          value={[{ title: "", body: "", icon: "" }]}
+          onChange={vi.fn()}
+          basePath="items"
+          locale="en"
+          blockType="fixture-cards"
+        />
+      </ConfirmProvider>
+    )
+    const shown = marks(container)
+    expect(shown.Items).toBe("required")
+    // Owner 2026-12-06: storage optionality does not waive required content.
+    expect(
+      Object.entries(shown).filter(([, mark]) => mark).map(([name]) => name)
+    ).toEqual(["Items", "Icon", "Title", "Body"])
+  })
+
+  it("2026-12-06: controls expose required content independently of storage optionality", blockProfile(["hero"]), async () => {
+    const def = installedBlockDefs.hero
+    render(
+      <ConfirmProvider>
+        <FieldsEditor
+          fields={def.primary.config.fields as Record<string, Primitive>}
+          value={def.preview.primary}
+          onChange={vi.fn()}
+          basePath="primary"
+          locale="en"
+          blockType="hero"
+        />
+      </ConfirmProvider>
+    )
+    // Description is rich text: the TipTap editable carries the attribute.
+    expect(await screen.findByRole("textbox", { name: "Description" })).toHaveAttribute("aria-required", "true")
+    expect(screen.getByRole("textbox", { name: "Eyebrow" })).toHaveAttribute("aria-required", "true")
+  })
+
+  it("en: a list row's required text inputs say they are required", blockProfile(["contact-form"]), () => {
+    const def = fixtureCardsDef
+    render(
+      <ConfirmProvider>
+        <ListItemsEditor
+          label="Items"
+          def={def.items}
+          value={[{ title: "", body: "", icon: "" }]}
+          onChange={vi.fn()}
+          basePath="items"
+          locale="en"
+          blockType="fixture-cards"
+        />
+      </ConfirmProvider>
+    )
+    const required = screen
+      .getAllByRole("textbox")
+      .filter((box) => box.getAttribute("aria-required") === "true")
+      .map((box) => box.getAttribute("aria-label"))
+    expect(required).toEqual(["Icon", "Title", "Body"])
+  })
+
+  it("fields outside a block are never marked", () => {
+    const { container } = render(
+      <FieldsEditor
+        fields={{ headline: text() }}
+        value={{ headline: "" }}
+        onChange={vi.fn()}
+        basePath="test"
+        locale="en"
+      />
+    )
+    expect(container.querySelector("label [aria-hidden]")).toBeNull()
+  })
 })

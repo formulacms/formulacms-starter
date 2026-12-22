@@ -63,8 +63,8 @@ vi.mock("@/components/ui/dialog", () => ({
   ),
 }))
 
-function renderPalette(locale: "en" | "fr" = "en") {
-  return render(
+function paletteTree(locale: "en" | "fr" = "en") {
+  return (
     <NextIntlClientProvider
       locale={locale}
       messages={locale === "fr" ? fr : en}
@@ -74,6 +74,10 @@ function renderPalette(locale: "en" | "fr" = "en") {
       </AdminCommandPaletteProvider>
     </NextIntlClientProvider>
   )
+}
+
+function renderPalette(locale: "en" | "fr" = "en") {
+  return render(paletteTree(locale))
 }
 
 function pageLocale(
@@ -126,21 +130,26 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
   })
 
   test("filters archived New commands after archive state is ready", async () => {
-    mocks.archive = ["page"]
-    renderPalette()
+    // Page is the only type a starter ships, so archive it after the
+    // palette has shown its New command with the archive state ready.
+    const view = renderPalette()
 
     fireEvent.click(
       screen.getByRole("button", { name: "Open command palette" })
     )
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: /New landing page/i })
+        screen.getByRole("button", { name: /New page/i })
       ).toBeInTheDocument()
     })
 
-    expect(
-      screen.queryByRole("button", { name: /New page/i })
-    ).not.toBeInTheDocument()
+    mocks.archive = ["page"]
+    view.rerender(paletteTree())
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: /New page/i })
+      ).not.toBeInTheDocument()
+    })
   })
 
   test("shows the server-built home address as a single slash", async () => {
@@ -350,7 +359,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
       ).toBeInTheDocument()
     })
     expect(
-      screen.queryByRole("button", { name: /New landing page/i })
+      screen.queryByRole("button", { name: /New page/i })
     ).not.toBeInTheDocument()
   })
 
@@ -377,10 +386,10 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
     const input = await screen.findByRole("textbox", {
       name: "Search commands",
     })
-    fireEvent.change(input, { target: { value: "landing" } })
+    fireEvent.change(input, { target: { value: "new page" } })
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: /New landing page/i })
+        screen.getByRole("button", { name: /New page/i })
       ).toBeVisible()
     })
 
@@ -405,10 +414,10 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
     const input = await screen.findByRole("textbox", {
       name: "Search commands",
     })
-    fireEvent.change(input, { target: { value: "landing" } })
+    fireEvent.change(input, { target: { value: "new page" } })
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: /New landing page/i })
+        screen.getByRole("button", { name: /New page/i })
       ).toBeVisible()
     })
 
@@ -416,7 +425,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
 
     await waitFor(() => {
       expect(mocks.push).toHaveBeenCalledWith(
-        "/admin/pages/new?type=landing-page"
+        "/admin/pages/new?type=page"
       )
     })
   })
@@ -451,7 +460,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole("button", {
-        name: /Nouveau contenu : page d.atterrissage/i,
+        name: /Nouveau contenu : page/i,
       })
     ).toBeInTheDocument()
     expect(screen.getByText("/fr/bonjour · publié")).toBeInTheDocument()

@@ -36,7 +36,7 @@ describe("AI translation of the per-language text", () => {
     )
     const draft = translatedDraft(
       {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Hello" },
         seo: { noIndex: true },
         blocks: [],

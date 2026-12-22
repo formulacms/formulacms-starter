@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { v } from "convex/values"
-import { boolean, text } from "../blocks/primitives"
-import { jobContentType } from "./job"
-import { postContentType } from "./post"
-import { SYSTEM_OWNED_SHARED_FIELDS } from "./fieldOwnership"
+import { boolean, number, text } from "../blocks/primitives"
 import type { ContentTypeDescriptor } from "./types"
 import {
   buildInitialLocalizedContent,
@@ -113,42 +110,16 @@ describe("descriptor-driven write shapes", () => {
     ).toThrow('Required shared field "venue" cannot be empty')
   })
 
-  it("accepts generic post flags while preserving dedicated post fields", () => {
-    expect(
-      parseDescriptorSharedFieldPatch(
-        postContentType,
-        JSON.stringify({ featured: true, promoteToFront: true }),
-        SYSTEM_OWNED_SHARED_FIELDS
-      )
-    ).toEqual({ featured: true, promoteToFront: true })
-
-    expect(() =>
-      parseDescriptorSharedFieldPatch(
-        postContentType,
-        JSON.stringify({ tags: ["news"] }),
-        SYSTEM_OWNED_SHARED_FIELDS
-      )
-    ).toThrow('Shared field "tags" must use its dedicated mutation')
-  })
-
-  it("writes the job salary range on create instead of leaving it absent", () => {
+  it("writes a required field's default on create instead of leaving it absent", () => {
     // `createPage` seeds shared fields with `includeOptional: false`, so an
-    // optional field is skipped even when it has a default. That is what let a
-    // job row exist with no `salaryMin` at all while the descriptor claimed a
-    // default of 0 — two ways to mean "no salary given", indistinguishable to
-    // every reader. Marking them required is what makes the default reach the
-    // row; this pins that so `.optional()` cannot quietly come back.
-    const created = descriptorDefaults(jobContentType.sharedFields, {
-      includeOptional: false,
-    })
-
-    expect(created.salaryMin).toBe(0)
-    expect(created.salaryMax).toBe(0)
-    expect(jobContentType.sharedFields.salaryMin.validator.isOptional).toBe(
-      "required"
-    )
-    expect(jobContentType.sharedFields.salaryMax.validator.isOptional).toBe(
-      "required"
-    )
+    // optional field is skipped even when it has a default. A required field
+    // with a default reaches the row, so "no value given" has one meaning.
+    const fields = {
+      seats: number({ default: 0 }),
+      note: text().optional(),
+    }
+    const created = descriptorDefaults(fields, { includeOptional: false })
+    expect(created.seats).toBe(0)
+    expect(created).not.toHaveProperty("note")
   })
 })
