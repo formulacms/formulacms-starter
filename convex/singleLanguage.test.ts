@@ -2,7 +2,6 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConvexError } from "convex/values"
-import { createInstalledSampleBlock } from "@/test-utils/block-profile"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import type { MutationCtx } from "./_generated/server"
@@ -14,7 +13,6 @@ import {
 } from "./cms/language"
 import { digestCarryDecisionCorpus } from "./lib/language/carryDecisionDigest"
 import { readCurrentSnapshotProjection } from "./lib/publishing/snapshots"
-import { isActiveContentType } from "./lib/contentTypes"
 import schema from "./schema"
 
 // F09a proof: rows 1, 2, 4, 5, 6, 8, 9, 12, 28, 31, 34, 36, 37 and the F09a
@@ -101,7 +99,7 @@ async function bootstrap(t: T, owner: Caller, locale = "en") {
 
 async function createPage(owner: Caller, slug: string, locale = "en") {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -160,7 +158,7 @@ async function saveDraft(
     locale,
     slug,
     draft: {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title },
       blocks: [],
     } as never,
@@ -2868,7 +2866,7 @@ describe("F09a refusals and authority", () => {
     )
     const pageFor = (slug: string) =>
       owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         slug,
         title: slug,
@@ -3007,7 +3005,7 @@ describe("F09a preparation", () => {
     expect(await publicProjection(t, about, "fr")).toBeNull()
 
     const frDraft = {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title: "Brouillon" },
       blocks: [],
     } as never
@@ -3097,7 +3095,7 @@ describe("F09a preparation", () => {
       await ctx.db.delete("siteSettings", settings!._id)
     })
     const enDraft = {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title: "About v3" },
       blocks: [],
     } as never
@@ -3156,7 +3154,7 @@ describe("F09a preparation", () => {
       locale: "en",
       slug: "about",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "about" },
         blocks: [],
         seo: { ogTitle: "About us" },
@@ -3264,7 +3262,9 @@ describe("F09a preparation", () => {
     )
   })
 
-  test.runIf(isActiveContentType("post") && isActiveContentType("author"))("row 34: hidden-target preparation orders ancestry and defers references to validation", async () => {
+  // The relation half of row 34 (a reference recorded before its target exists
+  // in the target language) needs a type with a relation; no shipped type has one.
+  test("row 34: hidden-target preparation orders ancestry", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     await bootstrap(t, owner)
@@ -3280,33 +3280,6 @@ describe("F09a preparation", () => {
       await ctx.db.patch("pageSharedDrafts", shared!._id, { system: { parentId: parent } })
     })
     await publish(t, owner, child)
-    // A post created before the author it references: correction prepares the
-    // post first, so its author reference is recorded before the author exists
-    // in the target and is closed only by validation.
-    const post = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug: "news",
-      title: "News",
-      content: { en: { title: "News", blocks: [createInstalledSampleBlock("rich-text-body")] } },
-    })
-    const author = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "ada",
-      title: "Ada",
-      name: "Ada",
-      content: { en: { title: "Ada", blocks: [] } },
-    })
-    await publish(t, owner, author)
-    const postShared = (await generations(t, post, "en")).shared!
-    await owner.mutation(api.cms.publication.saveSharedDraft, {
-      pageId: post,
-      expectedSharedDraftGeneration: postShared.generation,
-      expectedLifecycleGeneration: 1,
-      authorIds: [author],
-    })
-    await publish(t, owner, post)
 
     const id = await startTransition(t, owner, "correct_label", "fr")
     await drain(t)
@@ -3316,7 +3289,7 @@ describe("F09a preparation", () => {
       phase: "preparing",
       unresolvedCount: 0,
       blockedCount: 0,
-      pageCount: 5,
+      pageCount: 3,
     })
     const childFr = await publicProjection(t, child, "fr")
     expect(childFr).toBeNull()
@@ -3335,26 +3308,12 @@ describe("F09a preparation", () => {
       canonicalPath: "/parent/child",
       ancestry: [{ pageId: parent, canonicalPath: "/parent" }],
     })
-    const postReferences = await t.run((ctx) =>
-      ctx.db
-        .query("pagePublicationDocumentReferences")
-        .withIndex("by_pageId_and_locale_and_sourceKind", (q) =>
-          q
-            .eq("pageId", post)
-            .eq("locale", "fr")
-            .eq("sourceKind", "current_public")
-        )
-        .collect()
-    )
-    expect(postReferences.map((reference) => reference.targetId)).toContain(
-      author
-    )
 
     const ready = await confirmAndValidate(t, owner, id)
     expect(ready.phase).toBe("ready")
     expect(ready.manifest).toMatchObject({
       readinessVersion: 1,
-      pageCount: 5,
+      pageCount: 3,
       sourcePublicSetVersion: ready.sourcePublicSetVersion,
       preparedSetVersion: ready.preparedSetVersion,
     })
@@ -3407,7 +3366,7 @@ describe("F09a preparation", () => {
       await ctx.db.insert("pageLocaleDrafts", {
         pageId: charlie,
         locale: "fr",
-        pageType: "landing-page",
+        pageType: "page",
         generation: 1,
         slug: "charlie",
         content: { title: "Charlie fr", blocks: [] },
@@ -4533,7 +4492,7 @@ describe("M05 P24 cancellation cleanup (C3e.3c-2)", () => {
       await ctx.db.insert("pageLocaleDrafts", {
         pageId: about,
         locale: "fr",
-        pageType: "landing-page",
+        pageType: "page",
         generation: 1,
         slug: "a-propos",
         content: { title: "Brouillon conserve", blocks: [] },
@@ -4725,9 +4684,9 @@ describe("F09c F1 readiness and bounded activation", () => {
     const about = ids.about!
     const targetBefore = await t.run((ctx) => ctx.db.query("pageLocalePublicationStates")
       .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", about).eq("locale", "fr")).unique())
-    expect(targetBefore).toMatchObject({ pageType: "landing-page", publicSince: targetBefore!.currentPublishedAt })
+    expect(targetBefore).toMatchObject({ pageType: "page", publicSince: targetBefore!.currentPublishedAt })
     expect(await t.query(api.cms.pages.listRecentPublicRelationCards, {
-      languageVersion: 1, pageType: "landing-page", locale: "fr", limit: 12,
+      languageVersion: 1, pageType: "page", locale: "fr", limit: 12,
     })).toEqual([])
     await owner.mutation(api.cms.userPreferences.setAdminLocale, {
       locale: "fr",
@@ -4783,7 +4742,7 @@ describe("F09c F1 readiness and bounded activation", () => {
     expect(committed.targetState?.hasCurrentSnapshot).toBe(true)
     expect(committed.targetState?.publicSince).toBe(targetBefore!.publicSince)
     expect(await t.query(api.cms.pages.listRecentPublicRelationCards, {
-      languageVersion: 2, pageType: "landing-page", locale: "fr", limit: 12,
+      languageVersion: 2, pageType: "page", locale: "fr", limit: 12,
     })).toContainEqual(expect.objectContaining({ pageId: about }))
     expect(committed.preferences).toEqual(preferencesBefore)
     expect(await publicProjection(t, about, "en")).toBeNull()
@@ -4882,12 +4841,6 @@ describe("F09c F1 readiness and bounded activation", () => {
       () =>
         t.query(api.cms.pages.getPublicPageById, {
           id: about,
-          locale: "fr",
-          languageVersion: 1,
-        }),
-      () =>
-        t.query(api.cms.pages.getPublicByline, {
-          authorPageId: about,
           locale: "fr",
           languageVersion: 1,
         }),
@@ -5140,7 +5093,7 @@ describe("F09c F1 readiness and bounded activation", () => {
             locale: "en",
             slug: "about",
             draft: {
-              pageType: "landing-page",
+              pageType: "page",
               localized: { title: "Unpublished source edit" },
               blocks: [],
             },
@@ -5408,7 +5361,7 @@ describe("F09c F1 readiness and bounded activation", () => {
       for (let index = 0; index < 1_000; index += 1) {
         const pageId = await ctx.db.insert("pages", {
           slug: `private-${index}`,
-          pageType: "landing-page",
+          pageType: "page",
           status: "draft",
           createdAt: index,
           updatedAt: index,

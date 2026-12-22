@@ -5,6 +5,7 @@ import {
   embed,
   geopoint,
   group,
+  icon,
   image,
   link,
   list,
@@ -17,6 +18,16 @@ import {
   type Primitive,
 } from "@/convex/lib/blocks/primitives"
 import { button } from "@/convex/lib/blocks/fields"
+import {
+  iconNameOrSample,
+  isSystemIconName,
+  SAMPLE_ICON_NAME,
+} from "@/convex/lib/blocks/iconNames"
+import type {
+  BlockCoverageException,
+  BlockFieldLabel,
+  BlockLabels,
+} from "@/convex/lib/blocks/identity"
 import type { PageType } from "@/convex/lib/pages/types"
 import type { RichTextContractConfig } from "@/convex/lib/richtext/contracts"
 import { buildFieldDoc } from "@/convex/lib/richtext/build"
@@ -29,7 +40,8 @@ import {
 } from "@/convex/lib/blocks/repeating"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { BLOCK_ICON_NAMES } from "@/lib/blocks/icon-names"
-import { toCamel, toPascal } from "./naming"
+import { rendererComponentName, toCamel, toPascal } from "./naming"
+import { blockPaths } from "../../site/paths"
 
 /**
  * Deterministic block scaffolder (ADR-0016, Phase 2 M2).
@@ -56,11 +68,14 @@ export type FieldSpec =
       kind: "text"
       optional?: boolean
       config?: {
+        ownerOnly?: boolean
         multiline?: boolean
         maxLength?: number
         placeholder?: string
         /** Only `false` is written: an identifier never sent for translation. */
         translatable?: false
+        /** Sibling fields that must all be non-empty for this field to render. */
+        shownWith?: string[]
       }
     }
   | {
@@ -69,6 +84,8 @@ export type FieldSpec =
       config: RichTextContractConfig & { placeholder?: string }
     }
   | { kind: "image"; optional?: boolean }
+  /** One system icon by name (PascalCase, from the system list). */
+  | { kind: "icon"; optional?: boolean }
   | { kind: "link"; optional?: boolean; config?: { pairsWith?: string } }
   | {
       kind: "boolean"
@@ -127,6 +144,10 @@ export interface BlockSpecPreview {
 }
 
 export interface BlockSpec {
+  /** Reserved field-path rename metadata; refused until migration support is approved. */
+  renamedFrom?: never
+  /** Legacy round-trip metadata only. Never exempts content from admission. */
+  emptyLookApproved?: string[]
   /** kebab-case slug, e.g. "pricing". */
   type: string
   /** Picker label, e.g. "Pricing". */
@@ -144,11 +165,120 @@ export interface BlockSpec {
   items?: { item: FieldSpec; min?: number; max?: number }
   preview?: BlockSpecPreview
   aiHint?: { purpose?: string; fields?: string[] }
+  /** Definition facts, carried verbatim so a factory-made copy keeps them. */
+  labels?: BlockLabels
+  fieldLabels?: Record<string, BlockFieldLabel>
+  markdownImport?: { bodyField: string }
+  coverage?: BlockCoverageException[]
+  /** Sample copy per language, keyed by field path (`items[0].label`). */
+  localizedSample?: Record<string, Record<string, string>>
 }
 
 export interface SettledBlockSpecPreview {
   primary: unknown
   items?: unknown
+}
+
+/** Fields of a spec by path in the definition syntax (`primary.x`,
+ * `items[].x`); a button reference's own fields are its primitives. */
+export function specFieldsByPath(
+  spec: Pick<BlockSpec, "primary" | "items">
+): Map<string, FieldSpec | Primitive> {
+  const paths = new Map<string, FieldSpec | Primitive>()
+  const collect = (field: FieldSpec, path: string) => {
+    paths.set(path, field)
+    if (field.kind === "group")
+      for (const [name, child] of Object.entries(field.fields))
+        collect(child, `${path}.${name}`)
+    if (field.kind === "list") collect(field.item, `${path}[]`)
+    if (field.kind === "ref")
+      for (const [name, child] of Object.entries(button.config.fields as Record<string, Primitive>))
+        paths.set(`${path}.${name}`, child)
+  }
+  collect(spec.primary, "primary")
+  if (spec.items) collect({ kind: "list", item: spec.items.item }, "items")
+  return paths
+}
+
+/** Field paths of a spec in the definition syntax (`primary.x`, `items[].x`). */
+function specFieldPaths(spec: BlockSpec): Set<string> {
+  return new Set(specFieldsByPath(spec).keys())
+}
+
+/** Whether a sample-copy key still names a text field of the spec. It reads
+ * keys as the load-time `localized-sample` check does: a flat key is a
+ * `primary` field, a row number stays below the list's `max`, and `.alt`
+ * names an image's text (convex/lib/definitions/blocks.ts). */
+function isLiveSampleKey(spec: BlockSpec, key: string): boolean {
+  const path = /[.[]/.test(key) ? key : `primary.${key}`
+  const [root, ...parts] = path.replace(/\[/g, ".[").split(".")
+  let field: FieldSpec | undefined =
+    root === "primary" ? spec.primary
+      : root === "items" && spec.items
+        ? { kind: "list", item: spec.items.item, config: { max: spec.items.max } }
+        : undefined
+  for (const [index, part] of parts.entries()) {
+    const row = /^\[(\d+)\]$/.exec(part)?.[1]
+    if (row !== undefined) {
+      const max = field?.kind === "list" ? field.config?.max : undefined
+      if (field?.kind !== "list" || (max !== undefined && Number(row) >= max)) return false
+      field = field.item
+    } else if (field?.kind === "group") field = field.fields[part]
+    else if (field?.kind === "ref") {
+      const child = (button.config.fields as Record<string, Primitive>)[part]
+      field = child ? primitiveToSpec(child) : undefined
+    } else return field?.kind === "image" && part === "alt" && index === parts.length - 1
+  }
+  return field?.kind === "text" || field?.kind === "richText"
+}
+
+/** A field's facts follow it: once a field is removed, its label, coverage
+ * row, Markdown target, sample copy and `shownWith` mentions go too, so the
+ * registry's load-time definition check keeps passing. */
+export function withLiveFacts(spec: BlockSpec): BlockSpec {
+  const paths = specFieldPaths(spec)
+  const isField = (path: string) =>
+    path !== "primary" && !path.endsWith("[]") && paths.has(path)
+  const prune = (field: FieldSpec): FieldSpec => {
+    if (field.kind === "list") return { ...field, item: prune(field.item) }
+    if (field.kind !== "group") return field
+    const fields = Object.fromEntries(
+      Object.entries(field.fields).map(([name, child]): [string, FieldSpec] => {
+        if (child.kind !== "text" || !child.config?.shownWith)
+          return [name, prune(child)]
+        const kept = child.config.shownWith.filter(
+          (sibling) => sibling !== name && Object.hasOwn(field.fields, sibling)
+        )
+        return [
+          name,
+          { ...child, config: { ...child.config, shownWith: kept.length ? kept : undefined } },
+        ]
+      })
+    )
+    return { ...field, fields }
+  }
+  const { fieldLabels, markdownImport, coverage, localizedSample, ...rest } = spec
+  const liveLabels = fieldLabels
+    ? Object.fromEntries(Object.entries(fieldLabels).filter(([path]) => isField(path)))
+    : undefined
+  const liveCoverage = coverage?.filter((row) => isField(row.path))
+  const liveSample = Object.fromEntries(
+    Object.entries(localizedSample ?? {})
+      .map(([language, copy]) => [
+        language,
+        Object.fromEntries(Object.entries(copy).filter(([key]) => isLiveSampleKey(spec, key))),
+      ] as const)
+      .filter(([, copy]) => Object.keys(copy).length > 0)
+  )
+  return {
+    ...rest,
+    primary: prune(spec.primary) as GroupSpec,
+    ...(spec.items ? { items: { ...spec.items, item: prune(spec.items.item) } } : {}),
+    ...(liveLabels && Object.keys(liveLabels).length ? { fieldLabels: liveLabels } : {}),
+    ...(markdownImport && paths.has(markdownImport.bodyField) ? { markdownImport } : {}),
+    ...(liveCoverage?.length ? { coverage: liveCoverage } : {}),
+    ...(Object.keys(liveSample).length ? { localizedSample: liveSample } : {}),
+  }
 }
 
 // ── runtime build (spec → Primitive) ───────────────────────────────────────────
@@ -166,6 +296,9 @@ export function specToPrimitive(spec: FieldSpec): Primitive {
       break
     case "image":
       p = image()
+      break
+    case "icon":
+      p = icon()
       break
     case "link":
       p = link(spec.config ?? {})
@@ -260,6 +393,7 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
   switch (p.kind) {
     case "text": {
       const config = compactConfig({
+        ownerOnly: p.config.ownerOnly === true ? true : undefined,
         multiline:
           typeof p.config.multiline === "boolean"
             ? p.config.multiline
@@ -275,6 +409,9 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
         // The default (translatable) is omitted.
         translatable:
           p.config.translatable === false ? (false as const) : undefined,
+        shownWith: Array.isArray(p.config.shownWith)
+          ? [...(p.config.shownWith as readonly string[])]
+          : undefined,
       })
       return config
         ? { kind: "text", ...optional, config }
@@ -307,6 +444,7 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
         : { kind: "link", ...optional }
     }
     case "image":
+    case "icon":
     case "geopoint":
       return { kind: p.kind, ...optional } as FieldSpec
     case "boolean":
@@ -458,7 +596,7 @@ function previewTable(field: Extract<FieldSpec, { kind: "table" }>): unknown {
  * provisional fixture: it makes a new type renderable in the simulator, but it
  * does not imply that the fixture matches an accepted screenshot.
  */
-function synthesizedPreviewValue(
+export function synthesizedPreviewValue(
   field: FieldSpec,
   key: string,
   seed: number
@@ -480,6 +618,8 @@ function synthesizedPreviewValue(
       )
     case "image":
       return structuredClone(specToPrimitive(field).default)
+    case "icon":
+      return SAMPLE_ICON_NAME
     case "link":
       return { type: "external", url: "https://example.com" }
     case "boolean":
@@ -538,6 +678,82 @@ function hasPreviewValue(
   return Boolean(preview && Object.prototype.hasOwnProperty.call(preview, key))
 }
 
+/**
+ * The creator's one place that settles preview values the AI supplied. A system
+ * name stays. An unknown name (kebab-case, made up, raw SVG) becomes the sample
+ * icon ("Star") through `iconNameOrSample`, and a required icon that is empty
+ * or missing becomes "Star" too, so the block and its sample content never
+ * carry a value that the write check refuses or that blocks Save or Publish.
+ * An optional icon may stay empty. Plain-text rich text becomes a field doc;
+ * structured-looking and empty values remain subject to strict validation.
+ */
+export function settlePreviewValue(
+  field: FieldSpec,
+  value: unknown
+): unknown {
+  switch (field.kind) {
+    case "richText": {
+      if (typeof value !== "string") return value
+      const trimmed = value.trim()
+      if (!trimmed || trimmed.startsWith("{") || trimmed.startsWith("[")) return value
+      return JSON.stringify(buildFieldDoc(value, field.config, field.config.heading?.role))
+    }
+    case "icon":
+      if (isSystemIconName(value)) return value
+      if (field.optional && (value === undefined || value === "")) return value
+      return iconNameOrSample(value)
+    case "group": {
+      if (value === null || typeof value !== "object" || Array.isArray(value))
+        return value
+      const bag = value as Record<string, unknown>
+      const next: Record<string, unknown> = { ...bag }
+      for (const [key, child] of Object.entries(field.fields)) {
+        if (Object.prototype.hasOwnProperty.call(bag, key))
+          next[key] = settlePreviewValue(child, bag[key])
+        else if (child.kind === "icon" && !child.optional)
+          next[key] = SAMPLE_ICON_NAME
+      }
+      return next
+    }
+    case "list":
+      return Array.isArray(value)
+        ? value.map((row) => settlePreviewValue(field.item, row))
+        : value
+    default:
+      return value
+  }
+}
+
+/**
+ * A copy of the spec whose supplied preview values are settled by
+ * `settlePreviewValue`: primary fields, groups, lists and the legacy
+ * `items` list. Run it BEFORE the shared preview validation, because that check
+ * refuses a missing or null required icon (seat S7: the run never refuses over
+ * an icon). Rich-text plain strings are converted to stored documents; other
+ * values are left as the AI wrote them for strict validation. Values that need no change are
+ * shared with the input, not cloned. The input spec is not changed.
+ */
+export function settleBlockSpecPreview(spec: BlockSpec): BlockSpec {
+  const preview = spec.preview
+  if (preview === null || typeof preview !== "object" || Array.isArray(preview))
+    return spec
+  const has = (key: "primary" | "items") =>
+    Object.prototype.hasOwnProperty.call(preview, key)
+  const next: BlockSpecPreview = { ...preview }
+  if (has("primary"))
+    next.primary = settlePreviewValue(spec.primary, preview.primary)
+  if (spec.items && has("items"))
+    next.items = settlePreviewValue(
+      {
+        kind: "list",
+        item: spec.items.item,
+        config: { min: spec.items.min, max: spec.items.max },
+      },
+      preview.items
+    )
+  return { ...spec, preview: next }
+}
+
 /** Resolve supplied preview values over deterministic provisional defaults. */
 export function resolveBlockSpecPreview(
   spec: BlockSpec
@@ -557,12 +773,19 @@ export function resolveBlockSpecPreview(
 
   return {
     primary: hasPreviewValue(spec.preview, "primary")
-      ? structuredClone(spec.preview!.primary)
+      ? settlePreviewValue(spec.primary, structuredClone(spec.preview!.primary))
       : primary,
     ...(spec.items
       ? {
           items: hasPreviewValue(spec.preview, "items")
-            ? structuredClone(spec.preview!.items)
+            ? settlePreviewValue(
+                {
+                  kind: "list",
+                  item: spec.items.item,
+                  config: { min: spec.items.min, max: spec.items.max },
+                },
+                structuredClone(spec.preview!.items)
+              )
             : items,
         }
       : {}),
@@ -575,6 +798,7 @@ const FACTORY_KINDS = new Set([
   "text",
   "richText",
   "image",
+  "icon",
   "link",
   "relation",
   "boolean",
@@ -626,6 +850,8 @@ function emitPrimitive(spec: FieldSpec, indent: number): string {
       return `richText(${emitConfig(spec.config)})${opt}`
     case "image":
       return `image()${opt}`
+    case "icon":
+      return `icon()${opt}`
     case "link":
       return `link(${emitConfig(spec.config)})${opt}`
     case "relation":
@@ -708,6 +934,7 @@ function buildDescriptor(spec: BlockSpec): string {
     "text",
     "richText",
     "image",
+    "icon",
     "link",
     "relation",
     "boolean",
@@ -770,6 +997,18 @@ function buildDescriptor(spec: BlockSpec): string {
     `export const ${camel}Def = {`,
     `  type: "${spec.type}" as const,`,
     ...(spec.opensPage !== undefined ? [`  opensPage: ${spec.opensPage},`] : []),
+    ...(spec.labels ? [`  labels: ${emitValue(spec.labels)},`] : []),
+    ...(spec.fieldLabels
+      ? [`  fieldLabels: ${emitValue(spec.fieldLabels)},`]
+      : []),
+    ...(spec.markdownImport
+      ? [`  markdownImport: ${emitValue(spec.markdownImport)},`]
+      : []),
+    ...(spec.emptyLookApproved ? [`  emptyLookApproved: ${emitValue(spec.emptyLookApproved)},`] : []),
+    ...(spec.coverage ? [`  coverage: ${emitValue(spec.coverage)} as const,`] : []),
+    ...(spec.localizedSample
+      ? [`  localizedSample: ${emitValue(spec.localizedSample)},`]
+      : []),
     `  primary,`,
     ...(itemsSrc ? [`  items,`] : []),
     `  validator: v.object({`,
@@ -891,35 +1130,35 @@ function emitFieldJsx(
     return `${pad}{Array.isArray(${access}) && ${access}.map((${itemName}, ${indexName}) => (\n${" ".repeat(indent + 2)}<div key={${key}} className="space-y-3">\n${contents}\n${" ".repeat(indent + 2)}</div>\n${pad}))}`
   }
   if (spec.kind === "text") {
-    if (
+    helpers.add("Text")
+    const host = (className: string) =>
+      `<Text fields={fields} ${fieldPathAttribute(fieldPath)} as="p" className="${className}" ctx={ctx} />`
+    const accent =
       lower.includes("accent") ||
       lower.includes("emphasis") ||
       lower.includes("highlight")
-    ) {
-      helpers.add("Text")
-      return `${pad}{${access} && <Text fields={fields} ${fieldPathAttribute(fieldPath)} as="p" className="text-display font-black text-brand" ctx={ctx} />}`
-    }
-    if (
-      lower.includes("eyebrow") ||
-      lower.includes("kicker") ||
-      lower.includes("suptitle")
-    ) {
-      helpers.add("Text")
-      return `${pad}<Text fields={fields} ${fieldPathAttribute(fieldPath)} as="p" className="text-caption font-medium uppercase tracking-widest text-brand" ctx={ctx} />`
-    }
-    if (
-      lower.includes("description") ||
-      lower.includes("subtitle") ||
-      lower.includes("dek")
-    ) {
-      helpers.add("Text")
-      return `${pad}<Text fields={fields} ${fieldPathAttribute(fieldPath)} as="p" className="max-w-prose-content text-lead text-on-surface-muted" ctx={ctx} />`
-    }
-    helpers.add("Text")
-    const className = name === "title"
-      ? "max-w-content text-display font-black text-on-surface"
-      : "max-w-prose-content text-body text-on-surface-muted"
-    return `${pad}<Text fields={fields} ${fieldPathAttribute(fieldPath)} as="p" className="${className}" ctx={ctx} />`
+    // A required field is never guarded: it keeps its place (the kit hides
+    // it on the public page while empty).
+    const conditions = [
+      ...(accent && spec.optional ? [access] : []),
+      ...shownWithConditions(spec, fieldPath),
+    ]
+    const jsx = host(
+      accent
+        ? "text-display font-black text-brand"
+        : lower.includes("eyebrow") ||
+            lower.includes("kicker") ||
+            lower.includes("suptitle")
+          ? "text-caption font-medium uppercase tracking-widest text-brand"
+          : lower.includes("description") ||
+              lower.includes("subtitle") ||
+              lower.includes("dek")
+            ? "max-w-prose-content text-lead text-on-surface-muted"
+            : name === "title"
+              ? "max-w-content text-display font-black text-on-surface"
+              : "max-w-prose-content text-body text-on-surface-muted"
+    )
+    return `${pad}${guarded(conditions, jsx)}`
   }
   if (spec.kind === "richText") {
     helpers.add("RichText")
@@ -938,6 +1177,10 @@ function emitFieldJsx(
     helpers.add("KitImage")
     return `${pad}<KitImage fields={fields} ${fieldPathAttribute(fieldPath)} className="max-w-full rounded-md object-cover" ctx={ctx} />`
   }
+  if (spec.kind === "icon") {
+    helpers.add("KitIcon")
+    return `${pad}<KitIcon fields={fields} ${fieldPathAttribute(fieldPath)} place="tile" ctx={ctx} />`
+  }
   if (spec.kind === "relation") {
     return `${pad}{${access}?.pageId && ctx.relationCards?.[${access}.pageId] && (\n${pad}  <article className="space-y-1 rounded-md border p-4">\n${pad}    <p className="text-xs font-medium uppercase text-muted-foreground">{ctx.relationCards[${access}.pageId]?.pageType}</p>\n${pad}    <p className="font-semibold">{ctx.relationCards[${access}.pageId]?.title}</p>\n${pad}    {ctx.relationCards[${access}.pageId]?.excerpt && (\n${pad}      <p className="text-sm text-muted-foreground">{ctx.relationCards[${access}.pageId]?.excerpt}</p>\n${pad}    )}\n${pad}  </article>\n${pad})}`
   }
@@ -954,6 +1197,23 @@ function emitFieldJsx(
     return `${pad}{${access}?.rows?.length > 0 && (\n${pad}  <div className="overflow-x-auto">\n${pad}    <table className="min-w-full border-collapse text-sm">\n${pad}      {${access}.headerRow && (\n${pad}        <thead>\n${pad}          <tr>{${access}.headerRow.map((cell, index) => <th key={index} className="border px-3 py-2 text-left">{cell}</th>)}</tr>\n${pad}        </thead>\n${pad}      )}\n${pad}      <tbody>\n${pad}        {${access}.rows.map((row, rowIndex) => (\n${pad}          <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className="border px-3 py-2">{cell}</td>)}</tr>\n${pad}        ))}\n${pad}      </tbody>\n${pad}    </table>\n${pad}  </div>\n${pad})}`
   }
   return ""
+}
+
+/** A `shownWith` field renders only while every named sibling is non-empty
+ * (a link of type "none" is empty), the same rule the coverage fixtures use. */
+function shownWithConditions(spec: FieldSpec, fieldPath: string): string[] {
+  if (spec.kind !== "text") return []
+  const parent = fieldPath.slice(0, fieldPath.lastIndexOf("."))
+  return (spec.config?.shownWith ?? []).map((sibling) => {
+    const path = `${parent}.${sibling}`
+    return `!fields.isEmpty(${path.includes("${") ? `\`${path}\`` : JSON.stringify(path)})`
+  })
+}
+
+/** One guard, a conjunction of the conditions: the factory matrix refuses
+ * nested content guards. */
+function guarded(conditions: string[], jsx: string): string {
+  return conditions.length ? `{${conditions.join(" && ")} && ${jsx}}` : jsx
 }
 
 /** Indent every line of `body` by `spaces` columns. The model may emit the JSX
@@ -975,6 +1235,7 @@ const HELPER_NAMES = [
   "Text",
   "Buttons",
   "KitImage",
+  "KitIcon",
   "RichTextContent",
   "BlockImage",
   "BlockButtons",
@@ -1011,24 +1272,25 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
 
   if (customBody) {
     for (const h of helpersUsedIn(customBody)) helpers.add(h)
+    if (/\bblockLinkAttrs\(/.test(customBody)) helpers.add("blockLinkAttrs")
     return [
       `import type { ${pascal}Block } from "@/convex/lib/blocks"`,
       `import type { BlockRenderContext } from "@/lib/blocks/links"`,
       `import { ${camel}Def } from "@/convex/lib/blocks"`,
       `import { bindBlockFields${
         [...helpers].some((name) =>
-          ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
+          ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
         )
           ? `, ${[...helpers]
               .filter((name) =>
-                ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
+                ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
               )
               .sort()
               .join(", ")}`
           : ""
       } } from "@/components/block-kit"`,
       ...([...helpers].some((name) =>
-        ["RichTextContent", "BlockImage", "BlockButtons", "BlockIcon"].includes(
+        ["RichTextContent", "BlockImage", "BlockButtons", "BlockIcon", "blockLinkAttrs"].includes(
           name
         )
       )
@@ -1040,6 +1302,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
                   "BlockImage",
                   "BlockButtons",
                   "BlockIcon",
+                  "blockLinkAttrs",
                 ].includes(name)
               )
               .sort()
@@ -1048,7 +1311,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
         : []),
       ``,
       `// Renderer authored by the block-renderer agent (ADR-0016, Phase 2).`,
-      `export function ${pascal}({`,
+      `export function ${rendererComponentName(spec.type)}({`,
       `  block,`,
       `  ctx,`,
       `}: {`,
@@ -1092,8 +1355,10 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
           }
           if (field.kind === "text") {
             helpers.add("Text")
+            const jsx = `<Text fields={fields} fieldPath={\`items[\${index}].${name}\`} as="p" className="font-medium" ctx={ctx} />`
+            const conditions = shownWithConditions(field, `items[\${index}].${name}`)
             return [
-              `              <Text fields={fields} fieldPath={\`items[\${index}].${name}\`} as="p" className="font-medium" ctx={ctx} />`,
+              `              ${guarded(conditions, jsx)}`,
             ]
           }
           if (field.kind === "richText") {
@@ -1106,6 +1371,12 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
             helpers.add("KitImage")
             return [
               `              <KitImage fields={fields} fieldPath={\`items[\${index}].${name}\`} ctx={ctx} />`,
+            ]
+          }
+          if (field.kind === "icon") {
+            helpers.add("KitIcon")
+            return [
+              `              <KitIcon fields={fields} fieldPath={\`items[\${index}].${name}\`} ctx={ctx} place="tile" />`,
             ]
           }
           if (field.kind === "relation") {
@@ -1148,7 +1419,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
   ].filter(Boolean).join("\n")
   const kitHelpers = [...helpers]
     .filter((name) =>
-      ["PageHeading", "RichText", "Text", "Buttons", "KitImage"].includes(name)
+      ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
     )
     .sort()
   const legacyHelpers = [...helpers]
@@ -1169,7 +1440,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
     ``,
     `// TODO(ADR-0016): scaffolded renderer; close-enough first pass from snapshot.`,
     `// Replace with the designed JSX/Tailwind after reviewing the generated model.`,
-    `export function ${pascal}({`,
+    `export function ${rendererComponentName(spec.type)}({`,
     `  block,`,
     `  ctx,`,
     `}: {`,
@@ -1179,7 +1450,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
     `  const fields = bindBlockFields(${camel}Def, block)`,
     `  const { primary } = block`,
     `  const content = (`,
-    `    <section className="bg-surface px-gutter py-section">`,
+    `    <section className="bg-surface">`,
     `      <div className="mx-auto flex max-w-content flex-col items-start gap-stack text-left">`,
     innerBody,
     `      </div>`,
@@ -1196,14 +1467,20 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
  *  model-authored JSX body (ADR-0016, Phase 2); otherwise the deterministic
  *  vertical scaffold is emitted. */
 export function scaffoldBlock(
-  spec: BlockSpec,
-  options: { customRendererBody?: string } = {}
+  fullSpec: BlockSpec,
+  options: { customRendererBody?: string; root?: string } = {}
 ): ScaffoldOutput {
-  const camel = toCamel(spec.type)
+  if (fullSpec.renamedFrom !== undefined) throw new Error("renamedFrom is reserved; field renames are not supported")
+  const spec = withLiveFacts(fullSpec)
+  const paths = blockPaths(spec.type, options.root)
+  const site = paths.descriptor.startsWith("site/")
   return {
-    descriptorPath: `convex/lib/blocks/${camel}.ts`,
-    descriptorSource: buildDescriptor(spec),
-    rendererPath: `components/blocks/${spec.type}.tsx`,
-    rendererSource: buildRenderer(spec, options.customRendererBody),
+    descriptorPath: paths.descriptor,
+    descriptorSource: site ? buildDescriptor(spec)
+      .replaceAll('from "./primitives"', 'from "@/convex/lib/blocks/primitives"')
+      .replaceAll('from "./fields"', 'from "@/convex/lib/blocks/fields"') : buildDescriptor(spec),
+    rendererPath: paths.renderer,
+    rendererSource: site ? buildRenderer(spec, options.customRendererBody)
+      .replaceAll('from "./render-helpers"', 'from "@/components/blocks/render-helpers"') : buildRenderer(spec, options.customRendererBody),
   }
 }

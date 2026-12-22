@@ -43,12 +43,13 @@ const OFFERED = "agents/contentWriter:pageCreatorOfferedBlockTypes"
 
 const fn = (name: string) => (mocks.calls[name] ??= vi.fn())
 
-vi.mock("convex/react", () => {
+vi.mock("convex/react", async () => {
+  const { withQueryExperimental } = await import("@/test-utils/convex-query-experimental")
   const callable = (reference: unknown) => {
     const name = getFunctionName(reference as never)
     return (mocks.calls[name] ??= vi.fn())
   }
-  return {
+  return withQueryExperimental({
     useQueries: (request: Record<string, { query: unknown }>) => {
       mocks.requests(request)
       return Object.fromEntries(
@@ -64,7 +65,7 @@ vi.mock("convex/react", () => {
     },
     useMutation: callable,
     useAction: callable,
-  }
+  })
 })
 vi.mock("../admin-module-state-provider", () => ({
   useModuleGate: () => mocks.gate,
@@ -90,8 +91,8 @@ const OUTLINE = {
   metaTitle: "About Northwind Studio",
   metaDescription: "Who we are.",
   outline: [
-    { type: "features-icon-grid", purpose: "Open with who we are" },
-    { type: "faq-simple", purpose: "Answer common questions" },
+    { type: "hero", purpose: "Open with who we are" },
+    { type: "rich-text", purpose: "Answer common questions" },
   ],
 }
 const runningJob = (jobId: string) => ({
@@ -167,7 +168,7 @@ function renderWizard(
 async function planPage(brief = "  A page about the studio.  ") {
   fireEvent.change(screen.getByLabelText("Brief"), { target: { value: brief } })
   fireEvent.click(screen.getByRole("button", { name: "Plan the page" }))
-  await screen.findByLabelText("Page title")
+  await screen.findByLabelText("Heading")
 }
 
 beforeEach(() => {
@@ -304,7 +305,7 @@ describe("brief step", () => {
       expect(screen.queryByTestId("starting-brief")).not.toBeInTheDocument()
       expect(screen.queryByRole("alert")).not.toBeInTheDocument()
       await planPage()
-      expect(screen.getByLabelText("Page title")).toHaveValue("About us")
+      expect(screen.getByLabelText("Heading")).toHaveValue("About us")
       expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     }
   )
@@ -322,7 +323,7 @@ describe("brief step", () => {
         locale: "fr",
       }
     )
-    expect(screen.getByLabelText("Page title")).toHaveValue("About us")
+    expect(screen.getByLabelText("Heading")).toHaveValue("About us")
     expect(screen.getByLabelText("URL identifier")).toHaveValue("about-us")
     expect(screen.getByLabelText("Meta title")).toHaveValue(
       "About Northwind Studio"
@@ -386,8 +387,8 @@ describe("outline step", () => {
           metaDescription: "Who we are.",
         },
         rows: [
-          { blockType: "features-icon-grid", purpose: "Open with who we are" },
-          { blockType: "faq-simple", purpose: "Answer common questions" },
+          { blockType: "hero", purpose: "Open with who we are" },
+          { blockType: "rich-text", purpose: "Answer common questions" },
         ],
       },
     })
@@ -426,7 +427,7 @@ describe("outline step", () => {
       title: "About us",
       locale: "en",
       pageAvailable: true,
-      sections: ["features-icon-grid", "faq-simple", "rich-text-body"].map((blockType, index) => ({
+      sections: ["hero", "rich-text", "rich-text"].map((blockType, index) => ({
         index,
         blockType,
         purpose: `Section ${index + 1}`,
@@ -470,7 +471,7 @@ describe("outline step", () => {
     expect(
       screen.getByRole("button", { name: "Open the running job" })
     ).toBeInTheDocument()
-    expect(screen.getByLabelText("Page title")).toHaveValue("About us")
+    expect(screen.getByLabelText("Heading")).toHaveValue("About us")
   })
 
   test("another start failure keeps the outline and shows the translated line", async () => {
@@ -481,7 +482,7 @@ describe("outline step", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The job could not start. Try again."
     )
-    expect(screen.getByLabelText("Page title")).toHaveValue("About us")
+    expect(screen.getByLabelText("Heading")).toHaveValue("About us")
     expect(
       screen.getAllByRole("textbox", { name: /^Purpose of section \d$/ })
     ).toHaveLength(2)
@@ -501,16 +502,16 @@ describe("outline step", () => {
 
   // fix6: the menu is the server's Page creator list; the wizard runs no rule.
   test("the block menu and Add block list exactly the server's offered blocks", async () => {
-    const offeredList = ["rich-text-body", "faq-simple", "features-icon-grid"]
+    const offeredList = ["rich-text", "contact-form", "hero"]
     mocks.data[OFFERED] = offeredList
     renderWizard()
     await planPage()
     fireEvent.click(screen.getByRole("button", { name: "Add block" }))
     const offered = (menu: HTMLElement) => [...(menu as HTMLSelectElement).options].map((option) => option.value)
-    const menus = screen.getAllByRole("combobox").filter((menu) => offered(menu).includes("faq-simple"))
+    const menus = screen.getAllByRole("combobox").filter((menu) => offered(menu).includes("contact-form"))
     expect(menus).toHaveLength(3)
     for (const menu of menus) expect(offered(menu)).toEqual(offeredList)
-    expect((menus.at(-1) as HTMLSelectElement).value).toBe("rich-text-body")
+    expect((menus.at(-1) as HTMLSelectElement).value).toBe("rich-text")
   })
 
   test("reads the list only while open, and Plan waits until it has loaded", () => {
@@ -522,7 +523,7 @@ describe("outline step", () => {
     expect(mocks.query).toHaveBeenCalledWith(OFFERED, {})
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "A page." } })
     expect(screen.getByRole("button", { name: "Plan the page" })).toBeDisabled()
-    mocks.data[OFFERED] = ["faq-simple"]
+    mocks.data[OFFERED] = ["hero"]
     view.rerender(
       <NextIntlClientProvider locale="en" messages={en}>
         <LocalRouteProvider assistant="pageCreator" routeData={null}>
@@ -547,7 +548,7 @@ describe("outline step", () => {
         </LocalRouteProvider>
       </NextIntlClientProvider>
     )
-    const menus = screen.getAllByRole("combobox").filter((menu) => [...(menu as HTMLSelectElement).options].some((option) => option.value === "faq-simple"))
+    const menus = screen.getAllByRole("combobox").filter((menu) => [...(menu as HTMLSelectElement).options].some((option) => option.value === "rich-text"))
     expect(menus).toHaveLength(2)
     for (const menu of menus) expect((menu as HTMLSelectElement).options.length).toBe(INSTALLED_BLOCK_TYPES.length)
   })
@@ -566,9 +567,40 @@ describe("outline step", () => {
     renderWizard({ locale })
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Planifier la page" : "Plan the page" }))
-    await screen.findByLabelText(locale === "fr" ? "Titre de la page" : "Page title")
+    await screen.findByLabelText(locale === "fr" ? "Titre principal" : "Heading")
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Démarrer" : "Start" }))
     expect(await screen.findByRole("alert")).toHaveTextContent(message)
+  })
+
+  // A2 walk 3, fix 1: a tab opened before the Form module was turned off.
+  test.each([
+    ["en", "Plan the page", "Heading", "Start", "Section 3 uses the Contact Form block, whose module is off. Remove that block, or turn its module on in Settings › Modules."],
+    ["fr", "Planifier la page", "Titre principal", "Démarrer", "La section 3 utilise le bloc Formulaire de contact, dont le module est désactivé. Supprimez ce bloc, ou activez son module dans Paramètres › Modules."],
+  ] as const)("%s Start refused for a block whose module is off names the section, the block and the fix", blockProfile(["contact-form"]), async (locale, plan, title, start, message) => {
+    fn("agents/contentWriter:generatePageOutline").mockResolvedValue({
+      ...OUTLINE,
+      outline: [...OUTLINE.outline, { type: "contact-form", purpose: "Let visitors write to us" }],
+    })
+    fn("cms/aiJobs:startPageJob").mockRejectedValue(new ConvexError("AI_JOB_BLOCK_MODULE_OFF"))
+    renderWizard({ locale })
+    fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
+    fireEvent.click(screen.getByRole("button", { name: plan }))
+    await screen.findByLabelText(title)
+    // The live list drops the block once its module is off (the next render reads it).
+    mocks.data[OFFERED] = INSTALLED_BLOCK_TYPES.filter((type: string) => type !== "contact-form")
+    fireEvent.change(screen.getByLabelText(title), { target: { value: "About the studio" } })
+    fireEvent.click(screen.getByRole("button", { name: start }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(message)
+  })
+
+  test("Start refused for a module that is off before the list updates keeps the fix", async () => {
+    fn("cms/aiJobs:startPageJob").mockRejectedValue(new ConvexError("AI_JOB_BLOCK_MODULE_OFF"))
+    renderWizard()
+    await planPage()
+    fireEvent.click(screen.getByRole("button", { name: "Start" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A block in this list belongs to a module that is off. Remove that block, or turn its module on in Settings › Modules."
+    )
   })
 
   test("Start needs a row and no blank purpose; Add block stops at 8", async () => {
@@ -602,7 +634,7 @@ describe("outline step", () => {
   test("Start waits for a page title; the brief and purposes keep the server limits", async () => {
     fn("agents/contentWriter:generatePageOutline").mockResolvedValue({
       ...OUTLINE,
-      outline: [{ type: "faq-simple", purpose: "x".repeat(600) }],
+      outline: [{ type: "hero", purpose: "x".repeat(600) }],
     })
     renderWizard()
     expect(screen.getByLabelText("Brief")).toHaveAttribute("maxLength", "2000")
@@ -612,7 +644,7 @@ describe("outline step", () => {
     expect(purpose).toHaveAttribute("maxLength", "500")
     const start = screen.getByRole("button", { name: "Start" })
     expect(start).toBeEnabled()
-    fireEvent.change(screen.getByLabelText("Page title"), { target: { value: "  " } })
+    fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "  " } })
     expect(start).toBeDisabled()
   })
 
@@ -652,24 +684,24 @@ describe("languages and copy", () => {
   })
 
   // walk3 note b: the outline block menu uses the same translated names as the review rows.
-  test("the French outline block menu shows French block names", blockProfile(["rich-text-body", "features-icon-grid"]), async () => {
-    mocks.data[OFFERED] = ["rich-text-body", "features-icon-grid"]
+  test("the French outline block menu shows French block names", blockProfile(["rich-text", "hero"]), async () => {
+    mocks.data[OFFERED] = ["rich-text", "hero"]
     renderWizard({ locale: "fr" })
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
     fireEvent.click(screen.getByRole("button", { name: "Planifier la page" }))
-    await screen.findByLabelText("Titre de la page")
-    const menus = screen.getAllByRole("combobox").filter((menu) => [...(menu as HTMLSelectElement).options].some((option) => option.value === "rich-text-body"))
+    await screen.findByLabelText("Titre principal")
+    const menus = screen.getAllByRole("combobox").filter((menu) => [...(menu as HTMLSelectElement).options].some((option) => option.value === "rich-text"))
     expect(menus.length).toBeGreaterThan(0)
     for (const menu of menus)
-      expect([...(menu as HTMLSelectElement).options].map((option) => option.text)).toEqual(["Texte enrichi", "Grille de fonctionnalités avec icônes"])
+      expect([...(menu as HTMLSelectElement).options].map((option) => option.text)).toEqual(["Texte enrichi", "Bannière"])
   })
 
   // Each section's block menu has an accessible name (owner rule: accessibility).
   test.each([
     ["en", "Plan the page", "Block for section"],
     ["fr", "Planifier la page", "Bloc de la section"],
-  ] as const)("%s names each section's block menu", blockProfile(["rich-text-body", "features-icon-grid"]), async (locale, plan, name) => {
-    mocks.data[OFFERED] = ["rich-text-body", "features-icon-grid"]
+  ] as const)("%s names each section's block menu", blockProfile(["rich-text", "hero"]), async (locale, plan, name) => {
+    mocks.data[OFFERED] = ["rich-text", "hero"]
     renderWizard({ locale })
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
     fireEvent.click(screen.getByRole("button", { name: plan }))
@@ -679,8 +711,8 @@ describe("languages and copy", () => {
 
   // fix10: each section's purpose field has its own name, even for one block type twice.
   test.each([
-    ["en", "Plan the page", "Page title", "Purpose of section"],
-    ["fr", "Planifier la page", "Titre de la page", "Objectif de la section"],
+    ["en", "Plan the page", "Heading", "Purpose of section"],
+    ["fr", "Planifier la page", "Titre principal", "Objectif de la section"],
   ] as const)("%s names each section's purpose field", async (locale, plan, title, name) => {
     const type = OUTLINE.outline[0]!.type
     fn("agents/contentWriter:generatePageOutline").mockResolvedValue({
@@ -713,7 +745,7 @@ describe("languages and copy", () => {
         })
       )
       await screen.findByLabelText(
-        locale === "fr" ? "Titre de la page" : "Page title"
+        locale === "fr" ? "Titre principal" : "Heading"
       )
       scan()
     }
@@ -723,24 +755,24 @@ describe("languages and copy", () => {
 describe("chosen content type on both execution routes", () => {
   test.each((["en", "fr"] as const).flatMap((locale) =>
     ([false, true] as const).map((local) => ({ locale, local }))))
-  ("$locale local=$local keeps Landing page through outline and Start", async ({ locale, local }) => {
+  ("$locale local=$local keeps Page through outline and Start", async ({ locale, local }) => {
     vi.mocked(generatePageOutlineLocal).mockResolvedValue({ ok: true, value: OUTLINE } as never)
     vi.mocked(startLocalPageJob).mockResolvedValue({ ok: true, value: "job-9" } as never)
     fn("cms/aiJobs:startPageJob").mockResolvedValue("job-9")
-    renderWizard({ locale, initialLocale: locale, pageType: "landing-page", route: local ? { engine: "claude", ready: true } : null })
+    renderWizard({ locale, initialLocale: locale, pageType: "page", route: local ? { engine: "claude", ready: true } : null })
     const messages = locale === "fr" ? fr : en
     expect(screen.getByRole("dialog")).toHaveAccessibleName(
-      locale === "fr" ? "Créer une page d'atterrissage avec le Créateur de pages" : "Create a landing page with Page creator"
+      locale === "fr" ? "Créer une page avec le Créateur de pages" : "Create a page with Page creator"
     )
     fireEvent.change(screen.getByLabelText(messages.pages.aiWrite.wizard.brief), { target: { value: "A launch page" } })
     fireEvent.click(screen.getByRole("button", { name: messages.pages.aiWrite.wizard.plan }))
     await screen.findByLabelText(messages.pages.aiWrite.wizard.pageTitle)
     expect(local ? generatePageOutlineLocal : fn("agents/contentWriter:generatePageOutline"))
-      .toHaveBeenCalledWith({ pageType: "landing-page", brief: "A launch page", locale })
+      .toHaveBeenCalledWith({ pageType: "page", brief: "A launch page", locale })
     fireEvent.click(screen.getByRole("button", { name: messages.pages.aiWrite.wizard.start }))
     await waitFor(() => expect(local ? startLocalPageJob : fn("cms/aiJobs:startPageJob")).toHaveBeenCalledOnce())
     const input = local ? vi.mocked(startLocalPageJob).mock.calls[0]![0] : fn("cms/aiJobs:startPageJob").mock.calls[0]![0].input
-    expect(input).toMatchObject({ pageType: "landing-page", kind: "write", locale, brief: "A launch page" })
+    expect(input).toMatchObject({ pageType: "page", kind: "write", locale, brief: "A launch page" })
     expect(local ? fn("cms/aiJobs:startPageJob") : startLocalPageJob).not.toHaveBeenCalled()
   })
 })
@@ -772,7 +804,7 @@ describe("Writing on a local tool", () => {
     renderWizard({ locale, route: { engine: "codex", ready: true } })
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Planifier la page" : "Plan the page" }))
-    await screen.findByLabelText(locale === "fr" ? "Titre de la page" : "Page title")
+    await screen.findByLabelText(locale === "fr" ? "Titre principal" : "Heading")
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Démarrer" : "Start" }))
     expect(await screen.findByRole("alert")).toHaveTextContent(message)
     expect(fn("cms/aiJobs:startPageJob")).not.toHaveBeenCalled()
@@ -788,7 +820,7 @@ describe("Writing on a local tool", () => {
     renderWizard({ locale, route: { engine: "codex", ready: true } })
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Studio" } })
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Planifier la page" : "Plan the page" }))
-    await screen.findByLabelText(locale === "fr" ? "Titre de la page" : "Page title")
+    await screen.findByLabelText(locale === "fr" ? "Titre principal" : "Heading")
     fireEvent.click(screen.getByRole("button", { name: locale === "fr" ? "Démarrer" : "Start" }))
     expect(await screen.findByRole("alert")).toHaveTextContent(message)
     expect(fn("cms/aiJobs:startPageJob")).not.toHaveBeenCalled()

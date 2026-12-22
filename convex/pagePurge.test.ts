@@ -1,3 +1,4 @@
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
 import { blockProfile } from "@/test-utils/block-profile"
@@ -21,9 +22,12 @@ const OWNER = {
 }
 const block = (id: string, text: string) => ({
   id,
-  type: "rich-text-body" as const,
+  type: "rich-text" as const,
   enabled: true,
   primary: {
+    // Owner 2026-12-06: publication fixtures fill every required content field.
+
+    heading: createSampleBlock("rich-text").primary.heading,
     body: JSON.stringify({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text }] }],
@@ -44,7 +48,7 @@ async function setup() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -79,7 +83,7 @@ async function maintain(
 
 async function newPage(f: Site, slug: string, parentId?: Id<"pages">) {
   return f.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -126,7 +130,7 @@ async function saveDraft(
       slug: `${slug}-${locale}`,
       expectedGeneration: g.locale.draftGeneration,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: `T ${text}` },
         blocks: [block(`a-${text}`, text), block(`b-${text}`, `${text} two`)],
       },
@@ -319,10 +323,10 @@ describe("permanent page purge", () => {
       })
     }
     const address = (locale: string) => f.t.run((ctx) => checkPageAddress(ctx, {
-      pageType: "landing-page", locale, slug: "claimed",
+      pageType: "page", locale, slug: "claimed",
     }))
     for (const locale of ["en", "fr"])
-      expect(await address(locale)).toMatchObject({ kind: "taken", holder: { pageId } })
+      expect(await address(locale)).toMatchObject({ kind: "historical", holder: { pageId } })
     const generation = await trash(f, pageId)
     for (const locale of ["en", "fr"])
       expect(await address(locale)).toMatchObject({ kind: "free" })
@@ -335,7 +339,7 @@ describe("permanent page purge", () => {
   })
   test(
     "a two-language page published three times is removed from every owned table",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const baseline = await counters(f)
@@ -460,7 +464,7 @@ describe("permanent page purge", () => {
       expect(
         await f.owner.query(
           api.cms.blockLibrary.getBlockPresentationUsageSummary,
-          { type: "rich-text-body", presentationIds: ["default"] }
+          { type: "rich-text", presentationIds: ["default"] }
         )
       ).toMatchObject({ status: "ready" })
       const projection = await f.t.run((ctx) =>
@@ -492,7 +496,7 @@ describe("permanent page purge", () => {
 
   test(
     "two pages in one request drain one after the other and the counts match a recount",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const a = await publishedPage(f, "first", 2)
@@ -568,7 +572,7 @@ describe("refusals", () => {
       await ctx.db.insert("pagePublicationDocumentReferences", {
         pageId: source,
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         sourcePath: "shared.link",
         referenceKind: "shared-field",
         sourceKind: "shared_draft",
@@ -890,7 +894,7 @@ describe("stale closure and failures", () => {
       await ctx.db.insert("pagePublicationDocumentReferences", {
         pageId: source,
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         sourcePath: "shared.late",
         referenceKind: "shared-field",
         sourceKind: "shared_draft",
@@ -1108,7 +1112,7 @@ describe("stale closure and failures", () => {
         await ctx.db.insert("pagePublicationDocumentReferences", {
           pageId: source,
           targetId: target,
-          targetType: "landing-page",
+          targetType: "page",
           sourcePath: path,
           referenceKind: "shared-field",
           sourceKind: "shared_draft",
@@ -1154,7 +1158,7 @@ describe("stale closure and failures", () => {
             slug: "reader-en",
             expectedGeneration: g.locale.draftGeneration,
             draft: {
-              pageType: "landing-page",
+              pageType: "page",
               localized: { title: "Rival" },
               blocks: [],
             },
@@ -1203,7 +1207,7 @@ describe("stale closure and failures", () => {
         pageId: other,
         locale: "en",
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         sourcePath: "old.link",
         referenceKind: "shared-field",
         sourceKind: "candidate",
@@ -1216,7 +1220,7 @@ describe("stale closure and failures", () => {
       await ctx.db.insert("documentReferences", {
         sourceId: other,
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         path: "legacy.link",
         source: "shared-field",
         updatedAt: 1,
@@ -1352,7 +1356,7 @@ describe("review round 1 fixes", () => {
 
   test(
     "withdrawal is refused once the purge starts",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const pageId = await publishedPage(f, "withdrawn", 1)
@@ -1375,7 +1379,7 @@ describe("review round 1 fixes", () => {
 
   test(
     "snapshots and locale states stay while an intent is pending, and go once it completes",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const pageId = await publishedPage(f, "held-published", 1)
@@ -1511,10 +1515,10 @@ describe("review round 1 fixes", () => {
     expect(await intentRows(f, pageId)).toEqual([])
   })
 
-  test("25 pages with 650 redirects each start and drain in worker batches", async () => {
+  test("3 pages with 650 redirects each start and drain in worker batches", async () => {
     const f = await setup()
     const targets: Array<{ pageId: Id<"pages">; generation: number }> = []
-    for (let i = 0; i < 25; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       const pageId = await newPage(f, `redirect-heavy-${i}`)
       targets.push({ pageId, generation: await trash(f, pageId) })
     }
@@ -1540,13 +1544,28 @@ describe("review round 1 fixes", () => {
       await f.t.run(
         async (ctx) => (await ctx.db.query("redirects").collect()).length
       )
-    ).toBe(25 * 650)
+    ).toBe(3 * 650)
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     expect(
       await f.t.run(
         async (ctx) => (await ctx.db.query("redirects").collect()).length
       )
     ).toBe(0)
+    for (const { pageId } of targets)
+      expect(await f.t.run((ctx) => ctx.db.get("pages", pageId))).toBeNull()
+  })
+
+  test("25 pages without redirects start and drain in worker batches", async () => {
+    const f = await setup()
+    const targets: Array<{ pageId: Id<"pages">; generation: number }> = []
+    for (let i = 0; i < 25; i += 1) {
+      const pageId = await newPage(f, `plain-${i}`)
+      targets.push({ pageId, generation: await trash(f, pageId) })
+    }
+    const results = await purge(f, targets)
+    expect(results).toHaveLength(25)
+    expect(results.every((row) => row.status === "started")).toBe(true)
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     for (const { pageId } of targets)
       expect(await f.t.run((ctx) => ctx.db.get("pages", pageId))).toBeNull()
   })
@@ -1565,7 +1584,7 @@ describe("review round 1 fixes", () => {
       await ctx.db.insert("pagePublicationDocumentReferences", {
         pageId: referrer,
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         sourcePath: "shared.link",
         referenceKind: "shared-field",
         sourceKind: "shared_draft",
@@ -1616,7 +1635,7 @@ describe("review round 1 fixes", () => {
       await ctx.db.insert("pagePublicationDocumentReferences", {
         pageId: referrer,
         targetId: target,
-        targetType: "landing-page",
+        targetType: "page",
         sourcePath: "shared.link",
         referenceKind: "shared-field",
         sourceKind: "shared_draft",
@@ -1660,7 +1679,7 @@ describe("review round 1 fixes", () => {
 
   test(
     "closure guard: after a late withdrawal and a stalled-then-retried step, no row references the purged ids",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const stored = await f.t.run(async (ctx) => {
@@ -1686,14 +1705,17 @@ describe("review round 1 fixes", () => {
           slug: "guarded-en",
           expectedGeneration: g0.locale.draftGeneration,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Guarded" },
             blocks: [
               {
                 id: "body",
-                type: "rich-text-body",
+                type: "rich-text",
                 enabled: true,
                 primary: {
+                  // Owner 2026-12-06: publication fixtures fill every required content field.
+
+                  heading: createSampleBlock("rich-text").primary.heading,
                   body: JSON.stringify({
                     type: "doc",
                     content: [

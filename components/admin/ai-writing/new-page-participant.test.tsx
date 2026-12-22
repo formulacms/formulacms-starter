@@ -1,9 +1,21 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { NextIntlClientProvider } from "next-intl"
-import { beforeEach, describe, expect, test, vi } from "vitest"
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest"
 
 // The local job server actions are fakes: the screens decide the route.
+/** Page stands in for a type without AI page creation for one test. */
+function withoutAiPageCreation(withoutAi: boolean, run: () => void) {
+  if (withoutAi) {
+    const capabilities = contentTypeDefs.page.capabilities as { aiPageCreation: boolean }
+    capabilities.aiPageCreation = false
+    onTestFinished(() => {
+      capabilities.aiPageCreation = true
+    })
+  }
+  run()
+}
+
 vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions", () => ({
   startLocalPageJob: vi.fn(),
   resumeLocalPageJob: vi.fn(),
@@ -28,12 +40,13 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
 }))
 
-vi.mock("convex/react", () => {
+vi.mock("convex/react", async () => {
+  const { withQueryExperimental } = await import("@/test-utils/convex-query-experimental")
   const callable = (reference: unknown) => {
     const name = getFunctionName(reference as never)
     return (mocks.calls[name] ??= vi.fn())
   }
-  return {
+  return withQueryExperimental({
     useQueries: (request: Record<string, { query: unknown }>) =>
       Object.fromEntries(
         Object.entries(request).map(([key, { query }]) => {
@@ -50,7 +63,7 @@ vi.mock("convex/react", () => {
     },
     useMutation: callable,
     useAction: callable,
-  }
+  })
 })
 vi.mock("../admin-module-state-provider", () => ({
   useModuleGate: () => mocks.gate,
@@ -245,10 +258,10 @@ describe("descriptor-owned Page creator entry", () => {
     if (state === "off") expect(mocks.queryNames.filter((name) => AI_QUERY.test(name))).toEqual([])
   })
 
-  test.each(["en", "fr"] as const)("%s Landing page has the same provider recovery", (language) => {
+  test.each(["en", "fr"] as const)("%s Page names the Assistants pane when its provider is missing", (language) => {
     const data = status(false)
     mocks.data["cms/aiSettings:status"] = { ...data, assistants: data.assistants.map((entry) => entry.id === "pageCreator" ? { ...entry, providerRequired: true } : entry) }
-    renderSlot({ pageType: "landing-page", language })
+    renderSlot({ pageType: "page", language })
     expectDisabledWriting(language === "en" ? "Page creator: choose a provider in Settings › AI › Assistants" : "Créateur de pages : choisissez un fournisseur dans Paramètres › IA › Assistants", "/admin/settings/ai?tab=assistants#assistant-title-pageCreator")
   })
 })
@@ -300,12 +313,12 @@ describe("module on, Writing not ready", () => {
   })
 
   test.each([
-    ["page type Post", { pageType: "post" as ContentType }, ["en", "fr"]],
-    ["no English or French site language", {}, ["de"]],
-  ])("no Writing entry for unsupported %s", (_case, options, locales) => {
+    ["a page type without AI page creation", true, ["en", "fr"]],
+    ["no English or French site language", false, ["de"]],
+  ])("no Writing entry for unsupported %s", (_case, withoutAi, locales) => {
     mocks.data["cms/aiSettings:status"] = status(false)
     mocks.data["cms/settings:getSiteConfig"] = { enabledLocales: locales, defaultLocale: locales[0] }
-    renderSlot(options)
+    withoutAiPageCreation(withoutAi, () => renderSlot())
     expect(screen.queryByTestId("api-key-notice")).not.toBeInTheDocument()
     expect(writeButton()).not.toBeInTheDocument()
   })
@@ -336,14 +349,14 @@ describe("module on, Writing ready", () => {
   })
 
   test.each([
-    ["another page type", { pageType: "post" as ContentType }, ["en", "fr"]],
-    ["no English or French site language", {}, ["de", "es"]],
-  ])("no button for %s", (_case, options, locales) => {
+    ["a page type without AI page creation", true, ["en", "fr"]],
+    ["no English or French site language", false, ["de", "es"]],
+  ])("no button for %s", (_case, withoutAi, locales) => {
     mocks.data["cms/settings:getSiteConfig"] = {
       enabledLocales: locales,
       defaultLocale: locales[0],
     }
-    renderSlot(options)
+    withoutAiPageCreation(withoutAi, () => renderSlot())
     expect(writeButton()).not.toBeInTheDocument()
   })
 
@@ -556,10 +569,10 @@ test.each((["en", "fr"] as const).flatMap(language => (["claude", "codex"] as co
 test.each(["en", "fr"] as const)("silver walk %s: the New page title reaches the real Writing wizard", async (language) => {
   const words = (language === "fr" ? fr : en).pages.aiWrite
   const title = language === "fr" ? "Ma boulangerie" : "My bakery"
-  const outline = { title: "AI replacement", slug: "ai-replacement", metaTitle: "AI replacement", metaDescription: "A bakery", outline: [{ type: "faq-simple", purpose: "Welcome" }] }
+  const outline = { title: "AI replacement", slug: "ai-replacement", metaTitle: "AI replacement", metaDescription: "A bakery", outline: [{ type: "hero", purpose: "Welcome" }] }
   mocks.calls["agents/contentWriter:generatePageOutline"] = vi.fn().mockResolvedValue(outline)
   // The wizard's block menu comes from the server; Plan waits for it.
-  mocks.data["agents/contentWriter:pageCreatorOfferedBlockTypes"] = ["faq-simple"]
+  mocks.data["agents/contentWriter:pageCreatorOfferedBlockTypes"] = ["hero"]
   renderSlot({ language, locale: language, title })
   fireEvent.click(screen.getByRole("button", { name: words.button }))
   fireEvent.change(screen.getByLabelText(words.wizard.brief), { target: { value: "Bakery page" } })

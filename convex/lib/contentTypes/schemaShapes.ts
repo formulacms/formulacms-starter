@@ -32,12 +32,10 @@ import { perLanguageFields } from "../pages/storageFields"
  * `localizedValidator.fields` + a required `blocks` array.
  *
  * The single-branch return keeps the derived type statically knowable so
- * downstream readers can narrow on `page.pageType === "post"` (etc.) and
- * still see `content[locale].blocks`. All four current content types opt
- * into `blockBody`; a future non-block descriptor (faq-item, testimonial —
- * plan 028 §C5 batch) will use `armLocalizedContentValidatorNoBlocks`
- * instead, both to strip `blocks` from its arm and to keep this branch's
- * type inference tight.
+ * downstream readers can narrow on `page.pageType` and still see
+ * `content[locale].blocks`. A non-block descriptor (`blockBody: false`) uses
+ * `armLocalizedContentValidatorNoBlocks` instead, both to strip `blocks` from
+ * its arm and to keep this branch's type inference tight.
  */
 export function armLocalizedContentValidator<
   Shared extends DescriptorFieldMap,
@@ -230,3 +228,35 @@ export function buildPageLocaleDraftsValidator<
     )
   ) as never
 }
+
+/** Staging keeps absent, replacement and explicit-clear shared values distinct. */
+export function optionalizeSharedFieldsForStaging(
+  sharedValidatorFields: Record<
+    string,
+    import("convex/values").GenericValidator
+  >
+): Record<string, import("convex/values").GenericValidator> {
+  const out: Record<string, import("convex/values").GenericValidator> = {}
+  for (const [key, validator] of Object.entries(sharedValidatorFields)) {
+    // Strip `.optional()` from the descriptor validator before folding
+    // it into the union — `v.optional` decorates the property key
+    // (undefined-admits), and `v.union(v.optional(x), v.null())` would
+    // put the undefined-admit inside the union where it doesn't make
+    // sense. Rebuild the trio outside-in.
+    const inner =
+      validator.isOptional === "optional" && "value" in validator
+        ? (
+            validator as unknown as {
+              value: import("convex/values").GenericValidator
+            }
+          ).value
+        : validator
+    out[key] = v.optional(v.union(inner, v.null()))
+  }
+  return out
+}
+
+export const stagedOverlayExtras = {
+  scheduledAt: v.optional(v.number()),
+  effectiveTitles: v.optional(v.record(v.string(), v.string())),
+} as const

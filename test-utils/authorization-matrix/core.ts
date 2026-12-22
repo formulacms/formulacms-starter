@@ -1035,7 +1035,7 @@ export const coreRows: AuthorizationRow[] = [
       enabledLocales: state.language === "M05" ? ["en", "fr"] : ["en"],
       homePageId: null,
       siteUrl: "https://example.test",
-      timezone: "UTC",
+      timezone: null,
       languageVersion: 1,
     })),
   publicSettingsRow("cms/settings:getOnboardingProgress",
@@ -1321,4 +1321,45 @@ export const coreRows: AuthorizationRow[] = [
       },
     })),
   }),
+  defineRow({
+    name: "cms/userPreferences:getAdminPreferences",
+    kind: "query",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: async (t: Site) => {
+        await setupModuleLanguageState(t, state)
+        await t.run((ctx) => ctx.db.insert("userPreferences", {
+          authId: OWNER.subject, adminLocale: "fr", timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long",
+        }))
+        return null
+      },
+      call: (actor: CallTarget) => actor.query(api.cms.userPreferences.getAdminPreferences, {}),
+      outcomes: {
+        owner: { value: { adminLocale: "fr", timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long", siteTimeZone: null, siteLocale: "en" } },
+        signedOut: { value: null }, unrelated: { value: null }, former: { value: null },
+      },
+      readOnly: true,
+    })),
+  }),
+  defineRow({
+    name: "cms/userPreferences:setAdminPreferences",
+    kind: "mutation",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: (t: Site) => setupModuleLanguageState(t, state),
+      call: (actor: CallTarget) => actor.mutation(api.cms.userPreferences.setAdminPreferences, {
+        adminLocale: "fr",
+        timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long",
+      }),
+      outcomes: {
+        owner: { value: null }, signedOut: { error: "UNAUTHENTICATED" },
+        unrelated: { error: "CMS_OWNER_REQUIRED" }, former: { error: "CMS_OWNER_REQUIRED" },
+      },
+      after: async (t: Site) => {
+        const preference = await t.run((ctx) => ctx.db.query("userPreferences").unique())
+        expect(preference).toMatchObject({ authId: OWNER.subject, adminLocale: "fr", timeZone: "Asia/Tokyo", clock: "h12", dateStyle: "long" })
+      },
+    })),
+  }),
+
 ]

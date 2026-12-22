@@ -54,7 +54,7 @@ function recordCloseAutoFocus(
   }
 }
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) => {
@@ -227,6 +227,7 @@ function mount(options: {
   requestedLocale: "en" | "fr"
   route?: { homePageId?: string }
   draftGenerations?: Record<string, number>
+  publicGenerations?: Record<string, number>
 }) {
   const page = {
     _id: "page-1" as Id<"pages">,
@@ -238,7 +239,6 @@ function mount(options: {
     createdAt: 100,
     updatedAt: 100,
     content: options.content,
-    tags: [],
     createdBy: "owner-1",
   } as Page
   const editor = (requestedLocale: "en" | "fr") => (
@@ -258,7 +258,7 @@ function mount(options: {
         locales: Object.entries(options.draftGenerations ?? { en: 2, fr: 2 }).map(([locale, generation]) => ({
           locale,
           draftGeneration: generation,
-          publicGeneration: 1,
+          publicGeneration: options.publicGenerations?.[locale] ?? 0,
           releaseGeneration: 1,
         })),
       }}
@@ -284,6 +284,58 @@ function liveAddress(view: ReturnType<typeof render>): string {
 }
 
 const frOnly: Content = { fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] } }
+
+test("a withdrawn locale keeps its identifier when its heading changes", () => {
+  const { view, input } = mount({
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
+    slug: "about", requestedLocale: "en", publicGenerations: { en: 2 },
+  })
+  fireEvent.change(input, { target: { value: "New title" } })
+  expect(liveAddress(view)).toBe("about")
+})
+
+test("French stays linked before its first publication independently of English", () => {
+  const { view, input } = mount({
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] },
+      fr: { title: "Bonjour", heading: headingDoc("Bonjour"), blocks: [] } },
+    slug: "about", localizedSlugs: { fr: "bonjour" }, requestedLocale: "fr",
+    publicGenerations: { en: 1, fr: 0 },
+  })
+  fireEvent.change(input, { target: { value: "Bonjour monde" } })
+  expect(liveAddress(view)).toBe("bonjour-monde")
+})
+
+test("clearing a published identifier never relinks and typing a dash keeps it", () => {
+  const { view, input } = mount({
+    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
+    slug: "about", requestedLocale: "en", publicGenerations: { en: 1 },
+  })
+  liveAddress(view)
+  const address = view.getByTestId("address") as HTMLInputElement
+  fireEvent.change(address, { target: { value: "about-" } })
+  expect(address.value).toBe("about-")
+  fireEvent.change(address, { target: { value: "" } })
+  fireEvent.change(input, { target: { value: "Changed" } })
+  expect(address.value).toBe("")
+})
+
+test("a previously published French identifier survives Copy and language switches", async () => {
+  const { view } = mount({
+    content: {
+      en: { title: "About", heading: headingDoc("About"), blocks: [] },
+      fr: { title: "Contact", heading: headingDoc("Contact"), blocks: [] },
+    },
+    slug: "about", localizedSlugs: { fr: "contact" }, requestedLocale: "fr",
+    publicGenerations: { en: 1, fr: 2 },
+  })
+  fireEvent.click(view.getByTitle(en.editor.page.copyBetweenLocales))
+  await act(async () => { fireEvent.click(await view.findByRole("button", { name: /Copy from EN/ })) })
+  expect(liveAddress(view)).toBe("contact")
+  await act(async () => { fireEvent.click(view.getByRole("tab", { name: /english/i })) })
+  await act(async () => { fireEvent.click(view.getByRole("tab", { name: /français/i })) })
+  fireEvent.change(view.getByLabelText(en.editor.page.pageTitle), { target: { value: "Nouveau" } })
+  expect(liveAddress(view)).toBe("contact")
+})
 
 test("Copy into an untouched empty default language supplies the source title and blocks, then saves that language", async () => {
   mocks.defaultLocale = "fr"

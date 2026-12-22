@@ -1,3 +1,4 @@
+import { writeFixturePlace, writeFixtureBlockList } from "@/test-utils/fixture-place"
 import { blockProfile } from "@/test-utils/block-profile"
 import { spawnSync } from "node:child_process"
 import {
@@ -28,14 +29,8 @@ afterAll(() => {
 })
 
 const fields: Record<string, string> = {
-  "contact-form": "primary.body",
-  "cta-band": "primary.body",
-  "faq-simple": "primary.body",
-  "features-icon-grid": "primary.body",
-  "hero-agency": "primary.description",
-  "hero-with-image": "primary.description",
-  "rich-text-body": "primary.body",
-  "site-search": "primary.heading",
+  "hero": "primary.description",
+  "rich-text": "primary.body",
 }
 const families = [
   "as-h2",
@@ -75,6 +70,8 @@ function mutate(source: string, field: string, family: Family): string {
 
 async function sourceCli(type: string, relative: string, family?: Family) {
   const root = trackTempDirectory(mkdtempSync(join(tmpdir(), "rf4d-source-policy-")))
+  writeFixturePlace(root)
+  writeFixtureBlockList(root)
   const defaultSource = `components/blocks/${type}.tsx`
   const catalog = await readRegisteredVerificationCatalog()
   const sources = new Set([
@@ -114,7 +111,7 @@ async function sourceCli(type: string, relative: string, family?: Family) {
   )
 }
 
-for (const profileRow of INSTALLED_BLOCK_TYPES.flatMap((type) =>
+for (const profileRow of INSTALLED_BLOCK_TYPES.filter(type => type in fields).flatMap((type) =>
     families.map((family) => ({ type, family }))
   )) {
   test.each([profileRow])("RF4d source CLI rejects $type $family on a non-title field", blockProfile([profileRow.type]),
@@ -134,16 +131,16 @@ for (const profileRow of INSTALLED_BLOCK_TYPES.flatMap((type) =>
 
 test.each(
   [
-    "scripts/starter/overlay/components/blocks/hero-with-image.tsx",
+    "scripts/starter/overlay/components/blocks/hero.tsx",
   ].filter((relative) => existsSync(resolve(relative)))
 )(
-  "RF4d source CLI checks declared presentation or overlay %s", blockProfile(["hero-with-image"]),
+  "RF4d source CLI checks declared presentation or overlay %s", blockProfile(["hero"]),
   async (relative) => {
-    const positive = await sourceCli("hero-with-image", relative)
+    const positive = await sourceCli("hero", relative)
     expect(positive.error).toBeUndefined()
     expect(positive.status, positive.stderr).toBe(0)
     const result = await sourceCli(
-      "hero-with-image",
+      "hero",
       relative,
       "literal-h2-nested"
     )

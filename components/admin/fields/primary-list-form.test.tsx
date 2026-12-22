@@ -50,8 +50,8 @@ const pm = JSON.stringify({
 
 describe("primary-list FieldsEditor writer seam", () => {
   it("writes a nested text edit and clears IDless image/link rows through the canonical block writer", blockProfile([]), () => {
-    const previous = blockDefs["rich-text-body"]
-    const previousInstalled = installedBlockDefinition("rich-text-body")
+    const previous = blockDefs["rich-text"]
+    const previousInstalled = installedBlockDefinition("rich-text")
     const primary = group({
       cards: list(
         group({ title: text(), body: richText({ profile: "inline" }) }),
@@ -65,13 +65,13 @@ describe("primary-list FieldsEditor writer seam", () => {
       primary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("rich-text-body"),
+        type: v.literal("rich-text"),
         enabled: v.boolean(),
         primary: primary.validator,
       }),
     }
-    Reflect.set(blockDefs, "rich-text-body", synthetic)
-    Reflect.set(installedBlockDefs, "rich-text-body", synthetic)
+    Reflect.set(blockDefs, "rich-text", synthetic)
+    Reflect.set(installedBlockDefs, "rich-text", synthetic)
     try {
       const initial = {
         cards: [
@@ -94,7 +94,7 @@ describe("primary-list FieldsEditor writer seam", () => {
             }}
             basePath="primary"
             locale="en"
-            blockType="rich-text-body"
+            blockType="rich-text"
           />
         )
       }
@@ -127,7 +127,8 @@ describe("primary-list FieldsEditor writer seam", () => {
       expect(cards[1]).toEqual(initial.cards[1])
       const images = emitted.images as Array<Record<string, unknown>>
       const links = emitted.links as Array<Record<string, unknown>>
-      expect(images[0]).toEqual({ itemId: expect.any(String) })
+      // A required image row's Remove puts back the grey box (Q5).
+      expect(images[0]).toEqual({ ...image().default, itemId: expect.any(String) })
       expect(links[0]).toMatchObject({
         type: "none",
         itemId: expect.any(String),
@@ -138,7 +139,7 @@ describe("primary-list FieldsEditor writer seam", () => {
 
       const block = {
         id: "form",
-        type: "rich-text-body",
+        type: "rich-text",
         enabled: true,
         primary: emitted,
       } as unknown as Block
@@ -158,7 +159,7 @@ describe("primary-list FieldsEditor writer seam", () => {
         validate(
           v.object({
             id: v.string(),
-            type: v.literal("rich-text-body"),
+            type: v.literal("rich-text"),
             enabled: v.boolean(),
             primary: primary.validator,
           }),
@@ -166,8 +167,8 @@ describe("primary-list FieldsEditor writer seam", () => {
         )
       ).not.toThrow()
     } finally {
-      Reflect.set(blockDefs, "rich-text-body", previous)
-      Reflect.set(installedBlockDefs, "rich-text-body", previousInstalled)
+      Reflect.set(blockDefs, "rich-text", previous)
+      Reflect.set(installedBlockDefs, "rich-text", previousInstalled)
     }
   })
 })

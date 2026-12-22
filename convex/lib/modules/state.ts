@@ -11,6 +11,7 @@ import type { OwnerPrincipal } from "../access/owner"
 import { resolveAiModuleReadiness } from "../ai"
 import { resolveMultilingualModuleReadiness } from "../language/multilingual"
 import { reportContainedModuleFailure } from "../../../lib/modules/containment"
+import { blockDefs, readBlockDefinition } from "../blocks"
 
 type ModuleStateContext = QueryCtx | MutationCtx
 
@@ -461,3 +462,23 @@ export const resolveOptionalModuleGuardState: OptionalModuleGate["resolveOptiona
  */
 export const requireOwnerAndOptionalModule: OptionalModuleGate["requireOwnerAndOptionalModule"] =
   installedOptionalModuleGate.requireOwnerAndOptionalModule
+
+/**
+ * Module id -> whether blocks that require it may be offered and rendered:
+ * effectively on and ready (the admin snapshot's `on`). The one server read
+ * behind public rendering and the Page creator's block list.
+ */
+export async function readBlockModuleAvailability(
+  ctx: ModuleStateContext
+): Promise<Record<string, boolean>> {
+  const ids = new Set(Object.keys(blockDefs).flatMap((type) => {
+    const id = readBlockDefinition(type)?.requiresModule
+    return id ? [id] : []
+  }))
+  const entries: [string, boolean][] = []
+  for (const id of ids) {
+    const state = await resolveOptionalModuleGuardState(ctx, id)
+    entries.push([id, state.effective && state.readiness === "ready"])
+  }
+  return Object.fromEntries(entries)
+}

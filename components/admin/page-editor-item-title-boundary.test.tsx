@@ -1,3 +1,17 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /**
  * Test-only diagnosis. Input: mounted editor updates (jsdom), NOT native keys.
@@ -5,7 +19,7 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
  * No React patches, hold/reentrant transport, shaping override or product fix.
  */
 import { blockProfile } from "@/test-utils/block-profile"
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 import type { Editor } from "@tiptap/core"
 import { getFunctionName } from "convex/server"
@@ -38,7 +52,7 @@ const boundary = vi.hoisted(() => ({
   convex: { query: vi.fn(async () => []) },
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
   useConvex: () => boundary.convex,
@@ -49,10 +63,10 @@ vi.mock("convex/react", () => ({
   useQuery: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     if (name === "cms/blocks:getPresentationCatalog") return boundary.catalog
-    if (name === "cms/pages:getForEdit") return { page: { pageType: "landing-page" } }
+    if (name === "cms/pages:getForEdit") return { page: { pageType: "page" } }
     if (name === "cms/owner:getOwnerSession") return { ownerId: "owner-1", role: "admin" }
     if (name === "cms/settings:getSiteConfig") return {
-      defaultLocale: "en", enabledLocales: ["en"], timezone: "UTC", languageVersion: 3,
+      defaultLocale: "en", enabledLocales: ["en", "fr"], timezone: "UTC", languageVersion: 3,
     }
     if (name === "cms/pages:getPrePublishChecklist") return { canPublish: true, blockers: [], warnings: [] }
     if (name === "cms/pages:listActiveEditors") return []
@@ -277,6 +291,7 @@ beforeEach(async () => {
   boundary.blockProps = []; boundary.trace = []; boundary.samples = []; boundary.sequence = 0
   boundary.conflicts = 0; boundary.canvasConflicts = 0; boundary.commits = []
   boundary.handle = null; boundary.parentBuffer = null; boundary.canvasBuffer = null; boundary.phase = "setup"
+  boundary.saveDraft.mockReset().mockResolvedValue({ updatedAt: 101, draftGeneration: 3 })
   window.localStorage.clear(); window.sessionStorage.clear()
 })
 afterEach(() => {
@@ -285,33 +300,33 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function setupBoundary(fieldPath: "items.0.title" | "primary.heading") {
-  const sample = createSampleBlock("features-icon-grid")
-  if (sample.type !== "features-icon-grid") throw new Error("Factory did not return Features fixture")
+async function setupBoundary(fieldPath: "items.0.title" | "primary.heading", locale: "en" | "fr" = "en", savedBlocks?: Block[]) {
+  const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
+  if (sample.type !== "fixture-cards") throw new Error("Factory did not return Contact form fixture")
   sample.primary.heading = titleDoc("First section", 2)
   sample.items = [{ ...sample.items[0]!, title: titleDoc("First item", 3) }]
-  const blocks = [sample] as Block[]
+  const blocks = savedBlocks ?? [fixtureAsBlock(sample)]
   const fixture = {
-    _id: pageId, _creationTime: 1, slug: "about", localizedSlugs: {}, pageType: "landing-page",
-    status: "draft", createdAt: 100, updatedAt: 100, createdBy: "owner-1", tags: [],
-    content: { en: { title: "About", blocks } },
+    _id: pageId, _creationTime: 1, slug: "about", localizedSlugs: {}, pageType: "page",
+    status: "draft", createdAt: 100, updatedAt: 100, createdBy: "owner-1",
+    content: { [locale]: { title: "About", blocks } },
   } as Page
-  const parent = render(<PageEditor page={fixture} hasStaging={false} stagingUpdatedAt={undefined} publication={{
+  const parent = render(<PageEditor page={fixture} requestedLocale={locale} hasStaging={false} stagingUpdatedAt={undefined} publication={{
     authority: "snapshot_active", lifecycleGeneration: 3, sharedDraftGeneration: 4,
-    locales: [{ locale: "en", draftGeneration: 2, publicGeneration: 1, releaseGeneration: 1 }],
-  }} />)
+    locales: [{ locale, draftGeneration: 2, publicGeneration: 1, releaseGeneration: 1 }],
+  }} />, { locale })
   const iframe = parent.getByTitle("About") as HTMLIFrameElement
   const child = iframe.contentWindow as LiveFrameWindow
   const sessionId = new URL(iframe.src).searchParams.get("session")!
-  const identity = { sessionId, pageId: pageId as string, locale: "en" }
+  const identity = { sessionId, pageId: pageId as string, locale }
   const shell = {
-    header: { logoUrl: null, locale: "en", defaultLocale: "en", enabledLocales: ["en"], languageVersion: 3, mainMenuItems: [] },
-    footer: { logoUrl: null, locale: "en", defaultLocale: "en", cardsBySource: {}, footerMenu: null, chrome: null },
+    header: { logoUrl: null, locale, defaultLocale: "en", enabledLocales: ["en", "fr"], languageVersion: 3, mainMenuItems: [] },
+    footer: { logoUrl: null, locale, defaultLocale: "en", cardsBySource: {}, footerMenu: null, chrome: null },
   }
   const posted: unknown[] = []
   vi.spyOn(window.parent, "postMessage").mockImplementation(value => { posted.push(value) })
-  const runtime = render(<LivePreviewFrameRuntime identity={identity} page={{ pageType: "landing-page" } as never}
-    config={{ defaultLocale: "en", enabledLocales: ["en"], languageVersion: 3 }} shell={shell}
+  const runtime = render(<LivePreviewFrameRuntime identity={identity} page={{ pageType: "page" } as never}
+    config={{ defaultLocale: "en", enabledLocales: ["en", "fr"], languageVersion: 3 }} shell={shell}
     publicPath="/published" presentationCatalog={boundary.catalog as never} />)
   const actual = (window as LiveFrameWindow).__formulacmsLiveFrame!
   expect(actual).toBeDefined()
@@ -392,15 +407,15 @@ function emit(label: string) {
   }))
 }
 
-test("itemTitle3: per-character mounted editor updates (jsdom) retain parent and buffers without conflict", blockProfile(["features-icon-grid"]), async () => {
+test("itemTitle3: per-character mounted editor updates (jsdom) retain parent and buffers without conflict", blockProfile([]), async () => {
   try { const frame = await setupBoundary("items.0.title"); await twoCharacters(frame, 3) }
   finally { emit("itemTitle3-positive-contract-expected-RED-on-current-source") }
 })
-test("blockTitle2: per-character mounted editor updates (jsdom) positive control", blockProfile(["features-icon-grid"]), async () => {
+test("blockTitle2: per-character mounted editor updates (jsdom) positive control", blockProfile([]), async () => {
   try { const frame = await setupBoundary("primary.heading"); await twoCharacters(frame, 2) }
   finally { emit("blockTitle2-positive-control") }
 })
-test("mounted competing producer: genuine same-field parent write still refuses stale inline binding", blockProfile(["features-icon-grid"]), async () => {
+test("mounted competing producer: genuine same-field parent write still refuses stale inline binding", blockProfile([]), async () => {
   try {
     const frame = await setupBoundary("primary.heading")
     boundary.phase = "first-mounted-character"
@@ -410,8 +425,9 @@ test("mounted competing producer: genuine same-field parent write still refuses 
     const latest = boundary.blockProps.at(-1)!
     const competing = structuredClone(latest.blocks)
     const target = competing[0]
-    if (target.type !== "features-icon-grid") throw new Error("Competing fixture changed Type")
-    target.primary.heading = titleDoc("Competing parent", 2)
+    const cardTarget = asFixtureCards(target)
+    if (cardTarget.type !== "fixture-cards") throw new Error("Competing fixture changed Type")
+    cardTarget.primary.heading = titleDoc("Competing parent", 2)
     // Actual PageEditor onBlocksChange producer; not a mocked parent projection.
     await act(async () => { latest.onBlocksChange(competing) })
     observeCharacter(frame, "O")
@@ -427,4 +443,80 @@ test("mounted competing producer: genuine same-field parent write still refuses 
     expect.soft(sample.pendingUI?.text).toBe("Or")
     expect.soft(sample.alert).toContain("The list changed")
   } finally { emit("mounted-competing-producer-negative-not-second-browser-tab") }
+})
+
+test.each(["en", "fr"] as const)("%s page preview saves and reloads an edited H1 block title", blockProfile([]), async (locale) => {
+  const frame = await setupBoundary("primary.heading", locale)
+  const style = await screen.findByRole("combobox", { name: locale === "en" ? "Paragraph style" : "Style de paragraphe" })
+  act(() => { style.focus() })
+  fireEvent.keyDown(style, { key: "ArrowDown" })
+  await act(async () => { fireEvent.click(screen.getByRole("option", { name: "H1" })) })
+  await act(async () => { frame.editor.commands.selectAll(); frame.editor.commands.insertContent("Edited title") })
+  const header = within(frame.parent.container.querySelector("header")!)
+  fireEvent.click(header.getByRole("button", { name: locale === "en" ? "Save" : "Enregistrer" }))
+  await waitFor(() => expect(boundary.saveDraft).toHaveBeenCalled())
+  const saved = boundary.saveDraft.mock.calls.at(-1)![0] as { localized: { locale: string; draft: { blocks: Block[] } } }
+  expect(saved.localized.locale).toBe(locale)
+  expect(fieldState(saved.localized.draft.blocks, "primary.heading")).toMatchObject({ text: "Edited title", levels: [1] })
+  frame.runtime.unmount(); frame.parent.unmount()
+  delete (window as LiveFrameWindow).__formulacmsLiveFrame
+  const reopened = await setupBoundary("primary.heading", locale, saved.localized.draft.blocks)
+  expect(reopened.editor.getAttributes("heading").level).toBe(1)
+  expect(reopened.editor.getText()).toBe("Edited title")
+})
+
+
+test.each(["en", "fr"] as const)("%s preview saves and reopens the level after clearing a title", blockProfile([]), async (locale) => {
+  for (const level of [1, 2, 3] as const) {
+    for (const action of ["Backspace", "Delete", "cut", "empty Backspace"] as const) {
+      const path = level === 3 ? "items.0.title" : "primary.heading"
+      const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
+      if (sample.type !== "fixture-cards") throw new Error("Unexpected fixture")
+      if (level === 3) sample.items = [{ ...sample.items[0]!, title: titleDoc("Original", level) }]
+      else sample.primary.heading = titleDoc("Original", level)
+      const frame = await setupBoundary(path, locale, [fixtureAsBlock(sample)])
+      const editor = frame.editor
+      await act(async () => {
+        if (action === "cut") editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 })
+        else fireEvent.keyDown(editor.view.dom, { key: "a", ...(/Mac|iPhone|iPad/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true }) })
+        if (action === "cut") fireEvent.cut(editor.view.dom, { clipboardData: { clearData() {}, setData() {} } })
+        else {
+          editor.commands.keyboardShortcut(action === "Delete" ? "Delete" : "Backspace")
+          if (action === "empty Backspace") editor.commands.keyboardShortcut("Backspace")
+        }
+      })
+      expect(editor.getText(), action).toBe("")
+      await act(async () => { editor.commands.insertContent("Retyped") })
+      expect(fieldState(boundary.blockProps.at(-1)!.blocks, path), action).toMatchObject({ text: "Retyped", levels: [level] })
+      const header = within(frame.parent.container.querySelector("header")!)
+      fireEvent.click(header.getByRole("button", { name: locale === "en" ? "Save" : "Enregistrer" }))
+      await waitFor(() => expect(boundary.saveDraft).toHaveBeenCalled())
+      const saved = boundary.saveDraft.mock.calls.at(-1)![0] as { localized: { draft: { blocks: Block[] } } }
+      expect(fieldState(saved.localized.draft.blocks, path), action).toMatchObject({ text: "Retyped", levels: [level] })
+      frame.runtime.unmount(); frame.parent.unmount()
+      delete (window as LiveFrameWindow).__formulacmsLiveFrame
+      const reopened = await setupBoundary(path, locale, saved.localized.draft.blocks)
+      expect(reopened.editor.getAttributes("heading").level, action).toBe(level)
+      expect(reopened.editor.getText(), action).toBe("Retyped")
+      reopened.runtime.unmount(); reopened.parent.unmount()
+      delete (window as LiveFrameWindow).__formulacmsLiveFrame
+      boundary.saveDraft.mockClear()
+      vi.restoreAllMocks()
+    }
+  }
+})
+
+import * as fixtureKit from "@/components/block-kit"
+import { BLOCK_COMPONENTS as fixtureRenderers } from "@/components/blocks/block-registry"
+Reflect.set(fixtureRenderers, "fixture-cards", (block: import("@/convex/lib/blocks").Block, ctx: import("@/lib/blocks/links").BlockRenderContext) => {
+  const cards = asFixtureCards(block)
+  const fields = fixtureKit.bindBlockFields(fixtureCardsDef, cards)
+  return <section>
+    <fixtureKit.RichText fields={fields} fieldPath="primary.heading" ctx={ctx} />
+    <fixtureKit.RichText fields={fields} fieldPath="primary.intro" ctx={ctx} />
+    {cards.items.map((_, index) => <div key={index}>
+      <fixtureKit.RichText fields={fields} fieldPath={`items[${index}].title`} ctx={ctx} />
+      <fixtureKit.RichText fields={fields} fieldPath={`items[${index}].body`} ctx={ctx} />
+    </div>)}
+  </section>
 })

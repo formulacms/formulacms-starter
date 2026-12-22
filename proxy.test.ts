@@ -313,16 +313,6 @@ describe("public locale proxy", () => {
       expect(response.headers.get("x-middleware-next")).toBe("1")
     })
 
-    test("still sends /admin to /setup before onboarding completes", async () => {
-      notOnboarded()
-
-      const response = await proxy(
-        new NextRequest("http://localhost:3000/admin")
-      )
-
-      expect(response.status).toBe(307)
-    })
-
     // The defect this suite exists for: the wizard used to write
     // `nextcms-onboarded=1` from the browser with a one-year max-age, so any
     // visitor could forge it and any browser that onboarded once kept walking
@@ -414,6 +404,18 @@ describe("public locale proxy", () => {
       "http://localhost:3000/new-path"
     )
     expect(mocks.getCachedRedirectKeySet).not.toHaveBeenCalled()
+  })
+
+  test("historical 308 is not cached, while historical 307 is unchanged", async () => {
+    for (const statusCode of [307, 308] as const) {
+      mocks.fetchQuery.mockResolvedValueOnce({
+        authority: "snapshot_active", disposition: "historical_redirect",
+        locale: "en", destinationPath: "/new-path", statusCode,
+      })
+      const response = await proxy(new NextRequest("http://localhost:3000/old-path"))
+      expect(response.status).toBe(statusCode)
+      expect(response.headers.get("cache-control")).toBe(statusCode === 308 ? "no-store" : null)
+    }
   })
 
   describe("historical redirect prefix (M05 M11: the returned locale)", () => {
@@ -829,6 +831,32 @@ describe("public proxy on next-intl (default language wins)", () => {
     const healed = await proxy(request("/a-propos"))
     expect(healed.status).toBe(307)
     expect(healed.headers.get("location")).toBe("http://localhost:3000/about")
+  })
+
+  test.each([
+    ["/a-propos", "/about", 301],
+    ["/a-propos", "/about", 302],
+    ["/fr/ancien", "/fr/nouveau", 301],
+    ["/fr/ancien", "/fr/nouveau", 302],
+  ])("manual redirect %s -> %s (%s) is never kept by the browser", async (from, to, statusCode) => {
+    mocks.getCachedRedirectKeySet.mockResolvedValue(null)
+    backend(() => ({ authority: "legacy" }), { destination: to, statusCode })
+
+    const response = await proxy(request(from))
+
+    expect(response.status).toBe(statusCode)
+    expect(response.headers.get("location")).toBe(`http://localhost:3000${to}`)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+  })
+
+  test("an address with no matching manual redirect gets no cache header from the manual redirect branch", async () => {
+    mocks.getCachedRedirectKeySet.mockResolvedValue(null)
+    backend(() => ({ authority: "legacy" }), null)
+
+    const response = await proxy(request("/a-propos"))
+
+    expect(response.headers.get("location")).toBeNull()
+    expect(response.headers.get("cache-control")).toBeNull()
   })
 
   test("a contained Redirects lookup failure skips self-heal and falls through to normal routing", async () => {

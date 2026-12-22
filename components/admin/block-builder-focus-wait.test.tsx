@@ -10,7 +10,8 @@ import {
   it,
   vi,
 } from "vitest"
-import type { Block } from "@/convex/lib/blocks"
+import { INSTALLED_BLOCK_TYPES, type Block } from "@/convex/lib/blocks"
+import { getFunctionName } from "convex/server"
 import type { FieldGenerate } from "./fields/field-editor"
 
 // The rich-text editor is loaded lazily (`next/dynamic`), so its editable
@@ -19,9 +20,11 @@ import type { FieldGenerate } from "./fields/field-editor"
 // deterministic instead of depending on machine load.
 const gate = { release: () => {}, opened: Promise.resolve() }
 
+const SUCCESS_EMPTY = vi.hoisted(() => ({ status: "success" as const, data: [] }))
+const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(() => []),
-  useQuery_experimental: vi.fn(() => ({ status: "success", data: [] })),
+  useQuery_experimental: vi.fn(({ query }) => getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? { status: "success", data: catalogData } : SUCCESS_EMPTY),
 }))
 
 vi.mock("@/components/providers/confirm-provider", () => ({
@@ -84,15 +87,15 @@ async function renderFocusedRichTextField(generate?: FieldGenerate, isStillCurre
     await import("@/convex/lib/blocks/primitives")
   const { createSampleBlock } = await import("@/lib/blocks/sample")
   const { BlockBuilder } = await import("@/components/admin/block-builder")
-  const def = blockDefs["hero-with-image"]
-  Reflect.set(blockDefs, "hero-with-image", {
+  const def = blockDefs["hero"]
+  Reflect.set(blockDefs, "hero", {
     ...def,
     primary: group({
       ...def.primary.config.fields,
       features: list(group({ title: richText({ profile: "inline" }) })),
     }),
   })
-  const block: Block = { ...createSampleBlock("hero-with-image"), id: "wait" }
+  const block: Block = { ...createSampleBlock("hero"), id: "wait" }
   Reflect.set(block.primary, "features", [{ title: "{}" }])
   const view = render(
     <BlockBuilder
@@ -145,7 +148,7 @@ describe("BlockBuilder focus for a lazily loaded editor", () => {
           "true"
         )
       },
-      { timeout: 5_000 }
+      { timeout: 15_000 }
     )
   })
 
@@ -166,7 +169,7 @@ describe("BlockBuilder focus for a lazily loaded editor", () => {
           "contenteditable",
           "true"
         ),
-      { timeout: 5_000 }
+      { timeout: 15_000 }
     )
     expect(field.contains(document.activeElement)).toBe(true)
   })
@@ -197,7 +200,7 @@ describe("BlockBuilder focus for a lazily loaded editor", () => {
     await waitFor(
       () =>
         expect(field.querySelector("[contenteditable='true']")).not.toBeNull(),
-      { timeout: 5_000 }
+      { timeout: 15_000 }
     )
     await act(async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 50))

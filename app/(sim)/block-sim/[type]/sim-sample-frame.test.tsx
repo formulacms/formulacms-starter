@@ -4,40 +4,28 @@ import { renderToString } from "react-dom/server"
 import { hydrateRoot } from "react-dom/client"
 import { fireEvent, render, waitFor } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest"
-import { createSampleBlock } from "@/lib/blocks/sample"
+import { createSampleBlock as createRegisteredSampleBlock } from "@/lib/blocks/sample"
+import type { Block } from "@/convex/lib/blocks"
+const createSampleBlock = (type: string, options?: { locale?: string }) => createRegisteredSampleBlock(type as Parameters<typeof createRegisteredSampleBlock>[0], options) as Block
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
-import { FaqSimple } from "@/components/blocks/faq-simple"
-import { FeaturesIconGrid } from "@/components/blocks/features-icon-grid"
+import { FixtureOpener, FixtureCards } from "@/test-utils/fixture-renderers"
+import { fixtureOpenerDef } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { opener: true })
+})
 import { buildSamplePresets } from "./sim-sample-presets"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
-import { HeroAgency } from "@/components/blocks/hero-agency"
-import type { FaqSimpleBlock } from "@/convex/lib/blocks/faqSimple"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { currentSimBridge, type SimEdit } from "./sim-frame-bridge"
 vi.mock("@/components/blocks/block-sim-registry", () => ({
   BLOCK_SIM_COMPONENTS: {
-    "features-icon-grid": (
-      block: Parameters<typeof FeaturesIconGrid>[0]["block"],
+    "fixture-cards": (block: Parameters<typeof FixtureCards>[0]["block"], ctx: BlockRenderContext) => <FixtureCards block={block} ctx={ctx} />,
+    "fixture-opener": (
+      block: Parameters<typeof FixtureOpener>[0]["block"],
       ctx: BlockRenderContext
     ) => (
-      <FeaturesIconGrid
-        block={block}
-        ctx={{
-          ...ctx,
-          previewKitBlock: (rendered) =>
-            cloneElement(rendered as ReactElement<Record<string, unknown>>, {
-              "data-tweak-loc": "real:source:loc",
-              "data-tweak-source": "source-hash",
-            }),
-        }}
-      />
-    ),
-    "hero-agency": (
-      block: Parameters<typeof HeroAgency>[0]["block"],
-      ctx: BlockRenderContext
-    ) => <HeroAgency block={block} ctx={ctx} />,
-    "faq-simple": (block: FaqSimpleBlock, ctx: BlockRenderContext) => (
-      <FaqSimple
+      <FixtureOpener
         block={block}
         ctx={{
           ...ctx,
@@ -76,8 +64,15 @@ afterAll(() => {
   }
 })
 afterEach(() => vi.restoreAllMocks())
+// The fixture's native editor path is inline description; the sibling is a
+// second editable field of the same block, inside its button list.
+const FIELDS: Record<"fixture-opener", { path: string; sibling: string }> = {
+  "fixture-opener": { path: "primary.description", sibling: "items.0.label" },
+}
+type FrameType = keyof typeof FIELDS
+const FRAME_TYPES = ["fixture-opener"] as const
 function frame() {
-  const seed = createSampleBlock("faq-simple")
+  const seed = createSampleBlock("fixture-opener")
   const context = { locale: "en", defaultLocale: "en", pagePaths: {} }
   const outline = resolvePageOutline({
     blocks: [seed],
@@ -94,7 +89,7 @@ function frame() {
   )
 }
 test("actual button labels expose editorial hooks while the native bridge refuses internal IDs", blockProfile([]), () => {
-  const seed = createSampleBlock("hero-agency")
+  const seed = createSampleBlock("fixture-opener")
   const context = { locale: "en", defaultLocale: "en", pagePaths: {} }
   const outline = resolvePageOutline({
     blocks: [seed],
@@ -145,7 +140,21 @@ test("actual button labels expose editorial hooks while the native bridge refuse
     container.querySelector('[data-sim-field="items.0.label"]')
   ).toHaveTextContent("A real label")
 })
-test("native iframe editor projects real FAQ body and retains its owner through accepted echoes", blockProfile([]), async () => {
+test("rich text keeps public paragraph spacing when editing starts", blockProfile([]), async () => {
+  const seed = createSampleBlock("fixture-cards")
+  const context = { locale: "en", defaultLocale: "en", pagePaths: {} }
+  const outline = resolvePageOutline({ blocks: [seed], locale: "en", mode: "section" })
+  const { container } = render(<SimSampleFrame seed={seed} context={context} outline={outline} targets={[]} />)
+  const bridge = currentSimBridge(window)!
+  bridge.connect("parent", { change: () => true, history: vi.fn(), groupEnd: vi.fn(), save: vi.fn() })
+  const field = container.querySelector('[data-sim-field="primary.intro"]')!
+  const gapClass = "prose-p:my-[var(--public-paragraph-gap)]"
+  expect(field.matches(".prose") ? field : field.querySelector(".prose")).toHaveClass(gapClass)
+  fireEvent.click(field)
+  await waitFor(() => expect(bridge.controller()).not.toBeNull())
+  expect(container.querySelector("[contenteditable]")).toHaveClass(gapClass)
+})
+test("native iframe editor projects the fixture description and retains its owner through accepted echoes", blockProfile([]), async () => {
   const post = vi
     .spyOn(window.parent, "postMessage")
     .mockImplementation(() => {})
@@ -159,20 +168,25 @@ test("native iframe editor projects real FAQ body and retains its owner through 
     groupEnd: vi.fn(),
     save: vi.fn(),
   })
-  const answer = container.querySelector('[data-sim-field="items.0.answer"]')!
+  const answer = container.querySelector(
+    `[data-sim-field="${FIELDS["fixture-opener"].path}"]`
+  )!
   fireEvent.click(answer)
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
   const editor = container.querySelector("[contenteditable]")
   const readyCount = post.mock.calls.filter(
     ([message]) => message.type === "layer-ready"
   ).length
+  // The inline description takes marks, never a heading.
   act(() => {
     bridge.format("heading")
+    bridge.controller()!.format("bold", { from: 1, to: 9 })
     bridge.flush()
   })
   expect(change).toHaveBeenCalled()
   const edit = change.mock.calls.at(-1)![0]
-  expect(JSON.parse(edit.value).content[0].type).toBe("heading")
+  expect(JSON.parse(edit.value).content.map((node: { type: string }) => node.type)).toEqual(["paragraph"])
+  expect(edit.value).toContain('"bold"')
   act(() => {
     bridge.replace({
       generation: bridge.generation,
@@ -202,7 +216,8 @@ test("native iframe editor projects real FAQ body and retains its owner through 
   expect(history).toHaveBeenLastCalledWith("redo")
   fireEvent.keyDown(editor!, { key: "Escape" })
   expect(container.querySelector("[contenteditable]")).toBeNull()
-  expect(answer.querySelector("h2,h3,h4,h5,h6")).not.toBeNull()
+  expect(answer.querySelector("h2,h3,h4,h5,h6")).toBeNull()
+  expect(answer.querySelector("strong")).not.toBeNull()
 })
 test("Preview commits the native editing session and lets public field clicks proceed; Edit can reopen it", blockProfile([]), async () => {
   const { container } = render(frame())
@@ -213,7 +228,11 @@ test("Preview commits the native editing session and lets public field clicks pr
     groupEnd: vi.fn(),
     save: vi.fn(),
   })
-  fireEvent.click(container.querySelector('[data-sim-field="items.0.answer"]')!)
+  fireEvent.click(
+    container.querySelector(
+      `[data-sim-field="${FIELDS["fixture-opener"].path}"]`
+    )!
+  )
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
   act(() => {
     expect(bridge.flush()).toBe(true)
@@ -233,7 +252,7 @@ test("Preview commits the native editing session and lets public field clicks pr
   })
   expect(container.querySelector('[contenteditable="true"]')).toBeNull()
   const question = container.querySelector(
-    '[data-sim-field="items.0.question"]'
+    `[data-sim-field="${FIELDS["fixture-opener"].sibling}"]`
   )!
   expect(fireEvent.click(question)).toBe(true)
   expect(bridge.controller()).toBeNull()
@@ -271,7 +290,7 @@ test("the native client boundary preserves source stamps and hashes byte-for-byt
   host.remove()
 })
 
-function bufferingFrame(type: "faq-simple" | "features-icon-grid") {
+function bufferingFrame(type: FrameType | "contact-form") {
   const seed = createSampleBlock(type)
   const targets = [
     {
@@ -296,8 +315,21 @@ function bufferingFrame(type: "faq-simple" | "features-icon-grid") {
     />
   )
 }
+test("contact-form bridge accepts all sample paths and rejects unknown paths", blockProfile(["contact-form"]), () => {
+  render(bufferingFrame("contact-form"))
+  const bridge = currentSimBridge(window)!
+  bridge.connect("parent", { change: () => true, history: vi.fn(), groupEnd: vi.fn(), save: vi.fn() })
+  expect(bridge.fields.map(field => field.path)).toEqual(["primary.heading", "primary.submitLabel", "primary.thankYouMessage"])
+  const values = Object.fromEntries(bridge.fields.map((field) => [field.path, field.value]))
+  const input = { generation: bridge.generation, sessionId: "parent", revision: 1, values, selection: null, replay: 0, reset: 0, mode: "edit" as const }
+  expect(bridge.replace(input)).toBe(true)
+  const unknown = { ...values }
+  delete unknown[bridge.fields[0].path]
+  unknown["primary.unknown"] = "bad"
+  expect(bridge.replace({ ...input, revision: 2, values: unknown })).toBe(false)
+})
 test("invalid Reset marker refuses the whole input before any accepted mutation", blockProfile([]), () => {
-  render(bufferingFrame("features-icon-grid"))
+  render(bufferingFrame("fixture-opener"))
   const bridge = currentSimBridge(window)!
   bridge.connect("parent", {
     change: () => true,
@@ -319,7 +351,7 @@ test("invalid Reset marker refuses the whole input before any accepted mutation"
   ).toBe(false)
   expect(bridge.acceptedParentRevision).toBe(0)
 })
-for (const type of ["faq-simple", "features-icon-grid"] as const) {
+for (const type of FRAME_TYPES) {
   test(`${type} projects presets/history without clearing; changed Reset wins and late old flush cannot publish`, blockProfile([]), async () => {
     const selectOwners: Array<string | null> = []
     const post = vi
@@ -330,9 +362,8 @@ for (const type of ["faq-simple", "features-icon-grid"] as const) {
       })
     const { container } = render(bufferingFrame(type))
     const bridge = currentSimBridge(window)!
-    const presets = buildSamplePresets(type, bridge.fields)
-    const path = type === "faq-simple" ? "items.0.answer" : "items.0.body"
-    const sibling = type === "faq-simple" ? "items.0.question" : "items.0.title"
+    const presets = { ...buildSamplePresets(type, bridge.fields), french: buildSamplePresets(type, bridge.fields, "fr").default }
+    const { path, sibling } = FIELDS[type]
     const change = vi.fn(() => true),
       history = vi.fn()
     let late: ReturnType<typeof bridge.controller> = null
@@ -445,7 +476,7 @@ for (const type of ["faq-simple", "features-icon-grid"] as const) {
     act(() => {
       bridge.replace(input)
     })
-    const path = type === "faq-simple" ? "items.0.answer" : "items.0.body"
+    const { path } = FIELDS[type]
     fireEvent.click(container.querySelector(`[data-sim-field="${path}"]`)!)
     await waitFor(() => expect(bridge.controller()).not.toBeNull())
     const owner = bridge.controller(),
@@ -489,7 +520,7 @@ for (const type of ["faq-simple", "features-icon-grid"] as const) {
     act(() => {
       bridge.replace(input)
     })
-    const path = type === "faq-simple" ? "items.0.answer" : "items.0.body"
+    const { path } = FIELDS[type]
     fireEvent.click(container.querySelector(`[data-sim-field="${path}"]`)!)
     await waitFor(() => expect(bridge.controller()).not.toBeNull())
     // Ensure an actual accepted text/mark difference, without relying on frozen JSX.
@@ -514,9 +545,10 @@ for (const type of ["faq-simple", "features-icon-grid"] as const) {
 }
 
 test("live projection refuses stale/spoofed/invalid Reset and survives actual frame generation replacement", blockProfile([]), async () => {
-  const { container, unmount } = render(bufferingFrame("features-icon-grid"))
+  const { path, sibling: siblingPath } = FIELDS["fixture-opener"]
+  const { container, unmount } = render(bufferingFrame("fixture-opener"))
   const bridge = currentSimBridge(window)!,
-    presets = buildSamplePresets("features-icon-grid", bridge.fields)
+    presets = { ...buildSamplePresets("fixture-opener", bridge.fields), french: buildSamplePresets("fixture-opener", bridge.fields, "fr").default }
   bridge.connect("parent", {
     change: () => true,
     history: vi.fn(),
@@ -536,7 +568,7 @@ test("live projection refuses stale/spoofed/invalid Reset and survives actual fr
   act(() => {
     bridge.replace(input)
   })
-  fireEvent.click(container.querySelector('[data-sim-field="items.0.body"]')!)
+  fireEvent.click(container.querySelector(`[data-sim-field="${path}"]`)!)
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
   const owner = bridge.controller()
   act(() => {
@@ -549,9 +581,9 @@ test("live projection refuses stale/spoofed/invalid Reset and survives actual fr
       })
     ).toBe(true)
   })
-  const sibling = container.querySelector('[data-sim-field="items.0.title"]')!
+  const sibling = container.querySelector(`[data-sim-field="${siblingPath}"]`)!
   expect(sibling).toHaveTextContent(
-    richTextToPlainText(presets.french["items.0.title"])
+    richTextToPlainText(presets.french[siblingPath])
   )
   for (const extra of [
     { generation: "wrong" },
@@ -578,15 +610,15 @@ test("live projection refuses stale/spoofed/invalid Reset and survives actual fr
     expect(bridge.acceptedParentRevision).toBe(2)
     expect(bridge.controller()).toBe(owner)
     expect(sibling).toHaveTextContent(
-      richTextToPlainText(presets.french["items.0.title"])
+      richTextToPlainText(presets.french[siblingPath])
     )
   }
   fireEvent.keyDown(document, { key: "Escape" })
   expect(
-    container.querySelector('[data-sim-field="items.0.title"]')
-  ).toHaveTextContent(richTextToPlainText(presets.french["items.0.title"]))
+    container.querySelector(`[data-sim-field="${siblingPath}"]`)
+  ).toHaveTextContent(richTextToPlainText(presets.french[siblingPath]))
   unmount()
-  const second = render(bufferingFrame("features-icon-grid")),
+  const second = render(bufferingFrame("fixture-opener")),
     next = currentSimBridge(window)!
   next.connect("parent", {
     change: () => true,
@@ -608,22 +640,21 @@ test("live projection refuses stale/spoofed/invalid Reset and survives actual fr
   expect(next.generation).not.toBe(bridge.generation)
   expect(next.controller()).toBeNull()
   expect(
-    second.container.querySelector('[data-sim-field="items.0.title"]')
-  ).toHaveTextContent(richTextToPlainText(presets.french["items.0.title"]))
+    second.container.querySelector(`[data-sim-field="${siblingPath}"]`)
+  ).toHaveTextContent(richTextToPlainText(presets.french[siblingPath]))
 })
 
 // R1 P2 class guards use the stamped public renderer and real native controller.
 // Replay seeds an ordinary document through the existing controller seam; flush
 // exercises the same accepted-change callback as native editing.
-function boundaryFrame(type: "faq-simple" | "features-icon-grid") {
+function boundaryFrame(type: FrameType) {
   const post = vi
     .spyOn(window.parent, "postMessage")
     .mockImplementation(() => {})
   const { container } = render(bufferingFrame(type))
   const bridge = currentSimBridge(window)!
-  const presets = buildSamplePresets(type, bridge.fields)
-  const path = type === "faq-simple" ? "items.0.answer" : "items.0.body"
-  const sibling = type === "faq-simple" ? "items.0.question" : "items.0.title"
+  const presets = { ...buildSamplePresets(type, bridge.fields), french: buildSamplePresets(type, bridge.fields, "fr").default }
+  const { path, sibling } = FIELDS[type]
   const change = vi.fn((edit: SimEdit) => Boolean(edit)),
     selection = vi.fn()
   bridge.connect("parent", {
@@ -711,7 +742,7 @@ function boundaryFrame(type: "faq-simple" | "features-icon-grid") {
     settled,
   }
 }
-for (const type of ["faq-simple", "features-icon-grid"] as const) {
+for (const type of FRAME_TYPES) {
   test(`R1 P2 newguard ${type} edited A to B publishes A and retains B native owner`, blockProfile([]), async () => {
     const h = boundaryFrame(type)
     const old = await h.open()
@@ -829,7 +860,7 @@ for (const type of ["faq-simple", "features-icon-grid"] as const) {
   })
   test(`R1 P2 newguard ${type} Preview preserves live projection with no active native editor`, blockProfile([]), () => {
     const h = boundaryFrame(type)
-    // Pick the stamped source root itself, without clicking an editable field.
+    // Every source root is selectable, including an unnamed fixture container.
     fireEvent.click(h.container.querySelector("[data-tweak-loc]")!)
     expect(
       h.post.mock.calls.some(([message]) => message.type === "target-select")
@@ -868,14 +899,13 @@ test("transport acceptance does not acknowledge replacement before projected DOM
       save: vi.fn(),
     })
     const field = bridge.fields.find(
-      (field) => field.path === "primary.heading"
+      (field) => field.path === "primary.description"
     )!
     const text = JSON.stringify({
       type: "doc",
       content: [
         {
-          type: "heading",
-          attrs: { level: 2 },
+          type: "paragraph",
           content: [{ type: "text", text: "Committed heading" }],
         },
       ],
@@ -925,7 +955,7 @@ test("a simulator double click opens the field with the clicked word selected, t
     save: vi.fn(),
   })
   const question = container.querySelector<HTMLElement>(
-    '[data-sim-field="items.0.question"]'
+    '[data-sim-field="primary.eyebrowLinkLabel"]'
   )!
   const walker = document.createTreeWalker(question, NodeFilter.SHOW_TEXT)
   const node = walker.nextNode() as Text
@@ -949,4 +979,126 @@ test("a simulator double click opens the field with the clicked word selected, t
   } finally {
     Reflect.deleteProperty(document, "caretPositionFromPoint")
   }
+})
+
+
+test("sample images expose their definition path without opening a text editor", blockProfile([]), () => {
+  const { container } = render(frame())
+  const image = container.querySelector('[data-sim-field="primary.image"]')
+  expect(image).not.toBeNull()
+  fireEvent.click(image!)
+  expect(container.querySelector('[data-preview-inline-editor]')).toBeNull()
+})
+
+
+test.each(["en", "fr"] as const)("%s page heading is read-only in the block preview", blockProfile([]), (locale) => {
+  const seed = createSampleBlock("fixture-opener", { locale })
+  const context = { locale, defaultLocale: "en", pagePaths: {} }
+  const outline = resolvePageOutline({ blocks: [seed], locale, mode: "section", pageHeading: fixtureOpenerDef.preview.pageHeading[locale] })
+  const { container } = render(<SimSampleFrame seed={seed} context={context} outline={outline} targets={[]} />)
+  const bridge = currentSimBridge(window)!
+  expect(bridge.fields.some((field) => field.path === "page.heading")).toBe(false)
+
+  const heading = container.querySelector<HTMLElement>('[data-sim-field="page.heading"]')!
+  const before = heading.textContent
+  expect(heading).toHaveAttribute("data-preview-field", "page.heading")
+  expect(heading).toHaveAccessibleDescription(locale === "fr" ? "En lecture seule" : "Read only")
+  fireEvent.click(heading)
+  fireEvent.keyDown(heading, { key: "x" })
+  fireEvent.paste(heading, { clipboardData: { getData: () => "Replacement heading" } })
+  expect(heading).toHaveTextContent(before!)
+  expect(heading.closest('[contenteditable="true"]')).toBeNull()
+  expect(container.querySelector("[data-preview-inline-editor]")).toBeNull()
+})
+
+for (const locale of ["en", "fr"] as const) {
+  for (const [type, path] of [["fixture-opener", "primary.eyebrow"], ["fixture-cards", "primary.intro"]] as const) {
+    test.each(["blur", "flush", "preview", "escape"] as const)(`H5 ${locale} ${path} restores the session-start draft on %s`, blockProfile([]), async (exit) => {
+      const seed = createSampleBlock(type, { locale })
+      const context = { locale, defaultLocale: "en", pagePaths: {} }
+      const outline = resolvePageOutline({ blocks: [seed], locale, mode: "section", pageHeading: fixtureOpenerDef.preview.pageHeading[locale] })
+      const { container } = render(<SimSampleFrame seed={seed} context={context} outline={outline} targets={[]} />)
+      const bridge = currentSimBridge(window)!
+      const change = vi.fn((_edit: SimEdit) => true)
+      bridge.connect("parent", {change, history:vi.fn(), groupEnd:vi.fn(), save:vi.fn()})
+      const field = bridge.fields.find(field => field.path === path)!
+      const draft = field.contract === "plain" ? "Brouillon" : JSON.stringify({type:"doc",content:[{type:field.contract === "title" ? "heading" : "paragraph",...(field.contract === "title" ? {attrs:{level:2}} : {}),content:[{type:"text",text:"Brouillon"}]}]})
+      const input = { generation:bridge.generation, sessionId:"parent", revision:1, values:{[path]:draft}, selection:null, replay:0, reset:0, mode:"edit" as const }
+      act(() => { expect(bridge.replace(input)).toBe(true) })
+      fireEvent.click(container.querySelector(`[data-sim-field="${path}"]`)!)
+      const editor = await waitFor(() => {
+        const host = container.querySelector<HTMLElement & {editor:import("@tiptap/core").Editor}>("[data-preview-inline-editor]")!
+        expect(host?.editor).toBeTruthy()
+        return host.editor
+      })
+      act(() => { editor.commands.clearContent() })
+      // A transient empty value remains editable until the session ends.
+      expect(editor.getText()).toBe("")
+      act(() => {
+        if (exit === "flush") bridge.flush()
+        if (exit === "preview") bridge.replace({...input,revision:2,values:{[path]:change.mock.calls.at(-1)![0].value},mode:"preview"})
+        if (exit === "escape") fireEvent.keyDown(editor.view.dom,{key:"Escape"})
+        if (exit === "blur") fireEvent.blur(editor.view.dom,{relatedTarget:document.body})
+      })
+      expect(change.mock.calls.at(-1)![0]).toMatchObject({value:draft,restore:draft})
+      expect(container.querySelector(`[data-sim-field="${path}"]`)).toHaveTextContent("Brouillon")
+    })
+  }
+}
+
+test.each([false, true])("H5 settled cross-document blur restores unless formatting toolbar owns focus (%s)", blockProfile([]), async (toolbar) => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true)
+  const { container } = render(frame())
+  const bridge = currentSimBridge(window)!
+  const change = vi.fn((_edit: SimEdit) => true)
+  bridge.connect("parent",{change,history:vi.fn(),groupEnd:vi.fn(),save:vi.fn()})
+  fireEvent.click(container.querySelector('[data-sim-field="primary.description"]')!)
+  const editor = await waitFor(() => {
+    const host = container.querySelector<HTMLElement & {editor:import("@tiptap/core").Editor}>("[data-preview-inline-editor]")!
+    expect(host?.editor).toBeTruthy(); return host.editor
+  })
+  const button = document.createElement("button")
+  if (toolbar) button.setAttribute("data-preview-inline-toolbar", "")
+  document.body.append(button)
+  try {
+    // Let the editor's initial scheduled focus settle before simulating the
+    // cross-document blur (which has no relatedTarget in the real browser).
+    await waitFor(() => expect(editor.isFocused).toBe(true))
+    vi.spyOn(document, "activeElement", "get").mockReturnValue(button)
+    act(() => { editor.commands.clearContent(); fireEvent.blur(editor.view.dom,{relatedTarget:null}) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve,10)) })
+    expect(change.mock.calls.some(([edit]) => edit.restore)).toBe(!toolbar)
+    expect(bridge.controller() !== null).toBe(toolbar)
+  } finally { button.remove() }
+})
+
+// Run12f B3: ending a nonempty edit must advance the next edit's fallback.
+test.each(["en", "fr"] as const)("B3 %s cross-document blur ends the nonempty editing session", blockProfile([]), async (locale) => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true)
+  const seed = createSampleBlock("fixture-cards", { locale })
+  const outline = resolvePageOutline({blocks:[seed],locale,mode:"section"})
+  const {container} = render(<SimSampleFrame seed={seed} context={{locale,defaultLocale:"en",pagePaths:{}}} outline={outline} targets={[]} />)
+  const bridge = currentSimBridge(window)!
+  bridge.connect("parent",{change:()=>true,history:vi.fn(),groupEnd:vi.fn(),save:vi.fn()})
+  const field = () => container.querySelector<HTMLElement>('[data-sim-field="primary.intro"]')!
+  fireEvent.click(field())
+  const editor = await waitFor(() => {
+    const host = container.querySelector<HTMLElement & {editor:import("@tiptap/core").Editor}>("[data-preview-inline-editor]")!
+    expect(host?.editor).toBeTruthy();return host.editor
+  })
+  await waitFor(() => expect(editor.isFocused).toBe(true))
+  act(() => {editor.commands.setContent({type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"New word before this edit"}]}]})})
+  const outside=document.createElement("button");document.body.append(outside)
+  try {
+    vi.spyOn(document,"activeElement","get").mockReturnValue(outside)
+    act(() => {fireEvent.blur(editor.view.dom,{relatedTarget:null})})
+    await waitFor(() => expect(bridge.controller()).toBeNull())
+    fireEvent.click(field())
+    const next = await waitFor(() => {
+      const host=container.querySelector<HTMLElement & {editor:import("@tiptap/core").Editor}>("[data-preview-inline-editor]")!
+      expect(host?.editor).toBeTruthy();expect(host.editor).not.toBe(editor);return host.editor
+    })
+    act(() => {next.commands.clearContent();bridge.flush()})
+    expect(field()).toHaveTextContent("New word before this edit")
+  } finally {outside.remove()}
 })

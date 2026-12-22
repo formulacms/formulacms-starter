@@ -234,7 +234,7 @@ describe("normalizeRenderDocument", () => {
       content: [
         {
           type: "heading",
-          attrs: { level: 1 },
+          attrs: { level: 2 },
           content: [{ type: "text", text: "title", marks: [{ type: "bold" }] }],
         },
       ],
@@ -296,8 +296,8 @@ describe("normalizeRenderDocument", () => {
     expect(
       levels("basic", [4, "4", "2", "missing", "garbage", 0, 2.5])
     ).toEqual([3, 3, 2, 2, 2, 2, 2])
-    expect(levels("full", [7, "missing", "garbage"])).toEqual([6, 1, 1])
-    expect(levels("title", ["missing", "6"])).toEqual([1, 6])
+    expect(levels("full", [7, "missing", "garbage"])).toEqual([6, 2, 2])
+    expect(levels("title", ["missing", "6"])).toEqual([2, 6])
     expect(
       normalizeRenderDocument(
         {

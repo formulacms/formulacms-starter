@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useConvex: () => ({ query: mocks.query }),
   useMutation: mocks.useMutation,
   usePaginatedQuery: () => ({
@@ -131,7 +131,6 @@ function importedPage(blocks: Block[]): Page {
         blocks,
       },
     },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -162,11 +161,12 @@ describe("Markdown import saved draft", () => {
         }
       }
       if (name.endsWith("getArchivedContentTypes")) return []
+      if (name.endsWith("getArchivedBlockTypes")) return []
       return undefined
     })
   })
 
-  test("opens and reloads the editor with saved Markdown without a client handoff", blockProfile(["rich-text-body"]), async () => {
+  test("opens and reloads the editor with saved Markdown without a client handoff", blockProfile(["rich-text"]), async () => {
     const newPage = render(<NewPageForm />)
 
     expect(screen.getByRole("button", { name: "Import .md" })).toBeEnabled()
@@ -192,8 +192,12 @@ describe("Markdown import saved draft", () => {
             title: "Imported page",
             heading: expect.stringContaining("Imported page"),
             blocks: [expect.objectContaining({
-              type: "rich-text-body",
-              primary: { body: expect.stringContaining("Imported body survives") },
+              type: "rich-text",
+              // The optional section heading keeps its empty default.
+              primary: {
+                heading: expect.not.stringContaining('"text"'),
+                body: expect.stringContaining("Imported body survives"),
+              },
             })],
           },
         },

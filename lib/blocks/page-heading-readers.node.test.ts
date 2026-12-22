@@ -8,8 +8,6 @@ import { describe, expect, test } from "vitest"
 const allowed = new Set([
   "convex/lib/contentTypes/pageHeading.ts",
   "convex/lib/contentTypes/page.ts",
-  "convex/lib/contentTypes/landingPage.ts",
-  "convex/lib/contentTypes/post.ts",
   "convex/lib/definitions/check.ts",
   "convex/lib/richtext/write.ts",
   "convex/lib/publishing/checklist.ts",
@@ -26,6 +24,13 @@ const allowed = new Set([
   "convex/lib/agents/translationWorkflow.ts",
   "convex/agents/localizer.ts",
   "convex/cms/aiJobs.ts", // Pins and applies the translated page Heading.
+  // Every registered descriptor, including a factory-made one, derives its
+  // Heading validator from `pageHeadingFields`.
+  ...(
+    JSON.parse(
+      readFileSync("convex/lib/contentTypes/content-types.manifest.json", "utf8")
+    ) as { module: string }[]
+  ).map(({ module }) => `convex/lib/contentTypes/${module}.ts`),
 ])
 
 function productionFiles(dir: string): string[] {

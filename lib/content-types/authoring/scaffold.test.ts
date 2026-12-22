@@ -116,9 +116,9 @@ describe("scaffoldContentType", () => {
   test("quotes select option labels keyed by a hyphenated value", () => {
     const spec = parseContentTypeSpecJson(
       JSON.stringify({
-        type: "job",
+        type: "event",
         labels: {
-          en: { singular: "Job", plural: "Jobs" },
+          en: { singular: "Event", plural: "Events" },
         },
         capabilities: {
           blockBody: true,

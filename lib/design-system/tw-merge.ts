@@ -8,7 +8,7 @@ import { extendTailwindMerge } from "tailwind-merge"
 export const mergeTailwindClasses = extendTailwindMerge({
   extend: {
     theme: {
-      spacing: ["gutter", "stack", "section", "228"],
+      spacing: ["stack", "section", "228"],
       text: ["display", "title", "heading", "lead", "body", "caption"],
       container: ["prose-content", "content", "wide"],
     },

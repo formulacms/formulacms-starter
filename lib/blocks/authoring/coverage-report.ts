@@ -8,7 +8,7 @@ export type CoverageOutcome = {
   presentation: string
   rendererSource: string
 } & (
-  | { outcome: "passed"; fields: number }
+  | { outcome: "passed"; fields: number; labProofs?: { path: string; reason: string }[] }
   | { outcome: "legacy"; reason: string }
   | {
       outcome: "failed"
@@ -21,6 +21,7 @@ const COMPONENT: Record<string, string> = {
   text: "<Text>",
   richText: "<RichText>",
   image: "<KitImage>",
+  icon: "<KitIcon>",
 }
 
 /** `items.0.title` -> `items[].title`; one line per field, not per row. */
@@ -41,16 +42,15 @@ function repair(path: string, kind: string | undefined): string {
 const scope = (entry: CoverageOutcome) =>
   `${entry.rendererSource} (block ${entry.type}, presentation ${entry.presentation})`
 
-/** Unverified is a warning: the build continues. Only a completed render that
- * shows a field without its click marker fails the build. */
+/** Fail closed when coverage cannot be verified. */
 export function coverageReport(
   outcomes: readonly CoverageOutcome[] | { catalogError: string }
 ): { passed: boolean; text: string } {
   if (!Array.isArray(outcomes)) {
     const { catalogError } = outcomes as { catalogError: string }
     return {
-      passed: true,
-      text: `Block field coverage unverified for the whole block catalog: the block renderers could not load.\n  ${catalogError}\n  The build continues. Fix the error, then run pnpm build again.`,
+      passed: false,
+      text: `Block field coverage unverified for the whole block catalog: the block renderers could not load.\n  ${catalogError}\n  Fix the error, then run pnpm build again.`,
     }
   }
   const count = (outcome: CoverageOutcome["outcome"]) =>
@@ -69,7 +69,7 @@ export function coverageReport(
       )
     if (entry.outcome === "unverified")
       lines.push(
-        `Block field coverage unverified: ${scope(entry)} could not render.\n  ${entry.error}\n  The build continues. Fix the error, then run pnpm build again.`
+        `Block field coverage unverified: ${scope(entry)} could not render.\n  ${entry.error}\n  Fix the error, then run pnpm build again.`
       )
   }
   for (const entry of outcomes) {
@@ -91,9 +91,9 @@ export function coverageReport(
       )
       if (problem === "missing emitted kit host")
         lines.push(
-          `    If this field is shown only for some values, the build sample hides it: list it in COVERAGE_EXCLUSIONS in lib/blocks/authoring/field-coverage.ts with status "structural" and a reason, then run pnpm build again.`
+          `    If this field is shown only for some values, the build sample hides it: add { path: "${at}", status: "structural", reason } to the coverage list of the block definition, then run pnpm build again.`
         )
     }
   }
-  return { passed: count("failed") === 0, text: lines.join("\n") }
+  return { passed: count("failed") === 0 && count("unverified") === 0, text: lines.join("\n") }
 }

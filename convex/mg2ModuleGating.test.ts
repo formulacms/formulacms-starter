@@ -326,7 +326,7 @@ describe("MG2 exact atomic Apply", () => {
     "stale authority",
     "stale settings",
     "integrity",
-  ])("%s refuses without any write", async (scenario) => {
+  ])("%s preserves its write contract", async (scenario) => {
     const { t, owner } = await fixture(
       true,
       scenario === "two locales" ? ["en", "fr"] : ["en"],
@@ -364,6 +364,17 @@ describe("MG2 exact atomic Apply", () => {
           updatedAt: 1,
         })
       )
+    if (scenario === "saved redirects") {
+      const rows = () => t.run((ctx) => ctx.db.query("redirects").collect())
+      const before = await rows()
+      await expect(owner.mutation(api.cms.modules.commit, {
+        changes, expectedConfigurationVersion: 4, multilingualCommandTokens: preview.multilingualCommandTokens,
+      })).resolves.toMatchObject({ committed: true, configurationVersion: 5 })
+      expect(await rows()).toEqual(before)
+      await owner.mutation(api.cms.modules.commit, { changes: [{ moduleId: "redirects", enabled: true }], expectedConfigurationVersion: 5 })
+      expect(await rows()).toEqual(before)
+      return
+    }
     const before = await snapshot(t)
     const code =
       scenario === "stale config"
@@ -416,10 +427,11 @@ describe("MG2 preview agreement and transactional seams", () => {
         })
       )
     const preview = await owner.query(api.cms.modules.preview, { changes })
-    const blocked =
-      scenario === "two adopted locales" || scenario === "saved redirects"
+    const blocked = scenario === "two adopted locales"
+    if (scenario === "saved redirects") expect(preview.consequences).toContainEqual(expect.objectContaining({ code: "REDIRECT_RULES_PRESENT", ruleCount: 1 }))
     expect(preview.blockers.length > 0).toBe(blocked)
     const before = await snapshot(t)
+    const rules = await t.run((ctx) => ctx.db.query("redirects").collect())
     const apply = owner.mutation(api.cms.modules.commit, {
       expectedConfigurationVersion: 4,
       changes,
@@ -428,11 +440,12 @@ describe("MG2 preview agreement and transactional seams", () => {
     if (blocked) {
       await expect(apply).rejects.toThrow("CMS_MODULE_TRANSITION_BLOCKED")
       expect(await snapshot(t)).toEqual(before)
-    } else
-      expect(await apply).toMatchObject({
-        committed: true,
-        configurationVersion: 5,
-      })
+    } else {
+      expect(await apply).toMatchObject({ committed: true, configurationVersion: 5 })
+      expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(rules)
+      await owner.mutation(api.cms.modules.commit, { changes: [{ moduleId: "redirects", enabled: true }], expectedConfigurationVersion: 5 })
+      expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(rules)
+    }
   })
   test("enable writes flags only and never adopts authority", async () => {
     const { t, owner } = await fixture()

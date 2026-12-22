@@ -1,10 +1,27 @@
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { installedBlockDefs, blockDefs } from "@/convex/lib/blocks"
 import { v } from "convex/values"
 import { group, list, richText, text } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { fixtureCardsType, asFixtureCards, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+
+// The test-only fixture block carries an optional basic intro and basic bodies
+// in list items; no shipped block has that shape.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 import { markStructuralListOperation } from "@/lib/editor-structure"
 import { repeatedItemIdentity } from "./repeated-item-identity"
 import {
@@ -61,18 +78,18 @@ function pmVisibleText(value: string) {
 }
 type RootTestBlock = Extract<
   ReturnType<typeof createSampleBlock>,
-  { type: "features-icon-grid" }
+  { type: "hero" }
 >
 function requireRootTestBlock(
   value: ReturnType<typeof createSampleBlock> | undefined
 ): RootTestBlock {
-  if (!value || value.type !== "features-icon-grid") {
-    throw new Error("Expected a features icon grid block")
+  if (!value || value.type !== "hero") {
+    throw new Error("Expected a hero block")
   }
   return value
 }
 function fixture() {
-  const block = { ...createSampleBlock("hero-agency"), id: "hero" }
+  const block = { ...createSampleBlock("hero"), id: "hero" }
   const binding = capturePageField(
     [block],
     "en",
@@ -94,8 +111,8 @@ function editNestedAncestor(block: ReturnType<typeof createSampleBlock>) {
 function withNestedRootItems(
   run: (block: ReturnType<typeof createSampleBlock>) => void
 ) {
-  const original = blockDefs["features-icon-grid"]
-  const installedOriginal = installedBlockDefinition("features-icon-grid")
+  const original = blockDefs["hero"]
+  const installedOriginal = installedBlockDefinition("hero")
   const details = list(
     group({
       title: richText({ profile: "inline" }),
@@ -116,16 +133,16 @@ function withNestedRootItems(
     items,
     validator: v.object({
       id: v.string(),
-      type: v.literal("features-icon-grid"),
+      type: v.literal("hero"),
       enabled: v.boolean(),
       primary: original.primary.validator,
       items: items.validator,
     }),
   }
-  Reflect.set(blockDefs, "features-icon-grid", def)
-  Reflect.set(installedBlockDefs, "features-icon-grid", def)
+  Reflect.set(blockDefs, "hero", def)
+  Reflect.set(installedBlockDefs, "hero", def)
   try {
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("hero")
     Reflect.set(block, "items", [
       {
         label: "parent",
@@ -145,15 +162,15 @@ function withNestedRootItems(
     ])
     run(block)
   } finally {
-    Reflect.set(blockDefs, "features-icon-grid", original)
-    Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+    Reflect.set(blockDefs, "hero", original)
+    Reflect.set(installedBlockDefs, "hero", installedOriginal)
   }
 }
 function withNestedPrimary(
   run: (block: ReturnType<typeof createSampleBlock>) => void
 ) {
-  const original = blockDefs["features-icon-grid"]
-  const installedOriginal = installedBlockDefinition("features-icon-grid")
+  const original = blockDefs["hero"]
+  const installedOriginal = installedBlockDefinition("hero")
   const details = list(
     group({
       copy: richText({ profile: "inline" }),
@@ -175,16 +192,16 @@ function withNestedPrimary(
     primary,
     validator: v.object({
       id: v.string(),
-      type: v.literal("features-icon-grid"),
+      type: v.literal("hero"),
       enabled: v.boolean(),
       primary: primary.validator,
       items: original.items.validator,
     }),
   }
-  Reflect.set(blockDefs, "features-icon-grid", def)
-  Reflect.set(installedBlockDefs, "features-icon-grid", def)
+  Reflect.set(blockDefs, "hero", def)
+  Reflect.set(installedBlockDefs, "hero", def)
   try {
-    const block = createSampleBlock("features-icon-grid")
+    const block = createSampleBlock("hero")
     Reflect.set(block.primary, "cards", [
       {
         label: "parent",
@@ -204,13 +221,13 @@ function withNestedPrimary(
     ])
     run(block)
   } finally {
-    Reflect.set(blockDefs, "features-icon-grid", original)
-    Reflect.set(installedBlockDefs, "features-icon-grid", installedOriginal)
+    Reflect.set(blockDefs, "hero", original)
+    Reflect.set(installedBlockDefs, "hero", installedOriginal)
   }
 }
 describe("B1 parent-owned field draft", () => {
   it("NEW captures a qualified primary list path while preserving root items paths", blockProfile([]), () => {
-    const originalDef = blockDefs["hero-with-image"]
+    const originalDef = blockDefs["hero"]
     const listTitle = richText({ profile: "inline" })
     const syntheticPrimary = group({
       ...originalDef.primary.config.fields,
@@ -226,15 +243,15 @@ describe("B1 parent-owned field draft", () => {
       false
     )
 
-    const block = createSampleBlock("hero-with-image")
+    const block = createSampleBlock("hero")
     Reflect.set(block.primary, "title", pm("Root title"))
     Reflect.set(block.primary, "features", [{ title: pm("List title") }])
-    Reflect.set(blockDefs, "hero-with-image", {
+    Reflect.set(blockDefs, "hero", {
       ...originalDef,
       primary: syntheticPrimary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("hero-with-image"),
+        type: v.literal("hero"),
         enabled: v.boolean(),
         primary: syntheticPrimary.validator,
         items: originalDef.items.validator,
@@ -273,7 +290,7 @@ describe("B1 parent-owned field draft", () => {
       expect(applyPageField([block], "en", forged, 3)).toBeNull()
       expect(JSON.stringify(block.primary)).toContain("List title")
     } finally {
-      Reflect.set(blockDefs, "hero-with-image", originalDef)
+      Reflect.set(blockDefs, "hero", originalDef)
     }
   })
 
@@ -287,7 +304,7 @@ describe("B1 parent-owned field draft", () => {
       value: pm("two"),
     }
     const final = applyPageField(changed, "en", second, 3, "catalog-a")!
-    if (final[0].type !== "hero-agency")
+    if (final[0].type !== "hero")
       throw new Error("Expected hero fixture")
     expect(final[0].primary.description).toBe(second.value)
     expect(
@@ -307,7 +324,7 @@ describe("B1 parent-owned field draft", () => {
       3,
       "catalog-a"
     )!
-    if (next[0].type !== "hero-agency") throw new Error("Expected hero fixture")
+    if (next[0].type !== "hero") throw new Error("Expected hero fixture")
     expect(next[0].primary.eyebrow).toBe("manual")
   })
   it.each([
@@ -360,7 +377,7 @@ describe("B1 parent-owned field draft", () => {
           }),
         },
       },
-      { ...binding, blockType: "rich-text-body" as typeof binding.blockType },
+      { ...binding, blockType: "rich-text" as typeof binding.blockType },
       { ...binding, fieldPath: "primary..title" },
       { ...binding, kind: "text" as typeof binding.kind },
     ])
@@ -388,13 +405,13 @@ describe("B1 parent-owned field draft", () => {
   })
   it("NEW increments structural epochs for identical item reorder but not a sibling field edit", blockProfile([]), () => {
     const { block } = fixture()
-    const repeated = createSampleBlock("features-icon-grid")
-    if (repeated.type !== "features-icon-grid")
+    const repeated = asFixtureCards(createSampleBlock(fixtureCardsType))
+    if (repeated.type !== "fixture-cards")
       throw new Error("Expected repeated fixture")
     const a = { ...repeated.items[0], title: pm("equal") },
       b = { ...a }
     const base = { ...repeated, items: [a, b] }
-    expect(hasStructuralBlockChange([base], [{ ...base, items: [b, a] }])).toBe(
+    expect(hasStructuralBlockChange([fixtureAsBlock(base)], [fixtureAsBlock({ ...base, items: [b, a] })])).toBe(
       true
     )
     expect(
@@ -427,10 +444,10 @@ describe("B1 parent-owned field draft", () => {
     ).toBe(true)
   })
   it("NEW requalifies known same-item sibling edits but never retargets remove/reorder/equal duplicate items", blockProfile([]), () => {
-    const block = { ...createSampleBlock("features-icon-grid"), id: "features" }
+    const block = { ...asFixtureCards(createSampleBlock(fixtureCardsType)), id: "contact" }
     block.items = [0, 1, 2].map(() => ({ ...block.items[0] }))
     const binding = capturePageField(
-      [block],
+      [fixtureAsBlock(block)],
       "en",
       block.id,
       "items.1.title",
@@ -452,29 +469,29 @@ describe("B1 parent-owned field draft", () => {
     const sibling = {
       ...block,
       items: block.items.map((item, index) =>
-        index === 1 ? { ...item, body: pm("manual sibling") } : item
+        index === 1 ? { ...item, icon: "manual sibling" } : item
       ),
     }
-    expect(applyPageField([sibling], "en", edited, 7)).toBeNull()
-    const qualified = rebasePageField([sibling], "en", edited, 7)
-    const applied = applyPageField([sibling], "en", qualified, 7)!
-    expect((applied[0] as typeof block).items[1].title).toBe(edited.value)
-    expect((applied[0] as typeof block).items[1].body).toBe(
-      sibling.items[1].body
+    expect(applyPageField([fixtureAsBlock(sibling)], "en", edited, 7)).toBeNull()
+    const qualified = rebasePageField([fixtureAsBlock(sibling)], "en", edited, 7)
+    const applied = applyPageField([fixtureAsBlock(sibling)], "en", qualified, 7)!
+    expect((applied[0] as unknown as typeof block).items[1].title).toBe(edited.value)
+    expect((applied[0] as unknown as typeof block).items[1].icon).toBe(
+      sibling.items[1].icon
     )
     for (const items of [
       block.items.toReversed(),
       block.items.slice(1),
       [...block.items, block.items[1]],
     ]) {
-      expect(hasStructuralBlockChange([block], [{ ...block, items }])).toBe(
+      expect(hasStructuralBlockChange([fixtureAsBlock(block)], [fixtureAsBlock({ ...block, items })])).toBe(
         true
       )
       expect(
         applyPageField(
-          [{ ...block, items }],
+          [fixtureAsBlock({ ...block, items })],
           "en",
-          rebasePageField([{ ...block, items }], "en", edited, 8),
+          rebasePageField([fixtureAsBlock({ ...block, items })], "en", edited, 8),
           8
         )
       ).toBeNull()
@@ -768,10 +785,8 @@ describe("B1 parent-owned field draft", () => {
 
 describe("registered basic field draft consumers", () => {
   for (const profileRow of [
-    ["hero-agency", "primary.description"],
-    ["hero-with-image", "primary.description"],
-    ["features-icon-grid", "primary.body"],
-    ["features-icon-grid", "items.0.body"],
+    [fixtureCardsType, "primary.intro"],
+    [fixtureCardsType, "items.0.body"],
   ] as const) {
     it.each([profileRow])("captures and applies %s %s blocks without mutating or weakening stale bindings", blockProfile([]),
       (type, path) => {
@@ -861,4 +876,18 @@ describe("registered basic field draft consumers", () => {
       }
     )
   }
+  it("the inline Hero description keeps a heading's text as a paragraph and refuses a list", blockProfile(["hero"]), () => {
+    const block = createSampleBlock("hero")
+    const binding = capturePageField([block], "en", block.id, "primary.description", 7, "catalog")!
+    expect(binding).not.toBeNull()
+    const apply = (node: object) =>
+      applyPageField([block], "en", { ...binding, value: JSON.stringify({ type: "doc", content: [node] }) }, 7, "catalog")
+    const shaped = apply({ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Heading" }] })
+    const description = (shaped![0] as unknown as typeof block).primary.description
+    expect(JSON.parse(description).content.map((child: { type: string }) => child.type)).toEqual(["paragraph"])
+    expect(description).toContain("Heading")
+    expect(
+      apply({ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "Item" }] }] }] })
+    ).toBeNull()
+  })
 })

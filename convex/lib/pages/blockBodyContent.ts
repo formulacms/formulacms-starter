@@ -7,9 +7,9 @@ import type { Block } from "../blocks"
  * Type guard + content-shape alias for the block-body arms of the
  * `pages` table union (plan 029 C10 task 8 continuation).
  *
- * Adding `testimonial` (`blockBody: false`) to the discriminated union
- * widens `pages.content[locale]` from four `{title, ..., blocks: [...]}`
- * arms to a union that also admits `{title, quote}`. Callers that read
+ * A pure-form type (`blockBody: false`) in the discriminated union widens
+ * `pages.content[locale]` from the `{title, ..., blocks: [...]}` arms to a
+ * union that also admits its form fields. Callers that read
  * `.blocks` / `.metaTitle` / `.metaDescription` without first narrowing
  * by `pageType` lose typecheck.
  *
@@ -57,9 +57,8 @@ export type RenderableBlockBodyPage = BlockBodyDoc | PublicBlockBodyPage
 
 /**
  * The `content[locale]` shape of a block-body arm — the value stored
- * under a locale key on a block-bodied page. Same fields three of the
- * four descriptors already expose (title / metaTitle / metaDescription
- * / blocks, plus author's extra localized fields).
+ * under a locale key on a block-bodied page (title / metaTitle /
+ * metaDescription / blocks, plus the type's own localized fields).
  */
 export type BlockBodyContent = NonNullable<BlockBodyDoc["content"]>[string]
 
@@ -76,10 +75,6 @@ export type RenderableBlockBodyContent =
  * this at the top of any consumer that walks `content[locale].blocks`
  * or reads `.metaTitle` / `.metaDescription` and doesn't already
  * discriminate on `pageType`.
- *
- * Written as a positive test (`!== "testimonial"`) — negative would
- * still work today but a positive check reads as an allow-list against
- * a small enumerated set and is what the narrowing depends on.
  */
 export function hasBlockBody<
   T extends { pageType: string; content?: Record<string, unknown> },

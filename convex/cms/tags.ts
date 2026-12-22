@@ -1,7 +1,7 @@
 // convex/cms/tags.ts
 //
-// Shared content-tag pool for pages and media. The canonical slug is what gets
-// stored on `pages.tags` / `media.tags` and what descriptor code references
+// Content-tag pool for media. The canonical slug is what gets stored on
+// `media.tags` and what descriptor code references
 // via `relation({ tag })` — `label` is editor-facing only. Slug renames are
 // intentionally not supported in v1 (they'd require coordinated code + data
 // migration across stored arrays and descriptors); only label edits are.
@@ -20,7 +20,6 @@ import {
 } from "../_generated/server"
 import { requireOperationAccess } from "../lib/access/policy"
 import { TAG_SLUG_MAX_LENGTH, normalizeTagSlug } from "../../lib/cms/tag-slug"
-import { assertLegacyPublicationWriterBlocked } from "../lib/publishing/snapshots"
 
 // Re-export the isomorphic helpers so existing imports keep working. The real
 // implementations live in `lib/cms/tag-slug.ts` so client components can
@@ -92,7 +91,7 @@ export const ensureMany = internalMutation({
 })
 
 /**
- * Shared helper for mutations that store tags on another entity (pages, media).
+ * Shared helper for mutations that store tags on another entity (media).
  * Normalizes the supplied labels, inserts any missing tag rows, and returns the
  * canonical slug array in input order. Callers should call this **before**
  * patching the host doc so a failed ensure surfaces before the host write.
@@ -165,55 +164,42 @@ export const rename = mutation({
 })
 
 /**
- * One-shot backfill — walks every `pages` or `media` doc, normalizes their
- * existing `tags` arrays to canonical slugs, ensures the `tags` table contains
- * a row for each (using the original casing as the seed label), and writes the
- * normalized array back. Idempotent: re-running after backfill is a no-op
- * because already-normalized arrays compare equal.
- *
- * Convex allows only one paginated query per mutation, so callers run the
- * `pages` and `media` tables separately. Invoke once per table (call twice
- * total), each in turn re-called with the returned `nextCursor` until `null`.
+ * One-shot backfill — walks every `media` doc, normalizes its existing `tags`
+ * array to canonical slugs, ensures the `tags` table contains a row for each
+ * (using the original casing as the seed label), and writes the normalized
+ * array back. Idempotent: re-running after backfill is a no-op because
+ * already-normalized arrays compare equal. Re-call with the returned
+ * `nextCursor` until `null`. Page tags left with the post type (2026-12-02).
  *
  * Usage (Convex dashboard or `npx convex run`):
- *   internal.cms.tags.backfill { target: "pages" }
  *   internal.cms.tags.backfill { target: "media" }
  */
 export const backfill = internalMutation({
   args: {
-    target: v.union(v.literal("pages"), v.literal("media")),
+    target: v.literal("media"),
     cursor: v.optional(v.union(v.string(), v.null())),
     batchSize: v.optional(v.number()),
   },
   returns: v.object({
-    target: v.union(v.literal("pages"), v.literal("media")),
+    target: v.literal("media"),
     patched: v.number(),
     nextCursor: v.union(v.string(), v.null()),
   }),
   handler: async (ctx, { target, cursor, batchSize }) => {
-    if (target === "pages") {
-      await assertLegacyPublicationWriterBlocked(ctx, "tags.backfill.pages")
-    }
     const cap = batchSize ?? 200
     const page = await ctx.db
-      .query(target)
+      .query("media")
       .paginate({ numItems: cap, cursor: cursor ?? null })
 
     let patched = 0
     for (const doc of page.page) {
-      // `tags` exists on the media arm and on the `post` page arm only.
-      // Landing-page and page arms do not carry tags after plan 028 C1.
-      const isPageDoc = target === "pages"
-      const hasTags = !isPageDoc || (isPageDoc && "tags" in doc)
-      if (!hasTags) continue
-      const tags = (doc as { tags?: string[] }).tags
+      const tags = doc.tags
       if (!tags || tags.length === 0) continue
       const slugs = await ensureTagsForLabels(ctx, tags)
       const unchanged =
         slugs.length === tags.length && slugs.every((s, i) => s === tags?.[i])
       if (!unchanged) {
-        // eslint-disable-next-line @convex-dev/explicit-table-ids -- id is a union of tables; the rule cannot pick one table
-        await ctx.db.patch(doc._id, { tags: slugs })
+        await ctx.db.patch("media", doc._id, { tags: slugs })
         patched++
       }
     }

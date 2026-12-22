@@ -1,11 +1,315 @@
 # Changelog
 
 This file lists what changed in each formulacms release. The newest release
-comes first. Each release has up to four parts: Added, Changed, Removed and
-Fixed. The format follows Keep a Changelog 1.1.0.
+comes first. Each release has up to five parts: Added, Changed, Removed,
+Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 
-The known limits of each release are on its release page:
+The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
+
+## 0.5.4
+
+0.5.4 supports fresh installs only; there is no upgrade path from 0.5.3.
+Start a new site and a new Convex deployment from v0.5.4. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.3 to 0.5.4 hop as
+unsupported and exits 1.
+
+### Added
+
+- From code: in local development, Blocks > Add block > From code turns
+  a pasted Tailwind section of static HTML into a block. It uses fixed
+  rules and makes no AI call. Each text and image of the paste becomes a
+  field that you fill in the page editor. A link or button with a plain
+  text label becomes a link field. A link inside a sentence, around a whole
+  card or with only an icon is not kept as a link. From code reads HTML
+  only: a pasted JSX or TSX component is refused with "JSX and TSX
+  conversion is not supported yet." and no block is created.
+  <!-- #343 #347 #349 #352 #355 -->
+- From code works with the AI module off. Add block then opens on the From
+  code tab, and the Prompt and Snapshot tabs ask you to turn on AI.
+  <!-- #363 -->
+- From code shows a preview next to the form before Create, in light and
+  dark. <!-- #346 #352 -->
+- The From code preview shows the block and its messages. It does not list
+  the page fields, and no message starts with a line number. Each message
+  shows once.
+- From code keeps the pasted classes, including `dark:` classes, container
+  variants such as `@md:` and plain bracket values such as `min-h-[75vh]`.
+  A class it cannot keep is left out, with a warning. Each image shows a
+  placeholder at its pasted size. A pasted button that becomes a link keeps
+  its height and spacing. <!-- #350 #354 #357 #359 #365 -->
+- A block that From code creates follows dark mode for white and pale
+  neutral backgrounds and for dark neutral text. This applies only when the
+  paste has no `dark:` classes of its own. <!-- #369 -->
+- From code shows its warnings and refusal reasons in the admin language,
+  English or French. <!-- #360 #361 -->
+- Create and Duplicate refuse a block name that a block on your pages uses
+  or used before. <!-- #370 -->
+- Each block has its own style file, `components/blocks/<type>.custom.css`.
+  It loads in the last cascade layer, so a rule you write there wins without
+  `!important`. The block wrapper carries `data-block="<type>"` and is a
+  size container. <!-- #308 #350 -->
+- Block editor: Duplicate creates an independent copy of a saved block under
+  a new name. <!-- #339 -->
+- Block editor: a Rounded corners group, and a marker that shows which side
+  of a margin or padding you are editing. <!-- #338 -->
+- Block editor: Phone, Tablet and Desktop views. A padding, margin or gap
+  that you set in one view stays in that view. <!-- #296 -->
+- Block editor: the preview has its own light and dark switch. It does not
+  change the admin theme. <!-- #344 -->
+- Icons: a block can declare an `icon()` field. The page editor has an icon
+  picker with 311 system icons and a My icons tab for icons you upload to
+  the Media library. <!-- #314 #315 #318 -->
+- Buttons and menu links can have an icon, left or right of the text.
+  <!-- #325 #336 -->
+- Media library: every file has a Kind, Image or Icon, with a filter. SVG
+  files upload and are stored as uploaded. <!-- #316 -->
+- Block creator: Snapshot has a design width field for the picture, and
+  From code has a Paste button that pastes from the clipboard. <!-- #340 -->
+- Block creator: after a block is created, the block editor opens.
+  <!-- #305 -->
+- A block title or text can be heading 1. The page editor warns when a page
+  has no heading 1 or more than one; "Publish anyway" still publishes.
+  <!-- #304 -->
+- When you change the address of a published page, its published child
+  pages move with it. Old addresses redirect to the new ones. <!-- #286 -->
+- The Archive and Trash questions name the published pages under the page
+  that will become unavailable. <!-- #273 -->
+- Trash is refused while a published page uses the page through a relation
+  field. The Trash question names the menus the page is in, and Unpublish
+  names the language. <!-- #268 -->
+- Settings > Account has a time zone, a 12-hour or 24-hour clock and a date
+  format. Every admin date follows them. <!-- #287 -->
+- `pnpm site:push` backs up and deploys your own application, and
+  `pnpm site:restore` puts a recorded push back. See `docs/starter/push.md`.
+  <!-- #292 -->
+- `pnpm blocks:recover` restores block files after an interrupted write.
+  <!-- #280 -->
+
+### Changed
+
+- Next.js is at 16.5.2. <!-- #358 -->
+- The production build (`pnpm build`) runs Turbopack. <!-- #345 -->
+- The starter ships two example blocks, Hero and Rich text, and the Contact
+  form block of the Form module. The block type names are now `hero` and
+  `rich-text`. <!-- #254 -->
+- Publish needs the page Heading, the address and every required block
+  field. Save accepts an empty Heading. The grey placeholder image is a
+  warning and no longer blocks Publish. <!-- #270 -->
+- After a page has saved a block, the block's field list stays fixed. A
+  definition change that adds, removes, renames or retypes a field is
+  refused with the reason. <!-- #337 -->
+- After the first publication, a page's address no longer follows its
+  Heading. Settings shows the live address. <!-- #277 -->
+- formulacms no longer adds its own padding or margin to a block. The space
+  comes from `--public-block-padding` and `--public-block-margin` in
+  `app/globals.css`. <!-- #301 -->
+- The formulacms CSS no longer uses `!important`, and `app/globals.css`
+  declares the full layer order first. <!-- #306 -->
+- Blocks use the same design tokens in the block editor, the page editor
+  preview and the public site. <!-- #291 -->
+- The Hero block follows its own width, not the screen width. <!-- #310 -->
+- Block editor: a simpler top bar with language, Undo, Redo, Discard and
+  Save. Spacing shows plain pixels, and Gap has a horizontal and a vertical
+  value. <!-- #295 -->
+- The Contact form block is a one-column form with Full name, Email and
+  Message. You edit its heading, its Send label and its thank-you message.
+  A visitor sees an error summary with links to the fields, and each error
+  clears while they correct the field. <!-- #317 #320 -->
+- When the Form module is off, public pages do not show the Contact form
+  block. Nothing is deleted. <!-- #321 -->
+- You can always switch off Form, Inbox, Email, SMTP, Resend, Redirects or
+  AI. One warning says what stops. The data is kept. <!-- #298 -->
+- When you switch AI on, formulacms saves its default instructions, presets
+  and spending cap once, in the admin language. Settings > AI shows the
+  saved assistant instructions and lets you reset them to their defaults.
+  <!-- #293 -->
+- Block refusal messages in Admin > Blocks name the rule and the fix. A
+  heading count or order problem is a warning and no longer refuses the
+  save. <!-- #326 -->
+- Hand-written block definitions pass the same checks as created blocks.
+  <!-- #285 #288 #289 -->
+- A redirect that you make sends `Cache-Control: no-store`, so a browser
+  asks the site each time. <!-- #299 -->
+- The Reply button on a contact message now reads “Reply in your email app”.
+  <!-- #294 -->
+- Custom content-type renderers no longer receive a `bylines` prop.
+  <!-- #275 -->
+- A block has no size limit on its generated code, for From code and the AI
+  Block creator. From code has no paste limit of its own (was 80,000
+  characters): it refuses only a paste larger than the server can receive
+  (14 MiB), and adds its automatic dark colours to large blocks too.
+- A block can have any number of lists, nested to any depth, and a list can
+  allow any number of rows. The limits of 4 named lists, 2 list levels and
+  24 rows per list are gone.
+
+### Removed
+
+- Landing page removed; the home page is a Page; fresh installs only.
+  <!-- #261 -->
+- The FAQ Simple, Features Icon Grid and Hero Agency example blocks.
+  <!-- #254 -->
+- Contact messages are no longer deleted after 180 days. They stay until you
+  delete them. <!-- #294 -->
+- Contact form block: the contact cards, the eyebrow line, the privacy note
+  and the intro text. <!-- #317 -->
+- Block editor: the zoom menu, the H1 button, the "Show optional fields"
+  switch and the whole-block reset. <!-- #295 -->
+
+### Fixed
+
+- The page editor and Settings stay usable when a backend query fails.
+  <!-- #251 -->
+- The dashboard, the Parent list, the Redirects page and the link picker
+  load on a site with several hundred pages. The link picker searches every
+  page. <!-- #282 -->
+- The page editor shows the real publish state of each language. A change
+  to a shared value, such as the parent page or the share image, can be
+  published. <!-- #300 -->
+- A page under the home page gets a clean address. <!-- #300 -->
+- A button or link of type External whose address starts with "/" shows on
+  the page, with a warning line in the editor. <!-- #309 -->
+- A menu link or a Media link whose stored address leads to another site
+  through a malformed path is not rendered as a link. The menu editor
+  refuses an address such as `https:example.com/x`. <!-- #312 #313 -->
+- Save while a recovered browser draft waits for your answer saves your
+  current text and keeps the recovered draft. <!-- #328 -->
+- Dragging a collapsed block in the page editor no longer opens its form.
+  <!-- #330 -->
+- A Page creator job that waits for your review stays listed when the AI
+  provider is not ready. <!-- #250 -->
+- The Anthropic model list loads again. <!-- #307 -->
+- The Block creator accepts plain-text rich text and Tailwind default text
+  sizes from pasted classes. <!-- #319 #323 #324 -->
+- The block editor shows a button that has no link yet. A block name with a
+  number, such as "Testimonial 2", keeps its number. <!-- #342 -->
+- After Create, the page editor offers a new block only when the backend
+  accepts it. <!-- #356 -->
+- Tailwind no longer reads documentation and agent folders for class names.
+  <!-- #353 -->
+- On a block card without a picture, "No preview image yet" is readable in
+  light and dark mode. <!-- #364 -->
+- Block creator: the Create block screen no longer asks you to finish
+  setup when the Block creator's provider is connected and its key is in
+  `.env.local`, even when no other AI assistant is set up.
+- Block creator: an AI step that runs longer than one minute no longer
+  fails after the provider has answered, and its cost is recorded in AI
+  spending. A valid proposal is no longer refused because its explanation
+  quotes a short JSON fragment.
+- The starter README and `.env.local.example` give the Block creator setup
+  steps in order: turn on AI, set the provider key in Convex and press
+  "Check connection", add the provider key to `.env.local`, then choose the
+  provider and a model in Settings > AI.
+- A confirm question with a long text, such as "Publish with warnings?" with
+  many warnings, now fits in the window. The text scrolls, and the buttons
+  stay within reach.
+- Block creator: when the provider's connection is refused or the saved
+  model is no longer offered, Generate and Write code show a setup message
+  and make no AI request. This also applies on a Create page that was open
+  before the change.
+- From code leaves out a part that stays hidden until a script opens it,
+  such as a closed menu dialog or a popover, with its icon-only menu
+  button. Accordion answers stay in the block as open content.
+- A block made from code keeps its pasted art inside its own box. A fixed
+  layer, a glow or a frame behind the section no longer covers the page or
+  takes clicks meant for the rest of the page. A paste whose outer element
+  is fixed or absolute is refused.
+- From code never turns a toggle, menu, submit, reset or disabled button
+  into a link. A link whose only extra text is a decorative arrow stays one
+  link with its own colour.
+- From code leaves out a form with its labels, fields and buttons, and
+  refuses a section that is mostly a form or has fields outside a form.
+- From code keeps definition lists, quotes, addresses, dates and small
+  print with their classes. A card that was one big link becomes a plain
+  card.
+- From code leaves out a drawing shape that a gradient paints, instead of
+  drawing it black.
+- From code names each kind of left-out part once, above the other warnings.
+- From code turns each pasted `ul` or `ol` into a list in the block, with
+  one or more rows. In the page editor you can add, change, remove and
+  reorder its items. If a pasted list cannot become such a list, the paste
+  is refused and no block is created. Nested lists are refused with "From
+  code can't convert nested lists." A list whose items have different
+  structures is refused with "From code can't convert a list whose items
+  have different structures. Split it into separate lists." Repeated `div`
+  groups stay fixed fields.
+- In a pasted list, an item that holds one link becomes a row with an
+  editable link and its label.
+- A pasted list whose items have different icons becomes a list without
+  those icons. An icon that every item shares stays. The preview says once
+  "Copying icons in list items is not supported yet."
+- From code keeps `role="list"` on a pasted list.
+- Security updates for cross-spawn, ws and minimatch. <!-- #256 #258 #259 -->
+
+### Known limits
+
+- From code leaves out a Tailwind arbitrary-value background class that
+  points to an image URL and shows a generic warning that does not name the
+  class.
+- From code does not keep the address of a pasted link. Every link in a
+  new block starts with no destination, and a page with the block cannot be
+  published until each link has one.
+- From code replaces an external source image with a placeholder picture.
+- Offline, the From code Preview in French shows the English text
+  "Failed to fetch".
+- From code drops line breaks written as tags inside headings.
+- From code leaves out a hidden part of a section, such as a closed popover
+  or dropdown panel, with any list inside it. The paste is not refused for
+  that list, and the preview says that a hidden part was left out.
+- A content editor cannot set an icon per list item yet.
+- When a block has several lists of links, a publish message names a row by
+  its link name and number, such as "Link1 5", and does not say which list
+  the row is in.
+- From code: a pasted class that names a colour your theme does not define
+  is kept but paints nothing. No warning shows.
+- From code: Create can send you back to sign-in. The block can already
+  exist when this happens.
+- From code preview: a decorative element that the paste puts behind its
+  parent can be hidden. Seen on one testimonial section.
+- From code preview: in the Dark view at desktop width, a black band can
+  show under the section.
+- From code: the warning "This part of the section could not be copied."
+  does not name the part, and can show when nothing visible is missing.
+- From code: the code field grows with a long paste, so the Block name field
+  and the Preview button move far down the page.
+- From code: the message for a paste that fails uses the word "convert",
+  which the rest of the admin does not use.
+- From code in a French admin: one kind of checker detail in a refusal
+  shows in English inside the French sentence.
+- From code leaves out a pasted `<style>` element and inline `style`
+  attributes. A class name that is not a Tailwind class is kept but gives
+  no style.
+- From code dark mode: dark buttons and banners stay dark, and their labels
+  and edges can be hard to see. A hover colour can match the normal colour.
+  Borders, shadows, SVG paint and gradients keep their pasted colours.
+- From code dark mode: a pasted section with coloured panels, such as orange
+  or blue cards, and no `dark:` classes can keep its white background in
+  dark mode.
+- The block name check reads only the connected backend. A name that was
+  used only on another backend, such as your live site, is not refused.
+- On some large sites, the block name check cannot finish, and Create
+  refuses every new block with "Could not check whether … was used before".
+  There is no way around this yet.
+- Right after Create, the page editor can offer the new block while the
+  block list is still loading, has failed to load or the browser is offline.
+- Block creator: Generate can show an internal validation message and
+  propose no block. Press Generate again.
+- Right after the editor opens, a fast double-click on the page heading may
+  not select a word; click again.
+- Block creator, Prompt and Snapshot: a block that needs a button or a link
+  inside each repeated item, such as a pricing table with one button per
+  plan, cannot be created. "Create with default layout" also fails for
+  these blocks. From code can create them from pasted HTML, with limits:
+  repeated `div` items, such as the plans of a pricing table, stay fixed
+  fields, and a pasted `ul` or `ol` whose items hold a `button` is refused.
+- Block creator, Prompt and Snapshot: the AI layout can fail. You can then
+  create the block with the standard layout.
+- From code cannot make forms yet. A pricing table whose monthly and yearly
+  switch is made of form fields is refused with the form message.
+- A block made from code cuts its pasted art at its own edges. A shadow or
+  glow that the original lets spill outside the section stops at the block
+  edge.
 
 ## 0.5.3
 
@@ -135,7 +439,7 @@ unsupported and exits 1.
 - After Copy or Push from another language, the editor waits until the copy
   lands. <!-- #235 -->
 - Public quotes show the quote marks you typed. <!-- #237 -->
-- The Hero with Image eyebrow and its link wrap on narrow screens instead of
+- The Hero eyebrow and its link wrap on narrow screens instead of
   being cut off. <!-- #240 -->
 - An image field that still holds the placeholder image looks empty and is
   marked "Placeholder: replace this image". <!-- #244 -->
@@ -188,7 +492,7 @@ unsupported and exits 1.
 - AI with a paid API key, and real email delivery to a mailbox, were not
   tested for this release.
 - Browsers: tested in Google Chrome only.
-- The starter ships six example blocks. Hero with Image, Rich Text Body and
+- The starter ships six example blocks. Hero, Rich text and
   Contact Form were tested in depth; FAQ Simple, Features Icon Grid and Hero
   Agency got a short check (add, fill, save, publish, read the public page in
   English and French).

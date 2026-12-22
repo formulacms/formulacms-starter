@@ -8,35 +8,96 @@ import {
   enumerateSegments,
   assembleTranslation,
 } from "./translationWorkflow"
-import { group, list, table, text } from "../blocks/primitives"
-import type { HeroAgencyBlock, Block } from "../blocks"
+import { group, image, list, table, text } from "../blocks/primitives"
+import type { HeroBlock, Block } from "../blocks"
+import type { Id } from "../../_generated/dataModel"
 import { createSampleBlock } from "../blocks/sample"
 import { buildFieldDoc } from "../richtext/build"
 import { validateStrict } from "../richtext/strict"
 import { writeBlockFields } from "../richtext/write"
+import { asFixtureCards, fixtureAsBlock, fixtureCardsType } from "@/test-utils/fixture-blocks"
+
+// The test-only fixture block carries basic bodies in list items and an
+// optional basic intro; no shipped block has that shape.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
+
+/** An image value without its alt text, keys in stored order. */
+const omitAlt = (image: object) =>
+  Object.fromEntries(Object.entries(image).filter(([key]) => key !== "alt"))
 
 describe("translation workflow", () => {
+  test("D1a translation copies button icon, placement and visibility byte for byte", async () => {
+    const sample = createSampleBlock("hero")
+    for (const icon of ["Mail", { url: "https://example.com/icon.svg", alt: "Arrow", crop: { x: 0, y: 0, width: 24, height: 24 }, focal: { x: 0.2, y: 0.8 } }, {}]) {
+      const source = { ...sample, items: [
+        { ...sample.items[0]!, label: "Start", icon, iconPlacement: "right" as const, withIcon: true },
+        { ...sample.items[1]!, label: "More", icon, iconPlacement: "left" as const, withIcon: false },
+      ] }
+      const bytes = JSON.stringify(source)
+      const result = await translateBlock(source, { translateText: async (text) => `${text} FR` }) as typeof source
+      for (let i = 0; i < source.items.length; i++) {
+        const { label, ...controls } = source.items[i]!
+        expect(result.items[i]).toEqual({ ...controls, label: `${label} FR` })
+        expect(JSON.stringify(result.items[i]!.icon)).toBe(JSON.stringify(icon))
+      }
+      expect(JSON.stringify(source)).toBe(bytes)
+      expect(await translateBlock(source, { enabled: false, translateText: async () => "changed" })).toEqual(source)
+      const page = { title: "Page", blocks: [source] }
+      const segments = await enumerateSegments(page)
+      const assembled = await assembleTranslation(page, segments.map((segment) => ({
+        address: segment.address, text: `${segment.text} FR`,
+      })))
+      expect(assembled.blocks[0]).toEqual(result)
+    }
+  })
+  test("translation preserves a chosen H1 title and translates its text", async () => {
+    const sample = createSampleBlock("contact-form")
+    const source = {
+      ...sample,
+      primary: {
+        ...sample.primary,
+        heading: JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Hello" }] }] }),
+      },
+    }
+    const result = (await translateBlock(source, { translateText: async (text) => text === "Hello" ? "Bonjour" : text })) as typeof source
+    expect(JSON.parse(result.primary.heading).content[0]).toMatchObject({
+      type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Bonjour" }],
+    })
+  })
+
   test.each(["", " \n "])(
     "RF4c removes empty translated nodes through the registered block consumer: %j",
     async (empty) => {
-      const sample = createSampleBlock("features-icon-grid")
+      const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
       const source = {
         ...sample,
         primary: {
           ...sample.primary,
           heading: JSON.stringify(buildFieldDoc("Keep", "title")),
-          body: JSON.stringify(buildFieldDoc("Drop", "basic")),
+          intro: JSON.stringify(buildFieldDoc("Drop", "basic")),
         },
       }
       const before = JSON.stringify(source)
-      const result = (await translateBlock(source, {
+      const result = (await translateBlock(fixtureAsBlock(source), {
         translateText: async (value) =>
           value === "Drop"
             ? empty
             : value === "Keep"
               ? "Ligne une\nLigne deux"
               : value,
-      })) as typeof source
+      })) as unknown as typeof source
       // Translation output is not stored as is: a translated newline makes the
       // raw title invalid, and the write path joins it into one line (ADR-0055
       // one-line titles amendment, 2026-11-04).
@@ -44,10 +105,10 @@ describe("translation workflow", () => {
       expect(
         validateStrict(
           "title",
-          (writeBlockFields(result, "fr").value as typeof source).primary.heading
+          (writeBlockFields(fixtureAsBlock(result), "fr").value as unknown as typeof source).primary.heading
         )
       ).toEqual({ ok: true })
-      expect(validateStrict("basic", result.primary.body)).toEqual({
+      expect(validateStrict("basic", result.primary.intro!)).toEqual({
         ok: true,
       })
       expect(JSON.parse(result.primary.heading).content).toEqual([
@@ -60,15 +121,15 @@ describe("translation workflow", () => {
       // A title is one line: the write path turns the translated newline into a space.
       expect(
         JSON.parse(
-          (writeBlockFields(result, "fr").value as typeof source).primary.heading
+          (writeBlockFields(fixtureAsBlock(result), "fr").value as unknown as typeof source).primary.heading
         ).content[0].content
       ).toEqual([{ type: "text", text: "Ligne une Ligne deux" }])
-      expect(JSON.parse(result.primary.body).content).toEqual([
+      expect(JSON.parse(result.primary.intro!).content).toEqual([
         { type: "paragraph", content: [] },
       ])
       expect(JSON.stringify(source)).toBe(before)
       expect(
-        await translateBlock(source, {
+        await translateBlock(fixtureAsBlock(source), {
           enabled: false,
           translateText: async () => empty,
         })
@@ -220,13 +281,15 @@ describe("translation workflow", () => {
         },
       ],
     })
-    const block: HeroAgencyBlock = {
+    const block: HeroBlock = {
       id: "hero-1",
-      type: "hero-agency",
+      type: "hero",
       enabled: true,
       primary: {
         eyebrow: "Montreal",
+        eyebrowLink: { type: "none" },
         description,
+        image: { url: "/block-placeholders/placeholder.png", width: 1200, height: 800, alt: "" },
       },
       items: [
         {
@@ -240,14 +303,17 @@ describe("translation workflow", () => {
       ],
     }
 
-    const translated = await translateBlock(block, {
-      translateText: async (value) => `tx:${value}`,
-    })
+    const translateText = vi.fn(async (value: string) => `tx:${value}`)
+    const translated = await translateBlock(block, { translateText })
 
+    // B350: the empty alt text is never sent to the translator.
+    expect(translateText.mock.calls.map(([value]) => value)).not.toContain("")
     expect(translated).toEqual({
       ...block,
       primary: {
         eyebrow: "tx:Montreal",
+        eyebrowLink: { type: "none" },
+        image: { url: "/block-placeholders/placeholder.png", width: 1200, height: 800, alt: "" },
         description: JSON.stringify({
           type: "doc",
           content: [
@@ -272,6 +338,128 @@ describe("translation workflow", () => {
     expect(block.primary.description).toBe(description)
   })
 
+  test("B350 a Hero picture's alt text is translated and every other image key stays byte for byte", async () => {
+    const block = createSampleBlock("hero")
+    const image = {
+      storageId: "kg2b350storage" as Id<"_storage">,
+      url: "https://cdn.example.test/hero.webp",
+      width: 1500,
+      height: 1201,
+      alt: "Person standing in a creative studio",
+      focal: { x: 0.25, y: 0.75 },
+      crop: { x: 10, y: 20, width: 300, height: 200 },
+      cropSize: { width: 1200, height: 800 },
+    }
+    const source = { ...block, primary: { ...block.primary, image } }
+    const before = structuredClone(source)
+    const translateText = vi.fn(async (value: string) => `tx:${value}`)
+
+    const translated = (await translateBlock(source, {
+      translateText,
+    })) as typeof source
+
+    expect(translateText).toHaveBeenCalledWith(
+      "Person standing in a creative studio"
+    )
+    expect(translated.primary.image.alt).toBe(
+      "tx:Person standing in a creative studio"
+    )
+    expect(JSON.stringify(omitAlt(translated.primary.image))).toBe(
+      JSON.stringify(omitAlt(image))
+    )
+    expect(source).toEqual(before)
+  })
+
+  test("B350 an empty, blank, absent or damaged alt text is kept with no translator call; an empty answer keeps the source alt", async () => {
+    const block = createSampleBlock("hero")
+    const picture = omitAlt(block.primary.image)
+    const withImage = (image: Record<string, unknown>) =>
+      ({ ...block, primary: { ...block.primary, image } }) as unknown as Block
+    for (const image of [
+      { ...picture, alt: "" },
+      { ...picture, alt: "   " },
+      picture,
+      { ...picture, alt: 42 },
+    ]) {
+      const source = withImage(image)
+      const translateText = vi.fn(async (value: string) => `tx:${value}`)
+      const translated = (await translateBlock(source, {
+        translateText,
+      })) as unknown as { primary: { image: Record<string, unknown> } }
+      expect(JSON.stringify(translated.primary.image)).toBe(
+        JSON.stringify(image)
+      )
+      expect(translateText.mock.calls.map(([value]) => value.trim())).not.toContain("")
+      const segments = await enumerateSegments({
+        title: "Title",
+        blocks: [source],
+      })
+      expect(
+        segments.some((segment) => segment.address.endsWith(".image.alt"))
+      ).toBe(false)
+    }
+    const kept = (await translateBlock(withImage({ ...picture, alt: "Studio" }), {
+      translateText: async (value) => (value === "Studio" ? " \n " : `tx:${value}`),
+    })) as unknown as { primary: { image: { alt: string } } }
+    expect(kept.primary.image.alt).toBe("Studio")
+  })
+
+  test("B350 images in list rows and nested lists translate their alt at distinct indexed addresses", async () => {
+    const definition = group({
+      gallery: list(
+        group({ photo: image(), rows: list(group({ photo: image() })) })
+      ),
+      assets: list(image()),
+    })
+    const value = {
+      gallery: [
+        {
+          photo: { url: "/a.webp", alt: "First" },
+          rows: [
+            { photo: { url: "/c.webp", alt: "Nested one" } },
+            { photo: { url: "/d.webp", alt: "Nested two" } },
+          ],
+        },
+        { photo: { url: "/b.webp", alt: "Second" }, rows: [] },
+      ],
+      assets: [{ url: "/e.webp", alt: "Asset" }],
+    }
+    const seen: string[] = []
+    const translated = await translatePrimitiveValue(
+      definition,
+      value,
+      {
+        translateText: async (text) => `tx:${text}`,
+        atSegment: async (segment) => {
+          seen.push(`${segment.address} ${segment.kind} ${segment.text}`)
+          return `tx:${segment.text}`
+        },
+        path: "blocks[0]",
+      },
+      { blockType: "gallery", fieldPath: "primary" }
+    )
+    expect(seen.sort()).toEqual([
+      "blocks[0].primary.assets[0].alt text Asset",
+      "blocks[0].primary.gallery[0].photo.alt text First",
+      "blocks[0].primary.gallery[0].rows[0].photo.alt text Nested one",
+      "blocks[0].primary.gallery[0].rows[1].photo.alt text Nested two",
+      "blocks[0].primary.gallery[1].photo.alt text Second",
+    ])
+    expect(translated).toEqual({
+      gallery: [
+        {
+          photo: { url: "/a.webp", alt: "tx:First" },
+          rows: [
+            { photo: { url: "/c.webp", alt: "tx:Nested one" } },
+            { photo: { url: "/d.webp", alt: "tx:Nested two" } },
+          ],
+        },
+        { photo: { url: "/b.webp", alt: "tx:Second" }, rows: [] },
+      ],
+      assets: [{ url: "/e.webp", alt: "tx:Asset" }],
+    })
+  })
+
   test("page traversal translates metadata with the title, blocks, and descriptor leaves", async () => {
     const richText = JSON.stringify({
       type: "doc",
@@ -289,7 +477,7 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "body-1",
-          type: "rich-text-body",
+          type: "rich-text",
           enabled: true,
           primary: { body: richText },
         } as Block,
@@ -311,7 +499,7 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "body-1",
-          type: "rich-text-body",
+          type: "rich-text",
           enabled: true,
           primary: {
             body: JSON.stringify({
@@ -417,7 +605,7 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "hero-dense",
-          type: "hero-with-image",
+          type: "hero",
           enabled: false,
           primary: {
             eyebrow: "New",
@@ -450,7 +638,7 @@ describe("translation workflow", () => {
         },
         {
           id: "features-dense",
-          type: "features-icon-grid",
+          type: "contact-form",
           enabled: true,
           primary: {
             eyebrow: "Capabilities",
@@ -459,13 +647,13 @@ describe("translation workflow", () => {
           },
           items: [
             {
-              icon: "Sparkles",
-              title: "Product strategy",
-              body: richText,
+              value: "Sparkles",
+              label: "Product strategy",
+              description: "Long-form copy",
             },
           ],
         },
-      ] as Block[],
+      ] as unknown as Block[],
       translatables: [
         {
           path: "profile.cards[0].label",
@@ -507,12 +695,12 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "faq",
-          type: "faq-simple",
+          type: "fixture-cards",
           enabled: true,
-          primary: { heading: "", eyebrow: "", body: "" },
-          items: [{ itemId: "stable", question, answer: "" }],
+          primary: { heading: "" },
+          items: [{ itemId: "stable", title: question, body: "" }],
         },
-      ] as Block[],
+      ] as unknown as Block[],
     }
     const source = structuredClone(page)
     const translateText = vi.fn(async (value: string) => `tx:${value}`)
@@ -542,12 +730,11 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "faq-disabled-primary-heading",
-          type: "faq-simple",
+          type: "contact-form",
           enabled: true,
-          primary: { heading, eyebrow: "", body: "" },
-          items: [],
+          primary: { heading },
         },
-      ] as Block[],
+      ] as unknown as Block[],
     }
     const source = structuredClone(page)
     const translateText = vi.fn(async (value: string) => `tx:${value}`)
@@ -576,7 +763,7 @@ describe("translation workflow", () => {
       blocks: [
         {
           id: "body-failure",
-          type: "rich-text-body",
+          type: "rich-text",
           enabled: true,
           primary: { body: richText },
         } as Block,
@@ -617,10 +804,10 @@ describe("translation workflow", () => {
     const seen: string[] = []
     const faq = {
       id: "faq",
-      type: "faq-simple",
+      type: "fixture-cards",
       enabled: true,
-      primary: { heading: "FAQ", eyebrow: "", body: "" },
-      items: [{ itemId: "stable-row", question, answer: "" }],
+      primary: { heading: "FAQ" },
+      items: [{ itemId: "stable-row", title: question, body: "" }],
     } as unknown as Block
     const translated = await translateBlock(faq, {
       translateText: async (value) => {
@@ -651,7 +838,7 @@ describe("translation workflow", () => {
 })
 
 test("registered basic body translation preserves block structure, marks and links", async () => {
-  const sample = createSampleBlock("features-icon-grid")
+  const sample = asFixtureCards(createSampleBlock(fixtureCardsType))
   const document = {
     type: "doc",
     content: [
@@ -687,18 +874,20 @@ test("registered basic body translation preserves block structure, marks and lin
       { type: "paragraph", content: [{ type: "text", text: "Last" }] },
     ],
   }
-  sample.primary.body = JSON.stringify(document)
-  sample.items[0].body = JSON.stringify(document)
+  sample.primary.intro = JSON.stringify(document)
+  sample.items[0]!.body = JSON.stringify(document)
   const before = JSON.stringify(sample)
-  const translated = (await translateBlock(sample, {
-    translateText: async (text) => `FR ${text}`,
-  })) as typeof sample
+  const translated = asFixtureCards(
+    await translateBlock(fixtureAsBlock(sample), {
+      translateText: async (text) => `FR ${text}`,
+    })
+  )
   const expected = JSON.parse(
     JSON.stringify(document).replace(/"text":"([^"]*)"/g, '"text":"FR $1"')
   )
-  expect(JSON.parse(translated.primary.body!)).toEqual(expected)
-  expect(JSON.parse(translated.items[0].body)).toEqual(expected)
-  expect(validateStrict("basic", translated.items[0].body)).toEqual({
+  expect(JSON.parse(translated.primary.intro!)).toEqual(expected)
+  expect(JSON.parse(translated.items[0]!.body)).toEqual(expected)
+  expect(validateStrict("basic", translated.items[0]!.body)).toEqual({
     ok: true,
   })
   expect(JSON.stringify(sample)).toBe(before)
@@ -894,7 +1083,7 @@ describe("durable translation enumeration and assembly", () => {
   test("addresses cover metadata and registered block fields; missing, extra and duplicate outputs refuse", async () => {
     const { enumerateSegments, assembleTranslation } =
       await import("./translationWorkflow")
-    const block = createSampleBlock("hero-with-image")
+    const block = createSampleBlock("hero")
     const page = {
       title: "Title",
       metaTitle: "Meta",
@@ -911,15 +1100,25 @@ describe("durable translation enumeration and assembly", () => {
         segment.address.startsWith("blocks[0].primary.")
       )
     ).toBe(true)
+    // B350: the Hero picture's alt text is one plain-text segment.
+    expect(
+      segments
+        .filter((segment) => segment.address === "blocks[0].primary.image.alt")
+        .map(({ kind, text }) => ({ kind, text }))
+    ).toEqual([{ kind: "text", text: "Person standing in a creative studio" }])
     const outputs = segments.map((segment) => ({
       address: segment.address,
       text: `FR ${segment.text}`,
     }))
-    expect(await assembleTranslation(page, outputs)).toEqual(
+    const assembled = await assembleTranslation(page, outputs)
+    expect(assembled).toEqual(
       await translatePageContent(page, {
         translateText: async (text) => `FR ${text}`,
       })
     )
+    expect(
+      (assembled.blocks[0] as typeof block).primary.image.alt
+    ).toBe("FR Person standing in a creative studio")
     await expect(assembleTranslation(page, outputs.slice(1))).rejects.toThrow(
       "Missing"
     )
@@ -931,6 +1130,54 @@ describe("durable translation enumeration and assembly", () => {
     ).rejects.toThrow("Unexpected")
     await expect(
       assembleTranslation(page, [...outputs, outputs[0]!])
+    ).rejects.toThrow("Duplicate")
+  })
+  test("B350 a job started before alt translation keeps the source alt; a missing ordinary output ending in .alt, extra and duplicate outputs still refuse", async () => {
+    const { enumerateSegments, assembleTranslation } =
+      await import("./translationWorkflow")
+    const block = createSampleBlock("hero")
+    const altAddress = "blocks[0].primary.image.alt"
+    const page = {
+      title: "Title",
+      blocks: [block],
+      translatables: [
+        { path: "image.alt", kind: "text" as const, value: "Plain field" },
+      ],
+    }
+    const segments = await enumerateSegments(page)
+    expect(segments.map((segment) => segment.address)).toEqual(
+      expect.arrayContaining([altAddress, "translatables[0].image.alt"])
+    )
+    const outputs = segments.map((segment) => ({
+      address: segment.address,
+      text: `FR ${segment.text}`,
+    }))
+    // A job started before this change has no unit for the picture's alt.
+    const preChange = outputs.filter((output) => output.address !== altAddress)
+    const assembled = await assembleTranslation(page, preChange)
+    const hero = assembled.blocks[0] as typeof block
+    expect(hero.primary.image).toEqual(block.primary.image)
+    expect(hero.primary.eyebrow).toBe(`FR ${block.primary.eyebrow}`)
+    expect(assembled.translatables[0]!.value).toBe("FR Plain field")
+    await expect(
+      assembleTranslation(
+        page,
+        preChange.filter(
+          (output) => output.address !== "translatables[0].image.alt"
+        )
+      )
+    ).rejects.toThrow("Missing")
+    await expect(
+      assembleTranslation(page, [
+        ...preChange,
+        { address: "extra", text: "extra" },
+      ])
+    ).rejects.toThrow("Unexpected")
+    await expect(
+      assembleTranslation(page, [
+        ...outputs,
+        outputs.find((output) => output.address === altAddress)!,
+      ])
     ).rejects.toThrow("Duplicate")
   })
   test("supported segment/text/rich-text limits refuse before jobs or provider calls", async () => {

@@ -107,6 +107,8 @@ const ALLOWED_AI_EDGES: ReadonlyMap<string, string> = new Map([
   ["components/admin/ai-settings-screen.tsx -> lib/ai/task-profiles.ts", "Settings shares the pure task-to-assistant routing vocabulary and default-tuple helper; the dependency guard below refuses runtime provider, SDK or server dependencies."],
   ["components/admin/contributions/ai-settings.server.ts -> lib/ai/task-profiles.ts", "Block creator readiness shares Settings' pure saved-tuple admission; the dependency guard below refuses runtime provider, SDK or server dependencies."],
   ["components/admin/ai-settings-screen.tsx -> lib/ai/default-model.ts", "Pure ranking of the provider's listed models for the Settings fill; no SDK, server or Convex code, enforced by the dependency guard below."],
+  ["components/admin/ai-settings-screen.tsx -> lib/ai/default-offers.ts", "Reset reads pure EN/FR offered text; erased type imports only, enforced by the dependency guard below. Runtime execution never imports these offers."],
+  ["components/admin/ai-settings-screen.tsx -> lib/ai/saved-values.ts", "Pure absent-versus-saved value selection, including deliberate empties; no runtime imports, enforced below."],
 
   [
     "app/(core)/admin/(authenticated)/help-ai-chat.ts -> app/(core)/admin/(authenticated)/help-ai-actions.ts",
@@ -761,7 +763,9 @@ describe("all-off admin runtime graph", () => {
     // Settings may share routing vocabulary and pure model ranking, but none
     // of these modules may grow a runtime provider, SDK, server or Convex dependency.
     for (const [path, expected] of [
-      ["lib/ai/task-profiles.ts", ["./execution-contract"]],
+      ["lib/ai/task-profiles.ts", ["./saved-values", "./execution-contract"]],
+      ["lib/ai/default-offers.ts", []],
+      ["lib/ai/saved-values.ts", []],
       ["lib/ai/default-model.ts", ["./execution-contract", "./model-list-search"]],
       ["lib/ai/model-list-search.ts", []],
       ["lib/ai/execution-contract.ts", []],
@@ -772,10 +776,15 @@ describe("all-off admin runtime graph", () => {
     const settings = "components/admin/ai-settings-screen.tsx:28 -> lib/ai/task-profiles.ts"
     const settingsServer = "components/admin/contributions/ai-settings.server.ts:1 -> lib/ai/task-profiles.ts"
     const defaultModel = "components/admin/ai-settings-screen.tsx:30 -> lib/ai/default-model.ts"
-    expect(unallowedEdges([settings, settingsServer, defaultModel])).toEqual([])
+    const offers = "components/admin/ai-settings-screen.tsx:19 -> lib/ai/default-offers.ts"
+    const savedValues = "components/admin/ai-settings-screen.tsx:20 -> lib/ai/saved-values.ts"
+    expect(unallowedEdges([settings, settingsServer, defaultModel, offers, savedValues])).toEqual([])
     const siblings = [
       "components/admin/new-page-form.tsx:1 -> lib/ai/task-profiles.ts",
       "components/admin/new-page-form.tsx:1 -> lib/ai/default-model.ts",
+      "components/admin/new-page-form.tsx:1 -> lib/ai/default-offers.ts",
+      "components/admin/contributions/ai-settings.server.ts:1 -> lib/ai/default-offers.ts",
+      "components/admin/new-page-form.tsx:1 -> lib/ai/saved-values.ts",
       "components/admin/new-page-form.tsx:1 -> scripts/lib/dev-ai-connections.ts",
       "components/admin/contributions/ai-writing.ts:1 -> scripts/lib/local-tool-models.ts",
       "components/admin/contributions/ai-writing.ts:1 -> scripts/lib/dev-ai-selection.ts",

@@ -53,7 +53,7 @@ describe("F03a owner operation access", () => {
     expect(catalog).toEqual(await readBlockPresentationCatalog())
     expect(
       catalog.entries
-        .filter((entry) => entry.type === "hero-with-image")
+        .filter((entry) => entry.type === "hero")
         .map((entry) => entry.id)
     ).toEqual(["default"])
   })

@@ -14,7 +14,6 @@ const read = (path: string) => readFileSync(`${ROOT}/${path}`, "utf8")
 // convex/search.boundaries.test.ts, which ships only with Search.
 const REGISTERED_PUBLIC_READERS = [
   ["convex/cms/pages.ts", "getPublicPageById"],
-  ["convex/cms/pages.ts", "getPublicByline"],
   ["convex/cms/pages.ts", "getSitemapIndex"],
   ["convex/cms/pages.ts", "getSitemapChild"],
   ["convex/cms/pages.ts", "getLocalizedPathsByIds"],

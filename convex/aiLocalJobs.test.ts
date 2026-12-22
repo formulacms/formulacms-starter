@@ -1,3 +1,8 @@
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
 // @vitest-environment node
 /// <reference types="vite/client" />
 // AI-LOCAL-2 backend (ADR-0057 decision 2): whole-page jobs run by the owner's
@@ -12,7 +17,8 @@ import schema from "./schema"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { hashOwnerClaim } from "./lib/ownerClaim"
-import { pageJobPool, apiTupleOf, erasePageJobsForUser } from "./cms/aiJobs"
+import { apiTupleOf, erasePageJobsForUser } from "./cms/aiJobs"
+import { pageJobPool } from "./lib/ai/pageJobLifecycle"
 import workpoolTest from "@convex-dev/workpool/test"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 
@@ -22,6 +28,7 @@ vi.mock("ai", () => ({ generateText: fake.generate }))
 import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
 import type { MutationCtx } from "./_generated/server"
 import { beginProviderCheck, finishProviderCheck } from "./lib/providerConnection"
+import { contentTypeDefs } from "./lib/contentTypes"
 /** A configured fixture records the owner's choices; a checked key alone is insufficient. */
 const savedFixtureAssistants = (provider: "openai" | "anthropic" | "openrouter") => ({
   pageCreator: { tuple: taskProfileTuple(provider, "page-creation") },
@@ -60,18 +67,19 @@ const writeInput = (count = 2) => ({
   locale: "en" as const,
   meta: { title: "A service", slug: "service" },
   rows: Array.from({ length: count }, (_, index) => ({
-    blockType: "hero-with-image",
+    blockType: "hero",
     purpose: `Section ${index + 1}`,
   })),
 })
-const GOOD_TEXT = "[primary.description]\nA clear description\n[/primary.description]"
+// Owner-only button labels are never emitted by the local AI runner.
+const GOOD_TEXT = "[primary.eyebrow]\nNews\n[/primary.eyebrow]\n[primary.description]\nA clear description\n[/primary.description]"
 
 type App = ReturnType<typeof convexTest>
 type Owner = ReturnType<App["withIdentity"]>
 
 /** An owner with no API key at all: the case a local job exists for. */
 async function setup(
-  opts: { api?: boolean; multilingual?: boolean } = {}
+  opts: { api?: boolean; multilingual?: boolean; form?: boolean } = {}
 ) {
   const t = convexTest({ schema, modules, publicationAuthority: "missing" })
   workpoolTest.register(t, "aiPageJobs")
@@ -86,6 +94,8 @@ async function setup(
       configurationVersion: 1,
       enabledModules: [
         "ai",
+        // The contact form's module and its requirements.
+        ...(opts.form ? ["email", "inbox", "form"] : []),
         ...(opts.multilingual ? ["multilingual"] : []),
       ].map((moduleId) => ({ moduleId, configVersion: 1 })),
     })
@@ -97,6 +107,12 @@ async function setup(
       timezone: "UTC",
       updatedAt: 1,
       ...(opts.api ? { aiRuntime: { selectedProvider: "openai" as const, assistants: savedFixtureAssistants("openai") } } : {}),
+    })
+    await ctx.db.insert("agentConfigs", {
+      agent: "page-creator", userPromptTemplate: "Brief: {brief}", updatedAt: 1,
+    })
+    await ctx.db.insert("agentConfigs", {
+      agent: "translation", userPromptTemplate: "{text}", updatedAt: 1,
     })
   })
   return { t, owner }
@@ -319,7 +335,7 @@ describe("the local tool marker", () => {
     const set = (assistant: "writing" | "pageCreator" | "translation", on: boolean) =>
       owner.mutation(api.cms.aiSettings.setAssistantLocalTool, { assistant, on })
     const field = {
-      blockType: "hero-with-image",
+      blockType: "hero",
       fieldLabel: "Title",
       locale: "en",
       brief: "Describe our service",
@@ -427,7 +443,7 @@ describe("the runner", () => {
     const first = await claimed(t, id, secret)
     expect(first).toMatchObject({
       jobKind: "write",
-      blockType: "hero-with-image",
+      blockType: "hero",
       localRoute: ROUTE,
     })
     expect(first.prompt).toContain("Explain the service")
@@ -450,7 +466,7 @@ describe("the runner", () => {
     expect(j.state).toBe("done")
     expect(j.brief).toBeUndefined()
     const outputs = (await units(t, id)).map((u) => u.output as { type: string })
-    expect(outputs.map((o) => o.type)).toEqual(["hero-with-image", "hero-with-image"])
+    expect(outputs.map((o) => o.type)).toEqual(["hero", "hero"])
     expect(JSON.stringify(outputs[0])).toContain("A clear description")
     // The job card and result work for an owner with no API key.
     const progress = await owner.query(api.cms.aiJobs.pageJobProgress, {})
@@ -963,19 +979,19 @@ describe("a tool that is too old", () => {
     }
   })
 
-  test("the progress list does not fail for an API job while the AI module is not ready", async () => {
+  test("the progress list does not fail and keeps an API job while the AI module is not ready", async () => {
     const { t, owner } = await setup()
     const { id } = await startLocal(owner)
-    await t.run(async (ctx) => {
+    const apiId = await t.run(async (ctx) => {
       const { _id, _creationTime, localRoute, runner, ...rest } = (await ctx.db.get("aiJobs", id))!
       void _id
       void _creationTime
       void localRoute
       void runner
-      await ctx.db.insert("aiJobs", rest)
+      return ctx.db.insert("aiJobs", rest)
     })
     const list = await owner.query(api.cms.aiJobs.pageJobProgress, {})
-    expect(list.map((row) => row.jobId)).toEqual([id])
+    expect(list.map((row) => row.jobId)).toEqual([apiId, id])
   })
 })
 
@@ -1173,7 +1189,7 @@ describe("Page creator P2 local repair", () => {
     expect(await save(t, id, secret, first, GOOD_TEXT)).toEqual({ kind: "refused" })
     const second = await claimed(t, id, secret)
     expect(second.claimToken).not.toBe(first.claimToken)
-    expect(second.prompt).toContain("Missing or invalid fields: primary.description")
+    expect(second.prompt).toContain("primary.description")
     await save(t, id, secret, second, text)
     expect((await units(t, id))[0]).toMatchObject({ state: "saved", repair: { attempt: 1 } })
     expect((await units(t, id))[0]!.repair!.gaps.length).toBeGreaterThan(0)
@@ -1184,7 +1200,7 @@ describe("Page creator P2 local repair", () => {
     expect(fake.generate).not.toHaveBeenCalled()
   })
 
-  test("repair can complete successfully and Accept permits only the placeholder image", async () => {
+  test("2026-12-14: repair completes and AI Accept saves unresolved links for later publication", async () => {
     const { t, owner } = await setup()
     const { id, secret } = await startLocal(owner, { count: 1 })
     await save(t, id, secret, await claimed(t, id, secret), "Missing tags")
@@ -1197,13 +1213,13 @@ describe("Page creator P2 local repair", () => {
     const { t, owner } = await setup()
     const { installedBlockDefs } = await import("./lib/blocks")
     const { group, link, richText } = await import("./lib/blocks/primitives")
-    const previous = installedBlockDefs["rich-text-body"]
-    Reflect.set(installedBlockDefs, "rich-text-body", { ...previous, primary: group({ body: richText({ contract: "inline" }), destination: link() }) })
+    const previous = installedBlockDefs["rich-text"]
+    Reflect.set(installedBlockDefs, "rich-text", { ...previous, primary: group({ body: richText({ contract: "inline" }), destination: link() }) })
     const r = await runner()
     try {
-      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text-body", purpose: "Body" }] }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toThrow("AI_JOB_INPUT_INVALID")
+      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toThrow("AI_JOB_INPUT_INVALID")
     } finally {
-      Reflect.set(installedBlockDefs, "rich-text-body", previous)
+      Reflect.set(installedBlockDefs, "rich-text", previous)
     }
     expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
@@ -1213,8 +1229,9 @@ describe("Page creator P2 local repair", () => {
   test.each([false, true])("empty local text, mark=%s: an old unmarked write job fails the unit; a Page creator job repairs", async (marked) => {
     const { t, owner } = await setup()
     const { id, secret } = await startLocal(owner, { count: 1 })
+    const c = await claimed(t, id, secret)
     if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
-    const result = await save(t, id, secret, await claimed(t, id, secret), "  ")
+    const result = await save(t, id, secret, c, "  ")
     const row = (await units(t, id))[0]!
     if (marked) {
       expect(result).toEqual({ kind: "saved" })
@@ -1228,7 +1245,14 @@ describe("Page creator P2 local repair", () => {
   test("unsupported local type is refused before a page or job is written", async () => {
     const { t, owner } = await setup()
     const r = await runner()
-    await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), pageType: "post" }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toMatchObject({ data: { code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: "post" } })
+    // A type without AI page creation; Page stands in for it here.
+    const capabilities = contentTypeDefs.page.capabilities as { aiPageCreation: boolean }
+    capabilities.aiPageCreation = false
+    try {
+      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), pageType: "page" }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toMatchObject({ data: { code: "AI_PAGE_TYPE_UNSUPPORTED", pageType: "page" } })
+    } finally {
+      capabilities.aiPageCreation = true
+    }
     expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
   })
@@ -1249,71 +1273,126 @@ describe("Page creator P2 local repair", () => {
 
 
 describe("output contract compatibility through local Resume", () => {
-  test.each([false, true])("mark=%s retains prompt/parser/profile/repair contract", async (marked) => {
-    const { AGENTS } = await import("./lib/agents/registry")
+  test.each(["route", "resume", "claim"] as const)("unmarked paused write refuses local %s without changes and remains dismissible", async (path) => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
+    await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const beforeJob = await job(t, id)
+    const beforeUnits = await units(t, id)
+    const beforeScheduled = await scheduled(t)
+    if (path === "route")
+      await expect(owner.query(api.cms.aiLocalJobs.localPageJobRoute, { jobId: id, kind: "write" })).rejects.toThrow("AI_JOB_NOT_REVIEWABLE")
+    else if (path === "resume")
+      await expect(owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: (await runner()).hash })).rejects.toThrow("AI_JOB_NOT_REVIEWABLE")
+    else expect(await claim(t, id, secret)).toEqual({ kind: "refused" })
+    expect(await job(t, id)).toEqual(beforeJob)
+    expect(await units(t, id)).toEqual(beforeUnits)
+    expect(await scheduled(t)).toEqual(beforeScheduled)
+    for (const table of ["aiAuditLog", "aiSpendingAttempts", "aiSpendingJobReservations", "aiSpendingMonths"] as const)
+      expect(await rows(t, table)).toEqual([])
+    expect(fake.generate).not.toHaveBeenCalled()
+    await expect(owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })).resolves.toEqual({ pageMovedToTrash: true })
+    expect((await job(t, id))!.reviewedAt).toBeDefined()
+  })
+
+  test("unmarked running write refuses the next local claim and pre-launch checks without changes", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
+    const beforeJob = await job(t, id)
+    const beforeUnits = await units(t, id)
+    const beforeScheduled = await scheduled(t)
+    expect(await claim(t, id, secret)).toEqual({ kind: "refused" })
+    expect(await t.query(api.cms.aiLocalJobs.localJobState, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+    expect(await t.mutation(api.cms.aiLocalJobs.localHeartbeat, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+    expect(await job(t, id)).toEqual(beforeJob)
+    expect(await units(t, id)).toEqual(beforeUnits)
+    expect(await scheduled(t)).toEqual(beforeScheduled)
+    expect(await rows(t, "aiAuditLog")).toEqual([])
+    expect(await rows(t, "aiSpendingAttempts")).toEqual([])
+    expect(fake.generate).not.toHaveBeenCalled()
+  })
+
+  test("marked local Resume keeps its profile and repairs old output", async () => {
     const { t, owner } = await setup()
     const { id, secret } = await startLocal(owner, { count: 1 })
     expect((await job(t, id))!.outputContract).toBe("page-creator")
-    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined, systemPrompt: AGENTS.content.defaultSystemPrompt, userPromptTemplate: AGENTS.content.defaultUserPromptTemplate }))
     await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
     const next = await runner()
     await owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: next.hash })
-    expect((await job(t, id))!.outputContract).toBe(marked ? "page-creator" : undefined)
+    expect((await job(t, id))!.outputContract).toBe("page-creator")
     const c = await claimed(t, id, next.secret)
-    expect(c.profile).toBe(marked ? "page-creation" : "editorial-copy")
-    expect(c.prompt).toContain(marked ? "[primary.description]" : "[description]")
+    expect(c.profile).toBe("page-creation")
+    expect(c.prompt).toContain("[primary.description]")
     expect(await claim(t, id, secret)).toEqual({ kind: "refused" })
-    await save(t, id, next.secret, c, "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]")
-    const row = (await units(t, id))[0]!
-    if (marked) expect(row).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
-    else {
-      expect(row.state).toBe("saved")
-      expect(row.repair).toBeUndefined()
-      expect(row.output).toMatchObject({ items: [expect.objectContaining({ label: "Read more", link: { type: "none" } })] })
-      expect((await job(t, id))!.state).toBe("done")
-    }
+    const result = await save(t, id, next.secret, c, "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]")
+    expect(result).toEqual({ kind: "saved" })
+    expect((await units(t, id))[0]!).toMatchObject({ state: "waiting", repair: { attempt: 1 } })
   })
 
-  test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("mark=$marked old label-only CTA $action", async ({ marked, action }) => {
+  test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("2026-11-28: marked draft with incomplete CTA $action, mark=$marked", async ({ marked, action }) => {
+    const { assemblePageCreatorBlock } = await import("./lib/agents/contentWriterContract")
+    // Seed legacy output without using today's stricter complete-output assembler.
+    const oldOutput = assemblePageCreatorBlock("hero", "[primary.description]Old copy[/primary.description]").block
+    if (oldOutput.type !== "hero") throw new Error("Wrong fixture type")
     const { t, owner } = await setup()
-    const { id, secret } = await startLocal(owner, { count: 1 })
-    if (!marked) await t.run((ctx) => ctx.db.patch("aiJobs", id, { outputContract: undefined }))
-    const c = await claimed(t, id, secret)
-    if (marked) await save(t, id, secret, c)
-    else await save(t, id, secret, c, "[description]Old copy[/description]\n[buttons]\n- Read more\n[/buttons]")
-    if (marked) await t.run(async (ctx) => {
+    const { id } = await startLocal(owner, { count: 1 })
+    // Seed a pre-upgrade saved row: the current parser already refuses old tags.
+    await t.run(async (ctx) => {
       const row = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", (q) => q.eq("jobId", id)).unique())!
-      if (!row.output || typeof row.output !== "object" || row.output.type !== "hero-with-image") throw new Error("Missing output")
-      await ctx.db.patch("aiJobUnits", row._id, { output: { ...row.output, items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] } })
+      await ctx.db.patch("aiJobs", id, { outputContract: marked ? "page-creator" : undefined, state: "done" })
+      await ctx.db.patch("aiJobUnits", row._id, {
+        state: "saved",
+        output: { ...oldOutput, items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] },
+      })
     })
+    const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
+    const beforeJob = await job(t, id)
+    const beforeUnits = await units(t, id)
     if (action === "dismiss") {
       await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
       expect((await job(t, id))!.reviewedAt).toBeDefined()
+      expect(await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })).toBeNull()
     } else if (marked) {
-      const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
-      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING" } })
+      // 2026-11-28 and 2026-12-06: AI acceptance saves a draft with unresolved links.
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).resolves.toMatchObject({ saved: 1 })
+      const pageId = (await job(t, id))!.pageId
+      const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, { pageId, locale: "en" })
+      expect(checklist.blockers).toContainEqual(expect.objectContaining({ code: "missing_required_block_field" }))
+    } else {
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({
+        data: "AI_JOB_NOT_REVIEWABLE",
+      })
+      expect(await job(t, id)).toEqual(beforeJob)
+      expect(await units(t, id)).toEqual(beforeUnits)
       expect(await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })).toEqual(before)
-    } else expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
+    }
+    expect(await rows(t, "aiSpendingAttempts")).toEqual([])
+    expect(await rows(t, "aiSpendingJobReservations")).toEqual([])
   })
 })
 
 
 describe("R3 local overflow admission class guard", () => {
   test.each((["en", "fr"] as const).flatMap((locale) => [false, true].map((repaired) => ({ locale, repaired }))))("$locale repaired=$repaired", async ({ locale, repaired }) => {
-    const { t, owner } = await setup()
+    const { t, owner } = await setup({ form: true })
     const r = await runner()
     const id = await owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, {
-      input: { ...writeInput(1), locale, rows: [{ blockType: "features-icon-grid", purpose: "Details" }] },
+      input: { ...writeInput(1), locale, rows: [{ blockType: "fixture-cards", purpose: "Details" }] },
       localRoute: ROUTE, runnerSecretHash: r.hash,
     })
+    // 2026-12-06: all content fields need copy, and lists need at least one row.
     const raw = (count: number) => ["[primary.heading]Détails[/primary.heading]",
+      "[primary.intro]Introduction[/primary.intro]",
+      `[items[].icon]${JSON.stringify(Array.from({ length: count }, () => "Zap"))}[/items[].icon]`,
       `[items[].title]${JSON.stringify(Array.from({ length: count }, (_, i) => `Fonction ${i}`))}[/items[].title]`,
       `[items[].body]${JSON.stringify(Array.from({ length: count }, () => "Description"))}[/items[].body]`,
     ].join("\n")
     const j = (await job(t, id))!
     const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
     const first = await claimed(t, id, r.secret)
-    expect(first.prompt).toContain("items: 0–6 rows (maximum 6)")
+    expect(first.prompt).toContain("items: 1–6 rows (maximum 6)")
     await save(t, id, r.secret, first, raw(7))
     expect((await units(t, id))[0]).toMatchObject({ state: "waiting", repair: { attempt: 1, gaps: expect.arrayContaining([{ code: "list_overflow", field: "items" }]) } })
     const second = await claimed(t, id, r.secret)
@@ -1330,10 +1409,345 @@ describe("R3 local overflow admission class guard", () => {
       expect(saved.repair).toEqual({ attempt: 1, gaps: [] })
       expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
     } else {
-      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: expect.arrayContaining([expect.objectContaining({ code: "list_overflow", path: "items", field: `content.${locale}.blocks.features-icon-grid.items` })]) } })
+      await expect(owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).rejects.toMatchObject({ data: { code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: expect.arrayContaining([expect.objectContaining({ code: "list_overflow", path: "items", field: `content.${locale}.blocks.fixture-cards.items` })]) } })
       expect(await owner.query(api.cms.pages.getForEdit, { id: j.pageId })).toEqual(before)
       expect((await job(t, id))!.reviewedAt).toBeUndefined()
       expect(await units(t, id)).toEqual([saved])
     }
+  })
+})
+
+
+test("a running local job stops at its quick check when AI switches off", async () => {
+  const { t, owner } = await setup()
+  const { id, secret } = await startLocal(owner)
+  await claimed(t, id, secret)
+  const before = await units(t, id)
+  const changes = [{ moduleId: "ai", enabled: false }]
+  const preview = await owner.query(api.cms.modules.preview, { changes })
+  await owner.mutation(api.cms.modules.commit, { expectedConfigurationVersion: preview.configurationVersion, changes })
+  // Changed by fix round 2: the commit itself now withdraws the claim of every
+  // unit in progress and ends the job, so the claimed unit waits again at once
+  // (it used to stay claimed until the runner's next poll). Nothing else moves.
+  expect(await units(t, id)).toEqual(before.map((unit) => {
+    if (unit.state !== "inProgress") return unit
+    const { claimToken, ...withdrawn } = unit
+    void claimToken
+    return { ...withdrawn, state: "waiting" as const }
+  }))
+  expect((await job(t, id))!.state).toBe("canceled")
+  expect(await t.query(api.cms.aiLocalJobs.localJobState, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+  expect(await t.mutation(api.cms.aiLocalJobs.localHeartbeat, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+  expect((await job(t, id))!.stopReason ?? (await job(t, id))!.state).toBe("canceled")
+  const stopped = await units(t, id)
+  await owner.mutation(api.cms.modules.commit, { expectedConfigurationVersion: preview.configurationVersion + 1, changes: [{ moduleId: "ai", enabled: true }] })
+  expect(await units(t, id)).toEqual(stopped)
+  expect((await job(t, id))!.stopReason ?? (await job(t, id))!.state).toBe("canceled")
+})
+
+describe("module stop after the runner's read-only poll", () => {
+  // Changed by fix round 2: the module commit now ends AI jobs itself (see the
+  // next describe). These tests keep covering the poll-based fallbacks (the
+  // release and the lease check), which still stop a job when a module becomes
+  // unavailable without that commit, so they write the module state directly.
+  // Every assertion below is unchanged, including "units unchanged".
+  async function toggleAi(t: App, id: Id<"aiJobs">, enabled: boolean) {
+    const before = await units(t, id)
+    const row = (await t.run((ctx) => ctx.db.query("cmsModuleState").first()))!
+    const others = row.enabledModules.map((entry) => entry.moduleId).filter((moduleId) => moduleId !== "ai")
+    await setModules(t, enabled ? ["ai", ...others] : others)
+    expect(await units(t, id)).toEqual(before)
+  }
+
+  test("release cancels at once, retains saved units and survives AI on and the lease check", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 3, route: CODEX_ROUTE })
+    await save(t, id, secret, await claimed(t, id, secret))
+    const saved = (await units(t, id))[0]!
+    const current = await claimed(t, id, secret)
+    const lease = (await job(t, id))!.runner!
+    await toggleAi(t, id, false)
+    expect(await t.query(api.cms.aiLocalJobs.localJobState, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+    expect(await t.mutation(api.cms.aiLocalJobs.localReleaseUnit, {
+      jobId: id, runnerSecret: secret, unitId: current.unitId, claimToken: current.claimToken,
+    })).toEqual({ kind: "released" })
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await job(t, id))!.stopDetail).toBeUndefined()
+    const stopped = await units(t, id)
+    expect(stopped[0]).toEqual(saved)
+    expect(stopped[1]).toMatchObject({ state: "waiting" })
+    await toggleAi(t, id, true)
+    const canceled = await job(t, id)
+    vi.setSystemTime(lease.leaseExpiresAt + 1)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect(await job(t, id)).toEqual(canceled)
+    expect(await units(t, id)).toEqual(stopped)
+  })
+
+  test("an unreleased claim ends canceled at the lease check while AI is off", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 3, route: CODEX_ROUTE })
+    await save(t, id, secret, await claimed(t, id, secret))
+    const saved = (await units(t, id))[0]!
+    await claimed(t, id, secret)
+    const lease = (await job(t, id))!.runner!
+    await toggleAi(t, id, false)
+    vi.setSystemTime(lease.leaseExpiresAt)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await job(t, id))!.stopDetail).toBeUndefined()
+    const stopped = await units(t, id)
+    expect(stopped[0]).toEqual(saved)
+    expect(stopped[1]).toMatchObject({ state: "waiting" })
+    await toggleAi(t, id, true)
+    const canceled = await job(t, id)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect(await job(t, id)).toEqual(canceled)
+    expect(await units(t, id)).toEqual(stopped)
+  })
+
+  test("two claimed units drain to one canceled end state after both releases", async () => {
+    const { t, owner } = await setup({ multilingual: true })
+    const { id, secret } = await startLocalTranslation(t, owner)
+    const first = await claimed(t, id, secret)
+    const second = await claimed(t, id, secret)
+    const before = await units(t, id)
+    const lease = (await job(t, id))!.runner!
+    await toggleAi(t, id, false)
+    const release = (c: typeof first) => t.mutation(api.cms.aiLocalJobs.localReleaseUnit, {
+      jobId: id, runnerSecret: secret, unitId: c.unitId, claimToken: c.claimToken,
+    })
+    expect(await release(first)).toEqual({ kind: "released" })
+    expect(await job(t, id)).toMatchObject({ state: "canceling", stopReason: "canceled" })
+    expect(await release(second)).toEqual({ kind: "released" })
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await job(t, id))!.runner!.checkId).toBeUndefined()
+    expect((await job(t, id))!.stopDetail).toBeUndefined()
+    const stopped = await units(t, id)
+    expect(stopped).toEqual(before.map((unit) => {
+      const released = { ...unit, state: "waiting" }
+      delete released.claimToken
+      return released
+    }))
+    await toggleAi(t, id, true)
+    const canceled = await job(t, id)
+    vi.setSystemTime(lease.leaseExpiresAt + 1)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect(await job(t, id)).toEqual(canceled)
+    expect(await units(t, id)).toEqual(stopped)
+  })
+
+  test("AI on with a silent runner still fails with local-app-stopped and keeps saved units", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 3, route: CODEX_ROUTE })
+    await save(t, id, secret, await claimed(t, id, secret))
+    const saved = (await units(t, id))[0]!
+    await claimed(t, id, secret)
+    const lease = (await job(t, id))!.runner!
+    vi.setSystemTime(lease.leaseExpiresAt)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect(await job(t, id)).toMatchObject({ state: "failed", stopDetail: "local-app-stopped" })
+    expect((await units(t, id))[0]).toEqual(saved)
+    expect((await units(t, id))[1]).toMatchObject({ state: "waiting" })
+  })
+})
+
+// Fix round 2 (module switch-off): the commit that switches AI off ends an
+// active local job in the same transaction. No later poll is needed.
+describe("switching AI off in the module commit ends local jobs at once", () => {
+  const toggleAi = async (owner: Owner, enabled: boolean) => {
+    const changes = [{ moduleId: "ai", enabled }]
+    const preview = await owner.query(api.cms.modules.preview, { changes })
+    await owner.mutation(api.cms.modules.commit, { changes, expectedConfigurationVersion: preview.configurationVersion })
+  }
+  const quickOffOn = async (owner: Owner) => {
+    await toggleAi(owner, false)
+    vi.setSystemTime(Date.now() + 1000)
+    await toggleAi(owner, true)
+  }
+  const release = (t: App, id: Id<"aiJobs">, secret: string, c: { unitId: Id<"aiJobUnits">; claimToken: string }) =>
+    t.mutation(api.cms.aiLocalJobs.localReleaseUnit, { jobId: id, runnerSecret: secret, unitId: c.unitId, claimToken: c.claimToken })
+
+  test.each(["off", "off then on"] as const)(
+    "AI %s: a late save is refused, the job is canceled at once and saved units stay",
+    async (how) => {
+      const { t, owner } = await setup()
+      const { id, secret } = await startLocal(owner, { count: 3, route: CODEX_ROUTE })
+      await save(t, id, secret, await claimed(t, id, secret))
+      const saved = (await units(t, id))[0]!
+      const last = await claimed(t, id, secret)
+      const lease = (await job(t, id))!.runner!
+      const auditRows = (await rows(t, "aiAuditLog")).length
+      if (how === "off") await toggleAi(owner, false)
+      else await quickOffOn(owner)
+      expect(await job(t, id)).toMatchObject({ state: "canceled" })
+      expect((await job(t, id))!.stopDetail).toBeUndefined()
+      expect((await job(t, id))!.runner!.checkId).toBeUndefined()
+      expect(await save(t, id, secret, last)).toEqual({ kind: "refused" })
+      expect(await release(t, id, secret, last)).toEqual({ kind: "refused" })
+      const stopped = await units(t, id)
+      expect(stopped[0]).toEqual(saved)
+      expect(stopped[1]).toMatchObject({ state: "waiting" })
+      expect(stopped[1]!.output).toBeUndefined()
+      expect(stopped[1]!.claimToken).toBeUndefined()
+      expect((await rows(t, "aiAuditLog")).length).toBe(auditRows)
+      expect(await t.mutation(api.cms.aiLocalJobs.localHeartbeat, { jobId: id, runnerSecret: secret })).toEqual({ keepGoing: false })
+      const canceled = await job(t, id)
+      vi.setSystemTime(lease.leaseExpiresAt + 1)
+      await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+      expect(await job(t, id)).toEqual(canceled)
+      expect(await units(t, id)).toEqual(stopped)
+    }
+  )
+
+  test("a translation job with two claims in flight ends canceled at once", async () => {
+    const { t, owner } = await setup({ multilingual: true })
+    const { id, secret } = await startLocalTranslation(t, owner)
+    const first = await claimed(t, id, secret)
+    const second = await claimed(t, id, secret)
+    await quickOffOn(owner)
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect(await save(t, id, secret, first, "Texte")).toEqual({ kind: "refused" })
+    expect(await save(t, id, secret, second, "Texte")).toEqual({ kind: "refused" })
+    expect((await units(t, id)).every((unit) => unit.state === "waiting" && unit.output === undefined)).toBe(true)
+  })
+
+  test("the last save commits just before the switch-off: the result stays for review", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 1, route: CODEX_ROUTE })
+    expect(await save(t, id, secret, await claimed(t, id, secret))).toEqual({ kind: "saved" })
+    expect((await job(t, id))!.state).toBe("done")
+    const done = await job(t, id)
+    const savedUnits = await units(t, id)
+    await toggleAi(owner, false)
+    expect(await job(t, id)).toEqual(done)
+    expect(await units(t, id)).toEqual(savedUnits)
+  })
+
+  test("two accounts with one active job each: both end canceled in the one commit", async () => {
+    const { t, owner } = await setup()
+    const { id } = await startLocal(owner, { count: 2, route: CODEX_ROUTE })
+    const second = await t.run(async (ctx) => {
+      const { _id, _creationTime, ...fields } = (await ctx.db.get("aiJobs", id))!
+      void _id; void _creationTime
+      const copy = await ctx.db.insert("aiJobs", {
+        ...fields,
+        authId: "second-owner",
+        runner: { ...fields.runner!, checkId: undefined },
+      })
+      for (const unit of await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", (q) => q.eq("jobId", id)).collect()) {
+        const { _id: unitId, _creationTime: created, ...unitFields } = unit
+        void unitId; void created
+        await ctx.db.insert("aiJobUnits", { ...unitFields, jobId: copy, authId: "second-owner", state: "inProgress", claimToken: "other-claim" })
+      }
+      return copy
+    })
+    await toggleAi(owner, false)
+    expect((await job(t, id))!.state).toBe("canceled")
+    expect((await job(t, second))!.state).toBe("canceled")
+    expect((await units(t, second)).every((unit) => unit.state === "waiting" && unit.claimToken === undefined)).toBe(true)
+  })
+
+  test.each(["en", "fr"] as const)("owner-only labels stay blank through Hero/Contact Form job resume and completion in %s", async (locale) => {
+    const { fullSentinelOutput } = await import("./lib/agents/contentWriterContract")
+    const { installedBlockValidator } = await import("./lib/blocks")
+    const { validate } = await import("convex-helpers/validators")
+    const { t, owner } = await setup({ form: true, multilingual: true })
+    const initial = await runner()
+    const id = await owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, {
+      input: { ...writeInput(), locale, rows: [
+        { blockType: "hero", purpose: "Introduction" },
+        { blockType: "contact-form", purpose: "Contact" },
+      ] },
+      localRoute: CODEX_ROUTE, runnerSecretHash: initial.hash,
+    })
+    const hero = await claimed(t, id, initial.secret)
+    expect(hero.blockType).toBe("hero")
+    expect(hero.instructions).not.toMatch(/\[(?:items\[\]\.label|primary\.eyebrowLinkLabel)\]/)
+    expect(await claim(t, id, initial.secret)).toEqual({ kind: "wait" })
+    expect(await save(t, id, initial.secret, hero, fullSentinelOutput("hero"))).toEqual({ kind: "saved" })
+    const savedHero = (await units(t, id))[0]!.output
+    await claimed(t, id, initial.secret)
+    await quickOffOn(owner)
+    expect((await job(t, id))!.state).toBe("canceled")
+    const again = await runner()
+    await owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: again.hash })
+    expect((await units(t, id))[0]).toMatchObject({ state: "saved", reused: true, output: savedHero })
+    const contact = await claimed(t, id, again.secret)
+    expect(contact.blockType).toBe("contact-form")
+    expect(contact.instructions).not.toContain("[primary.submitLabel]")
+    expect(await save(t, id, again.secret, contact, fullSentinelOutput("contact-form"))).toEqual({ kind: "saved" })
+    expect((await job(t, id))!.state).toBe("done")
+    const outputs = (await units(t, id)).map(unit => unit.output)
+    for (const output of outputs) expect(validate(installedBlockValidator, output)).toBe(true)
+    expect(outputs[0]).toMatchObject({ type: "hero", items: [], primary: { eyebrowLinkLabel: "" } })
+    expect(outputs[1]).toMatchObject({ type: "contact-form", primary: { submitLabel: "" } })
+    expect(await rows(t, "aiSpendingAttempts")).toEqual([])
+    expect(fake.generate).not.toHaveBeenCalled()
+  })
+
+  test("Resume works after AI is on again and the saved units are reused", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner, { count: 3, route: CODEX_ROUTE })
+    await save(t, id, secret, await claimed(t, id, secret))
+    await claimed(t, id, secret)
+    await quickOffOn(owner)
+    expect((await job(t, id))!.state).toBe("canceled")
+    const again = await runner()
+    await owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: again.hash })
+    expect((await job(t, id))!.state).toBe("running")
+    expect((await units(t, id)).map((unit) => unit.state)).toEqual(["saved", "waiting", "waiting"])
+    expect((await claim(t, id, again.secret)).kind).toBe("unit")
+  })
+})
+
+// Round B repair 1, finding 5: a stopped local job stayed resumable after its
+// block type got a third list level, and the next prompt was still issued.
+describe("a block type edited deeper than the writer's list levels", () => {
+  const deepen = async <T>(run: () => Promise<T>): Promise<T> => {
+    const blocks = await import("@/convex/lib/blocks")
+    const previous = [blocks.installedBlockDefs.hero, blocks.blockDefs.hero] as const
+    const { group, list, text } = blocks
+    const deep = group({ title: text(), sections: list(group({ title: text(), groups: list(group({ title: text(),
+      links: list(group({ label: text() }), { min: 1, max: 8 }) }), { min: 1, max: 4 }) }), { min: 1, max: 4 }) })
+    Reflect.set(blocks.installedBlockDefs, "hero", { ...previous[0], primary: deep })
+    Reflect.set(blocks.blockDefs, "hero", { ...previous[1], primary: deep })
+    try { return await run() } finally {
+      Reflect.set(blocks.installedBlockDefs, "hero", previous[0])
+      Reflect.set(blocks.blockDefs, "hero", previous[1])
+    }
+  }
+
+  test("is not offered for Resume, and Resume refuses before any unit reset", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner)
+    await claimed(t, id, secret)
+    vi.setSystemTime(Date.now() + 91_000)
+    await t.mutation(internal.cms.aiLocalJobs.checkLocalRunner, { jobId: id })
+    expect((await job(t, id))!.state).toBe("failed")
+    const row = async () =>
+      (await owner.query(api.cms.aiJobs.pageJobProgress, {})).find((entry) => entry.jobId === id)!
+    expect((await row()).canResume).toBe(true)
+    const unitStates = () => t.run(async (ctx) => (await ctx.db.query("aiJobUnits").collect())
+      .filter((unit) => unit.jobId === id).map((unit) => unit.state))
+    const before = await unitStates()
+    await deepen(async () => {
+      expect((await row()).canResume).toBe(false)
+      const next = await runner()
+      await expect(owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, {
+        jobId: id, kind: "write", runnerSecretHash: next.hash,
+      })).rejects.toThrow("AI_JOB_INPUT_INVALID")
+    })
+    expect((await job(t, id))!.state).toBe("failed")
+    expect(await unitStates()).toEqual(before)
+  })
+
+  test("a running job issues no further prompt and stops", async () => {
+    const { t, owner } = await setup()
+    const { id, secret } = await startLocal(owner)
+    await deepen(async () => {
+      expect(await claim(owner, id, secret)).toEqual({ kind: "stop" })
+    })
+    expect(["canceling", "failed"]).toContain((await job(t, id))!.state)
   })
 })

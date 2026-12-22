@@ -177,17 +177,7 @@ function LinkGroupLinkEditor({
           rows={2}
         />
       </div>
-      {canEditStructure && (
-        <div>
-          <span className="text-sm font-medium">{t("icon")}</span>
-          <div className="mt-1">
-            <IconPicker
-              value={link.icon}
-              onChange={(icon) => onChange({ ...link, icon })}
-            />
-          </div>
-        </div>
-      )}
+      {canEditStructure && <IconPicker item={link} onChange={onChange} />}
       <MenuTargetField
         validationKey={link.id}
         value={link.target}
@@ -218,6 +208,7 @@ export function CanonicalSectionEditor({
   const fieldId = useId()
   const reorderReasonId = useId()
   const imageErrorId = `${fieldId}-image-error`
+  const detailsId = useId()
   const [expanded, setExpanded] = useErrorExpansion(
     (error) => error.sectionId === section.id,
     true
@@ -296,6 +287,8 @@ export function CanonicalSectionEditor({
           onClick={() => setExpanded((current) => !current)}
           className="shrink-0"
           aria-label={expanded ? tSection("collapse") : tSection("expand")}
+          aria-expanded={expanded}
+          aria-controls={expanded ? detailsId : undefined}
         >
           {expanded ? (
             <ChevronDown className="size-3.5 text-muted-foreground" />
@@ -335,7 +328,7 @@ export function CanonicalSectionEditor({
         <MenuReorderReason id={reorderReasonId} isFirst={isFirst} isLast={isLast} />
       )}
       {expanded && (
-        <div className="space-y-4 border-t p-3">
+        <div id={detailsId} className="space-y-4 border-t p-3">
           {canEditStructure && (
             <div>
               <label

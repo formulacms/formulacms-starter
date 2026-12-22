@@ -176,6 +176,10 @@ export function BlockLifecyclePanel({
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler 1.0 cannot lower try/finally here; the finalizer is required to clear pending state on every outcome.
     try {
       const result = await renameBlockAction({ type, label: nextLabel })
+      if ("status" in result) {
+        toast.error(`${t("admission.rename")} ${t(`admission.${result.cause}`)}`)
+        return
+      }
       toast.success(t("lifecycle.renamed", { label: result.label }))
       router.refresh()
     } catch (error) {
@@ -303,9 +307,9 @@ export function BlockLifecyclePanel({
 
               {summary.pages.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="text-sm font-medium">
+                  <h2 className="text-sm font-medium">
                     {t("lifecycle.usage")}
-                  </h3>
+                  </h2>
                   <ul className="space-y-2">
                     {summary.pages.map((page) => (
                       <li key={page.pageId}>

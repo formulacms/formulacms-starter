@@ -1,3 +1,9 @@
+import { fixtureAsBlock, asFixtureCards, fixtureCardsType } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
+import { readFileSync } from "node:fs"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile, createInstalledDefaultBlock } from "@/test-utils/block-profile"
 import * as legacyParser from "@/lib/rich-text/legacy-html"
@@ -27,7 +33,7 @@ import type { Locale } from "@/lib/i18n/config"
 import type { RecoveryBase } from "../lib/publication-base"
 
 import { AdminI18nProvider } from "@/test-utils/admin-i18n"
-import { staleSaveMessage, type Page } from "../lib/types"
+import { refreshedPublishMessage, staleSaveMessage, type Page } from "../lib/types"
 import {
   readRecoveryDraft,
   writeRecoveryDraft,
@@ -84,7 +90,6 @@ function makePage(overrides: Partial<Page> = {}): Page {
         blocks: [],
       },
     },
-    tags: [],
     createdBy: "user_1",
     ...overrides,
   } as Page
@@ -96,8 +101,6 @@ function makeDraft(overrides: Partial<PageSaveDraft> = {}): PageSaveDraft {
     slug: "home",
     pageType: "page",
     parentId: "",
-    authorIds: [],
-    tags: [],
     metaTitle: "",
     metaDescription: "",
     blocks: [],
@@ -152,6 +155,8 @@ function renderSaveHook({
   retainedSharedDraft = undefined as RetainedSharedPageSaveDraft | undefined,
   hasLiveLocaleBuffer = undefined as ((locale: Locale) => boolean) | undefined,
   getSavedRecoveryBase = undefined as (() => RecoveryBase | null) | undefined,
+  refuseAddress = undefined as ((slug: string) => boolean | Promise<boolean>) | undefined,
+  onAddressAllocated = undefined as ((slug: string, wanted: string) => void) | undefined,
 } = {}) {
   let savedSlugByLocale: Record<string, string> = { en: page.slug }
   const confirmPrePublishReadiness = vi.fn(async () => true)
@@ -184,6 +189,8 @@ function renderSaveHook({
         refuseDraft,
         recoveryDraftForFlush,
         getDraftWriteCount,
+        refuseAddress,
+        onAddressAllocated,
         onPreparedDraft,
         presentationCatalogRevision: catalogRevision,
         hasStaging,
@@ -230,6 +237,86 @@ function renderSaveHook({
     getSavedSlugByLocale: () => savedSlugByLocale,
   }
 }
+
+test("Save normalizes a newly typed identifier before persistence", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const hook = renderSaveHook()
+  hook.rerender({ draft: makeDraft({ slug: "À propos!" }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ localized: expect.objectContaining({ slug: "a-propos" }) }),
+    expect.any(Function)
+  )
+  hook.unmount()
+})
+
+test("Save keeps a typed non-Latin identifier", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const hook = renderSaveHook()
+  hook.rerender({ draft: makeDraft({ slug: "привет" }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ localized: expect.objectContaining({ slug: "привет" }) }),
+    expect.any(Function)
+  )
+  hook.unmount()
+})
+
+test("Save checks the normalized identifier before any write", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const refuseAddress = vi.fn(async (slug: string) => slug === "about-us")
+  const hook = renderSaveHook({ refuseAddress })
+  hook.rerender({ draft: makeDraft({ slug: "About Us!" }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(refuseAddress).toHaveBeenCalledWith("about-us", expect.any(Function))
+  expect(hook.saveSnapshotDraft).not.toHaveBeenCalled()
+  hook.unmount()
+})
+
+test("Save echoes normalized identifier into the visible draft", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const onAddressAllocated = vi.fn()
+  const hook = renderSaveHook({ onAddressAllocated })
+  hook.rerender({ draft: makeDraft({ slug: "About Us!" }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(onAddressAllocated).toHaveBeenCalledWith("about-us", "About Us!")
+  hook.unmount()
+})
+
+test("French can save an identifier equal to English", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const hook = renderSaveHook({
+    page: makePage({ slug: "home", localizedSlugs: { fr: "accueil" } }),
+    initialLocale: "fr",
+    initialDraft: makeDraft({ slug: "accueil" }),
+  })
+  hook.rerender({ draft: makeDraft({ slug: "home" }), locale: "fr" })
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ localized: expect.objectContaining({ locale: "fr", slug: "home" }) }),
+    expect.any(Function)
+  )
+  expect(hook.getSavedSlugByLocale().fr).toBe("home")
+  hook.unmount()
+})
+
+test("normalization back to the stored identifier echoes without a write", async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const onAddressAllocated = vi.fn()
+  const hook = renderSaveHook({ onAddressAllocated })
+  hook.rerender({ draft: makeDraft({ slug: "Home!" }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).not.toHaveBeenCalled()
+  expect(onAddressAllocated).toHaveBeenCalledWith("home", "Home!")
+  expect(hook.result.current.hasUnsaved).toBe(false)
+  hook.unmount()
+})
 
 it(
   "reports lock refusal before either writer",
@@ -1091,12 +1178,13 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     expect(reopened.result.current.recoveryDraft?.title).toBe("hidden draft")
     reopened.rerender({ draft: makeDraft({ title: "manual current work" }) })
     act(() => window.dispatchEvent(new Event("pagehide")))
-    expect(readRecoveryDraft(pageId, "en")?.title).toBe("hidden draft")
+    expect(readRecoveryDraft(pageId, "en")?.title).toBe("manual current work")
+    expect(readRecoveryDraft(pageId, "en", true)?.title).toBe("hidden draft")
     reopened.unmount()
   })
 
   it(
-    "captures the presentation revision with the draft before lock renewal", blockProfile(["hero-with-image"]),
+    "captures the presentation revision with the draft before lock renewal", blockProfile(["hero"]),
     async () => {
       const lock = deferred<boolean>()
       const saveSnapshotDraft = vi.fn<SaveSnapshotEditorDraft>(async () => ({
@@ -1109,7 +1197,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
         saveSnapshotDraft,
       })
       const block = {
-        ...createInstalledDefaultBlock("hero-with-image"),
+        ...createInstalledDefaultBlock("hero"),
         presentationIdV1: "centered",
       }
       const submitted = makeDraft({ blocks: [block] })
@@ -1137,7 +1225,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     }
   )
 
-  it("requires an explicit recovery choice before Save or clean Publish", async () => {
+  it("allows direct clean Save but requires a recovery choice before Publish", async () => {
     const recovered = {
       ...makeDraft({ title: "Recovered text" }),
       locale: "en" as const,
@@ -1146,7 +1234,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     writeRecoveryDraft(pageId, { base: null, ...recovered })
     const hook = renderSaveHook()
     await act(async () => {
-      expect(await hook.result.current.save()).toBe(false)
+      expect(await hook.result.current.save()).toBe(true)
       await hook.result.current.publish()
     })
     expect(hook.refreshEditorLock).not.toHaveBeenCalled()
@@ -1224,7 +1312,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: captured.title }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
     expect(hook.result.current.hasUnsaved).toBe(false)
   })
@@ -1413,77 +1502,6 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
       expect((draft as { seo: object }).seo).not.toHaveProperty("keywords")
     })
 
-    // Round 1 (finding 1): the pure-form arm (no block body) carries the same
-    // per-language fields; Copy -> Save -> Reload must not lose them there.
-    it("a pure-form type (testimonial) sends copied values and the card excerpt, and clears what the copied language lacks", async () => {
-      const saveSnapshotDraft = snapshotSave()
-      const hook = renderSaveHook({
-        page: makePage({
-          pageType: "testimonial",
-          content: {
-            en: {
-              title: "Home",
-              seo: { structuredData: "{\"old\":true}", keywords: ["old"] },
-              cardExcerpt: "Old excerpt",
-            },
-          },
-        } as never),
-        initialDraft: makeDraft({
-          pageType: "testimonial",
-          copiedLanguageValues: {
-            structuredData: "{\"old\":true}",
-            keywords: ["old"],
-            cardExcerpt: "Old excerpt",
-          },
-        }),
-        saveSnapshotDraft,
-        captureDraft: (draft) => draft,
-      })
-      // Copy from a language that has a different structured data and an excerpt.
-      hook.rerender({
-        draft: makeDraft({
-          pageType: "testimonial",
-          seoOgTitle: "Copied social",
-          copiedLanguageValues: {
-            structuredData: "{\"copied\":true}",
-            cardExcerpt: "Copied excerpt",
-          },
-        }),
-      })
-      await act(async () => {
-        expect(await hook.result.current.ensureSaved()).toBe(true)
-      })
-      const sent = saveSnapshotDraft.mock.calls[0][0].localized?.draft as Record<
-        string,
-        unknown
-      >
-      expect(sent.pageType).toBe("testimonial")
-      expect(sent).not.toHaveProperty("blocks")
-      expect(sent).toMatchObject({
-        seo: { structuredData: "{\"copied\":true}", ogTitle: "Copied social" },
-        cardExcerpt: "Copied excerpt",
-      })
-      // The copied language had no keywords: they are cleared, as a copy does.
-      expect(sent.seo).not.toHaveProperty("keywords")
-      // Copy from a language with neither: both are cleared on the save.
-      hook.rerender({
-        draft: makeDraft({
-          pageType: "testimonial",
-          seoOgTitle: "Copied social",
-          copiedLanguageValues: {},
-        }),
-      })
-      await act(async () => {
-        expect(await hook.result.current.ensureSaved()).toBe(true)
-      })
-      const cleared = saveSnapshotDraft.mock.calls[1][0].localized?.draft as Record<
-        string,
-        unknown
-      >
-      expect(cleared.cardExcerpt).toBe("")
-      expect(cleared.seo).not.toHaveProperty("structuredData")
-    })
-
     it("refuses a localized change before any write and stays dirty", async () => {
       const refuseDraft = vi.fn(() => true)
       const saveSnapshotDraft = snapshotSave()
@@ -1600,7 +1618,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: "Captured A" }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
     expect(hook.result.current.hasUnsaved).toBe(true)
     expect(readRecoveryDraft(pageId, "en")?.title).toBe("Newer B")
@@ -1622,7 +1641,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: captured.title }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
     expect(hook.publishPage).toHaveBeenCalledTimes(1)
   })
@@ -1758,7 +1778,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
   })
 
@@ -1983,7 +2004,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: "Draft A" }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
 
     hook.rerender({ draft: makeDraft({ title: "Draft B" }) })
@@ -2004,7 +2026,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce()
   })
 
-  it("saves localized content edits as a language draft, sets hasStaging=true, does not change the status", async () => {
+  it("saves localized content edits as a language draft, does not change the status", async () => {
     const hook = renderSaveHook()
 
     expect(hook.result.current.hasUnsaved).toBe(false)
@@ -2036,10 +2058,9 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
           blocks: [],
         },
       },
-    })
+    }, expect.any(Function))
     // A content edit never calls the status command.
     expect(hook.updatePage).not.toHaveBeenCalled()
-    expect(hook.result.current.hasStaging).toBe(true)
     expect(hook.result.current.hasUnsaved).toBe(false)
     expect(hook.result.current.isSaving).toBe(false)
     expect(hook.result.current.savedAt).toBeInstanceOf(Date)
@@ -2077,42 +2098,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
       shared: {
         parentId: "page_parent",
       },
-    })
+    }, expect.any(Function))
     expect(hook.updatePage).not.toHaveBeenCalled()
-  })
-
-  it("never sends tags when a non-post page is saved", async () => {
-    const saveSnapshotDraft = vi.fn<SaveSnapshotEditorDraft>(async () => ({
-      updatedAt: 201,
-    }))
-    const hook = renderSaveHook({ saveSnapshotDraft })
-    hook.rerender({
-      draft: makeDraft({ title: "Renamed home", tags: ["stale"] }),
-    })
-    await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
-    await act(async () => {
-      expect(await hook.result.current.save()).toBe(true)
-    })
-    expect(saveSnapshotDraft).toHaveBeenCalledOnce()
-    const patch = saveSnapshotDraft.mock.calls[0]![0]
-    expect(patch.localized).toBeDefined()
-    expect(patch).not.toHaveProperty("shared")
-  })
-
-  it("sends changed tags when a blog post is saved", async () => {
-    const hook = renderSaveHook({ page: makePage({ pageType: "post" }) })
-    hook.rerender({
-      draft: makeDraft({ pageType: "post", tags: ["topic"] }),
-    })
-    await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
-    await act(async () => {
-      expect(await hook.result.current.save()).toBe(true)
-    })
-    expect(hook.saveSnapshotDraft).toHaveBeenCalledWith(
-      expect.objectContaining({
-        shared: expect.objectContaining({ tags: ["topic"] }),
-      })
-    )
   })
 
   it("persists clearing shared content after Save before route props refresh", async () => {
@@ -2131,7 +2118,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
         localized: expect.objectContaining({
           draft: expect.objectContaining({ seo: {} }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
     expect(hook.result.current.hasUnsaved).toBe(false)
   })
@@ -2155,7 +2143,8 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: "Home" }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
   })
 
@@ -2406,83 +2395,19 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
             localized: expect.objectContaining({ title: "Ready to publish" }),
           }),
         }),
-      })
+      }),
+      expect.any(Function)
     )
     expect(hook.confirmPrePublishReadiness).toHaveBeenCalledOnce()
     // publishPage is called by pageId only (no expectedUpdatedAt per ADR §4).
     expect(hook.publishPage).toHaveBeenCalledWith({ pageId })
     expect(hook.updatePage).not.toHaveBeenCalled()
-    // Post-publish: staging cleared.
-    expect(hook.result.current.hasStaging).toBe(false)
     expect(hook.result.current.hasUnsaved).toBe(false)
     // Save → router.refresh once, publish → router.refresh once.
     expect(hook.router.refresh).toHaveBeenCalledTimes(2)
   })
 
-  it("descriptor shared-field changes save with the shared draft", async () => {
-    // Descriptor sharedFields (author `name` + `socials`) save with the
-    // shared draft, never through the status command.
-    const hook = renderSaveHook({
-      page: makePage({ pageType: "author", name: "Original" }),
-    })
-    hook.rerender({
-      draft: makeDraft({
-        pageType: "author",
-        title: "Original",
-        sharedFieldValues: {
-          name: "Renamed via generic panel",
-          socials: [{ platform: "GitHub", url: "https://github.com/x" }],
-        },
-      }),
-    })
-    await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
-    let saved = false
-    await act(async () => {
-      saved = await hook.result.current.save()
-    })
-    expect(saved).toBe(true)
-    expect(hook.saveSnapshotDraft).toHaveBeenCalledTimes(1)
-    const call = hook.saveSnapshotDraft.mock.calls[0][0]
-    expect(JSON.parse(call.shared?.sharedFieldsJson as string)).toEqual({
-      name: "Renamed via generic panel",
-      socials: [
-        {
-          platform: "GitHub",
-          url: "https://github.com/x",
-          itemId: expect.any(String),
-        },
-      ],
-    })
-    expect(hook.updatePage).not.toHaveBeenCalled()
-  })
-
-  it("does not include unchanged shared-field values in the draft save", async () => {
-    const hook = renderSaveHook({
-      page: makePage({ pageType: "author", name: "Ada" }),
-    })
-    hook.rerender({
-      draft: makeDraft({
-        pageType: "author",
-        title: "Home changed",
-        sharedFieldValues: {
-          name: "Ada", // unchanged
-        },
-      }),
-    })
-    await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
-    await act(async () => {
-      await hook.result.current.save()
-    })
-    // Localized title changed → the language draft is saved ...
-    const call = hook.saveSnapshotDraft.mock.calls[0][0]
-    expect(call.localized).toBeDefined()
-    // ... but unchanged descriptor fields must not create a shared write.
-    expect(call.shared).toBeUndefined()
-    // A content edit never calls the status command.
-    expect(hook.updatePage).not.toHaveBeenCalled()
-  })
-
-  it("discard confirms + calls discardDraft, clears hasStaging + hasUnsaved", async () => {
+  it("discard confirms + calls discardDraft, clears hasUnsaved", async () => {
     const originalLocation = window.location
     const reloadMock = vi.fn()
     Object.defineProperty(window, "location", {
@@ -2500,7 +2425,6 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
       })
       expect(hook.confirmDiscard).toHaveBeenCalledWith("never-published")
       expect(hook.discardDraft).toHaveBeenCalledWith({ pageId })
-      expect(hook.result.current.hasStaging).toBe(false)
       expect(hook.result.current.hasUnsaved).toBe(false)
       // Deploy 2 PR B (9c3bd87) — discard prefers a full reload in browser
       // env so client `useState` (title, blocks, bags) rebuilds from server
@@ -2752,6 +2676,62 @@ describe("F1 a pending capture never overwrites newer typing", () => {
   })
 })
 
+describe("stale publication action recovery", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+    vi.clearAllMocks()
+  })
+  const allowList: Record<string, string> = {
+    withdrawLocale: "B532",
+    restoreSnapshotAsDraft: "B533",
+  }
+  const unclassifiedStaleProducers = (producers: string[]) =>
+    producers.filter((name) => name !== "publishLocale" && !Object.hasOwn(allowList, name))
+
+  it("inventories used publication mutations and classifies their stale paths", () => {
+    const editor = readFileSync("components/admin/page-editor.tsx", "utf8")
+    const history = readFileSync("components/admin/page-editor/components/snapshot-history-panel.tsx", "utf8")
+    const server = readFileSync("convex/cms/publication.ts", "utf8")
+    const used = [...new Set([...editor.matchAll(/api\.cms\.publication\.(\w+)/g), ...history.matchAll(/api\.cms\.publication\.(\w+)/g)].map((match) => match[1]))].sort()
+    const staleProducers = used.filter((name) => {
+      const declaration = new RegExp(`^export const ${name} = (mutation|query)\\(`, "m").exec(server)
+      expect(declaration, `Missing mutation or query declaration for ${name}`).not.toBeNull()
+      if (!declaration || declaration[1] !== "mutation") return false
+      const end = server.indexOf("\n})", declaration.index)
+      const nextExport = server.indexOf("\nexport const ", declaration.index + 1)
+      expect(end, `Missing declaration end for ${name}`).toBeGreaterThan(declaration.index)
+      expect(nextExport < 0 || end < nextExport, `Invalid declaration end for ${name}`).toBe(true)
+      // This scans only each export's own body; stale errors thrown by shared helpers are a known limit.
+      return server.slice(declaration.index, end).includes("PAGE_LOCALE_PUBLICATION_STALE")
+    })
+    expect(unclassifiedStaleProducers(staleProducers)).toEqual([])
+  })
+
+  it("rejects an unclassified stale producer", () => {
+    const unclassified = unclassifiedStaleProducers(["publishLocale", "withdrawLocale", "restoreSnapshotAsDraft", "fakePublicationMutation"])
+    expect(unclassified).toEqual(["fakePublicationMutation"])
+    expect(() => expect(unclassified).toEqual([])).toThrow("fakePublicationMutation")
+  })
+
+  it("routes refreshed Publish away from the generic error", async () => {
+    const hook = renderSaveHook({ publishPage: vi.fn(async () => { throw new Error(refreshedPublishMessage) }) })
+    await act(async () => { await hook.result.current.publish() })
+    expect(toast.error).toHaveBeenCalledWith("This page changed elsewhere. Publish again.")
+    expect(hook.router.refresh).toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalledWith("This page couldn't be published. Try again.")
+  })
+
+  it("routes a draft conflict from Publish through the Save recovery", async () => {
+    const onSaveConflict = vi.fn(async () => undefined)
+    const hook = renderSaveHook({ onSaveConflict, publishPage: vi.fn(async () => { throw new Error(staleSaveMessage) }) })
+    await act(async () => { await hook.result.current.publish() })
+    expect(onSaveConflict).toHaveBeenCalledOnce()
+    expect(readRecoveryDraft(pageId, "en")?.title).toBe("Home")
+    expect(toast.error).toHaveBeenCalledWith("This page changed elsewhere")
+  })
+})
+
 describe("a refused save is classified from ConvexError.data first, then the message", () => {
   beforeEach(() => {
     window.sessionStorage.clear()
@@ -2830,7 +2810,7 @@ describe("D2 actual-consumer adoption", () => {
     }
   })
   it.each(["en", "fr"] as const)(
-    "two linked Heroes: edit/real inline flush/Save/reopen in %s adopts both and retains located reports", blockProfile(["features-icon-grid"]),
+    "two linked Heroes: edit/real inline flush/Save/reopen in %s adopts both and retains located reports", blockProfile([]),
     async (locale) => {
       window.sessionStorage.clear()
       const identity = {
@@ -2851,21 +2831,21 @@ describe("D2 actual-consumer adoption", () => {
         defaultLocale: locale,
       })
       const id = await owner.mutation(api.cms.pages.create, {
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         slug: "consumer",
         content: { [locale]: { title: "Home", blocks: [] } },
       })
       await owner.mutation(api.cms.pages.acquirePageEditorLock, { pageId: id })
       const source = ["first", "second"].map((blockId) => ({
-        ...createSampleBlock("features-icon-grid"),
+        ...asFixtureCards(createSampleBlock(fixtureCardsType)),
         id: blockId,
         primary: {
-          ...createSampleBlock("features-icon-grid").primary,
+          ...asFixtureCards(createSampleBlock(fixtureCardsType)).primary,
           heading: `<p><strong>Hello</strong><br><a href="/${blockId}">World</a></p>`,
         },
       }))
-      const adopted = prepareBlockTitles([source[0]], locale)
+      const adopted = prepareBlockTitles([fixtureAsBlock(source[0])], locale)
       const first = adopted.value[0]
       let flushed = ""
       let flush: (() => void) | null = null
@@ -2889,8 +2869,8 @@ describe("D2 actual-consumer adoption", () => {
       await waitFor(() => expect(flush).toBeTypeOf("function"))
       const page = makePage({
         _id: id,
-        pageType: "landing-page",
-        content: { [locale]: { title: "Home", blocks: source } },
+        pageType: "page",
+        content: { [locale]: { title: "Home", blocks: source.map(fixtureAsBlock) } },
       } as Partial<Page>)
       let preparedDraft: PageSaveDraft | undefined
       const hook = renderSaveHook({
@@ -2936,26 +2916,26 @@ describe("D2 actual-consumer adoption", () => {
           return {
             ...draft,
             blocks: [
-              {
-                ...(preparedDraft?.blocks[0] ?? first),
+              fixtureAsBlock({
+                ...asFixtureCards(preparedDraft?.blocks[0] ?? first),
                 primary: {
-                  ...first.primary,
+                  ...asFixtureCards(first).primary,
                   heading: flushed,
-                  eyebrow: "Edited sibling",
+                  intro: JSON.stringify({type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Edited sibling"}]}]}),
                 },
-              },
-              preparedDraft?.blocks[1] ?? source[1],
-            ] as typeof source,
+              }),
+              preparedDraft?.blocks[1] ?? fixtureAsBlock(source[1]),
+            ],
           }
         },
       })
       hook.rerender({
         locale,
         draft: makeDraft({
-          pageType: "landing-page",
+          pageType: "page",
           title: "Home",
           slug: "consumer",
-          blocks: source,
+          blocks: source.map(fixtureAsBlock),
           removedTitleLinks: adopted.reports,
         }),
       })
@@ -2967,7 +2947,7 @@ describe("D2 actual-consumer adoption", () => {
       const reopenedDraft = async () =>
         (await owner.query(api.cms.pages.getForEdit, { id }))!.page.content![
           locale
-        ] as { blocks: typeof source }
+        ] as unknown as { blocks: typeof source }
       const reopened = await reopenedDraft()
       const expected = JSON.stringify({
         type: "doc",
@@ -3000,12 +2980,12 @@ describe("D2 actual-consumer adoption", () => {
       expect(hook.result.current.titleAdoptionReports.current).toEqual(
         expectedReports
       )
-      expect(prepareBlockTitles(reopened.blocks, locale).value).toEqual(
+      expect(prepareBlockTitles(reopened.blocks.map(fixtureAsBlock), locale).value).toEqual(
         reopened.blocks
       )
       expect(source[1].primary.heading).toContain('<a href="/second">')
       const preparedHero = preparedDraft!.blocks[0]
-      expect(preparedHero.type).toBe("features-icon-grid")
+      expect(preparedHero.type).toBe("fixture-cards")
       const firstIds =
         "items" in preparedHero
           ? preparedHero.items.map(
@@ -3023,7 +3003,7 @@ describe("D2 actual-consumer adoption", () => {
       })
       expect(saved).toBe(true)
       const secondHero = (await reopenedDraft()).blocks[0]
-      expect(secondHero.items.map((item) => item.itemId)).toEqual(firstIds)
+      expect(asFixtureCards(secondHero).items.map((item) => item.itemId)).toEqual(firstIds)
 
       hook.unmount()
       inline.unmount()
@@ -3033,7 +3013,7 @@ describe("D2 actual-consumer adoption", () => {
 
 test("D2 failed HTML adoption refuses Save before any durable write", blockProfile([]), () => {
   window.sessionStorage.clear()
-  const source = createSampleBlock("features-icon-grid")
+  const source = createSampleBlock("contact-form")
   source.primary.heading = "<p><strong>Do not lose this</strong></p>"
   const before = JSON.stringify(source)
   const hook = renderSaveHook()
@@ -3063,7 +3043,7 @@ test.each(["lifecycle flush", "pending scope"] as const)(
     window.localStorage.clear()
     vi.useFakeTimers()
     const blocks = ["first", "second"].map((id) => ({
-      ...createSampleBlock("features-icon-grid"),
+      ...createSampleBlock("contact-form"),
       id,
     }))
     const reports = blocks.map((block) => ({

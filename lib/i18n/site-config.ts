@@ -7,6 +7,7 @@ export interface SiteConfig {
   defaultLocale: string
   enabledLocales: string[]
   languageVersion: number
+  timezone: string | null
 }
 
 type SiteConfigCacheEntry = { value: SiteConfig; expiresAt: number }
@@ -20,6 +21,7 @@ const FALLBACK: SiteConfig = {
   defaultLocale: FALLBACK_LOCALE,
   enabledLocales: [FALLBACK_LOCALE],
   languageVersion: 0,
+  timezone: null,
 }
 
 // Locale + onboarding config is read by middleware on every matched request.

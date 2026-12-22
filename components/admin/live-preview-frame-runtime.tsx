@@ -19,15 +19,10 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
-import { postContentType } from "@/convex/lib/contentTypes/post"
-import { publicFieldsOf } from "@/convex/lib/contentTypes/exposure"
 import type { Block } from "@/convex/lib/blocks"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { collectRelationIds } from "@/convex/lib/blocks/resolve"
-import {
-  getContentTypeRenderer,
-  type PublicByline,
-} from "@/components/content-types"
+import { getContentTypeRenderer } from "@/components/content-types"
 import {
   PublicSiteShell,
   type PublicSiteShellProps,
@@ -55,6 +50,7 @@ import {
 } from "./live-preview-frame-bridge"
 import { supportsLivePreviewFrame } from "./live-preview-page-type"
 import type { PreviewActiveEditHandle } from "./visual-editing-types"
+import { RichTextHistoryGuard } from "./rich-text-editor"
 
 type FrameProps = {
   identity: LiveFrameIdentity
@@ -237,6 +233,10 @@ function ConnectedLivePreviewFrame({
 
   if (!input) return <p role="status">{t("frameLoading")}</p>
   return (
+    <RichTextHistoryGuard
+      disabled={!!input.historyActionsPending}
+      isPending={() => !!inputRef.current?.historyActionsPending}
+    >
     <LiveFrameRenderBoundary
       onError={() => {
         callbacks.current?.context(false)
@@ -250,7 +250,7 @@ function ConnectedLivePreviewFrame({
         onContext={(ready) => callbacks.current?.context(ready)}
         onUnavailable={() => callbacks.current?.unavailable()}
       >
-        {(ctx, mediaUrls, ready, bylines) => (
+        {(ctx, mediaUrls, ready) => (
           <PresentationLocaleProvider
             value={{
               locale: input.locale,
@@ -365,7 +365,6 @@ function ConnectedLivePreviewFrame({
                           locale={input.locale}
                           renderLocale={input.locale}
                           defaultLocale={input.defaultLocale}
-                          bylines={bylines}
                         />
                       ) : null
                     }
@@ -377,29 +376,7 @@ function ConnectedLivePreviewFrame({
         )}
       </LiveFrameContext>
     </LiveFrameRenderBoundary>
-  )
-}
-
-const AUTHOR_IDS_PUBLIC =
-  "authorIds" in publicFieldsOf(postContentType.sharedFields)
-
-function bylineQueries(
-  authorIds: string[],
-  locale: string,
-  languageVersion: number
-): RequestForQueries {
-  return Object.fromEntries(
-    authorIds.map((authorPageId, index) => [
-      String(index),
-      {
-        query: api.cms.pages.getPublicByline,
-        args: {
-          authorPageId: authorPageId as Id<"pages">,
-          locale,
-          languageVersion,
-        },
-      },
-    ])
+    </RichTextHistoryGuard>
   )
 }
 
@@ -455,8 +432,7 @@ function LiveFrameContext({
   children(
     ctx: BlockRenderContext,
     mediaUrls: Record<string, string | null>,
-    ready: boolean,
-    bylines: PublicByline[]
+    ready: boolean
   ): ReactNode
 }) {
   const { isLoading, isAuthenticated } = useConvexAuth()
@@ -542,52 +518,18 @@ function LiveFrameContext({
   if (failure) throw failure
   const loaded = (answers: unknown[]) =>
     answers.every((value) => value !== undefined)
-  // Post bylines use the public page's rules for this language: the same
-  // public query and exposure gate, so an author visitors cannot see (draft,
-  // archived, or missing this language) is left out here too.
-  // useQueries resubscribes whenever its argument object changes, so the
-  // request is rebuilt only when the selection, language or version changes.
-  const authorIds =
-    authorized && view?.page.pageType === "post" && AUTHOR_IDS_PUBLIC
-      ? (input.authorIds ?? [])
-      : []
-  const bylineKey = JSON.stringify([
-    authorIds,
-    input.locale,
-    input.languageVersion,
-  ])
-  const [bylineRequest, setBylineRequest] = useState(() => ({
-    key: bylineKey,
-    queries: bylineQueries(authorIds, input.locale, input.languageVersion),
-  }))
-  if (bylineRequest.key !== bylineKey)
-    setBylineRequest({
-      key: bylineKey,
-      queries: bylineQueries(authorIds, input.locale, input.languageVersion),
-    })
-  const bylineResults = useQueries(bylineRequest.queries)
-  const bylineValues = authorIds.map((_, index) =>
-    bylineRequest.key === bylineKey
-      ? (bylineResults[String(index)] as
-          PublicByline | null | undefined | Error)
-      : undefined
-  )
-  const bylineFailed = bylineValues.some((value) => value instanceof Error)
   const ready =
     authorized &&
     (!needsModuleAvailability || moduleAvailability !== undefined) &&
     loaded(mediaAnswers) &&
     loaded(pathAnswers) &&
-    loaded(cardAnswers) &&
-    !bylineFailed &&
-    bylineValues.every((value) => value !== undefined)
+    loaded(cardAnswers)
   const unavailable =
     (!isLoading && !isAuthenticated) ||
     (authenticated &&
       view !== undefined &&
       config !== undefined &&
-      !authorized) ||
-    bylineFailed
+      !authorized)
   useLayoutEffect(() => {
     onContext(ready)
     if (unavailable) onUnavailable()
@@ -608,15 +550,10 @@ function LiveFrameContext({
     presentationCatalog,
     moduleAvailability: authorized ? (moduleAvailability ?? {}) : {},
   }
-  const bylines = ready
-    ? bylineValues.filter(
-        (value): value is PublicByline => !!value && !(value instanceof Error)
-      )
-    : []
   const mediaUrls = ready
     ? mergeGroupAnswers(mediaAnswers as Record<string, string | null>[])
     : {}
-  return children(ctx, mediaUrls, ready, bylines)
+  return children(ctx, mediaUrls, ready)
 }
 
 /** Rendering failures cannot destroy the parent draft or escape the frame. */

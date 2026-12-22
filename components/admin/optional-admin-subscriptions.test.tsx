@@ -32,9 +32,16 @@ function record(reference: unknown, args: unknown) {
   mocks.calls.push({ name: getFunctionName(reference as never), args })
 }
 
+const emptyAncestorAvailability: { locale: string; ancestorNotPublic: boolean }[] = []
+
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: vi.fn(async () => false) }),
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+  useQuery_experimental: ({ query, args }: { query: unknown; args: unknown }) => {
+    const name = getFunctionName(query as never)
+    if (name !== "cms/publication:getPageAncestorAvailability") throw new Error(`Unanswered query: ${name}`)
+    return args === "skip" ? { status: "pending" } : { status: "success", data: emptyAncestorAvailability }
+  },
   useQuery: (reference: unknown, args: unknown) => {
     record(reference, args)
     const name = getFunctionName(reference as never)

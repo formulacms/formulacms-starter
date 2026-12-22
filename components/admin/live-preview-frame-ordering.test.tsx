@@ -30,7 +30,7 @@ import type { PreviewInlineEditCommit } from "./visual-editing-types"
 const controls = vi.hoisted(() => ({ query: vi.fn() }))
 vi.mock("convex/react", () => ({
   useQuery: controls.query,
-  // These frames render Landing pages, which read no Post bylines.
+  // These frames render Pages, which read no Post bylines.
   useQueries: () => ({}),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
 }))
@@ -56,7 +56,7 @@ beforeEach(() => {
     args === "skip"
       ? undefined
       : getFunctionName(ref) === "cms/pages:getForEdit"
-        ? { page: { pageType: "landing-page" } }
+        ? { page: { pageType: "page" } }
         : getFunctionName(ref) === "cms/settings:getSiteConfig"
           ? config
           : {}
@@ -106,7 +106,7 @@ async function setup() {
     sessionId: "ordered-session",
     pageId: "ordered-page",
     buildId: "test-build",
-    pageType: "landing-page",
+    pageType: "page",
     locale: "en",
     defaultLocale: "en",
     languageVersion: 3,
@@ -115,14 +115,14 @@ async function setup() {
     blocks: [
       {
         id: "hero",
-        type: "features-icon-grid",
+        type: "rich-text",
         enabled: true,
         primary: {
-          eyebrow: "Agency",
-          heading: titleDoc("First"),
-          body: pm("Copy"),
+
+          heading: titleDoc("First"), body: pm("Original body"),
+
         },
-        items: [],
+
       },
     ] as Block[],
     contentEpoch: 0,
@@ -140,9 +140,9 @@ async function setup() {
   }
   const props = {
     identity: parent,
-    page: { pageType: "landing-page" } as Extract<
+    page: { pageType: "page" } as Extract<
       Doc<"pages">,
-      { pageType: "landing-page" }
+      { pageType: "page" }
     >,
     config,
     publicPath: "/published",
@@ -262,7 +262,7 @@ async function setup() {
   }
 }
 
-it("renders the block title below the page Heading", blockProfile(["features-icon-grid"]), async () => {
+it("renders the block title below the page Heading", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   expect(titleField(frame.view.container)?.closest("h2")).not.toBeNull()
   expect(frame.view.container.querySelectorAll("h1")).toHaveLength(1)
@@ -270,7 +270,7 @@ it("renders the block title below the page Heading", blockProfile(["features-ico
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile(["features-icon-grid"]),
+  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile(["contact-form"]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -296,7 +296,7 @@ it.each(["child", "parent"] as const)(
   }
 )
 
-it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile(["features-icon-grid"]), async () => {
+it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -312,7 +312,7 @@ it("NEW R1 acknowledgment rejects the earliest queued echo before any own input 
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile(["features-icon-grid"]),
+  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile(["contact-form"]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -328,7 +328,7 @@ it.each(["child", "parent"] as const)(
     }
     const blocks = frame.parent().blocks.map((block) => ({
       ...block,
-      primary: { ...block.primary, eyebrow: "Updated elsewhere" },
+      primary: { ...block.primary, body: pm("Updated elsewhere") },
     })) as Block[]
     await frame.echo(frame.external({ blocks }))
     await frame.deliver(-1)
@@ -356,7 +356,7 @@ it.each(["child", "parent"] as const)(
 )
 
 it.each(["epoch", "disabled", "removed"] as const)(
-  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile(["features-icon-grid"]),
+  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile(["contact-form"]),
   async (kind) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -387,7 +387,7 @@ it.each(["epoch", "disabled", "removed"] as const)(
   }
 )
 
-it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile(["features-icon-grid"]), async () => {
+it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -417,7 +417,7 @@ it("NEW R1 same-draft context inputs advance transport ordering without rolling 
   expect(frame.conflict).not.toHaveBeenCalled()
 })
 
-it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile(["features-icon-grid"]), async () => {
+it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -471,7 +471,7 @@ it("NEW R1 authorized new generation admits lower ordering while old-generation 
   expect(titleField(fresh.container)?.textContent).toBe("New generation")
 })
 
-it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile(["features-icon-grid"]), async () => {
+it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -506,7 +506,7 @@ it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered in
   expect(callbacks.commit).not.toHaveBeenCalled()
 })
 
-it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile(["features-icon-grid"]), async () => {
+it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -537,7 +537,7 @@ const withTitle = (frame: Awaited<ReturnType<typeof setup>>, text: string) =>
     primary: { ...block.primary, heading: titleDoc(text) },
   })) as Block[]
 
-it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile(["features-icon-grid"]), async () => {
+it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile(["contact-form"]), async () => {
   const frame = await setup()
   await frame.echo(frame.external({ blocks: withTitle(frame, W64) }))
   await frame.deliver(-1)

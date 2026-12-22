@@ -175,6 +175,7 @@ describe("static module catalog validation", () => {
         descriptorVersion: 1,
         configVersion: 1,
         required: false,
+        switchOff: "replaceable",
         dependencies: ["system", "owner-access"],
         environments: ["browser", "server", "worker"],
         contributions: [],
@@ -182,11 +183,13 @@ describe("static module catalog validation", () => {
       {
         id: "smtp", name: "SMTP", summary: "Send site email with SMTP.",
         descriptorVersion: 1, configVersion: 1, required: false,
+        switchOff: "replaceable",
         dependencies: ["email"], environments: ["browser", "server", "worker"], contributions: [],
       },
       {
         id: "resend", name: "Resend", summary: "Send site email with Resend.",
         descriptorVersion: 1, configVersion: 1, required: false,
+        switchOff: "replaceable",
         dependencies: ["email"], environments: ["browser", "server", "worker"], contributions: [],
       },
       {
@@ -196,6 +199,7 @@ describe("static module catalog validation", () => {
         "descriptorVersion": 1,
         "configVersion": 1,
         "required": false,
+        "switchOff": "replaceable",
         "dependencies": [
           "email",
           "owner-access",
@@ -217,6 +221,7 @@ describe("static module catalog validation", () => {
         "descriptorVersion": 1,
         "configVersion": 1,
         "required": false,
+        "switchOff": "replaceable",
         "dependencies": [
           "email",
           "inbox"
@@ -237,6 +242,7 @@ describe("static module catalog validation", () => {
         descriptorVersion: 1,
         configVersion: 1,
         required: false,
+        switchOff: "replaceable",
         dependencies: ["system", "owner-access", "publication"],
         environments: ["browser", "server"],
         contributions: ["admin.navigation", "public.routing"],
@@ -248,6 +254,7 @@ describe("static module catalog validation", () => {
         descriptorVersion: 1,
         configVersion: 1,
         required: false,
+        switchOff: "strategic",
         dependencies: ["language", "publication", "owner-access"],
         environments: ["browser", "server", "worker"],
         contributions: [
@@ -263,6 +270,7 @@ describe("static module catalog validation", () => {
         descriptorVersion: 1,
         configVersion: 1,
         required: false,
+        switchOff: "replaceable",
         dependencies: ["system", "owner-access", "content-editor"],
         environments: ["browser", "server", "worker"],
         contributions: [

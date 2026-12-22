@@ -21,11 +21,14 @@ const confirm = vi.fn()
 const convexQuery = vi.fn()
 const mutations: Record<string, ReturnType<typeof vi.fn>> = {}
 const rows: Array<Record<string, unknown>> = []
-const { toastError, toastSuccess, useQuery } = vi.hoisted(() => ({
+const { toastError, toastSuccess, useQuery, ancestorQuery } = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   useQuery: vi.fn(),
+  ancestorQuery: vi.fn(),
 }))
+
+const emptyAncestorAvailability: { locale: string; ancestorNotPublic: boolean }[] = []
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/pages",
@@ -42,6 +45,7 @@ vi.mock("convex/react", () => ({
     status: "Exhausted",
   }),
   useQuery,
+  useQuery_experimental: ancestorQuery,
 }))
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => confirm,
@@ -60,6 +64,8 @@ vi.mock("@/lib/admin/content-types", () => ({
 
 import { PagesListClient } from "./pages-list-client"
 import { SnapshotPageRows, type SnapshotListPage } from "./pages-list-snapshot-rows"
+
+const ancestorAvailability = new Map<string, { locale: string; ancestorNotPublic: boolean }[]>()
 
 const HOME = "home-page"
 const siteConfig = (extra: Record<string, unknown> = {}) => ({
@@ -160,13 +166,27 @@ beforeEach(() => {
   toastError.mockReset()
   toastSuccess.mockReset()
   useQuery.mockReset()
+  ancestorAvailability.clear()
+  ancestorQuery.mockReset()
+  ancestorQuery.mockImplementation(({ query, args }: { query: unknown; args: { pageId: string } | "skip" }) => {
+    const name = getFunctionName(query as never)
+    if (name !== "cms/publication:getPageAncestorAvailability") throw new Error(`Unanswered query: ${name}`)
+    return args === "skip" ? { status: "pending" } : {
+      status: "success", data: ancestorAvailability.get(args.pageId) ?? emptyAncestorAvailability,
+    }
+  })
   rows.length = 0
   for (const key of Object.keys(mutations)) delete mutations[key]
   // Defaults: notice absent, checklist clean.
   convexQuery.mockImplementation(async (reference: unknown) =>
     getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
       ? { canPublish: true, blockers: [], warnings: [] }
-      : null
+      : getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+        ? { slugs: [], truncated: false }
+        : (getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers" ||
+          getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants")
+          ? { pages: [], more: 0, truncated: false }
+          : null
   )
 })
 
@@ -536,6 +556,121 @@ describe("Pages list rows from per-language data", () => {
 })
 
 describe("Pages list row menu", () => {
+  it.each(["en", "all"])("drops the kept answer across archive and restore (%s)", (selected) => {
+    const active = page("restored", [{ locale: "en", state: "published", title: "Restored" }])
+    rows.push(active)
+    let result: { status: "pending" | "success"; data?: { locale: string; ancestorNotPublic: boolean }[] } = {
+      status: "success", data: [{ locale: "en", ancestorNotPublic: false }],
+    }
+    ancestorQuery.mockImplementation(({ query }: { query: unknown }) => {
+      expect(getFunctionName(query as never)).toBe("cms/publication:getPageAncestorAvailability")
+      return result
+    })
+    const view = mount({ config: { enabledLocales: ["en"] } })
+    fireEvent.change(screen.getByRole("combobox", { name: copy.filters.locale }), { target: { value: selected } })
+    expect(badges(copy.rowStatus.published)).toHaveLength(1)
+    const menu = screen.getByRole("button", { name: /Actions for Restored/ })
+    rows[0] = { ...active, status: "archived", lifecycleState: "archived" }
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.archived)).toHaveLength(1)
+    // The parent is archived while this child is skipped. Its restored
+    // subscription must wait for the new fact instead of keeping the old one.
+    result = { status: "pending" }
+    rows[0] = active
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.published)).toHaveLength(0)
+    expect(badges(copy.rowStatus.unavailable)).toHaveLength(0)
+    expect(screen.queryByText(copy.unavailableReason)).toBeNull()
+    // The all-languages layout already switches PageGroup to SingleRow on
+    // archive; the one-language row must preserve its saved focus target.
+    if (selected === "en") expect(screen.getByRole("button", { name: /Actions for Restored/ })).toBe(menu)
+    result = { status: "success", data: [{ locale: "en", ancestorNotPublic: true }] }
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.unavailable)).toHaveLength(1)
+    expect(badges(copy.rowStatus.published)).toHaveLength(0)
+  })
+
+  it("omits published claims on loading, retained-data error and retry-pending, then recovers", () => {
+    rows.push(page("guarded", [{ locale: "en", state: "published", title: "Guarded" }]))
+    let result: { status: "pending" | "success" | "error"; data?: { locale: string; ancestorNotPublic: boolean }[]; error?: Error } = { status: "pending" }
+    ancestorQuery.mockImplementation(({ query }: { query: unknown }) => {
+      expect(getFunctionName(query as never)).toBe("cms/publication:getPageAncestorAvailability")
+      return result
+    })
+    const view = mount()
+    const checkNoClaim = () => {
+      expect(badges(copy.rowStatus.published)).toHaveLength(0)
+      expect(badges(copy.rowStatus.unavailable)).toHaveLength(0)
+      expect(screen.queryByText(copy.unavailableReason)).toBeNull()
+    }
+    checkNoClaim()
+    result = { status: "success", data: [{ locale: "en", ancestorNotPublic: false }] }
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.published)).toHaveLength(1)
+    result = { status: "error", error: new Error("availability failed") }
+    view.rerender(view.tree("en"))
+    checkNoClaim()
+    result = { status: "pending" }
+    view.rerender(view.tree("en"))
+    checkNoClaim()
+    result = { status: "success", data: [{ locale: "en", ancestorNotPublic: true }] }
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.unavailable)).toHaveLength(1)
+    expect(badges(copy.rowStatus.published)).toHaveLength(0)
+    result = { status: "success", data: [{ locale: "en", ancestorNotPublic: false }] }
+    view.rerender(view.tree("en"))
+    expect(badges(copy.rowStatus.published)).toHaveLength(1)
+  })
+
+  it("queries frozen ancestry with a cleared draft parent and wraps only an unavailable badge", () => {
+    rows.push(page("cleared", [{ locale: "en", state: "published", title: "Cleared" }], { parentId: undefined }))
+    ancestorAvailability.set("cleared", [{ locale: "en", ancestorNotPublic: true }])
+    mount()
+    expect(ancestorQuery.mock.calls.some(([{ args }]) => args.pageId === "cleared")).toBe(true)
+    expect(badges(copy.rowStatus.unavailable)).toHaveLength(1)
+    expect(badges(copy.rowStatus.unavailable)[0]!.parentElement).toHaveClass("max-w-40")
+  })
+
+  it("omits only published claims in all-languages loading rows and leaves skipped rows unchanged", () => {
+    rows.push(page("mixed", [
+      { locale: "en", state: "published", title: "Mixed EN" },
+      { locale: "fr", state: "draft", title: "Mixed FR" },
+    ]), page("draft-only", [{ locale: "en", state: "draft", title: "Draft" }]),
+    page("archived", [{ locale: "en", state: "published", title: "Archived" }], { status: "archived", lifecycleState: "archived" }))
+    ancestorQuery.mockImplementation(({ query }: { query: unknown }) => {
+      expect(getFunctionName(query as never)).toBe("cms/publication:getPageAncestorAvailability")
+      return { status: "pending" }
+    })
+    mount()
+    fireEvent.change(screen.getByRole("combobox", { name: copy.filters.locale }), { target: { value: "all" } })
+    expect(badges(copy.rowStatus.published)).toHaveLength(0)
+    expect(badges(copy.rowStatus.draft).length).toBeGreaterThan(0)
+    expect(badges(copy.rowStatus.notTranslated).length).toBeGreaterThan(0)
+    expect(badges(copy.rowStatus.archived).length).toBeGreaterThan(0)
+    expect(ancestorQuery).toHaveBeenCalled()
+    expect(ancestorQuery.mock.calls.every(([{ args }]) => args !== "skip" && args.pageId === "mixed")).toBe(true)
+    for (const badge of badges(copy.rowStatus.draft)) expect(badge.parentElement).not.toHaveClass("max-w-40")
+  })
+
+  it.each(["en", "fr"] as const)("shows unavailable per language without changing published actions (%s)", async (admin) => {
+    ancestorAvailability.set("blocked", ["en", "fr"].map((locale) => ({ locale, ancestorNotPublic: true })))
+    rows.push(page("blocked", [
+      { locale: "en", state: "published", title: "Blocked" },
+      { locale: "fr", state: "published", title: "Bloquée" },
+    ]), page("normal", [{ locale: admin, state: "published", title: "Normal" }]))
+    const messages = admin === "fr" ? fr.pages.list : en.pages.list
+    mount({ admin })
+    expect(badges(messages.rowStatus.unavailable)).toHaveLength(1)
+    expect(screen.getByText(messages.unavailableReason)).toBeVisible()
+    expect(badges(messages.rowStatus.published)).toHaveLength(1)
+    openMenu(admin === "fr" ? /Actions pour Bloquée/ : /Actions for Blocked/)
+    expect(await screen.findByRole("menuitem", { name: messages.actions.unpublish })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: messages.actions.publish })).toBeNull()
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    fireEvent.change(screen.getByRole("combobox", { name: messages.filters.locale }), { target: { value: "all" } })
+    expect(badges(messages.rowStatus.unavailable)).toHaveLength(2)
+    expect(screen.getAllByText(messages.unavailableReason)).toHaveLength(2)
+  })
   it("offers language actions by state, then whole-page Duplicate and Archive", async () => {
     rows.push(about())
     mount()
@@ -785,7 +920,7 @@ describe("Pages list row Publish", () => {
 
   describe("server refusal field parity", () => {
     installPublishRelationFixture()
-    it.each(publishBlockerParityCases)("$locale $kind equals readiness through the Content list", blockProfile(["hero-with-image", "rich-text-body"]), async ({ locale, item, replacementWording }) => {
+    it.each(publishBlockerParityCases)("$locale $kind equals readiness through the Content list", blockProfile(["hero", "rich-text"]), async ({ locale, item, replacementWording }) => {
       mutations["cms/publication:publishLocale"] = vi.fn().mockRejectedValue(
         new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
       )
@@ -907,9 +1042,9 @@ describe("Pages list row Unpublish", () => {
     openMenu(/Actions for About us/)
     fireEvent.click(await screen.findByRole("menuitem", { name: "Unpublish" }))
     const dialog = await screen.findByRole("alertdialog")
-    expect(dialog).toHaveTextContent("Unpublish this page?")
+    expect(dialog).toHaveTextContent("Unpublish the English version?")
     expect(dialog).toHaveTextContent(
-      "This hides its link in your navigation menu."
+      "No other version is published. The page goes offline."
     )
     // The plain question, not the red warning.
     expect(
@@ -918,6 +1053,22 @@ describe("Pages list row Unpublish", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     expect(withdraw).not.toHaveBeenCalled()
+  })
+
+  it.each(["click", "Escape"] as const)("returns focus to the row's Actions button after Cancel by %s (WCAG 2.4.3)", async (close) => {
+    rows.push(about())
+    mount()
+    const actions = screen.getByRole("button", { name: /Actions for About us/ })
+    actions.focus()
+    openMenu(/Actions for About us/)
+    const item = await screen.findByRole("menuitem", { name: "Unpublish" })
+    item.focus()
+    fireEvent.click(item)
+    const dialog = await screen.findByRole("alertdialog")
+    if (close === "click") fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    else fireEvent.keyDown(dialog, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(actions))
   })
 
   it("asks in French", async () => {
@@ -930,10 +1081,66 @@ describe("Pages list row Unpublish", () => {
     openMenu(/Actions pour About us/)
     fireEvent.click(await screen.findByRole("menuitem", { name: "Dépublier" }))
     const dialog = await screen.findByRole("alertdialog")
-    expect(dialog).toHaveTextContent("Dépublier cette page ?")
+    expect(dialog).toHaveTextContent("Dépublier la version anglaise ?")
     expect(dialog).toHaveTextContent(
-      "Son lien sera masqué dans votre menu de navigation."
+      "Aucune autre version n’est publiée. La page n’est plus en ligne."
     )
+  })
+
+  const liveMenus = (slugs: string[]) =>
+    convexQuery.mockImplementation(async (reference: unknown) =>
+      getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+        ? { slugs, truncated: false }
+        : null
+    )
+  const bilingual = () =>
+    page("about", [
+      { locale: "en", state: "published", title: "About us", path: "/about" },
+      { locale: "fr", state: "published", title: "À propos", path: "/a-propos" },
+    ])
+
+  it.each([
+    { menus: ["primary"], body: "La version anglaise reste publiée. Son lien est masqué du menu français." },
+    { menus: [], body: "La version anglaise reste publiée." },
+  ])("names the French version, what stays published and the French menu ($menus.length menus) (B225)", async ({ menus, body }) => {
+    liveMenus(menus)
+    rows.push(bilingual())
+    mount({ admin: "fr" })
+    openMenu(/Actions pour À propos/)
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Dépublier" }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(within(dialog).getByRole("heading")).toHaveTextContent("Dépublier la version française ?")
+    expect(dialog.querySelector('[data-slot="alert-dialog-description"]')).toHaveTextContent(new RegExp(`^${body}$`))
+  })
+
+  it("lists every other published version (B225)", async () => {
+    rows.push(
+      page("about", [
+        { locale: "en", state: "published", title: "About us", path: "/about" },
+        { locale: "fr", state: "published", title: "À propos", path: "/a-propos" },
+        { locale: "es", state: "published", title: "Acerca", path: "/acerca" },
+      ])
+    )
+    mount({ config: { enabledLocales: ["en", "fr", "es"] } })
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter by locale" }), { target: { value: "fr" } })
+    openMenu(/Actions for À propos/)
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unpublish" }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("Unpublish the French version?")
+    expect(dialog).toHaveTextContent("The English and Spanish versions stay published.")
+    expect(dialog).not.toHaveTextContent("menu")
+  })
+
+  it("a one-language site keeps today's question and reads nothing (B225)", async () => {
+    liveMenus(["primary"])
+    rows.push(about())
+    mount({ config: { enabledLocales: ["en"] } })
+    openMenu(/Actions for About us/)
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unpublish" }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(within(dialog).getByRole("heading")).toHaveTextContent("Unpublish this page?")
+    expect(dialog).toHaveTextContent("This hides its link in your navigation menu.")
+    expect(convexQuery.mock.calls.map(([reference]) => getFunctionName(reference as never))).not.toContain("cms/menuMembership:listPageLiveMenus")
   })
 
   it("withdraws one language with the row's snapshot and generations", async () => {
@@ -987,7 +1194,7 @@ describe("Pages list row Unpublish", () => {
         page(HOME, [
           { locale: "en", state: "published", title: "Welcome", path: "/" },
           { locale: "fr", state: otherState, title: "Bienvenue", path: "/" },
-        ], { pageType: "landing-page" })
+        ], { pageType: "page" })
       )
       mount({ admin })
       fireEvent.change(
@@ -1038,27 +1245,10 @@ describe("Pages list row Unpublish", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(mutations["cms/publication:withdrawLocale"]).not.toHaveBeenCalled()
   })
-
-  it("a non-home Landing page still asks and withdraws its language", async () => {
-    const withdraw = (mutations["cms/publication:withdrawLocale"] = vi
-      .fn()
-      .mockResolvedValue(null))
-    rows.push({ ...about(), pageType: "landing-page" })
-    mount()
-    openMenu(/Actions for About us/)
-    const unpublish = await screen.findByRole("menuitem", { name: "Unpublish" })
-    expect(unpublish).not.toHaveAttribute("aria-disabled", "true")
-    fireEvent.click(unpublish)
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-      "Unpublish this page?"
-    )
-    await confirmUnpublish()
-    await waitFor(() => expect(withdraw).toHaveBeenCalledOnce())
-  })
 })
 
  describe("one-click page duplication", () => {
-  it.each(["page", "landing-page"])("places Duplicate directly above Archive for an active %s", async (pageType) => {
+  it.each(["page"])("places Duplicate directly above Archive for an active %s", async (pageType) => {
     rows.push(page("copy-source", [{ locale: "en", state: "draft", title: "Source" }], { pageType }))
     mount()
     openMenu(/Actions for Source/)
@@ -1138,9 +1328,9 @@ describe("Pages list row Unpublish", () => {
 })
 
 
+// A type without Duplicate is covered in convex/pageDuplicate.types.test.ts.
 it.each([
   ["page", "trashed"],
-  ["post", "active"],
 ] as const)("does not offer Duplicate for %s with lifecycle %s", async (pageType, lifecycleState) => {
   render(
     <NextIntlClientProvider locale="en" messages={en}>

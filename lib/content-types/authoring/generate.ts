@@ -3,7 +3,6 @@ import { join } from "node:path"
 import type { ContentFieldSpec, ContentTypeSpec } from "./spec"
 import { scaffoldContentType } from "./scaffold"
 import {
-  CONTENT_TYPE_MANIFEST_PATH,
   planContentTypeRegistration,
   readContentTypeManifest,
   serializeContentTypeManifest,
@@ -20,6 +19,7 @@ import {
   writeFilesUnderCreationRecord,
   type CreationWriteOptions,
 } from "./recovery"
+import { LIBRARY_CONTENT_TYPE_MANIFEST, readListFile, readListSource, SITE_CONTENT_TYPE_MANIFEST } from "../../site/list-source"
 
 export type PlannedContentTypeFile = {
   path: string
@@ -164,11 +164,16 @@ export async function planContentTypeGeneration(
   spec: ContentTypeSpec,
   root = process.cwd()
 ): Promise<ContentTypeGenerationPlan> {
+  const source = readListSource(root)
+  const site = source.contentTypes === SITE_CONTENT_TYPE_MANIFEST
   const entries = await readContentTypeManifest(root)
   if (entries.some((entry) => entry.type === spec.type)) {
     throw new Error(
       `Content type "${spec.type}" is already registered; v1 creation is create-only.`
     )
+  }
+  if (site && (readListFile(root, LIBRARY_CONTENT_TYPE_MANIFEST, "contentTypes") as { type: string }[]).some((entry) => entry.type === spec.type)) {
+    throw new Error(`Content type "${spec.type}" cannot be created: its name belongs to formulacms.`)
   }
   if (
     spec.routing &&
@@ -198,7 +203,7 @@ export async function planContentTypeGeneration(
   walkFields(spec.sharedFields, validateRelation)
   walkFields(spec.localizedFields, validateRelation)
 
-  const scaffold = scaffoldContentType(spec)
+  const scaffold = scaffoldContentType(spec, root)
   for (const path of [scaffold.descriptorPath, scaffold.rendererPath]) {
     if (path && (await fileExists(join(root, path)))) {
       throw new Error(
@@ -226,8 +231,8 @@ export async function planContentTypeGeneration(
         ]
       : []),
     {
-      path: CONTENT_TYPE_MANIFEST_PATH,
-      content: serializeContentTypeManifest(nextEntries),
+      path: source.contentTypes,
+      content: serializeContentTypeManifest(nextEntries, root),
     },
     ...registrationFiles,
   ]
@@ -240,6 +245,7 @@ export async function planContentTypeGeneration(
         `Content-type spec must provide labels.${locale} for the shipped admin locale.`
       )
     }
+    if (site) continue
     const path = adminMessagesPath(locale)
     files.push({
       path,

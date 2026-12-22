@@ -1,7 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { getFunctionName } from "convex/server"
 import { blockProfile } from "@/test-utils/block-profile"
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 import type { LiveFrameInput } from "@/components/admin/live-preview-frame-bridge"
 import type { Block } from "@/convex/lib/blocks"
 import { resolveLiveFrameContext } from "./actions"
@@ -43,7 +42,7 @@ const input: LiveFrameInput = {
   sessionId: "session",
   pageId: "page",
   locale: "fr",
-  pageType: "landing-page",
+  pageType: "page",
   defaultLocale: "en",
   languageVersion: 2,
   title: "Title",
@@ -66,11 +65,7 @@ beforeEach(() => {
   reads.context.mockReset().mockResolvedValue({ marker: "context" })
 })
 
-it.each(
-  (["page", "landing-page", "post", "author"] as const).filter(
-    isActiveContentType
-  )
-)(
+it.each(["page"] as const)(
   "resolves a render context for a stored %s row",
   blockProfile([]),
   async (pageType) => {
@@ -101,7 +96,7 @@ it(
     expect(result).not.toBeNull()
   }
 )
-it.each(["testimonial", "job"])(
+it.each(["unregistered-type"])(
   "refuses a stored %s row",
   blockProfile([]),
   async (pageType) => {
@@ -114,7 +109,7 @@ it(
   "resolves every image of a 120-image draft in reads of at most 50 ids",
   blockProfile([]),
   async () => {
-    stored("landing-page")
+    stored("page")
     const storageReads: string[][] = []
     const defaultRead = reads.auth.getMockImplementation()!
     reads.auth.mockImplementation(async (ref, args) => {

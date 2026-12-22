@@ -29,13 +29,13 @@ export const HELP_CORPUS: HelpEntry[] = [
     id: "create-page",
     title: "Create and edit a page",
     tags: ["page", "create", "new", "edit", "add page"],
-    body: "Go to Content and choose New content. Enter a title and create the page. You can also import a .md file. For Page and Landing page, Create with Page creator starts a draft from a short brief. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module and set up Page creator in Settings › AI first. Review the sections before accepting them into your draft. Open any page from the Content list to edit it. The editor shows a live preview next to the fields.",
+    body: "Go to Content and choose New content. Enter a title and create the page. You can also import a .md file. Create with Page creator starts a draft from a short brief. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module and set up Page creator in Settings › AI first. Review the sections before accepting them into your draft. Open any page from the Content list to edit it. The editor shows a live preview next to the fields.",
   },
   {
     id: "slug-and-urls",
     title: "Page addresses",
     tags: ["slug", "url", "path", "nested", "parent", "breadcrumb", "address"],
-    body: "In the Settings tab of the page editor, the URL identifier is the last part of the page's address. Two pages cannot share an address. A parent page nests the address and builds breadcrumbs. The editor tells you when an address is taken and asks for another URL identifier. When Multilingual is on, each language can have its own URL identifier.",
+    body: "In the Settings tab of the page editor, the URL identifier is the end of the page's address. Two pages cannot share an address. A parent page nests the address and builds breadcrumbs. The editor tells you when an address is taken and asks for another URL identifier. When Multilingual is on, each language can have its own URL identifier.",
   },
   {
     id: "add-blocks",
@@ -52,8 +52,8 @@ export const HELP_CORPUS: HelpEntry[] = [
   {
     id: "write-with-ai",
     title: "Create a page with Page creator",
-    tags: ["ai", "write", "generate", "draft", "copy", "wizard", "page creator", "landing page"],
-    body: "Create with Page creator is on the New … screen for Page and Landing page. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module in Settings › Modules and set up Page creator in Settings › AI. Describe the page in a short brief. Page creator plans a structure you can edit, then writes each section. Review the sections and choose Accept chosen. They are then saved to your draft, and nothing is published. Set a house tone with Brand voice in Settings › General.",
+    tags: ["ai", "write", "generate", "draft", "copy", "wizard", "page creator"],
+    body: "Create with Page creator is on the New … screen for pages. In the French admin, the button is Créer avec le Créateur de pages. Turn on the AI module in Settings › Modules and set up Page creator in Settings › AI. Describe the page in a short brief. Page creator plans a structure you can edit, then writes each section. Review the sections and choose Accept chosen. They are then saved to your draft, and nothing is published. Set a house tone with Brand voice in Settings › General.",
   },
   {
     id: "translate-page-with-ai",

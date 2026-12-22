@@ -87,7 +87,7 @@ async function publishTranslated(
     locale,
     slug,
     draft: {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title: `${slug} ${locale}` },
       blocks: [],
     } as never,
@@ -129,7 +129,7 @@ async function withdraw(
 
 function createEnglishPage(owner: Caller, slug: string) {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -315,11 +315,10 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
     const s = await site()
     const aboutId = await aboutPage(s)
     await withdraw(s, aboutId, "en")
-    // Self-heal matches by path: /about is no page's path in any other
-    // language, so nothing is offered and the request stays unclaimed.
+    // The departed English address stays reserved by its history row.
     expect(await resolve(s.t, "en", "/about")).toEqual({
       authority: "snapshot_active",
-      disposition: "unclaimed",
+      disposition: "historical_unavailable",
     })
     // Owner decision 2026-11-25 (D03): a withdrawn language answers 404,
     // including a path that matches the still-published other language.
@@ -329,7 +328,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
     })
   })
 
-  test("non-home page with the same slug in both languages: default unpublished stays unclaimed", async () => {
+  test("non-home page with the same slug in both languages: default unpublished keeps its historical reservation", async () => {
     const s = await site()
     const pageId = await createEnglishPage(s.owner, "contact")
     await publish(s, pageId, "en")
@@ -338,7 +337,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
     // Owner decision 2026-11-25 (D03): Unpublish means 404, not fallback.
     expect(await resolve(s.t, "en", "/contact")).toEqual({
       authority: "snapshot_active",
-      disposition: "unclaimed",
+      disposition: "historical_unavailable",
     })
   })
 
@@ -364,7 +363,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
       // both reach the French not-found view, with no deferred redirect.
       expect(await resolve(s.t, "fr", `/${slug}`)).toEqual({
         authority: "snapshot_active",
-        disposition: "unclaimed",
+        disposition: "historical_unavailable",
       })
     }
   )
@@ -384,7 +383,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
 
     expect(await resolve(s.t, "fr", "/contact")).toEqual({
       authority: "snapshot_active",
-      disposition: "unclaimed",
+      disposition: "historical_unavailable",
     })
     expect(await resolve(s.t, "en", "/contact")).toMatchObject({
       disposition: "current", pageId: bId, locale: "en",
@@ -413,7 +412,7 @@ describe("U3 resolveHistoricalPublishedPath: self-heal", () => {
       const en = await localeState(s.t, bId, "en")
       expect(await resolve(s.t, "fr", "/contact")).toEqual({
         authority: "snapshot_active",
-        disposition: "unclaimed",
+        disposition: lifecycle === "trashed" ? "unclaimed" : "historical_unavailable",
         ...(lifecycle === "trashed" && {
           selfHeal: {
             pageId: bId,

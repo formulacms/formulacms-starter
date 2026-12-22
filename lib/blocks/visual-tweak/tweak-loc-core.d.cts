@@ -18,6 +18,8 @@ export type TweakClassNameShape =
       attributeStart: number
       attributeEnd: number
       callClose: number
+      needsComma: boolean
+      conditionalClassValues: string[]
       literals: TweakClassLiteral[]
     }
   | {

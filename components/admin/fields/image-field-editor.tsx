@@ -8,6 +8,7 @@ import { ImageTransformEditorDialog } from "../media-image-editor";
 import { BlockImage } from "@/components/blocks/render-helpers";
 import { isPlaceholderImage, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives";
 import type { ImageField } from "@/convex/lib/blocks";
+import { RequiredMark } from "./required-mark";
 
 const ImageFieldLocaleContext = createContext<string | undefined>(undefined);
 
@@ -58,11 +59,14 @@ export function ImageFieldLocaleProvider({
 
 export function ImageFieldEditor({
   label,
+  required = false,
   value,
   onChange,
   locale,
 }: {
   label: string;
+  /** The block definition requires this image: the label shows the mark. */
+  required?: boolean;
   value: ImageField | undefined;
   onChange: (image: ImageField | undefined) => void;
   locale?: string;
@@ -82,7 +86,10 @@ export function ImageFieldEditor({
 
   return (
     <div className="space-y-1.5">
-      <label className="block text-sm font-medium">{label}</label>
+      <label className="block text-sm font-medium">
+        {label}
+        {required && <RequiredMark />}
+      </label>
       {!imageIsEmpty && value ? (
         <div className="flex items-start gap-3">
           <div className="relative w-28 h-20 rounded-md border overflow-hidden bg-muted shrink-0">

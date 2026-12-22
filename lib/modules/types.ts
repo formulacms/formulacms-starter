@@ -37,6 +37,7 @@ export type ModuleDescriptorV1 = Readonly<{
   descriptorVersion: typeof CURRENT_MODULE_DESCRIPTOR_VERSION
   configVersion: typeof CURRENT_MODULE_CONFIG_VERSION
   required: boolean
+  switchOff?: "replaceable" | "strategic"
   dependencies: readonly string[]
   environments: readonly ModuleEnvironment[]
   contributions: readonly ModuleContributionId[]

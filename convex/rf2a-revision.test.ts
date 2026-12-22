@@ -1,3 +1,9 @@
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
+import { vi } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, test } from "vitest"
 import { blockDefs, type Block } from "./lib/blocks"
@@ -8,10 +14,10 @@ import { convertBlockFields } from "./lib/blocks/validate"
 function faq(question: string): Block {
   return {
     id: "faq-1",
-    type: "faq-simple",
+    type: "fixture-cards",
     enabled: true,
-    primary: { heading: "FAQ", eyebrow: "", body: "" },
-    items: [{ question, answer: "Answer", itemId: "row-1" }],
+    primary: { heading: "FAQ" },
+    items: [{ title: question, body: "Answer", itemId: "row-1" }],
   } as unknown as Block
 }
 
@@ -73,7 +79,7 @@ describe("RF2a revision comparison seam", () => {
         content(comparison(faq("Question"))),
         content(comparison(faq(title)))
       ).edit
-    ).toContain("faq-simple")
+    ).toContain("fixture-cards")
   })
 
   test("new itemId initialization is ignored while existing identity changes are not", blockProfile([]), () => {
@@ -104,7 +110,7 @@ describe("RF2a revision comparison seam", () => {
         content(existing as unknown as Block),
         content(changed as unknown as Block)
       ).edit
-    ).toContain("faq-simple")
+    ).toContain("fixture-cards")
   })
 
   test("restore conversion leaves its frozen source object untouched", blockProfile([]), () => {

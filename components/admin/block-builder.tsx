@@ -1,7 +1,7 @@
 "use client"
 
-import { useBlockModuleAvailability } from "./admin-module-state-provider"
-import { readBlockMetadata } from "@/lib/blocks/builder"
+import { useBlockModuleAvailability, useModuleGate } from "./admin-module-state-provider"
+import { readBlockMetadata, type BlockOrigin } from "@/lib/blocks/builder"
 import { isBlockModuleAvailable, readBlock } from "@/convex/lib/blocks/identity"
 
 import {
@@ -16,6 +16,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import {
   PREVIEW_CLICK_SETTLE_MS,
@@ -23,7 +24,7 @@ import {
   placeRichTextCaret,
 } from "./rich-text-caret"
 import Image from "next/image"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { useQuery_experimental } from "convex/react"
 import { toast } from "sonner"
 import { api } from "@/convex/_generated/api"
@@ -36,6 +37,7 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  ImageOff,
   Loader2,
   Plus,
   Trash2,
@@ -49,11 +51,18 @@ import {
   repairBlockIds,
   withUniqueBlockRenderIds,
 } from "@/convex/lib/blocks/identity"
-import { BLOCK_GROUPS, type BlockType } from "@/lib/blocks/builder"
+import {
+  BLOCK_GROUPS,
+  type BlockMetadata,
+  type BlockType,
+} from "@/lib/blocks/builder"
+import { SNAPSHOT_UPDATED_EVENT, type SnapshotUpdatedDetail } from "@/components/admin/blocks/block-sim-events"
+import { thumbnailUrl } from "@/lib/blocks/thumbnails"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { BlockEditor } from "./block-editor"
+import { useResilientQuery } from "./use-resilient-query"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import type { FieldTranslate, FieldGenerate } from "./fields/field-editor"
 import { ImageFieldLocaleProvider } from "./fields/image-field-editor"
@@ -72,6 +81,11 @@ import {
 const FOCUS_WAIT_LIMIT_MS = 5_000
 // A field selected from the preview is focused at once, without scrolling,
 // and brought into view only PREVIEW_CLICK_SETTLE_MS after the last click.
+
+/** Block origins the picker offers. A starter offers only the owner's blocks. */
+const PICKER_BLOCK_ORIGINS: readonly BlockOrigin[] = [
+  "user",
+]
 
 /**
  * True when the field can be seen: wholly inside the window and every
@@ -212,6 +226,76 @@ async function runStarterBlockGeneration({
   }
 }
 
+/**
+ * A picker tile picture, from the one thumbnail template. Thumbnails are
+ * best-effort: when the file is missing (the capture script has not run, or
+ * an owner's new block), the tile shows the catalog's empty picture.
+ */
+export function BlockPickerPicture({
+  type,
+  icon: Icon,
+}: {
+  type: string
+  icon: BlockMetadata["icon"]
+}) {
+  const t = useTranslations("blocks.catalog")
+  const [missing, setMissing] = useState(false)
+  const [pictureVersion, setPictureVersion] = useState("")
+  useEffect(() => {
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      try { setPictureVersion(sessionStorage.getItem(`block-snapshot-version:${type}`) ?? "") } catch { /* Optional cache hint. */ }
+    })
+    function updated(event: Event) {
+      const detail = (event as CustomEvent<SnapshotUpdatedDetail>).detail
+      if (detail?.type === type) {
+        active = false
+        setPictureVersion(String(detail.version))
+        setMissing(false)
+      }
+    }
+    window.addEventListener(SNAPSHOT_UPDATED_EVENT, updated)
+    return () => {
+      active = false
+      window.removeEventListener(SNAPSHOT_UPDATED_EVENT, updated)
+    }
+  }, [type])
+
+  if (missing)
+    return (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+        <Icon aria-hidden className="size-8 text-muted-foreground/60" />
+        <span className="flex items-center gap-1 text-xs">
+          <ImageOff aria-hidden className="size-3.5 text-muted-foreground/60" />
+          {t("noSnapshot")}
+        </span>
+      </div>
+    )
+  return (
+    <Image
+      src={`${thumbnailUrl(type)}${pictureVersion ? `?v=${encodeURIComponent(pictureVersion)}` : ""}`}
+      alt=""
+      fill
+      sizes="(min-width: 640px) 50vw, 100vw"
+      // Skip next/image optimization: these PNGs are already sized for the
+      // tile (2048×1152 @ 2x dpr). Letting Next re-encode them softens text.
+      unoptimized
+      className="object-contain"
+      onError={() => setMissing(true)}
+    />
+  )
+}
+
+function subscribeToConnectivity(notify: () => void) {
+  window.addEventListener("online", notify)
+  window.addEventListener("offline", notify)
+  return () => {
+    window.removeEventListener("online", notify)
+    window.removeEventListener("offline", notify)
+  }
+}
+
 export function BlockBuilder({
   title,
   pageId,
@@ -260,6 +344,7 @@ export function BlockBuilder({
   const sectionRegionsId = useId()
   const t = useTranslations("editor.blockBuilder")
   const tMetadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   const confirm = useConfirm()
   // Archived block types are retired from the picker (curation, not deletion).
   const observedArchivedTypesQuery = useQuery_experimental({
@@ -274,7 +359,21 @@ export function BlockBuilder({
     : observedArchivedTypesQuery
   const archivedTypes =
     archivedTypesQuery.status === "success" ? archivedTypesQuery.data : null
+  // Source registration can precede the Convex watch push. Only the served
+  // catalog confirms that a new occurrence will pass the backend validator.
+  const registrationQuery = useResilientQuery(api.cms.blocks.getPresentationCatalog, {})
+  const online = useSyncExternalStore(subscribeToConnectivity, () => navigator.onLine, () => true)
+  // Keep only answers received online. A cached result after a failure or
+  // disconnect must not restrict choices while the next read is pending.
+  const [lastInstalled, setLastInstalled] = useState<readonly string[] | null>(null)
+  const registeredTypes = !online || registrationQuery.error
+    ? null
+    : registrationQuery.status === "pending"
+      ? lastInstalled
+      : registrationQuery.data?.installedTypes ?? null
+  if (registeredTypes !== lastInstalled) setLastInstalled(registeredTypes)
   const moduleAvailability = useBlockModuleAvailability()
+  const formModuleOff = useModuleGate("form").state === "off"
   const pageHeading =
     !pageType ||
     (Object.hasOwn(contentTypeDefs, pageType) &&
@@ -283,11 +382,17 @@ export function BlockBuilder({
     control: string
     messageKey: "openerDuplicate" | "openerUnsupported" | "openerPinned"
   } | null>(null)
-  const availableTypes = activeBlockTypes(archivedTypes ?? []).filter(
+  const localTypes = activeBlockTypes(archivedTypes ?? []).filter(
     (type) =>
       isBlockModuleAvailable(readBlockDefinition(type), moduleAvailability) &&
-      (pageHeading || !readBlockDefinition(type)?.opensPage)
+      (pageHeading || !readBlockDefinition(type)?.opensPage) &&
+      PICKER_BLOCK_ORIGINS.includes(readBlockMetadata(type)?.origin ?? "system")
   )
+  const availableTypes = registeredTypes
+    ? localTypes.filter((type) => registeredTypes.includes(type))
+    : localTypes
+  const registrationPending =
+    registrationQuery.status === "success" && availableTypes.length < localTypes.length
   function insertionRefusal(type: Block["type"], currentBlocks: Block[]) {
     if (!readBlockDefinition(type)?.opensPage) return undefined
     if (!pageHeading) return { messageKey: "openerUnsupported" } as const
@@ -301,6 +406,10 @@ export function BlockBuilder({
   function insertBlock(block: Block, action: "sample" | "starter") {
     const state = latest.current
     if (!state) return false
+    if (registeredTypes && !registeredTypes.includes(readBlock(block).type)) {
+      if (registrationPending) toast.error(t("registrationPending"))
+      return false
+    }
     const opener = readBlockDefinition(readBlock(block).type)?.opensPage
     const refused = insertionRefusal(readBlock(block).type, state.blocks)
     if (refused) {
@@ -340,11 +449,47 @@ export function BlockBuilder({
   const emptyWithNoTypes =
     blocks.length === 0 &&
     archivedTypesQuery.status === "success" &&
-    availableTypes.length === 0
+    localTypes.length === 0
+  const pickerContext = JSON.stringify([pageId ?? null, currentLocale, contentEpoch ?? 0])
+  const [dismissedPickerContext, setDismissedPickerContext] = useState<string | null>(null)
+  const pickerVisible = !emptyWithNoTypes && (pickerOpen || (blocks.length === 0 && dismissedPickerContext !== pickerContext))
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const addTriggerRef = useRef<HTMLButtonElement>(null)
+  const pickerOpenerRef = useRef<HTMLElement | null>(null)
+  const restorePickerFocus = useRef(false)
+  useEffect(() => {
+    if (pickerVisible) {
+      if (document.activeElement instanceof HTMLElement && !pickerRef.current?.contains(document.activeElement))
+        pickerOpenerRef.current = document.activeElement
+      ;(pickerRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ?? pickerRef.current)?.focus()
+    } else if (restorePickerFocus.current) {
+      restorePickerFocus.current = false
+      const opener = pickerOpenerRef.current
+      ;(opener?.isConnected && opener !== document.body ? opener : addTriggerRef.current)?.focus()
+    }
+  }, [pickerVisible])
+  function closePicker() {
+    restorePickerFocus.current = true
+    setDismissedPickerContext(pickerContext)
+    onPickerOpenChange(false)
+  }
   const [expanded, setExpanded] = useState<string | null>(null)
   const [starterType, setStarterType] = useState<BlockType | null>(null)
   const rowSelectedBlockId = useRef<string | null>(null)
   const pointerDisclosureId = useRef<string | null>(null)
+  const pointerDragId = useRef<string | null>(null)
+  useEffect(() => {
+    const clear = () => { pointerDragId.current = null }
+    // Release can happen outside the row, and keyboard focus must never
+    // inherit an abandoned pointer gesture. Do not cancel native activation.
+    const events = ["pointerup", "pointercancel", "mouseup", "keydown"] as const
+    for (const event of events) window.addEventListener(event, clear, true)
+    window.addEventListener("blur", clear)
+    return () => {
+      for (const event of events) window.removeEventListener(event, clear, true)
+      window.removeEventListener("blur", clear)
+    }
+  }, [])
   const rowRefs = useRef<Map<string, HTMLDivElement> | null>(null)
   if (rowRefs.current === null) {
     rowRefs.current = new Map()
@@ -445,13 +590,15 @@ export function BlockBuilder({
         rowNode.querySelectorAll<HTMLElement>("[data-block-field-path]")
       ).find((node) => node.dataset.blockFieldPath === target.fieldPath)
       if (!field) return false
-      const primaryFocusable = field.matches(
-        "input, textarea, select, [contenteditable='true']"
-      )
-        ? field
-        : field.querySelector<HTMLElement>(
-            "input, textarea, select, [contenteditable='true']"
-          )
+      // A field may name its own target: a link's address input or media
+      // button, not its link-type select (A2 walk 1).
+      const primaryFocusable =
+        field.querySelector<HTMLElement>("[data-field-focus]") ??
+        (field.matches("input, textarea, select, [contenteditable='true']")
+          ? field
+          : field.querySelector<HTMLElement>(
+              "input, textarea, select, [contenteditable='true']"
+            ))
       if (!primaryFocusable && preferEditableOnly) return false
       if (primaryFocusable) {
         revealAfterClicks(field)
@@ -634,7 +781,7 @@ export function BlockBuilder({
       return
     }
     const label =
-      adminBlockMetadata(readBlock(block).type, tMetadata)?.label ??
+      adminBlockMetadata(readBlock(block).type, adminLocale)?.label ??
       readBlock(block).type
     const locale = currentLocale?.toUpperCase() ?? t("thisLocale")
     const ok = await confirm({
@@ -664,7 +811,15 @@ export function BlockBuilder({
   }
 
   return (
-    <div className="space-y-3" data-preview-sidebar>
+    // The wrapper handles Escape bubbled from the existing picker controls.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className="space-y-3" data-preview-sidebar onKeyDown={(event) => {
+      if (pickerVisible && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        closePicker()
+      }
+    }}>
       {blocks.length === 0 && title && (
         <h3 className="text-[1.75rem] leading-tight font-semibold tracking-tight break-words">
           {title}
@@ -678,7 +833,7 @@ export function BlockBuilder({
         // A retired/renamed block type may still be stored on the page; fall
         // back to a generic label + icon so the row (and its remove control)
         // still renders instead of crashing the whole builder.
-        const meta = adminBlockMetadata(readBlock(block).type, tMetadata)
+        const meta = adminBlockMetadata(readBlock(block).type, adminLocale)
         const Icon = meta?.icon ?? AlertTriangle
         const label = meta?.label ?? readBlock(block).type
         const sectionName = t("sectionName", { label, position: i + 1 })
@@ -696,6 +851,7 @@ export function BlockBuilder({
             }}
             tabIndex={-1}
             onClickCapture={(event) => {
+              pointerDragId.current = null
               if (
                 event.target instanceof Element &&
                 event.target.closest(
@@ -714,6 +870,9 @@ export function BlockBuilder({
               // Pointer focus precedes click. Let the disclosure click decide
               // its state; keyboard focus still selects and opens the row.
               if (pointerDisclosureId.current === readBlock(block).id) return
+              // A grip/header press can focus this ancestor row before
+              // dragstart. Opening its form now would move the drop targets.
+              if (pointerDragId.current === readBlock(block).id) return
               selectBlock(readBlock(block).id, true)
             }}
             // No `overflow-hidden` here: it would clip the rich-text editor's
@@ -727,6 +886,16 @@ export function BlockBuilder({
               {...drag}
               role="group"
               aria-label={t("drag")}
+              onPointerDownCapture={(event) => {
+                pointerDragId.current =
+                  event.button === 0 &&
+                  event.target instanceof Element &&
+                  !event.target.closest(
+                    "button, input, textarea, select, a, [contenteditable], [role='button']"
+                  )
+                    ? readBlock(block).id
+                    : null
+              }}
               onDragStart={() => {
                 dragBaseline.current = {
                   locale: currentLocale,
@@ -737,10 +906,12 @@ export function BlockBuilder({
               onDrop={() => {
                 drag.onDrop()
                 dragBaseline.current = null
+                pointerDragId.current = null
               }}
               onDragEnd={() => {
                 drag.onDragEnd()
                 dragBaseline.current = null
+                pointerDragId.current = null
               }}
               className={`flex flex-wrap items-center gap-2 p-3 ${disabled ? "opacity-60" : ""}`}
             >
@@ -852,6 +1023,11 @@ export function BlockBuilder({
                 </button>
               </div>
             </div>
+            {readBlock(block).type === "contact-form" && formModuleOff && (
+              <p className="px-4 pb-3 text-xs text-muted-foreground">
+                {t("formModuleOff")}
+              </p>
+            )}
             <div id={regionId} className="border-t p-4" hidden={!isOpen}>
               {isOpen && (
                 <ImageFieldLocaleProvider locale={currentLocale}>
@@ -886,14 +1062,14 @@ export function BlockBuilder({
       })}
 
       {/* Type picker */}
-      {(pickerOpen || blocks.length === 0) && !emptyWithNoTypes ? (
-        <div className="space-y-2 rounded-lg border p-3">
+      {pickerVisible ? (
+        <div ref={pickerRef} tabIndex={-1} className="space-y-2 rounded-lg border p-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium">{t("chooseType")}</p>
             {blocks.length > 0 && (
               <button
                 type="button"
-                onClick={() => onPickerOpenChange(false)}
+                onClick={closePicker}
                 className="text-xs text-muted-foreground hover:underline"
               >
                 {t("cancel")}
@@ -918,6 +1094,15 @@ export function BlockBuilder({
               <span>{t("typesUnavailable")}</span>
             </div>
           )}
+          {registrationPending && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>{t("registrationPending")}</span>
+            </div>
+          )}
           <div className="space-y-4">
             {BLOCK_GROUPS.map((group) => {
               if (archivedTypesQuery.status !== "success") return null
@@ -932,7 +1117,7 @@ export function BlockBuilder({
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {types.map((type) => {
-                      const meta = adminBlockMetadata(type, tMetadata)
+                      const meta = adminBlockMetadata(type, adminLocale)
                       const Icon = meta?.icon ?? AlertTriangle
                       const label = meta?.label ?? type
                       const disabledReason = insertionRefusal(type, blocks)
@@ -943,23 +1128,7 @@ export function BlockBuilder({
                           className="flex flex-col items-stretch gap-2 rounded-md border p-2 text-left transition-colors hover:border-ring hover:bg-accent/50"
                         >
                           <div className="relative aspect-[16/9] overflow-hidden rounded-sm border bg-muted">
-                            <Image
-                              src={`/block-sim/${type}.png`}
-                              alt=""
-                              fill
-                              sizes="(min-width: 640px) 50vw, 100vw"
-                              // Skip next/image optimization: these PNGs are already
-                              // sized for the tile (2048×1152 @ 2x dpr). Letting Next
-                              // re-encode/downsample softens text.
-                              unoptimized
-                              className="object-contain"
-                              // Thumbnails are best-effort. If the capture script hasn't
-                              // been run yet, hide the broken image and let the caption
-                              // carry the picker.
-                              onError={(e) => {
-                                e.currentTarget.style.visibility = "hidden"
-                              }}
-                            />
+                            <BlockPickerPicture type={type} icon={Icon} />
                           </div>
                           <div className="flex items-start gap-2 px-1 pb-1">
                             <Icon
@@ -976,7 +1145,7 @@ export function BlockBuilder({
                             </div>
                           </div>
                           <div
-                            className={`grid gap-2 px-1 pb-1 ${generate ? "grid-cols-2" : "grid-cols-1"}`}
+                            className={`grid gap-2 px-1 pb-1 ${generate && generate.writesBlock?.(type) !== false ? "grid-cols-2" : "grid-cols-1"}`}
                           >
                             <button
                               type="button"
@@ -1000,7 +1169,7 @@ export function BlockBuilder({
                                 {t(refusal.messageKey)}
                               </span>
                             )}
-                            {generate && (
+                            {generate && generate.writesBlock?.(type) !== false && (
                               <button
                                 type="button"
                                 aria-label={`${t("starter")} — ${label}`}
@@ -1053,10 +1222,14 @@ export function BlockBuilder({
           </div>
         </div>
       ) : (
-        blocks.length > 0 && (
+        !emptyWithNoTypes && (
           <button
+            ref={addTriggerRef}
             type="button"
-            onClick={() => onPickerOpenChange(true)}
+            onClick={(event) => {
+              pickerOpenerRef.current = event.currentTarget
+              onPickerOpenChange(true)
+            }}
             className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/50"
           >
             <Plus className="size-3.5" />

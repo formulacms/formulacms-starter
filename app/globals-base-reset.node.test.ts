@@ -80,7 +80,9 @@ describe.each([
         mkdirSync(dirname(join(root, file)), { recursive: true })
         writeFileSync(join(root, file), '"text-red-500"')
       }
+      expect(readFileSync(path, "utf8")).not.toContain("block-sim/from-code/")
       const exclusions = readFileSync(path, "utf8").match(/@source not [^;]+;/g) ?? []
+      expect(exclusions).toContain('@source not "../site/.formulacms";')
       const css = `@import "${installed.resolve("tailwindcss/index.css")}";\n${exclusions.join("\n")}`
       mkdirSync(join(root, "app"), { recursive: true })
       writeFileSync(join(root, "app/globals.css"), css)

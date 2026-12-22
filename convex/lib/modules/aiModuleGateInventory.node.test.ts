@@ -20,15 +20,7 @@ const groups = {
     ],
     "agents/localizer": ["translateField", "translateRichText", "localizePage"],
     "agents/helpAssistant": ["answer"],
-    "cms/aiJobs": [
-      "startPageJob",
-      "cancelPageJob",
-      "resumePageJob",
-      "dismissPageJob",
-      "pageJobProgress",
-      "pageJobResult",
-      "acceptPageJob",
-    ],
+    "cms/aiJobs": ["startPageJob", "resumePageJob"],
   },
   S: {
     "cms/ai": ["isConfigured", "getModelsSettings"],
@@ -47,6 +39,15 @@ const groups = {
     "agents/contentWriter": ["pageCreatorOfferedBlockTypes"],
     // Owner session, AI module effective; no API connection needed.
     "cms/aiLocalJobs": ["startLocalPageJob", "resumeLocalPageJob", "localPageJobRoute"],
+    // A job waiting for review stays listed, reviewable, acceptable,
+    // cancelable and dismissable while the AI key is gone.
+    "cms/aiJobs": [
+      "cancelPageJob",
+      "dismissPageJob",
+      "pageJobProgress",
+      "pageJobResult",
+      "acceptPageJob",
+    ],
   },
   L: {
     "cms/ai": ["admitLocalAttempt"],

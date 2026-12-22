@@ -15,7 +15,7 @@ import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
-  return testPresentationReaders(actual, "hero-with-image")
+  return testPresentationReaders(actual, "hero")
 })
 
 const modules = import.meta.glob("./**/*.ts")
@@ -34,22 +34,25 @@ function app() {
   return { t, owner: t.withIdentity(OWNER) }
 }
 const hero = (id = "hero", presentationIdV1 = "centered") => ({
-  ...createSampleBlock("hero-with-image"),
+  ...createSampleBlock("hero"),
   id,
-  type: "hero-with-image" as const,
+  type: "hero" as const,
   enabled: true,
   presentationIdV1,
-  items: createSampleBlock("hero-with-image").items.map((row, index) => ({
+  items: createSampleBlock("hero").items.map((row, index) => ({
     ...row,
     itemId: `occurrence-button-${index}`,
   })),
 })
-const section = (id = "section") => ({ ...createSampleBlock("features-icon-grid"), id, presentationIdV1: "default" })
+const section = (id = "section") => ({ ...createSampleBlock("contact-form"), id, presentationIdV1: "default" })
 const article = (id = "article", text = "A normal article.") => ({
   id,
-  type: "rich-text-body" as const,
+  type: "rich-text" as const,
   enabled: true,
   primary: {
+    // Owner 2026-12-06: publication fixtures fill every required content field.
+
+    heading: createSampleBlock("rich-text").primary.heading,
     body: JSON.stringify({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text }] }],
@@ -96,7 +99,7 @@ async function save(f: Fixture, blocks: Block[] = [hero(), article()]) {
     expectedPresentationCatalogRevision: (await readBlockPresentationCatalog())
       .revision,
     draft: {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title: "Occurrence proof" },
       blocks,
     },
@@ -116,7 +119,7 @@ async function publish(f: Fixture) {
 }
 function count(
   f: ReturnType<typeof app>,
-  type = "hero-with-image",
+  type = "hero",
   presentationIds = ["centered"]
 ) {
   return f.owner.query(api.cms.blockLibrary.getBlockPresentationUsageSummary, {
@@ -140,7 +143,7 @@ async function maintain(
 }
 
 type T = Fixture["t"]
-const PROFILE = blockProfile(["hero-with-image", "features-icon-grid", "rich-text-body"])
+const PROFILE = blockProfile(["hero", "contact-form", "rich-text"])
 
 async function transitionRow(
   t: T,
@@ -270,12 +273,13 @@ async function seed(f: Fixture, blocks: Parameters<typeof save>[1]) {
   await save(f, blocks)
   await publish(f)
   // Both descriptor types are counted exactly once per occurrence in the snapshot.
-  expect(await count(f)).toEqual({ status: "ready", counts: { centered: blocks!.filter((block) => block.type === "hero-with-image").length } })
-  expect(await count(f, "features-icon-grid", ["default"])).toEqual({ status: "ready", counts: { default: blocks!.filter((block) => block.type === "features-icon-grid").length } })
+  expect(await count(f)).toEqual({ status: "ready", counts: { centered: blocks!.filter((block) => block.type === "hero").length } })
+  expect(await count(f, "contact-form", ["default"])).toEqual({ status: "ready", counts: { default: blocks!.filter((block) => block.type === "contact-form").length } })
 }
 /** Drives an en -> fr replace_content change up to, not including, prepareTargetPage. */
-async function toPrepare(f: Fixture, blocks: Parameters<typeof save>[1]) {
+async function toPrepare(f: Fixture, blocks: Parameters<typeof save>[1], afterSeed?: () => Promise<void>) {
   await seed(f, blocks)
+  await afterSeed?.()
   const transitionId = await start(f)
   const { t, owner, pageId } = f
   let row = await transitionRow(t, transitionId, pageId)
@@ -324,10 +328,10 @@ async function withdraw(f: Fixture, transitionId: Id<"siteLanguageTransitions">)
 async function expectOracleReady(f: Fixture, heroCount: number, sectionCount: number) {
   // The live counters must agree with the oracle's own recount.
   const live = await count(f)
-  const sections = await count(f, "features-icon-grid", ["default"])
+  const sections = await count(f, "contact-form", ["default"])
   await maintain(f, "verify")
   expect(await count(f)).toEqual(live)
-  expect(await count(f, "features-icon-grid", ["default"])).toEqual(sections)
+  expect(await count(f, "contact-form", ["default"])).toEqual(sections)
   expect(sections).toEqual({ status: "ready", counts: { default: sectionCount } })
   expect(await count(f)).toEqual({
     status: "ready",
@@ -338,6 +342,34 @@ async function expectOracleReady(f: Fixture, heroCount: number, sectionCount: nu
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
+test.each(["archive", "withdraw", "trash"] as const)("transition strict default refuses non-deferred %s link target", async (kind) => {
+  const f = await fixture()
+  const target = await f.owner.mutation(api.cms.pages.create, {
+    pageType: "page", slug: "link-target", title: "Target", status: "draft",
+    content: { en: { title: "Target", blocks: [] } },
+  })
+  const targetFixture = { ...f, pageId: target }
+  await publish(targetFixture)
+  const body = article("linked-body")
+  body.primary.body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{
+    type: "text", text: "Frozen link", marks: [{ type: "link", attrs: { href: "/link-target", pageId: target, target: null, rel: null } }],
+  }] }] })
+  const transitionId = await toPrepare(f, [body], async () => {
+    if (kind === "archive") await f.owner.mutation(api.cms.publication.archivePage, { pageId: target, expectedLifecycleGeneration: 1 })
+    else if (kind === "trash") await f.owner.mutation(api.cms.publication.softDeletePage, { pageId: target, expectedLifecycleGeneration: 1 })
+    else {
+      const g = await generations(targetFixture)
+      await f.owner.mutation(api.cms.publication.withdrawLocale, {
+        pageId: target, locale: "en", expectedLifecycleGeneration: g.page.lifecycleGeneration,
+        expectedPublicGeneration: g.locale.publicGeneration, expectedSnapshotId: g.locale.currentSnapshotId!,
+      })
+    }
+  })
+  const targetRow = await transitionRow(f.t, transitionId, target)
+  if (targetRow) await withdraw(targetFixture, transitionId)
+  await expect(prepare(f, transitionId)).rejects.toThrow("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
+})
+
 describe("a language change on a page with several block types", () => {
   test("prepares the target page and clears the target draft block references", PROFILE, async () => {
     const f = await fixture()
@@ -345,7 +377,7 @@ describe("a language change on a page with several block types", () => {
     const pre = await sourceState(f, "locale_draft", "fr")
     // Precondition: without these the run proves nothing.
     expect(pre.refCount).toBeGreaterThanOrEqual(2)
-    expect(pre.refTypes).toEqual(["features-icon-grid", "hero-with-image", "rich-text-body"])
+    expect(pre.refTypes).toEqual(["contact-form", "hero", "rich-text"])
     expect(pre.memberCount).toBeGreaterThanOrEqual(1)
     await expect(prepare(f, transitionId)).resolves.toBeDefined()
     expect((await sourceState(f, "locale_draft", "fr")).refCount).toBe(0)
@@ -361,7 +393,7 @@ describe("a language change on a page with several block types", () => {
     const pre = await sourceState(f, "current_public", "fr")
     // Precondition: the published fr snapshot holds both block types.
     expect(pre.refCount).toBeGreaterThanOrEqual(2)
-    expect(pre.refTypes).toEqual(["features-icon-grid", "hero-with-image", "rich-text-body"])
+    expect(pre.refTypes).toEqual(["contact-form", "hero", "rich-text"])
     await withdraw(f, transitionId)
     expect((await sourceState(f, "current_public", "fr")).refCount).toBe(0)
     await expectOracleReady(f, 2, 2)

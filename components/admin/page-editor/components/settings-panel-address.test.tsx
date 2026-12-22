@@ -15,7 +15,7 @@ vi.mock("convex/react", () => ({
 afterEach(cleanup)
 const holder = {
   pageId: "holder" as Id<"pages">,
-  pageType: "post",
+  pageType: "page",
   title: "Contact",
 }
 const availability: AddressAvailability = {
@@ -44,13 +44,8 @@ const base: ComponentProps<typeof SettingsPanel> = {
   title: "Support",
   slug: "contact",
   slugLinked: false,
-  slugLocalizes: false,
-  slugIsSaved: true,
-  effectiveBaseSlug: "support",
   pageType: "page",
   parentId: "",
-  authorIds: [],
-  tags: [],
   parentOptions: [],
   fieldSourceTitle: "",
   fieldTranslate: undefined,
@@ -58,8 +53,6 @@ const base: ComponentProps<typeof SettingsPanel> = {
   onTitleChange: vi.fn(),
   onSlugChange: vi.fn(),
   onParentIdChange: vi.fn(),
-  onAuthorIdsChange: vi.fn(),
-  onTagsChange: vi.fn(),
   addressAvailability: availability,
 }
 function show(props: Partial<typeof base> = {}, admin: "en" | "fr" = "en") {
@@ -69,14 +62,47 @@ function show(props: Partial<typeof base> = {}, admin: "en" | "fr" = "en") {
     </NextIntlClientProvider>
   )
 }
+test("live URL and parent labels use reachable paths in the edited locale", () => {
+  show({
+    currentLocale: "fr",
+    livePath: "/parent/enfant",
+    parentOptions: [
+      { _id: "a", slug: "parent", localizedTitles: { fr: "Parent" }, livePaths: { fr: "/parent" } },
+      { _id: "b", slug: "draft", localizedTitles: { fr: "Brouillon" }, livePaths: {} },
+    ] as never,
+  } as never)
+  expect(screen.getByLabelText("URL")).toHaveValue("/fr/parent/enfant")
+  expect(screen.getByLabelText("URL")).toHaveAttribute("readonly")
+  expect(screen.getByRole("option", { name: "Parent /fr/parent" })).toBeInTheDocument()
+  expect(screen.getByRole("option", { name: "Brouillon (not published)" })).toBeInTheDocument()
+})
+test("identifier keeps refusal but omits the old hints and status", () => {
+  show({ slugLinked: false })
+  expect(screen.getByRole("alert")).toBeInTheDocument()
+  expect(screen.queryByText(/last part of this page/)).toBeNull()
+  expect(screen.queryByText(/Auto-generated from title/)).toBeNull()
+})
+test("URL follows the reachable path and clears on withdrawal", () => {
+  const renderPanel = (livePath?: string, slug = "old") => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SettingsPanel {...base} {...{ livePath, slug }} />
+    </NextIntlClientProvider>
+  )
+  const view = render(renderPanel())
+  expect(screen.getByLabelText("URL")).toHaveValue("")
+  view.rerender(renderPanel("/old"))
+  expect(screen.getByLabelText("URL")).toHaveValue("/old")
+  view.rerender(renderPanel("/old", "new"))
+  expect(screen.getByLabelText("URL")).toHaveValue("/old")
+  view.rerender(renderPanel())
+  expect(screen.getByLabelText("URL")).toHaveValue("")
+})
 test.each(["en", "fr"] as const)(
-  "%s identifier refusal is last after hint/status, with accessible feedback",
+  "%s identifier refusal retains accessible feedback",
   (admin) => {
     show(
       {
         currentLocale: "fr",
-        slugLocalizes: true,
-        slugIsSaved: false,
         addressAvailability: {
           ...availability,
           entries: [
@@ -92,9 +118,9 @@ test.each(["en", "fr"] as const)(
     )
     const message = screen.getByRole("alert")
     expect(message.textContent).toContain("/fr/contact")
-    expect(message.previousElementSibling?.textContent).toContain("FR")
+    expect(message.previousElementSibling?.tagName).toBe("INPUT")
     expect(
-      screen.getByLabelText(/URL|identifiant/i).getAttribute("maxlength")
+      screen.getByLabelText(/URL identifier|identifiant/i).getAttribute("maxlength")
     ).toBe("80")
   }
 )
@@ -126,7 +152,7 @@ test("R3/R4: a parent change hides identifier feedback and keeps locale order un
     en.editor.settings.parentHint
   )
 })
-test("R2: allocation hint follows linked hint and disappears after manual change", () => {
+test("R2: allocated identifiers have no hint", () => {
   const props = {
     slug: "contact-2",
     slugLinked: true,
@@ -148,9 +174,7 @@ test("R2: allocation hint follows linked hint and disappears after manual change
     },
   }
   const result = show(props)
-  expect(
-    screen.getByText(/so this page uses/).previousElementSibling?.textContent
-  ).toBe(en.editor.settings.slugLinkedHint)
+  expect(screen.queryByText(/so this page uses/)).toBeNull()
   expect(screen.queryByRole("alert")).toBeNull()
   result.unmount()
   show({ ...props, addressWasTyped: true })
@@ -205,7 +229,7 @@ test.each(["en", "fr"] as const)(
 )
 
 test.each(["system", "language"] as const)(
-  "%s numbered hint follows the linked hint only while identifier equals allocation",
+  "%s numbered allocation has no hint",
   (kind) => {
     const wanted = kind === "system" ? "jobs" : "fr"
     const props = {
@@ -238,28 +262,12 @@ test.each(["system", "language"] as const)(
       },
     }
     const view = show(props)
-    const hint = screen.getByText(/so this page uses/)
-    expect(hint.previousElementSibling?.textContent).toBe(
-      en.editor.settings.slugLinkedHint
-    )
-    expect(hint.className).toContain("text-muted-foreground")
+    expect(screen.queryByText(/so this page uses/)).toBeNull()
     view.unmount()
     show({ ...props, slug: "custom" })
     expect(screen.queryByText(/so this page uses/)).toBeNull()
   }
 )
-
-test("Tags field shows on blog posts only", () => {
-  const view = show({ addressAvailability: undefined })
-  expect(screen.queryByLabelText(en.editor.settings.tags)).toBeNull()
-  view.unmount()
-  show({
-    addressAvailability: undefined,
-    pageType: "post",
-    page: { ...base.page, pageType: "post" } as Page,
-  })
-  expect(screen.getByLabelText(en.editor.settings.tags)).toBeInTheDocument()
-})
 
 test.each(["en", "fr"] as const)("%s Settings offers Trash below Archive and explains both home refusals", (locale) => {
   const messages = locale === "fr" ? fr : en

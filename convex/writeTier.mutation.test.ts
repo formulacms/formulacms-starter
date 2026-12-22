@@ -16,7 +16,7 @@ const OWNER = {
 }
 
 describe("raw rich-text write guard", () => {
-  test("saveEditorDraft rejects a full-only block in a basic body and leaves the stored page and drafts unchanged", blockProfile(["hero-agency"]), async () => {
+  test("saveEditorDraft rejects a full-only block in the inline Hero description and leaves the stored page and drafts unchanged", blockProfile(["hero"]), async () => {
     const t = convexTest({
       schema,
       modules,
@@ -29,13 +29,13 @@ describe("raw rich-text write guard", () => {
       defaultLocale: "en",
     })
     const pageId = await actor.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "write-tier-regression",
       title: "Write tier regression",
     })
-    const sample = createSampleBlock("hero-agency")
-    if (sample.type !== "hero-agency") throw new Error("Expected Hero Agency")
+    const sample = createSampleBlock("hero")
+    if (sample.type !== "hero") throw new Error("Expected Hero")
     const save = (block: typeof sample, expectedGeneration: number) =>
       actor.mutation(api.cms.publication.saveEditorDraft, {
         pageId,
@@ -45,7 +45,7 @@ describe("raw rich-text write guard", () => {
           slug: "write-tier-regression",
           expectedGeneration,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Write tier regression" },
             blocks: [block],
           },
@@ -91,7 +91,7 @@ describe("raw rich-text write guard", () => {
     }
     await expect(
       save(changed, 2)
-    ).rejects.toThrow('node "blockquote" is not allowed in profile "basic"')
+    ).rejects.toThrow('node "blockquote" is not allowed in profile "inline"')
     expect(await stored()).toEqual(before)
   })
 })

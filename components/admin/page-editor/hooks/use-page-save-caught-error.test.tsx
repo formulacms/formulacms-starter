@@ -1,5 +1,7 @@
 import type { ReactNode } from "react"
 import { act, renderHook } from "@testing-library/react"
+import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
+import { createSampleBlock } from "@/lib/blocks/sample"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
 import { toast } from "@/lib/toast"
@@ -33,7 +35,6 @@ const page = {
   createdAt: 100,
   updatedAt: 100,
   content: { en: { title: "Home", blocks: [] } },
-  tags: [],
   createdBy: "user_1",
 } as Extract<Page, { pageType: "page" }>
 const draft: PageSaveDraft = {
@@ -41,8 +42,6 @@ const draft: PageSaveDraft = {
   slug: "home",
   pageType: "page",
   parentId: "",
-  authorIds: [],
-  tags: [],
   metaTitle: "",
   metaDescription: "",
   blocks: [],
@@ -62,16 +61,20 @@ it.each([
   ["fr", false, false],
   ["en", false, true],
   ["fr", false, true],
+  ["en", false, false, "validator"],
+  ["fr", false, false, "validator"],
 ] as const)(
-  "save failure %s coded=%s blank FR=%s keeps draft and displays translated safe copy",
-  async (locale, coded, blankFrench) => {
+  "FCR-3 save failure %s coded=%s blank FR=%s kind=%s keeps draft and displays translated safe copy",
+  async (locale, coded, blankFrench, kind?: "validator") => {
     const messages = locale === "fr" ? fr : en
     const error = coded
       ? new ConvexError({
           code: "SLUG_TAKEN",
           message: "Private server slug diagnostic",
         })
-      : new Error("Private server slug diagnostic")
+      : new Error(kind === "validator"
+          ? "[CONVEX M(cms/publication:saveEditorDraft)] ArgumentValidationError at .localized.draft"
+          : "Private server slug diagnostic")
     const saveSnapshotDraft = vi
       .fn<SaveSnapshotEditorDraft>()
       .mockRejectedValue(error)
@@ -114,9 +117,18 @@ it.each([
         ),
       }
     )
-    hook.rerender({
-      draft: { ...draft, title: blankFrench ? "" : "Changed title" },
-    })
+    const edited = {
+      ...draft,
+      title: blankFrench ? "" : "Changed title",
+      blocks: kind === "validator" ? INSTALLED_BLOCK_TYPES.map((type) => {
+        const block = createSampleBlock(type)
+        // Stored repeated items already have stable identities (strictBlockProfile).
+        if ("items" in block)
+          block.items.forEach((item, index) => { item.itemId = `${type}-${index}` })
+        return block
+      }) : [],
+    }
+    hook.rerender({ draft: edited })
     let saved: boolean | undefined
     await act(async () => {
       saved = await hook.result.current.save()
@@ -134,6 +146,16 @@ it.each([
     expect(toast.error).not.toHaveBeenCalledWith(
       "Private server slug diagnostic"
     )
+    if (kind === "validator") {
+      // A refused write must leave the exact authored draft available to retry.
+      const first = structuredClone(saveSnapshotDraft.mock.calls[0][0])
+      expect(first.localized?.draft).toMatchObject({ blocks: edited.blocks })
+      saveSnapshotDraft.mockResolvedValue({ updatedAt: 101 })
+      await act(async () => { saved = await hook.result.current.save() })
+      expect(saved).toBe(true)
+      expect(saveSnapshotDraft).toHaveBeenCalledTimes(2)
+      expect(saveSnapshotDraft.mock.calls[1][0].localized?.draft).toEqual(first.localized?.draft)
+    }
   }
 )
 

@@ -1,8 +1,8 @@
 "use client"
 
 import { useEffect, useState, useTransition, type ReactNode } from "react"
-import { useLocale, useNow, useTranslations } from "next-intl"
-import { useAction, useMutation, useQuery } from "convex/react"
+import { useFormatter, useLocale, useNow, useTranslations } from "next-intl"
+import { useAction, useMutation } from "convex/react"
 import type { FunctionArgs, FunctionReturnType } from "convex/server"
 import { ConvexError } from "convex/values"
 import { ArrowUpRight, Check, ChevronsUpDown, KeyRound, Laptop, RefreshCw, X, Sparkles, Star, Search, CheckCircle2, CirclePlus, CircleAlert, Loader2, type LucideIcon } from "lucide-react"
@@ -16,10 +16,13 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
+import { aiDefaultOffers } from "@/lib/ai/default-offers"
+import { hasAiValue, readAiValue } from "@/lib/ai/saved-values"
+import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import { Steps } from "./setup-steps"
 import { useModuleGate } from "./admin-module-state-provider"
 import { OptionalModuleRoute } from "./optional-module-route"
-import { AiSettingsModelPicker, AiSettingsEffortPicker, FreeLabel, pickerMenuFocus, pickerMenuKeyDown, focusPickerSelection, ModelTag, updatedSinceRefresh, checkedDate, type ListsUpdated, type ModelChoice } from "./ai-settings-model-picker"
+import { AiSettingsModelPicker, AiSettingsEffortPicker, FreeLabel, pickerMenuFocus, pickerMenuKeyDown, focusPickerSelection, ModelTag, updatedSinceRefresh, type ListsUpdated, type ModelChoice } from "./ai-settings-model-picker"
 import { aiRecoveryAction, apiConnectionWord, ConnectionIcon, type ConnectionWord, type ConnectionDetails } from "./ai-connection-status"
 import { useModelFavourites } from "./ai-model-favourites"
 import { cappedModelList, favouriteModelsFirst, isFreeModel, isNewModel } from "@/lib/ai/model-list-search"
@@ -29,6 +32,9 @@ import { localToolModelName } from "@/lib/local-model-names"
 import { SHOWN_ASSISTANT_IDS, ASSISTANT_PROFILES, BLOCK_CREATOR_PROFILES, defaultTupleFor, isApiTupleOffered, needsStructuredOutput } from "@/lib/ai/task-profiles"
 import { resolveBlockCreatorSelection } from "@/lib/blocks/authoring/creator-selection"
 import { ASSISTANT_TIER, defaultModelFor, fallbackEffort } from "@/lib/ai/default-model"
+import { PartLoadError } from "./part-load-error"
+import { PinnedPageHeader } from "./pinned-page-header"
+import { useResilientQuery } from "./use-resilient-query"
 
 // Settings › AI: approved restore prototype dbd446a6 (owner, 2026-11-22).
 // Provider tabs keep setup actions beside their actual readiness and key
@@ -518,7 +524,7 @@ function ProviderPane({ provider, status, localTools, models: fallbackModels, lo
   onLocalChecked: (tool: LocalToolEngine, result: Awaited<ReturnType<typeof checkLocalToolConnection>>) => void
 }) {
   const t = useTranslations("settings.aiScreen")
-  const locale = useLocale()
+  const format = useFormatter()
   const now = useNow({ updateInterval: 30_000 })
   const validate = useAction(api.cms.aiConnections.validateProductionConnection)
   const [checking, setChecking] = useState(false)
@@ -570,7 +576,7 @@ function ProviderPane({ provider, status, localTools, models: fallbackModels, lo
       {isTool(provider) && ["signedOut", "notInstalled", "checkFailed"].includes(word) && <Steps testId="steps-subscription" intro={t(`checks.local.${word === "signedOut" ? "signedOut" : word === "notInstalled" ? "notInstalled" : "checkFailed"}`, { provider: nameInSentence(t, provider) })}
         code={word === "notInstalled" ? SUB_COMMANDS[provider].install : word === "checkFailed" ? provider === "claude" ? "claude auth status" : "codex login status" : SUB_COMMANDS[provider].signIn}
         after={word === "checkFailed" ? t("checks.afterLocalFailure") : word === "notInstalled" ? <>{t("checks.afterInstall", { command: SUB_COMMANDS[provider].signIn })}{" "}{provider === "claude" ? t.rich("checks.claudeSignIn", { c: (chunks) => <code>{chunks}</code> }) : t("checks.localAfter")}</> : provider === "claude" ? t.rich("checks.claudeSignIn", { c: (chunks) => <code>{chunks}</code> }) : t("checks.localAfter")} />}
-      {at !== undefined && <p className="text-xs text-muted-foreground" data-testid="connection-checked">{t("checks.checkedAt", { date: checkedDate(at, locale) })}</p>}
+      {at !== undefined && <p className="text-xs text-muted-foreground" data-testid="connection-checked">{t("checks.checkedAt", { date: formatLocalDateTime(format, at) })}</p>}
       <div><Button type="button" variant="outline" size="sm" data-testid="check-again" disabled={checking || word === "checking" || (isTool(provider) && lists?.refreshing)} onClick={check}>
         {checking && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}{t(checking ? "checks.checking" : "checks.checkConnection")}
       </Button><span role="status" data-testid="connection-check-result" className="sr-only">{checked && !checking ? checkFailed ? t("checks.checkFailed", { provider: nameInSentence(t, provider) }) : `${t("redesign.steps.checked")} · ${t(`words.${word}`)}` : ""}</span></div>
@@ -589,7 +595,7 @@ function ProviderPane({ provider, status, localTools, models: fallbackModels, lo
         {ready && !lists?.refreshing && listFailure && !isTool(provider) && <ProviderFailure provider={provider} details={{ state: "unreachable", issue: lists?.issue, statusCode: lists?.statusCode }} />}
         {ready && !checking && !lists?.refreshing && listFailure && isTool(provider) && <p role="alert" className="text-sm" data-testid="local-model-error">{t("checks.localModelsFailed", { provider: nameInSentence(t, provider) })}</p>}
         {ready && !checking && !lists?.refreshing && lists && (!isTool(provider) || localFacts?.modelCheck !== undefined) && <p role="status" data-testid="model-list-result" className="flex items-center gap-1 text-xs text-muted-foreground">{listFailure ? <CircleAlert className="size-3.5 text-destructive" aria-hidden /> : lists.justUpdated ? <CirclePlus className="size-3.5" aria-hidden /> : <CheckCircle2 className="size-3.5" aria-hidden />}{t(listFailure ? "checks.updateFailed" : lists.justUpdated ? "picker.updated" : "checks.upToDate")}</p>}
-        {lists?.at !== undefined && <p className="text-xs text-muted-foreground" data-testid="models-checked">{t("checks.lastUpdated", { date: checkedDate(lists.at, locale) })}</p>}
+        {lists?.at !== undefined && <p className="text-xs text-muted-foreground" data-testid="models-checked">{t("checks.lastUpdated", { date: formatLocalDateTime(format, lists.at) })}</p>}
         {!loading && <fieldset disabled={!ready || !catalogReady || checking || lists?.refreshing} aria-describedby={!ready || !catalogReady ? "models-disabled-reason" : undefined} className="flex min-w-0 flex-col gap-2 disabled:opacity-60">
           {total !== undefined && <p data-testid="provider-model-count" className="text-xs text-muted-foreground">{t("picker.paneCount", { count: models.length, total })}</p>}
           <div className="flex items-center gap-2 rounded-md border px-3"><Search aria-hidden className="size-4 shrink-0 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("picker.searchPlaceholder", {count: models.length})} placeholder={t("picker.searchPlaceholder", {count: models.length})} className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />{query && <button type="button" aria-label={t("picker.clearSearch")} title={t("picker.clearSearch")} onClick={() => setQuery("")} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden className="size-4" /></button>}</div>
@@ -650,6 +656,7 @@ function observeTools(current: CheckedTools, source: LocalToolsData | undefined)
 
 export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools, siteFolder }: { isLocal: boolean; localKeys?: LocalProviderKeyPresence; localTools?: LocalToolsData; siteFolder: string }) {
   const t = useTranslations("settings.aiScreen")
+  const locale = useLocale()
   const searchParams = useSearchParams()
   const [checkedTools, setCheckedTools] = useState<CheckedTools>(() => observeTools({}, offeredTools))
   const [toolsSource, setToolsSource] = useState(offeredTools)
@@ -661,11 +668,13 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
     setCheckedTools(current => ({ ...current, [tool]: newestToolSnapshot(current[tool], incoming) }))
   }
   const localTools = isLocal && offeredTools ? { ...offeredTools, tools: offeredTools.tools.map((entry) => ({ ...entry, ...acceptedTools[entry.tool] })), menus: { claude: acceptedTools.claude?.menu ?? offeredTools.menus.claude, codex: acceptedTools.codex?.menu ?? offeredTools.menus.codex }, claudePlan: acceptedTools.claude ? acceptedTools.claude.claudePlan : offeredTools.claudePlan } : undefined
-  const status = useQuery(api.cms.aiSettings.status, {})
+  const statusQuery = useResilientQuery(api.cms.aiSettings.status, {})
+  const status = statusQuery.data
 
   // The Block creator exists only in local development, where the server passes key presence.
   const keys = isLocal ? localKeys : undefined
-  const creatorData = useQuery(api.cms.aiSettings.blockCreator, keys ? {} : "skip")
+  const creatorQuery = useResilientQuery(api.cms.aiSettings.blockCreator, keys ? {} : "skip")
+  const creatorData = creatorQuery.data
   const saveAssistant = useMutation(api.cms.aiSettings.setAssistant)
   const saveCreator = useMutation(api.cms.aiSettings.setBlockCreator)
   const refreshCatalogs = useMutation(api.cms.vendorModelCatalog.refreshModelCatalogs)
@@ -706,9 +715,15 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
     }
     if (keys && creatorData && !(Object.hasOwn(localDrafts, "blockCreator") ? localDrafts.blockCreator : savedLocal.blockCreator)) needed.add(creatorDraft?.tuple?.provider ?? creatorDraft?.provider ?? creatorData.provider ?? creatorData.tuple?.provider ?? resolveBlockCreatorSelection(undefined, keys).provider ?? "anthropic")
   }
-  const anthropicModels = useQuery(api.cms.aiSettings.providerModels, needed.has("anthropic") ? { provider: "anthropic" } : "skip")
-  const openaiModels = useQuery(api.cms.aiSettings.providerModels, needed.has("openai") ? { provider: "openai" } : "skip")
-  const openrouterModels = useQuery(api.cms.aiSettings.providerModels, needed.has("openrouter") ? { provider: "openrouter" } : "skip")
+  const anthropicQuery = useResilientQuery(api.cms.aiSettings.providerModels, needed.has("anthropic") ? { provider: "anthropic" } : "skip")
+  const openaiQuery = useResilientQuery(api.cms.aiSettings.providerModels, needed.has("openai") ? { provider: "openai" } : "skip")
+  const openrouterQuery = useResilientQuery(api.cms.aiSettings.providerModels, needed.has("openrouter") ? { provider: "openrouter" } : "skip")
+  const anthropicModels = anthropicQuery.data
+  const openaiModels = openaiQuery.data
+  const openrouterModels = openrouterQuery.data
+  // B162: a failed read keeps the screen and its drafts; a failed list shows
+  // the saved choices, as while loading. One local error offers Try again.
+  const failedQueries = [statusQuery, creatorQuery, anthropicQuery, openaiQuery, openrouterQuery].filter((query) => query.error !== undefined)
   const providerModels = { anthropic: anthropicModels, openai: openaiModels, openrouter: openrouterModels }
   // One pass per provider list, shared by every card (not one pass per card).
   const choicesOf = { anthropic: choicesByAssistant(anthropicModels), openai: choicesByAssistant(openaiModels), openrouter: choicesByAssistant(openrouterModels) }
@@ -719,8 +734,20 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
     const profile = id === "blockCreator" ? BLOCK_CREATOR_PROFILES[0] : ASSISTANT_PROFILES[id][0]
     return Object.fromEntries(APIS.map((provider) => [provider, defaultTupleFor(provider, profile, choices[provider])])) as Assistant["defaults"]
   }
+  if (status === undefined && statusQuery.error) {
+    // As Settings › General: the heading stays, the local error sits below it.
+    // The error stays while Try again runs (useResilientQuery).
+    return (
+      <div className="flex flex-col gap-6">
+        <PinnedPageHeader title={t("title")} subtitle={t("description")} />
+        <div className="rounded-lg border bg-card p-6">
+          <PartLoadError onRetry={statusQuery.retry} showChangesSafe={false} />
+        </div>
+      </div>
+    )
+  }
   // null: the AI module is off; the route shows its own AI-off state.
-  if (status === undefined || status === null || (keys && creatorData === undefined)) return null
+  if (status === undefined || status === null || (keys && creatorData === undefined && !creatorQuery.error)) return null
 
   const tools = localTools ? TOOLS : []
   const requestedTab = searchParams.get("tab")
@@ -856,7 +883,7 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         const args: FunctionArgs<typeof api.cms.aiSettings.setBlockCreator> = {}
         if (pendingCreator.tuple?.mode === "catalog") args.tuple = pendingCreator.tuple
         else if (pendingCreator.provider) args.provider = pendingCreator.provider
-        if (pendingCreator.instructions.trim() !== "") args.instructions = pendingCreator.instructions
+        if (hasAiValue(pendingCreator.instructions)) args.instructions = pendingCreator.instructions
         await saveCreator(args)
         setCreatorDraft((current) => (current === pendingCreator ? undefined : current))
       }
@@ -939,15 +966,15 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         }}
         onRoute={(next) => next.mode === "local" ? setLocal(id, { engine: next.provider, model: next.model, effort: next.reasoning.effort }) : set({ tuple: next })}
         effortLocked={false}
-        instructions={<Instructions id={id} value={draft.instructions ?? t(`tasks.${id}.prompt`)} onChange={(instructions) => set({ instructions })}
-          onReset={draft.instructions !== undefined ? () => set({ instructions: undefined }) : undefined} />} />
+        instructions={<Instructions id={id} value={readAiValue(draft.instructions, "")} onChange={(instructions) => set({ instructions })}
+          onReset={readAiValue(draft.instructions, "") !== aiDefaultOffers(locale).instructions[id] ? () => set({ instructions: aiDefaultOffers(locale).instructions[id] }) : undefined} />} />
     )
   })
 
   if (creator) {
     const { data, keys: fileKeys } = creator
     const local = localRoute("blockCreator")
-    const instructions = creatorDraft ? creatorDraft.instructions : data.instructions ?? ""
+    const instructions = creatorDraft ? creatorDraft.instructions : data.instructions
     const apiTuple = creatorDraft?.tuple ?? creatorBase
     const route: RowTuple = local ? localTuple(local) : creatorDraft?.provider && !creatorDraft.tuple ? { mode: "catalog", provider: creatorDraft.provider, model: "" } : apiTuple ?? { mode: "catalog", provider: "anthropic", model: "" }
     const set = (patch: Partial<CreatorDraft>) => setCreatorDraft((current) => ({ instructions, ...current, ...patch }))
@@ -957,7 +984,8 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
       <AssistantCard key="blockCreator" id="blockCreator" title={t("blockCreator.title")} summary={t("blockCreator.summary")} route={route} providerRequired={!local && !creatorDraft?.provider && !creatorDraft?.tuple && !data.provider && !data.tuple}
         saved={{ route: savedRoute, providerRequired: !(savedLocal.blockCreator && localTools) && !data.provider && !data.tuple,
           localKeyMissing: Boolean(((savedLocal.blockCreator && localTools) || data.provider || data.tuple) && !isTool(savedRoute.provider) && !fileKeys[savedRoute.provider as Provider] && !problem(savedRoute.provider)) }} savedModelName={data.catalog?.find((entry) => entry.provider === route.provider && entry.model === route.model)?.name} choices={all} providers={providers} {...shared}
-        // The Block creator runs on its own .env.local key, not the Convex one: an API key's word follows that file.
+        // The Block creator sends its requests with its own .env.local key, but it is ready only when the provider's
+        // Convex connection works too: an API key's word is Not set up without the file key, else the connection's word.
         // Nothing records a refused file key, so it has no Invalid key.
         localKeyMissing={Boolean((local || creatorDraft?.provider || creatorDraft?.tuple || data.provider || data.tuple) && !isTool(route.provider) && !fileKeys[route.provider as Provider] && !problem(route.provider))}
         problem={(p) => isTool(p) ? problem(p) : fileKeys[p] ? problem(p) : "notSetUp"}
@@ -974,8 +1002,8 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         effortLocked={false}
         // Empty means no instructions; a greyed default sentence read as a
         // disabled field (owner run, 2026-11-26) and is never sent.
-        instructions={<Instructions id="blockCreator" value={instructions} onChange={(value) => set({ instructions: value })}
-          onReset={instructions !== "" ? () => set({ instructions: "" }) : undefined} />} />
+        instructions={<Instructions id="blockCreator" value={readAiValue(instructions, "")} onChange={(value) => set({ instructions: value })}
+          onReset={readAiValue(instructions, "") !== "" ? () => set({ instructions: "" }) : undefined} />} />
     )
   }
 
@@ -1010,6 +1038,7 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
         </div>
         <Description id="ai-description">{t("description")}</Description>
       </header>
+      {failedQueries.length > 0 && <PartLoadError onRetry={() => failedQueries.forEach((query) => query.retry())} showChangesSafe={dirty} />}
       <div data-testid="ai-scroller" className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto pb-20 lg:flex-row lg:gap-0">
         <Rail tab={tab} tools={tools} word={word} />
         <div className="min-w-0 flex-1 lg:pl-6" data-testid="ai-pane">
@@ -1032,7 +1061,7 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
 }
 
 /** "" means no instructions. */
-type CreatorDraft = { tuple?: Tuple; provider?: Provider; instructions: string; fill?: boolean }
+type CreatorDraft = { tuple?: Tuple; provider?: Provider; instructions?: string; fill?: boolean }
 /** `undefined`: unchanged; `null`: the assistant goes back to its API service. */
 type LocalDraft = LocalToolChoice & { fill?: boolean }
 type LocalDrafts = Partial<Record<LocalAssistant, LocalDraft | null>>

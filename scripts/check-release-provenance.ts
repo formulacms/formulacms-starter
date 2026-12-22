@@ -475,7 +475,7 @@ export function verifyReleaseProvenance(options: {
       if (!sourcePath) {
         throw new Error(`Cannot resolve provenance source for ${file.target}.`)
       }
-      const actualSource = sha256(readFileSync(sourcePath))
+      const actualSource = sha256(readFileSync(/* turbopackIgnore: true */ sourcePath))
       if (actualSource !== file.sourceSha256) {
         throw new Error(`Source hash is stale at ${file.target}.`)
       }

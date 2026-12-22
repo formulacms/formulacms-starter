@@ -8,7 +8,7 @@
  *   `useBlockTweak` and renders the presentational box-model toolbar. A stepper
  *   fires an instant inline preview + records the edit in the batch; it never
  *   writes source.
- * - `VisualTweakSaveBar` shows the unsaved count + Save / Discard. Save flushes
+ * - `VisualTweakSaveBar` shows Save / Discard. Save flushes
  *   the whole batch in one server write (one recompile); Discard reloads the
  *   preview to wipe the dev-only inline styles.
  *
@@ -17,17 +17,8 @@
  */
 
 import { useState } from "react"
-import { Globe2, Monitor, RotateCcw, Smartphone } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { BlockTweakToolbar } from "./block-tweak-toolbar"
+import { useLocale, useTranslations } from "next-intl"
+import { BlockTweakToolbar, CornerToolbar } from "./block-tweak-toolbar"
 import { useBlockTweak } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
 import {
@@ -38,8 +29,10 @@ import {
 import type { TargetInfo } from "./block-preview"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 import { SimInspectorSection } from "./sim-inspector-section"
-import { SimTextFormatting, SimTypographyBadge } from "./sim-text-formatting"
+import { SimTextFormatting } from "./sim-text-formatting"
 import { SimTypographyControls } from "./sim-typography-controls"
+
+export const TYPOGRAPHY_CONTROLS_ENABLED = false
 
 export function BlockTweakInspector({
   target,
@@ -63,69 +56,26 @@ export function BlockTweakInspector({
   // separate design decisions. Local state so switching elements doesn't lock
   // the mode across the session.
   const [linked, setLinked] = useState<LinkedTones>(UNLINKED)
+  const [cornersLinked, setCornersLinked] = useState(false)
+  const corners = useTranslations("blocks.corners")
+  const fr = useLocale() === "fr"
   const store = useVisualTweak()
-  const tweak = useBlockTweak({ target, onPreview, linked })
+  const tweak = useBlockTweak({ target, onPreview, linked, cornersLinked })
   if (!target.metrics) return null
-  const ScopeIcon =
-    store.scope === "all"
-      ? Globe2
-      : store.scope === "below-sm"
-        ? Smartphone
-        : Monitor
-  const scopeLabels = {
-    all: "Default",
-    "sm-and-up": "≥ 640 px",
-    "below-sm": "< 640 px",
-  }
   return (
     <div className="flex flex-col gap-3">
-      <SimInspectorSection name="presentation" label="Presentation">
-        <Select
-          value={store.scope}
-          onValueChange={(value) => store.setScope(value as TweakScope)}
-        >
-          <SelectTrigger
-            aria-label="Change scope"
-            className="w-full justify-start [&_[data-slot=select-value]]:mr-auto"
-            size="sm"
-          >
-            <ScopeIcon />
-            <SelectValue>{scopeLabels[store.scope]}</SelectValue>
-          </SelectTrigger>
-          <SelectContent aria-label="Change scope">
-            <SelectGroup>
-              {Object.entries(scopeLabels).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </SimInspectorSection>
       <SimInspectorSection
         name="spacing"
-        label="Spacing"
+        label={fr ? "Marges intérieures et extérieures" : "Padding and margin"}
         className="border-t pt-2"
-        headerExtras={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Reset pending spacing"
-            title="Reset pending spacing for this size"
-            disabled={store.saving || !store.edits?.[target.loc]}
-            onClick={() => store.resetTarget(target.loc)}
-          >
-            <RotateCcw />
-          </Button>
-        }
       >
         <BlockTweakToolbar
+          // A new element or screen size starts fresh fields, so a typed value
+          // left in one cannot keep Save enabled for another target.
+          key={`${target.loc}|${store.scope}`}
           label={target.label}
           metrics={target.metrics}
           capabilities={tweak.capabilities}
-          scope={store.scope}
-          sourceClassTokens={target.sourceClassTokens}
           busy={tweak.busy}
           values={tweak.values}
           compact={compact}
@@ -133,23 +83,37 @@ export function BlockTweakInspector({
           onLinkedChange={setLinked}
           onSpacingStep={tweak.onSpacingStep}
           onSpacingSet={tweak.onSpacingSet}
+          onTypedPending={tweak.onTypedPending}
           onTypographyStep={tweak.onTypographyStep}
           onClose={onClose}
+        />
+      </SimInspectorSection>
+      <SimInspectorSection name="corners" label={corners("title")} className="border-t pt-2">
+        <CornerToolbar
+          key={`${target.loc}|${store.scope}`}
+          values={tweak.values}
+          busy={tweak.busy || !tweak.capabilities.spacing}
+          linked={cornersLinked}
+          onLinkedChange={setCornersLinked}
+          onSpacingStep={tweak.onSpacingStep}
+          onSpacingSet={tweak.onSpacingSet}
+          onTypedPending={tweak.onTypedPending}
         />
       </SimInspectorSection>
       {(target.role || store.activeText) && (
         <SimInspectorSection
           name="typography"
-          label="Typography"
+          label={fr ? "Texte" : "Text"}
           className="border-t pt-2"
-          headerExtras={<SimTypographyBadge />}
         >
           <div className="flex flex-col gap-3">
-            <SimTypographyControls
-              target={target}
-              busy={tweak.busy}
-              onStep={tweak.onTypographyStep}
-            />
+            {TYPOGRAPHY_CONTROLS_ENABLED && (
+              <SimTypographyControls
+                target={target}
+                busy={tweak.busy}
+                onStep={tweak.onTypographyStep}
+              />
+            )}
             <SimTextFormatting />
           </div>
         </SimInspectorSection>
@@ -158,4 +122,4 @@ export function BlockTweakInspector({
   )
 }
 
-export { VisualTweakSaveBar } from "./visual-tweak-save-bar"
+export { VisualTweakSaveBar, VisualTweakStatus } from "./visual-tweak-save-bar"

@@ -4,7 +4,7 @@ import { installedBlockDefs, installedBlockValidator, INSTALLED_BLOCK_TYPES } fr
 import { blockFieldGaps, blockOutputShape, isOptionalField } from "../blocks/requiredFields"
 import { contentTypeDefs } from "../contentTypes"
 import type { ContentTypeDescriptor } from "../contentTypes/types"
-import { assemblePageCreatorBlock, buildPageCreatorFieldInstructions, buildPageOutlineGenerationInput } from "./contentWriterContract"
+import { assemblePageCreatorBlock, writableRequiredGaps, buildPageCreatorFieldInstructions, buildPageOutlineGenerationInput } from "./contentWriterContract"
 import { AGENTS } from "./registry"
 import { assistantInstructionsForProfile, ASSISTANT_PROFILES, JOB_ASSISTANT, SHOWN_ASSISTANT_IDS, TASK_PROFILE_REQUIREMENTS } from "../../../lib/ai/task-profiles"
 
@@ -20,12 +20,19 @@ describe("Page creator definition output", () => {
     const result = assemblePageCreatorBlock(type, raw)
     expect(result.parseGaps).toEqual([])
     expect(validate(installedBlockValidator, result.block)).toBe(true)
-    expect(blockFieldGaps(installedBlockDefs[type], result.block).filter((gap) => gap.code !== "placeholder_image")).toEqual([])
+    // Owner-only button labels and destinations remain Publish gaps, never AI repairs.
+    expect(writableRequiredGaps(installedBlockDefs[type], result.block)).toEqual([])
+    const ownerGaps = blockFieldGaps(installedBlockDefs[type], result.block).filter((gap) => gap.code !== "placeholder_image" && gap.kind !== "link" && gap.kind !== "relation")
+    expect(ownerGaps.map(({ path }) => path)).toEqual("items" in installedBlockDefs[type] ? ["items"] : output.filter((field) => !field.writable && field.kind === "text").map((field) => field.path))
     expect(prompt).not.toContain("[primary.image]")
     for (const field of output.filter((field) => !field.writable)) {
       expect(prompt).not.toContain(`[${field.path}]`)
     }
-    expect(prompt).not.toContain("[primary.eyebrowLinkLabel]")
+    // Owner 2026-12-06: every writable label is required across definitions.
+    for (const field of shape.filter(({ path }) => /label$/i.test(path))) {
+      expect(field.required).toBe(true)
+      expect(prompt).toContain(`[${field.path}]`)
+    }
   })
 
   test("every enabled content type needs only fields the job supplies", () => {
@@ -39,14 +46,14 @@ describe("Page creator definition output", () => {
     }
   })
 
-  test("Page creator owns its profile and fixed rules precede style notes", () => {
+  test("Page creator owns its profile and fixed rules precede owner instructions", () => {
     expect(JOB_ASSISTANT.write).toBe("pageCreator")
     expect(ASSISTANT_PROFILES.pageCreator).toEqual(["page-creation"])
     expect(TASK_PROFILE_REQUIREMENTS["page-creation"]).toEqual({ inputModalities: ["text"], structuredOutput: true })
     expect(SHOWN_ASSISTANT_IDS).toEqual(["pageCreator", "translation", "help"])
     const fixed = AGENTS["page-creator"].defaultSystemPrompt
     expect(fixed).toMatch(/^You are the Page creator of this formulacms site\./)
-    expect(assistantInstructionsForProfile("page-creation", "My tone.", fixed)).toBe(`${fixed}\n\nOwner style notes (tone and wording only; the rules above always win):\nMy tone.`)
+    expect(assistantInstructionsForProfile("page-creation", "My tone.", fixed)).toBe(`${fixed}\n\nOwner instructions (the rules above always win):\nMy tone.`)
     expect(assistantInstructionsForProfile("editorial-copy", "My tone.", "Writing rules.")).toBe("My tone.\n\nWriting rules.")
   })
 })

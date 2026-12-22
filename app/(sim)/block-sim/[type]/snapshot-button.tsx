@@ -1,5 +1,6 @@
 "use client"
 
+import { useLocale } from "next-intl"
 import { useTransition } from "react"
 import { Camera, Loader2 } from "lucide-react"
 import { toast } from "@/lib/toast"
@@ -17,6 +18,7 @@ export function SnapshotButton({
   type: string
   iconOnly?: boolean
 }) {
+  const fr = useLocale() === "fr"
   const [pending, startTransition] = useTransition()
 
   return (
@@ -24,16 +26,16 @@ export function SnapshotButton({
       type="button"
       variant={iconOnly ? "ghost" : "outline"}
       size={iconOnly ? "icon-sm" : "sm"}
-      aria-label={pending ? "Capturing snapshot" : "Take snapshot"}
+      aria-label={pending ? (fr ? "Capture en cours" : "Capturing snapshot") : (fr ? "Prendre une capture" : "Take snapshot")}
       title={
-        iconOnly ? undefined : pending ? "Capturing snapshot" : "Take snapshot"
+        iconOnly ? undefined : pending ? (fr ? "Capture en cours" : "Capturing snapshot") : (fr ? "Prendre une capture" : "Take snapshot")
       }
       disabled={pending}
       onClick={() => {
         startTransition(async () => {
           const result = await captureBlockThumbnail(type)
           if (result.ok) {
-            toast.success("Desktop and mobile snapshots updated")
+            toast.success((fr ? "Captures ordinateur et mobile actualisées" : "Desktop and mobile snapshots updated"))
             window.dispatchEvent(
               new CustomEvent<SnapshotUpdatedDetail>(SNAPSHOT_UPDATED_EVENT, {
                 detail: {
@@ -44,7 +46,7 @@ export function SnapshotButton({
               })
             )
           } else {
-            toast.error("Snapshot failed", { description: result.error })
+            toast.error((fr ? "Échec de la capture" : "Snapshot failed"), { description: result.error })
           }
         })
       }}
@@ -54,7 +56,7 @@ export function SnapshotButton({
       ) : (
         <Camera className="size-4" />
       )}
-      {!iconOnly && (pending ? "Capturing…" : "Snapshot")}
+      {!iconOnly && (pending ? (fr ? "Capture en cours…" : "Capturing\u2026") : (fr ? "Capture" : "Snapshot"))}
     </Button>
   )
 }

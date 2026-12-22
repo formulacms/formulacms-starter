@@ -13,7 +13,7 @@ const surfaces = [
     delegates: ["loadBlockAuthoring", "loadBlockService"],
   },
   { file: "ai-actions.ts", gate: "assertLocalDevelopment", delegates: [] },
-  { file: "create/actions.ts", gate: "assertLocalDevelopment", delegates: [] },
+  { file: "create/actions.ts", gate: "assertLocalDevelopment", delegates: ["saveBlock"] },
 ]
 
 // Inspect executable calls, not comments, strings or unused nested callbacks.

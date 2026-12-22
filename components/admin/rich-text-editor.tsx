@@ -1,9 +1,14 @@
 "use client"
 
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEventHandler, type Ref } from "react"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useRichTextHeadingFloor } from "./rich-text-heading-floor"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEventHandler, type Ref } from "react"
+import { Extension } from "@tiptap/core"
+import { isHistoryTransaction } from "@tiptap/pm/history"
+import { Plugin } from "@tiptap/pm/state"
 import { useLocale, useTranslations } from "next-intl"
 import { Toolbar as ToolbarPrimitive } from "radix-ui"
-import { predictInlineHeading, selectedHeadingLevel, toggleInlineHeading, type HeadingResult } from "./preview-inline-headings"
+import { predictInlineHeading, paragraphStyleOptions, selectedHeadingLevel, toggleInlineHeading, type HeadingResult } from "./preview-inline-headings"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
   registerRichTextCaret,
@@ -64,11 +69,12 @@ import {
   type LinkPickerResult,
   type LinkPickerValue,
 } from "./link-picker-dialog"
-import { extensionsForProfile, toEditorContent } from "@/lib/rich-text/extensions"
+import { extensionsForContract, extensionsForProfile, TITLE_CONTENT_RESEED_META, toEditorContent } from "@/lib/rich-text/extensions"
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { TitleInput } from "@/lib/rich-text/title-input"
 import {
   contractSpec,
+  resolveFieldContract,
   type FieldContract,
   type ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
@@ -168,15 +174,103 @@ function detectSlashState(editor: Editor): SlashState | null {
 
 const PreviewToolbarContext = createContext(false)
 
+const HistoryActionContext = createContext({
+  disabled: false,
+  isPending: (): boolean => false,
+})
+
+export function useRichTextHistoryAction() {
+  return useContext(HistoryActionContext)
+}
+
+/** Installed editors keep this predicate while their host's pending state changes. */
+export function useRichTextHistoryPending() {
+  const { isPending } = useRichTextHistoryAction()
+  const pendingRef = useRef(isPending)
+  useLayoutEffect(() => { pendingRef.current = isPending })
+  return useCallback(() => pendingRef.current(), [])
+}
+
+function isHistoryShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">) {
+  const key = event.key.toLowerCase()
+  return (event.metaKey || event.ctrlKey) && !event.altKey &&
+    (key === "z" || key === "y" || key === "я")
+}
+
+/** Guard every history entry point, including commands and native Edit menus. */
+export const PendingHistory = Extension.create<{ isPending(): boolean }>({
+  name: "pendingHistory",
+  priority: 1000,
+  addOptions() {
+    return { isPending: () => false }
+  },
+  addProseMirrorPlugins() {
+    const { isPending } = this.options
+    return [new Plugin({
+      filterTransaction: transaction => !isPending() || !isHistoryTransaction(transaction),
+      props: {
+        // Tiptap's keyboardShortcut helper captures/replays only steps, so it
+        // must be stopped before it drops the history transaction metadata.
+        handleKeyDown(_view, event) {
+          if (!isPending() || !isHistoryShortcut(event)) return false
+          event.preventDefault()
+          return true
+        },
+        handleDOMEvents: {
+          beforeinput(_view, event) {
+            if (
+              isPending() &&
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo")
+            ) {
+              event.preventDefault()
+              return true
+            }
+            return false
+          },
+        },
+      },
+    })]
+  },
+})
+
+/** Share pending Save/Publish without disabling typing or resetting history. */
+export function RichTextHistoryGuard({
+  disabled,
+  isPending,
+  children,
+}: {
+  disabled: boolean
+  isPending(): boolean
+  children: React.ReactNode
+}) {
+  return (
+    <HistoryActionContext.Provider value={{ disabled: disabled || isPending(), isPending }}>
+      <div
+        className="contents"
+        onKeyDownCapture={(event) => {
+          if (isHistoryShortcut(event) && isPending()) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+      >
+        {children}
+      </div>
+    </HistoryActionContext.Provider>
+  )
+}
+
 function ToolbarButton({
   active,
   pressed,
+  disabled,
   onClick,
   title,
   children,
 }: {
   active?: boolean
   pressed?: boolean
+  disabled?: boolean
   onClick: () => void
   title: string
   children: React.ReactNode
@@ -189,9 +283,10 @@ function ToolbarButton({
       {...(preview ? { "aria-label": title } : {})}
       title={title}
       aria-pressed={pressed}
+      disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`${preview ? "min-h-[28px] min-w-[28px] focus:outline-2 focus:outline-offset-1 focus:outline-ring focus:outline-solid " : ""}rounded p-1.5 transition-colors ${
+      className={`${preview ? "min-h-[28px] min-w-[28px] focus:outline-2 focus:outline-offset-1 focus:outline-ring focus:outline-solid " : ""}rounded p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         (active ?? pressed)
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50"
@@ -288,6 +383,7 @@ export type PreviewToolbarInfo = {
   contract: FieldContract
   resolvedContract?: ResolvedFieldContract
   headingFloor: number
+  hideParagraphStyle?: boolean
 }
 export type PreviewToolbarOptions = PreviewToolbarInfo & {
   toolbarRef?: Ref<HTMLDivElement>
@@ -301,10 +397,10 @@ export function previewToolbarRules(editor: Editor, info: PreviewToolbarInfo) {
     nodes: new Set([...spec.nodes].filter((node) =>
       !!editor.schema.nodes[node] &&
       !["image", "table", "horizontalRule"].includes(node) &&
-      !(node === "heading" && (info.contract === "title" || info.contract === "inline"))
+      !(node === "heading" && info.contract === "inline")
     )),
     marks: new Set([...spec.marks].filter((mark) => mark !== "link" && !!editor.schema.marks[mark])),
-    headingLevels: new Set([2, 3].filter((level) => spec.headingLevels.has(level))),
+    headingLevels: new Set([1, 2, 3].filter((level) => spec.headingLevels.has(level))),
   }
 }
 
@@ -333,7 +429,13 @@ export function Toolbar({
   contract,
   locale,
   preview,
+  headingFloor = 2,
+  titleDefaultLevel = 2,
+  hideParagraphStyle = false,
 }: {
+  headingFloor?: number
+  titleDefaultLevel?: 2 | 3
+  hideParagraphStyle?: boolean
   editor: Editor
   profile?: RichTextProfile
   contract?: FieldContract
@@ -341,6 +443,7 @@ export function Toolbar({
   preview?: PreviewToolbarOptions
 }) {
   const t = useTranslations("editor.richText")
+  const historyAction = useContext(HistoryActionContext)
   const adminLocale = useLocale()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
@@ -352,7 +455,9 @@ export function Toolbar({
   // Buttons come from the editor's own nodes, limited to the marks the field
   // contract allows (a title has no Link button).
   const rules = preview ? previewToolbarRules(editor, preview) : null
-  const { nodes, headingLevels } = rules ?? PROFILE_SPECS[profile]
+  const { nodes, headingLevels } = rules ?? (contract === "title" ? contractSpec("title") : PROFILE_SPECS[profile])
+  const isTitle = (preview?.contract ?? contract) === "title"
+  const defaultTitleLevel = preview?.resolvedContract?.headingDefaultLevel ?? titleDefaultLevel
   const marks = rules?.marks ?? (contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks)
   const Root = preview ? ToolbarPrimitive.Root : "div"
 
@@ -365,10 +470,12 @@ export function Toolbar({
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
+      paragraphStyles: isTitle ? [{ value: "H1", rank: 1 }, { value: `H${defaultTitleLevel}`, rank: defaultTitleLevel }] : nodes.has("heading") ? paragraphStyleOptions(editor, preview?.headingFloor ?? headingFloor, headingLevels) : [],
+      realHeadingLevel: isTitle ? editor.getAttributes("heading").level : selectedHeadingLevel(editor.state, preview?.headingFloor ?? headingFloor),
       relativeHeadingLevel: preview ? selectedHeadingLevel(editor.state, preview.headingFloor) : null,
-      headingResult: preview && nodes.has("heading") && headingLevels.has(2)
+      headingResult: preview && !isTitle && nodes.has("heading") && headingLevels.has(2)
         ? predictInlineHeading(editor, preview.headingFloor, "heading") : null,
-      subheadingResult: preview && nodes.has("heading") && headingLevels.has(3)
+      subheadingResult: preview && !isTitle && nodes.has("heading") && headingLevels.has(3)
         ? predictInlineHeading(editor, preview.headingFloor, "subheading") : null,
       isParagraph: editor.isActive("paragraph"),
       isBold: editor.isActive("bold"),
@@ -477,24 +584,36 @@ export function Toolbar({
     >
       <ToolbarButton
         title={t("toolbar.undo")}
-        onClick={() => focusedChain().undo().run()}
+        disabled={historyAction.disabled}
+        onClick={() => {
+          if (!historyAction.isPending()) focusedChain().undo().run()
+        }}
       >
         <Undo className="size-4" />
       </ToolbarButton>
       <ToolbarButton
         title={t("toolbar.redo")}
-        onClick={() => focusedChain().redo().run()}
+        disabled={historyAction.disabled}
+        onClick={() => {
+          if (!historyAction.isPending()) focusedChain().redo().run()
+        }}
       >
         <Redo className="size-4" />
       </ToolbarButton>
-      {nodes.has("paragraph") && (
-        <ToolbarButton
-          title={t("toolbar.paragraph")}
-          pressed={state.isParagraph}
-          onClick={() => focusedChain().setParagraph().run()}
-        >
-          <Pilcrow className="size-4" />
-        </ToolbarButton>
+      {!hideParagraphStyle && !preview?.hideParagraphStyle && (nodes.has("paragraph") || isTitle) && (
+        <Select value={state.realHeadingLevel ? `H${state.realHeadingLevel}` : "P"} onValueChange={(value) => {
+          if (value === "P") focusedChain().setParagraph().run()
+          else {
+            const option = state.paragraphStyles.find((option) => option.value === value)
+            if (option) focusedChain().setHeading({ level: option.rank as 1 | 2 | 3 | 4 | 5 | 6 }).run()
+          }
+        }}>
+          <SelectTrigger size="sm" aria-label={t("toolbar.paragraphStyle")}><SelectValue /></SelectTrigger>
+          <SelectContent><SelectGroup>
+            {!isTitle && <SelectItem value="P">{t("toolbar.paragraph")}</SelectItem>}
+            {state.paragraphStyles.map((option) => <SelectItem key={option.value} value={option.value}>{option.value === "H1" ? t("toolbar.h1") : option.value}</SelectItem>)}
+          </SelectGroup></SelectContent>
+        </Select>
       )}
       {marks.has("bold") && (
         <ToolbarButton
@@ -590,88 +709,6 @@ export function Toolbar({
           onClick={() => focusedChain().toggleCode().run()}
         >
           <Code className="size-4" />
-        </ToolbarButton>
-      )}
-      {nodes.has("heading") && headingLevels.has(2) && (
-        <ToolbarButton
-          title={preview ? t("toolbar.relativeHeading") : t("toolbar.withShortcut", {
-            action: t("toolbar.heading", { level: 2 }),
-            shortcut: modLabel("Mod-Alt-2"),
-          })}
-          pressed={preview ? state.isH2 && state.relativeHeadingLevel !== null : state.isH2}
-          onClick={() =>
-            preview
-              ? toggleInlineHeading(focusedChain(), "heading").run()
-              : focusedChain().toggleHeading({ level: 2 }).run()
-          }
-        >
-          {preview ? (
-            <PreviewHeadingGlyph result={state.headingResult} />
-          ) : (
-            <Heading2 className="size-4" />
-          )}
-        </ToolbarButton>
-      )}
-      {nodes.has("heading") && headingLevels.has(3) && (
-        <ToolbarButton
-          title={preview ? t("toolbar.relativeSubheading") : t("toolbar.withShortcut", {
-            action: t("toolbar.heading", { level: 3 }),
-            shortcut: modLabel("Mod-Alt-3"),
-          })}
-          pressed={preview ? state.isH3 && state.relativeHeadingLevel !== null : state.isH3}
-          onClick={() =>
-            preview
-              ? toggleInlineHeading(focusedChain(), "subheading").run()
-              : focusedChain().toggleHeading({ level: 3 }).run()
-          }
-        >
-          {preview ? (
-            <PreviewHeadingGlyph result={state.subheadingResult} />
-          ) : (
-            <Heading3 className="size-4" />
-          )}
-        </ToolbarButton>
-      )}
-      {nodes.has("heading") && headingLevels.has(4) && (
-        <ToolbarButton
-          title={t("toolbar.withShortcut", {
-            action: t("toolbar.heading", { level: 4 }),
-            shortcut: modLabel("Mod-Alt-4"),
-          })}
-          pressed={state.isH4}
-          onClick={() =>
-            focusedChain().toggleHeading({ level: 4 }).run()
-          }
-        >
-          <Heading4 className="size-4" />
-        </ToolbarButton>
-      )}
-      {nodes.has("heading") && headingLevels.has(5) && (
-        <ToolbarButton
-          title={t("toolbar.withShortcut", {
-            action: t("toolbar.heading", { level: 5 }),
-            shortcut: modLabel("Mod-Alt-5"),
-          })}
-          pressed={state.isH5}
-          onClick={() =>
-            focusedChain().toggleHeading({ level: 5 }).run()
-          }
-        >
-          <Heading5 className="size-4" />
-        </ToolbarButton>
-      )}
-      {nodes.has("heading") && headingLevels.has(6) && (
-        <ToolbarButton
-          title={t("toolbar.withShortcut", {
-            action: t("toolbar.heading", { level: 6 }),
-            shortcut: modLabel("Mod-Alt-6"),
-          })}
-          pressed={state.isH6}
-          onClick={() =>
-            focusedChain().toggleHeading({ level: 6 }).run()
-          }
-        >
-          <Heading6 className="size-4" />
         </ToolbarButton>
       )}
       {nodes.has("bulletList") && (
@@ -855,21 +892,17 @@ export function Toolbar({
 function extensionsFor(profile: RichTextProfile, contract?: FieldContract) {
   const base = extensionsForProfile(profile)
   if (contract !== "title") return base
-  const allowed = contractSpec("title").marks
-  return [
-    ...base.filter(
-      (extension) => extension.type !== "mark" || allowed.has(extension.name)
-    ),
-    TitleInput,
-  ]
+  return [...extensionsForContract("title"), TitleInput]
 }
 
 export function RichTextEditor({
   id,
   value,
+  fieldPath,
   onChange,
   profile = "basic",
   contract,
+  titleDefaultLevel,
   variant,
   label,
   sourceValue,
@@ -878,15 +911,18 @@ export function RichTextEditor({
   locale,
   disabled = false,
   invalid,
+  required = false,
   describedBy,
 }: {
   id?: string
+  fieldPath?: string
   value: string
   /** Receives the document serialized as PM-JSON. */
   onChange: (json: string) => void
   profile?: RichTextProfile
   /** Set for a title field: Enter, paste, marks and the toolbar follow the title contract. */
   contract?: FieldContract
+  titleDefaultLevel?: 2 | 3
   /** Page-owned heading typography; the editor and toolbar stay shared. */
   variant?: "pageHeading"
   label?: string
@@ -897,8 +933,13 @@ export function RichTextEditor({
   locale?: string
   disabled?: boolean
   invalid?: boolean
+  /** The field must be filled before Publish: the editable says so to assistive tech. */
+  required?: boolean
   describedBy?: string
 }) {
+  const headingFloor = useRichTextHeadingFloor(fieldPath)
+  const isHistoryPending = useRichTextHistoryPending()
+  const editorContract = contract === "title" ? resolveFieldContract({ contract, heading: { role: titleDefaultLevel === 3 ? "itemTitle" : "blockTitle" } }) : undefined
   const displayError = useCaughtError()
   const t = useTranslations("editor.richText")
   const tFields = useTranslations("editor.fields")
@@ -932,8 +973,9 @@ export function RichTextEditor({
       ...extensionsFor(profile, contract),
       ...((contract ?? profile) === "basic" ? [BasicTextPaste] : []),
       UndoRedo,
+      PendingHistory.configure({ isPending: isHistoryPending }),
     ],
-    content: toEditorContent(value, profile, contract),
+    content: toEditorContent(value, profile, contract, editorContract),
     onUpdate: ({ editor }) => {
       const json = JSON.stringify(editor.getJSON())
       emittedRef.current.push(json)
@@ -947,6 +989,7 @@ export function RichTextEditor({
         "aria-multiline": contract === "title" ? "false" : "true",
         "aria-disabled": String(disabled),
         "aria-invalid": String(!!invalid),
+        ...(required ? { "aria-required": "true" } : {}),
         ...(describedBy ? { "aria-describedby": describedBy } : {}),
         // `prose` styles typography, with the same palette and dark-mode
         // inversion as the other rich-text views (A8: without
@@ -956,8 +999,8 @@ export function RichTextEditor({
         // header fill). These arbitrary utilities are editor-chrome CSS — they
         // style the editing surface, not the stored block content.
         class:
-          "prose prose-sm prose-neutral dark:prose-invert max-w-none px-3 py-2 focus:outline-none " +
-          (contract === "title" ? "min-h-11 " : "min-h-[8rem] ") +
+          "prose prose-sm prose-neutral prose-p:my-[var(--public-paragraph-gap)] dark:prose-invert max-w-none px-3 py-2 focus:outline-none [&_mark]:bg-mark-background [&_mark]:text-mark-foreground " +
+          (contract === "title" ? "min-h-11 [&_h1]:[font-size:inherit] [&_h1]:[font-weight:inherit] [&_h1]:[line-height:inherit] [&_h1]:my-0 [&_h2]:[font-size:inherit] [&_h2]:[font-weight:inherit] [&_h2]:[line-height:inherit] [&_h2]:my-0 [&_h3]:[font-size:inherit] [&_h3]:[font-weight:inherit] [&_h3]:[line-height:inherit] [&_h3]:my-0 " : "min-h-[8rem] ") +
           (variant === "pageHeading" ? "text-xl font-semibold [&_p]:my-0 " : "") +
           "[&_table]:w-full [&_table]:my-3 [&_table]:border-collapse [&_table]:table-fixed " +
           "[&_.tableWrapper]:overflow-x-auto " +
@@ -984,7 +1027,10 @@ export function RichTextEditor({
     const fieldLabel = label ?? t("richText")
 
     function replaceContent(next: string) {
-      activeEditor.commands.setContent(toEditorContent(next, profile, contract))
+      activeEditor.chain()
+        .setMeta(TITLE_CONTENT_RESEED_META, contract === "title")
+        .setContent(toEditorContent(next, profile, contract, editorContract))
+        .run()
     }
 
     // Snapshot this field's document right before an AI request. The answer
@@ -1509,12 +1555,12 @@ export function RichTextEditor({
   // source of truth (this is what makes Restore of an earlier typed state work).
   useEffect(() => {
     if (!editor) return
-    const converted = toEditorContent(value, profile, contract)
+    const converted = toEditorContent(value, profile, contract, editorContract)
     const incoming = JSON.stringify(converted)
     const live = JSON.stringify(editor.getJSON())
     if (
       incoming === live ||
-      incoming === JSON.stringify(toEditorContent(live, profile, contract))
+      incoming === JSON.stringify(toEditorContent(live, profile, contract, editorContract))
     ) {
       emittedRef.current = []
       return
@@ -1522,16 +1568,17 @@ export function RichTextEditor({
     const isEcho = emittedRef.current.some(
       (raw) =>
         raw === value ||
-        JSON.stringify(toEditorContent(raw, profile, contract)) === incoming
+        JSON.stringify(toEditorContent(raw, profile, contract, editorContract)) === incoming
     )
     if (isEcho) return
     emittedRef.current = []
     editor
       .chain()
       .setMeta("addToHistory", false)
+      .setMeta(TITLE_CONTENT_RESEED_META, contract === "title")
       .setContent(converted, { emitUpdate: false })
       .run()
-  }, [value, editor, profile, contract])
+  }, [value, editor, profile, contract, editorContract])
 
   // Lets a preview click place this editor's caret (see rich-text-caret.ts).
   // Registered once per editor instance, never on a plain re-render. No
@@ -1562,7 +1609,7 @@ export function RichTextEditor({
       className="rounded-md border bg-background"
       onKeyDownCapture={handleSlashKeyDown}
     >
-      <Toolbar key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
+      <Toolbar headingFloor={headingFloor} titleDefaultLevel={titleDefaultLevel} hideParagraphStyle={variant === "pageHeading"} key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
       <EditorContent editor={editor} />
       <div className="sr-only" aria-live="polite" aria-atomic={true}>
         {slashState ? slashCommands[boundedSlashActiveIndex]?.label ?? "" : ""}

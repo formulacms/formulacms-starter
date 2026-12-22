@@ -4,12 +4,15 @@ import { renderBlockSimDevPage } from "./dev-loader"
 export type BlockSimPageProps = {
   params: Promise<{ type: string }>
   searchParams: Promise<{
+    locale?: string
     bare?: string
-    opening?: string
+    canvas?: string
     prototype?: string
     variant?: string
     /** Internal finite verification fixture; does not change the simulator UI. */
     coverage?: string
+    /** An empty look of the block: "sparse" or "assistant" (lib/blocks/empty-looks). */
+    look?: string
   }>
 }
 

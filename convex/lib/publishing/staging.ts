@@ -410,11 +410,12 @@ async function extractOccurrenceSource(
   ctx: MutationCtx,
   table: BlockOccurrenceSourceTable,
   id: string,
-  candidates: Map<string, ExtractedSource>
+  candidates: Map<string, ExtractedSource>,
+  sourceRow?: Doc<BlockOccurrenceSourceTable> | null
 ): Promise<ExtractedSource> {
   const normalized = ctx.db.normalizeId(table, id)
   if (!normalized) throw new ConvexError("BLOCK_OCCURRENCE_SOURCE_INVALID")
-  const row = await ctx.db.get(table, normalized)
+  const row = sourceRow === undefined ? await ctx.db.get(table, normalized) : sourceRow
   if (!row) return emptyExtraction(false)
   if (table === "pagePublishedSnapshots") {
     const snapshot = row as Doc<"pagePublishedSnapshots">
@@ -801,6 +802,24 @@ async function flushOccurrenceChanges(
   transaction.dirty.clear()
 }
 
+/** Record before destructive writes too, so legacy last-use evidence survives. */
+type FirstUseRow = Doc<BlockOccurrenceSourceTable | "pagePublicationBlockReferences">
+async function rememberFirstUse(ctx: MutationCtx, table: string, id: string, row: FirstUseRow | null) {
+  const types = new Set<string>()
+  if (table === "pagePublicationBlockReferences") {
+    if (row) types.add((row as Doc<"pagePublicationBlockReferences">).blockType)
+  } else if ((SOURCE_TABLES as readonly string[]).includes(table)) {
+    const source = await extractOccurrenceSource(ctx, table as BlockOccurrenceSourceTable, id, new Map(), row as Doc<BlockOccurrenceSourceTable> | null)
+    for (const occurrence of source.occurrences) types.add(occurrence.type)
+    for (const type of source.invalidTypes) types.add(type)
+  }
+  for (const type of types) {
+    const used = await ctx.db.query("blockTypeFirstUses")
+      .withIndex("by_type", (q) => q.eq("type", type)).unique()
+    if (!used) await ctx.db.insert("blockTypeFirstUses", { type })
+  }
+}
+
 function createOccurrenceTransaction(
   ctx: MutationCtx,
   immediate = false
@@ -819,10 +838,12 @@ function createOccurrenceTransaction(
           method === "insert"
             ? { table: args[0] as string, id: undefined }
             : normalizedWriteTable(db, args)
-        const old =
-          target?.id && target.table === "pagePublicationBlockReferences"
-            ? await db.get("pagePublicationBlockReferences", target.id as Id<"pagePublicationBlockReferences">)
-            : null
+        const tracksFirstUse = target && (target.table === "pagePublicationBlockReferences" || (SOURCE_TABLES as readonly string[]).includes(target.table))
+        // Read the old source once; derive the post-write source from the payload.
+        const old = target?.id && tracksFirstUse
+          ? await db.get(target.table as BlockOccurrenceSourceTable | "pagePublicationBlockReferences", target.id as FirstUseRow["_id"])
+          : null
+        if (target?.id && tracksFirstUse) await rememberFirstUse(ctx, target.table, target.id, old)
         const result: unknown = await Reflect.apply(
           original as (...values: unknown[]) => unknown,
           db,
@@ -831,6 +852,11 @@ function createOccurrenceTransaction(
         if (target) {
           const id = method === "insert" ? String(result) : target.id
           const value = method === "insert" ? args[1] : args.at(-1)
+          if (id && method !== "delete" && tracksFirstUse)
+            await rememberFirstUse(ctx, target.table, id, {
+              ...(method === "patch" ? old : {}),
+              ...(value as Record<string, unknown>), _id: id,
+            } as FirstUseRow)
           if (id)
             enqueueOccurrenceChange(
               transaction,

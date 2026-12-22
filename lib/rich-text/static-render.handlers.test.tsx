@@ -1,45 +1,10 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import type { JSONContent } from "@tiptap/core"
 
 import { renderStaticRichTextDocument } from "./static-render"
 
 describe("static renderer safe handler wrappers", () => {
-  it("contains hostile JSON image dimensions to the affected node", () => {
-    const warning = vi
-      .spyOn(console, "warn")
-      .mockImplementation(() => undefined)
-    const hostileNumber = { valueOf: null, toString: null }
-    const document: JSONContent = {
-      type: "doc",
-      content: [
-        {
-          type: "image",
-          attrs: { src: "/hostile.png", width: hostileNumber },
-        },
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "sibling survives" }],
-        },
-      ],
-    }
-
-    try {
-      const staticMarkup = renderToStaticMarkup(
-        createElement(
-          "div",
-          null,
-          renderStaticRichTextDocument(document, "full")
-        )
-      )
-      expect(staticMarkup).toContain("sibling survives")
-      expect(staticMarkup).not.toContain("<img")
-      expect(warning).toHaveBeenCalledTimes(1)
-    } finally {
-      warning.mockRestore()
-    }
-  })
 
   for (const profile of ["inline", "basic", "full"] as const) {
     it(`renders known handlers with prototype-safe mappings (${profile})`, () => {

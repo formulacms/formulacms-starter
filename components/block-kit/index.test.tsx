@@ -3,9 +3,17 @@ import { cloneElement, isValidElement } from "react"
 import { renderToStaticMarkup, renderToString } from "react-dom/server"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { button } from "@/convex/lib/blocks/fields"
-import { group, list, richText, text } from "@/convex/lib/blocks/primitives"
+import {
+  group,
+  icon,
+  image,
+  list,
+  PLACEHOLDER_IMAGE_URL,
+  richText,
+  text,
+} from "@/convex/lib/blocks/primitives"
 import type { BlockRenderContext } from "@/lib/blocks/links"
-import { bindBlockFields, RichText } from "./index"
+import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "./index"
 import { Accordion, type AccordionRow } from "./accordion"
 
 describe("descriptor-bound block fields", () => {
@@ -156,5 +164,353 @@ describe("kit accordion keeps closed answers in the HTML", () => {
   it("puts a closed answer in the server HTML", () => {
     const html = renderToString(<Accordion rows={rows} label="FAQ" />)
     expect(html).toContain("Answer three.")
+  })
+})
+
+describe("KitImage keeps a required image's grey box on the public page", () => {
+  const descriptor = {
+    primary: group({
+      photo: image(),
+      extra: image().optional(),
+      card: group({ picture: image() }).optional(),
+    }),
+  }
+  const publicCtx: BlockRenderContext = {
+    locale: "en",
+    defaultLocale: "en",
+    pagePaths: {},
+  }
+  const html = (primary: Record<string, unknown>, path: "primary.photo" | "primary.extra" | "primary.card.picture") =>
+    renderToStaticMarkup(
+      <KitImage
+        fields={bindBlockFields(descriptor, { primary })}
+        fieldPath={path}
+        altFallback=""
+        ctx={publicCtx}
+      />
+    )
+
+  it.each([
+    ["the grey box URL", { url: PLACEHOLDER_IMAGE_URL }],
+    ["an old empty image", {}],
+  ])("a required image that is still %s shows the grey box", (_name, photo) => {
+    const out = html({ photo }, "primary.photo")
+    expect(out).toContain('data-placeholder-image="true"')
+    expect(out).toMatch(/(?:\/|%2F)block-placeholders(?:\/|%2F)placeholder\.png/)
+  })
+
+  it("an optional placeholder image still shows nothing publicly", () => {
+    expect(html({ photo: { url: "/real.png" }, extra: {} }, "primary.extra")).toBe("")
+  })
+
+  it("a required image inside an unused optional part shows nothing", () => {
+    expect(html({ photo: { url: "/real.png" } }, "primary.card.picture")).toBe("")
+  })
+
+  it("a real image is unchanged", () => {
+    const out = html({ photo: { url: "/real.png", alt: "Real" } }, "primary.photo")
+    expect(out).toContain('alt="Real"')
+    expect(out).not.toContain("data-placeholder-image")
+  })
+})
+
+describe("an empty required field keeps its host in the editor preview", () => {
+  const empty = '{"type":"doc","content":[{"type":"paragraph"}]}'
+  const descriptor = {
+    primary: group({
+      copy: richText({ profile: "inline" }),
+      note: text(),
+      extra: text().optional(),
+      title: richText({ contract: "title", heading: { role: "blockTitle" } }),
+    }),
+  }
+  const block = { primary: { copy: empty, note: " ", extra: "", title: '{"type":"doc","content":[]}' } }
+  const calls: { fieldPath: string; emptyRequired?: boolean }[] = []
+  const record = (field: { fieldPath: string; emptyRequired?: boolean; rendered: React.ReactNode }) => {
+    calls.push({ fieldPath: field.fieldPath, emptyRequired: field.emptyRequired })
+    return field.rendered
+  }
+  const preview: BlockRenderContext = {
+    locale: "en",
+    defaultLocale: "en",
+    pagePaths: {},
+    previewKitBlock: (rendered) => rendered,
+    previewField: record,
+    previewRichText: record,
+  }
+  const out = (ctx: BlockRenderContext | undefined) => {
+    calls.length = 0
+    const fields = bindBlockFields(descriptor, block)
+    return renderToStaticMarkup(
+      <>
+        <RichText fields={fields} fieldPath="primary.copy" as="p" className="lead" ctx={ctx} />
+        <Text fields={fields} fieldPath="primary.note" ctx={ctx} />
+        <Text fields={fields} fieldPath="primary.extra" ctx={ctx} />
+        <RichText fields={fields} fieldPath="primary.title" ctx={ctx} />
+      </>
+    )
+  }
+
+  it("keeps required text and rich text hosts, empty, and flags them for the editor", () => {
+    expect(out(preview)).toBe('<p class="lead"></p><span></span>')
+    expect(calls).toEqual([
+      { fieldPath: "primary.copy", emptyRequired: true },
+      { fieldPath: "primary.note", emptyRequired: true },
+    ])
+  })
+
+  it("never keeps an optional field or a title, and never makes a heading", () => {
+    const fields = bindBlockFields(descriptor, block)
+    const html = renderToStaticMarkup(
+      <RichText fields={fields} fieldPath="primary.copy" headingLevel={2} ctx={preview} />
+    )
+    expect(html).toBe("<div></div>")
+    expect(out(preview)).not.toMatch(/<h[1-6]/)
+  })
+
+  it.each([
+    ["the public page", { locale: "en", defaultLocale: "en", pagePaths: {} }],
+    ["a public render with stamps (coverage)", { locale: "en", defaultLocale: "en", pagePaths: {}, previewField: record, previewRichText: record }],
+    ["a draft preview without the editor", { locale: "en", defaultLocale: "en", pagePaths: {}, isPreview: true }],
+  ] as const)("%s hides empty fields as before", (_name, ctx) => {
+    expect(out(ctx as BlockRenderContext)).toBe("")
+  })
+})
+
+// Case 6 (B432): the kit host for the icon field. Only our seam is tested: the
+// icon drawing itself is BlockIcon (render-helpers.test.tsx).
+describe("KitIcon draws a system icon field", () => {
+  const descriptor = {
+    primary: group({
+      badge: icon(),
+      mark: icon().optional(),
+      cards: list(group({ glyph: icon() })),
+    }),
+  }
+  const publicCtx: BlockRenderContext = {
+    locale: "en",
+    defaultLocale: "en",
+    pagePaths: {},
+  }
+  const draw = (
+    primary: Record<string, unknown>,
+    ctx?: BlockRenderContext,
+    place: "left" | "right" | "tile" = "left",
+    className?: string
+  ) =>
+    renderToStaticMarkup(
+      <KitIcon
+        fields={bindBlockFields(descriptor, { primary })}
+        fieldPath="primary.badge"
+        place={place}
+        className={className}
+        ctx={ctx}
+      />
+    )
+
+  it("draws uploaded icons with their own colours and preserves preview targets", () => {
+    const value = { storageId: "storage-1", url: "/flower.png", width: 48, height: 24 }
+    const html = draw({ badge: value }, publicCtx, "tile")
+    expect(html).toContain('<img alt="" src="/flower.png"')
+    expect(html).toContain('width="24" height="24"')
+    expect(html).not.toContain("currentColor")
+    for (const place of ["left", "right", "tile"] as const) {
+      for (const ctx of [publicCtx, { ...publicCtx, previewField: (field: { rendered: React.ReactNode }) => field.rendered }]) {
+        expect(draw({ badge: value }, ctx, place)).toMatch(/<img[^>]*class="[^"]*object-contain/)
+      }
+    }
+    const paths: string[] = []
+    draw({ badge: value }, { ...publicCtx, previewKitBlock: (r) => r, previewField: (field) => { paths.push(field.fieldPath); return field.rendered } })
+    expect(paths).toEqual(["primary.badge"])
+    expect(draw({ badge: { storageId: "storage-1" } }, publicCtx)).toBe("")
+  })
+
+  it("draws the picked system icon on the public render", () => {
+    const html = draw({ badge: "Mail" }, publicCtx)
+    expect(html).toMatch(/^<span data-icon-place="left"[^>]*><svg/)
+    expect(html).toContain("lucide-mail")
+  })
+
+  // Cases 1-3 (icon place): each place on the public render.
+  it("left and right: a 1em square that follows the text, no box", () => {
+    for (const place of ["left", "right"] as const) {
+      const html = draw({ badge: "Mail" }, publicCtx, place)
+      expect(html).toContain(`data-icon-place="${place}"`)
+      expect(html).toContain("size-[1em]")
+      expect(html).toContain("shrink-0")
+      expect(html).not.toContain("bg-brand")
+      expect(html).not.toContain("rounded-xl")
+      expect(html).toMatch(/<svg[^>]*class="[^"]*size-full/)
+    }
+  })
+
+  it("tile: a 48 px brand square with a 24 px icon inside, 12 px corners", () => {
+    const html = draw({ badge: "Mail" }, publicCtx, "tile")
+    expect(html).toContain('data-icon-place="tile"')
+    for (const cls of ["size-12", "rounded-xl", "bg-brand", "text-brand-foreground"])
+      expect(html).toContain(cls)
+    expect(html).toMatch(/<svg[^>]*class="[^"]*size-6/)
+  })
+
+  it("tile: the block's own colour class replaces the brand default, nothing is forced", () => {
+    const html = draw({ badge: "Mail" }, publicCtx, "tile", "bg-(--card-tile)")
+    expect(html).toContain("bg-(--card-tile)")
+    expect(html).not.toContain("bg-brand")
+    expect(html).not.toContain("!")
+    expect(html).toContain("size-12")
+  })
+
+  it("left: the block's own size replaces the 1em default", () => {
+    const html = draw({ badge: "Mail" }, publicCtx, "left", "size-5 text-brand")
+    expect(html).toContain("size-5")
+    expect(html).not.toContain("size-[1em]")
+  })
+
+  it("draws a brand icon too", () => {
+    expect(draw({ badge: "BrandGithub" }, publicCtx)).toContain("<svg")
+  })
+
+  it.each(["", "   ", "cloud-upload", "MadeUpIcon", "constructor"])(
+    "draws nothing on the public page for %j",
+    (name) => {
+      expect(draw({ badge: name }, publicCtx)).toBe("")
+    }
+  )
+
+  // Sol final review finding 2: an icon field holds only a system name. A
+  // stored "Music" (one of BlockIcon's six historical menu names, not on the
+  // system list) draws nothing in every place, while "Clock" draws.
+  it.each(["left", "right", "tile"] as const)(
+    "place=%s: a name outside the system list draws no icon, a system name does",
+    (place) => {
+      expect(draw({ badge: "Music" }, publicCtx, place)).toBe("")
+      const clock = draw({ badge: "Clock" }, publicCtx, place)
+      expect(clock).toContain(`data-icon-place="${place}"`)
+      expect(clock).toContain("lucide-clock")
+      expect(clock.match(/<svg/g)).toHaveLength(1)
+    }
+  )
+
+  it.each(["Music", "HelpCircle", "AlertCircle", "CheckCircle", "Home", "Unlock"])(
+    "the old menu name %s draws no icon on a KitIcon field in any place",
+    (name) => {
+      for (const place of ["left", "right", "tile"] as const)
+        expect(draw({ badge: name }, publicCtx, place), place).not.toContain("<svg")
+    }
+  )
+
+  it("the kit keeps the empty host of a required icon holding a name outside the system list, as for an empty one", () => {
+    const calls: { emptyRequired?: boolean }[] = []
+    const previewField: NonNullable<BlockRenderContext["previewField"]> = (
+      field
+    ) => {
+      calls.push({ emptyRequired: field.emptyRequired })
+      return field.rendered
+    }
+    const editor: BlockRenderContext = { ...publicCtx, previewKitBlock: (r) => r, previewField }
+    // Required: the empty host stays, so the owner can still click it.
+    const html = draw({ badge: "Music" }, editor, "tile")
+    expect(html).toMatch(/^<span data-icon-place="tile"[^>]*><\/span>$/)
+    expect(calls).toEqual([{ emptyRequired: true }])
+    // Optional: nothing, as for an empty optional icon.
+    const optional = renderToStaticMarkup(
+      <KitIcon
+        fields={bindBlockFields(descriptor, { primary: { badge: "Star", mark: "Music" } })}
+        fieldPath="primary.mark"
+        place="tile"
+        ctx={editor}
+      />
+    )
+    expect(optional).toBe("")
+  })
+
+  it("binds each list row by its own index", () => {
+    const fields = bindBlockFields(descriptor, {
+      primary: { badge: "Star", cards: [{ glyph: "Mail" }, { glyph: "Star" }] },
+    })
+    const html = renderToStaticMarkup(
+      <>
+        {[0, 1].map((index) => (
+          <KitIcon
+            key={index}
+            fields={fields}
+            fieldPath={`primary.cards[${index}].glyph`}
+            place="tile"
+            ctx={publicCtx}
+          />
+        ))}
+      </>
+    )
+    expect(html).toContain("lucide-mail")
+    expect(html).toContain("lucide-star")
+  })
+
+  it("goes through previewField so a click selects the field", () => {
+    const previewField = vi.fn<NonNullable<BlockRenderContext["previewField"]>>(
+      ({ rendered }) => rendered
+    )
+    draw({ badge: "Mail" }, { ...publicCtx, previewField })
+    expect(previewField).toHaveBeenCalledTimes(1)
+    expect(previewField.mock.calls[0][0]).toMatchObject({
+      fieldPath: "primary.badge",
+      kind: "icon",
+    })
+    expect(previewField.mock.calls[0][0].emptyRequired).toBeUndefined()
+  })
+
+  // Case 6: the admin preview and the public page draw the same icon.
+  it.each(["left", "right", "tile"] as const)(
+    "draws place=%s the same in the editor preview and on the public page",
+    (place) => {
+      const preview = draw(
+        { badge: "Mail" },
+        {
+          ...publicCtx,
+          previewKitBlock: (r) => r,
+          previewField: ({ rendered }) => rendered,
+        },
+        place
+      )
+      expect(preview).toBe(draw({ badge: "Mail" }, publicCtx, place))
+    }
+  )
+
+  it("keeps an empty required icon as a marked slot in the editor preview only", () => {
+    const calls: { fieldPath: string; emptyRequired?: boolean }[] = []
+    const previewField: NonNullable<BlockRenderContext["previewField"]> = (
+      field
+    ) => {
+      calls.push({ fieldPath: field.fieldPath, emptyRequired: field.emptyRequired })
+      return field.rendered
+    }
+    const html = draw(
+      { badge: "" },
+      { ...publicCtx, previewKitBlock: (r) => r, previewField }
+    )
+    expect(html).toMatch(/^<span data-icon-place="left" class="[^"]*"><\/span>$/)
+    expect(calls).toEqual([{ fieldPath: "primary.badge", emptyRequired: true }])
+    // The public page, and an optional empty icon in the editor, draw nothing.
+    expect(draw({ badge: "" }, publicCtx)).toBe("")
+    const optional = renderToStaticMarkup(
+      <KitIcon
+        fields={bindBlockFields(descriptor, { primary: { badge: "Star", mark: "" } })}
+        fieldPath="primary.mark"
+        place="left"
+        ctx={{ ...publicCtx, previewKitBlock: (r) => r, previewField }}
+      />
+    )
+    expect(optional).toBe("")
+  })
+
+  it("carries the stamp props on a brand icon that forwards no props", () => {
+    const html = renderToStaticMarkup(
+      <KitIcon
+        fields={bindBlockFields(descriptor, { primary: { badge: "BrandGithub" } })}
+        fieldPath="primary.badge"
+        place="tile"
+        data-tweak-loc="x:1"
+      />
+    )
+    expect(html).toContain('data-tweak-loc="x:1"')
   })
 })

@@ -2,7 +2,7 @@
 export type PageOpenerSpec = Pick<import("./scaffold").BlockSpec, "opensPage">
 
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
-import { BLOCK_ICON_NAMES } from "@/lib/blocks/icon-names"
+import { SYSTEM_ICON_NAMES } from "@/convex/lib/blocks/iconNames"
 import {
   DEFAULT_ACTION_LIST_PATH,
   PRIMARY_LIST_AUTHORING_POLICY,
@@ -115,7 +115,8 @@ function findLastBlockSpecObject(text: string): string | null {
 export function* extractJsonObjectCandidates(
   text: string
 ): Generator<
-  { valid: true; value: unknown; raw: string } | { valid: false; raw: string }
+  | { valid: true; value: unknown; raw: string; start: number }
+  | { valid: false; raw: string; start: number }
 > {
   for (let i = 0; i < text.length; i++) {
     // A complete scalar discussion line is JSON too. Its braces/brackets are
@@ -155,25 +156,27 @@ export function* extractJsonObjectCandidates(
         const raw = text.slice(i, j + 1)
         try {
           const value: unknown = JSON.parse(raw)
-          yield { valid: true, value, raw }
+          yield { valid: true, value, raw, start: i }
           i = j
         } catch {
-          yield { valid: false, raw }
+          yield { valid: false, raw, start: i }
           // Inspect inner candidates on subsequent iterations.
         }
         closed = true
         break
       }
     }
-    if (!closed) yield { valid: false, raw: text.slice(i) }
+    if (!closed) yield { valid: false, raw: text.slice(i), start: i }
   }
 }
 
-export const OUTPUT_CONTRACT = `
+function outputContract(createNew: boolean) {
+  return `
 
 ## Output Contract
 
-Return exactly one outcome:
+${createNew ? `The owner chose to create a new block from the pasted design, even when its fields match.
+Return exactly one create-spec with a distinct, unused type. Do not classify or reuse.` : `Return exactly one outcome:
 Malformed JSON proposal blocks refuse even when a later BlockSpec is valid.
 
 1. For one independently placeable section, return Markdown review first,
@@ -189,7 +192,7 @@ or writing source. Copy the registered contract reference supplied by the local
 controller; do not invent one. It binds input identity, not semantic equivalence.
 Do not include proposed fields, defaults or renderer code in this classification.
 Return only its one fenced JSON envelope, with no other prose or payload.
-Even an optional added editorial field requires a new/sibling Block Type.
+Even an optional added editorial field requires a new/sibling Block Type.`}
 
 Single-section BlockSpec outcome:
 
@@ -236,6 +239,8 @@ ${PRIMARY_LIST_AUTHORING_POLICY}
 
 The optional "preview" object contains complete stored field values for the
 simulator under "primary", including any named primary-list arrays.
+A richText value in "preview" is the stored form: a JSON string of a doc. Title example: ${JSON.stringify(JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Six ways to work with us" }] }] }))}
+For inline, basic, or full: ${JSON.stringify(JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Pick one engagement or combine them." }] }] }))}
 Supply a value only when it is a faithful, deterministic fixture for the
 declared field contract. Values are checked against the generated validators and
 field bounds before any source is written; do not include storage IDs, random
@@ -247,12 +252,12 @@ not visual approval and does not make a reference-fidelity comparison pass.
 The top-level "group" field is required. Choose exactly one existing picker
 group: ${BLOCK_GROUPS.map((g) => `"${g.id}"`).join(", ")}.
 
-Run the ADR-0044 reuse triage before authoring. Reuse an existing registered
+${createNew ? "" : `Run the ADR-0044 reuse triage before authoring. Reuse an existing registered
 type only when its editorial job and structural contract match exactly, without
 schema changes. A new design with the same exact editorial contract may request
 new-presentation review; styling stays in renderer/CSS. A structural
 sibling or genuinely new contract may earn a new type; never extend an existing
-type to absorb a different design.
+type to absorb a different design.`}
 
 The type slug must not collide with any existing block type in the catalog. If
 the suggested name collides, make it more specific to the snapshot.
@@ -274,8 +279,8 @@ Plain text fields must never be interpolated inside semantic headings.
 
 Every primitive has a schema-valid default. Required image fields are allowed:
 they default to the local placeholder image at
-"/block-placeholders/placeholder.png" until an editor chooses real media. Do
-not mark fields optional just to avoid default values.
+"/block-placeholders/placeholder.png" until an editor chooses real media. All
+editorial fields are required. Every list needs at least one enabled row.
 
 For aiHint.fields, describe scalar content with fenced tags and each named
 primary list as a full-path JSON-array block. For example,
@@ -294,7 +299,7 @@ Primitive spelling is exact:
 - Rich text config may include "placeholder" for readable snapshot copy.
 - Use "relation" for cards/lists of other content (articles, testimonials,
   team members, related pages). Relation config must be
-  { "pageTypes": ["landing-page" | "page"], "tag"?: "optional-tag" }.
+  { "pageTypes": ["page"], "tag"?: "optional-tag" }.
 - Relation aiHint guidance must say content agents may search and link existing
   pages, never fabricate targets or copy referenced content inline.
 - Use "date" for calendar dates, "datetime" for event timestamps, "geopoint"
@@ -307,12 +312,16 @@ Primitive spelling is exact:
   and "default" is REQUIRED and must be one of the options.
 - "boolean" config is { "default": true|false, "label"?: "…", "description"?: "…" }.
   "number" config is { "default": 0, "min"?, "max"?, "step"? }. Both require "default".
-- Editorial icons (one per row in a feature/benefit list) are a "select" whose options
-  are chosen from this exact curated set, spelled PascalCase:
-  ${BLOCK_ICON_NAMES.join(", ")}. Pick the
-  closest names for the design; the renderer maps them to icons via <BlockIcon>. Never use
-  hyphen-case (e.g. "cloud-upload") and never copy raw SVG markup.
+- Editorial icons (one per row in a feature/benefit list, or one in the block) are an
+  "icon" field: { "kind": "icon" } with no config. Its value is one name from this
+  full system list, spelled PascalCase exactly as written:
+  ${SYSTEM_ICON_NAMES.join(", ")}. Pick the closest name for the design, in
+  "preview" values too; the renderer draws it with <KitIcon>. Never use a "select" of
+  icon names, never hyphen-case (e.g. "cloud-upload") and never copy raw SVG markup.
 `
+}
+export const OUTPUT_CONTRACT = outputContract(false)
+export const NEW_BLOCK_OUTPUT_CONTRACT = outputContract(true)
 
 // ─── Additional output contracts for the from-text / tweak / refine flows ────
 //
@@ -375,8 +384,9 @@ BlockSpec, never a partial patch.
 The top-level "group" field is required. Keep the current group unless the
 requested tweak explicitly changes the block's picker category.
 
-The "type" must not change. Do not remove or re-kind existing fields. Every
-added field must have "optional": true. Existing select fields may only gain
+The "type" must not change. After first use, preserve every field path,
+kind and required flag, even inside lists and groups. Before first use, new
+fields must be required and have complete samples. Existing select fields may only gain
 options. Existing richText fields may only widen profiles.
 
 Every primitive has a schema-valid default. Required image fields are allowed:
@@ -396,7 +406,7 @@ Primitive spelling is exact:
 - Rich text config may include "placeholder" for readable snapshot copy.
 - Use "relation" for cards/lists of other content (articles, testimonials,
   team members, related pages). Relation config must be
-  { "pageTypes": ["landing-page" | "page"], "tag"?: "optional-tag" }.
+  { "pageTypes": ["page"], "tag"?: "optional-tag" }.
 - Relation aiHint guidance must say content agents may search and link existing
   pages, never fabricate targets or copy referenced content inline.
 - Use "date" for calendar dates, "datetime" for event timestamps, "geopoint"
@@ -404,6 +414,8 @@ Primitive spelling is exact:
   editor-controlled rows/columns with plain-text cells.
 - Table decision rule: known/card-like columns belong in list(group); tables in
   flowing prose belong in full rich text; editor-controlled grids use table.
+- An editorial icon is an "icon" field ({ "kind": "icon" }), drawn with <KitIcon>.
+  Never use a "select" of icon names and never copy raw SVG markup.
 `
 
 export const REFINE_OUTPUT_CONTRACT = `
@@ -429,8 +441,10 @@ Rules:
   it only as optional design context, not as a pixel-perfect target.
 - Stay within the viewport scope in the editor's brief: desktop, mobile, or
   both.
-- Bind to the site design-system tokens (color, type, section rhythm). Layout
-  geometry may use any standard Tailwind utilities.
+- Bind to the site design-system tokens (color, type). Layout geometry may use
+  any standard Tailwind utilities. The site's globals.css gives the outer
+  <section> its space: keep its padding and margin classes as they are unless
+  the editor's brief asks to change them.
 - First a one-paragraph plain-text plan describing what you changed and why.
 - Then exactly one fenced code block tagged \`jsx\` containing the COMPLETE
   updated body.
@@ -448,6 +462,7 @@ export const BLOCK_INPUT_CAPS = {
   rendererSource: 200_000,
   previousAttempt: 200_000,
   previousError: 20_000,
+  styleDeclarations: 20_000,
   targetText: 2_000,
   imageDataUrl: 950_000,
   suggestedName: 120,
@@ -497,6 +512,28 @@ export function extractRendererJsxBody(text: string): string | null {
   const fenced = text.match(/```(?:jsx|tsx)\s*\n([\s\S]*?)\n```/)
   const body = fenced?.[1]?.trim()
   return body && body.length > 0 ? body : null
+}
+
+/** Read the optional fenced css block of the renderer agent's reply (code input:
+ *  the design's `--name: value;` lines). Returns "" when there is none. A second
+ *  css block, or a css block before the jsx block, is a format error. The text
+ *  goes back to the model like any other gate failure. */
+export function extractRendererStyleBlock(text: string): string {
+  const fences = [...text.matchAll(/```css\s*\n([\s\S]*?)\n```/g)]
+  if (fences.length > 1) {
+    throw new Error(
+      "The answer has more than one css block. Write one css block, after the jsx block, with every value in it."
+    )
+  }
+  const fence = fences[0]
+  if (!fence) return ""
+  const jsx = text.match(/```(?:jsx|tsx)\s*\n/)
+  if (jsx?.index !== undefined && fence.index < jsx.index) {
+    throw new Error(
+      "The css block comes before the jsx block. Write the jsx block first, then the css block."
+    )
+  }
+  return fence[1].trim()
 }
 
 /** Render the editor's click-to-target selection as a prompt section. The path

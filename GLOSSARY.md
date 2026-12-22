@@ -9,10 +9,10 @@ Entry format: `**Term**:` on its own line, then the definition on the lines that
 **Page**:
 A shared content identity that owns Page-wide structure and lifecycle and holds zero or more Localized Contents. A Page may be active with no published locale; publication belongs to Localized Content, never to the Page.
 _Avoid_: Document, entry, node
-_Important_ (owner, 2026-11-22): a Page is any item of any content type that has a public URL: a page, a post, a landing page, an author page, a product page, or any later routable type. It is never the same thing as the **Page content type**. When a sentence, a label, a filter or a test means one content type, write "the Page content type" (code: `pageType: "page"`). When it means everything with a public URL, write "page" or "published content". Lists offered to the owner for linking (menus, links in blocks) show published content of every routable type, never one type.
+_Important_ (owner, 2026-11-22): a Page is any item of any content type that has a public URL: a page, a post, an author page, a product page, or any later routable type. It is never the same thing as the **Page content type**. When a sentence, a label, a filter or a test means one content type, write "the Page content type" (code: `pageType: "page"`). When it means everything with a public URL, write "page" or "published content". Lists offered to the owner for linking (menus, links in blocks) show published content of every routable type, never one type.
 
 **Page content type**:
-One content type among several (code: `pageType: "page"`), next to landing page, post, author and the types an owner adds. It is not the Page entity defined above.
+One content type among several (code: `pageType: "page"`), next to the types an owner adds. It is not the Page entity defined above.
 _Avoid_: "Pages" when every content type is meant
 
 **Menu item**:
@@ -38,6 +38,7 @@ _Avoid_: Global publication, Page draft
 **Published Snapshot**:
 An immutable public version created atomically from a Localized Content's validated Working Draft and the Page's current Shared Draft. Public reads follow the complete snapshot; republishing creates and selects a new snapshot instead of consulting or mutating either draft.
 _Avoid_: Published Page, live draft
+_Clarified 2026-12-19 (block contract, ADR-0045 amendment): the snapshot's content is immutable, but a block's design is not part of it. A deployed design change reaches every use of the type, published pages included (sentence 9)._
 
 **Public Projection**:
 The locale-specific public read state derived only from the current Published Snapshot. It supplies public routes, search, navigation eligibility, and related outputs; draft saves never change it.
@@ -134,12 +135,14 @@ _Avoid_: Public preview link, Draft Mode cookie, preview URL
 **Block**:
 A composable, typed content unit placed in a Localized Content's ordered list (for example `hero` or `hero-agency`). Has `id`, `type`, `enabled`, a `primary` field group, and optional repeatable `items`.
 _Avoid_: slice (old name), section, widget, component
+_Clarified 2026-12-19 (block contract, ADR-0045 amendment): a block is one use of a block type on a page. The Page editor fills it (content, links, order, visibility) and does not change its design, except the button style choices it has today._
 _Important_: This is formulacms vocabulary only. A Block is not a Prismic model,
 custom type, shared slice, or Slice Machine artifact.
 Terminology (2026-11-20, unit 38): "block" replaces the former term "slice" in code, routes, commands and docs; ADR numbers are unchanged.
 
 **Block Type**:
 The reusable code-first definition from which Block instances are created, combining the content shape with its renderer and authoring metadata. Archiving or deleting a Block Type is distinct from removing one Block from a Page.
+_Clarified 2026-12-19 (block contract, ADR-0045 amendment): a block type is a reusable design with editable fields; a custom block is a type the site owner created, a system block ships with formulacms. The internal name of a used type stays reserved; the display name can change. A design change, once deployed, reaches every use of the type._
 _Avoid_: Example Block (when meaning the reusable type), Block instance
 
 **Field Primitive**:
@@ -163,7 +166,7 @@ The typed, code-first parameters a field declaration passes to a Field Primitive
 _Avoid_: Options, settings (when meaning the field-author config)
 
 **Profile**:
-A named, finite Primitive Config preset for rich-text that fixes the allowed marks and nodes (`inline`, `basic`, `full`). A subtitle uses `inline`; a post body uses `full`. The Profile is enforced on write, not just hidden in the toolbar.
+A named, finite Primitive Config preset for rich-text that fixes the allowed marks and nodes (`inline`, `basic`, `full`). A subtitle uses `inline`; a rich-text body uses `full`. The Profile is enforced on write, not just hidden in the toolbar.
 _Avoid_: Format set, toolbar config, level
 
 
@@ -213,6 +216,10 @@ _Avoid_: Forms (as the module name), contact module
 ## Interface language
 
 Owner decision (2026-11-07): "drop linl label and button label just label. link go soewhere .buttton do action."
+
+Owner decision (2026-12-21): "A link identifies a destination. A button invokes an operation. Either may have the same appearance. The page supplies navigation destinations, the form owns submission, and the block owns supported local interactions."
+
+Owner decision (2026-12-21): "Form creation owns controls that collect visitor answers or submit them. Block creation owns interactions confined to the block's presentation. Neither the HTML tag nor the input kind determines ownership."
 
 **Link**:
 An element that goes somewhere: it has a destination (a page, a URL, or `#` while no destination is set) and is rendered as `<a href>`. A link keeps this name even when it is styled to look like a button, for example a call to action in a featured menu section.

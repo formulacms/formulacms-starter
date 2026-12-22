@@ -240,7 +240,7 @@ const invalidExamples: Array<[FieldContract, unknown]> = (
           : contract === "inline"
             ? heading
             : contract === "basic"
-              ? { ...heading, attrs: { level: 1 } }
+              ? { ...heading, attrs: { level: 4 } }
               : { type: "text", text: "x" },
       ],
     },
@@ -428,7 +428,7 @@ function independentSemantics(contract: FieldContract, doc: unknown): boolean {
       if (
         typeof level !== "number" ||
         !Number.isInteger(level) ||
-        (contract === "basic" ? level < 2 || level > 3 : level < 1 || level > 6)
+        (contract === "basic" ? level < 1 || level > 3 : level < 1 || level > 6)
       )
         return false
     }

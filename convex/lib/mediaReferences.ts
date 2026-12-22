@@ -4,14 +4,17 @@ import { readBlock } from "@/convex/lib/blocks/identity"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { type Primitive, type Block } from "./blocks"
+import { isUploadedIconValue } from "./blocks/primitives"
 import { type LeafVisit, walkFieldMap, walkValue } from "./blocks/walk"
 import { hasBlockBody } from "./pages/blockBodyContent"
-import { contentTypeDefs, type ContentType } from "./contentTypes"
+import { contentTypeDefs } from "./contentTypes"
+import type { ContentTypeDescriptor } from "./contentTypes/types"
 
 export type MediaReferenceSource =
   "block-image" | "block-media-link" | "card-image" | "descriptor-image"
 
 export type CollectedMediaReference = {
+  icon?: boolean
   mediaId?: Id<"media">
   storageId?: Id<"_storage">
   locale?: string
@@ -43,6 +46,8 @@ function mediaLikeValue(value: unknown):
 
 /** Primary fields, named lists, items and descriptor fields retain the same leaves. */
 function mediaLeafValue(leaf: LeafVisit) {
+  if (leaf.def.kind === "icon")
+    return isUploadedIconValue(leaf.value) ? { storageId: leaf.value.storageId, icon: true } : undefined
   if (leaf.def.kind !== "image" && leaf.def.kind !== "link") return undefined
   return mediaLikeValue(leaf.value)
 }
@@ -56,6 +61,13 @@ export type PageLeaf = {
   | { area: "block"; locale: string; block: Block; fieldPath: string }
 )
 
+/** The descriptor field maps the page walkers read, keyed by content type.
+ * Tests pass an inline map; production reads the registry. */
+export type DescriptorFieldMaps = Record<
+  string,
+  Pick<ContentTypeDescriptor, "sharedFields" | "localizedFields">
+>
+
 /**
  * Walk every field leaf of a page in the order the reference writers rely on:
  * descriptor shared fields, descriptor localized fields per locale, then block
@@ -65,7 +77,10 @@ export type PageLeaf = {
 export function visitPageLeaves(
   page: Doc<"pages">,
   visit: (entry: PageLeaf) => void,
-  { enabledBlocksOnly = false } = {}
+  {
+    enabledBlocksOnly = false,
+    defs = contentTypeDefs,
+  }: { enabledBlocksOnly?: boolean; defs?: DescriptorFieldMaps } = {}
 ): void {
   // Plan 029 C10 — descriptor field-map walk. Runs on EVERY arm, including
   // pure-form (`blockBody: false`) types like testimonial whose descriptor-
@@ -75,7 +90,7 @@ export function visitPageLeaves(
   // `publicFieldsOf` gate — media references track storage usage / GC /
   // deletion; admin-only media still needs a reference row so it isn't
   // orphan-swept.
-  const descriptor = contentTypeDefs[page.pageType as ContentType]
+  const descriptor = defs[page.pageType]
   if (descriptor) {
     const sharedFields = descriptor.sharedFields as Record<string, Primitive>
     walkFieldMap(
@@ -136,7 +151,8 @@ export function visitPageLeaves(
 }
 
 export function collectMediaReferences(
-  page: Doc<"pages">
+  page: Doc<"pages">,
+  defs: DescriptorFieldMaps = contentTypeDefs
 ): CollectedMediaReference[] {
   const refs: CollectedMediaReference[] = []
   if (page.cardImageMediaId) {
@@ -162,7 +178,7 @@ export function collectMediaReferences(
             ? "descriptor-image"
             : "block-image",
     })
-  })
+  }, { defs })
   return refs
 }
 
@@ -191,7 +207,9 @@ export async function resolveMediaReference(
   }
 
   if (!ref.storageId) return null
-  const media = await mediaByStorageId(ctx, ref.storageId)
+  const media = ref.icon
+    ? (await iconMediaByStorageId(ctx, ref.storageId)) ?? await mediaByStorageId(ctx, ref.storageId)
+    : await mediaByStorageId(ctx, ref.storageId)
   if (!media) return null
   return {
     mediaId: media._id,
@@ -274,6 +292,17 @@ export async function mediaAliasesByStorageId(
     .query("media")
     .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
     .take(10)
+}
+
+/** Icons prefer the live Icon alias; Image fallback keeps Q3 values reachable. */
+export async function iconMediaByStorageId(
+  ctx: QueryCtx,
+  storageId: Id<"_storage">,
+  allowImageFallback = true
+): Promise<Doc<"media"> | null> {
+  const aliases = await mediaAliasesByStorageId(ctx, storageId)
+  return aliases.find((media) => media.deletedAt === undefined && media.kind === "icon")
+    ?? (allowImageFallback ? aliases.find((media) => media.deletedAt === undefined) : null) ?? null
 }
 
 export async function liveMediaByStorageId(

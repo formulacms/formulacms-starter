@@ -16,12 +16,56 @@ Create a content type when an item needs at least one of:
 Otherwise, keep the content in a Block. Menus, redirects, settings, users,
 media, and form submissions are system structures rather than content types.
 
+## Page URLs
+
+Each language has its own URL identifier. It follows the Heading until the
+page is first published in that language. After that, only editing the URL
+identifier changes it, even after withdrawing that language's publication.
+Clearing an identifier before its first publication links it to the Heading
+again; clearing it after publication does not.
+
+Save cleans up a newly edited identifier: `About Us!` becomes `about-us`, and
+`À propos` becomes `a-propos`. An existing identifier stays unchanged when you
+save other fields. Typed identifiers in non-Latin scripts keep their existing
+light cleanup instead of becoming an automatically generated identifier.
+
+Languages remain independent: French can use the same identifier as English,
+or a different one. The Parent page is shared, but each language's URL uses
+that language's published parent segments and identifier. A non-default
+language also has its language prefix; the home page uses `/` in the default
+language.
+
+The read-only **URL** field shows the currently reachable published URL in
+the language being edited. It is empty when that language is not published
+or the page is unavailable publicly. Draft edits keep showing the existing
+live URL until publication. Parent page and button page choices show the
+target's published URL in the edited language, or **(not published)**. These
+lists use the published path of an active page in an enabled language; the
+URL field additionally checks that public delivery can currently reach it.
+
+Publishing a changed parent URL or moving a page to another parent also moves
+its published descendants in that language. Publish lists affected pages first.
+The move uses their published content, preserves their working drafts, and runs
+in the background. Until a child moves, its old URL remains live; afterwards it
+redirects to the new URL.
+
+One Publish moves one language and supports up to 100 published descendants,
+depth 5 and a single resulting moved candidate up to 512 KiB, including its
+URL and ancestry metadata. Deeper trees and chains of large pages have not
+been verified. If a longer URL pushes a candidate over this limit, that child
+and its descendants keep their old URLs without a partial snapshot; the other
+pages move and the editor shows an error with **Try again**.
+
+If another page takes a destination during the move, affected pages keep their
+old URLs and the editor shows the failure. Open the page using the address,
+free it, and choose **Try again**.
+
 ## Create a content type
 
 Hand-author the type as reviewable code:
 
 1. Add a descriptor file under `convex/lib/contentTypes/`. Use the shipped
-   `page` and `post` descriptors as the model. Every descriptor needs a
+   `page` descriptor as the model. Every descriptor needs a
    non-optional localized `title` text field. A routable type also enables
    `pageHeading` and spreads `pageHeadingFields` from
    `convex/lib/contentTypes/perLanguageFields.ts` into its localized fields.

@@ -9,11 +9,9 @@ import {
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { BlockList } from "./block-list"
-import { FeaturesIconGrid } from "./features-icon-grid"
-import { FaqSimple } from "./faq-simple"
+import { RichTextSection } from "./rich-text"
 import { DefaultBlockBodyRenderer } from "./_shared/default-block-body"
 import { PageRenderer } from "@/components/content-types/page"
-import { LandingPageRenderer } from "@/components/content-types/landing-page"
 import type { BlockBodyRendererProps } from "@/components/content-types/types"
 
 let catalog: BlockPresentationCatalog
@@ -56,7 +54,6 @@ function props(
     locale,
     renderLocale: locale,
     defaultLocale: "en",
-    bylines: [],
   }
 }
 function ordered(container: HTMLElement) {
@@ -74,29 +71,11 @@ function ordered(container: HTMLElement) {
 }
 
 describe("outlines through real consumers", () => {
-  it.each(["What does <input> do?", "&ensp;"])(
-    "preserves literal plain-text FAQ question %s and its trigger",
-    blockProfile(["faq-simple"]),
-    (question) => {
-      const faq = createSampleBlock("faq-simple")
-      faq.items = [{ ...faq.items[0], question }]
-      const container = host(
-        renderToStaticMarkup(
-          <DefaultBlockBodyRenderer {...props([faq], "en")} />
-        )
-      )
-      expect(container.querySelector("h3 button")?.textContent).toBe(question)
-      expect(container.querySelectorAll("button[aria-controls]")).toHaveLength(
-        1
-      )
-    }
-  )
-
   it.each(["<p>&#32;</p>", "<p>&ensp;</p>"])(
     "keeps exactly one page h1 for whitespace-entity Hero description %s",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     (title) => {
-      const hero = createSampleBlock("hero-with-image")
+      const hero = createSampleBlock("hero")
       hero.primary.description = title
       const container = host(
         renderToStaticMarkup(
@@ -108,14 +87,14 @@ describe("outlines through real consumers", () => {
     }
   )
   for (const profileRow of [
-    ["features-icon-grid", FeaturesIconGrid],
-    ["faq-simple", FaqSimple],
+    ["rich-text", RichTextSection],
   ] as const) {
     it.each([profileRow])(
       "preserves h2 section and h3 children without outline for %s",
       blockProfile([]),
       (type, Renderer) => {
         const block = createSampleBlock(type)
+        block.primary.body = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Child" }] }] })
         const container = host(
           renderToStaticMarkup(
             // Each renderer's public context remains additive for existing callers.
@@ -133,11 +112,11 @@ describe("outlines through real consumers", () => {
 
   it.each(["en", "fr"])(
     "keeps one h1 in the default block-body renderer in %s",
-    blockProfile(["faq-simple", "hero-with-image"]),
+    blockProfile(["rich-text", "hero"]),
     (locale) => {
-      const hero = createSampleBlock("hero-with-image")
+      const hero = createSampleBlock("hero")
       const later = { ...hero, id: "later", presentationIdV1: "centered" }
-      const first = createSampleBlock("faq-simple")
+      const first = createSampleBlock("rich-text")
       for (const [blocks, expectedTitle] of [
         [[], "Page title"],
         [[hero, later], "Page title"],
@@ -181,10 +160,12 @@ describe("outlines through real consumers", () => {
     }
   )
   it(
-    "shifts a body heading under its actual rendered parent and never adopts stored levels",
-    blockProfile(["rich-text-body"]),
+    "preserves a body H1 and starts following headings at H2",
+    blockProfile(["rich-text"]),
     () => {
-      const rich = createSampleBlock("rich-text-body")
+      const rich = createSampleBlock("rich-text")
+      // A body-only Rich text: its body headings start at h2.
+      delete rich.primary.heading
       rich.primary.body = JSON.stringify({
         type: "doc",
         content: [
@@ -213,24 +194,24 @@ describe("outlines through real consumers", () => {
         ])
       ).toEqual([
         ["H1", "Page title"],
-        ["H2", "Body first"],
-        ["H3", "Body nested"],
+        ["H1", "Body first"],
+        ["H2", "Body nested"],
       ])
       expect(JSON.stringify(rich)).toBe(before)
       ordered(container)
     }
   )
   it(
-    "omits empty section/item heading hosts and collapses their parent depth",
-    blockProfile(["features-icon-grid"]),
+    "omits the empty contact section heading host",
+    blockProfile(["contact-form"]),
     () => {
-      const features = createSampleBlock("features-icon-grid")
+      const features = createSampleBlock("contact-form")
       features.primary.heading = doc("")
-      features.items[0].title = doc("")
+      // S-10 hides the section off; exercise empty-heading ownership with Form on.
+      const input = props([features], "en")
+      input.ctx = { ...input.ctx, moduleAvailability: { form: true } }
       const container = host(
-        renderToStaticMarkup(
-          <DefaultBlockBodyRenderer {...props([features], "en")} />
-        )
+        renderToStaticMarkup(<DefaultBlockBodyRenderer {...input} />)
       )
       ordered(container)
       expect(container.querySelector("h3")).toBeNull()
@@ -242,36 +223,12 @@ describe("outlines through real consumers", () => {
 })
 
 it(
-  "keeps basic body headings below a rendered FAQ question",
-  blockProfile(["faq-simple"]),
-  () => {
-    const faq = createSampleBlock("faq-simple")
-    faq.items = faq.items.slice(0, 1)
-    faq.primary.heading = doc("FAQ")
-    faq.items[0].question = "Question"
-    faq.items[0].answer = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 2 },
-          content: [{ type: "text", text: "Answer heading" }],
-        },
-      ],
-    })
-    const container = host(
-      renderToStaticMarkup(<DefaultBlockBodyRenderer {...props([faq], "en")} />)
-    )
-    expect(container.querySelector("h4")?.textContent).toBe("Answer heading")
-    ordered(container)
-  }
-)
-
-it(
   "closes a leading body gap and skips empty body headings",
-  blockProfile(["rich-text-body"]),
+  blockProfile(["rich-text"]),
   () => {
-    const rich = createSampleBlock("rich-text-body")
+    const rich = createSampleBlock("rich-text")
+    // A body-only Rich text: its body headings start at h2.
+    delete rich.primary.heading
     rich.primary.body = JSON.stringify({
       type: "doc",
       content: [
@@ -315,9 +272,11 @@ it(
 
 it(
   "does not count empty body ranks between equal sibling headings",
-  blockProfile(["rich-text-body"]),
+  blockProfile(["rich-text"]),
   () => {
-    const rich = createSampleBlock("rich-text-body")
+    const rich = createSampleBlock("rich-text")
+    // A body-only Rich text: its body headings start at h2.
+    delete rich.primary.heading
     rich.primary.body = JSON.stringify({
       type: "doc",
       content: [
@@ -341,16 +300,15 @@ it(
   }
 )
 
-describe("page-owned Heading through Page and LandingPage", () => {
+describe("page-owned Heading through Page", () => {
   it.each(["en", "fr"])(
     "keeps the stored Heading for every body order in %s",
     (locale) => {
-      const first = createSampleBlock("hero-with-image")
+      const first = createSampleBlock("hero")
       const later = { ...first, id: "later" }
-      const section = createSampleBlock("faq-simple")
+      const section = createSampleBlock("rich-text")
       for (const [type, Renderer] of [
         ["page", PageRenderer],
-        ["landing-page", LandingPageRenderer],
       ] as const) {
         for (const blocks of [
           [],
@@ -374,81 +332,50 @@ describe("page-owned Heading through Page and LandingPage", () => {
   )
 })
 
-for (const profileRow of [
-  "hero-agency",
-  "hero-with-image",
-  "features-icon-grid",
-] as const) {
-  it.each([profileRow])(
-    "resolves real %s supporting body headings relative to their visible parents",
-    blockProfile([profileRow]),
-    (type) => {
-      const body = JSON.stringify({
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "Body heading" }],
-          },
-          {
-            type: "heading",
-            attrs: { level: 3 },
-            content: [{ type: "text", text: "Body subheading" }],
-          },
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: "Body paragraph" }],
-          },
-        ],
-      })
-      const block = createSampleBlock(type)
-      if (block.type === "features-icon-grid") {
-        block.primary.body = body
-        block.items = [{ ...block.items[0], body }]
-        const container = host(
-          renderToStaticMarkup(
-            <DefaultBlockBodyRenderer {...props([block], "en")} />
-          )
-        )
-        expect(
-          [...container.querySelectorAll("h3")].map((node) => node.textContent)
-        ).toContain("Body heading")
-        expect(
-          [...container.querySelectorAll("h4")].map((node) => node.textContent)
-        ).toEqual(expect.arrayContaining(["Body subheading", "Body heading"]))
-        expect(container.querySelector("h5")?.textContent).toBe(
-          "Body subheading"
-        )
-        ordered(container)
-      } else {
-        block.primary.description = body
-        for (const presentationIdV1 of type === "hero-with-image"
-          ? [undefined, "centered"]
-          : [undefined]) {
-          const opening = { ...block, presentationIdV1 }
-          const later = { ...block, id: "later-body", presentationIdV1 }
-          const container = host(
-            renderToStaticMarkup(
-              <DefaultBlockBodyRenderer {...props([opening, later], "en")} />
-            )
-          )
-          expect(
-            [...container.querySelectorAll("h2")].map(
-              (node) => node.textContent
-            )
-          ).toContain("Body heading")
-          expect(
-            [...container.querySelectorAll("h3")].map(
-              (node) => node.textContent
-            )
-          ).toEqual(["Body subheading", "Body subheading"])
-          expect(container.querySelectorAll("h2")).toHaveLength(2)
-          expect(container.querySelector("h4")).toBeNull()
-          expect(container.querySelector("p div,p p,p ul,p ol")).toBeNull()
-          ordered(container)
-        }
-      }
-    }
-  )
-}
+it(
+  "resolves real rich-text body headings relative to its visible section heading",
+  blockProfile(["rich-text"]),
+  () => {
+    const body = JSON.stringify({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: "Body heading" }],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "Body subheading" }],
+        },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Body paragraph" }],
+        },
+      ],
+    })
+    const titled = createSampleBlock("rich-text")
+    titled.primary.body = body
+    // The same block with an empty section heading.
+    const untitled = { ...titled, id: "untitled", primary: { body } }
+    const container = host(
+      renderToStaticMarkup(
+        <DefaultBlockBodyRenderer {...props([titled, untitled], "en")} />
+      )
+    )
+    expect(
+      [...container.querySelectorAll("h1,h2,h3,h4,h5")].map(
+        (node) => `${node.tagName} ${node.textContent}`
+      )
+    ).toEqual([
+      "H1 Page title",
+      "H2 A clear place to start",
+      "H3 Body heading",
+      "H4 Body subheading",
+      "H2 Body heading",
+      "H3 Body subheading",
+    ])
+    ordered(container)
+  }
+)

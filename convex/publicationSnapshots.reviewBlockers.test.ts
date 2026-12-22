@@ -68,14 +68,14 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "cafe",
     title: "Café",
@@ -108,7 +108,7 @@ describe("F08a review blockers on e181c632", () => {
       {}
     )
     await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "early",
       title: "Early",
@@ -150,7 +150,7 @@ describe("F08a review blockers on e181c632", () => {
   test("a cleared parent stays cleared on editor reload despite the legacy row", async () => {
     const { t, owner, pageId } = await activeFixture()
     const parentId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "parent",
       title: "Parent",
@@ -186,7 +186,7 @@ describe("F08a review blockers on e181c632", () => {
     const bareId = await t.run((ctx) =>
       ctx.db.insert("pages", {
         slug: "bare",
-        pageType: "landing-page",
+        pageType: "page",
         status: "draft",
         createdAt: Date.now(),
         updatedAt: Date.now(),

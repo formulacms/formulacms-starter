@@ -5,12 +5,12 @@
 import { createHash } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import {
   deviceScaleFactor,
   dprWarning,
   loadReferenceContractFile,
   referenceContractKey,
+  referenceBlockTypes,
   type ReferenceVariant,
 } from "./reference-contract"
 
@@ -109,12 +109,12 @@ export async function checkReferenceIntegrity(
  * `basenameFor`, duplicated locally per the existing `verify.ts` precedent
  * rather than exporting it from `reference.ts`, which B1 does not touch).
  */
-function referenceVariantIndex(): Map<
+function referenceVariantIndex(root: string): Map<
   string,
   { type: string; variant: ReferenceVariant }
 > {
   const index = new Map<string, { type: string; variant: ReferenceVariant }>()
-  for (const type of REGISTERED_BLOCK_TYPES) {
+  for (const type of referenceBlockTypes(root)) {
     index.set(type, { type, variant: "desktop" })
     index.set(`${type}.mobile`, { type, variant: "mobile" })
   }
@@ -173,7 +173,7 @@ export async function checkReferenceContractIntegrity(
 
   const dir = join(root, REFERENCE_DIR)
   const { images, unsupported } = await scanReferenceFiles(dir)
-  const index = referenceVariantIndex()
+  const index = referenceVariantIndex(root)
   const matchedKeys = new Set<string>()
 
   for (const file of unsupported) {

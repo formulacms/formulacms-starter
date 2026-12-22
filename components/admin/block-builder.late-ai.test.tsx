@@ -16,6 +16,7 @@ import {
 } from "@/convex/lib/blocks"
 import { transitionForField } from "@/convex/lib/richtext/transitions"
 import type { FieldGenerate } from "./fields/field-editor"
+import { getFunctionName } from "convex/server"
 import { BlockBuilder } from "./block-builder"
 
 const mocks = vi.hoisted(() => ({
@@ -24,9 +25,10 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }))
 
+const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(() => []),
-  useQuery_experimental: vi.fn(() => ({ status: "success", data: [] })),
+  useQuery_experimental: vi.fn(({ query }) => ({ status: "success", data: getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? catalogData : [] })),
 }))
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => mocks.confirm,

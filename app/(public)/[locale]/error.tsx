@@ -28,7 +28,7 @@ export default function ErrorPage({ error, reset }: ErrorPageProps) {
   return (
     <section
       aria-labelledby="error-heading"
-      className="flex min-h-96 flex-col items-center justify-center gap-stack px-gutter py-section text-center"
+      className="flex min-h-96 flex-col items-center justify-center gap-stack px-6 py-section text-center"
     >
       <title>{messages.error.title}</title>
       <span className="text-caption text-on-surface-muted uppercase tracking-widest">

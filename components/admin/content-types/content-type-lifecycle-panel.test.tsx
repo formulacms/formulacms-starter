@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { render } from "@/test-utils/admin-i18n"
 import { ContentTypeLifecyclePanel } from "./content-type-lifecycle-panel"
+import { isLastActiveContentType } from "./use-archived-content-types"
 
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
@@ -40,18 +41,21 @@ vi.mock("sonner", () => ({
 
 function renderPanel({
   archived = false,
+  lastActive = false,
   starter = { included: true },
   locale = "en",
 }: {
   archived?: boolean | null
+  lastActive?: boolean
   starter?: { included: boolean } | null
   locale?: "en" | "fr"
 } = {}) {
   return render(
     <ContentTypeLifecyclePanel
-      type="author"
-      label="Author"
+      type="page"
+      label="Page"
       archived={archived}
+      lastActive={lastActive}
       starter={starter}
     />,
     { locale }
@@ -70,7 +74,7 @@ describe("ContentTypeLifecyclePanel", () => {
     }
     mocks.useQuery.mockImplementation(() => mocks.owner)
     mocks.setContentTypeArchivedAction.mockResolvedValue(undefined)
-    mocks.setContentTypeStarterAction.mockResolvedValue(["author"])
+    mocks.setContentTypeStarterAction.mockResolvedValue(["page"])
   })
 
   test("archives after confirmation and can curate starter membership", async () => {
@@ -79,7 +83,7 @@ describe("ContentTypeLifecyclePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Archive" }))
     await waitFor(() => {
       expect(mocks.setContentTypeArchivedAction).toHaveBeenCalledWith({
-        type: "author",
+        type: "page",
         archived: true,
       })
     })
@@ -90,10 +94,56 @@ describe("ContentTypeLifecyclePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove from starter" }))
     await waitFor(() => {
       expect(mocks.setContentTypeStarterAction).toHaveBeenCalledWith({
-        type: "author",
+        type: "page",
         inStarter: false,
       })
     })
+  })
+
+  test.each([
+    {
+      locale: "en" as const,
+      button: "Archive",
+      description:
+        "It leaves the new-document picker. Existing documents keep rendering, updating, and resolving as relations. You can restore it anytime.",
+      warning:
+        "After this, no content type can make new pages. Restore it to add pages again.",
+      anyway: "Archive anyway",
+    },
+    {
+      locale: "fr" as const,
+      button: "Archiver",
+      description:
+        "Ce type disparaît du sélecteur de nouveaux documents. Les documents existants restent affichables, modifiables et disponibles comme relations. Vous pourrez le restaurer en tout temps.",
+      warning:
+        "Après cela, aucun type de contenu ne pourra créer de nouvelles pages. Restaurez-le pour ajouter des pages.",
+      anyway: "Archiver quand même",
+    },
+  ])("warns only when archiving the last active type ($locale)", async (c) => {
+    for (const lastActive of [false, true]) {
+      mocks.confirm.mockClear()
+      const view = renderPanel({ lastActive, starter: null, locale: c.locale })
+      fireEvent.click(screen.getByRole("button", { name: c.button }))
+      await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+      expect(mocks.confirm).toHaveBeenCalledWith({
+        title: c.locale === "en" ? "Archive Page?" : "Archiver Page ?",
+        description: lastActive
+          ? `${c.description}\n${c.warning}`
+          : c.description,
+        confirmText: lastActive ? c.anyway : c.button,
+      })
+      view.unmount()
+    }
+  })
+
+  test("the last active type is the only active type that is not archived", () => {
+    const active = ["page", "event"]
+    expect(isLastActiveContentType("page", new Set(), active)).toBe(false)
+    expect(isLastActiveContentType("page", new Set(["event"]), active)).toBe(true)
+    // Already archived: Restore, not Archive.
+    expect(isLastActiveContentType("page", new Set(["page", "event"]), active)).toBe(false)
+    // A type outside the active list never warns.
+    expect(isLastActiveContentType("product", new Set(["page", "event"]), active)).toBe(false)
   })
 
   test("restores without confirmation and disables lifecycle after sign-in ends", async () => {
@@ -102,7 +152,7 @@ describe("ContentTypeLifecyclePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restore" }))
     await waitFor(() => {
       expect(mocks.setContentTypeArchivedAction).toHaveBeenCalledWith({
-        type: "author",
+        type: "page",
         archived: false,
       })
     })

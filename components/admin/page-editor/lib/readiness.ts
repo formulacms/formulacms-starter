@@ -10,6 +10,8 @@ const defaultCopy: SuggestionTranslator = (key, values) =>
 export type PageReadinessSuggestion =
   | { id: "focus-field"; label: string; item: PrePublishChecklistItem; target: ChecklistTarget; locale: string }
   | { id: "focus-title"; label: string; item: PrePublishChecklistItem; locale?: string }
+  /** The empty page address: Settings › URL identifier. */
+  | { id: "focus-address"; label: string; item: PrePublishChecklistItem; locale?: string }
   | { id: "add-content"; label: string; locale?: string }
   | { id: "open-content"; label: string; locale?: string }
   | { id: "open-seo"; label: string; locale?: string }
@@ -29,11 +31,15 @@ export function languageNameInSentence(code: string, interfaceLocale: string): s
 
 const CONTENT_ISSUE_CODES = new Set([
   "opener_not_first",
+  "h1_missing",
+  "h1_multiple",
   "missing_required_block_field",
   "missing_required_field",
   "missing_image_alt_text",
   "broken_internal_link",
   "archived_relation_target",
+  "sample_link",
+  "placeholder_image",
 ])
 
 export function isChecklistHeading(item: PrePublishChecklistItem) {
@@ -43,7 +49,9 @@ export function isChecklistHeading(item: PrePublishChecklistItem) {
 export function hasChecklistBlockField(item: PrePublishChecklistItem) {
   return item.code === "missing_required_block_field" ||
     item.code === "broken_internal_link" ||
-    item.code === "archived_relation_target"
+    item.code === "archived_relation_target" ||
+    item.code === "sample_link" ||
+    item.code === "placeholder_image"
 }
 
 export function buildPageReadinessSuggestions(
@@ -70,6 +78,16 @@ export function buildPageReadinessSuggestions(
     })
   }
 
+  const address = checklist.blockers.find((item) => item.code === "missing_address")
+  if (address) {
+    suggestions.push({
+      id: "focus-address",
+      label: t("addAddress"),
+      item: address,
+      locale: address.locales?.[0],
+    })
+  }
+
   if (codes.has("missing_default_locale_content")) {
     suggestions.push({
       id: "add-content",
@@ -79,9 +97,26 @@ export function buildPageReadinessSuggestions(
   }
 
   const fieldBlocker = checklist.blockers.find((item) =>
-    item.code !== "opener_not_first" && CONTENT_ISSUE_CODES.has(item.code)
+    item.code !== "opener_not_first" && item.code !== "h1_missing" && item.code !== "h1_multiple" && CONTENT_ISSUE_CODES.has(item.code)
   )
-  if (fieldBlocker && resolveTarget) {
+  // One focus action: a blocker first, else the first sample-link or grey
+  // placeholder image warning's field.
+  const fieldWarning = checklist.warnings.find((item) =>
+    item.code === "sample_link" || item.code === "placeholder_image")
+  if (!fieldBlocker && fieldWarning && resolveTarget) {
+    const target = resolveTarget(fieldWarning)
+    suggestions.push({
+      id: "focus-field",
+      label: fieldWarning.code === "sample_link"
+        ? t("editText")
+        : target.blockId && target.fieldPath
+          ? t("goToField", { label: target.label })
+          : t("reviewContent"),
+      item: fieldWarning,
+      target,
+      locale: target.locale,
+    })
+  } else if (fieldBlocker && resolveTarget) {
     const target = resolveTarget(fieldBlocker)
     suggestions.push({
       id: "focus-field",
@@ -139,10 +174,10 @@ export function buildPageReadinessSuggestions(
 
 /**
  * The admin accent ring (the Publish green) a "Go to field" target wears while
- * it keeps focus (owner, 2026-11-29). The important colour wins over the
+ * it keeps focus (owner, 2026-11-29). The admin rule wins over the
  * element's own neutral focus-visible ring when a keyboard started the jump.
  */
-export const GO_TO_FIELD_RING = ["ring-3", "ring-emerald-600!"] as const
+export const GO_TO_FIELD_RING = ["ring-3", "go-to-field-ring"] as const
 
 /**
  * Rings the next element that takes focus and matches `isTarget`, until it

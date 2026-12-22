@@ -13,6 +13,8 @@ import schema from "./schema"
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "lifecycle-owner", tokenIdentifier: "lifecycle-owner" }
 const membership = makeFunctionReference<"query", { pageId: Id<"pages"> }, boolean>("cms/menuMembership:isPageInLiveMenu")
+const liveMenus = makeFunctionReference<"query", { pageId: Id<"pages"> }, { slugs: string[]; truncated: boolean }>("cms/menuMembership:listPageLiveMenus")
+const referrers = makeFunctionReference<"query", { pageId: Id<"pages">; locale?: string }, { pages: { pageId: Id<"pages">; title: string }[]; more: number }>("cms/publication:listPublishedPageReferrers")
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 async function fixture() {
@@ -20,7 +22,7 @@ async function fixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const create = (slug: string) => owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug,
+    pageType: "page", status: "draft", slug, title: slug,
     content: { en: { title: slug, blocks: [] }, fr: { title: `${slug} fr`, blocks: [] } },
   })
   const home = await create("home")
@@ -43,7 +45,7 @@ function tree(pageId: Id<"pages">): NavItem[] {
     { id: "panel", label, target, panel: { layout: "columns", columns: [{ id: "col", sections: [
       { id: "group", kind: "linkGroup", links: [{ id: "link", label, target }] },
       { id: "feature", kind: "featured", heading: label, link: { label, target } },
-    ] }], footer: { sections: [{ id: "list", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label, target } }] } } },
+    ] }], footer: { sections: [{ id: "list", kind: "dynamicList", source: { pageType: "page", limit: 3 }, seeAll: { label, target } }] } } },
     { id: "external", label, target: { type: "external", url: "https://example.com" } },
   ]
 }
@@ -101,6 +103,7 @@ test.each([512, 513])("Trash handles %s references: supported input succeeds, ov
   })
   const snapshot = () => f.t.run(async (ctx) => ({ menu: await ctx.db.get("menus", menuId), states: await ctx.db.query("pagePublicationPageStates").collect(), refs: await ctx.db.query("menuReferences").collect(), intents: await ctx.db.query("pagePublicationRevalidationIntents").collect() }))
   const before = await snapshot()
+  expect(await f.owner.query(liveMenus, { pageId: f.pageId })).toEqual({ slugs: ["primary"], truncated: count > 512 })
   if (count > 512) {
     await expect(f.trash()).rejects.toThrow("PUBLICATION_REFERENCE_LIMIT")
     expect(await snapshot()).toEqual(before)
@@ -119,6 +122,66 @@ test("membership is owner-only and ignores missing and soft-deleted menus", asyn
   await f.t.run((ctx) => ctx.db.delete("menus", deleted))
   expect(await f.owner.query(membership, { pageId: f.pageId })).toBe(false)
   await expect(f.t.query(membership, { pageId: f.pageId })).rejects.toThrow()
+})
+
+test("live menus list each live menu once by slug, skip deleted menus, and are owner-only (B230)", async () => {
+  const f = await fixture()
+  await f.insertMenu("primary", tree(f.pageId))
+  await f.insertMenu("footer", tree(f.pageId))
+  await f.insertMenu("other", [{ id: "other", label, target: { type: "internal", pageId: f.home } }])
+  await f.insertMenu("deleted", tree(f.pageId), 10)
+  expect(await f.owner.query(liveMenus, { pageId: f.pageId })).toEqual({ slugs: ["footer", "primary"], truncated: false })
+  expect(await f.owner.query(liveMenus, { pageId: f.home })).toEqual({ slugs: ["other"], truncated: false })
+  await expect(f.t.query(liveMenus, { pageId: f.pageId })).rejects.toThrow()
+})
+
+test("Archive keeps the menu link stored and hides it from the resolved menu (B251)", async () => {
+  const f = await fixture()
+  const pageId = await f.create("kept")
+  await f.owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+    expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+  const menuId = await f.insertMenu("primary", [{ id: "kept", label, target: { type: "internal", pageId } }])
+  const resolved = async () => JSON.stringify((await f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale: "en", languageVersion: 0 }))!.nav)
+  expect(await resolved()).toContain('"/kept"')
+  const stored = await f.t.run((ctx) => ctx.db.get("menus", menuId))
+  await f.owner.mutation(api.cms.publication.archivePage, { pageId, expectedLifecycleGeneration: 1 })
+  expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toEqual(stored)
+  expect(await resolved()).not.toContain('"/kept"')
+  expect(await f.owner.query(liveMenus, { pageId })).toEqual({ slugs: ["primary"], truncated: false })
+})
+
+test("referrers name up to three published pages that use this page through a relation, then count the rest (B251)", async () => {
+  const f = await fixture()
+  const publish = (pageId: Id<"pages">) => f.owner.mutation(api.cms.publication.publishLocale, {
+    pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+    expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
+  const relate = (from: Id<"pages">, publication: { snapshotId: Id<"pagePublishedSnapshots">; publicGeneration: number }, origin: "relation" | "link", target = f.pageId) =>
+    f.t.run((ctx) => ctx.db.insert("pagePublicationDocumentReferences", {
+      pageId: from, targetId: target, targetType: "page", sourcePath: "related",
+      referenceKind: "shared-field", referenceOrigin: origin,
+      sourceKind: "current_public", sourceId: publication.snapshotId,
+      publicGeneration: publication.publicGeneration, locale: "en", createdAt: 1, updatedAt: 1,
+    }))
+  expect(await f.owner.query(referrers, { pageId: f.pageId })).toEqual({ pages: [], more: 0 })
+  const titles = ["alpha", "beta", "gamma", "delta"]
+  for (const title of titles) {
+    const id = await f.create(title)
+    await relate(id, await publish(id), "relation")
+  }
+  // A plain link and a self-relation never count.
+  const linker = await f.create("linker")
+  await relate(linker, await publish(linker), "link")
+  await relate(f.pageId, await publish(f.pageId), "relation", f.pageId)
+  const result = await f.owner.query(referrers, { pageId: f.pageId, locale: "en" })
+  expect(result.pages).toHaveLength(3)
+  expect(result.more).toBe(1)
+  for (const page of result.pages) expect(titles).toContain(page.title)
+  await expect(f.t.query(referrers, { pageId: f.pageId })).rejects.toThrow()
+  // Archive is never refused by them.
+  await expect(f.owner.mutation(api.cms.publication.archivePage, { pageId: f.pageId, expectedLifecycleGeneration: 1 })).resolves.toMatchObject({ pageId: f.pageId })
 })
 
 test.each(["archive", "trash", "language", "deleted"] as const)("both preview readers revoke an existing token after %s", async (change) => {

@@ -27,6 +27,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const CSS_PATH = path.join(ROOT, "app/globals.css")
 
 const CHECKS: ContrastCheck[] = [
+  {
+    name: "named text on mark background",
+    foreground: "--public-mark-foreground",
+    background: "--public-mark-background",
+    min: 4.5,
+  },
   ...["background", "card", "popover", "muted", "accent", "sidebar"].map(
     (surface) => ({
       name: `ring on ${surface}`,
@@ -191,15 +197,14 @@ const CHECKS: ContrastCheck[] = [
   },
 ]
 
-/** Read the supported default public surface, excluding simulator demo rules.
+/** Read the supported default public surface.
  * This is a gate adapter for our selectors, not a general CSS cascade engine. */
 export function extractProperties(
   css: string,
   selector: ":root" | ".dark"
 ): Map<string, string> {
   const props = new Map<string, string>()
-  const publicRoot =
-    "[data-public-ui]:not([data-public-simulator]):not([data-public-simulator] *)"
+  const publicRoot = "[data-public-ui]"
   const allowed = new Set(
     selector === ":root"
       ? [":root", "[data-public-ui]", publicRoot]

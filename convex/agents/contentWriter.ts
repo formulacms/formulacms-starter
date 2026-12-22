@@ -1,3 +1,4 @@
+import { readAiValue } from "../../lib/ai/saved-values"
 import { isLegacyTitleHtml } from "../lib/richtext/write"
 // convex/agents/contentWriter.ts
 // AI-powered content writing (ADR-013: editorial copy only).
@@ -51,7 +52,7 @@ import {
   runtimeSelectedProviderValidator,
   taskDefaultsValidator,
 } from "../lib/aiValidators"
-import { requireOwnerAndOptionalModule, resolveOptionalModuleGuardState } from "../lib/modules/state"
+import { readBlockModuleAvailability, requireOwnerAndOptionalModule, resolveOptionalModuleGuardState } from "../lib/modules/state"
 import { requireOperationAccess } from "../lib/access/policy"
 import { pageTypeValidator } from "../lib/pages/types"
 import { contentTypeDefs } from "../lib/contentTypes"
@@ -59,7 +60,8 @@ import { enforceAiRateLimit } from "../lib/aiRateLimit"
 import { AGENTS, languageName } from "../lib/agents/registry"
 import { buildFieldDoc } from "../lib/richtext/build"
 import type { FieldContract } from "../lib/richtext/contracts"
-import { installedBlockValidator, type InstalledBlock, type InstalledBlockType } from "../lib/blocks"
+import { installedBlockValidator, readInstalledBlockDefinition, type InstalledBlock, type InstalledBlockType } from "../lib/blocks"
+import { isBlockModuleAvailable } from "../lib/blocks/identity"
 import {
   pageContextValidator,
   type PageContext,
@@ -68,7 +70,6 @@ import {
   assembleMeta,
   assembleOutline,
   assembleRefinedText,
-  assembleBlock,
   assembleCompletePageCreatorBlock,
   assertBlockType,
   buildFieldGenerationInput,
@@ -76,9 +77,11 @@ import {
   buildPageMetaGenerationInput,
   buildPageOutlineGenerationInput,
   buildRefinementGenerationInput,
+  assertWriterBlockType,
   buildBlockGenerationInput,
   pageCreatorBlockTypes,
   refineRichTextSegments,
+  writeBlockWithOneRepair,
   type PageOutline,
 } from "../lib/agents/contentWriterContract"
 import {
@@ -133,11 +136,15 @@ export const prepareGeneration = internalQuery({
     userPromptTemplate: v.string(),
     brandVoice: v.union(v.string(), v.null()),
     archivedBlockTypes: v.array(v.string()),
+    blockModuleAvailability: v.record(v.string(), v.boolean()),
     authId: v.string(),
   }),
   handler: async (ctx, args) => {
     const auth = await requireOwnerAndOptionalModule(ctx, "ai")
-    return readContentGenerationConfig(ctx, auth.authId, args.pageCreator ? "page-creator" : "content")
+    return {
+      ...(await readContentGenerationConfig(ctx, auth.authId, args.pageCreator ? "page-creator" : "content")),
+      blockModuleAvailability: await readBlockModuleAvailability(ctx),
+    }
   },
 })
 
@@ -155,7 +162,10 @@ export const pageCreatorOfferedBlockTypes = query({
     const guard = await resolveOptionalModuleGuardState(ctx, "ai")
     if (!guard.effective) return null
     const settings = await ctx.db.query("siteSettings").first()
-    return pageCreatorBlockTypes(settings?.archivedBlockTypes ?? [])
+    return pageCreatorBlockTypes(
+      settings?.archivedBlockTypes ?? [],
+      await readBlockModuleAvailability(ctx)
+    )
   },
 })
 
@@ -198,7 +208,7 @@ export async function readContentGenerationConfig(
     // override here silently fell back to sample placeholder copy, with no error.
     systemPrompt: def.defaultSystemPrompt,
     userPromptTemplate:
-      agentConfig?.userPromptTemplate ?? def.defaultUserPromptTemplate,
+      readAiValue(agentConfig?.userPromptTemplate, ""),
     brandVoice: settings?.brandVoice ?? null,
     archivedBlockTypes: settings?.archivedBlockTypes ?? [],
     authId,
@@ -219,7 +229,7 @@ async function gateAi(
 async function gate(
   ctx: ActionCtx,
   pageCreator = false
-): Promise<ContentConfig & { blockTypes: InstalledBlockType[] }> {
+): Promise<ContentConfig & { blockTypes: InstalledBlockType[]; blockModuleAvailability: Record<string, boolean> }> {
   const {
     assistant,
     modelId,
@@ -232,6 +242,7 @@ async function gate(
     userPromptTemplate,
     brandVoice,
     archivedBlockTypes,
+    blockModuleAvailability,
     authId,
   } = await ctx.runQuery(internal.agents.contentWriter.prepareGeneration, { pageCreator })
   return {
@@ -246,7 +257,8 @@ async function gate(
     systemPrompt,
     userPromptTemplate,
     brandVoice: brandVoice ?? undefined,
-    blockTypes: pageCreatorBlockTypes(archivedBlockTypes),
+    blockTypes: pageCreatorBlockTypes(archivedBlockTypes, blockModuleAvailability),
+    blockModuleAvailability,
     authId,
   }
 }
@@ -546,34 +558,39 @@ async function generateBlockInternal(
   generation: AuditGeneration
 }> {
   const language = languageName(locale)
-  const generationInput = buildBlockGenerationInput({
-    systemTemplate: cfg.systemPrompt,
-    userTemplate: cfg.userPromptTemplate,
-    language,
-    blockType,
-    brief,
-    context,
-    brandVoice: cfg.brandVoice,
+  // One repair when the answer leaves a required field empty; a second gap refuses.
+  const { block, results } = await writeBlockWithOneRepair(blockType, async (missingFields) => {
+    const generationInput = buildBlockGenerationInput({
+      systemTemplate: cfg.systemPrompt,
+      userTemplate: cfg.userPromptTemplate,
+      language,
+      blockType,
+      brief,
+      ...(missingFields ? { missingFields } : {}),
+      context,
+      brandVoice: cfg.brandVoice,
+    })
+    return generateRuntimeText(
+      cfg.modelId,
+      {
+        assistant: cfg.assistant,
+        selectedProvider: cfg.selectedProvider,
+        providerDefaults: cfg.providerDefaults,
+        taskDefaults: cfg.taskDefaults,
+        modelOverrides: cfg.modelOverrides,
+        catalog: cfg.catalog,
+        profile: "editorial-copy",
+        phase: "content-generation",
+        ...generationInput,
+      },
+      cfg.accounting
+    )
   })
-  const result = await generateRuntimeText(
-    cfg.modelId,
-    {
-      assistant: cfg.assistant,
-      selectedProvider: cfg.selectedProvider,
-      providerDefaults: cfg.providerDefaults,
-      taskDefaults: cfg.taskDefaults,
-      modelOverrides: cfg.modelOverrides,
-      catalog: cfg.catalog,
-      profile: "editorial-copy",
-      phase: "content-generation",
-      ...generationInput,
-    },
-    cfg.accounting
-  )
+  const last = results[results.length - 1]!
   return {
-    block: assembleBlock(blockType, result.text),
-    usage: result.usage,
-    generation: toAuditGeneration(result, "content-generation"),
+    block,
+    usage: sumUsage(results.map((result) => result.usage)),
+    generation: toAuditGeneration(last, "content-generation"),
   }
 }
 
@@ -597,6 +614,7 @@ export const generateBlock = action({
       throw new ConvexError("Brief is empty.")
     }
     const blockType = assertBlockType(args.blockType)
+    assertWriterBlockType(blockType)
     const cfg = await gate(ctx)
     await gateAi(ctx)
     const modelId = resolveModelId(cfg)
@@ -906,6 +924,9 @@ export const generatePageBlock = action({
     }
     const blockType = assertBlockType(args.blockType)
     const cfg = await gate(ctx, true)
+    // The block menu's module rule: no paid answer for a block whose module is off.
+    if (!isBlockModuleAvailable(readInstalledBlockDefinition(blockType), cfg.blockModuleAvailability))
+      throw new ConvexError("AI_JOB_BLOCK_MODULE_OFF")
     await gateAi(ctx)
     const modelId = resolveModelId(cfg)
     const briefHash = await sha256Hex(`${args.pageBrief}|${args.purpose}`)

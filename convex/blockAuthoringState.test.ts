@@ -40,7 +40,7 @@ describe("app-local Block authoring state", () => {
     ).toBeNull()
   })
 
-  test("reports current contract/profile and retained archive metadata without writing", blockProfile(["hero-with-image"]), async () => {
+  test("reports current contract/profile and retained archive metadata without writing", blockProfile(["hero"]), async () => {
     const t = fixture()
     const settingsId = await t.run((ctx) =>
       ctx.db.insert("siteSettings", {
@@ -48,7 +48,7 @@ describe("app-local Block authoring state", () => {
         siteUrl: "",
         defaultLocale: "en",
         enabledLocales: ["en"],
-        archivedBlockTypes: ["hero-with-image", "retained-unknown-type"],
+        archivedBlockTypes: ["hero", "retained-unknown-type"],
         updatedAt: 42,
       })
     )
@@ -60,21 +60,21 @@ describe("app-local Block authoring state", () => {
     if (!state) throw new Error("Expected initialized state")
     expect(state.settingsId).toBe(settingsId)
     expect(state.version).toBe("block-contract-state-v1")
-    expect(state.registeredTypes).toContain("hero-with-image")
-    expect(state.installedTypes).toContain("hero-with-image")
+    expect(state.registeredTypes).toContain("hero")
+    expect(state.installedTypes).toContain("hero")
     expect(state.archivedTypes).toEqual([
-      "hero-with-image",
+      "hero",
       "retained-unknown-type",
     ])
     const contracts = JSON.parse(state.contracts)
     expect(
-      contracts["hero-with-image"].primary.config.fields.description.config.contract
-    ).toBe("basic")
-    expect(contracts["hero-with-image"].primary.config.fields).not.toHaveProperty("title")
-    expect(contracts["hero-with-image"].opensPage).toBe(true)
-    expect(contracts["hero-with-image"].items.config.max).toBe(2)
-    expect(contracts["hero-with-image"].validator.fields.type.value).toBe(
-      "hero-with-image"
+      contracts["hero"].primary.config.fields.description.config.contract
+    ).toBe("inline")
+    expect(contracts["hero"].primary.config.fields).not.toHaveProperty("title")
+    expect(contracts["hero"].opensPage).toBe(true)
+    expect(contracts["hero"].items.config.max).toBe(2)
+    expect(contracts["hero"].validator.fields.type.value).toBe(
+      "hero"
     )
     expect(
       await t.run((ctx) => ctx.db.get("siteSettings", settingsId))

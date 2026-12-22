@@ -35,6 +35,11 @@ import {
 import type { Infer, Value } from "convex/values"
 import { internal } from "../_generated/api"
 import { requireInstallationOwner } from "../lib/access/policy"
+import { readOwnerState } from "../lib/access/owner"
+import {
+  LOCAL_AI_SETTLE_PROOF,
+  verifyLocalAiAuditProof,
+} from "../lib/localAiAuditProof"
 import {
   aiAttemptAdmissionRequestValidator,
   aiAttemptAdmissionValidator,
@@ -56,7 +61,7 @@ import type {
 } from "../../lib/ai/accounting-contract"
 import type { Doc, Id } from "../_generated/dataModel"
 import { runtimeProviderKey, readLegacyModelAssistants, resolveAiSettingsStatus, requireAiTranslationModule, readRuntimeProviderConnection } from "../lib/ai"
-import { assertPageJobEligible } from "../lib/ai/pageJobEligibility"
+import { assertPageJobEligible, pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
 import { SHOWN_ASSISTANT_IDS } from "../../lib/ai/task-profiles"
 import { hashOwnerClaim } from "../lib/ownerClaim"
 
@@ -439,7 +444,10 @@ export async function currentMonth(ctx: QueryCtx | MutationCtx, now: number) {
       timeZone: latest.timeZone,
       periodEndMs: latest.periodEndMs,
     }
-  const timeZone = settings?.timezone ?? "UTC"
+  const timeZone = settings?.timezone
+  if (!timeZone) {
+    throw new ConvexError({ code: "SITE_TIMEZONE_REQUIRED", message: "Finish setup first." })
+  }
   const key = monthKey(now, timeZone)
   const row = await ctx.db
     .query("aiSpendingMonths")
@@ -499,27 +507,6 @@ export async function reservePageJob(
   // The job remainder has no attempt deadline. Each admitted attempt still does.
   return reservationKey
 }
-export async function releasePageJobReservation(
-  ctx: MutationCtx,
-  key: string | undefined
-): Promise<void> {
-  if (!key) return
-  const row = await ctx.db
-    .query("aiSpendingJobReservations")
-    .withIndex("by_reservationKey", (q) => q.eq("reservationKey", key))
-    .unique()
-  if (!row || row.state !== "open") return
-  const month = await ctx.db.get("aiSpendingMonths", row.monthId)
-  if (!month) throw new Error("AI spending month is missing.")
-  await ctx.db.patch("aiSpendingMonths", month._id, {
-    reservedMicros: moneyInteger(month.reservedMicros - row.remainingMicros),
-  })
-  await ctx.db.patch("aiSpendingJobReservations", row._id, {
-    remainingMicros: 0,
-    state: "released",
-    releasedAt: Date.now(),
-  })
-}
 async function admitAttempt(
   ctx: MutationCtx,
   authId: string,
@@ -558,6 +545,7 @@ async function admitAttempt(
       throw new Error("AI operation is no longer available.")
     // Refuse before any pricing/accounting write. Throwing rolls back this
     // admission; the worker completion path stops and settles the job.
+    if (!pageJobOutputContractSupported(job)) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
     await assertPageJobEligible(ctx, job)
   } else if (anchorAttemptKey !== undefined) {
     const anchor = await ctx.db
@@ -565,6 +553,12 @@ async function admitAttempt(
       .withIndex("by_attemptKey", (q) => q.eq("attemptKey", anchorAttemptKey))
       .unique()
     if (!anchor || anchor.authId !== authId)
+      throw new Error("AI operation is no longer available.")
+    // An operation that started before AI was last switched on sends no more
+    // requests: after a quick off and on its first request is older than the
+    // stamp. A missing stamp (a retained legacy entry) changes nothing.
+    const aiEnabledAt = (await readModuleState(ctx)).enabledAt.get("ai")
+    if (aiEnabledAt !== undefined && anchor.createdAt < aiEnabledAt)
       throw new Error("AI operation is no longer available.")
   }
   if (!args.attemptKey.trim() || args.attemptKey.length > 200)
@@ -797,17 +791,60 @@ export const settleRuntimeAttempt = internalMutation({
     return settleAttempt(ctx, args)
   },
 })
+/**
+ * A provider call can outlive the owner's 60-second access token, so the
+ * settlement can arrive with no session. The Next server that admitted the
+ * attempt under the owner's session then signs the settlement instead
+ * (`lib/ai/local-accounting.ts`). Used only without a session; a session that
+ * is not the owner's is refused as before. Returns the current owner, which
+ * the attempt row must name.
+ */
+async function ownerFromServerProof(
+  ctx: MutationCtx,
+  settlement: Infer<typeof aiAttemptSettlementValidator>,
+  proof: { serverProofExpiresAt?: number; serverProofSignature?: string }
+): Promise<string> {
+  const valid = await verifyLocalAiAuditProof(
+    { proof: LOCAL_AI_SETTLE_PROOF, ...settlement },
+    {
+      auditProofExpiresAt: proof.serverProofExpiresAt,
+      auditProofSignature: proof.serverProofSignature,
+    }
+  )
+  if (!valid) throw new ConvexError("A valid local AI server proof is required.")
+  const state = await readOwnerState(ctx)
+  if (state.status !== "ready") throw new ConvexError("UNAUTHENTICATED")
+  return state.owner.authId
+}
 export const settleLocalAttempt = mutation({
-  args: aiAttemptSettlementValidator.fields,
+  args: {
+    ...aiAttemptSettlementValidator.fields,
+    serverProofExpiresAt: v.optional(v.number()),
+    serverProofSignature: v.optional(v.string()),
+  },
   returns: receiptOrNull,
-  handler: async (ctx, args) => {
-    const owner = await requireInstallationOwner(ctx)
+  handler: async (
+    ctx,
+    { serverProofExpiresAt, serverProofSignature, ...args }
+  ) => {
+    const viaProof =
+      (serverProofExpiresAt !== undefined ||
+        serverProofSignature !== undefined) &&
+      (await ctx.auth.getUserIdentity()) === null
+    const ownerAuthId = viaProof
+      ? await ownerFromServerProof(ctx, args, {
+          serverProofExpiresAt,
+          serverProofSignature,
+        })
+      : (await requireInstallationOwner(ctx)).authId
     const row = await ctx.db
       .query("aiSpendingAttempts")
       .withIndex("by_attemptKey", (q) => q.eq("attemptKey", args.attemptKey))
       .unique()
-    if (row && (row.authId !== owner.authId || row.lane !== "local-build"))
+    if (row && (row.authId !== ownerAuthId || row.lane !== "local-build"))
       throw new Error("AI attempt does not belong to this owner session.")
+    // A closed attempt returns its saved receipt and changes nothing: the
+    // engine may settle one attempt twice, and the first settlement wins.
     return settleAttempt(ctx, args)
   },
 })

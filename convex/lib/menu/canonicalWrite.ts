@@ -38,6 +38,8 @@ function sharedShape(nav: readonly NavItem[]): unknown {
   return nav.map((item) => ({
     id: item.id,
     target: item.target,
+    icon: item.icon,
+    iconPlacement: item.iconPlacement,
     isDisabled: item.isDisabled,
     panel: item.panel ? sharedPanel(item.panel) : undefined,
   }))
@@ -63,6 +65,7 @@ function sharedSection(section: PanelSection) {
       links: section.links.map((link) => ({
         id: link.id,
         icon: link.icon,
+        iconPlacement: link.iconPlacement,
         target: link.target,
         isDisabled: link.isDisabled,
       })),

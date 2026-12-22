@@ -44,7 +44,7 @@ function registeredHandler<
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
-  return testPresentationReaders(actual, "hero-with-image")
+  return testPresentationReaders(actual, "hero")
 })
 
 const modules = import.meta.glob("./**/*.ts")
@@ -62,7 +62,7 @@ const articleText = Array.from(
   (_, i) => WORDS[i % WORDS.length]
 ).join(" ")
 function blocks(round = 0) {
-  const sample = createSampleBlock("hero-with-image")
+  const sample = createSampleBlock("hero")
   return [
     {
       ...sample,
@@ -75,9 +75,12 @@ function blocks(round = 0) {
     },
     {
       id: `article-${round}`,
-      type: "rich-text-body" as const,
+      type: "rich-text" as const,
       enabled: true,
       primary: {
+        // Owner 2026-12-06: publication fixtures fill every required content field.
+
+        heading: createSampleBlock("rich-text").primary.heading,
         body: JSON.stringify({
           type: "doc",
           content: [
@@ -134,7 +137,7 @@ async function fixture() {
   })
   const revision = (await readBlockPresentationCatalog()).revision
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     slug: "budget",
     status: "draft",
     title: "Budget",
@@ -149,7 +152,7 @@ async function fixture() {
   await t.run(async (ctx) => {
     for (let i = 0; i < 498; i++)
       await ctx.db.insert("pages", {
-        pageType: "landing-page",
+        pageType: "page",
         slug: `unrelated-${i}`,
         status: "draft",
         createdAt: Date.now(),
@@ -189,7 +192,7 @@ async function fixture() {
       expectedPresentationCatalogRevision: revision,
       slug: "budget",
       draft: {
-        pageType: "landing-page" as const,
+        pageType: "page" as const,
         localized: { title: "Budget" },
         blocks: blocks(round),
       },
@@ -420,7 +423,7 @@ function checked(receipt: BudgetReceipt) {
 }
 
 describe("real occurrence consumer transaction budgets", () => {
-  test("same wrapper measures real save/publish/Restore, with explicit 512KiB projection", { ...blockProfile(["hero-with-image","rich-text-body"]), timeout: 60_000 }, async () => {
+  test("same wrapper measures real save/publish/Restore, with explicit 512KiB projection", { ...blockProfile(["hero","rich-text"]), timeout: 60_000 }, async () => {
     const f = await fixture()
     const saveMeasurement = measuredDb
     const report: Record<string, unknown> = {
@@ -544,14 +547,14 @@ describe("real occurrence consumer transaction budgets", () => {
   })
 
   test(
-    "count query for three presentations reads the same documents after1and50rounds", { ...blockProfile(["hero-with-image","rich-text-body"]), timeout: 60_000 },
+    "count query for three presentations reads the same documents after1and50rounds", { ...blockProfile(["hero","rich-text"]), timeout: 60_000 },
     async () => {
       const f = await fixture()
       const { getBlockPresentationUsageSummary } =
         await import("./cms/blockLibrary")
       await f.t.run((ctx) =>
         ctx.db.insert("blockOccurrenceCounts", {
-          type: "hero-with-image",
+          type: "hero",
           presentationId: "split",
           count: 0,
           invalidSources: 0,
@@ -581,7 +584,7 @@ describe("real occurrence consumer transaction budgets", () => {
             )(
               { ...ctx, db: probe.writer },
               {
-                type: "hero-with-image",
+                type: "hero",
                 presentationIds: ["default", "centered", "split"],
               }
             )
@@ -630,7 +633,7 @@ describe("real occurrence consumer transaction budgets", () => {
     }
   )
   test(
-    "a counter write failure rolls the real save and accounting back together", blockProfile(["hero-with-image","rich-text-body"]),
+    "a counter write failure rolls the real save and accounting back together", blockProfile(["hero","rich-text"]),
     async () => {
       const f = await fixture()
       const tables = [

@@ -1,3 +1,6 @@
+import { recordBlockFileIfActive } from "./write-lock"
+import { assertSiteBlockWritable, isSiteBlockSource } from "../../site/paths"
+import { readListFile, SITE_BLOCK_MANIFEST } from "../../site/list-source"
 /**
  * Tracked variant contract for block references (ADR-0044; block-fidelity
  * plan §5 B1). Parses and validates `config/block-reference-contracts.json`
@@ -23,6 +26,20 @@ export const REFERENCE_CONTRACT_PATH = join(
   "config",
   "block-reference-contracts.json"
 )
+
+/** One destination for readers, writers, journals, rollback and diagnostics. */
+export function referenceContractPath(root = process.cwd()): string {
+  return isSiteBlockSource(root)
+    ? join("site", "block-reference-contracts.json")
+    : REFERENCE_CONTRACT_PATH
+}
+
+/** Include freshly authored site types before generated modules are reloaded. */
+export function referenceBlockTypes(root = process.cwd()): readonly string[] {
+  return isSiteBlockSource(root)
+    ? (readListFile(root, SITE_BLOCK_MANIFEST, "blocks") as { type: string }[]).map((entry) => entry.type)
+    : REGISTERED_BLOCK_TYPES
+}
 
 export const REFERENCE_VARIANTS = ["desktop", "mobile"] as const
 export type ReferenceVariant = (typeof REFERENCE_VARIANTS)[number]
@@ -269,27 +286,31 @@ export function validateReferenceContractFile(
   return { version: REFERENCE_CONTRACT_VERSION, entries, defects }
 }
 
-/** Reads and validates `config/block-reference-contracts.json` from `root`. */
+/** Reads only the selected reference record; an uncreated site record is empty. */
 export async function loadReferenceContractFile(
   root = process.cwd()
 ): Promise<ReferenceContractValidation> {
-  const path = join(root, REFERENCE_CONTRACT_PATH)
+  const contractPath = referenceContractPath(root)
+  const path = join(/* turbopackIgnore: true */ root, contractPath)
   let raw: unknown
   try {
-    raw = JSON.parse(await readFile(path, "utf8"))
+    raw = JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8"))
   } catch (error) {
+    if (contractPath !== REFERENCE_CONTRACT_PATH && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: REFERENCE_CONTRACT_VERSION, entries: new Map(), defects: [] }
+    }
     return {
       version: 0,
       entries: new Map(),
       defects: [
         {
           type: "<root>",
-          message: `Could not read or parse ${REFERENCE_CONTRACT_PATH}: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Could not read or parse ${contractPath}: ${error instanceof Error ? error.message : String(error)}`,
         },
       ],
     }
   }
-  return validateReferenceContractFile(raw)
+  return validateReferenceContractFile(raw, referenceBlockTypes(root))
 }
 
 /**
@@ -325,7 +346,8 @@ function describeDefects(defects: readonly ReferenceContractDefect[]): string {
 async function readContractFileForWrite(
   root: string
 ): Promise<ReferenceContractFile> {
-  const path = join(root, REFERENCE_CONTRACT_PATH)
+  const contractPath = referenceContractPath(root)
+  const path = join(root, contractPath)
   let text: string
   try {
     text = await readFile(path, "utf8")
@@ -341,7 +363,7 @@ async function readContractFileForWrite(
     raw = JSON.parse(text)
   } catch (error) {
     throw new Error(
-      `${REFERENCE_CONTRACT_PATH} is not valid JSON, so it cannot be updated safely: ${error instanceof Error ? error.message : String(error)}`
+      `${contractPath} is not valid JSON, so it cannot be updated safely: ${error instanceof Error ? error.message : String(error)}`
     )
   }
 
@@ -350,7 +372,7 @@ async function readContractFileForWrite(
   )
   if (rootDefects.length > 0) {
     throw new Error(
-      `${REFERENCE_CONTRACT_PATH} cannot be updated until it is repaired:\n${describeDefects(rootDefects)}`
+      `${contractPath} cannot be updated until it is repaired:\n${describeDefects(rootDefects)}`
     )
   }
 
@@ -388,23 +410,39 @@ function serializeContractFile(file: ReferenceContractFile): string {
   return `${JSON.stringify({ version: REFERENCE_CONTRACT_VERSION, references }, null, 2)}\n`
 }
 
+function defectKey(defect: ReferenceContractDefect): string {
+  return JSON.stringify([defect.type, defect.variant ?? null, defect.field ?? null, defect.message])
+}
+
+/**
+ * `previous` is the file as it was before this change. A defect that it
+ * already had is not this change's fault, so it does not stop the write: an
+ * entry left behind for a block the site owner removed by hand must not stop
+ * the delete of another block (B577). Only defects that this change adds
+ * refuse. Without `previous`, every defect refuses.
+ */
 async function persistContractFile(
   root: string,
   file: ReferenceContractFile,
-  additionalBlockTypes: Iterable<string> = []
+  additionalBlockTypes: Iterable<string> = [],
+  previous?: ReferenceContractFile
 ): Promise<void> {
   const serialized = serializeContractFile(file)
-  const validation = validateReferenceContractFile(
-    JSON.parse(serialized),
-    additionalBlockTypes
-  )
-  if (validation.defects.length > 0) {
+  const knownTypes = [...referenceBlockTypes(root), ...additionalBlockTypes]
+  const validation = validateReferenceContractFile(JSON.parse(serialized), knownTypes)
+  const inherited = previous
+    ? new Set(validateReferenceContractFile(JSON.parse(serializeContractFile(previous)), knownTypes).defects.map(defectKey))
+    : new Set<string>()
+  const added = validation.defects.filter((defect) => !inherited.has(defectKey(defect)))
+  if (added.length > 0) {
     throw new Error(
-      `Reference contract would be invalid, so nothing was written:\n${describeDefects(validation.defects)}`
+      `Reference contract would be invalid, so nothing was written:\n${describeDefects(added)}`
     )
   }
+  const contractPath = referenceContractPath(root)
+  recordBlockFileIfActive(root, contractPath, serialized)
   await writeFileAtomically(
-    join(root, REFERENCE_CONTRACT_PATH),
+    join(root, contractPath),
     Buffer.from(serialized, "utf8")
   )
 }
@@ -444,6 +482,7 @@ export async function writeReferenceContractEntry({
   /** A Block Type written earlier in this same generator process. */
   additionalBlockTypes?: readonly string[]
 }): Promise<ReferenceContractWriteResult> {
+  assertSiteBlockWritable(type, root, additionalBlockTypes.includes(type))
   const file = await readContractFileForWrite(root)
   const existingDom = file.references[type]?.[variant]?.dom
   const keptDeclaredGeometry = entry.dom === undefined && existingDom !== undefined
@@ -478,6 +517,7 @@ export async function removeReferenceContractEntry({
   variant: ReferenceVariant
   root?: string
 }): Promise<boolean> {
+  assertSiteBlockWritable(type, root)
   const file = await readContractFileForWrite(root)
   const variants = file.references[type]
   if (!variants || !(variant in variants)) return false
@@ -488,7 +528,7 @@ export async function removeReferenceContractEntry({
   if (Object.keys(remaining).length > 0) references[type] = remaining
   else delete references[type]
 
-  await persistContractFile(root, { references })
+  await persistContractFile(root, { references }, [], file)
   return true
 }
 

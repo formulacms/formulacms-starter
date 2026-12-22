@@ -1,3 +1,5 @@
+import { readListSource, SITE_BLOCK_MANIFEST } from "../site/list-source"
+import { pendingBlockChange } from "../blocks/authoring/write-lock"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
@@ -39,6 +41,7 @@ export type SiteRegistryId = "blocks" | "content-types"
 type SiteRegistry = Readonly<{
   id: string
   manifest: string
+  childManifest: string
   regenerate: string
 }>
 
@@ -64,7 +67,10 @@ export function readSiteRegistry(
       `engine.manifest.json does not name the manifest and the regenerate command of the "${id}" registry.`
     )
   }
-  return registry
+  const source = readListSource(root)
+  if (source.blocks === SITE_BLOCK_MANIFEST && !registry.childManifest)
+    throw new Error(`engine.manifest.json does not name the child manifest of the "${id}" registry.`)
+  return { ...registry, manifest: source.blocks === SITE_BLOCK_MANIFEST ? registry.childManifest : registry.manifest }
 }
 
 /** What happened to site-owned generated files and what to do, in plain words. */
@@ -81,8 +87,16 @@ export function siteFilesFailureMessage(
     `Your site owns these files. They are generated from your site's ${kinds}.`,
     "To fix it:",
     `  1. Run ${regenerate}.`,
-    "  2. Review the changes, then commit them.",
-    "  3. Run pnpm check:factories again.",
+    ...(id === "content-types"
+      ? [
+          "  2. Run pnpm typecheck.",
+          "  3. Review the changes, then commit them.",
+          "  4. Run pnpm check:factories again.",
+        ]
+      : [
+          "  2. Review the changes, then commit them.",
+          "  3. Run pnpm check:factories again.",
+        ]),
     `Never restore these files from a release tag. That would remove your site's own ${kinds}.`,
   ].join("\n")
 }
@@ -148,7 +162,9 @@ async function checkDefinitions(root: string): Promise<string | undefined> {
     "The content-type and block definitions have problems:",
     ...lines,
     "Each line names the type, the field and the rule. To fix it:",
-    "  1. Fix the descriptor in convex/lib/contentTypes/ or convex/lib/blocks/, or remove the extra manifest row.",
+    readListSource(root).blocks === SITE_BLOCK_MANIFEST
+      ? "  1. Fix the descriptor in site/content-types/ or site/blocks/, or remove the extra manifest row."
+      : "  1. Fix the descriptor in convex/lib/contentTypes/ or convex/lib/blocks/, or remove the extra manifest row.",
     "  2. Run pnpm check:factories again.",
   ].join("\n")
 }
@@ -215,6 +231,7 @@ export async function runFactoryChecks(
     await runFactoryCheck("Content-type registration", () =>
       checkContentTypeFiles(root)
     ),
+    await runFactoryCheck("Interrupted block change", () => pendingBlockChange(root)?.message),
   ]
 }
 

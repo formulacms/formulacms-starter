@@ -50,39 +50,44 @@ export function addressSaveRefusal(error: unknown): "S1f" | "S3t" | null {
       : null
 }
 
+/** French feminine adjectives ("la version française"), by language code. */
+export const frenchLanguageAdjectives: Record<string, string> = {
+  en: "anglaise",
+  fr: "française",
+  es: "espagnole",
+  it: "italienne",
+  pt: "portugaise",
+  "pt-br": "portugaise du Brésil",
+  nl: "néerlandaise",
+  sv: "suédoise",
+  pl: "polonaise",
+  ru: "russe",
+  tr: "turque",
+  hi: "hindie",
+  zh: "chinoise",
+  ja: "japonaise",
+  ko: "coréenne",
+}
+
+export function displayPath(locale: string, path: string, defaultLocale: string) {
+  return locale === defaultLocale ? path : `/${locale}${path === "/" ? "" : path}`
+}
+
 export function createPageAddressMessages(
   t: (key: AddressCopyKey, values?: Record<string, string>) => string,
   admin: string,
   defaultLocale: string,
   typeLabel: (type: string) => string
 ) {
-  const displayPath = (locale: string, path: string) =>
-    locale === defaultLocale ? path : `/${locale}${path === "/" ? "" : path}`
+  const showPath = (locale: string, path: string) => displayPath(locale, path, defaultLocale)
   function language(locale: string) {
     const name =
       new Intl.DisplayNames([admin], { type: "language" }).of(locale) ?? locale
-    const adjectives: Record<string, string> = {
-      en: "anglaise",
-      fr: "française",
-      es: "espagnole",
-      it: "italienne",
-      pt: "portugaise",
-      "pt-br": "portugaise du Brésil",
-      nl: "néerlandaise",
-      sv: "suédoise",
-      pl: "polonaise",
-      ru: "russe",
-      tr: "turque",
-      hi: "hindie",
-      zh: "chinoise",
-      ja: "japonaise",
-      ko: "coréenne",
-    }
     return {
       languageName:
         admin === "en" ? name.charAt(0).toUpperCase() + name.slice(1) : name,
       languageNameLower: name,
-      languageAdjective: adjectives[locale] ?? name,
+      languageAdjective: frenchLanguageAdjectives[locale] ?? name,
     }
   }
   function copy(
@@ -106,7 +111,7 @@ export function createPageAddressMessages(
   }
   function vars(check: PageAddressCheck) {
     return {
-      path: check.path ? displayPath(check.locale, check.path) : "",
+      path: check.path ? showPath(check.locale, check.path) : "",
       title: check.holder?.title ?? "",
       ...language(check.reservedLocale ?? check.locale),
     }
@@ -175,15 +180,15 @@ export function createPageAddressMessages(
         return fallback
       return copy(`${kind}-${allocated.check.kind === "system" ? "d" : "e"}`, {
         ...language(allocated.check.reservedLocale ?? entry.locale),
-        wantedPath: displayPath(entry.locale, allocated.check.path),
-        newPath: displayPath(entry.locale, allocated.newPath),
+        wantedPath: showPath(entry.locale, allocated.check.path),
+        newPath: showPath(entry.locale, allocated.newPath),
       })
     }
     return copy(
       kind,
       {
-        wantedPath: displayPath(entry.locale, allocated.check.path),
-        newPath: displayPath(entry.locale, allocated.newPath),
+        wantedPath: showPath(entry.locale, allocated.check.path),
+        newPath: showPath(entry.locale, allocated.newPath),
         title: allocated.check.holder.title,
       },
       allocated.check,
@@ -223,9 +228,9 @@ export function createPageAddressMessages(
             : kind,
         {
           ...language(notice.locale),
-          oldPath: displayPath(notice.locale, notice.oldPath),
-          currentPath: displayPath(notice.locale, notice.newPath),
-          newPath: displayPath(notice.locale, notice.newPath),
+          oldPath: showPath(notice.locale, notice.oldPath),
+          currentPath: showPath(notice.locale, notice.newPath),
+          newPath: showPath(notice.locale, notice.newPath),
           title:
             kind === "S4"
               ? notice.check.holder.title
@@ -254,22 +259,14 @@ export function createPageAddressMessages(
     editor = false
   ) {
     const data = addressErrorData(error)
+    if (data?.code === "PAGE_DESCENDANT_MOVE_LIMIT" && typeof data.count === "number" && typeof data.locale === "string") {
+      return t("moveLimit", { count: String(data.count), language: language(data.locale).languageName })
+    }
     if (!data || data.source !== "publish") return fallback
     if (data.code === "PUBLISHED_CHILD_ROUTE_TAKEN") {
       const check = record(data.check) as PageAddressCheck | null
       if (!editor || !check?.holder || !check.path) return fallback
-      return copy(
-        "S6e",
-        {
-          parent: String(data.parentTitle),
-          path: displayPath(String(data.locale), String(data.path)),
-          child: String(data.childTitle),
-          childPath: displayPath(String(data.locale), check.path),
-          holder: check.holder.title,
-        },
-        check,
-        pageType
-      )
+      return t("moveTaken", { path: showPath(String(data.locale), check.path), title: check.holder.title })
     }
     const check = data as unknown as PageAddressCheck
     if (

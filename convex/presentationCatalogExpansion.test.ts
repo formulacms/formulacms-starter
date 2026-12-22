@@ -19,7 +19,7 @@ vi.mock("./lib/blocks/presentations", async (original) => {
     ) {
       const base = await actual.readEffectiveBlockPresentationCatalog(ctx)
       const entry = base.entries.find(
-        (entry) => entry.type === "hero-with-image"
+        (entry) => entry.type === "hero"
       )!
       const catalog = {
         ...base,
@@ -44,7 +44,7 @@ const owner = {
 }
 
 describe("owned presentation catalog query expansion", () => {
-  test("returns a generic owned ID through normal authorization and its catalog validator", blockProfile(["hero-with-image"]), async () => {
+  test("returns a generic owned ID through normal authorization and its catalog validator", blockProfile(["hero"]), async () => {
     const t = convexTest(schema, modules)
     await t.run((ctx) =>
       ctx.db.insert("cmsOwner", {
@@ -63,12 +63,12 @@ describe("owned presentation catalog query expansion", () => {
       .query(api.cms.blocks.getPresentationCatalog, {})
     expect(
       catalog.entries
-        .filter(({ type }) => type === "hero-with-image")
+        .filter(({ type }) => type === "hero")
         .map(({ id }) => id)
     ).toEqual(["default", "wide-test"])
     expect(
       resolveBlockPresentation(catalog, {
-        type: "hero-with-image",
+        type: "hero",
         intent: "new-assignment",
         presentationId: "wide-test",
         expectedCatalogRevision: catalog.revision,
@@ -81,7 +81,7 @@ describe("owned presentation catalog query expansion", () => {
     })
     expect(
       resolveBlockPresentation(catalog, {
-        type: "hero-with-image",
+        type: "hero",
         intent: "new-assignment",
         presentationId: "unknown-test",
         expectedCatalogRevision: catalog.revision,

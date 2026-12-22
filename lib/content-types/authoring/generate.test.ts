@@ -53,14 +53,14 @@ describe("planContentTypeGeneration", () => {
     expect(paths).toContain(
       "convex/lib/contentTypes/content-types.manifest.json"
     )
-    expect(paths).toContain("convex/schema.ts")
-    expect(paths).toContain("convex/lib/contentTypes/inputShapes.ts")
-    expect(paths).toContain("components/content-types/index.ts")
+    expect(paths).toContain("convex/lib/contentTypes/schemaArms.generated.ts")
+    expect(paths).toContain("convex/lib/contentTypes/inputShapes.generated.ts")
+    expect(paths).toContain("components/content-types/renderers.generated.ts")
     expect(paths).toContain("messages/admin/en.json")
     expect(paths).toContain("messages/admin/fr.json")
     expect(
       plan.files.find(
-        (file) => file.path === "convex/lib/contentTypes/index.ts"
+        (file) => file.path === "convex/lib/contentTypes/registry.generated.ts"
       )?.content
     ).toContain("event: eventContentType")
   })

@@ -1,4 +1,4 @@
-import { placeholderTarget as target, postCards } from "@/test-utils/menu-visibility"
+import { placeholderTarget as target, pageCards } from "@/test-utils/menu-visibility"
 /// <reference types="vite/client" />
 import {
   cleanup,
@@ -44,7 +44,7 @@ afterEach(() => {
 const modules = import.meta.glob("../../convex/**/*.ts")
 const surfaces = ["main", "mobile", "footer"] as const
 
-const cards: MenuCardsBySource = postCards({ pageId: "post", title: "Published post", href: "/post" })
+const cards: MenuCardsBySource = pageCards({ pageId: "latest", title: "Published post", href: "/post" })
 const fixture: CanonicalResolvedNavItem[] = [
   { id: "unresolved", label: "Unpublished item", target: { type: "internal" } },
   { id: "disabled", label: "Disabled item", target, isDisabled: true },
@@ -110,7 +110,7 @@ const fixture: CanonicalResolvedNavItem[] = [
           {
             id: "list",
             kind: "dynamicList",
-            source: { pageType: "post", limit: 2 },
+            source: { pageType: "page", limit: 2 },
             seeAll: {
               label: "All posts",
               target: { type: "internal", url: "/posts" },
@@ -309,7 +309,7 @@ test.each(
       expectedAuthorityVersion: commandTokens.authorityVersion,
     })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       defaultLocale: "fr",
       slug: "visible-fr",
@@ -323,7 +323,7 @@ test.each(
         slug: "visible-fr",
         expectedGeneration: 1,
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: "FR page" },
           blocks: [],
         },

@@ -33,11 +33,6 @@ export function snapshotForDraft(
     slug: draft.slug,
     pageType: draft.pageType,
     parentId: draft.parentId,
-    // Include authorIds so a byline swap flips hasUnsaved / enables Save
-    // (plan 028 C5 wired the RelationPicker; plan 029 C10 task 14 made it
-    // an ordered list — order changes count as unsaved too).
-    authorIds: draft.authorIds,
-    tags: draft.tags,
     metaTitle: draft.metaTitle,
     metaDescription: draft.metaDescription,
     blocks: draft.blocks,
@@ -151,6 +146,9 @@ export function sameDraftSnapshot(a: string, b: string): boolean {
  *   Id<"pages">[]` (multi-author byline). A v2 payload's `authorId` field
  *   doesn't match the new shape at all, so it must be refused rather than
  *   coerced.
+ *   2026-12-02: the post byline and tags left with the post type; a v3
+ *   payload that still carries `authorIds` / `tags` is read and those keys
+ *   are ignored.
  *
  * Bumping the version + refusing to read an older payload is safer than
  * best-effort shape migration: an old payload silently missing/mismatching
@@ -162,11 +160,15 @@ export function sameDraftSnapshot(a: string, b: string): boolean {
 // Additive save-base metadata keeps pre-base v3 drafts readable.
 export const RECOVERY_SCHEMA_VERSION = 3
 
+// An explicit live-buffer write has not been acknowledged by Save. A server
+// timestamp (including another language's Save) cannot settle that copy.
+type StoredRecoveryDraft = PageEditorRecoveryDraft & { unacknowledged?: true }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function hasRecoveryShape(value: unknown): value is PageEditorRecoveryDraft {
+function hasRecoveryShape(value: unknown): value is StoredRecoveryDraft {
   if (!isRecord(value)) return false
   const strings = [
     "locale",
@@ -185,13 +187,9 @@ function hasRecoveryShape(value: unknown): value is PageEditorRecoveryDraft {
     ["seoNoIndex", "seoNoFollow"].every(
       (key) => typeof value[key] === "boolean"
     ) &&
-    ["authorIds", "tags"].every(
-      (key) =>
-        Array.isArray(value[key]) &&
-        value[key].every((entry) => typeof entry === "string")
-    ) &&
     (value.removedTitleLinks === undefined ||
       validate(removedTitleLinksValidator, value.removedTitleLinks)) &&
+    (value.unacknowledged === undefined || value.unacknowledged === true) &&
     Array.isArray(value.blocks) &&
     isRecord(value.sharedFieldValues) &&
     isRecord(value.localizedFieldValues)
@@ -294,7 +292,7 @@ export function isRecoveryBaseCurrent(
   )
 }
 
-export type RecoveryDraftWrite = Omit<PageEditorRecoveryDraft, "base"> & {
+export type RecoveryDraftWrite = Omit<StoredRecoveryDraft, "base"> & {
   base: RecoveryBase | null
 }
 
@@ -302,19 +300,23 @@ export function recoveryKey(pageId: Id<"pages">, locale: Locale): string {
   return `nextcms:page-editor:${pageId}:recovery:${locale}`
 }
 
-export function readRecoveryDraft(
-  pageId: Id<"pages">,
-  locale: Locale
-): PageEditorRecoveryDraft | null {
-  if (typeof window === "undefined") return null
+/** Single offers retain their original encoding; multiple offers keep raw bytes. */
+function retainedRecoveryBytes(pageId: Id<"pages">, locale: Locale): string[] {
+  const raw = window.sessionStorage.getItem(`${recoveryKey(pageId, locale)}:retained`)
+  if (raw === null) return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) return [raw]
+  if (!parsed.every((entry): entry is string => typeof entry === "string"))
+    throw new Error("Invalid retained recovery")
+  return parsed
+}
+
+function encodeRetainedRecovery(bytes: string[]): string {
+  return bytes.length === 1 ? bytes[0] : JSON.stringify(bytes)
+}
+
+function parseRecoveryDraft(raw: string, locale: Locale): StoredRecoveryDraft | null {
   try {
-    // sessionStorage survives reloads in this tab, while another tab and
-    // another locale cannot replace or clear its pending work.
-    const key = recoveryKey(pageId, locale)
-    const legacyKey = `nextcms:page-editor:${pageId}:recovery`
-    const stored = window.sessionStorage.getItem(key)
-    const raw = stored ?? window.localStorage.getItem(legacyKey)
-    if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     if (!hasRecoveryShape(parsed)) return null
     if (typeof parsed.savedAt !== "number" || !Number.isFinite(parsed.savedAt))
@@ -360,12 +362,6 @@ export function readRecoveryDraft(
       // Keep the entire original buffer. A partial conversion would erase
       // diagnostics needed by a later retry; failed adoption never permits a write.
     }
-    // Adopt a matching legacy draft once. Do not consume another locale's
-    // legacy payload or let it resurrect after a successful Save.
-    if (stored === null) {
-      window.sessionStorage.setItem(key, raw)
-      window.localStorage.removeItem(legacyKey)
-    }
     return {
       ...parsed,
       base: parsed.base === null ? null : parseRecoveryBase(parsed.base),
@@ -377,28 +373,126 @@ export function readRecoveryDraft(
   }
 }
 
+export function readRecoveryDraft(
+  pageId: Id<"pages">,
+  locale: Locale,
+  retained = false
+): StoredRecoveryDraft | null {
+  if (typeof window === "undefined") return null
+  try {
+    // sessionStorage survives reloads in this tab without crossing locale scopes.
+    if (retained) {
+      const raw = retainedRecoveryBytes(pageId, locale)[0]
+      return raw ? parseRecoveryDraft(raw, locale) : null
+    }
+    const key = recoveryKey(pageId, locale)
+    const legacyKey = `nextcms:page-editor:${pageId}:recovery`
+    const stored = window.sessionStorage.getItem(key)
+    const raw = stored ?? window.localStorage.getItem(legacyKey)
+    if (!raw) return null
+    const draft = parseRecoveryDraft(raw, locale)
+    if (!draft) return null
+    // Adopt a matching legacy draft once; retained offers never use the fallback.
+    if (stored === null) {
+      window.sessionStorage.setItem(key, raw)
+      window.localStorage.removeItem(legacyKey)
+    }
+    return draft
+  } catch {
+    return null
+  }
+}
+
+/** Offer identity includes its original timestamp, base and conflict metadata. */
+export function sameRecoveryDraft(
+  left: PageEditorRecoveryDraft | null,
+  right: PageEditorRecoveryDraft | null
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/** Secure the original bytes before the working slot can be replaced. */
+export function retainRecoveryDraft(
+  pageId: Id<"pages">,
+  locale: Locale,
+  offer: PageEditorRecoveryDraft
+): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    const bytes = retainedRecoveryBytes(pageId, locale)
+    const retained = bytes.map(raw => parseRecoveryDraft(raw, locale))
+    // Never replace an unreadable copy or manufacture a new offer identity.
+    if (retained.some(draft => draft === null)) return false
+    if (retained.some(draft => sameRecoveryDraft(draft, offer))) return true
+    if (!sameRecoveryDraft(readRecoveryDraft(pageId, locale), offer)) return false
+    const key = recoveryKey(pageId, locale)
+    const raw = window.sessionStorage.getItem(key)
+    if (!raw) return false
+    // Reload may have exposed working C ahead of B. Both stay unanswered;
+    // retaining C must leave room for latest live D in the working slot.
+    const encoded = encodeRetainedRecovery([raw, ...bytes])
+    window.sessionStorage.setItem(`${key}:retained`, encoded)
+    return window.sessionStorage.getItem(`${key}:retained`) === encoded
+  } catch {
+    return false
+  }
+}
+
+/** Only an explicit choice consumes an unresolved offer, in its own slots. */
+export function consumeRecoveryDraft(
+  pageId: Id<"pages">,
+  locale: Locale,
+  offer: PageEditorRecoveryDraft
+): void {
+  if (typeof window === "undefined") return
+  try {
+    const key = recoveryKey(pageId, locale)
+    // Consume the chosen working copy before inspecting another entry. A
+    // damaged companion must not undo an explicit Restore or Discard.
+    if (sameRecoveryDraft(readRecoveryDraft(pageId, locale), offer))
+      window.sessionStorage.removeItem(key)
+    const bytes = retainedRecoveryBytes(pageId, locale)
+    const remaining = bytes.filter(raw =>
+      !sameRecoveryDraft(parseRecoveryDraft(raw, locale), offer)
+    )
+    if (remaining.length !== bytes.length) {
+      if (remaining.length)
+        window.sessionStorage.setItem(`${key}:retained`, encodeRetainedRecovery(remaining))
+      else window.sessionStorage.removeItem(`${key}:retained`)
+    }
+  } catch {
+    // An unavailable store must not interrupt the explicit editor action.
+  }
+}
+
 /** Matching content can still carry a refusal the owner must resolve. */
 export function readPendingRecoveryDraft(
   pageId: Id<"pages">,
   locale: Locale,
   savedSnapshot: string,
   updatedAt: number,
-  savedBase: RecoveryBase | null = null
+  savedBase: RecoveryBase | null = null,
+  savePending = false
 ): PageEditorRecoveryDraft | null {
   const recovered = readRecoveryDraft(pageId, locale)
-  if (!recovered) return null
+  const retained = readRecoveryDraft(pageId, locale, true)
+  if (!recovered) return retained
   const hasRefusal =
     recovered.base?.lifecycleGeneration === -1 ||
     (savedBase !== null && !isRecoveryBaseCurrent(recovered.base, savedBase))
-  // Only copies newer than the saved page are offered, as before B83. Among
-  // them, content equal to the saved draft is dropped unless it still carries
-  // a refusal or an inline conflict the owner must resolve.
-  return recovered.savedAt > updatedAt &&
-    (hasRefusal ||
+  // Keep the legacy timestamp filter for unmarked copies. Our live working
+  // copy is retired by its own acknowledgement, never a page-wide clock.
+  // An in-flight payload is not yet acknowledged, so its working copy remains
+  // eligible even when equal. Equality otherwise drops redundant current-base
+  // content; unresolved refusals and inline conflicts remain actionable.
+  return !sameRecoveryDraft(recovered, retained) &&
+    (recovered.unacknowledged === true || recovered.savedAt > updatedAt) &&
+    ((savePending && recovered.unacknowledged === true) ||
+      hasRefusal ||
       recovered.inlineConflicts?.length ||
       !sameDraftSnapshot(snapshotForDraft(recovered), savedSnapshot))
     ? recovered
-    : null
+    : retained
 }
 
 export function writeRecoveryDraft(
@@ -431,7 +525,7 @@ export function writeCapturedRecoveryDraft(
   pageId: Id<"pages">,
   draft: Omit<RecoveryDraftWrite, "savedAt">
 ): PageEditorRecoveryDraft {
-  const captured = { ...draft, savedAt: Date.now() }
+  const captured = { ...draft, savedAt: Date.now(), unacknowledged: true as const }
   writeRecoveryDraft(pageId, captured)
   return captured
 }

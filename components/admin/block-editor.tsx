@@ -1,14 +1,16 @@
 "use client"
 
+import { resolvePageOutline } from "@/lib/blocks/page-outline"
+import { RichTextHeadingOutline } from "./rich-text-heading-floor"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock, blockTypeOf } from "@/convex/lib/blocks/identity"
 
-import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
+import { adminBlockFieldLabel, adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 
 import { useState } from "react"
 import { validate } from "convex-helpers/validators"
 import { button, list } from "@/convex/lib/blocks"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import {
   Copy,
@@ -101,6 +103,7 @@ export function BlockEditor({
   presentationContext?: BlockPresentationContext
 }) {
   const t = useTranslations("editor.blockEditor")
+  const adminLocale = useLocale()
   const def = readBlockDefinition(readBlock(block).type)
   // The stored page may carry a block whose type is no longer registered (a
   // retired/renamed block type). Degrade gracefully like the public-side
@@ -115,6 +118,7 @@ export function BlockEditor({
   if (hasButtonItems && !validButtonItems)
     throw new Error("Invalid button items.")
   return (
+    <RichTextHeadingOutline outline={resolvePageOutline({ blocks: [block], locale, mode: "section" }).fieldsByBlockId[block.id]}>
     <div className="space-y-4">
       <BlockPresentationSelector
         block={block}
@@ -152,11 +156,17 @@ export function BlockEditor({
           value={validButtonItems ? buttonItems : []}
           onChange={(items) => onChange(Object.assign({}, block, { items }))}
           basePath="items"
+          blockType={readBlock(block).type}
         />
       )}
       {hasItems && !hasButtonItems && (
         <ListItemsEditor
-          label={t("items")}
+          label={
+            adminBlockFieldLabel(
+              { blockType: readBlock(block).type, path: "items" },
+              adminLocale
+            ) ?? t("items")
+          }
           def={itemsDef}
           value={(block as { items?: unknown[] }).items ?? []}
           onChange={(items) => onChange(Object.assign({}, block, { items }))}
@@ -171,6 +181,7 @@ export function BlockEditor({
         />
       )}
     </div>
+    </RichTextHeadingOutline>
   )
 }
 
@@ -199,14 +210,14 @@ function BlockToolbar({
   primaryDef: Primitive
 }) {
   const t = useTranslations("editor.blockEditor")
-  const tMetadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   const confirm = useConfirm()
   const promptUser = usePrompt()
   const [busy, setBusy] = useState(false)
   const loc = translate?.sourceLocale.toUpperCase()
   const hasSource = !!sourceBlock
   const blockLabel =
-    adminBlockMetadata(readBlock(block).type, tMetadata)?.label ??
+    adminBlockMetadata(readBlock(block).type, adminLocale)?.label ??
     readBlock(block).type
 
   async function confirmOverwrite(
@@ -290,7 +301,7 @@ function BlockToolbar({
       <span className="mr-auto text-xs font-medium text-muted-foreground">
         {t("wholeBlock")}
       </span>
-      {generate && (
+      {generate && generate.writesBlock?.(blockTypeOf(block)) !== false && (
         <button
           type="button"
           onClick={write}

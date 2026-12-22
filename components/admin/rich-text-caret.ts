@@ -14,6 +14,10 @@
  * Both sides count the same plain text: each text block (paragraph, heading,
  * code block) adds one character before its content, and text adds its
  * length. Line breaks, images and list markers add nothing.
+ *
+ * An inline field (a Hero description) is the exception: the public page shows
+ * its paragraphs in one host, two line breaks apart. There a click also
+ * carries its editor position (`inlinePosition`).
  */
 import type { Editor } from "@tiptap/core"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
@@ -51,6 +55,12 @@ export type PreviewClickPoint = {
   left: number
   top: number
   textOffset?: number
+  /**
+   * In a host with inline content only: the editor position of the click in
+   * an inline field's paragraphs (see inlineParagraphPosition). Each letter
+   * and each line break before the spot counts one, from 1.
+   */
+  inlinePosition?: number
   clickCount?: PreviewClickCount
 }
 
@@ -68,16 +78,20 @@ export function readPreviewClick(
   event: { detail: number; clientX: number; clientY: number }
 ): PreviewClickPoint | undefined {
   if (event.detail <= 0) return undefined
-  const textOffset = previewTextOffsetFromPoint(
-    host,
-    event.clientX,
-    event.clientY
-  )
+  const hit = caretHitAt(host.ownerDocument, event.clientX, event.clientY)
+  const textOffset = hit
+    ? previewTextOffsetAt(host, hit.node, hit.offset)
+    : undefined
+  const inlinePosition =
+    hit && !host.querySelector(PREVIEW_TEXT_BLOCK_SELECTOR)
+      ? previewTextOffsetAt(host, hit.node, hit.offset, { breaks: true })
+      : undefined
   return {
     left: event.clientX,
     top: event.clientY,
     clickCount: previewClickCount(event.detail),
     ...(textOffset !== undefined ? { textOffset } : {}),
+    ...(inlinePosition !== undefined ? { inlinePosition } : {}),
   }
 }
 
@@ -153,11 +167,13 @@ export function wordRangeAt(
  * Text offset of a DOM boundary point inside `root`, or undefined outside.
  * A root with inline content only (a title or a one-line field) counts as
  * one text block, like the paragraph its editor wraps that content in.
+ * With `breaks`, each line break counts one too.
  */
 export function previewTextOffsetAt(
   root: Element,
   node: Node,
-  offset: number
+  offset: number,
+  { breaks = false }: { breaks?: boolean } = {}
 ): number | undefined {
   if (!root.contains(node)) return undefined
   const isText = node.nodeType === Node.TEXT_NODE
@@ -176,9 +192,28 @@ export function previewTextOffsetAt(
       return count
     if (next === node) passedNode = true
     if (next.nodeType === Node.TEXT_NODE) count += (next as Text).data.length
-    else if (PREVIEW_TEXT_BLOCKS.has((next as Element).tagName)) count += 1
+    else if (
+      PREVIEW_TEXT_BLOCKS.has((next as Element).tagName) ||
+      (breaks && (next as Element).tagName === "BR")
+    )
+      count += 1
   }
   return count
+}
+
+/** The DOM boundary point under a click, when the browser can tell. */
+function caretHitAt(doc: Document, x: number, y: number) {
+  if (typeof doc.caretPositionFromPoint === "function") {
+    const hit = doc.caretPositionFromPoint(x, y)
+    return hit ? { node: hit.offsetNode, offset: hit.offset } : undefined
+  }
+  if (typeof doc.caretRangeFromPoint === "function") {
+    const hit = doc.caretRangeFromPoint(x, y)
+    return hit
+      ? { node: hit.startContainer, offset: hit.startOffset }
+      : undefined
+  }
+  return undefined
 }
 
 /** Text offset of a click point inside `root`, when the browser can tell. */
@@ -187,18 +222,8 @@ export function previewTextOffsetFromPoint(
   x: number,
   y: number
 ): number | undefined {
-  const doc = root.ownerDocument
-  if (typeof doc.caretPositionFromPoint === "function") {
-    const hit = doc.caretPositionFromPoint(x, y)
-    return hit ? previewTextOffsetAt(root, hit.offsetNode, hit.offset) : undefined
-  }
-  if (typeof doc.caretRangeFromPoint === "function") {
-    const hit = doc.caretRangeFromPoint(x, y)
-    return hit
-      ? previewTextOffsetAt(root, hit.startContainer, hit.startOffset)
-      : undefined
-  }
-  return undefined
+  const hit = caretHitAt(root.ownerDocument, x, y)
+  return hit ? previewTextOffsetAt(root, hit.node, hit.offset) : undefined
 }
 
 /** The part of a ProseMirror node this mapping reads. */
@@ -236,6 +261,23 @@ export function richTextPositionAtTextOffset(
     }
   })
   return found ?? last
+}
+
+/**
+ * The editor position of a click in an inline field's paragraphs. The public
+ * page shows them two line breaks apart, and a Shift+Enter break as one, so
+ * the letters and line breaks before the clicked spot count as the editor's
+ * positions do: a paragraph boundary is two positions (its close and the next
+ * open), a hard break one. The line between two paragraphs, a spot between
+ * them, opens the next one. Undefined for a document without a paragraph.
+ */
+export function inlineParagraphPosition(
+  doc: ProseMirrorNode,
+  inlinePosition: number
+): number | undefined {
+  if (doc.content.size < 2) return undefined
+  const pos = Math.max(1, Math.min(inlinePosition, doc.content.size - 1))
+  return doc.resolve(pos).parent.isTextblock ? pos : pos + 1
 }
 
 /**
@@ -280,19 +322,23 @@ export function richTextSelectionAtPos(
 /**
  * Applies a click to an in-place editor: the selection at the click's text
  * offset (or, without one, at its point), then focus. Neither step scrolls,
- * so the field stays under the pointer for the next click.
+ * so the field stays under the pointer for the next click. An inline field
+ * shown as paragraphs (`paragraphs`) reads the click's inline position.
  */
 export function applyPreviewClickToEditor(
   editor: Editor,
-  click: PreviewClickPoint | undefined
+  click: PreviewClickPoint | undefined,
+  { paragraphs = false }: { paragraphs?: boolean } = {}
 ) {
   const { doc } = editor.state
   const pos =
-    click?.textOffset !== undefined
-      ? richTextPositionAtTextOffset(doc, click.textOffset)
-      : click
-        ? editor.view.posAtCoords(click)?.pos
-        : undefined
+    paragraphs && click?.inlinePosition !== undefined
+      ? inlineParagraphPosition(doc, click.inlinePosition)
+      : click?.textOffset !== undefined
+        ? richTextPositionAtTextOffset(doc, click.textOffset)
+        : click
+          ? editor.view.posAtCoords(click)?.pos
+          : undefined
   if (pos === undefined) {
     editor.commands.focus("end", { scrollIntoView: false })
     return

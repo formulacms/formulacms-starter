@@ -23,7 +23,7 @@ import {
 } from "@/convex/lib/menu"
 import { HeaderAuthControls } from "@/components/public/header-auth-controls"
 import { cn } from "@/lib/utils"
-import { MenuIcon } from "@/components/menu-icons"
+import { MenuLabel } from "@/components/menu-icons"
 import {
   Accordion,
   AccordionContent,
@@ -233,11 +233,8 @@ function MobileSection({
               onNavigate={onNavigate}
               className="flex items-start gap-2 text-body font-medium text-on-surface hover:text-brand"
             >
-              {link.icon && (
-                <MenuIcon name={link.icon} className="mt-0.5 size-4 shrink-0" />
-              )}
               <span>
-                <span className="block">{link.label}</span>
+                <span className="block"><MenuLabel item={link} /></span>{" "}
                 {link.description && (
                   <span className="block text-caption font-normal text-on-surface-muted">
                     {link.description}
@@ -273,7 +270,7 @@ export function MobileNav({
       </SheetTrigger>
       <SheetContent
         closeLabel={messages.close}
-        className="overflow-y-auto bg-surface px-gutter py-gutter"
+        className="overflow-y-auto bg-surface px-6 py-6"
       >
         <VisuallyHidden>
           <SheetTitle>{messages.navigationMenu}</SheetTitle>
@@ -289,7 +286,7 @@ export function MobileNav({
                       <AccordionTrigger className="text-lead">
                         {item.label}
                       </AccordionTrigger>
-                      <AccordionContent className="space-y-gutter">
+                      <AccordionContent className="space-y-6">
                         {item.target && (
                           <TargetLink
                             target={item.target}
@@ -297,11 +294,11 @@ export function MobileNav({
                             onNavigate={close}
                             className="block text-body font-semibold text-on-surface hover:text-brand"
                           >
-                            {item.label}
+                            <MenuLabel item={item} />
                           </TargetLink>
                         )}
                         {isColumnPanel(item.panel) ? (
-                          <div className="flex flex-col gap-gutter">
+                          <div className="flex flex-col gap-6">
                             {item.panel.columns.map((column) => (
                               <div key={column.id}>
                                 {column.sections.map((section) => (
@@ -328,7 +325,7 @@ export function MobileNav({
                           ))
                         )}
                         {item.panel.footer && (
-                          <div className="space-y-gutter border-t pt-gutter">
+                          <div className="space-y-6 border-t pt-6">
                             {item.panel.footer.sections.map((section) => (
                               <MobileSection
                                 key={section.id}
@@ -352,14 +349,14 @@ export function MobileNav({
                     onNavigate={close}
                     className="text-lead font-medium text-on-surface hover:text-brand"
                   >
-                    {item.label}
+                    <MenuLabel item={item} />
                   </TargetLink>
                 </li>
               )
             )}
           </ul>
         </nav>
-        <div className="mt-section border-t border-border pt-gutter">
+        <div className="mt-section border-t border-border pt-6">
           <HeaderAuthControls variant="mobile" onNavigate={close} />
         </div>
       </SheetContent>

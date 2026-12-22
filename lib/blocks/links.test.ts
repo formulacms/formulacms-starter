@@ -3,8 +3,13 @@ import { describe, expect, test, vi } from "vitest"
 import { getFunctionName } from "convex/server"
 import { buildBlockRenderContext } from "./render-context"
 import { blockDefs } from "@/convex/lib/blocks"
-import { group, relation } from "@/convex/lib/blocks/primitives"
-import { collectPageIds, composeRel, linkToHref } from "./links"
+import { group, relation, link, isPrimitiveValueEmpty } from "@/convex/lib/blocks/primitives"
+import {
+  collectPageIds,
+  composeRel,
+  isSiteRelativeAddress,
+  linkToHref,
+} from "./links"
 import type { Block } from "@/convex/lib/blocks"
 import type { Id } from "@/convex/_generated/dataModel"
 
@@ -81,8 +86,64 @@ describe("linkToHref", () => {
     "mailto:javascript:alert(1)",
     "mailto:team@example.com?body=%0d%0aBcc:attacker@example.com",
     "tel:javascript:alert(1)",
+    // Case 3 (B430): mistaken or hostile addresses near a site-relative one.
+    "/\\evil.com",
+    "/\\/evil.com",
+    "/\t/evil.com",
+    "/\n/evil.com",
+    "///evil.com",
+    " /contact",
+    // Dot segments that resolve to "//evil.com", a protocol-relative path.
+    "/..//evil.com",
+    "/.//evil.com",
+    "/%2e%2e//evil.com",
   ])("external refuses unsafe or obfuscated URL %j", (url) => {
     expect(linkToHref({ type: "external", url }, ctx)).toBeUndefined()
+  })
+
+  // Not rendered yet (B657): the owner may mean "/contact" or an https:// URL.
+  test.each(["contact", "www.example.com"])(
+    "external does not render schemeless address %j yet (B657)",
+    (url) => {
+      expect(linkToHref({ type: "external", url }, ctx)).toBeUndefined()
+    }
+  )
+
+  // Case 1 (B430): External "/contact" renders, with no language prefix.
+  test.each(["/contact", "/contact?x=1#top", "/fr/contact", "/a?b=1#c", "/"])(
+    "external keeps site-relative address %s in English and French",
+    (url) => {
+      const english = { ...ctx, locale: "en", pagePaths: {} }
+      expect(linkToHref({ type: "external", url }, english)).toBe(url)
+      expect(linkToHref({ type: "external", url }, ctx)).toBe(url)
+    }
+  )
+
+  // Case 3 (B430) guard: the resolved path must not name another host.
+  test.each(["/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com"])(
+    "dot-segment address %s is refused by the predicate and the renderer",
+    (url) => {
+      expect(isSiteRelativeAddress(url)).toBe(false)
+      expect(linkToHref({ type: "external", url }, ctx)).toBeUndefined()
+    }
+  )
+
+  // Case 4 (B430): the predicate step 2 will use.
+  test.each([
+    ["/contact", true],
+    ["https://example.com", false],
+    ["//evil.com", false],
+    ["contact", false],
+    ["/\\/evil.com", false],
+    ["/\n/evil.com", false],
+    ["/..//evil.com", false],
+    ["/.//evil.com", false],
+    ["/%2e%2e//evil.com", false],
+    ["/fr/contact", true],
+    ["/a?b=1#c", true],
+    ["/", true],
+  ])("isSiteRelativeAddress(%j) is %s", (value, expected) => {
+    expect(isSiteRelativeAddress(value)).toBe(expected)
   })
 
   test.each([
@@ -127,7 +188,17 @@ describe("linkToHref", () => {
     "https:%2f%2fcdn.example.com/report.pdf",
     "https:%5c%5ccdn.example.com/report.pdf",
     "report\u0000.pdf",
-  ])("media refuses unsafe URL %j", (url) => {
+    "/..//evil.com",
+    "/.//evil.com",
+    "/%2e%2e//evil.com",
+    "..//evil.com",
+    "https:/..//evil.com",
+    "https:..//evil.com",
+    "HTTPS:/.//evil.com",
+    "https:/%2e%2e//evil.com",
+    "http:/..//evil.com",
+    "https:evil.com/x",
+  ])("media refuses unsafe URL %j (B659 for the dot-segment inputs)", (url) => {
     expect(linkToHref({ type: "media", url }, ctx)).toBeUndefined()
   })
 
@@ -294,7 +365,7 @@ describe("presentation locale render context", () => {
       const cards = {
         related: {
           pageId: "related",
-          pageType: "post",
+          pageType: "page",
           title: "Owner related title",
         },
       }
@@ -312,17 +383,17 @@ describe("presentation locale render context", () => {
       const registry = blockDefs as {
         -readonly [Key in keyof typeof blockDefs]: (typeof blockDefs)[Key]
       }
-      const original = registry["hero-agency"]
-      registry["hero-agency"] = {
+      const original = registry["hero"]
+      registry["hero"] = {
         ...original,
-        primary: group({ related: relation({ pageTypes: ["post"] }) }),
+        primary: group({ related: relation({ pageTypes: ["page"] }) }),
       } as unknown as typeof original
       try {
         const options = {
           blocks: [
             {
               id: "context",
-              type: "hero-agency",
+              type: "hero",
               enabled: true,
               primary: { related: { pageId: "related" } },
               items: [{ link: { type: "internal", pageId: "target" } }],
@@ -381,7 +452,7 @@ describe("presentation locale render context", () => {
         )
         expect(result.presentationLocale).toBe("fr")
       } finally {
-        registry["hero-agency"] = original
+        registry["hero"] = original
       }
     }
   )
@@ -409,4 +480,11 @@ test("no-reference preview context does not invoke authenticated queries", async
     languageVersion: 7,
   })
   expect(contextQueries.fetchAuthQuery).not.toHaveBeenCalled()
+})
+
+test.each(["external", "media", "anchor"] as const)("review2 case 2: %s completeness matches the public resolver", type => {
+  for (const value of ["", " ", "#", "pricing", "/contact", "https://owner.test/file.pdf", "//evil.test", "javascript:alert(1)", " /contact", "https:evil.test"]) {
+    const destination = { type, url: value, anchor: value }
+    expect(isPrimitiveValueEmpty(link(), destination), `${type}: ${JSON.stringify(value)}`).toBe(!linkToHref(destination, ctx))
+  }
 })

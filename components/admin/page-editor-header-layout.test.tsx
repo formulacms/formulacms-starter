@@ -3,6 +3,7 @@ import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
+import { createTranslator } from "next-intl"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
@@ -30,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   } as PrePublishChecklist,
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: () =>
@@ -121,16 +122,13 @@ vi.mock("@/lib/admin/content-types", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/admin/content-types")>()
   return {
     ...actual,
-    adminContentTypes: () => [
-      ...actual.adminContentTypes(),
-      ...(mocks.includeNonRoutableType ? [{
-        type: "testimonial" as const,
-        singular: "Testimonial",
-        plural: "Testimonials",
-        routable: false,
-        dictionaryKey: "testimonial",
-      }] : []),
-    ],
+    // A non-routable type has no address; the test marks Page as one.
+    adminContentTypes: () =>
+      actual.adminContentTypes().map((type) =>
+        mocks.includeNonRoutableType && type.type === "page"
+          ? { ...type, routable: false }
+          : type
+      ),
   }
 })
 
@@ -198,7 +196,6 @@ test.each(scenarios)(
         en: { title, blocks: [] },
         fr: { title, blocks: [] },
       },
-      tags: [],
       createdBy: "owner-1",
     } as Page
     const view = render(
@@ -232,8 +229,12 @@ test.each(scenarios)(
     const save = controls.getByRole("button", { name: copy.save })
     const titleRow = input.closest(".col-span-3")!.parentElement!
     const toolbar = save.closest(".col-start-3")!.parentElement!
+    // An empty Heading is a blocker before any Save; the layout is the same.
+    const readinessShort = title
+      ? messages.editor.readiness.readyShort
+      : createTranslator({ locale, messages, namespace: "editor.readiness" })("blockerCount", { count: 1 })
     const readiness = controls.getByRole("button", {
-      name: `${messages.editor.readiness.title}: ${messages.editor.readiness.readyShort}`,
+      name: `${messages.editor.readiness.title}: ${readinessShort}`,
     })
     const published = controls.getByText(messages.pages.list.rowStatus.published)
 
@@ -265,7 +266,7 @@ test.each(scenarios)(
     expect(attention).toHaveClass("shrink-0")
     expect(attention).not.toHaveClass("absolute", "fixed")
     expect(attention).not.toHaveClass("sm:[&>button>span]:sr-only", "sm:[&>button]:size-8")
-    expect(within(readiness).getByText(messages.editor.readiness.readyShort))
+    expect(within(readiness).getByText(readinessShort))
       .toHaveClass("hidden", "sm:inline")
     expect(readiness).toHaveClass("min-h-11", "sm:h-8", "sm:min-h-8")
     expect(readiness).toHaveAttribute(
@@ -319,7 +320,7 @@ test.each(["en", "fr"] as const)("%s fallback: a page Heading preview target wit
       localizedSlugs: {}, pageType: "page", status: "draft",
       createdAt: 100, updatedAt: 100,
       content: { [locale]: { title: "About", heading: headingDoc("About"), blocks: [] } },
-      tags: [], createdBy: "owner-1",
+      createdBy: "owner-1",
     } as Page}
     requestedLocale={locale}
     hasStaging={false}
@@ -347,7 +348,7 @@ test.each(["en", "fr"] as const)("%s page Heading preview target with an activat
       localizedSlugs: {}, pageType: "page", status: "draft",
       createdAt: 100, updatedAt: 100,
       content: { [locale]: { title: "About", heading: headingDoc("About"), blocks: [] } },
-      tags: [], createdBy: "owner-1",
+      createdBy: "owner-1",
     } as Page}
     requestedLocale={locale}
     hasStaging={false}
@@ -380,7 +381,7 @@ test.each(saveCases)("Save shows a reason only when locked: $locale $state", ({ 
         localizedSlugs: {}, pageType: "page", status: "draft",
         createdAt: 100, updatedAt: 100,
         content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
-        tags: [], createdBy: "owner-1",
+        createdBy: "owner-1",
       } as Page}
       hasStaging={false}
       stagingUpdatedAt={undefined}
@@ -459,7 +460,6 @@ describe("phone-width editor panel navigation", () => {
         en: { title, heading: headingDoc(title), blocks: [] },
         fr: { title, heading: headingDoc(title), blocks: [] },
       },
-      tags: [],
       createdBy: "owner-1",
     } as Page
     return render(
@@ -562,9 +562,9 @@ describe("phone-width editor panel navigation", () => {
   ))("a non-routable type has no SEO navigation: $locale at $width", async ({ locale, width }) => {
     viewport(width)
     mocks.includeNonRoutableType = true
-    expect(adminContentTypes().find((type) => type.type === "testimonial")).toMatchObject({ routable: false })
+    expect(adminContentTypes().find((type) => type.type === "page")).toMatchObject({ routable: false })
     const copy = (locale === "fr" ? fr : en).editor.page
-    const view = mountPanels({ locale, pageType: "testimonial" })
+    const view = mountPanels({ locale, pageType: "page" })
     const expected = [copy.tabs.content, copy.tabs.settings, copy.tabs.history]
     if (width < 768) {
       fireEvent.keyDown(view.getByRole("button", { name: copy.moreActions }), { key: "Enter" })
@@ -614,7 +614,7 @@ describe("phone-width editor panel navigation", () => {
 })
 
 
-test("the admin shell keeps its existing phone gutters for other routes", () => {
+test("the admin shell keeps its existing phone padding for other routes", () => {
   const shell = readFileSync("components/admin/admin-shell.tsx", "utf8")
   expect(shell).toContain('className="min-h-screen min-w-0 flex-1 p-6 pt-14 md:ml-60 md:pt-6 lg:p-8"')
   expect(shell).toContain('"min-h-screen min-w-0 flex-1 p-6 pt-14 md:pt-6 lg:p-8"')
@@ -641,7 +641,7 @@ test.each(["en", "fr"] as const)(
               en: { title: "About", blocks: [] },
               fr: { title: "À propos", blocks: [] },
             },
-            tags: [], createdBy: "owner-1",
+            createdBy: "owner-1",
           } as Page}
           hasStaging={false}
           stagingUpdatedAt={undefined}

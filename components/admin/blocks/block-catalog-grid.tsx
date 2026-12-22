@@ -298,10 +298,10 @@ function BlockTile({
               unoptimized
             />
           ) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground/60">
-              <Icon className="size-8" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+              <Icon className="size-8 text-muted-foreground/60" />
               <span className="flex items-center gap-1 text-xs">
-                <ImageOff className="size-3.5" />
+                <ImageOff className="size-3.5 text-muted-foreground/60" />
                 {t("noSnapshot")}{" "}
               </span>
             </div>

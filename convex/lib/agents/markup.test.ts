@@ -16,7 +16,9 @@ describe("buildMarkupSection", () => {
   it("emits an HTML structural-source-of-truth block", () => {
     const block = buildMarkupSection({ html: "<section>hi</section>" })
     expect(block).toContain("Source markup (HTML) — STRUCTURAL SOURCE OF TRUTH")
-    expect(block).toContain("TRANSLATE its Tailwind classes")
+    expect(block).toContain("KEEP its colours and text sizes exactly")
+    expect(block).toContain("Write spacing and layout as block-own names and css values")
+    expect(block).not.toContain("Use standard numeric utilities.")
     expect(block).toContain("```html\n<section>hi</section>\n```")
   })
 
@@ -26,17 +28,18 @@ describe("buildMarkupSection", () => {
     // Worded to stand alone — must not dangle a reference to a missing HTML block.
     expect(block).toContain("Apply the same rules as for source HTML")
     expect(block).not.toContain("Apply the same rules as the HTML block")
+    expect(block).toContain("Write spacing and layout as block-own names and css values")
+    expect(block).not.toContain("Use standard numeric utilities.")
     expect(block).toContain("```tsx\n<Section/>\n```")
   })
 
-  it("teaches the canonical type-scale mapping, not a second hand-typed copy", () => {
+  it("keeps the design's colours and sizes, not the site's type-scale mapping (owner F1)", () => {
     const block = buildMarkupSection({ html: "<h1/>" })
-    // A1 established `type-scale.ts` as the single source of this mapping so a
-    // prompt copy cannot drift from it. This block held its own wording, which
-    // paired the classes and tokens in an order that read `text-4xl`→
-    // `text-display` — the promotion A1 exists to prevent.
-    expect(block).toContain(describeTypeScaleMappings())
-    expect(block).not.toContain("`text-4xl`/`text-5xl`→`text-display`/`text-title`")
+    // Code input keeps exact values (the renderer prompt names them and holds the
+    // values), so this section no longer maps classes to site roles.
+    expect(block).not.toContain(describeTypeScaleMappings())
+    expect(block).not.toContain("text-lead")
+    expect(block).not.toContain("TRANSLATE")
   })
 
   it("places HTML before TSX when both are present", () => {

@@ -6,12 +6,15 @@ import { cn } from "@/lib/utils"
 
 export function DevAiReadinessNotice({
   ready,
+  off = false,
   compact = false,
 }: {
   ready: boolean
+  off?: boolean
   compact?: boolean
 }) {
   const t = useTranslations("blocks.create")
+  const catalog = useTranslations("blocks.catalog")
   if (ready) return null
 
   return (
@@ -28,7 +31,7 @@ export function DevAiReadinessNotice({
           <p className="font-medium text-foreground">{t("readiness.title")}</p>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-900 dark:text-amber-200">
             <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
-            {t("readiness.status")}
+            {t(off ? "readiness.statusOff" : "readiness.status")}
           </span>
         </div>
       </div>
@@ -38,7 +41,9 @@ export function DevAiReadinessNotice({
         size="sm"
         className={cn("shrink-0", compact && "w-full")}
       >
-        <Link href="/admin/settings/ai">{t("readiness.action")}</Link>
+        <Link href={off ? "/admin/settings/modules" : "/admin/settings/ai"}>
+          {off ? catalog("turnOnAi") : t("readiness.action")}
+        </Link>
       </Button>
     </div>
   )

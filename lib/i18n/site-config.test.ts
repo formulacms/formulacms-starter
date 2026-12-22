@@ -10,6 +10,7 @@ const ONBOARDED: SiteConfig = {
   defaultLocale: "en",
   enabledLocales: ["en"],
   languageVersion: 1,
+  timezone: "America/Toronto",
 }
 const NOT_ONBOARDED: SiteConfig = { ...ONBOARDED, onboardingCompletedAt: null }
 

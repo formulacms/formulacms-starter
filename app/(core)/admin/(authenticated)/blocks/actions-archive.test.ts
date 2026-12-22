@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { blockProfileAny } from "@/test-utils/block-profile"
 // @vitest-environment node
 import { getFunctionName } from "convex/server"
@@ -102,3 +105,22 @@ test.each(["authentication", "owner"] as const)(
     }
   }
 )
+
+// BB1: authorization still precedes the local place boundary.
+test.each([undefined, "{"])("BB1 archive refuses missing or damaged place (%s)", async (marker) => {
+  const previous = process.cwd()
+  const root = mkdtempSync(join(tmpdir(), "bb1-archive-"))
+  try {
+    if (marker !== undefined) {
+      mkdirSync(join(root, ".formulacms"))
+      writeFileSync(join(root, ".formulacms/place.json"), marker)
+    }
+    process.chdir(root)
+    vi.stubEnv("NODE_ENV", "development")
+    await expect(setBlockArchivedAction({type: "quote-card", archived: true})).rejects.toThrow("Blocks can't be changed: the file .formulacms/place.json is missing or damaged. To restore it, run git checkout -- .formulacms/place.json.")
+    expect(mocks.mutation).not.toHaveBeenCalled()
+  } finally {
+    process.chdir(previous)
+    rmSync(root, {recursive: true, force: true})
+  }
+})

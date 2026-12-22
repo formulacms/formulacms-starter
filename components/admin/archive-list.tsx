@@ -14,6 +14,10 @@ import {
   adminContentTypeSingularMessageKey,
 } from "@/lib/admin/content-types"
 import { destructiveRefusalMessage } from "@/lib/admin/destructive-refusal"
+import {
+  usePageLifecycleDialogs,
+  type LifecycleConfirm,
+} from "@/lib/admin/page-lifecycle-dialogs"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { Badge } from "@/components/ui/badge"
@@ -96,6 +100,7 @@ function ArchiveListContent() {
   const tContentType = useTranslations("sidebar.contentType")
   const router = useRouter()
   const confirm = useConfirm()
+  const lifecycleDialogs = usePageLifecycleDialogs()
   const homeReasonId = useId()
   const siteConfig = useQuery(api.cms.settings.getSiteConfig)
   const homePageId = siteConfig?.homePageId
@@ -189,19 +194,21 @@ function ArchiveListContent() {
   async function handleTrash(ids: string[]) {
     const targets = byId(ids)
     if (targets.length === 0 || targets.some((page) => page._id === homePageId)) return
-    const ok = await confirm(
-      targets.length === 1
-        ? {
-            title: tList("trashDialog.title", { title: titleOf(targets[0]!) }),
-            confirmText: tList("trashDialog.confirm"),
-            destructive: true,
-          }
-        : {
-            title: t("trashManyTitle", { count: targets.length }),
-            confirmText: tList("trashDialog.confirm"),
-            destructive: true,
-          }
-    )
+    let question: LifecycleConfirm
+    try {
+      question =
+        targets.length === 1
+          ? await lifecycleDialogs.trash(targets[0]!._id, titleOf(targets[0]!))
+          : {
+              title: t("trashManyTitle", { count: targets.length }),
+              confirmText: tList("trashDialog.confirm"),
+              destructive: true,
+            }
+    } catch (error) {
+      toast.error(displayError(error, tList("toast.deleteFailed")))
+      return
+    }
+    const ok = await confirm(question)
     if (!ok) return
     markPending(ids, "trash")
     let moved = 0

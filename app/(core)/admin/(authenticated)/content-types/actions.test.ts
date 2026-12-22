@@ -34,7 +34,7 @@ describe("Content Type starter action", () => {
     vi.clearAllMocks()
     mocks.requireAuth.mockResolvedValue(undefined)
     mocks.requireInstallationOwner.mockResolvedValue(undefined)
-    mocks.setStarterContentTypeSelection.mockResolvedValue(["author"])
+    mocks.setStarterContentTypeSelection.mockResolvedValue(["page"])
   })
 
   test("denies a non-owner before changing the starter recipe", async () => {
@@ -45,17 +45,17 @@ describe("Content Type starter action", () => {
     )
 
     await expect(
-      setContentTypeStarterAction({ type: "author", inStarter: true })
+      setContentTypeStarterAction({ type: "page", inStarter: true })
     ).rejects.toThrow(/installation owner/i)
     expect(mocks.setStarterContentTypeSelection).not.toHaveBeenCalled()
   })
 
   test("delegates an authorized toggle and revalidates both paths", async () => {
     await expect(
-      setContentTypeStarterAction({ type: "author", inStarter: true })
-    ).resolves.toEqual(["author"])
+      setContentTypeStarterAction({ type: "page", inStarter: true })
+    ).resolves.toEqual(["page"])
     expect(mocks.setStarterContentTypeSelection).toHaveBeenCalledWith({
-      type: "author",
+      type: "page",
       inStarter: true,
     })
     expect(mocks.revalidatePath).toHaveBeenNthCalledWith(
@@ -64,7 +64,7 @@ describe("Content Type starter action", () => {
     )
     expect(mocks.revalidatePath).toHaveBeenNthCalledWith(
       2,
-      "/admin/content-types/author"
+      "/admin/content-types/page"
     )
   })
 
@@ -76,7 +76,7 @@ describe("Content Type starter action", () => {
     })
 
     await expect(
-      setContentTypeStarterAction({ type: "author", inStarter: true })
+      setContentTypeStarterAction({ type: "page", inStarter: true })
     ).rejects.toThrow(/local development/i)
     expect(mocks.requireInstallationOwner).not.toHaveBeenCalled()
     expect(mocks.setStarterContentTypeSelection).not.toHaveBeenCalled()

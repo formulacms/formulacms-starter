@@ -72,11 +72,11 @@ const storedBlock: Block = {
     "image": {
       "alt": "Person standing in a creative studio",
       "height": 1201,
-      "url": "/block-samples/hero-with-image.webp",
+      "url": "/block-samples/hero.webp",
       "width": 1500
     },
   },
-  "type": "hero-with-image"
+  "type": "hero"
 }
 
 let catalog: Awaited<ReturnType<typeof readBlockPresentationCatalog>>
@@ -114,7 +114,6 @@ function EditorBlocks({
       onPreviewSelectField={onSelectField}
       onPreviewInlineEditCommit={() => {}}
       onSave={() => {}}
-      onOpenSavedPreview={() => {}}
     />
   )
 }
@@ -122,7 +121,7 @@ function EditorBlocks({
 // user-event is not in this repository. Dispatch its documented pointer/focus/
 // click sequence with the existing Testing Library API, including row capture.
 function clickRemove() {
-  const button = screen.getByRole("button", { name: "Remove Hero with Image 1" })
+  const button = screen.getByRole("button", { name: "Remove Hero 1" })
   fireEvent.pointerDown(button)
   fireEvent.mouseDown(button)
   act(() => button.focus())
@@ -139,12 +138,12 @@ beforeEach(async () => {
 })
 
 describe("BlocksPanel removal with the real confirmation dialog", () => {
-  it("opens Remove for the stored EN occurrence and confirms its removal", blockProfile(["hero-with-image"]), async () => {
+  it("opens Remove for the stored EN occurrence and confirms its removal", blockProfile(["hero"]), async () => {
     const onChange = vi.fn()
     render(<ConfirmProvider><EditorBlocks onChange={onChange} /></ConfirmProvider>)
     clickRemove()
     const dialog = await screen.findByRole("dialog", {
-      name: "Remove Hero with Image from EN?",
+      name: "Remove Hero from EN?",
     })
     expect(onChange).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
@@ -156,7 +155,7 @@ describe("BlocksPanel removal with the real confirmation dialog", () => {
 describe("BlocksPanel: a click in the preview", () => {
   // Editing in the preview is always on (owner, 2026-11-21): the preview
   // column scrolls with the page, so nothing holds it during a click.
-  it("reaches the editor unchanged and leaves the preview column alone", blockProfile(["hero-with-image"]), () => {
+  it("reaches the editor unchanged and leaves the preview column alone", blockProfile(["hero"]), () => {
     const onSelectField = vi.fn()
     const view = render(
       <ConfirmProvider>

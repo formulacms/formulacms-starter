@@ -5,15 +5,10 @@ import { publicFieldsOf } from "./exposure"
 import type { PublicPage, PublicSeo } from "./publicValidator"
 
 export type {
-  PublicAuthorPage,
   PublicGenericPage,
-  PublicJobPage,
-  PublicLandingPage,
   PublicPage,
   PublicPageOf,
-  PublicPostPage,
   PublicSeo,
-  PublicTestimonialPage,
 } from "./publicValidator"
 
 /*

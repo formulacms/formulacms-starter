@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: (reference: unknown) => {
     const name = getFunctionName(reference as never)
     if (name === "cms/revalidate:runRevalidationSelfTest") {

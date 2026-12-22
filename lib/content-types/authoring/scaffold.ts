@@ -1,6 +1,7 @@
 import type { ContentTypeManifestEntry } from "./manifest"
 import type { ContentFieldSpec, ContentTypeSpec } from "./spec"
 import { pageHeadingFields } from "../../../convex/lib/contentTypes/perLanguageFields"
+import { contentTypePaths } from "../../site/paths"
 
 export type ContentTypeScaffold = {
   descriptorPath: string
@@ -166,7 +167,7 @@ function fieldExpression(pointer: {
     : `localized?.[${JSON.stringify(pointer.field)}]`
 }
 
-function buildDescriptor(spec: ContentTypeSpec): string {
+function buildDescriptor(spec: ContentTypeSpec, site: boolean): string {
   const camel = toCamel(spec.type)
   const exportName = `${camel}ContentType`
   const factories = new Set<string>()
@@ -190,10 +191,10 @@ function buildDescriptor(spec: ContentTypeSpec): string {
 
   return [
     `import { v } from "convex/values"`,
-    `import { ${primitiveImports} } from "../blocks/primitives"`,
-    `import type { ContentTypeDescriptor } from "./types"`,
+    `import { ${primitiveImports} } from "${site ? "@/convex/lib/blocks/primitives" : "../blocks/primitives"}"`,
+    `import type { ContentTypeDescriptor } from "${site ? "@/convex/lib/contentTypes/types" : "./types"}"`,
     ...(spec.capabilities.pageHeading
-      ? [`import { pageHeadingFields } from "./perLanguageFields"`]
+      ? [`import { pageHeadingFields } from "${site ? "@/convex/lib/contentTypes/perLanguageFields" : "./perLanguageFields"}"`]
       : []),
     ``,
     `const sharedFields = ${emitFieldMap(spec.sharedFields)} as const`,
@@ -261,7 +262,7 @@ function buildDescriptor(spec: ContentTypeSpec): string {
   ].join("\n")
 }
 
-/** `job` → `Job`, `landing-page` → `LandingPage`. */
+/** `job` → `Job`, `job-post` → `JobPost`. */
 function toPascal(type: string): string {
   const camel = toCamel(type)
   return camel.charAt(0).toUpperCase() + camel.slice(1)
@@ -362,7 +363,7 @@ function stubRow(field: StubField, exportName: string): string[] {
  * editorial or layout decision is left as a named TODO rather than invented
  * here and then inherited by every type that follows.
  */
-function buildRenderer(spec: ContentTypeSpec): string {
+function buildRenderer(spec: ContentTypeSpec, site: boolean): string {
   const moduleName = toCamel(spec.type)
   const exportName = `${moduleName}ContentType`
   const component = `${toPascal(spec.type)}Renderer`
@@ -401,13 +402,13 @@ function buildRenderer(spec: ContentTypeSpec): string {
       : []),
     ...(shared.length > 0 || localized.length > 0
       ? [
-          `import { ${exportName} } from "@/convex/lib/contentTypes/${moduleName}"`,
+          `import { ${exportName} } from "${site ? `@/site/content-types/${spec.type}/descriptor` : `@/convex/lib/contentTypes/${moduleName}`}"`,
           `import { publicFieldsOf } from "@/convex/lib/contentTypes/exposure"`,
         ]
       : []),
     `import type { ${
       blockBody ? "BlockBodyRendererProps" : "PureFormRendererProps"
-    } } from "./types"`,
+    } } from "${site ? "@/components/content-types/types" : "./types"}"`,
   ]
 
   const localizedTypes = needsContentAlias
@@ -536,7 +537,7 @@ function buildRenderer(spec: ContentTypeSpec): string {
 
   const heading = pageHeading ? [
     ...(blockBody ? [`      {outline.hostRendersHeading && (`] : []),
-    `      <header className="mx-auto max-w-content px-gutter pt-gutter">`,
+    `      <header className="mx-auto max-w-content px-6 pt-6">`,
     `        <PageHeading`,
     `          ctx={${blockBody ? "ctx" : "{ locale: renderLocale, defaultLocale, pagePaths: {} }"}}`,
     `          outline={{ base: 1, pageHeading: ${blockBody ? "outline.pageHeading" : "localized.heading"} }}`,
@@ -545,7 +546,7 @@ function buildRenderer(spec: ContentTypeSpec): string {
     `      </header>`,
     ...(blockBody ? [`      )}`] : []),
   ] : [
-    `      <header className="mx-auto max-w-content px-gutter pt-gutter">`,
+    `      <header className="mx-auto max-w-content px-6 pt-6">`,
     `        <h1 className="text-3xl font-semibold">{${
       blockBody ? "content.title" : "localized.title"
     }}</h1>`,
@@ -556,7 +557,7 @@ function buildRenderer(spec: ContentTypeSpec): string {
       ? [
           `      {/* TODO — lay these out for the design. The scaffold lists every`,
           `          public field so none of them is invisible on day one. */}`,
-          `      <dl className="mx-auto max-w-content px-gutter pt-gutter">`,
+          `      <dl className="mx-auto max-w-content px-6 pt-6">`,
           ...renderable.flatMap((field) => stubRow(field, exportName)),
           `      </dl>`,
         ]
@@ -613,18 +614,21 @@ export function resolveRendererChoice(
 }
 
 export function scaffoldContentType(
-  spec: ContentTypeSpec
+  spec: ContentTypeSpec,
+  root = process.cwd()
 ): ContentTypeScaffold {
   const moduleName = toCamel(spec.type)
+  const paths = contentTypePaths(spec.type, moduleName, root)
+  const site = paths.descriptor.startsWith("site/")
   const choice = resolveRendererChoice(spec)
   const custom = choice === "custom"
   return {
-    descriptorPath: `convex/lib/contentTypes/${moduleName}.ts`,
-    descriptorSource: buildDescriptor(spec),
+    descriptorPath: paths.descriptor,
+    descriptorSource: buildDescriptor(spec, site),
     ...(custom
       ? {
-          rendererPath: `components/content-types/${spec.type}.tsx`,
-          rendererSource: buildRenderer(spec),
+          rendererPath: paths.renderer,
+          rendererSource: buildRenderer(spec, site),
         }
       : {}),
     manifestEntry: {

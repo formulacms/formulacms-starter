@@ -4,8 +4,10 @@
 // language switcher never fall back to another locale's copy. Page content
 // comes from the CMS; only this fixed chrome lives here.
 import { FALLBACK_LOCALE, SUPPORTED_LOCALES } from "./config"
+import type { ContactFormCopy } from "@/lib/forms/contact"
 
 export type PublicMessages = {
+  contactForm: Omit<ContactFormCopy, "submitLabel">
   chrome: PublicChrome
   notFound: { title: string; body: string }
   error: { eyebrow: string; title: string; body: string; retry: string }
@@ -53,6 +55,309 @@ type PublicChrome = {
   published: string
   archived: string
 }
+
+const CONTACT_FORM_MESSAGES = {
+  "en": {
+    formTitle: "Contact form",
+    nameLabel: "Full name",
+    namePlaceholder: "Your full name",
+    nameError: "Enter your full name.",
+    emailLabel: "Email",
+    emailPlaceholder: "you@example.com",
+    emailError: "Enter a valid email address.",
+    messageLabel: "Message",
+    messagePlaceholder: "How can we help?",
+    messageError: "Enter a message of at least 10 characters.",
+    formError: "Check your name, email address and message (at least 10 characters).",
+    unavailableError: "The form is not available right now.",
+    throttledError: {"one": "Too many messages. Try again in {minutes} minute.", "other": "Too many messages. Try again in {minutes} minutes.", "few": "Too many messages. Try again in {minutes} minutes.", "many": "Too many messages. Try again in {minutes} minutes."},
+    networkError: "Your message could not be sent. Check your connection and try again.",
+    submittingLabel: "Sending...",
+    required: "required",
+    messageRequirement: "at least 10 characters",
+    errorCount: {"one": "{count} error.", "other": "{count} errors.", "few": "{count} errors.", "many": "{count} errors."},
+  },
+  "fr": {
+    formTitle: "Formulaire de contact",
+    nameLabel: "Nom complet",
+    namePlaceholder: "Votre nom complet",
+    nameError: "Saisissez votre nom complet.",
+    emailLabel: "E-mail",
+    emailPlaceholder: "vous@exemple.com",
+    emailError: "Saisissez une adresse e-mail valide.",
+    messageLabel: "Message",
+    messagePlaceholder: "Comment pouvons-nous vous aider ?",
+    messageError: "Saisissez un message d’au moins 10 caractères.",
+    formError: "Vérifiez votre nom, votre adresse e-mail et votre message (au moins 10 caractères).",
+    unavailableError: "Le formulaire n’est pas disponible pour le moment.",
+    throttledError: {"one": "Trop de messages. Réessayez dans {minutes} minute.", "other": "Trop de messages. Réessayez dans {minutes} minutes.", "few": "Trop de messages. Réessayez dans {minutes} minutes.", "many": "Trop de messages. Réessayez dans {minutes} minutes."},
+    networkError: "Votre message n’a pas pu être envoyé. Vérifiez votre connexion et réessayez.",
+    submittingLabel: "Envoi...",
+    required: "obligatoire",
+    messageRequirement: "au moins 10 caractères",
+    errorCount: {"one": "{count} erreur.", "other": "{count} erreurs.", "few": "{count} erreurs.", "many": "{count} erreurs."},
+  },
+  "es": {
+    formTitle: "Formulario de contacto",
+    nameLabel: "Nombre completo",
+    namePlaceholder: "Tu nombre completo",
+    nameError: "Introduce tu nombre completo.",
+    emailLabel: "Correo electrónico",
+    emailPlaceholder: "tu@ejemplo.com",
+    emailError: "Introduce un correo electrónico válido.",
+    messageLabel: "Mensaje",
+    messagePlaceholder: "¿Cómo podemos ayudarte?",
+    messageError: "Introduce un mensaje de al menos 10 caracteres.",
+    formError: "Revisa tu nombre, correo y mensaje.",
+    unavailableError: "El formulario no está disponible ahora.",
+    throttledError: {"one": "Demasiados mensajes. Inténtalo en {minutes} minuto.", "other": "Demasiados mensajes. Inténtalo en {minutes} minutos.", "few": "Demasiados mensajes. Inténtalo en {minutes} minutos.", "many": "Demasiados mensajes. Inténtalo en {minutes} minutos."},
+    networkError: "No se pudo enviar el mensaje. Comprueba tu conexión e inténtalo de nuevo.",
+    submittingLabel: "Enviando...",
+    required: "obligatorio",
+    messageRequirement: "al menos 10 caracteres",
+    errorCount: {"one": "{count} error.", "other": "{count} errores.", "few": "{count} errores.", "many": "{count} errores."},
+  },
+  "it": {
+    formTitle: "Modulo di contatto",
+    nameLabel: "Nome completo",
+    namePlaceholder: "Il tuo nome completo",
+    nameError: "Inserisci il tuo nome completo.",
+    emailLabel: "Email",
+    emailPlaceholder: "tu@esempio.com",
+    emailError: "Inserisci un indirizzo email valido.",
+    messageLabel: "Messaggio",
+    messagePlaceholder: "Come possiamo aiutarti?",
+    messageError: "Inserisci un messaggio di almeno 10 caratteri.",
+    formError: "Controlla nome, email e messaggio.",
+    unavailableError: "Il modulo non è disponibile al momento.",
+    throttledError: {"one": "Troppi messaggi. Riprova tra {minutes} minuto.", "other": "Troppi messaggi. Riprova tra {minutes} minuti.", "few": "Troppi messaggi. Riprova tra {minutes} minuti.", "many": "Troppi messaggi. Riprova tra {minutes} minuti."},
+    networkError: "Impossibile inviare il messaggio. Controlla la connessione e riprova.",
+    submittingLabel: "Invio...",
+    required: "obbligatorio",
+    messageRequirement: "almeno 10 caratteri",
+    errorCount: {"one": "{count} errore.", "other": "{count} errori.", "few": "{count} errori.", "many": "{count} errori."},
+  },
+  "pt": {
+    formTitle: "Formulário de contacto",
+    nameLabel: "Nome completo",
+    namePlaceholder: "O seu nome completo",
+    nameError: "Introduza o seu nome completo.",
+    emailLabel: "Email",
+    emailPlaceholder: "voce@exemplo.com",
+    emailError: "Introduza um email válido.",
+    messageLabel: "Mensagem",
+    messagePlaceholder: "Como podemos ajudar?",
+    messageError: "Introduza uma mensagem com pelo menos 10 caracteres.",
+    formError: "Verifique o nome, email e mensagem.",
+    unavailableError: "O formulário não está disponível de momento.",
+    throttledError: {"one": "Demasiadas mensagens. Tente novamente em {minutes} minuto.", "other": "Demasiadas mensagens. Tente novamente em {minutes} minutos.", "few": "Demasiadas mensagens. Tente novamente em {minutes} minutos.", "many": "Demasiadas mensagens. Tente novamente em {minutes} minutos."},
+    networkError: "Não foi possível enviar a mensagem. Verifique a ligação e tente novamente.",
+    submittingLabel: "A enviar...",
+    required: "obrigatório",
+    messageRequirement: "pelo menos 10 caracteres",
+    errorCount: {"one": "{count} erro.", "other": "{count} erros.", "few": "{count} erros.", "many": "{count} erros."},
+  },
+  "pt-br": {
+    formTitle: "Formulário de contato",
+    nameLabel: "Nome completo",
+    namePlaceholder: "Seu nome completo",
+    nameError: "Informe seu nome completo.",
+    emailLabel: "E-mail",
+    emailPlaceholder: "voce@exemplo.com",
+    emailError: "Informe um e-mail válido.",
+    messageLabel: "Mensagem",
+    messagePlaceholder: "Como podemos ajudar?",
+    messageError: "Informe uma mensagem com pelo menos 10 caracteres.",
+    formError: "Confira seu nome, e-mail e mensagem.",
+    unavailableError: "O formulário não está disponível no momento.",
+    throttledError: {"one": "Muitas mensagens. Tente novamente em {minutes} minuto.", "other": "Muitas mensagens. Tente novamente em {minutes} minutos.", "few": "Muitas mensagens. Tente novamente em {minutes} minutos.", "many": "Muitas mensagens. Tente novamente em {minutes} minutos."},
+    networkError: "Não foi possível enviar sua mensagem. Verifique a conexão e tente novamente.",
+    submittingLabel: "Enviando...",
+    required: "obrigatório",
+    messageRequirement: "pelo menos 10 caracteres",
+    errorCount: {"one": "{count} erro.", "other": "{count} erros.", "few": "{count} erros.", "many": "{count} erros."},
+  },
+  "nl": {
+    formTitle: "Contactformulier",
+    nameLabel: "Volledige naam",
+    namePlaceholder: "Uw volledige naam",
+    nameError: "Vul uw volledige naam in.",
+    emailLabel: "E-mail",
+    emailPlaceholder: "u@voorbeeld.nl",
+    emailError: "Vul een geldig e-mailadres in.",
+    messageLabel: "Bericht",
+    messagePlaceholder: "Hoe kunnen we helpen?",
+    messageError: "Vul een bericht van minimaal 10 tekens in.",
+    formError: "Controleer uw naam, e-mailadres en bericht.",
+    unavailableError: "Het formulier is momenteel niet beschikbaar.",
+    throttledError: {"one": "Te veel berichten. Probeer het over {minutes} minuut opnieuw.", "other": "Te veel berichten. Probeer het over {minutes} minuten opnieuw.", "few": "Te veel berichten. Probeer het over {minutes} minuten opnieuw.", "many": "Te veel berichten. Probeer het over {minutes} minuten opnieuw."},
+    networkError: "Uw bericht kon niet worden verzonden. Controleer uw verbinding en probeer het opnieuw.",
+    submittingLabel: "Verzenden...",
+    required: "verplicht",
+    messageRequirement: "minimaal 10 tekens",
+    errorCount: {"one": "{count} fout.", "other": "{count} fouten.", "few": "{count} fouten.", "many": "{count} fouten."},
+  },
+  "sv": {
+    formTitle: "Kontaktformulär",
+    nameLabel: "Fullständigt namn",
+    namePlaceholder: "Ditt fullständiga namn",
+    nameError: "Ange ditt fullständiga namn.",
+    emailLabel: "E-post",
+    emailPlaceholder: "du@exempel.se",
+    emailError: "Ange en giltig e-postadress.",
+    messageLabel: "Meddelande",
+    messagePlaceholder: "Hur kan vi hjälpa dig?",
+    messageError: "Ange ett meddelande med minst 10 tecken.",
+    formError: "Kontrollera namn, e-post och meddelande.",
+    unavailableError: "Formuläret är inte tillgängligt just nu.",
+    throttledError: {"one": "För många meddelanden. Försök igen om {minutes} minut.", "other": "För många meddelanden. Försök igen om {minutes} minuter.", "few": "För många meddelanden. Försök igen om {minutes} minuter.", "many": "För många meddelanden. Försök igen om {minutes} minuter."},
+    networkError: "Meddelandet kunde inte skickas. Kontrollera anslutningen och försök igen.",
+    submittingLabel: "Skickar...",
+    required: "obligatoriskt",
+    messageRequirement: "minst 10 tecken",
+    errorCount: {"one": "{count} fel.", "other": "{count} fel.", "few": "{count} fel.", "many": "{count} fel."},
+  },
+  "pl": {
+    formTitle: "Formularz kontaktowy",
+    nameLabel: "Imię i nazwisko",
+    namePlaceholder: "Twoje imię i nazwisko",
+    nameError: "Podaj imię i nazwisko.",
+    emailLabel: "E-mail",
+    emailPlaceholder: "ty@przyklad.pl",
+    emailError: "Podaj poprawny adres e-mail.",
+    messageLabel: "Wiadomość",
+    messagePlaceholder: "Jak możemy pomóc?",
+    messageError: "Wpisz wiadomość o długości co najmniej 10 znaków.",
+    formError: "Sprawdź imię i nazwisko, e-mail i wiadomość.",
+    unavailableError: "Formularz jest obecnie niedostępny.",
+    throttledError: {"one": "Zbyt wiele wiadomości. Spróbuj ponownie za {minutes} minutę.", "other": "Zbyt wiele wiadomości. Spróbuj ponownie za {minutes} minut.", "few": "Zbyt wiele wiadomości. Spróbuj ponownie za {minutes} minuty.", "many": "Zbyt wiele wiadomości. Spróbuj ponownie za {minutes} minut."},
+    networkError: "Nie udało się wysłać wiadomości. Sprawdź połączenie i spróbuj ponownie.",
+    submittingLabel: "Wysyłanie...",
+    required: "wymagane",
+    messageRequirement: "co najmniej 10 znaków",
+    errorCount: {"one": "{count} błąd.", "other": "{count} błędów.", "few": "{count} błędy.", "many": "{count} błędów."},
+  },
+  "ru": {
+    formTitle: "Контактная форма",
+    nameLabel: "Имя и фамилия",
+    namePlaceholder: "Ваши имя и фамилия",
+    nameError: "Укажите имя и фамилию.",
+    emailLabel: "Электронная почта",
+    emailPlaceholder: "vy@example.com",
+    emailError: "Укажите действительный адрес электронной почты.",
+    messageLabel: "Сообщение",
+    messagePlaceholder: "Чем мы можем помочь?",
+    messageError: "Введите сообщение длиной не менее 10 символов.",
+    formError: "Проверьте имя, адрес почты и сообщение.",
+    unavailableError: "Форма сейчас недоступна.",
+    throttledError: {"one": "Слишком много сообщений. Повторите через {minutes} минуту.", "other": "Слишком много сообщений. Повторите через {minutes} минут.", "few": "Слишком много сообщений. Повторите через {minutes} минуты.", "many": "Слишком много сообщений. Повторите через {minutes} минут."},
+    networkError: "Не удалось отправить сообщение. Проверьте соединение и повторите попытку.",
+    submittingLabel: "Отправка...",
+    required: "обязательно",
+    messageRequirement: "не менее 10 символов",
+    errorCount: {"one": "{count} ошибка.", "other": "{count} ошибок.", "few": "{count} ошибки.", "many": "{count} ошибок."},
+  },
+  "tr": {
+    formTitle: "İletişim formu",
+    nameLabel: "Ad soyad",
+    namePlaceholder: "Adınız ve soyadınız",
+    nameError: "Adınızı ve soyadınızı girin.",
+    emailLabel: "E-posta",
+    emailPlaceholder: "siz@ornek.com",
+    emailError: "Geçerli bir e-posta adresi girin.",
+    messageLabel: "Mesaj",
+    messagePlaceholder: "Nasıl yardımcı olabiliriz?",
+    messageError: "En az 10 karakterlik bir mesaj girin.",
+    formError: "Adınızı, e-postanızı ve mesajınızı kontrol edin.",
+    unavailableError: "Form şu anda kullanılamıyor.",
+    throttledError: {"one": "Çok fazla mesaj gönderildi. {minutes} dakika sonra tekrar deneyin.", "other": "Çok fazla mesaj gönderildi. {minutes} dakika sonra tekrar deneyin.", "few": "Çok fazla mesaj gönderildi. {minutes} dakika sonra tekrar deneyin.", "many": "Çok fazla mesaj gönderildi. {minutes} dakika sonra tekrar deneyin."},
+    networkError: "Mesajınız gönderilemedi. Bağlantınızı kontrol edip tekrar deneyin.",
+    submittingLabel: "Gönderiliyor...",
+    required: "zorunlu",
+    messageRequirement: "en az 10 karakter",
+    errorCount: {"one": "{count} hata.", "other": "{count} hata.", "few": "{count} hata.", "many": "{count} hata."},
+  },
+  "hi": {
+    formTitle: "संपर्क फ़ॉर्म",
+    nameLabel: "पूरा नाम",
+    namePlaceholder: "आपका पूरा नाम",
+    nameError: "अपना पूरा नाम दर्ज करें।",
+    emailLabel: "ईमेल",
+    emailPlaceholder: "aap@example.com",
+    emailError: "एक मान्य ईमेल पता दर्ज करें।",
+    messageLabel: "संदेश",
+    messagePlaceholder: "हम आपकी कैसे मदद कर सकते हैं?",
+    messageError: "कम से कम 10 अक्षरों का संदेश दर्ज करें।",
+    formError: "अपना नाम, ईमेल और संदेश जाँचें।",
+    unavailableError: "फ़ॉर्म अभी उपलब्ध नहीं है।",
+    throttledError: {"one": "बहुत अधिक संदेश। {minutes} मिनट बाद फिर प्रयास करें।", "other": "बहुत अधिक संदेश। {minutes} मिनट बाद फिर प्रयास करें।", "few": "बहुत अधिक संदेश। {minutes} मिनट बाद फिर प्रयास करें।", "many": "बहुत अधिक संदेश। {minutes} मिनट बाद फिर प्रयास करें।"},
+    networkError: "संदेश भेजा नहीं जा सका। कनेक्शन जाँचकर फिर प्रयास करें।",
+    submittingLabel: "भेजा जा रहा है...",
+    required: "आवश्यक",
+    messageRequirement: "कम से कम 10 अक्षर",
+    errorCount: {"one": "{count} त्रुटि।", "other": "{count} त्रुटियाँ।", "few": "{count} त्रुटियाँ।", "many": "{count} त्रुटियाँ।"},
+  },
+  "zh": {
+    formTitle: "联系表单",
+    nameLabel: "姓名",
+    namePlaceholder: "您的姓名",
+    nameError: "请输入您的姓名。",
+    emailLabel: "电子邮箱",
+    emailPlaceholder: "you@example.com",
+    emailError: "请输入有效的电子邮箱地址。",
+    messageLabel: "留言",
+    messagePlaceholder: "我们能为您提供什么帮助？",
+    messageError: "请输入至少 10 个字符的留言。",
+    formError: "请检查姓名、电子邮箱和留言。",
+    unavailableError: "表单目前不可用。",
+    throttledError: {"one": "消息过多，请在 {minutes} 分钟后重试。", "other": "消息过多，请在 {minutes} 分钟后重试。", "few": "消息过多，请在 {minutes} 分钟后重试。", "many": "消息过多，请在 {minutes} 分钟后重试。"},
+    networkError: "无法发送留言，请检查网络连接后重试。",
+    submittingLabel: "正在发送...",
+    required: "必填",
+    messageRequirement: "至少 10 个字符",
+    errorCount: {"one": "{count} 个错误。", "other": "{count} 个错误。", "few": "{count} 个错误。", "many": "{count} 个错误。"},
+  },
+  "ja": {
+    formTitle: "お問い合わせフォーム",
+    nameLabel: "氏名",
+    namePlaceholder: "お名前",
+    nameError: "氏名を入力してください。",
+    emailLabel: "メールアドレス",
+    emailPlaceholder: "you@example.com",
+    emailError: "有効なメールアドレスを入力してください。",
+    messageLabel: "メッセージ",
+    messagePlaceholder: "お問い合わせ内容を入力してください。",
+    messageError: "10文字以上のメッセージを入力してください。",
+    formError: "氏名、メールアドレス、メッセージを確認してください。",
+    unavailableError: "現在フォームを利用できません。",
+    throttledError: {"one": "送信回数が多すぎます。{minutes}分後に再度お試しください。", "other": "送信回数が多すぎます。{minutes}分後に再度お試しください。", "few": "送信回数が多すぎます。{minutes}分後に再度お試しください。", "many": "送信回数が多すぎます。{minutes}分後に再度お試しください。"},
+    networkError: "送信できませんでした。接続を確認して再度お試しください。",
+    submittingLabel: "送信中...",
+    required: "必須",
+    messageRequirement: "10文字以上",
+    errorCount: {"one": "エラー {count} 件。", "other": "エラー {count} 件。", "few": "エラー {count} 件。", "many": "エラー {count} 件。"},
+  },
+  "ko": {
+    formTitle: "문의 양식",
+    nameLabel: "성명",
+    namePlaceholder: "성명을 입력하세요",
+    nameError: "성명을 입력해 주세요.",
+    emailLabel: "이메일",
+    emailPlaceholder: "you@example.com",
+    emailError: "올바른 이메일 주소를 입력해 주세요.",
+    messageLabel: "메시지",
+    messagePlaceholder: "무엇을 도와드릴까요?",
+    messageError: "10자 이상의 메시지를 입력해 주세요.",
+    formError: "성명, 이메일, 메시지를 확인해 주세요.",
+    unavailableError: "현재 양식을 사용할 수 없습니다.",
+    throttledError: {"one": "메시지가 너무 많습니다. {minutes}분 후 다시 시도해 주세요.", "other": "메시지가 너무 많습니다. {minutes}분 후 다시 시도해 주세요.", "few": "메시지가 너무 많습니다. {minutes}분 후 다시 시도해 주세요.", "many": "메시지가 너무 많습니다. {minutes}분 후 다시 시도해 주세요."},
+    networkError: "메시지를 보내지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
+    submittingLabel: "보내는 중...",
+    required: "필수",
+    messageRequirement: "10자 이상",
+    errorCount: {"one": "오류 {count}개.", "other": "오류 {count}개.", "few": "오류 {count}개.", "many": "오류 {count}개."},
+  },
+} satisfies Record<SupportedLocale, PublicMessages["contactForm"]>
 
 const PUBLIC_CHROME = {
   en: {
@@ -494,6 +799,7 @@ const PUBLIC_CHROME = {
 
 export const PUBLIC_MESSAGES = {
   en: {
+    contactForm: CONTACT_FORM_MESSAGES["en"],
     chrome: PUBLIC_CHROME["en"],
     notFound: {
       title: "Page not found",
@@ -514,6 +820,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   fr: {
+    contactForm: CONTACT_FORM_MESSAGES["fr"],
     chrome: PUBLIC_CHROME["fr"],
     notFound: {
       title: "Page introuvable",
@@ -534,6 +841,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   es: {
+    contactForm: CONTACT_FORM_MESSAGES["es"],
     chrome: PUBLIC_CHROME["es"],
     notFound: {
       title: "Página no encontrada",
@@ -554,6 +862,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   it: {
+    contactForm: CONTACT_FORM_MESSAGES["it"],
     chrome: PUBLIC_CHROME["it"],
     notFound: {
       title: "Pagina non trovata",
@@ -574,6 +883,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   pt: {
+    contactForm: CONTACT_FORM_MESSAGES["pt"],
     chrome: PUBLIC_CHROME["pt"],
     notFound: {
       title: "Página não encontrada",
@@ -594,6 +904,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   "pt-br": {
+    contactForm: CONTACT_FORM_MESSAGES["pt-br"],
     chrome: PUBLIC_CHROME["pt-br"],
     notFound: {
       title: "Página não encontrada",
@@ -614,6 +925,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   nl: {
+    contactForm: CONTACT_FORM_MESSAGES["nl"],
     chrome: PUBLIC_CHROME["nl"],
     notFound: {
       title: "Pagina niet gevonden",
@@ -634,6 +946,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   sv: {
+    contactForm: CONTACT_FORM_MESSAGES["sv"],
     chrome: PUBLIC_CHROME["sv"],
     notFound: {
       title: "Sidan hittades inte",
@@ -654,6 +967,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   pl: {
+    contactForm: CONTACT_FORM_MESSAGES["pl"],
     chrome: PUBLIC_CHROME["pl"],
     notFound: {
       title: "Nie znaleziono strony",
@@ -674,6 +988,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   ru: {
+    contactForm: CONTACT_FORM_MESSAGES["ru"],
     chrome: PUBLIC_CHROME["ru"],
     notFound: {
       title: "Страница не найдена",
@@ -694,6 +1009,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   tr: {
+    contactForm: CONTACT_FORM_MESSAGES["tr"],
     chrome: PUBLIC_CHROME["tr"],
     notFound: {
       title: "Sayfa bulunamadı",
@@ -714,6 +1030,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   hi: {
+    contactForm: CONTACT_FORM_MESSAGES["hi"],
     chrome: PUBLIC_CHROME["hi"],
     notFound: {
       title: "पृष्ठ नहीं मिला",
@@ -734,6 +1051,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   zh: {
+    contactForm: CONTACT_FORM_MESSAGES["zh"],
     chrome: PUBLIC_CHROME["zh"],
     notFound: {
       title: "找不到页面",
@@ -754,6 +1072,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   ja: {
+    contactForm: CONTACT_FORM_MESSAGES["ja"],
     chrome: PUBLIC_CHROME["ja"],
     notFound: {
       title: "ページが見つかりません",
@@ -774,6 +1093,7 @@ export const PUBLIC_MESSAGES = {
     },
   },
   ko: {
+    contactForm: CONTACT_FORM_MESSAGES["ko"],
     chrome: PUBLIC_CHROME["ko"],
     notFound: {
       title: "페이지를 찾을 수 없습니다",
@@ -800,8 +1120,10 @@ export const PUBLIC_MESSAGES = {
  * locales, so the fallback is reachable only for a hand-edited settings row.
  */
 export function getPublicMessages(locale: string): PublicMessages {
+  const normalized = locale.trim().toLowerCase()
   return (
-    (PUBLIC_MESSAGES as Record<string, PublicMessages>)[locale] ??
+    (PUBLIC_MESSAGES as Record<string, PublicMessages>)[normalized] ??
+    (PUBLIC_MESSAGES as Record<string, PublicMessages>)[normalized.split("-")[0]] ??
     PUBLIC_MESSAGES[FALLBACK_LOCALE as SupportedLocale]
   )
 }

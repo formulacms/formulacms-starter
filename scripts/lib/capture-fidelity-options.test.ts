@@ -26,8 +26,8 @@ describe("parseCaptureFidelityArgs", () => {
   })
 
   test("rejects a block name instead of quietly ignoring it", blockProfile([]), () => {
-    expect(() => parseCaptureFidelityArgs(["hero-with-image"])).toThrow(
-      /takes no block name \(got "hero-with-image"\)/
+    expect(() => parseCaptureFidelityArgs(["hero"])).toThrow(
+      /takes no block name \(got "hero"\)/
     )
   })
 

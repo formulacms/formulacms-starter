@@ -35,14 +35,14 @@ const DESIGN_SYSTEM_EDIT_RE =
   /\b(brand colou?r|global font|font family|shared type role|shared rhythm|site[- ]wide|all headings|every heading|design token|palette|global theme|global spacing|site rhythm)\b/i
 
 const STRUCTURAL_RE =
-  /\b(new wrapper|wrap(?:per)? element|semantic element|change (?:the )?(?:tag|element)|different repeat structure|repeat structure|new helper|new import|aria|accessibility wiring|two columns?|three columns?|reorder|move .* (?:left|right|above|below)|layout|restructure|crop|wrapping|breakpoint|alignment|align|center|radius|container width|grid)\b/i
+  /\b(new wrapper|wrap(?:per)? element|semantic element|change (?:the )?(?:tag|element)|different repeat structure|repeat structure|new helper|new import|aria|accessibility wiring|two columns?|three columns?|reorder|move .* (?:left|right|above|below)|layout|restructure|crop|wrapping|breakpoint|alignment|align|center|container width|grid)\b/i
 const NEW_SIBLING_RE =
   /\b(new block|new block type|new block|new block type|new sibling|different layout|new variant|fundamentally different|different composition)\b/i
 
 const PAGE_CONTENT_RE =
   /\b(reword|rewrite (?:the )?(?:page )?(?:copy|wording|headline|heading|title|subtitle|eyebrow|paragraph)|copy|wording|bold|italic|underline|strikethrough|highlight|selected word|last word|sentence|paragraph|page text|page content)\b/i
 
-const LOCAL_STYLE_RE = /\b(padding|margin|spacing|gap)\b/i
+const LOCAL_STYLE_RE = /\b(padding|margin|spacing|gap|radius|rounded corners)\b/i
 
 /**
  * Route a Block Type change request before any model call.
@@ -130,7 +130,7 @@ export function classifyBlockChangeIntent(brief: string): BlockChangeIntent {
     return {
       kind: "local-style",
       message:
-        "This is a supported local spacing change. Open the simulator, select the element, preview the change, and save it there.",
+        "This is a supported local style change. Open the simulator, select the element, preview the change, and save it there.",
     }
   }
 

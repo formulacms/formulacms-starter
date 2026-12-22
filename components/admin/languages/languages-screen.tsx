@@ -42,7 +42,11 @@ import {
 import { SUPPORTED_LOCALES, getLocaleDisplayName } from "@/lib/i18n/config"
 import { cn } from "@/lib/utils"
 import { LanguageTransition } from "../language-transition"
-import { useLanguageRun, languagesErrorMessage, removalMessageValues } from "./errors"
+import {
+  useLanguageRun,
+  languagesErrorMessage,
+  removalMessageValues,
+} from "./errors"
 import { Working } from "./impact-review"
 import { LanguagePicker } from "./language-picker"
 import { MakeDefaultDialog } from "./make-default-dialog"
@@ -92,7 +96,13 @@ type AddConflict = {
 }
 
 /** Shown beside Add, with links to what has to change. No dialog, no toast. */
-function AddConflictMessage({ conflict }: { conflict: AddConflict }) {
+function AddConflictMessage({
+  conflict,
+  redirectsOff,
+}: {
+  conflict: AddConflict
+  redirectsOff: boolean
+}) {
   const t = useTranslations("settings.multilingualLanguages")
   return (
     <p
@@ -128,6 +138,10 @@ function AddConflictMessage({ conflict }: { conflict: AddConflict }) {
         )
       })}
       {conflict.more && <span>{t("add.conflictMore")}</span>}
+      {redirectsOff &&
+        conflict.conflicts.some((item) => item.kind === "redirect") && (
+          <span>{t("add.redirectOffHint")}</span>
+        )}
     </p>
   )
 }
@@ -259,7 +273,9 @@ function RowMenu({
           <Trash2 className={isDefault ? "mt-0.5 opacity-60" : undefined} />
           {isDefault ? (
             <span className="flex flex-col gap-0.5">
-              <span className="opacity-60">{t("list.remove", languageValues)}</span>
+              <span className="opacity-60">
+                {t("list.remove", languageValues)}
+              </span>
               <span className="text-xs text-muted-foreground">
                 {t("list.removeDefaultFirst")}
               </span>
@@ -288,6 +304,7 @@ export function LanguagesScreen({
   const tShell = useTranslations("shell")
   const tModules = useTranslations("settings.modules")
   const gate = useModuleGate("multilingual")
+  const redirectsGate = useModuleGate("redirects")
   const [dialog, setDialog] = useState<DialogState>(() => initialDialog(state))
   // React 19 transitions: adding and switching the default run unattended;
   // isPending locks the controls so two changes never overlap.
@@ -414,7 +431,10 @@ export function LanguagesScreen({
               <li key={code} className="px-4 py-2.5">
                 <div className="flex items-center gap-3">
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                    <LanguageLabel code={code} className="min-w-0 flex-wrap text-sm font-medium [overflow-wrap:anywhere]" />
+                    <LanguageLabel
+                      code={code}
+                      className="min-w-0 flex-wrap text-sm font-medium [overflow-wrap:anywhere]"
+                    />
                     {code === state.defaultLocale && (
                       <Badge variant="secondary">{t("list.default")}</Badge>
                     )}
@@ -487,6 +507,7 @@ export function LanguagesScreen({
                   busy={busyAny}
                   addPending={addPending}
                   startAdd={startAdd}
+                  redirectsOff={redirectsGate.state === "off"}
                 />
               </OptionalContribution>
             )}
@@ -516,8 +537,14 @@ export function LanguagesScreen({
             />
           ) : (
             <PreparingDialog
-              title={t("remove.title", removalMessageValues(t, dialog.locale, adminLocale))}
-              description={t("remove.description", removalMessageValues(t, dialog.locale, adminLocale))}
+              title={t(
+                "remove.title",
+                removalMessageValues(t, dialog.locale, adminLocale)
+              )}
+              description={t(
+                "remove.description",
+                removalMessageValues(t, dialog.locale, adminLocale)
+              )}
               preparing={dialog.preparing}
               onClose={close}
             />
@@ -652,10 +679,12 @@ function LanguageAdd({
   busy,
   addPending,
   startAdd,
+  redirectsOff,
 }: Pick<LanguagesScreenProps, "state" | "actions"> & {
   busy: boolean
   addPending: boolean
   startAdd: ReturnType<typeof useTransition>[1]
+  redirectsOff: boolean
 }) {
   const t = useTranslations("settings.multilingualLanguages")
   const run = useLanguageRun()
@@ -733,11 +762,19 @@ function LanguageAdd({
             {t("list.addButton")}
           </Button>
           {addReason && (
-            <p id={addReasonId} className="text-xs text-muted-foreground sm:basis-full">
+            <p
+              id={addReasonId}
+              className="text-xs text-muted-foreground sm:basis-full"
+            >
               {addReason}
             </p>
           )}
-          {conflict && <AddConflictMessage conflict={conflict} />}
+          {conflict && (
+            <AddConflictMessage
+              conflict={conflict}
+              redirectsOff={redirectsOff}
+            />
+          )}
         </>
       ) : (
         <p className="text-sm text-muted-foreground">{t("list.allAdded")}</p>

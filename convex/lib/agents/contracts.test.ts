@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import en from "../../../messages/admin/en.json"
 import fr from "../../../messages/admin/fr.json"
-import { assistantInstructionsForProfile, ASSISTANT_DEFAULT_INSTRUCTIONS } from "../../../lib/ai/task-profiles"
+import { assistantInstructionsForProfile } from "../../../lib/ai/task-profiles"
 import { jobGenerationInput, jobGenerationProfile } from "../../cms/aiJobs"
 import { INSTALLED_BLOCK_TYPES } from "../blocks"
 import { HELP_CORPUS } from "../help/corpus"
@@ -38,14 +38,14 @@ describe("Page creator contract record", () => {
     }
   })
 
-  test("Help offers Page creator from New for both capable types", () => {
+  test("Help offers Page creator from New without naming a content type", () => {
     for (const id of ["create-page", "write-with-ai"]) {
       const body = HELP_CORPUS.find((entry) => entry.id === id)!.body
       expect(body).toContain(en.pages.aiWrite.button)
-      expect(body).toContain("Page and Landing page")
       expect(body).not.toMatch(/Write page with AI|in.editor.*[Ww]rite/)
     }
     expect(HELP_INTENTS["create-page"].hint).toContain(en.pages.aiWrite.button)
+    expect(HELP_INTENTS["create-page"].hint).toContain("start a new page from the New … screen")
   })
 
   test("is complete and every fixed rule names a registered enforcer", () => {
@@ -63,23 +63,22 @@ describe("Page creator contract record", () => {
       onGap: "repair",
     })
     expect(PAGE_CREATOR_CONTRACT.ownerInstructions).toBe("below-fixed-rules")
+    expect(PAGE_CREATOR_CONTRACT.must.find((rule) => rule.enforcer === "fixed-rules")).toEqual({
+      text: "Follow owner instructions below the fixed rules; they never widen what the server accepts.",
+      enforcer: "fixed-rules",
+    })
     expect(ENFORCERS["prompt-only"].description).toContain("Prompt-only")
   })
 
-  test("the no-guess rule follows Never invent and reaches the model's system prompt", () => {
-    // Same composition as the runtime worker (convex/cms/aiJobs.ts): job input, then fixed rules before owner notes.
+  test("prompt-only advice is outside the fixed Page creator contract", () => {
     const job = { kind: "write", outputContract: "page-creator", brief: "A bakery in Lyon", locale: "fr", title: "Bakery" } as const
     const unit = { index: 0, blockType: INSTALLED_BLOCK_TYPES[0], purpose: "Open the page" }
     const fixed = jobGenerationInput(job, unit, []).instructions
-    for (const notes of [ASSISTANT_DEFAULT_INSTRUCTIONS.pageCreator, undefined]) {
-      const sent = assistantInstructionsForProfile(jobGenerationProfile(job), notes, fixed)
-      expect(sent).toContain(`\n- ${NO_GUESS}\n`)
-      if (notes) expect(sent.indexOf(NO_GUESS)).toBeLessThan(sent.indexOf("Owner style notes"))
-    }
+    expect(fixed).not.toContain(NO_GUESS)
+    expect(PAGE_CREATOR_CONTRACT.mustNot.some((rule) => rule.enforcer === "prompt-only")).toBe(false)
+    expect(assistantInstructionsForProfile(jobGenerationProfile(job), NO_GUESS, fixed)).toContain(NO_GUESS)
     const outline = buildPageOutlineGenerationInput({ systemTemplate: AGENTS["page-creator"].defaultSystemPrompt, userTemplate: "{brief}", language: "French", brief: "A bakery", blockTypes: INSTALLED_BLOCK_TYPES })
-    expect(outline.instructions).toContain(`\n- ${NO_GUESS}\n`)
-    const at = PAGE_CREATOR_CONTRACT.mustNot.findIndex((rule) => rule.text.startsWith("Never invent"))
-    expect(PAGE_CREATOR_CONTRACT.mustNot[at + 1]).toEqual({ text: NO_GUESS, enforcer: "prompt-only" })
+    expect(outline.instructions).not.toContain(NO_GUESS)
   })
 
   test("the required-field rule is plain words and names the offered-block enforcer", () => {

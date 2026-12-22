@@ -91,7 +91,14 @@ export function toFieldShape(
       Array.isArray(block.content) ? stripLinkMarks(block.content) : []
     )
   )
-  const next = canonicalTitleDoc(contract.headingDefaultLevel, content)
+  const level =
+    blocks.length === 1 &&
+    blocks[0]?.type === "heading" &&
+    isRecord(blocks[0].attrs) &&
+    blocks[0].attrs.level === 1
+      ? 1
+      : contract.headingDefaultLevel
+  const next = canonicalTitleDoc(level, content)
   if (
     blocks.length === 1 &&
     blocks[0]?.type === "heading" &&

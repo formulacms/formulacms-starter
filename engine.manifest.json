@@ -1,12 +1,12 @@
 {
   "$comment": "Engine version manifest (plan 023 Phase 4 #1-minimal, ADR-0025). Read by downstream forks (and the future upgrade CLI) to decide what an engine sync requires. Keep in lockstep with convex/lib/versions.ts — lib/engine-manifest.test.ts fails the gates on drift.",
   "name": "formulacms-engine",
-  "engineVersion": "0.5.3",
+  "engineVersion": "0.5.4",
   "schemaVersion": 7,
   "compatibility": {
     "freshInstallBaseline": 7,
     "supportedUpgradeFromSchemaVersions": [],
-    "note": "Schema version 7 removes the retired page-wide publication, migration, membership, entitlement and role tables. Release 0.5.3 supports fresh installs only: the v0.5.2-to-v0.5.3 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.3. The schema version remains 7. Release 0.5.2 supports fresh installs only: the v0.5.1-to-v0.5.2 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.2. The schema version remains 7. Release 0.5.1 supports fresh installs only: the v0.4.0-to-v0.5.1 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.1. Schema version 6 (release 0.4.0) has no upgrade path. Schema version 6 renames stored tables, fields and indexes to block names, for example the blockOccurrence tables, pagePublicationBlockReferences, pageCandidateBlockReferences, the page field blocks and archivedBlockTypes. Release 0.4.0 supports fresh installs only: the v0.3.1-to-v0.4.0 transition is declared unsupported, so start a new site and a new Convex deployment from v0.4.0. Schema version 5 (releases 0.3.0 and 0.3.1) has no upgrade path. Schema version 4 (release 0.2.0) has no upgrade path: the v0.2.0-to-v0.3.0 transition is declared unsupported. Upgrades from schema version 3 or older are unsupported."
+    "note": "Schema version 7 removes the retired page-wide publication, migration, membership, entitlement and role tables. Release 0.5.4 supports fresh installs only: the v0.5.3-to-v0.5.4 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.4. The schema version remains 7. Release 0.5.3 supports fresh installs only: the v0.5.2-to-v0.5.3 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.3. The schema version remains 7. Release 0.5.2 supports fresh installs only: the v0.5.1-to-v0.5.2 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.2. The schema version remains 7. Release 0.5.1 supports fresh installs only: the v0.4.0-to-v0.5.1 transition is declared unsupported, so start a new site and a new Convex deployment from v0.5.1. Schema version 6 (release 0.4.0) has no upgrade path. Schema version 6 renames stored tables, fields and indexes to block names, for example the blockOccurrence tables, pagePublicationBlockReferences, pageCandidateBlockReferences, the page field blocks and archivedBlockTypes. Release 0.4.0 supports fresh installs only: the v0.3.1-to-v0.4.0 transition is declared unsupported, so start a new site and a new Convex deployment from v0.4.0. Schema version 5 (releases 0.3.0 and 0.3.1) has no upgrade path. Schema version 4 (release 0.2.0) has no upgrade path: the v0.2.0-to-v0.3.0 transition is declared unsupported. Upgrades from schema version 3 or older are unsupported."
   },
   "migrations": [
     {
@@ -78,8 +78,8 @@
     },
     {
       "id": "backfillPostEditorialFlags",
-      "status": "completed",
-      "summary": "010 backfilled post editorial flags before the fields were narrowed."
+      "status": "historical-pre-narrow",
+      "summary": "010 backfilled post editorial flags before the fields were narrowed. The post type left mother on 2026-12-02, so the migration was removed."
     },
     {
       "id": "hoistDraftContentToStaging",
@@ -108,6 +108,11 @@
     }
   ],
   "engineOwnedPaths": [
+    ".formulacms/place.json",
+    "engine.manifest.json",
+    "starter.provenance.json",
+    "starter.transitions.json",
+    "starter.selection.json",
     "convex/**",
     "lib/blocks/authoring/**",
     "lib/factories/**",
@@ -121,7 +126,6 @@
     "convex/lib/blocks/authoringState.ts",
     "convex/lib/blocks/body-contract.test.ts",
     "convex/lib/blocks/fields.ts",
-    "convex/lib/blocks/heroWithImage.test.ts",
     "convex/lib/blocks/identity.test.ts",
     "convex/lib/blocks/identity.ts",
     "convex/lib/blocks/kit-adoption.test.ts",
@@ -140,6 +144,7 @@
     "convex/lib/blocks/primitives.ts",
     "convex/lib/blocks/profile.test.ts",
     "convex/lib/blocks/profile.ts",
+    "convex/lib/blocks/publishGate-writers.node.test.ts",
     "convex/lib/blocks/repeating.test.ts",
     "convex/lib/blocks/repeating.ts",
     "convex/lib/blocks/requiredFields.test.ts",
@@ -148,7 +153,6 @@
     "convex/lib/blocks/resolve.ts",
     "convex/lib/blocks/rf2a-identities.test.ts",
     "convex/lib/blocks/sample.ts",
-    "convex/lib/blocks/siteSearch.test.ts",
     "convex/lib/blocks/validate.contract-resolver.test.ts",
     "convex/lib/blocks/validate.opener.test.ts",
     "convex/lib/blocks/validate.ts",
@@ -156,42 +160,39 @@
     "convex/lib/blocks/walk.ts",
     "convex/lib/blocks/write-tier.test.ts"
   ],
-  "ownerOwnedPaths": [
-    "app/globals.css",
-    "lib/blocks/blocks.manifest.json",
-    "convex/lib/blocks/*.ts",
-    "components/blocks/**",
-    "public/**"
-  ],
+  "ownerOwnedPaths": ["site/**", "public/**"],
   "releaseOnlyPaths": ["scripts/starter/**"],
   "$releaseOnlyComment": "Engine-internal release tooling. Overrides engineOwnedPaths (which globs scripts/**): these paths are NEVER distributed to formulacms-starter nor synced to forks — the block ship-list + report command that curate which blocks ship. Their presence is also the engine-vs-starter signal for the /admin/blocks 'Ship to starter' toggle, so shipping them would surface engine-only tooling in a fork.",
-  "$pathsComment": "engineOwnedPaths: expect these to fast-forward from upstream on sync; local edits there are upstream-port candidates (playbook step 10). ownerOwnedPaths: the site owner's own surface (block descriptors and renderers the owner authored, design tokens, assets). On a merge conflict there, keep the owner's version; upstream changes that do not conflict may still merge in silently, so review them. lib/blocks/blocks.manifest.json stays listed here for the admin design-system drift report; on an upgrade its sharedRegistries class wins. The exact convex/lib/blocks/*.ts entries in engineOwnedPaths are engine files inside the owner-owned block folder. releaseOnlyPaths takes precedence over engineOwnedPaths: a path it matches is engine-local and excluded from distribution even when an engineOwnedPaths glob (e.g. scripts/**) also matches it.",
-  "$classesComment": "Upgrade merge classes. When a path matches more than one class, the first match in this order wins: releaseOnlyPaths > sharedRegistries (manifest, then generated files) > pathRules > an exact-path entry in any list > an ownerOwnedPaths glob > an engineOwnedPaths glob > defaultRule. The formulacms release tooling classifies paths in this same order.",
+  "$pathsComment": "The owner folder and recorded assets are kept. Other paths use rule 1 against the shipped hash; public assets are owned by exact record path.",
+  "$classesComment": "First match wins: site/**, generated, recorded asset paths, shared package.json and pnpm-lock.yaml, tool-rewritten files (AGENTS.md and the installer's .formulacms/creation-receipt.json and .formulacms/post-create-baseline.json), then engine under rule 1.",
   "sharedRegistries": [
     {
       "id": "content-types",
       "manifest": "convex/lib/contentTypes/content-types.manifest.json",
+      "childManifest": "site/content-types.manifest.json",
       "generated": [
-        "convex/schema.ts",
-        "convex/lib/contentTypes/index.ts",
-        "convex/lib/contentTypes/inputShapes.ts",
-        "convex/lib/contentTypes/starterSelection.ts",
-        "convex/lib/pages/types.ts",
-        "components/content-types/index.ts"
+        "convex/lib/contentTypes/registry.generated.ts",
+        "convex/lib/pages/pageTypes.generated.ts",
+        "convex/lib/contentTypes/schemaArms.generated.ts",
+        "convex/lib/contentTypes/inputShapes.generated.ts",
+        "convex/lib/contentTypes/starterSelection.generated.ts",
+        "components/content-types/renderers.generated.ts"
       ],
       "regenerate": "pnpm content-types:sync",
       "check": "pnpm content-types:sync --check",
-      "rule": "Keep both sides' entries in the manifest. Never edit the generated files by hand: take either side, then run the regenerate command and confirm the check command passes."
+      "rule": "Keep both sides' entries in the manifest. Never edit the generated files by hand: take either side, run pnpm content-types:sync, then pnpm typecheck and confirm the check command passes."
     },
     {
       "id": "blocks",
       "manifest": "lib/blocks/blocks.manifest.json",
+      "childManifest": "site/blocks.manifest.json",
       "generated": [
         "convex/lib/blocks/index.ts",
         "lib/blocks/builder.ts",
         "components/blocks/block-registry.tsx",
         "components/blocks/block-sim-registry.tsx",
-        "components/blocks/tweak-loc-modules.d.ts"
+        "components/blocks/tweak-loc-modules.d.ts",
+        "components/blocks/block-styles.css"
       ],
       "regenerate": "pnpm blocks:sync",
       "check": "pnpm blocks:sync --check",
@@ -208,12 +209,7 @@
       "id": "pnpm-lock",
       "paths": ["pnpm-lock.yaml"],
       "rule": "Never edit it by hand. Resolve package.json first. Then take the starter's lockfile (git checkout --theirs pnpm-lock.yaml), or leave the conflict markers in, because pnpm removes them. Run pnpm install. Then pnpm install --frozen-lockfile must pass."
-    },
-    {
-      "id": "public-site-and-messages",
-      "paths": ["app/(public)/**", "messages/**"],
-      "rule": "Resolve each conflict on its own. Keep your text and styling, and keep the starter's new keys and fixes. Never take a whole file from one side."
     }
   ],
-  "defaultRule": "Resolve each conflict on its own. Keep your text and styling, and keep the starter's new keys and fixes. Never take a whole file from one side."
+  "defaultRule": "Engine: replace only if absent, a provenance exception, or unchanged from the shipped hash; otherwise keep and list."
 }

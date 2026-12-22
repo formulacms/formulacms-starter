@@ -31,6 +31,14 @@ describe("B77 public href allowlist", () => {
     "/\nevil.example", "\thttps://example.com", "https://example.com/\rcode",
     "ftp://example.com", "https://", "relative/path", "##section", "",
     "#section\n", "#sec\ttion", "#\\section",
+    // Case 1: dot segments resolve to a path starting "//"; a scheme with no "//"
+    // reads as relative on an https page.
+    "/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com",
+    "https:evil.com/x", "HTTPS:evil.com/x", "https:/..//evil.com", "http:/x",
+    // Case 1 guard: a protocol-relative address whose host equals the resolve
+    // base (placeholder-origin collision) is another host in a browser.
+    "//base.invalid/path", "///base.invalid/path", "//BASE.invalid:443/path",
+    "////base.invalid", "//user@base.invalid/x", "//base.invalid?x", "//base.invalid#x",
   ])("refuses %j", (href) => {
     expect(safeHref(href)).toBeNull()
     for (const type of ["internal", "external", "anchor", "placeholder"]) {
@@ -42,6 +50,9 @@ describe("B77 public href allowlist", () => {
     "https://example.com/a?q=1#part", "http://example.com", "HTTPS://example.com",
     "mailto:owner@example.com", "tel:+15555550123", "/", "/about", "/fr/about?q=1#part",
     "#section", "#",
+    // Case 3: well-formed links stay unchanged.
+    "/fr/contact", "/contact", "https://example.com", "mailto:a@b.co",
+    "tel:+15145550123", "/a//b", "/?next=//x", "/a/../b",
   ])("preserves %s", (href) => {
     expect(safeHref(href)).toBe(href)
   })

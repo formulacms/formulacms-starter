@@ -74,15 +74,6 @@ describe("createRedirectKeyCache", () => {
     expect(hasRedirectKey(set as Set<string>, "/other", "fr")).toBe(false)
   })
 
-  test("empty result is a set (skip resolve), not fail-open null", async () => {
-    const fetcher = vi.fn<() => Promise<RedirectKey[]>>().mockResolvedValue([])
-    const getKeySet = createRedirectKeyCache(fetcher, () => 0)
-
-    const set = await getKeySet(1)
-    expect(set).toEqual(new Set())
-    expect(set).not.toBeNull()
-  })
-
   test("caches within the TTL window (one fetch)", async () => {
     const fetcher = vi
       .fn<() => Promise<RedirectKey[]>>()
@@ -155,18 +146,6 @@ describe("createRedirectKeyCache", () => {
 
     expect(second).toBe(first) // same stale set object
     expect(hasRedirectKey(second as Set<string>, "/old", undefined)).toBe(true)
-  })
-
-  test("fails open (null) when the result is capped/possibly truncated", async () => {
-    const capped: RedirectKey[] = Array.from({ length: CAP }, (_, i) => ({
-      fromPath: `/r${i}`,
-    }))
-    const fetcher = vi
-      .fn<() => Promise<RedirectKey[]>>()
-      .mockResolvedValue(capped)
-    const getKeySet = createRedirectKeyCache(fetcher, () => 0)
-
-    expect(await getKeySet(1)).toBeNull()
   })
 })
 

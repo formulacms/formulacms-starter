@@ -206,11 +206,36 @@ function safeMark(handler: MarkRenderer, warn: () => void): MarkRenderer {
   }
 }
 
+/**
+ * Each heading's level, resolved once in document order before React renders.
+ * The renderer hands its node mappings to React as components, which React
+ * may call twice (Strict Mode) or re-render alone, so the resolver's running
+ * clamp cannot live inside them: the preview showed h2, h1 as h4, h3 while
+ * the public page showed h3, h3 (A2 walk 3).
+ */
+function resolveHeadingLevels(
+  content: Node,
+  contract: FieldContract,
+  headingLevels?: ReadonlyMap<number, number>
+): ReadonlyMap<Node, number | null> {
+  const spec = contractSpec(contract)
+  const resolveHeading = createBodyHeadingResolver(headingLevels)
+  const levels = new Map<Node, number | null>()
+  content.descendants((node) => {
+    if (node.type.name !== "heading") return
+    const level = positiveInteger(attrsOf(node.attrs).level)
+    if (level && spec.headingLevels.has(level))
+      levels.set(node, resolveHeading(level, node.textContent))
+  })
+  return levels
+}
+
 function renderMappings(
   contract: FieldContract,
   cached: ContractRenderer,
   warn: () => void,
-  headingLevels?: ReadonlyMap<number, number>
+  headingLevels?: ReadonlyMap<number, number>,
+  resolvedLevels: ReadonlyMap<Node, number | null> = new Map()
 ): {
   nodeMapping: Record<string, NodeRenderer>
   markMapping: Record<string, MarkRenderer>
@@ -239,12 +264,14 @@ function renderMappings(
     ownedNodes.paragraph = ({ children }) => <Fragment>{children}</Fragment>
   }
   if (spec.nodes.has("heading")) {
-    const resolveHeading = createBodyHeadingResolver(headingLevels)
     ownedNodes.heading = ({ node, children }) => {
       const level = positiveInteger(attrsOf(node.attrs).level)
       if (!level || !spec.headingLevels.has(level)) return null
-      const renderedLevel = resolveHeading(level, node.textContent)
-      if (renderedLevel === null) return null
+      // A node the pass did not see keeps its mapped level, never vanishes.
+      const renderedLevel = resolvedLevels.has(node)
+        ? resolvedLevels.get(node)
+        : (headingLevels?.get(level) ?? level)
+      if (renderedLevel === null || renderedLevel === undefined) return null
       return createElement(`h${renderedLevel}`, null, children)
     }
   }
@@ -355,13 +382,16 @@ export function renderStaticRichTextDocument(
     const cached = contractRenderer(contract)
     const normalized = normalizeRenderDocument(document, contract)
     const content = Node.fromJSON(cached.schema, normalized)
+    const headingLevels =
+      options.headingFloor === undefined
+        ? undefined
+        : bodyHeadingLevels(normalized, options.headingFloor)
     const mappings = renderMappings(
       contract,
       cached,
       warn,
-      options.headingFloor === undefined
-        ? undefined
-        : bodyHeadingLevels(normalized, options.headingFloor)
+      headingLevels,
+      resolveHeadingLevels(content, contract, headingLevels)
     )
     return renderToReactElement({
       content,

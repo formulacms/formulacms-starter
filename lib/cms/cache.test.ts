@@ -53,6 +53,39 @@ describe("public language cache boundary", () => {
       )
     ).resolves.toBe("fallback")
   })
+
+  test("strict push builds report the failing read and preserve its cause", async () => {
+    vi.stubEnv("FORMULACMS_PUSH_BUILD", "strict")
+    const failure = new Error("Convex unavailable")
+    await expect(
+      cachedCmsRead(() => Promise.reject(failure), ["cms", "page"], "fallback", [])
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/cms:page.*two steps/),
+      cause: failure,
+    })
+  })
+
+  test("an unset push-build flag preserves development fallback and error behavior", async () => {
+    vi.stubEnv("FORMULACMS_PUSH_BUILD", undefined)
+    vi.stubEnv("NODE_ENV", "development")
+    vi.resetModules()
+    const { cachedCmsRead: read } = await import("./cache")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    try {
+      await expect(
+        read(() => Promise.reject(new Error("offline")), ["cms-config"], "fallback", [])
+      ).resolves.toBe("fallback")
+      expect(warn).toHaveBeenCalledWith(
+        "CMS read failed in development (using fallback): cms-config"
+      )
+      await expect(
+        read(() => Promise.reject(new Error("offline")), ["cms", "page"], "fallback", [])
+      ).rejects.toThrow("CMS read failed in development: cms:page")
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })
 
 for (const mode of ["development", "production"] as const) {

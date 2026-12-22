@@ -1,10 +1,6 @@
 // convex/lib/agents/registry.ts
-// Registry of configurable AI agents — the single source of truth for each
-// agent's defaults (system prompt, user-prompt template, allowed placeholders).
-//
-// The DB only stores *overrides* (convex/schema.ts `agentConfigs`). Anything the
-// operator hasn't customized resolves to the defaults here. These defaults are
-// the shared prompt contract for Production and local Development execution.
+// Fixed system contracts and input placeholders for configurable AI agents.
+// Owner instructions, templates and presets are stored in the database.
 //
 // To add a new configurable agent: add a literal to `AgentId` (and the schema
 // `agentConfigs.agent` union), then add an entry to `AGENTS`.
@@ -40,19 +36,8 @@ export interface AgentDef {
   defaultModel?: string
   /** May reference any of `placeholders`. */
   defaultSystemPrompt: string
-  /** Wraps the user message. `{text}` ⇒ the content being processed. */
-  defaultUserPromptTemplate: string
-  /** Placeholders the user template may use, for UI hints, e.g. "{text}". */
+  /** Input tokens the owner's saved user template must retain. */
   userPlaceholders: string[]
-  /** Content agent only: cold-start brief seeds offered in the Write dialog. */
-  defaultWriteBriefs?: AgentPreset[]
-  /** Content agent only: steering instructions offered in the Refine dialog. */
-  defaultRefinePresets?: AgentPreset[]
-  /** Content agent only: page-level brief seeds offered in the New Page →
-   *  Write with AI wizard (spec-ai-page-generation.md §7.1.1). The operator
-   *  override column lands in Phase 4 of that spec; for now the registry is
-   *  the only source. */
-  defaultPageBriefs?: AgentPreset[]
 }
 
 // Base translator instruction. The conditional slug-formatting rule is NOT part
@@ -76,7 +61,7 @@ Rules:
 - Output ONLY the requested labeled fields. Do not invent extra fields.
 - Do NOT add HTML, links, URLs, image references, quotation marks around the whole value, or commentary. Per-field instructions below say which fields may use light Markdown emphasis (**bold** / *italic*) and which must stay plain.
 - NEVER use em dashes (—), en dashes (–), or hyphens (-) as sentence punctuation, parenthetical breaks, or list bullets. Use commas, periods, semicolons, parentheses, or rewrite the sentence. Hyphens inside genuine compound words ("real-time", "co-founder") are fine.
-- Keep title short (≤ 8 words). Subtitle ≤ 1 sentence. Description / body 2–4 short paragraphs separated by blank lines. Button labels ≤ 4 words.
+- Keep title short (≤ 8 words). Subtitle ≤ 1 sentence. Description / body 2–4 short paragraphs separated by blank lines.
 - All fields must be about the same subject; they belong to one block.`
 
 // The `block-author` + `block-renderer` system prompts moved to
@@ -118,20 +103,12 @@ Rules for the shortcut:
 Allowed intents:
 {intentEnum}`
 
-const HELP_ASSISTANT_USER_TEMPLATE = `Current screen: {route}
-
-Context you may use to answer:
-{context}
-
-Question: {question}`
-
 export const AGENTS: Record<AgentId, AgentDef> = {
   "page-creator": {
     id: "page-creator",
     label: "Page creator",
     description: "Creates one reviewable draft of the chosen content type.",
     defaultSystemPrompt: `${renderAgentContract(PAGE_CREATOR_CONTRACT)}\nWrite in {language} only.`,
-    defaultUserPromptTemplate: "Brief: {brief}",
     userPlaceholders: ["{brief}"],
   },
   translation: {
@@ -141,8 +118,6 @@ export const AGENTS: Record<AgentId, AgentDef> = {
       "Translates page titles, block copy and rich text into a target locale. Used by the editor's Translate actions.",
     defaultModel: "google/gemini-2.5-flash-lite",
     defaultSystemPrompt: TRANSLATION_SYSTEM,
-    // The user message is the text itself today; `{text}` reproduces that exactly.
-    defaultUserPromptTemplate: "{text}",
     userPlaceholders: ["{text}"],
   },
   content: {
@@ -152,100 +127,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
       "Drafts editorial copy (titles, subtitles, descriptions, body, button labels) for a single block in the editor's current locale, from a short brief. Never produces links, images, or styling — humans fill those.",
     defaultModel: "google/gemini-2.5-flash",
     defaultSystemPrompt: CONTENT_SYSTEM,
-    // The user message is the brief. The per-block field list is appended by
-    // contentWriter.ts (it varies by block type and can't be a flat template).
-    defaultUserPromptTemplate: "Brief: {brief}",
     userPlaceholders: ["{brief}"],
-    defaultWriteBriefs: [
-      {
-        label: "Hero for {audience}",
-        body: "Hero for {audience} doing {job to be done}. Reassuring, concrete tone.",
-      },
-      {
-        label: "CTA after a block",
-        body: "CTA after the {block} block. Primary action: {action}. Warm and confident.",
-      },
-      {
-        label: "Explainer in 3 steps",
-        body: "Explainer: how {thing} works in 3 steps. Calm, factual, no hype.",
-      },
-      {
-        label: "Reassurance",
-        body: "Reassurance for visitors worried about {hesitation}. Concrete, not hand-wavy.",
-      },
-      {
-        label: "Comparison without naming names",
-        body: "Comparison: us vs {alternative}, without naming any product. Lead with what changes for the reader.",
-      },
-      {
-        label: "Social proof framing",
-        body: "Social-proof framing for {audience}. Leave a placeholder for the quote, don't invent one.",
-      },
-    ],
-    // Page-level briefs describe a whole page; the New Page → Write with AI
-    // wizard fills its textarea from these. Each seed names its placeholders
-    // in `{curly}` form so the existing first-placeholder-autoselect UI hooks
-    // up unchanged. Operators can override in Phase 4 of the page-gen spec.
-    defaultPageBriefs: [
-      {
-        label: "Landing — product",
-        body: "Landing page for {product}. Audience: {who they are and what they want}. Lead with a clear value proposition; close with a single primary action.",
-      },
-      {
-        label: "Landing — service",
-        body: "Landing page for the {service} we offer. Audience: {who they are}. Highlight outcomes, not features; close with a 'book / inquire' action.",
-      },
-      {
-        label: "About",
-        body: "About page for {organization}. Cover the mission, who we are, and what we believe. No fake stats, no invented founder quotes.",
-      },
-      {
-        label: "Contact",
-        body: "Contact page for {organization}. Brief lead-in, then the channels (email / phone / hours), then a primary action ('send a message' or similar).",
-      },
-      {
-        label: "Service detail",
-        body: "Page describing the {service} in depth. Audience: someone already considering buying. Explain the process in 2 to 3 steps; close with a CTA.",
-      },
-      {
-        label: "Pricing — single tier",
-        body: "Pricing page for {product} with one tier. Audience: {who they are}. Explain what's included and who it's for; close with the purchase action.",
-      },
-      {
-        label: "Case study",
-        body: "Case study about {customer} using {product}. Tell it as a short narrative: situation, what we did, what changed. Leave a placeholder for quotes; never invent one.",
-      },
-      {
-        label: "Coming soon",
-        body: "Coming-soon page for {product}. One-line promise, one paragraph of context, one primary action (waitlist signup, notify-me, etc.).",
-      },
-    ],
-    defaultRefinePresets: [
-      {
-        label: "Tighten",
-        body: "Cut filler. Keep every concrete claim. Aim for ~25% shorter.",
-      },
-      {
-        label: "Plainer language",
-        body: "Rewrite at a grade-8 reading level. Replace jargon with everyday words. Keep meaning intact.",
-      },
-      {
-        label: "Warmer / more human",
-        body: "Rewrite in a warm, conversational tone, like you're talking to one person, not a crowd.",
-      },
-      {
-        label: "More confident",
-        body: "Remove hedging ('we believe', 'might', 'can help'). State things directly.",
-      },
-      {
-        label: "Active voice, second person",
-        body: "Rewrite in active voice, addressing the reader as 'you'.",
-      },
-      {
-        label: "Benefit-led, not feature-led",
-        body: "Lead with what the reader gets, not what we built. Keep the same facts.",
-      },
-    ],
   },
   "help-assistant": {
     id: "help-assistant",
@@ -254,7 +136,6 @@ export const AGENTS: Record<AgentId, AgentDef> = {
       "Answers editors' how-do-I questions about using the CMS, grounded on the in-app help corpus and the live block catalog. Explains; never changes content.",
     defaultModel: "google/gemini-2.5-flash",
     defaultSystemPrompt: HELP_ASSISTANT_SYSTEM,
-    defaultUserPromptTemplate: HELP_ASSISTANT_USER_TEMPLATE,
     userPlaceholders: ["{question}", "{context}", "{route}"],
   },
 }
@@ -305,20 +186,7 @@ export function buildTranslationSystemPrompt(
     : base
 }
 
-/** The placeholders an agent's default user template actually interpolates —
- *  i.e. the ones that carry the model's input. They are load-bearing: because
- *  `renderTemplate` leaves unknown tokens intact, a template that drops
- *  `{specJson}` sends the model the literal string "{specJson}" instead of the
- *  spec, and the agent degrades silently. `updateAgent` rejects an override that
- *  loses any of them. Derived from the default template rather than from
- *  `userPlaceholders`, which also lists optional ones. */
+/** Input tokens are fixed metadata, independent of the offered template. */
 export function requiredUserPlaceholders(def: AgentDef): string[] {
-  return [
-    ...new Set(
-      // Braced form ("{text}"), matching the `userPlaceholders` convention — so
-      // the two lists are directly comparable and the UI can subtract one from
-      // the other instead of listing the same token twice.
-      [...def.defaultUserPromptTemplate.matchAll(/\{\w+\}/g)].map((m) => m[0])
-    ),
-  ]
+  return [...def.userPlaceholders]
 }

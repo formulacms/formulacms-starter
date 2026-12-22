@@ -29,11 +29,11 @@ const cases = [
 const locales = ["en", "fr"] as const
 type HeadingPageType = Extract<
   BlockBodyRendererProps["page"]["pageType"],
-  "page" | "landing-page" | "post" | "author"
+  "page"
 >
 const types = CONTENT_TYPES.filter(
   (type): type is HeadingPageType =>
-    ["page", "landing-page", "post", "author"].includes(type)
+    ["page"].includes(type)
 )
 function heading(locale: string) {
   return JSON.stringify({
@@ -67,7 +67,7 @@ function input(
   scenario: (typeof cases)[number]
 ): BlockBodyRendererProps {
   const hero = openerType ? { ...createSampleBlock(openerType), id: "opener" } : undefined
-  const section = { ...createSampleBlock("rich-text-body"), id: "body" }
+  const section = { ...createSampleBlock("rich-text"), id: "body" }
   const blocks: Block[] =
     !hero
       ? scenario === "empty body" ? [] : [{ ...section, enabled: scenario !== "all blocks disabled" }]
@@ -91,13 +91,10 @@ function input(
     updatedAt: 0,
     content: { [locale]: content },
   }
-  const page: BlockBodyRendererProps["page"] = type === "author"
-    ? { ...common, pageType: type, name: locale === "fr" ? "Camille Martin" : "Alex Smith", socials: [] }
-    : type === "post"
-      ? { ...common, pageType: type, featured: false, promoteToFront: false }
-      : type === "page"
-        ? { ...common, pageType: "page" }
-        : { ...common, pageType: type }
+  const page: BlockBodyRendererProps["page"] =
+    type === "page"
+      ? { ...common, pageType: "page" }
+      : { ...common, pageType: type }
   return {
     page,
     content,
@@ -105,7 +102,6 @@ function input(
     locale,
     renderLocale: locale,
     defaultLocale: "en",
-    bylines: [],
     ctx: {
       locale,
       defaultLocale: "en",
@@ -133,21 +129,14 @@ function check(
   const doc = dom(html)
   const headings = doc.querySelectorAll("h1")
   expect(headings).toHaveLength(1)
-  const expected =
-    type === "author"
-      ? props.locale === "fr"
-        ? "Camille Martin"
-        : "Alex Smith"
-      : readPageHeading({
-          heading:
-            "heading" in props.content ? props.content.heading : undefined,
-        })
+  const expected = readPageHeading({
+    heading: "heading" in props.content ? props.content.heading : undefined,
+  })
   expect(headings[0].textContent).toBe(expected)
   expect(headings[0].classList.contains("sr-only")).toBe(false)
-  if (type !== "author")
-    expect(headings[0].querySelector("s")?.textContent).toBe(
-      props.locale === "fr" ? "commence ici" : "starts here"
-    )
+  expect(headings[0].querySelector("s")?.textContent).toBe(
+    props.locale === "fr" ? "commence ici" : "starts here"
+  )
   expect(headings[0].querySelector("a")).toBeNull()
 }
 describe.each(types)("one page-owned h1: %s", (type) => {

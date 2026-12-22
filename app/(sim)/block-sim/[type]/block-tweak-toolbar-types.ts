@@ -38,6 +38,8 @@ export type ToolbarSpacingAxis =
   | "mx"
   | "my"
   | "gap"
+  | "gap-x"
+  | "gap-y"
 
 /** Typography properties the inspector exposes; each moves the element's role
  *  token site-wide. */
@@ -64,7 +66,10 @@ export interface ToolbarMetrics {
   size: { width: number; height: number }
   padding: { top: string; right: string; bottom: string; left: string }
   margin: { top: string; right: string; bottom: string; left: string }
+  autoMargins?: string[]
   gap: string
+  columnGap?: string
+  rowGap?: string
   fontSize: string
   lineHeight: string
   letterSpacing?: string
@@ -107,6 +112,10 @@ export function metricForAxis(
       return metrics.margin.top
     case "mx":
       return metrics.margin.left
+    case "gap-x":
+      return metrics.columnGap ?? metrics.gap
+    case "gap-y":
+      return metrics.rowGap ?? metrics.gap
     case "gap":
       return metrics.gap
   }
@@ -117,7 +126,7 @@ export function metricForAxis(
 export interface ToolbarCapabilities {
   /** className spacing edits available (false for list items / dynamic cn()). */
   spacing: boolean
-  gap?: boolean
+  gapAxes?: ("gap-x" | "gap-y")[]
   /** typography token edits available (a `text-<role>` was identified). */
   typography: boolean
   /** the role for typography edits, e.g. `"display"`; `null` when unknown. */
@@ -135,6 +144,7 @@ export interface ToolbarCapabilities {
 /** Result of the last apply attempt, surfaced inline so the designer sees the
  *  clean change (or the gate error) without leaving the canvas. */
 export interface ToolbarStatus {
+  source?: "reapply"
   kind: "applied" | "error"
   message: string
 }

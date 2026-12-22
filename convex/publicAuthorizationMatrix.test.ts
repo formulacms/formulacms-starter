@@ -4,7 +4,6 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import schema from "./schema"
-import { isActiveContentType } from "./lib/contentTypes"
 import { coreRows } from "../test-utils/authorization-matrix/core"
 import { coreLanguageRows } from "../test-utils/authorization-matrix/core_language"
 import { coreMultilingualRows } from "../test-utils/authorization-matrix/core_multilingual"
@@ -26,7 +25,7 @@ import type {
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
-  return testPresentationReaders(actual, "hero-with-image")
+  return testPresentationReaders(actual, "hero")
 })
 
 vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
@@ -34,7 +33,7 @@ vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
   return {
     ...actual,
     hasOwnedBlockPresentationRenderer: (type: string, id: string) =>
-      (type === "hero-with-image" && id === "centered") ||
+      (type === "hero" && id === "centered") ||
       actual.hasOwnedBlockPresentationRenderer(type, id),
   }
 })
@@ -195,11 +194,8 @@ describe("public Convex authorization matrix", () => {
       "cms/blocks:setPresentationArchived",
       "cms/blocks:getBlockAuthoringState",
     ].includes(row.name)
-    const profile = blockProfile(needsHero ? ["hero-with-image"] : [])
-    test(row.name, {
-      ...profile,
-      skip: profile.skip || (row.name === "cms/pages:getPublicByline" && !isActiveContentType("author")),
-    }, async () => {
+    const profile = blockProfile(needsHero ? ["hero"] : [])
+    test(row.name, profile, async () => {
       await row.run(testModules)
     })
   }

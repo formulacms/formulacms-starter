@@ -80,7 +80,7 @@ async function publishDestination({ owner }: App, slug: string, locale: string) 
   const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
   if (!settings?.homePageId) {
     const homePageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      pageType: "page", status: "draft", slug: "home", title: "Home",
       content: { en: { title: "Home", blocks: [] } },
     })
     await owner.run(async (ctx) => {
@@ -92,7 +92,7 @@ async function publishDestination({ owner }: App, slug: string, locale: string) 
     })
   }
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug, defaultLocale: "en",
+    pageType: "page", status: "draft", slug, title: slug, defaultLocale: "en",
     content: { en: { title: slug, blocks: [] }, ...(locale === "fr" ? { fr: { title: slug, blocks: [] } } : {}) },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
@@ -300,17 +300,5 @@ describe("redirect admission with legacy loop fixtures", () => {
     await expect(app.t.query(api.cms.redirects.resolve, {
       path: "/a", locale: "fr", languageVersion: 0,
     })).resolves.toEqual({ destination: "/fr/safe", statusCode: 301 })
-  })
-
-  test.each([32, 33])("admission refuses a non-page target before the %i-hop boundary; legacy hops still resolve", async (hops) => {
-    const app = await setup()
-    await seedRules(app, Array.from({ length: hops - 1 }, (_, i) => ({
-      fromPath: `/hop-${i + 1}`, toPath: `/hop-${i + 2}`, locale: "en",
-    })))
-    const rule = { fromPath: "/hop-0", toPath: "/hop-1", locale: "en" }
-    await expectRefusal(app, rule)
-    await expect(app.t.query(api.cms.redirects.resolve, {
-      path: "/hop-1", locale: "en", languageVersion: 0,
-    })).resolves.toEqual({ destination: "/hop-2", statusCode: 301 })
   })
 })

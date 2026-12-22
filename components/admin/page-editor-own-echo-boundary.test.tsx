@@ -120,7 +120,7 @@ vi.mock(
   }
 )
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
   useConvex: () => mocks.convex,
@@ -141,7 +141,7 @@ vi.mock("convex/react", () => ({
     mocks.queryNames.push(name)
     if (name === "cms/blocks:getPresentationCatalog") return boundary.catalog
     if (name === "cms/pages:getForEdit")
-      return { page: { pageType: "landing-page" } }
+      return { page: { pageType: "page" } }
     if (name === "cms/publication:listSnapshotHistory")
       return [
         {
@@ -168,6 +168,9 @@ vi.mock("convex/react", () => ({
     }
     if (name === "cms/pages:listActiveEditors") return []
     if (name === "cms/pages:getPageEditorLock") return { status: "available" }
+    // S-10 hides the contact heading for unknown/off modules. This fixture
+    // exercises accepted edits, so supply the real Form-on rendering state.
+    if (name === "cms/modules:publicBlockAvailability") return { form: true }
     return undefined
   },
   useQueries: (queries: Record<string, { query: unknown; args: unknown }>) => {
@@ -242,7 +245,6 @@ function page(): Page {
     createdAt: 100,
     updatedAt: 100,
     content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -517,23 +519,18 @@ async function setupBoundary(locale: "en" | "fr") {
   const blocks = [
     {
       id: "hero",
-      type: "features-icon-grid",
+      type: "contact-form",
       enabled: true,
       primary: {
-        eyebrow: "Agency",
+
         heading: titleDoc(initial),
-        body: JSON.stringify({
-          type: "doc",
-          content: [
-            { type: "paragraph", content: [{ type: "text", text: "Copy" }] },
-          ],
-        }),
+
       },
-      items: [],
+
     },
   ] as Block[]
   const fixture = page()
-  fixture.pageType = "landing-page"
+  fixture.pageType = "page"
   fixture.content = {
     en: { title: "About", blocks },
     fr: { title: "About", blocks },
@@ -586,7 +583,7 @@ async function setupBoundary(locale: "en" | "fr") {
   const runtime = render(
     <LivePreviewFrameRuntime
       identity={identity}
-      page={{ pageType: "landing-page" } as never}
+      page={{ pageType: "page" } as never}
       config={{
         defaultLocale: "en",
         enabledLocales: ["en", "fr"],
@@ -722,7 +719,7 @@ function assertComplete(
   expect(frame.parent.container.querySelector('[role="alert"]')).toBeNull()
 }
 test.each(["en", "fr"] as const)(
-  "R accepted B before TipTap C retains every character (%s)", blockProfile(["features-icon-grid"]),
+  "R accepted B before TipTap C retains every character (%s)", blockProfile(["contact-form"]),
   async (locale) => {
     const frame = await setupBoundary(locale)
     let triggered = false
@@ -740,7 +737,7 @@ test.each(["en", "fr"] as const)(
   }
 )
 test.each(["en", "fr"] as const)(
-  "W child layout C then real passive B preserves next TipTap D (%s)", blockProfile(["features-icon-grid"]),
+  "W child layout C then real passive B preserves next TipTap D (%s)", blockProfile(["contact-form"]),
   async (locale) => {
     const frame = await setupBoundary(locale)
     let layoutTriggered = false

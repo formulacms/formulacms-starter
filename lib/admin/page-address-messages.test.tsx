@@ -15,7 +15,7 @@ const check: PageAddressCheck = {
   path: "/contact",
   holder: {
     pageId: "holder" as Id<"pages">,
-    pageType: "post",
+    pageType: "event",
     title: "Contact",
   },
 }
@@ -27,7 +27,7 @@ function messages(locale: "en" | "fr") {
     locale,
     "en",
     (type) =>
-      type === "post" ? (locale === "en" ? "Post" : "Article") : "Page"
+      type === "event" ? (locale === "en" ? "Event" : "ÃvÃ©nement") : "Page"
   )
 }
 describe("approved address copy", () => {
@@ -36,10 +36,10 @@ describe("approved address copy", () => {
     (locale) => {
       const m = messages(locale)
       expect(m.field(check, "page")).toContain(
-        locale === "en" ? "“Contact” (Post)" : "« Contact » (Article)"
+        locale === "en" ? "“Contact” (Event)" : "« Contact » (ÃvÃ©nement)"
       )
-      expect(m.field(check, "post")).not.toContain(
-        locale === "en" ? "(Post)" : "(Article)"
+      expect(m.field(check, "event")).not.toContain(
+        locale === "en" ? "(Event)" : "(ÃvÃ©nement)"
       )
       expect(m.field({ ...check, kind: "free" }, "page")).toBeNull()
       expect(m.field({ ...check, kind: "archived" }, "page")).toContain(
@@ -142,9 +142,11 @@ describe("approved address copy", () => {
       check,
     })
     expect(m.publish(child, "generic", "page", false)).toBe("generic")
-    expect(m.publish(child, "generic", "page", true)).toContain(
-      "“Products” can’t be published"
+    expect(m.publish(child, "generic", "page", true)).toBe(
+      "Cannot publish: /contact is already used by Contact. Choose another URL identifier or parent page."
     )
+    expect(m.publish(new ConvexError({ code: "PAGE_DESCENDANT_MOVE_LIMIT", locale: "en", count: 101 }), "generic"))
+      .toBe("101 child pages would move in English. You can move up to 100 at a time. Move some child pages under another parent first, then publish again.")
     expect(m.publish(new Error("unrelated"), "generic")).toBe("generic")
   })
 })
@@ -158,7 +160,7 @@ test("R5 appends a type only to the holder when restored and holder titles match
     "page"
   )
   expect(result[0]).toContain("“Contact” restored as")
-  expect(result[0]).toContain("used by “Contact” (Post).")
+  expect(result[0]).toContain("used by “Contact” (Event).")
 })
 
 // A restored language that keeps its Published Snapshot says "still published"
@@ -167,15 +169,15 @@ test("R5 appends a type only to the holder when restored and holder titles match
 test.each([
   [
     "en",
-    "“A” restored, still published in English. Its draft now uses /contact-2. /contact is now used by “Contact” (Post).",
-    "“A” restored, still archived. Its draft now uses /contact-2. /contact is now used by “Contact” (Post).",
-    "“A” restored as /contact-2, unpublished in English. /contact is now used by “Contact” (Post).",
+    "“A” restored, still published in English. Its draft now uses /contact-2. /contact is now used by “Contact” (Event).",
+    "“A” restored, still archived. Its draft now uses /contact-2. /contact is now used by “Contact” (Event).",
+    "“A” restored as /contact-2, unpublished in English. /contact is now used by “Contact” (Event).",
   ],
   [
     "fr",
-    "« A » restauré, toujours publié en anglais. Son brouillon utilise désormais l’adresse /contact-2. L’adresse /contact est maintenant utilisée par « Contact » (Article).",
-    "« A » restauré, toujours archivé. Son brouillon utilise désormais l’adresse /contact-2. L’adresse /contact est maintenant utilisée par « Contact » (Article).",
-    "« A » restauré à l’adresse /contact-2, non publié en anglais. L’adresse /contact est maintenant utilisée par « Contact » (Article).",
+    "« A » restauré, toujours publié en anglais. Son brouillon utilise désormais l’adresse /contact-2. L’adresse /contact est maintenant utilisée par « Contact » (ÃvÃ©nement).",
+    "« A » restauré, toujours archivé. Son brouillon utilise désormais l’adresse /contact-2. L’adresse /contact est maintenant utilisée par « Contact » (ÃvÃ©nement).",
+    "« A » restauré à l’adresse /contact-2, non publié en anglais. L’adresse /contact est maintenant utilisée par « Contact » (ÃvÃ©nement).",
   ],
 ] as const)(
   "%s: S5k when kept published, S5a when kept archived, S5 otherwise",
@@ -257,7 +259,7 @@ describe.each(["en", "fr"] as const)(
             languageNameLower: "français",
             languageAdjective: "française",
           }
-    const suffix = admin === "en" ? " (Post)" : " (Article)"
+    const suffix = admin === "en" ? " (Event)" : " (ÃvÃ©nement)"
     const former = { ...check, kind: "historical" as const, canRedirect: false }
     const entry: AddressEntry = { locale: "en", changed: true, check }
 
@@ -270,7 +272,7 @@ describe.each(["en", "fr"] as const)(
           (title) => title + suffix
         )
         if (id === "S1g") {
-          expect(m.field(former, "post")).toBe(text)
+          expect(m.field(former, "event")).toBe(text)
           expect(m.field(former, "page")).toBe(withType)
         } else
           for (const editor of [true, false]) {
@@ -279,7 +281,7 @@ describe.each(["en", "fr"] as const)(
               code: "PAGE_ADDRESS_HISTORICAL",
               source: "publish",
             })
-            expect(m.publish(error, "generic", "post", editor)).toBe(text)
+            expect(m.publish(error, "generic", "event", editor)).toBe(text)
             expect(m.publish(error, "generic", "page", editor)).toBe(withType)
           }
       }
@@ -298,7 +300,7 @@ describe.each(["en", "fr"] as const)(
           path: other ? "/fr/contact" : "/contact",
           title: "Contact",
         })
-        expect(m.parent(e, "en", "post")).toBe(text)
+        expect(m.parent(e, "en", "event")).toBe(text)
         expect(m.parent(e, "en", "page")).toBe(
           text.replace(
             admin === "en" ? "“Contact”" : "« Contact »",

@@ -3,7 +3,7 @@
 import { adminFieldMetadata } from "@/lib/i18n/admin-metadata"
 
 import { Check, Pin, Star } from "lucide-react"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import {
   FieldsEditor,
   FieldLocaleActions,
@@ -195,6 +195,7 @@ function SharedFieldsToolbar({
 }) {
   const t = useTranslations("editor.contentFields")
   const tMetadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   const entries = Object.entries(fields) as [string, Primitive][]
   const chips = entries.filter(([, def]) => isTextChip(def))
   const pills = entries.filter(([, def]) => isBooleanPill(def))
@@ -220,8 +221,8 @@ function SharedFieldsToolbar({
           {chips.map(([key, def]) => (
             <TextFieldChip
               key={key}
-              label={adminFieldMetadata(def, key, tMetadata).label}
-              def={adminFieldMetadata(def, key, tMetadata).def}
+              label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
+              def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
               value={values[key]}
               sourceValue={sourceValueFor(sourceValues, key)}
               translate={translate}
@@ -234,8 +235,8 @@ function SharedFieldsToolbar({
             <BooleanPill
               key={key}
               fieldKey={key}
-              label={adminFieldMetadata(def, key, tMetadata).label}
-              def={adminFieldMetadata(def, key, tMetadata).def}
+              label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
+              def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
               value={values[key]}
               onChange={(v) => set(key, v)}
             />

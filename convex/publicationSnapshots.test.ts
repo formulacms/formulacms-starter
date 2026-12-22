@@ -15,7 +15,6 @@ import {
   serializeLocalePublicationCandidate,
   digestLocalePublicationCandidate,
 } from "./lib/publishing/localeCandidate"
-import { isActiveContentType } from "./lib/contentTypes"
 
 const canonicalBody = (text: string) =>
   JSON.stringify({
@@ -29,13 +28,6 @@ const canonicalBody = (text: string) =>
   })
 
 const modules = import.meta.glob("./**/*.ts")
-const postAndAuthorActive =
-  isActiveContentType("post") && isActiveContentType("author")
-// `test.runIf` would lose to the block profile's own `skip: false` option.
-const withPostAndAuthor = (profile: ReturnType<typeof blockProfile>) => ({
-  ...profile,
-  skip: profile.skip || !postAndAuthorActive,
-})
 const OWNER = {
   subject: "f08a-owner",
   tokenIdentifier: "f08a-owner",
@@ -68,14 +60,14 @@ async function installSnapshotFixture(
 ) {
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "snapshot-page",
     title: "Legacy mutable title",
@@ -85,13 +77,14 @@ async function installSnapshotFixture(
         blocks: [
           {
             id: "snapshot-hero",
-            type: "hero-agency",
+            type: "hero",
             enabled: true,
             primary: {
+              ...createSampleBlock("hero").primary,
               eyebrow: "Snapshot",
               description: canonicalBody("Immutable"),
             },
-            items: createSampleBlock("hero-agency").items,
+            items: createSampleBlock("hero").items,
           },
         ],
       },
@@ -128,7 +121,44 @@ async function publicationState(
 }
 
 describe("F08a Published Snapshots", () => {
-  test("publishes only the addressed locale and public reads ignore later mutable Page changes", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("D1a saves Mail left in EN and FR drafts and publishes each locale independently", blockProfile(["hero"]), async () => {
+    const t = app(), owner = t.withIdentity(OWNER)
+    const pageId = await installSnapshotFixture(t, owner)
+    const block = createSampleBlock("hero")
+    block.items = [{ ...block.items[0]!, icon: "Mail", iconPlacement: "left", withIcon: true }]
+    const draftFor = (locale: string) => t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", locale)).unique())
+    for (const locale of ["en", "fr"]) {
+      await owner.mutation(api.cms.publication.saveLocaleDraft, {
+        pageId, locale, slug: "snapshot-page", expectedDraftGeneration: 1,
+        expectedLifecycleGeneration: 1,
+        draft: { pageType: "page", localized: { title: locale }, blocks: [block] },
+      })
+      const draft = (await draftFor(locale))!
+      expect("blocks" in draft.content && draft.content.blocks?.[0]).toMatchObject({
+        items: [{ icon: "Mail", iconPlacement: "left", withIcon: true }],
+      })
+    }
+    const frBefore = await draftFor("fr")
+    const published = []
+    for (const locale of ["en", "fr"]) {
+      const result = await owner.mutation(api.cms.publication.publishLocale, {
+        pageId, locale, expectedDraftGeneration: 2, expectedSharedDraftGeneration: 1,
+        expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+      })
+      const candidate = (await t.run((ctx) => ctx.db.get("pageLocalePublicationCandidates", result.candidateId)))!
+      const snapshot = (await t.run((ctx) => ctx.db.get("pagePublishedSnapshots", result.snapshotId)))!
+      expect(snapshot.candidateDigest).toBe(candidate.digest)
+      expect(JSON.parse(candidate.payloadJson).localized.content.blocks[0].items[0])
+        .toMatchObject({ icon: "Mail", iconPlacement: "left", withIcon: true })
+      if (locale === "en") expect(await draftFor("fr")).toEqual(frBefore)
+      published.push({ result, candidate, snapshot })
+    }
+    const en = published[0]!
+    expect(await t.run((ctx) => ctx.db.get("pageLocalePublicationCandidates", en.result.candidateId))).toEqual(en.candidate)
+    expect(await t.run((ctx) => ctx.db.get("pagePublishedSnapshots", en.result.snapshotId))).toEqual(en.snapshot)
+  })
+  test("publishes only the addressed locale and public reads ignore later mutable Page changes", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -165,7 +195,7 @@ describe("F08a Published Snapshots", () => {
       expect.objectContaining({
         pageId,
         locale: "en",
-        blockType: "hero-agency",
+        blockType: "hero",
         count: 1,
       }),
     ])
@@ -184,7 +214,7 @@ describe("F08a Published Snapshots", () => {
       expect.objectContaining({
         pageId,
         locale: "en",
-        blockType: "hero-agency",
+        blockType: "hero",
         count: 1,
       }),
     ])
@@ -262,7 +292,7 @@ describe("F08a Published Snapshots", () => {
     ).toEqual({
       [pageId]: {
         pageId,
-        pageType: "landing-page",
+        pageType: "page",
         title: "English v1",
         href: "/snapshot-page",
       },
@@ -293,7 +323,7 @@ describe("F08a Published Snapshots", () => {
     )
   })
 
-  test("republish creates a new immutable generation, then withdrawal clears only that locale pointer", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("republish creates a new immutable generation, then withdrawal clears only that locale pointer", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -322,7 +352,7 @@ describe("F08a Published Snapshots", () => {
       await ctx.db.insert("pageLocaleDrafts", {
         pageId,
         locale: "en",
-        pageType: "landing-page",
+        pageType: "page",
         generation: 2,
         slug: "snapshot-page-v2",
         content: { title: "English v2", blocks: [] },
@@ -376,7 +406,7 @@ describe("F08a Published Snapshots", () => {
       snapshotId: second.snapshotId,
       publicGeneration: 2,
       destinationPath: "/snapshot-page-v2",
-      statusCode: 307,
+      statusCode: 308,
     })
 
     await owner.mutation(api.cms.publication.withdrawLocale, {
@@ -432,12 +462,12 @@ describe("F08a Published Snapshots", () => {
     })
   })
 
-  test("a child captures its selected same-locale ancestry and ignores later legacy parent changes", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("a child captures its selected same-locale ancestry and ignores later legacy parent changes", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const childId = await installSnapshotFixture(t, owner)
     const parentId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "parent",
       title: "Parent",
@@ -535,7 +565,7 @@ describe("F08a Published Snapshots", () => {
     ])
   })
 
-  test("public readers fail closed on candidate, release, pointer, or lifecycle linkage drift", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("public readers fail closed on candidate, release, pointer, or lifecycle linkage drift", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -629,7 +659,7 @@ describe("F08a Published Snapshots", () => {
     ).toBeNull()
   })
 
-  test("current readers require the retained Page identity and exact Page type", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("current readers require the retained Page identity", blockProfile(["hero", "contact-form"]), async () => {
     const missingPageApp = app()
     const missingPageOwner = missingPageApp.withIdentity(OWNER)
     const missingPageId = await installSnapshotFixture(
@@ -653,35 +683,9 @@ describe("F08a Published Snapshots", () => {
         locale: "en",
       })
     ).toBeNull()
-
-    const wrongTypeApp = app()
-    const wrongTypeOwner = wrongTypeApp.withIdentity(OWNER)
-    const wrongTypePageId = await installSnapshotFixture(
-      wrongTypeApp,
-      wrongTypeOwner
-    )
-    await wrongTypeOwner.mutation(api.cms.publication.publishLocale, {
-      pageId: wrongTypePageId,
-      locale: "en",
-      expectedDraftGeneration: 1,
-      expectedSharedDraftGeneration: 1,
-      expectedPublicGeneration: 0,
-      expectedLifecycleGeneration: 1,
-      expectedReleaseGeneration: 0,
-    })
-    await wrongTypeApp.run((ctx) =>
-      ctx.db.patch("pages", wrongTypePageId, { pageType: "page" } as never)
-    )
-    expect(
-      await wrongTypeApp.query(api.cms.pages.getPublicPageById, {
-        languageVersion: 0,
-        id: wrongTypePageId,
-        locale: "en",
-      })
-    ).toBeNull()
   })
 
-  test("current readers enforce the next generation and accept valid candidate release history", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("current readers enforce the next generation and accept valid candidate release history", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -774,7 +778,7 @@ describe("F08a Published Snapshots", () => {
     ).toBe("English v1")
   })
 
-  test("menu, redirect, and public settings consumers stay on the selected locale snapshot", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("menu, redirect, and public settings consumers stay on the selected locale snapshot", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -843,7 +847,7 @@ describe("F08a Published Snapshots", () => {
     ).toEqual({ destination: "/snapshot-page", statusCode: 301 })
   })
 
-  test("private preview is owner-bound and reports its authenticated locale fallback", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("private preview is owner-bound and reports its authenticated locale fallback", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -1009,29 +1013,31 @@ describe("historical Published Snapshot restoration", () => {
       expectedDraftGeneration: 1,
       expectedLifecycleGeneration: 1,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Historical", metaTitle: "Old SEO" },
         blocks: [
           {
             id: "one",
-            type: "hero-agency",
+            type: "hero",
             enabled: true,
             primary: {
+              ...createSampleBlock("hero").primary,
               eyebrow: "First",
               description: canonicalBody("First body"),
             },
-            items: createSampleBlock("hero-agency").items,
+            items: createSampleBlock("hero").items,
           },
           {
             id: "two",
-            type: "features-icon-grid",
+            type: "contact-form",
             enabled: false,
             primary: {
-              eyebrow: "Second",
+
+              ...createSampleBlock("contact-form").primary,
               heading: JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Second title" }] }] }),
-              body: canonicalBody("Second body"),
+
             },
-            items: [],
+
           },
         ],
       },
@@ -1072,7 +1078,7 @@ describe("historical Published Snapshot restoration", () => {
       return Promise.all(tables.map((table) => ctx.db.query(table).collect()))
     })
   }
-  test("keeps media immutable through draft Save, stale publish refusal, historical restore and explicit republish", blockProfile(["hero-agency", "features-icon-grid", "hero-with-image"]), async () => {
+  test("keeps media immutable through draft Save, stale publish refusal, historical restore and explicit republish", blockProfile(["hero", "contact-form"]), async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const pageId = await installSnapshotFixture(t, owner)
@@ -1102,12 +1108,12 @@ describe("historical Published Snapshot restoration", () => {
           slug: "snapshot-page",
           expectedGeneration,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Delivery" },
             blocks: [
               {
                 id: "delivery-hero",
-                type: "hero-with-image",
+                type: "hero",
                 enabled: true,
                 primary: {
                   eyebrow: "Delivery",
@@ -1116,7 +1122,7 @@ describe("historical Published Snapshot restoration", () => {
                   description: canonicalBody("Literal <media> & content"),
                   image,
                 },
-                items: createSampleBlock("hero-with-image").items,
+                items: createSampleBlock("hero").items,
               },
             ],
           },
@@ -1225,7 +1231,7 @@ describe("historical Published Snapshot restoration", () => {
       state: await publicationState(t, pageId, "fr"),
     }).toEqual(peer)
   })
-  test("restores both complete drafts and occurrence identities while public/history/FR stay unchanged until explicit publish", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("restores both complete drafts and occurrence identities while public/history/FR stay unchanged until explicit publish", blockProfile(["hero", "contact-form"]), async () => {
     const { t, owner, pageId, old, args } = await fixture()
     await owner.mutation(api.cms.publication.saveSharedDraft, {
       pageId,
@@ -1305,7 +1311,7 @@ describe("historical Published Snapshot restoration", () => {
     "expectedLifecycleGeneration",
     "expectedPublicGeneration",
     "expectedReleaseGeneration",
-  ] as const)("refuses stale %s without any partial state", blockProfile(["hero-agency", "features-icon-grid"]), async (key) => {
+  ] as const)("refuses stale %s without any partial state", blockProfile(["hero", "contact-form"]), async (key) => {
     const { t, owner, args } = await fixture()
     const before = await persisted(t)
     await expect(
@@ -1325,7 +1331,7 @@ describe("historical Published Snapshot restoration", () => {
       "SITE_LANGUAGE_AUTHORITY_INVALID",
     ],
   ] as const)(
-    "refuses %s without changing drafts, public state or history", blockProfile(["hero-agency", "features-icon-grid"]),
+    "refuses %s without changing drafts, public state or history", blockProfile(["hero", "contact-form"]),
     async (_name, defaultLocale, enabledLocales, error) => {
       const { t, owner, args } = await fixture()
       await t.run(async (ctx) => {
@@ -1342,7 +1348,7 @@ describe("historical Published Snapshot restoration", () => {
       expect(await persisted(t)).toEqual(before)
     }
   )
-  test("refuses non-owner, wrong locale and archived-Type new usage without changing history or drafts", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("refuses non-owner, wrong locale and archived-Type new usage without changing history or drafts", blockProfile(["hero", "contact-form"]), async () => {
     const { t, owner, args, pageId } = await fixture()
     await expect(
       t
@@ -1366,7 +1372,7 @@ describe("historical Published Snapshot restoration", () => {
       expectedDraftGeneration: args.expectedDraftGeneration,
       expectedLifecycleGeneration: args.expectedLifecycleGeneration,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Removed" },
         blocks: [],
       },
@@ -1375,14 +1381,14 @@ describe("historical Published Snapshot restoration", () => {
     const before = await persisted(t)
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").first())!
-      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: ["hero-agency"] })
+      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: ["hero"] })
     })
     await expect(
       owner.mutation(api.cms.publication.restoreSnapshotAsDraft, removalArgs)
     ).rejects.toThrow(/Archived Block Type/)
     expect(await persisted(t)).toEqual(before)
   })
-  test("mixed supported/absent-Type history remains inspectable and whole restore refuses before writes", blockProfile(["hero-agency", "features-icon-grid"]), async () => {
+  test("mixed supported/absent-Type history remains inspectable and whole restore refuses before writes", blockProfile(["hero", "contact-form"]), async () => {
     const { t, owner, args, old } = await fixture()
     await t.run(async (ctx) => {
       const candidate = (await ctx.db.get("pageLocalePublicationCandidates", old.candidateId))!
@@ -1409,7 +1415,7 @@ describe("historical Published Snapshot restoration", () => {
     ).rejects.toThrow(/installed block code is unavailable/)
     expect(await persisted(t)).toEqual(before)
   })
-  test("preserves image metadata and document bindings, and rolls back the whole restore when media is missing", blockProfile(["hero-agency", "features-icon-grid", "hero-with-image"]), async () => {
+  test("preserves image metadata and document bindings, and rolls back the whole restore when media is missing", blockProfile(["hero", "contact-form"]), async () => {
     const { t, owner, pageId, args } = await fixture()
     const media = await t.run(async (ctx) => {
       const storageId = await ctx.storage.store(
@@ -1426,7 +1432,7 @@ describe("historical Published Snapshot restoration", () => {
       return { storageId, mediaId }
     })
     const targetId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "reference-target",
       title: "Reference",
@@ -1444,7 +1450,7 @@ describe("historical Published Snapshot restoration", () => {
     const blocks = [
       {
         id: "image-one",
-        type: "hero-with-image" as const,
+        type: "hero" as const,
         enabled: true,
         primary: {
           eyebrow: "Image",
@@ -1459,7 +1465,7 @@ describe("historical Published Snapshot restoration", () => {
             crop: { x: 1, y: 2, width: 3, height: 4 },
           },
         },
-        items: createSampleBlock("hero-with-image").items,
+        items: createSampleBlock("hero").items,
       },
     ]
     await owner.mutation(api.cms.publication.saveLocaleDraft, {
@@ -1469,7 +1475,7 @@ describe("historical Published Snapshot restoration", () => {
       expectedDraftGeneration: args.expectedDraftGeneration,
       expectedLifecycleGeneration: 1,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Media" },
         blocks,
       },
@@ -1528,91 +1534,15 @@ describe("historical Published Snapshot restoration", () => {
     ).rejects.toThrow(/MEDIA_REFERENCE_MISSING/)
     expect(await persisted(t)).toEqual(before)
   })
-  test("restores complete shared descriptor references and refuses missing targets transactionally", withPostAndAuthor(blockProfile(["hero-agency", "features-icon-grid"])), async () => {
-    const { t, owner } = await fixture()
-    const authorId = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "restored-author",
-      title: "Author",
-      name: "Author",
-      content: { en: { title: "Author", blocks: [] } },
-    })
-    await owner.mutation(api.cms.publication.publishLocale, {
-      pageId: authorId,
-      locale: "en",
-      expectedDraftGeneration: 1,
-      expectedSharedDraftGeneration: 1,
-      expectedPublicGeneration: 0,
-      expectedLifecycleGeneration: 1,
-      expectedReleaseGeneration: 0,
-    })
-    const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug: "restored-post",
-      title: "Post",
-      authorIds: [authorId],
-      tags: ["historical"],
-      content: { en: { title: "Post", blocks: [createSampleBlock("hero-agency")] } },
-    })
-    const published = await owner.mutation(api.cms.publication.publishLocale, {
-      pageId,
-      locale: "en",
-      expectedDraftGeneration: 1,
-      expectedSharedDraftGeneration: 1,
-      expectedPublicGeneration: 0,
-      expectedLifecycleGeneration: 1,
-      expectedReleaseGeneration: 0,
-    })
-    await owner.mutation(api.cms.publication.saveSharedDraft, {
-      pageId,
-      expectedSharedDraftGeneration: 1,
-      expectedLifecycleGeneration: 1,
-      authorIds: [],
-      tags: ["new"],
-    })
-    await owner.mutation(
-      api.cms.publication.restoreSnapshotAsDraft,
-      await restoreArgs(t, pageId, published.snapshotId)
-    )
-    const shared = await t.run((ctx) =>
-      ctx.db
-        .query("pageSharedDrafts")
-        .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
-        .unique()
-    )
-    expect(shared).toMatchObject({
-      descriptor: { authorIds: [{ pageId: authorId }], tags: ["historical"] },
-    })
-    const refs = await t.run((ctx) =>
-      ctx.db
-        .query("pagePublicationDocumentReferences")
-        .withIndex("by_sourceKind_and_sourceId", (q) =>
-          q.eq("sourceKind", "shared_draft").eq("sourceId", shared!._id)
-        )
-        .collect()
-    )
-    expect(refs).toEqual([expect.objectContaining({ targetId: authorId })])
-    await t.run((ctx) => ctx.db.delete("pages", authorId))
-    const before = await persisted(t)
-    await expect(
-      owner.mutation(
-        api.cms.publication.restoreSnapshotAsDraft,
-        await restoreArgs(t, pageId, published.snapshotId)
-      )
-    ).rejects.toThrow(/REFERENCE_TARGET_MISSING/)
-    expect(await persisted(t)).toEqual(before)
-  })
 })
 
 describe("archived-Type Working Draft admission", () => {
   type T = ReturnType<typeof app>
   type Owner = ReturnType<T["withIdentity"]>
   const refusal =
-    'Archived Block Type "hero-with-image" cannot be added to a Page.'
+    'Archived Block Type "hero" cannot be added to a Page.'
   const hero = (id = "admitted-hero", eyebrow = "Admitted") => {
-    const block = createSampleBlock("hero-with-image")
+    const block = createSampleBlock("hero")
     return { ...block, id, primary: { ...block.primary, eyebrow } }
   }
 
@@ -1658,7 +1588,7 @@ describe("archived-Type Working Draft admission", () => {
       expectedDraftGeneration: c.expectedDraftGeneration,
       expectedLifecycleGeneration: c.expectedLifecycleGeneration,
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "Archived Page" },
         blocks,
       },
@@ -1679,7 +1609,7 @@ describe("archived-Type Working Draft admission", () => {
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").unique())!
       await ctx.db.patch("siteSettings", settings._id, {
-        archivedBlockTypes: ["hero-with-image"],
+        archivedBlockTypes: ["hero"],
       })
     })
   }
@@ -1692,7 +1622,7 @@ describe("archived-Type Working Draft admission", () => {
       defaultLocale: "en",
     })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "archived-page",
       content: { en: { title: "Archived Page", blocks: [hero()] } },
@@ -1725,7 +1655,7 @@ describe("archived-Type Working Draft admission", () => {
     return JSON.parse(candidate.payloadJson).localized.content.blocks
   }
 
-  test("F09 publishes an edited and saved retained occurrence after archival", blockProfile(["hero-with-image"]), async () => {
+  test("F09 publishes an edited and saved retained occurrence after archival", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     await publish(t, owner, pageId)
     await archive(t)
@@ -1753,7 +1683,7 @@ describe("archived-Type Working Draft admission", () => {
       })
     )
   })
-  test("first Publish retains an occurrence added and saved while active", blockProfile(["hero-with-image"]), async () => {
+  test("first Publish retains an occurrence added and saved while active", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     await save(t, owner, pageId, [])
     await save(t, owner, pageId, [hero("saved-before-archive")])
@@ -1763,7 +1693,7 @@ describe("archived-Type Working Draft admission", () => {
       expect.objectContaining({ id: "saved-before-archive" }),
     ])
   })
-  test("Save refuses a fresh archived occurrence with the exact message and no writes", blockProfile(["hero-with-image"]), async () => {
+  test("Save refuses a fresh archived occurrence with the exact message and no writes", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     await archive(t)
     const before = await persisted(t)
@@ -1772,7 +1702,7 @@ describe("archived-Type Working Draft admission", () => {
     ).rejects.toThrow(refusal)
     expect(await persisted(t)).toEqual(before)
   })
-  test("shared-only Publish uses the admitted fallback after its draft row was removed", blockProfile(["hero-with-image"]), async () => {
+  test("shared-only Publish uses the admitted fallback after its draft row was removed", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     await publish(t, owner, pageId)
     await archive(t)
@@ -1797,7 +1727,7 @@ describe("archived-Type Working Draft admission", () => {
     ])
   })
   test.each([false, true])(
-    "restore retains an archived occurrence with draft row=%s", blockProfile(["hero-with-image"]),
+    "restore retains an archived occurrence with draft row=%s", blockProfile(["hero"]),
     async (withDraft) => {
       const { t, owner, pageId } = await fixture()
       const first = await publish(t, owner, pageId)
@@ -1823,7 +1753,7 @@ describe("archived-Type Working Draft admission", () => {
       )
     }
   )
-  test("restore refuses resurrection of an occurrence removed from the working copy", blockProfile(["hero-with-image"]), async () => {
+  test("restore refuses resurrection of an occurrence removed from the working copy", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     const first = await publish(t, owner, pageId)
     await archive(t)
@@ -1837,7 +1767,7 @@ describe("archived-Type Working Draft admission", () => {
     ).rejects.toThrow(refusal)
     expect(await persisted(t)).toEqual(before)
   })
-  test("M05 admission is per locale even when the same occurrence ID exists in EN", blockProfile(["hero-with-image"]), async () => {
+  test("M05 admission is per locale even when the same occurrence ID exists in EN", blockProfile(["hero"]), async () => {
     const { t, owner, pageId } = await fixture()
     // Use the existing module/adoption commands, then add FR without content.
     await owner.mutation(api.cms.modules.commit, {
@@ -1882,7 +1812,7 @@ describe("archived-Type Working Draft admission", () => {
     beforeEach(() => vi.useFakeTimers())
     afterEach(() => vi.useRealTimers())
     test.each(["draft", "frozen"] as const)(
-      "%s arm preserves its own admission boundary", blockProfile(["hero-with-image"]),
+      "%s arm preserves its own admission boundary", blockProfile(["hero"]),
       async (arm) => {
         const { t, owner, pageId } = await fixture()
         const settings = (await t.run((ctx) =>
@@ -1938,7 +1868,7 @@ describe("archived-Type Working Draft admission", () => {
             expect.objectContaining({ id: "admitted-hero" }),
           ])
           const first = (await publicationState(t, pageId, "fr"))!
-          expect(first).toMatchObject({ pageType: "landing-page", publicSince: first.currentPublishedAt })
+          expect(first).toMatchObject({ pageType: "page", publicSince: first.currentPublishedAt })
           await save(t, owner, pageId, [hero()], "fr")
           const next = await clocks(t, pageId, "fr")
           const republished = await t.run((ctx) => publishPreparedTargetLocale(ctx, {
@@ -1987,7 +1917,7 @@ describe("E1 two tabs of one owner on one Page", () => {
         slug: "snapshot-page",
         expectedGeneration: enGeneration(opened),
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title },
           blocks: [],
         },
@@ -2099,7 +2029,7 @@ describe("E1 two tabs of one owner on one Page", () => {
 describe("ED1REC real snapshot save refusal", () => {
   test(
     "R7 generation literals and missing-row sentinel are accepted by validators and refused atomically",
-    blockProfile(["hero-agency", "features-icon-grid"]),
+    blockProfile(["hero", "contact-form"]),
     async () => {
       const t = app()
       const owner = t.withIdentity(OWNER)
@@ -2138,7 +2068,7 @@ describe("ED1REC real snapshot save refusal", () => {
         slug: "snapshot-page",
         expectedGeneration: 4,
         draft: {
-          pageType: "landing-page" as const,
+          pageType: "page" as const,
           localized: { title: "Recovered" },
           blocks: [],
         },
@@ -2239,7 +2169,7 @@ describe("B26 public snapshot card media", () => {
     const t = app(), owner = t.withIdentity(OWNER)
     await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
     const home = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      pageType: "page", status: "draft", slug: "home", title: "Home",
       content: { en: { title: "Home", blocks: [] } },
     })
     const mediaId = await t.run(async (ctx) => {
@@ -2254,7 +2184,7 @@ describe("B26 public snapshot card media", () => {
       })
     })
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "card", title: "Card",
+      pageType: "page", status: "draft", slug: "card", title: "Card",
       cardImageMediaId: mediaId, content: { en: { title: "Card", blocks: [] } },
     })
     const p = (await owner.query(api.cms.pages.getForEdit, { id: pageId }))!.publication!

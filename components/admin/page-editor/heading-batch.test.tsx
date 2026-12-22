@@ -12,6 +12,7 @@ import { HeadingInput } from "./components/heading-input"
 import { focusPageHeading } from "./lib/page-heading-focus"
 import { markdownToPmJson } from "@/lib/import/markdown-to-pmjson"
 import { readPageHeading } from "@/convex/lib/contentTypes/pageHeading"
+import { contentTypeDefs } from "@/convex/lib/contentTypes"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { PageLivePreviewCanvas } from "../page-live-preview-canvas"
 import { SettingsPanel } from "./components/settings-panel"
@@ -19,7 +20,8 @@ import type { Page } from "./lib/types"
 import { DefaultBlockBodyContent } from "@/components/blocks/_shared/default-block-body"
 import { validateStrict } from "@/convex/lib/richtext/strict"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
-import type { Block } from "@/convex/lib/blocks"
+import { INSTALLED_BLOCK_TYPES, type Block } from "@/convex/lib/blocks"
+import { getFunctionName } from "convex/server"
 import {
   applyPageHeadingCommit,
   capturePageHeading,
@@ -32,9 +34,10 @@ import {
 } from "../live-preview-frame-bridge"
 import type { PreviewFieldSelection, PreviewInlineActivationResult, PreviewInlineEditCommit } from "../visual-editing-types"
 
+const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
   useQuery: () => undefined,
-  useQuery_experimental: () => ({ status: "success", data: [] }),
+  useQuery_experimental: ({ query }: { query: Parameters<typeof getFunctionName>[0] }) => ({ status: "success", data: getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? catalogData : [] }),
 }))
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => async () => true,
@@ -156,11 +159,11 @@ describe("page Heading title contract", () => {
     ["en", 390], ["fr", 390],
   ] as const)(
     "%s %ipx preview Heading click edits the heading in place and leaves the form unfocused",
-    blockProfile(["hero-agency"]),
+    blockProfile(["hero"]),
     async (locale, width) => {
       // Owner rule (11-21): a click in the preview edits right there.
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width })
-      const block = createSampleBlock("hero-agency")
+      const block = createSampleBlock("hero")
       const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [
         { type: "text", text: "Page " },
         { type: "text", text: "Heading", marks: [{ type: "bold" }] },
@@ -207,10 +210,10 @@ describe("page Heading title contract", () => {
   )
   it.each(["en", "fr"] as const)(
     "%s preview Heading session ended by Escape without typing changes nothing and arms no leave prompt",
-    blockProfile(["hero-agency"]),
+    blockProfile(["hero"]),
     async (locale) => {
       // F2 (owner run, 2026-11-26): click a word, press Escape, leave.
-      const block = createSampleBlock("hero-agency")
+      const block = createSampleBlock("hero")
       const heading = doc("Page Heading")
       const commit = vi.fn(() => true)
       const formChange = vi.fn()
@@ -349,14 +352,14 @@ describe("page Heading title contract", () => {
 describe("fast input into the preview Heading (F3)", () => {
   it.each(["en", "fr"] as const)(
     "%s a typing burst and a paste survive late parent echoes without a conflict",
-    blockProfile(["hero-agency"]),
+    blockProfile(["hero"]),
     async (locale) => {
       // Parent renders and frame deliveries lag the island: an echo of an older
       // accepted Heading must not count as an outside change (unit 93 smoke).
       let parent: LiveFrameInput = {
         sessionId: "fast", pageId: "page", buildId: "build", pageType: "page",
         locale, defaultLocale: "en", languageVersion: 1, title: "Page Heading",
-        heading: doc("Page Heading"), blocks: [createSampleBlock("hero-agency")],
+        heading: doc("Page Heading"), blocks: [createSampleBlock("hero")],
         contentEpoch: 0, selectedBlockId: null, inlineEditingEnabled: true, mode: "light",
       }
       const conflict = vi.fn()
@@ -430,11 +433,11 @@ describe("fast input into the preview Heading (F3)", () => {
 describe("opener controls", () => {
   it.each(["en", "fr"] as const)(
     "shows the refused action beside its control in %s",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    blockProfile(["hero", "rich-text"]),
     (locale) => {
       const messages = (locale === "en" ? en : fr).editor.blockBuilder
-      const opener = createSampleBlock("hero-agency")
-      const body = createSampleBlock("rich-text-body")
+      const opener = createSampleBlock("hero")
+      const body = createSampleBlock("rich-text")
       const onChange = vi.fn()
       const view = render(
         <BlockBuilder
@@ -450,8 +453,8 @@ describe("opener controls", () => {
       const button = screen.getByRole("button", {
         name:
           locale === "en"
-            ? "Add example — Hero Agency"
-            : "Ajouter l’exemple — Bannière d’agence",
+            ? "Add example — Hero"
+            : "Ajouter l’exemple — Bannière",
       })
       // Refused in advance: aria-disabled, with the reason under it.
       expect(button).toHaveAttribute("aria-disabled", "true")
@@ -473,8 +476,8 @@ describe("opener controls", () => {
       const move = screen.getByRole("button", {
         name:
           locale === "en"
-            ? "Move Hero Agency 1 down"
-            : "Descendre Bannière d’agence 1",
+            ? "Move Hero 1 down"
+            : "Descendre Bannière 1",
       })
       fireEvent.click(move)
       expect(onChange).not.toHaveBeenCalled()
@@ -488,10 +491,10 @@ describe("opener controls", () => {
     }
   )
   it(
-    "prepends an opener and does not offer it on Author",
-    blockProfile(["hero-agency", "rich-text-body"]),
+    "prepends an opener and does not offer it on a type without a page Heading",
+    blockProfile(["hero", "rich-text"]),
     () => {
-      const body = createSampleBlock("rich-text-body")
+      const body = createSampleBlock("rich-text")
       const onChange = vi.fn()
       const view = render(
         <BlockBuilder
@@ -504,25 +507,33 @@ describe("opener controls", () => {
         />
       )
       fireEvent.click(
-        screen.getByRole("button", { name: "Add example — Hero Agency" })
+        screen.getByRole("button", { name: "Add example — Hero" })
       )
       expect(onChange.mock.lastCall?.[0]).toMatchObject([
-        { type: "hero-agency" },
+        { type: "hero" },
         { id: body.id },
       ])
-      view.rerender(
-        <BlockBuilder
-          pageType="author"
-          blocks={[body]}
-          currentLocale="en"
-          pickerOpen
-          onPickerOpenChange={() => {}}
-          onChange={onChange}
-        />
-      )
-      expect(
-        screen.queryByRole("button", { name: "Add example — Hero Agency" })
-      ).not.toBeInTheDocument()
+      // Page stands in for a type whose blocks own the Heading.
+      const capabilities = contentTypeDefs.page.capabilities as { pageHeading: boolean }
+      capabilities.pageHeading = false
+      try {
+        view.rerender(
+          <BlockBuilder
+            pageType="page"
+            blocks={[body]}
+            currentLocale="en"
+            pickerOpen
+            onPickerOpenChange={() => {}}
+            onChange={onChange}
+            key="no-heading"
+          />
+        )
+        expect(
+          screen.queryByRole("button", { name: "Add example — Hero" })
+        ).not.toBeInTheDocument()
+      } finally {
+        capabilities.pageHeading = true
+      }
     }
   )
 })
@@ -530,7 +541,7 @@ describe("opener controls", () => {
 
 it(
   "refuses a late AI opener if another opener was added while it was pending",
-  blockProfile(["hero-agency", "hero-with-image", "rich-text-body"]),
+  blockProfile(["hero", "rich-text"]),
   async () => {
     let finish!: (block: ReturnType<typeof createSampleBlock>) => void
     const generate: FieldGenerate = {
@@ -543,7 +554,7 @@ it(
           })
       ),
     }
-    const body = createSampleBlock("rich-text-body")
+    const body = createSampleBlock("rich-text")
     const onChange = vi.fn()
     const props = {
       currentLocale: "en",
@@ -554,19 +565,19 @@ it(
     }
     const view = render(<BlockBuilder {...props} blocks={[body]} />)
     fireEvent.click(
-      screen.getByRole("button", { name: "Starter — Hero Agency" })
+      screen.getByRole("button", { name: "Starter — Hero" })
     )
     view.rerender(
       <BlockBuilder
         {...props}
-        blocks={[createSampleBlock("hero-with-image"), body]}
+        blocks={[createSampleBlock("hero"), body]}
       />
     )
-    await act(async () => finish(createSampleBlock("hero-agency")))
+    await act(async () => finish(createSampleBlock("hero")))
     // The insert-time check still refuses; the reason now shows under the
     // control (linked by aria-describedby) instead of a status message.
     expect(onChange).not.toHaveBeenCalled()
-    const starter = screen.getByRole("button", { name: "Starter — Hero Agency" })
+    const starter = screen.getByRole("button", { name: "Starter — Hero" })
     expect(starter).toHaveAttribute("aria-disabled", "true")
     expect(document.getElementById(starter.getAttribute("aria-describedby")!)).toHaveTextContent(
       "This page already has an opening section."
@@ -605,7 +616,7 @@ describe("every Heading control keeps its marks (R1)", () => {
   const settingsPage = {
     _id: "page-1", _creationTime: 1, slug: "about", localizedSlugs: {},
     pageType: "page", status: "draft", createdAt: 100, updatedAt: 100,
-    content: {}, tags: [], createdBy: "owner-1",
+    content: {}, createdBy: "owner-1",
   } as unknown as Page
   function Controls({ control, locale, onHeading }: {
     control: "header" | "settings"
@@ -623,11 +634,11 @@ describe("every Heading control keeps its marks (R1)", () => {
       <SettingsPanel
         page={settingsPage} currentLocale={locale} defaultLocale="en"
         title={readPageHeading({ heading })} heading={heading} onHeadingChange={change}
-        slug="about" slugLinked slugLocalizes={false} slugIsSaved effectiveBaseSlug="about"
-        pageType="page" parentId="" authorIds={[]} tags={[]} parentOptions={[]}
+        slug="about" slugLinked
+        pageType="page" parentId="" parentOptions={[]}
         fieldSourceTitle="" fieldTranslate={undefined} fieldGenerate={undefined}
         onTitleChange={() => { throw new Error("plain title writer") }}
-        onSlugChange={() => {}} onParentIdChange={() => {}} onAuthorIdsChange={() => {}} onTagsChange={() => {}}
+        onSlugChange={() => {}} onParentIdChange={() => {}}
       />
     )
   }
@@ -659,13 +670,13 @@ describe("the Settings Heading translates through the rich path (R1)", () => {
         page={{ _id: "p", pageType: "page", status: "draft", createdAt: 1, updatedAt: 1, content: {} } as unknown as Page}
         currentLocale={locale === "en" ? "fr" : "en"} defaultLocale="en"
         title="" heading={doc("")} onHeadingChange={written} fieldSourceHeading={markedHeading()}
-        slug="" slugLinked slugLocalizes={false} slugIsSaved effectiveBaseSlug=""
-        pageType="page" parentId="" authorIds={[]} tags={[]} parentOptions={[]}
+        slug="" slugLinked
+        pageType="page" parentId="" parentOptions={[]}
         fieldSourceTitle={plainMarked}
         fieldTranslate={{ sourceLocale: "en", supportsPlainText: true, supportsRichText: true, run }}
         fieldGenerate={undefined}
         onTitleChange={() => { throw new Error("plain title writer") }}
-        onSlugChange={() => {}} onParentIdChange={() => {}} onAuthorIdsChange={() => {}} onTagsChange={() => {}}
+        onSlugChange={() => {}} onParentIdChange={() => {}}
       />,
       { locale }
     )
@@ -727,11 +738,11 @@ const plainMarked = `${MARKS.map((mark) => `${mark} `).join("")}end`
 describe("a form edit then a preview edit share one Heading (R2)", () => {
   it.each(["en", "fr"] as const)(
     "%s form edit, preview click, typing and undo, without Save",
-    blockProfile(["hero-agency"]),
+    blockProfile(["hero"]),
     async (locale) => {
       Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null })
       try {
-        render(<FormAndPreview locale={locale} blocks={[createSampleBlock("hero-agency")]} />, { locale })
+        render(<FormAndPreview locale={locale} blocks={[createSampleBlock("hero")]} />, { locale })
         typeAtEnd(editorFor(await screen.findByRole("textbox", { name: "Form Heading" })), "X")
         expect(isStoredHeading(stored())).toBe(true)
         const preview = await openPreviewHeading(locale, `${plainMarked}X`)
@@ -754,11 +765,11 @@ describe("a Heading without an opener edits in place (R3)", () => {
     ["en", "rich text only", true], ["fr", "no blocks", true],
   ] as const)(
     "%s page with %s (public renderer: %s) starts an in-place session",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async (locale, body, delegated) => {
       Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null })
       try {
-        const blocks = body === "no blocks" ? [] : [createSampleBlock("rich-text-body")]
+        const blocks = body === "no blocks" ? [] : [createSampleBlock("rich-text")]
         render(<FormAndPreview locale={locale} blocks={blocks} delegated={delegated} />, { locale })
         expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
         const preview = await openPreviewHeading(locale, plainMarked)

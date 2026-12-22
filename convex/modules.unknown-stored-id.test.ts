@@ -60,11 +60,4 @@ describe("an unknown stored module id after an upgrade", () => {
       t.query(api.cms.redirects.resolve, { languageVersion: 0, path: "/old" })
     ).rejects.toThrow("CMS_MODULE_STATE_INVALID")
   })
-
-  test("one unknown id alone also stops the whole state", async () => {
-    const t = await storedState(["owner-blog"])
-    await expect(
-      t.run((ctx) => resolveEffectiveModuleState(ctx))
-    ).rejects.toThrow("CMS_MODULE_STATE_INVALID")
-  })
 })

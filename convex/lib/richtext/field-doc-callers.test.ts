@@ -77,13 +77,13 @@ describe("field document callers", () => {
   })
 
   test("the installed section sample heading is strict for its descriptor role", blockProfile([]), () => {
-    const sample = createSampleBlock("features-icon-grid")
-    const titleField = blockDefs["features-icon-grid"].primary.config.fields.heading
+    const sample = createSampleBlock("contact-form")
+    const titleField = blockDefs["contact-form"].primary.config.fields.heading
     expect(validateStrict(resolveFieldContract(titleField.config), sample.primary.heading)).toEqual({ ok: true })
   })
 
   test("synthesizes no-preview nested rich text and accepts its canonical write", blockProfile([]), () => {
-    const type = "rich-text-body" as const
+    const type = "rich-text" as const
     const markers = {
       blockTitle: "sample-block-title-marker",
       itemTitle: "sample-item-title-marker",

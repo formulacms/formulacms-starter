@@ -1,5 +1,3 @@
-import { join } from "node:path"
-
 /**
  * Single source of truth for block-simulator thumbnail paths. Both the public
  * URL and the on-disk location are derived here so callers never re-spell the
@@ -14,6 +12,12 @@ export type ThumbnailVariant = "desktop" | "mobile"
 export type ThumbnailSlot = "current" | "before"
 
 const PUBLIC_SUBDIR = "block-sim"
+
+/** A file under `public/block-sim/`. No Node import, so client components can
+ * use the URL helpers of this module (the editor picker does). */
+function publicFile(filename: string): string {
+  return `${process["cwd"]()}/public/${PUBLIC_SUBDIR}/${filename}`
+}
 
 export function thumbnailFilename(
   type: string,
@@ -67,12 +71,7 @@ export function comparisonSnapshotFile(
   variant: ThumbnailVariant = "desktop",
   slot: ThumbnailSlot = "current"
 ): string {
-  return join(
-    process["cwd"](),
-    "public",
-    PUBLIC_SUBDIR,
-    comparisonSnapshotFilename(type, variant, slot)
-  )
+  return publicFile(comparisonSnapshotFilename(type, variant, slot))
 }
 
 /** Absolute path to the thumbnail under `public/`. Server-only (uses
@@ -82,12 +81,7 @@ export function thumbnailFile(
   variant: ThumbnailVariant = "desktop",
   slot: ThumbnailSlot = "current"
 ): string {
-  return join(
-    process["cwd"](),
-    "public",
-    PUBLIC_SUBDIR,
-    thumbnailFilename(type, variant, slot)
-  )
+  return publicFile(thumbnailFilename(type, variant, slot))
 }
 
 /** Both the public URL and the absolute file path for one thumbnail. Callers

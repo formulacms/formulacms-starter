@@ -1,13 +1,28 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { blockProfile } from "@/test-utils/block-profile"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render as testingRender, screen } from "@testing-library/react"
+import { NextIntlClientProvider } from "next-intl"
+import englishMessages from "@/messages/admin/en.json"
 import { beforeEach, expect, test, vi } from "vitest"
 import { act, useState } from "react"
+
+function render(ui: Parameters<typeof testingRender>[0], locale = "en") {
+  return testingRender(ui, {
+    wrapper: ({ children }) => (
+      <NextIntlClientProvider locale={locale} messages={englishMessages}>
+        {children}
+      </NextIntlClientProvider>
+    ),
+  })
+}
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: vi.fn(),
   undoSpacingBatchAction: vi.fn(),
 }))
 import { useVisualTweak, VisualTweakProvider } from "./visual-tweak-store"
-import { useBlockTweak } from "./use-block-tweak"
+import { useBlockTweak, previewSpacingRem } from "./use-block-tweak"
+import { installSimTestBridge } from "./sim-frame-test-support"
 import { BlockTweakToolbar } from "./block-tweak-toolbar"
 import {
   UNLINKED,
@@ -34,11 +49,11 @@ const target = {
     fontSize: "16px",
   },
 }
-function Harness({ isList = false }: { isList?: boolean }) {
+function Harness({ isList = false, spacingTarget = target }: { isList?: boolean; spacingTarget?: typeof target }) {
   const [linked, setLinked] = useState<LinkedTones>(UNLINKED)
   const store = useVisualTweak()
   const tweak = useBlockTweak({
-    target: { ...target, isList },
+    target: { ...spacingTarget, gapAxes: isList ? ["gap-x" as const, "gap-y" as const] : [] },
     linked,
     onPreview: vi.fn(),
   })
@@ -46,7 +61,7 @@ function Harness({ isList = false }: { isList?: boolean }) {
     <>
       <BlockTweakToolbar
         label="Section"
-        metrics={target.metrics}
+        metrics={spacingTarget.metrics}
         capabilities={tweak.capabilities}
         busy={false}
         linked={linked}
@@ -59,8 +74,6 @@ function Harness({ isList = false }: { isList?: boolean }) {
         }}
         onTypographyStep={tweak.onTypographyStep}
         onClose={vi.fn()}
-        scope={store.scope}
-        sourceClassTokens={target.sourceClassTokens}
       />
       <output aria-label="Pending count">{store.editCount}</output>
       <output aria-label="Pending state">
@@ -72,14 +85,11 @@ function Harness({ isList = false }: { isList?: boolean }) {
       </output>
       <output aria-label="Scope">{store.scope}</output>
       <output aria-label="Pending axes">
-        {store.pendingRows
-          .map((row) => row.group)
+        {Object.values(store.edits)
+          .flatMap((axes) => Object.keys(axes).map((axis) => `spacing:${axis}`))
           .sort()
           .join(",")}
       </output>
-      <button onClick={() => store.resetTarget(target.loc)}>
-        Reset selected
-      </button>
       <button onClick={store.undo}>Undo</button>
       <button onClick={store.redo}>Redo</button>
     </>
@@ -103,7 +113,7 @@ test.each(
   "$tone $mode changes only the linked sides", blockProfile([]),
   ({ tone, mode, side, suffixes }) => {
     render(
-      <VisualTweakProvider type="hero-agency" view="desktop">
+      <VisualTweakProvider type="hero" view="desktop">
         <Harness />
       </VisualTweakProvider>
     )
@@ -127,41 +137,30 @@ test.each(
     ).toHaveLength(4)
   }
 )
-test("Gap is disabled for non-lists and enabled for lists without affecting padding or margin", blockProfile([]), () => {
+test("Gap is absent for non-lists and has independent axes for lists", blockProfile([]), () => {
   const mounted = render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <Harness />
     </VisualTweakProvider>
   )
-  expect(screen.getByRole("textbox", { name: "Gap" })).toBeDisabled()
+  expect(screen.queryByRole("textbox", { name: /^Gap/ })).toBeNull()
   mounted.rerender(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <Harness isList />
     </VisualTweakProvider>
   )
-  const gap = screen.getByRole("textbox", { name: "Gap" })
+  const gap = screen.getByRole("textbox", { name: "Gap horizontal" })
   expect(gap).toBeEnabled()
-  fireEvent.click(screen.getByRole("button", { name: "Increase Gap" }))
-  expect(screen.getByLabelText("Pending axes")).toHaveTextContent("spacing:gap")
+  fireEvent.click(screen.getByRole("button", { name: "Increase Gap horizontal" }))
+  expect(screen.getByLabelText("Pending axes")).toHaveTextContent("spacing:gap-x")
 })
-test("responsive fields distinguish Default inheritance and pending overrides; reset is undoable", blockProfile([]), () => {
-  render(
-    <VisualTweakProvider type="hero-agency" view="mobile">
-      <Harness />
-    </VisualTweakProvider>
-  )
-  expect(
-    screen.getByRole("img", { name: "Inherited from Default" })
-  ).toBeInTheDocument()
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "padding top" }), {
-    key: "ArrowUp",
-  })
-  expect(
-    screen.getByRole("img", { name: "Set for this size" })
-  ).toBeInTheDocument()
-  fireEvent.click(screen.getByText("Reset selected"))
-  expect(screen.getByLabelText("Pending count")).toHaveTextContent("0")
-  fireEvent.click(screen.getByText("Undo"))
+test("spacing fields show the visible frame measurements and its pending value", blockProfile([]), () => {
+  const mounted = render(<VisualTweakProvider type="hero" view="mobile"><Harness /></VisualTweakProvider>)
+  expect(screen.getByRole("textbox", { name: "padding top" })).toHaveValue("16")
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "padding top" }), { key: "ArrowUp" })
+  expect(screen.getByRole("textbox", { name: "padding top" })).not.toHaveValue("16")
+  mounted.rerender(<VisualTweakProvider type="hero" view="desktop"><Harness /></VisualTweakProvider>)
+  expect(screen.getByRole("textbox", { name: "padding top" })).toHaveValue("16")
   expect(screen.getByLabelText("Pending count")).toHaveTextContent("1")
 })
 
@@ -183,7 +182,8 @@ const cancellationCells = [
       ),
     }))
   ),
-  { tone: "gap", mode: "list", label: "Gap", axes: ["gap" as const] },
+  { tone: "gap", mode: "list", label: "Gap horizontal", axes: ["gap-x" as const] },
+  { tone: "gap", mode: "list", label: "Gap vertical", axes: ["gap-y" as const] },
 ]
 
 test.each(
@@ -198,12 +198,12 @@ test.each(
   "$label $mode Escape preserves $history history at $view and the next edit commits", blockProfile([]),
   ({ tone, mode, label, axes, history, view }) => {
     render(
-      <VisualTweakProvider type="hero-agency" view={view}>
+      <VisualTweakProvider type="hero" view={view}>
         <Harness isList={tone === "gap"} />
       </VisualTweakProvider>
     )
     expect(screen.getByLabelText("Scope")).toHaveTextContent(
-      view === "mobile" ? "below-sm" : "all"
+      view
     )
     if (tone !== "gap")
       fireEvent.click(screen.getByRole("radio", { name: `${mode} — ${tone}` }))
@@ -249,14 +249,14 @@ test.each(
     fireEvent.change(input, { target: { value: "49" } })
     act(() => input.blur())
     expect(spacingSet).toHaveBeenCalledTimes(1)
-    expect(input).toHaveValue("48")
+    expect(input).toHaveValue("49")
     const accepted = pendingState()
     expect(accepted.canUndo).toBe(true)
     expect(accepted.canRedo).toBe(false)
     for (const axis of axes)
       expect(accepted.edits[target.loc][axis]).toMatchObject({
-        suffix: "12",
-        valueRem: 3,
+        suffix: "12.25",
+        valueRem: 49 / 16,
       })
     const unrelatedAxis = tone === "margin" ? "pb" : "mb"
     expect(accepted.edits[target.loc][unrelatedAxis]).toEqual(
@@ -271,10 +271,10 @@ test.each(
 )
 
 test.each(["Enter", "blur"] as const)(
-  "%s still accepts a snapped value as one effective undo step", blockProfile([]),
+  "%s still accepts a custom pixel value as one effective undo step", blockProfile([]),
   (finish) => {
     render(
-      <VisualTweakProvider type="hero-agency" view="desktop">
+      <VisualTweakProvider type="hero" view="desktop">
         <Harness />
       </VisualTweakProvider>
     )
@@ -286,8 +286,8 @@ test.each(["Enter", "blur"] as const)(
     else act(() => input.blur())
     expect(spacingSet).toHaveBeenCalledWith("pt", 49 / 16)
     expect(pendingState().edits[target.loc].pt).toMatchObject({
-      suffix: "12",
-      valueRem: 3,
+      suffix: "12.25",
+      valueRem: 49 / 16,
     })
     const accepted = pendingState()
     fireEvent.click(screen.getByRole("button", { name: "Undo" }))
@@ -297,3 +297,111 @@ test.each(["Enter", "blur"] as const)(
     expect(pendingState()).toEqual(accepted)
   }
 )
+
+
+test.each([["stack", 16], ["section", 96]] as const)("named %s resolves in the active canvas, not the first iframe", (name, px) => {
+  const unrelated = document.createElement("iframe")
+  const canvas = document.createElement("iframe")
+  document.body.prepend(unrelated, canvas)
+  const bridge = installSimTestBridge(canvas.contentWindow!)
+  bridge.targets = [{ ...target, loc: "selected-loc" }]
+  const style = vi.spyOn(canvas.contentWindow!, "getComputedStyle").mockImplementation((element) => ({
+    paddingTop: `${px}px`,
+    getPropertyValue: () => element === canvas.contentDocument!.documentElement ? "configured token" : "",
+  }) as unknown as CSSStyleDeclaration)
+  try {
+    expect(previewSpacingRem(name, "selected-loc")).toBe(px / 16)
+    expect(style).toHaveBeenCalled()
+  } finally { style.mockRestore(); unrelated.remove(); canvas.remove() }
+})
+
+test.each([["stack", 1], ["section", 4.5]] as const)("unavailable %s variable never becomes an invalid-var zero", (name, rem) => {
+  const canvas = document.createElement("iframe")
+  document.body.prepend(canvas)
+  const bridge = installSimTestBridge(canvas.contentWindow!)
+  bridge.targets = [{ ...target, loc: "selected-loc" }]
+  const style = vi.spyOn(canvas.contentWindow!, "getComputedStyle").mockReturnValue({ paddingTop: "0px", getPropertyValue: () => "" } as unknown as CSSStyleDeclaration)
+  try { expect(previewSpacingRem(name, "selected-loc")).toBe(rem) }
+  finally { style.mockRestore(); canvas.remove() }
+})
+
+// H1 supersedes named-neighbour controls: the measured value is the editing anchor.
+test.each(["en", "fr"])("%s token fields display resolved px and step numerically", blockProfile([]), (locale) => {
+  for (const [name, px] of [["section", 96], ["stack", 16], ["section", 51.5]] as const) {
+    const spacingTarget = { ...target, sourceClassTokens: [`pt-${name}`], metrics: { ...target.metrics, padding: { ...target.metrics.padding, top: `${px}px` } } }
+    const view = render(<VisualTweakProvider type="hero" view="desktop"><Harness spacingTarget={spacingTarget} /></VisualTweakProvider>, locale)
+    const field = screen.getByRole("textbox", { name: locale === "fr" ? "Marge intérieure en haut" : "padding top" }) as HTMLInputElement
+    expect(field.value).toBe(String(px))
+    expect(field.parentElement).toHaveTextContent("px")
+    expect(field.parentElement).not.toHaveTextContent(/section|stack/)
+    fireEvent.keyDown(field, { key: "ArrowDown" })
+    const edit = pendingState().edits[target.loc].pt
+    expect(edit?.suffix).not.toMatch(/section|stack/)
+    expect(edit?.valueRem).toBe((px === 96 ? 80 : px === 16 ? 14 : 48) / 16)
+    view.unmount()
+  }
+})
+
+test.each([
+  ["en", "desktop"], ["en", "tablet"], ["en", "mobile"],
+  ["fr", "desktop"], ["fr", "tablet"], ["fr", "mobile"],
+] as const)("%s %s auto margin displays auto and typing writes pixels", blockProfile([]), (locale, screenSize) => {
+  const spacingTarget = { ...target, sourceClassTokens: ["mx-auto"], metrics: { ...target.metrics, margin: { ...target.metrics.margin, left: "304px", right: "304px" } } }
+  render(<VisualTweakProvider type="hero" view={screenSize}><Harness spacingTarget={spacingTarget} /></VisualTweakProvider>, locale)
+  const field = screen.getByRole("textbox", { name: locale === "fr" ? "Marge extérieure à gauche" : "margin left" }) as HTMLInputElement
+  expect(field.value).toBe("auto")
+  expect(field.parentElement).not.toHaveTextContent("px")
+  fireEvent.change(field, { target: { value: "31" } })
+  fireEvent.keyDown(field, { key: "Enter" })
+  expect(spacingSet).toHaveBeenCalledWith("ml", 31 / 16)
+  expect(pendingState().edits[target.loc].ml).toMatchObject({ suffix: "7.75", valueRem: 31 / 16 })
+  expect(field.value).toBe("31")
+  expect(field.parentElement).toHaveTextContent("px")
+})
+
+test.each([
+  ["51.5px", "51.5"],
+  ["51.25px", "51.3"],
+])("a typed decimal becomes whole pixels and an untouched %s stays unedited", blockProfile([]), (top, shown) => {
+  spacingSet.mockClear()
+  const spacingTarget = { ...target, metrics: { ...target.metrics, padding: { ...target.metrics.padding, top } } }
+  render(<VisualTweakProvider type="hero" view="desktop"><Harness spacingTarget={spacingTarget} /></VisualTweakProvider>)
+  const field = screen.getByRole("textbox", { name: "padding top" })
+  act(() => field.focus())
+  act(() => field.blur())
+  act(() => field.focus())
+  fireEvent.keyDown(field, { key: "Enter" })
+  expect(spacingSet).not.toHaveBeenCalled()
+  expect(pendingState().edits[target.loc]?.pt).toBeUndefined()
+  expect(field).toHaveValue(shown)
+  fireEvent.change(field, { target: { value: "11.4" } })
+  act(() => field.focus())
+  act(() => field.blur())
+  expect(pendingState().edits[target.loc].pt).toMatchObject({ suffix: "2.75", valueRem: 11 / 16 })
+  expect(field).toHaveValue("11")
+})
+
+test.each([
+  { screenSize: "desktop", autoMargins: undefined, want: "32" },
+  { screenSize: "tablet", autoMargins: undefined, want: "auto" },
+  { screenSize: "tablet", autoMargins: [], want: "32" },
+] as const)("auto margin fallback respects overrides on $screenSize ($autoMargins)", blockProfile([]), ({ screenSize, autoMargins, want }) => {
+  const spacingTarget = {
+    ...target,
+    sourceClassTokens: ["mx-auto", "lg:[&&&]:ml-8"],
+    metrics: { ...target.metrics, autoMargins, margin: { ...target.metrics.margin, left: "32px" } },
+  }
+  render(<VisualTweakProvider type="hero" view={screenSize}><Harness spacingTarget={spacingTarget} /></VisualTweakProvider>)
+  expect(screen.getByRole("textbox", { name: "margin left" })).toHaveValue(want)
+})
+
+test.each(["All sides linked", "Unlinked"])("token arrow writes numeric custom spacing (%s)", blockProfile([]), (mode) => {
+  const spacingTarget = { ...target, sourceClassTokens: ["py-section"], metrics: { ...target.metrics, padding: { ...target.metrics.padding, top: "96px", bottom: "96px" } } }
+  render(<VisualTweakProvider type="hero" view="desktop"><Harness spacingTarget={spacingTarget} /></VisualTweakProvider>)
+  fireEvent.click(screen.getByRole("radio", { name: `${mode} — padding` }))
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "padding top" }), { key: "ArrowUp" })
+  expect(pendingState().edits[target.loc].pt).toMatchObject({ suffix: "28", valueRem: 7 })
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "padding top" }), { key: "ArrowDown" })
+  // Item 15 removes the edit when the numeric value returns to its source.
+  expect(pendingState().edits[target.loc]?.pt).toBeUndefined()
+})

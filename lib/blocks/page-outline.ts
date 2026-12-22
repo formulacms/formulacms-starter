@@ -1,150 +1,33 @@
+import {
+  deriveOutlineDescriptor,
+  validateOutlineDescriptor,
+  type BlockOutlineDescriptor,
+  type OutlineField,
+} from "./outline-descriptor"
+export { deriveOutlineDescriptor, validateOutlineDescriptor } from "./outline-descriptor"
+export type { BlockOutlineDescriptor, OutlineDefinition, OutlineField } from "./outline-descriptor"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { JSONContent } from "@tiptap/core"
-import {
-  blockDefs as registeredBlockDefs,
-  readBlockDefinition,
-  type Block,
-} from "@/convex/lib/blocks"
-const blockDefs = registeredBlockDefs
+import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
 import { withUniqueBlockRenderIds } from "@/convex/lib/blocks/identity"
+import {
+  contentTypeDefs,
+  type ContentType,
+  type ContentTypeDescriptor,
+} from "@/convex/lib/contentTypes"
 import {
   hasVisibleInlineRichText,
   hasVisibleRichText,
 } from "@/lib/rich-text/render"
 import { readFieldText } from "@/convex/lib/richtext/transitions"
 import type { FieldAddress } from "@/convex/lib/richtext/contracts"
-import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 
 export type PageHeadingMode = "page" | "owned" | "section"
-export type OutlineField = {
-  parent?: string
-  kind?: "text" | "body"
-  profile?: RichTextProfile
-}
-export type BlockOutlineDescriptor = {
-  opensPage: boolean
-  blockTitle?: string
-  fields: Record<string, OutlineField>
-}
-
-/** Display metadata only: these do not adopt title contracts or change writes. */
-export const BLOCK_OUTLINE_DESCRIPTORS: Record<string, BlockOutlineDescriptor> =
-  {
-    // Not shipped in the starter; kept as display metadata. It opens the page like every Hero.
-    "hero-with-testimonial-overlay": {
-      opensPage: true,
-      fields: {},
-    },
-    "faq-accordion-two-column": {
-      opensPage: false,
-      blockTitle: "primary.title",
-      fields: {
-        "primary.title": {},
-        "primary.items.question": { parent: "primary.title", kind: "text" },
-        "primary.items.answer": {
-          parent: "primary.items.question",
-          kind: "body",
-          profile: "basic",
-        },
-      },
-    },
-    "pricing-tier-cards": {
-      opensPage: false,
-      blockTitle: "primary.title",
-      fields: {
-        "primary.title": {},
-        "items.name": { parent: "primary.title" },
-      },
-    },
-    "starter-steps-numbered": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: {
-        "primary.heading": {},
-        "items.title": { parent: "primary.heading" },
-      },
-    },
-    "hero-agency": {
-      opensPage: Boolean(
-        (blockDefs as Record<string, { opensPage?: boolean }>)["hero-agency"]
-          ?.opensPage
-      ),
-      fields: {
-        "primary.description": {
-          parent: "page.heading",
-          kind: "body",
-          profile: "basic",
-        },
-      },
-    },
-    "hero-with-image": {
-      opensPage: Boolean(
-        (blockDefs as Record<string, { opensPage?: boolean }>)[
-          "hero-with-image"
-        ]?.opensPage
-      ),
-      fields: {
-        "primary.description": {
-          parent: "page.heading",
-          kind: "body",
-          profile: "basic",
-        },
-      },
-    },
-    "contact-form": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: {
-        "primary.heading": {},
-        "items.label": { parent: "primary.heading" },
-      },
-    },
-    "cta-band": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: { "primary.heading": {} },
-    },
-    "faq-simple": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: {
-        "primary.heading": {},
-        "items.question": { parent: "primary.heading", kind: "text" },
-        "items.answer": {
-          parent: "items.question",
-          kind: "body",
-          profile: "basic",
-        },
-      },
-    },
-    "features-icon-grid": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: {
-        "primary.heading": {},
-        "primary.body": {
-          parent: "primary.heading",
-          kind: "body",
-          profile: "basic",
-        },
-        "items.title": { parent: "primary.heading" },
-        "items.body": { parent: "items.title", kind: "body", profile: "basic" },
-      },
-    },
-    "rich-text-body": {
-      opensPage: false,
-      fields: { "primary.body": { kind: "body", profile: "full" } },
-    },
-    "site-search": {
-      opensPage: false,
-      blockTitle: "primary.heading",
-      fields: { "primary.heading": {} },
-    },
-  }
-
 export type BlockFieldOutline = {
   base: number
   pageHeading?: string
+  /** The primary field that names the block region (heading role `blockTitle`). */
+  blockTitle?: string
   fields: Record<string, OutlineField>
   block: unknown
 }
@@ -158,8 +41,11 @@ export type PageOutline = {
   fieldsByBlockId: Record<string, BlockFieldOutline>
 }
 
+/** A type without the page Heading capability renders its own h1 ("owned"). */
 export function pageHeadingModeFor(pageType: string): PageHeadingMode {
-  return pageType === "author" ? "owned" : "page"
+  const descriptor: ContentTypeDescriptor | undefined =
+    contentTypeDefs[pageType as ContentType]
+  return descriptor?.capabilities.pageHeading === false ? "owned" : "page"
 }
 
 /** Shared by the resolver and zone so hidden/duplicate occurrences cannot disagree. */
@@ -188,6 +74,19 @@ function at(value: unknown, path: string): unknown {
     value = (value as Record<string, unknown>)[part]
   }
   return value
+}
+
+/** True only for a stored document containing a single level-one heading. */
+export function isSavedTitleH1(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  try {
+    const doc = JSON.parse(value)
+    return doc?.type === "doc" && Array.isArray(doc.content) &&
+      doc.content.length === 1 && doc.content[0]?.type === "heading" &&
+      doc.content[0]?.attrs?.level === 1
+  } catch {
+    return false
+  }
 }
 /** The single visibility decision used by outline parents, hosts and body regions. */
 export function isOutlineFieldVisible(
@@ -231,63 +130,24 @@ function sameRowParentPath(parent: string, path: string): string {
   return resolved.join(".")
 }
 
-export function validateOutlineDescriptor(
-  descriptor: BlockOutlineDescriptor
-): string[] {
-  const errors: string[] = []
-  for (const [path, field] of Object.entries(descriptor.fields)) {
-    const seen = new Set([path])
-    let cursor = path
-    let parent = field.parent
-    while (parent) {
-      if (parent === "page.heading" && descriptor.opensPage) break
-      if (
-        !descriptor.fields[parent] ||
-        descriptor.fields[parent].kind === "body"
-      ) {
-        errors.push(`${path}: invalid heading parent ${parent}`)
-        break
-      }
-      const parentParts = parts(parent)
-      const repeatedAt = parentParts.lastIndexOf("items")
-      const scope = parentParts.slice(0, repeatedAt + 1).join(".")
-      if (repeatedAt >= 0 && !cursor.startsWith(`${scope}.`)) {
-        errors.push(`${path}: parent outside repeated item`)
-        break
-      }
-      if (seen.has(parent)) {
-        errors.push(`${path}: heading parent cycle`)
-        break
-      }
-      seen.add(parent)
-      if (seen.size > 5) {
-        errors.push(`${path}: outline-overflow at section base 2`)
-        break
-      }
-      cursor = parent
-      parent = descriptor.fields[parent].parent
-    }
-  }
-  return errors
-}
-
 export function resolvePageOutline({
   blocks,
   locale,
   mode,
   pageHeading,
-  descriptors = BLOCK_OUTLINE_DESCRIPTORS,
+  descriptors = {},
 }: {
   blocks: Block[]
   locale: string
   mode: PageHeadingMode
   pageHeading?: string
+  /** Entries for types the registry does not hold (test fixtures, retired types). */
   descriptors?: Record<string, BlockOutlineDescriptor>
 }): PageOutline {
   const visible = visibleOutlineBlocks(blocks)
   const first = visible[0]
-  // The registered definition decides who opens the page, so a factory-made
-  // opener needs no display entry; unregistered types read their entry.
+  // The registered definition decides who opens the page and its outline;
+  // unregistered types read their supplied entry.
   const opensPage = (type: string) => {
     const registered = readBlockDefinition(type)
     return registered
@@ -301,7 +161,10 @@ export function resolvePageOutline({
   const baseByBlockId: Record<string, number> = {}
   const fieldsByBlockId: Record<string, BlockFieldOutline> = {}
   for (const block of visible) {
-    const descriptor = descriptors[readBlock(block).type]
+    const type = readBlock(block).type
+    const descriptor = Object.hasOwn(descriptors, type)
+      ? descriptors[type]
+      : deriveOutlineDescriptor(readBlockDefinition(type))
     if (descriptor) {
       const errors = validateOutlineDescriptor(descriptor)
       if (errors.length) throw new Error(errors.join("; "))
@@ -317,6 +180,7 @@ export function resolvePageOutline({
             ? readBlockDefinition(readBlock(block).type)?.preview
                 ?.pageHeading?.[locale]
             : undefined,
+      ...(descriptor?.blockTitle ? { blockTitle: descriptor.blockTitle } : {}),
       fields: descriptor?.fields ?? {},
       block,
     }
@@ -340,21 +204,33 @@ export function fieldHeadingLevel(
 ): number {
   if (!outline) return fallbackLevel
   const field = outline.fields[normalized(path)]
+  const value = at(outline.block, path)
+  if (field && field.kind !== "body" &&
+      isOutlineFieldVisible(value, { ...field, address: fieldAddress(outline.block, path) }) &&
+      isSavedTitleH1(value)) return 1
   let parent = field?.parent
   let level = outline.base
+  let visibleParents = 0
   while (parent) {
     if (parent === "page.heading") {
       if (isOutlineFieldVisible(outline.pageHeading)) level += 1
       break
     }
     const resolvedParent = sameRowParentPath(parent, path)
+    const parentValue = at(outline.block, resolvedParent)
     if (
-      isOutlineFieldVisible(at(outline.block, resolvedParent), {
+      isOutlineFieldVisible(parentValue, {
         ...outline.fields[parent],
         address: fieldAddress(outline.block, parent),
       })
-    )
+    ) {
+      if (isSavedTitleH1(parentValue)) {
+        level = 2 + visibleParents
+        break
+      }
+      visibleParents += 1
       level += 1
+    }
     parent = outline.fields[parent]?.parent
   }
   if (level > 6 && process.env.NODE_ENV === "development")
@@ -379,11 +255,12 @@ export function bodyHeadingLevels(
     node.content?.forEach(collect)
   }
   collect(document)
+  const hasH1 = ranks.has(1)
   return new Map(
     [...ranks]
       .sort((a, b) => a - b)
       .map((rank, index) => {
-        const level = floor + index
+        const level = hasH1 ? (rank === 1 ? 1 : index + 1) : floor + index
         if (level > 6 && process.env.NODE_ENV === "development")
           console.warn("outline-overflow")
         return [rank, Math.min(6, level)]
@@ -395,10 +272,15 @@ export function bodyHeadingLevels(
 export function createBodyHeadingResolver(
   levels?: ReadonlyMap<number, number>
 ) {
-  let previousLevel = levels ? Math.min(...levels.values()) - 1 : 0
+  const nonH1Levels = levels ? [...levels.values()].filter((level) => level !== 1) : []
+  let previousLevel = levels ? Math.min(...nonH1Levels) - 1 : 0
   return (validatedRank: number, textContent: string): number | null => {
     if (!levels) return validatedRank
     if (!textContent.trim()) return null
+    if (validatedRank === 1) {
+      previousLevel = 1
+      return 1
+    }
     const renderedLevel = Math.min(
       levels.get(validatedRank) ?? validatedRank,
       previousLevel + 1

@@ -2,9 +2,11 @@ import { ConvexError } from "convex/values"
 
 // Only stable, explicitly allowed codes can select owner-visible copy.
 const ERROR_KEYS = {
+  SITE_TIMEZONE_REQUIRED: "siteTimezoneRequired",
   AI_JOB_REQUIRED_FIELDS_MISSING: "aiJobRequiredFieldsMissing",
   MODEL_UNAVAILABLE: "aiModelUnavailable",
   BLOCK_TYPE_ARCHIVED: "aiBlockArchived",
+  AI_JOB_BLOCK_MODULE_OFF: "aiBlockModuleOff",
   AI_MODEL_NO_LONGER_AVAILABLE: "aiModelUnavailable",
   PAGE_LOCALE_DRAFT_REQUIRED: "pageLocaleDraftRequired",
   PAGE_NOT_FOUND: "pageCopySourceMissing",
@@ -121,9 +123,9 @@ export function caughtErrorMessage(
   if (includeUnknownCode && typeof data === "string") {
     // These older guards return prose rather than codes. Recognize their known
     // shapes without ever showing block paths, content, or provider diagnostics.
-    if (/^Content Type "(?:page|landing-page)" is archived and cannot be used for new documents\. Restore it before creating or duplicating documents\.$/.test(data))
+    if (/^Content Type "[a-z0-9-]+" is archived and cannot be used for new documents\. Restore it before creating or duplicating documents\.$/.test(data))
       return translate("copyContentTypeArchived", { code: "PAGE_COPY_CONTENT_TYPE_ARCHIVED" })
-    if (/^Content Type "(?:page|landing-page)" is not active in this starter and cannot be used to create documents\.$/.test(data))
+    if (/^Content Type "[a-z0-9-]+" is not active in this starter and cannot be used to create documents\.$/.test(data))
       return translate("copyContentTypeInactive", { code: "PAGE_COPY_CONTENT_TYPE_INACTIVE" })
     if (/^Archived Block Type "[^"\n]+" cannot be added to a Page\.$/.test(data))
       return translate("copyBlockArchived", { code: "PAGE_COPY_BLOCK_ARCHIVED" })

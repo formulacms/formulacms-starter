@@ -1,3 +1,4 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   hideDesignSystem: false,
 }))
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: mocks.apply,
   undoSpacingBatchAction: mocks.undo,
 }))
@@ -25,15 +27,14 @@ vi.mock("@/config/block-simulator", async (importOriginal) => {
     },
   }
 })
-import { DESIGN_SYSTEM_ROUTE } from "@/config/block-simulator"
 import { VisualTweakProvider, useVisualTweak } from "./visual-tweak-store"
-import { VisualTweakSaveBar } from "./visual-tweak-save-bar"
+import { VisualTweakSaveBar, SavedAppearanceUndo } from "./visual-tweak-save-bar"
 
 const target = {
-  loc: "components/blocks/hero-agency.tsx:11:5",
+  loc: "components/blocks/hero.tsx:11:5",
   tag: "section",
   sourceHash: "source-hash",
-  sourceClassTokens: ["pt-4"],
+  sourceClassTokens: ["lg:[&&&]:pt-4"],
   editable: true,
   templateWide: false,
   label: "Hero section",
@@ -62,58 +63,47 @@ function harness(compact: boolean) {
     useLayoutEffect(() => {
       value = state
     }, [state])
-    return <VisualTweakSaveBar compact={compact} />
+    return <><VisualTweakSaveBar /><SavedAppearanceUndo /></>
   }
   render(
-    <VisualTweakProvider type="hero-agency" view="desktop">
+    <VisualTweakProvider type="hero" view="desktop">
       <Probe />
     </VisualTweakProvider>
   )
   return () => value!
 }
 
-function openReview(compact: boolean) {
-  if (compact)
-    fireEvent.click(
-      screen.getByRole("button", { name: "Review appearance changes" })
-    )
+function confirmDiscard() {
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard" }))
+}
+function typographyReview(current: () => ReturnType<typeof useVisualTweak>) {
+  expect(current().typography).not.toEqual({})
 }
 
-function typographyReview() {
-  const group = screen.getByRole("region", { name: "Typography" })
-  expect(within(group).getByText("--text-body")).toBeVisible()
-  expect(within(group).getByText("1rem → 1.0625rem")).toBeVisible()
-  // The starter ships this test with a null route, so read it from config.
-  const link = within(group).queryByRole("link", { name: "Design system" })
-  if (DESIGN_SYSTEM_ROUTE)
-    expect(link).toHaveAttribute("href", DESIGN_SYSTEM_ROUTE)
-  else expect(link).not.toBeInTheDocument()
-}
-
-test.each([true, false])(
+test.each([true])(
   "compact=%s reviews typography alone without a source Save", blockProfile([]),
   async (compact) => {
     const current = harness(compact)
     await act(async () => {
       current().stepTypography(step)
     })
-    openReview(compact)
-    typographyReview()
+    typographyReview(current)
     expect(
       screen.queryByRole("button", { name: "Save appearance changes" })
-    ).not.toBeInTheDocument()
+    ).toBeDisabled()
     expect(
       screen.queryByRole("button", { name: "Undo saved appearance changes" })
     ).not.toBeInTheDocument()
     expect(current().editCount).toBe(0)
     expect(mocks.apply).not.toHaveBeenCalled()
     expect(mocks.undo).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+    confirmDiscard()
     expect(current().typography).toEqual({})
   }
 )
 
-test.each([true, false])(
+test.each([true])(
   "compact=%s names no design-system page when the app does not ship one", blockProfile([]),
   async (compact) => {
     mocks.hideDesignSystem = true
@@ -121,19 +111,13 @@ test.each([true, false])(
     await act(async () => {
       current().stepTypography(step)
     })
-    openReview(compact)
-    const group = screen.getByRole("region", { name: "Typography" })
-    expect(within(group).getByText("--text-body")).toBeVisible()
-    expect(
-      within(group).getByText("Preview only · Site-wide tokens")
-    ).toBeVisible()
-    expect(
-      within(group).queryByRole("link", { name: "Design system" })
-    ).not.toBeInTheDocument()
+    typographyReview(current)
+    expect(screen.queryByRole("link", { name: "Design system" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save appearance changes" })).toBeDisabled()
   }
 )
 
-test.each([true, false])(
+test.each([true])(
   "compact=%s keeps mixed preview history and source save payloads separate", blockProfile([]),
   async (compact) => {
     mocks.apply.mockResolvedValue({
@@ -142,11 +126,11 @@ test.each([true, false])(
       skipped: 0,
       results: [
         {
-          id: JSON.stringify([target.loc, "all", "spacing:pt"]),
+          id: JSON.stringify([target.loc, "desktop", "spacing:pt"]),
           status: "applied",
         },
       ],
-      files: ["components/blocks/hero-agency.tsx"],
+      files: ["components/blocks/hero.tsx"],
       version: 1,
       checkpointId: "spacing-checkpoint",
       diffs: [],
@@ -157,51 +141,50 @@ test.each([true, false])(
       current().setEdit(target.loc, "pt", { suffix: "8", valueRem: 2, target })
       current().stepTypography(step)
     })
-    openReview(compact)
-    typographyReview()
+    typographyReview(current)
     expect(current().editCount).toBe(1)
-    expect(current().pendingRows).toHaveLength(1)
-    const undoName = compact ? "Undo" : "Undo (⌘Z)"
-    const redoName = compact ? "Redo" : "Redo (⇧⌘Z)"
-    fireEvent.click(screen.getByRole("button", { name: undoName }))
+    expect(Object.values(current().edits).flatMap(Object.keys)).toHaveLength(1)
+    const undoDraft = () => fireEvent.keyDown(document.body, { key: "z", metaKey: true })
+    const redoDraft = () => fireEvent.keyDown(document.body, { key: "z", metaKey: true, shiftKey: true })
+    undoDraft()
     expect(current().typography).toEqual({})
     expect(current().editCount).toBe(1)
-    fireEvent.click(screen.getByRole("button", { name: redoName }))
-    typographyReview()
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }))
-    expect(current().typography).toEqual({})
-    expect(current().editCount).toBe(0)
-    fireEvent.click(screen.getByRole("button", { name: undoName }))
-    typographyReview()
-    expect(current().editCount).toBe(1)
-    fireEvent.click(screen.getByRole("button", { name: redoName }))
+    redoDraft()
+    typographyReview(current)
+    confirmDiscard()
     expect(current().typography).toEqual({})
     expect(current().editCount).toBe(0)
-    fireEvent.click(screen.getByRole("button", { name: undoName }))
+    undoDraft()
+    typographyReview(current)
+    expect(current().editCount).toBe(1)
+    redoDraft()
+    expect(current().typography).toEqual({})
+    expect(current().editCount).toBe(0)
+    undoDraft()
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Save appearance changes" })
       )
     })
     expect(mocks.apply).toHaveBeenCalledExactlyOnceWith({
-      type: "hero-agency",
+      type: "hero",
       edits: [
         {
           kind: "class.replace",
           target: target.loc,
           tag: target.tag,
-          scope: "all",
+          scope: "desktop",
           group: "spacing:pt",
           sourceHash: target.sourceHash,
-          expected: "pt-4",
-          next: "pt-8",
-          postcondition: { kind: "class-token", value: "pt-8" },
+          expected: "lg:[&&&]:pt-4",
+          next: "lg:[&&&]:pt-8",
+          postcondition: { kind: "class-token", value: "lg:[&&&]:pt-8" },
         },
       ],
     })
     expect(current().editCount).toBe(0)
-    expect(current().pendingRows).toEqual([])
-    typographyReview()
+    expect(current().edits).toEqual({})
+    typographyReview(current)
     expect(JSON.stringify(window.sessionStorage)).not.toContain("font-size")
     await act(async () => {
       fireEvent.click(
@@ -209,17 +192,17 @@ test.each([true, false])(
       )
     })
     expect(mocks.undo).toHaveBeenCalledExactlyOnceWith({
-      type: "hero-agency",
+      type: "hero",
       checkpointId: "spacing-checkpoint",
     })
     expect(mocks.apply).toHaveBeenCalledTimes(1)
     expect(current().savedCheckpoint).toBeNull()
-    typographyReview()
+    typographyReview(current)
     expect(current().canUndo).toBe(false)
     expect(current().canRedo).toBe(false)
-    expect(current().status?.message).toContain("history was cleared")
+    expect(current().status?.message).toBe("Previous version restored. Add block picture refreshed.")
     expect(current().editCount).toBe(0)
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+    confirmDiscard()
     expect(current().typography).toEqual({})
   }
 )

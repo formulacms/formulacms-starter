@@ -1,0 +1,96 @@
+import { existsSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, resolve } from "node:path"
+import tailwind from "@tailwindcss/postcss"
+import { describe, expect, it } from "vitest"
+
+const installed = createRequire(resolve("package.json"))
+const postcss = createRequire(installed.resolve("@tailwindcss/postcss"))("postcss")
+const expected = [
+  "theme", "base", "base-tokens", "admin-tokens", "admin-base",
+  "public-tokens", "public-base", "public-tokens-overrides", "components",
+  "site-public", "utilities", "motion", "site-blocks",
+]
+
+describe.each([
+  "app/globals.css",
+  ...["scripts/starter/overlay/app/globals.css"].filter((file) => existsSync(file)),
+])("cascade layers in %s", (path) => {
+  it("resolves bare borders in a nested .dark preview against the local border token", () => {
+    const base = readFileSync(path, "utf8").split("@layer base {")[1].split("\n}")[0]
+    const universal = /\*\s*\{([^}]*)\}/.exec(base)?.[1]
+    expect(universal).toContain("border-color: var(--block-border-colour, var(--border));")
+    expect(universal).not.toContain("--color-border")
+  })
+
+  it("preserves first-appearance order through Tailwind compilation", async () => {
+    const result = await postcss([tailwind({ base: process.cwd(), optimize: false })])
+      .process(readFileSync(path, "utf8"), { from: resolve(path) })
+    const firstSeen: string[] = []
+    result.root.walkAtRules("layer", (rule: { params: string }) => {
+      for (const name of rule.params.split(",").map((part) => part.trim())) {
+        if (expected.includes(name) && !firstSeen.includes(name)) firstSeen.push(name)
+      }
+    })
+    expect(firstSeen).toEqual(expected)
+  })
+})
+
+// Written rule "block file loads last" (J5, cascade rule 2026-12-06): layer order is set by
+// first appearance, so the block style index repeats the order line of globals.css, and
+// every block style file enters through layer(site-blocks).
+describe.each([
+  "app/globals.css",
+  ...["scripts/starter/overlay/app/globals.css"].filter((file) => existsSync(file)),
+])("block style index against %s", (globals) => {
+  const indexPath = "components/blocks/block-styles.css"
+  const index = readFileSync(indexPath, "utf8")
+  const imports = index.split("\n").filter((line) => line.startsWith("@import"))
+
+  it("starts with the exact layer order line", () => {
+    expect(index.split("\n")[0]).toBe(readFileSync(globals, "utf8").split("\n")[0])
+  })
+
+  it("imports every block style file inside layer(site-blocks) and nothing else", () => {
+    // An owner site with no styled block has no import: the index is then only the order line.
+    // A style file is `<type>.custom.css` (library layout) or `<type>/custom.css` (site layout).
+    for (const line of imports) {
+      expect(line).toMatch(/^@import "\.[^"]*(?:\.|\/)custom\.css" layer\(site-blocks\);$/)
+      const file = /"([^"]+)"/.exec(line)![1]!
+      expect(existsSync(resolve(dirname(indexPath), file)), file).toBe(true)
+    }
+    expect(index).not.toContain("!important")
+  })
+
+  it("keeps the layer order after Tailwind resolves the imports", async () => {
+    const result = await postcss([tailwind({ base: process.cwd(), optimize: false })])
+      .process(index, { from: resolve(indexPath) })
+    const firstSeen: string[] = []
+    result.root.walkAtRules("layer", (rule: { params: string }) => {
+      for (const name of rule.params.split(",").map((part) => part.trim())) {
+        if (expected.includes(name) && !firstSeen.includes(name)) firstSeen.push(name)
+      }
+    })
+    expect(firstSeen).toEqual(expected)
+  })
+})
+
+// B645 case 3: the Hero lays out with container-width utilities. An owner's value in the
+// block style file (layer site-blocks, after utilities) must beat them without !important.
+describe("an owner value in a block style file beats a container-width utility (B645)", () => {
+  it("emits the container rule inside layer utilities, before layer site-blocks", async () => {
+    const { compile } = await import("tailwindcss")
+    const order = readFileSync("app/globals.css", "utf8").split("\n")[0]
+    const css = `${order}
+@theme { --spacing: 0.25rem; }
+@layer utilities { @tailwind utilities; }
+@layer site-blocks { [data-block="hero"] .owner { padding-inline: 5px; } }`
+    const output = (await compile(css)).build(["@min-[44.0625rem]:px-8"])
+    expect(output).not.toContain("!important")
+    const utilities = output.indexOf("@layer utilities {")
+    const siteBlocks = output.indexOf("@layer site-blocks {")
+    expect(output.slice(0, utilities)).toMatch(/@layer [^;]*\butilities\b[^;]*\bsite-blocks\b[^;]*;/)
+    expect(output.slice(utilities, siteBlocks)).toContain("@container (width >= 44.0625rem)")
+    expect(siteBlocks).toBeGreaterThan(utilities)
+  })
+})

@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { useMutation, useQuery } from "convex/react"
+import { useMutation } from "convex/react"
 import { ConvexError } from "convex/values"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
@@ -28,6 +28,8 @@ import { PublicSiteUpdatesRow } from "./public-site-updates-row"
 import { RevalidationDiagnostics } from "./revalidation-diagnostics"
 import { useModuleGate } from "./admin-module-state-provider"
 import { PinnedPageHeader } from "./pinned-page-header"
+import { PartLoadError } from "./part-load-error"
+import { useResilientQuery } from "./use-resilient-query"
 
 /**
  * The existing Tooltip around the tab: hover and keyboard focus show the text
@@ -100,8 +102,10 @@ export function GeneralSettings() {
   const tCommon = useTranslations("settings.common")
   const tEditor = useTranslations("editor.page")
   const tErrors = useTranslations("caughtErrors")
-  const settings = useQuery(api.cms.settings.getSettings)
-  const brandingUrls = useQuery(api.cms.settings.getBrandingUrls)
+  const settingsQuery = useResilientQuery(api.cms.settings.getSettings, {})
+  const settings = settingsQuery.data
+  const brandingQuery = useResilientQuery(api.cms.settings.getBrandingUrls, {})
+  const brandingUrls = brandingQuery.data
   const updateSettings = useMutation(api.cms.settings.updateSettings)
   const setBrandingImage = useMutation(api.cms.settings.setBrandingImage)
   // Same rule as Write page with AI. A hidden field keeps its stored value:
@@ -120,9 +124,15 @@ export function GeneralSettings() {
     return (
       <div className="flex flex-col gap-6">
         <PinnedPageHeader title={t("title")} subtitle={t("subtitle")} />
-        <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
-          {tCommon(settings === undefined ? "loading" : "notInitialized")}
-        </div>
+        {settings === undefined && settingsQuery.error ? (
+          <div className="rounded-lg border bg-card p-6">
+            <PartLoadError onRetry={settingsQuery.retry} showChangesSafe={false} />
+          </div>
+        ) : (
+          <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
+            {tCommon(settings === undefined ? "loading" : "notInitialized")}
+          </div>
+        )}
       </div>
     )
   }
@@ -242,6 +252,12 @@ export function GeneralSettings() {
           </>
         }
       />
+      {/* B162: a later failed read keeps the form and says so, with Try again. */}
+      {settingsQuery.error && (
+        <div className="rounded-lg border bg-card p-4">
+          <PartLoadError onRetry={settingsQuery.retry} showChangesSafe={dirty} />
+        </div>
+      )}
       {/* Site identity */}
       <section className="divide-y rounded-lg border bg-card">
         <div className="p-4">
@@ -525,26 +541,33 @@ export function GeneralSettings() {
             {t("branding.description")}
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
-          <BrandingField
-            label={t("branding.logo")}
-            url={brandingUrls?.logo ?? null}
-            onSelect={(mediaId) => selectBranding("logo", mediaId)}
-            onClear={() => clearBranding("logo")}
-          />
-          <BrandingField
-            label={t("branding.favicon")}
-            url={brandingUrls?.favicon ?? null}
-            onSelect={(mediaId) => selectBranding("favicon", mediaId)}
-            onClear={() => clearBranding("favicon")}
-          />
-          <BrandingField
-            label={t("branding.og")}
-            url={brandingUrls?.og ?? null}
-            onSelect={(mediaId) => selectBranding("og", mediaId)}
-            onClear={() => clearBranding("og")}
-          />
-        </div>
+        {brandingQuery.error && (
+          <div className="p-4">
+            <PartLoadError onRetry={brandingQuery.retry} showChangesSafe={false} />
+          </div>
+        )}
+        {brandingUrls === undefined && brandingQuery.error ? null : (
+          <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
+            <BrandingField
+              label={t("branding.logo")}
+              url={brandingUrls?.logo ?? null}
+              onSelect={(mediaId) => selectBranding("logo", mediaId)}
+              onClear={() => clearBranding("logo")}
+            />
+            <BrandingField
+              label={t("branding.favicon")}
+              url={brandingUrls?.favicon ?? null}
+              onSelect={(mediaId) => selectBranding("favicon", mediaId)}
+              onClear={() => clearBranding("favicon")}
+            />
+            <BrandingField
+              label={t("branding.og")}
+              url={brandingUrls?.og ?? null}
+              onSelect={(mediaId) => selectBranding("og", mediaId)}
+              onClear={() => clearBranding("og")}
+            />
+          </div>
+        )}
       </section>
 
       <RevalidationDiagnostics />

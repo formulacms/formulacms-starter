@@ -53,7 +53,7 @@ function dynamicNav(): NavItem[] {
             id: "recent",
             kind: "dynamicList",
             heading: { en: "Recent", fr: "Récent" },
-            source: { pageType: "post", limit: 4 },
+            source: { pageType: "page", limit: 4 },
             seeAll: {
               label: { en: "See all", fr: "Tout voir" },
               target: { type: "internal", pageId },
@@ -242,7 +242,7 @@ describe("canonical menu locale projection", () => {
     if (section.kind !== "dynamicList") throw new Error("Expected dynamic list")
     expect(section).toMatchObject({
       heading: "Récent",
-      source: { pageType: "post", limit: 4 },
+      source: { pageType: "page", limit: 4 },
       seeAll: { label: "Tout voir", target: { type: "internal", pageId } },
     })
     section.heading = "Dernières publications"
@@ -261,7 +261,7 @@ describe("canonical menu locale projection", () => {
       en: "See all",
       fr: "Toutes les publications",
     })
-    expect(mergedSection.source).toEqual({ pageType: "post", limit: 4 })
+    expect(mergedSection.source).toEqual({ pageType: "page", limit: 4 })
     expect(mergedSection.seeAll?.target).toEqual({ type: "internal", pageId })
   })
 })
@@ -370,7 +370,7 @@ describe("external address locale projection", () => {
       layout: "columns", columns: [{ id: "column", sections: [
         { id: "group", kind: "linkGroup", links: [{ id: "link", label: { en: "Link", fr: "Lien" }, target }] },
         { id: "feature", kind: "featured", heading: { en: "Feature" }, link: { label: { en: "Open" }, target } },
-        { id: "recent", kind: "dynamicList", source: { pageType: "landing-page", limit: 3 }, seeAll: { label: { en: "All" }, target } },
+        { id: "recent", kind: "dynamicList", source: { pageType: "page", limit: 3 }, seeAll: { label: { en: "All" }, target } },
       ] }], footer: { sections: [{ id: "footer", kind: "featured", heading: { en: "Footer" }, link: { label: { en: "Open" }, target } }] },
     } }]
   }
@@ -526,4 +526,43 @@ describe("external address locale projection", () => {
     draft[0]!.target = change === "url" ? { type: "external", url: "https://other.example.com" } : { type: "placeholder" }
     expect(() => mergeLocale(canonical, "fr", draft)).toThrow(/shared structure or targets/)
   })
+})
+
+test("D2 reorder, copy, translate and remove preserve shared fields by ID at both levels", () => {
+  const art = { icon: { storageId: "leaf" as Id<"_storage"> }, iconPlacement: "right" as const }
+  const group: import("@/convex/lib/menu").PanelSection = { kind: "linkGroup", id: "group", links: [
+    { id: "one", label: { en: "One", fr: "Un" }, target: { type: "internal" as const, pageId }, ...art },
+    { id: "two", label: { en: "Two" }, target: { type: "internal" as const, pageId } },
+  ] }
+  const nav: NavItem[] = [{ ...canonicalNav()[0], icon: "Home", panel: { columns: 1, sections: [group] } },
+    { id: "other", label: { en: "More" }, ...art }]
+  const en = projectLocale(nav, "en", "en").reverse()
+  const section = legacyPanel(en[1].panel!).sections[0]
+  if (section.kind !== "linkGroup") throw Error("missing group")
+  section.links.reverse()
+  const next = replaceDefaultLocale(nav, "en", en)
+  expect(next[0]).toMatchObject(art)
+  expect(next[1]).toMatchObject({ icon: "Home", panel: { sections: [{ links: [{ id: "two" }, { id: "one", label: { fr: "Un" }, ...art }] }] } })
+  const copy = projectLocale(next, "fr", "en", "en")
+  expect(mergeLocale(next, "fr", copy)[0]).toMatchObject({ ...art, label: { fr: "More" } })
+  const links = legacyPanel(copy[1].panel!).sections[0]
+  if (links.kind !== "linkGroup") throw Error("missing links")
+  for (const row of [copy[0], links.links[1]]) {
+    for (const change of [{ icon: "Mail" }, { iconPlacement: "left" }]) {
+      Object.assign(row, change)
+      expect(() => mergeLocale(next, "fr", copy)).toThrow(/shared/)
+      Object.assign(row, art)
+    }
+  }
+  for (const row of [en[0], section.links[1]]) {
+    delete row.icon
+    delete row.iconPlacement
+  }
+  const removed = replaceDefaultLocale(next, "en", en)
+  const result = legacyPanel(removed[1].panel!).sections[0]
+  if (result.kind !== "linkGroup") throw Error("missing group")
+  for (const row of [removed[0], result.links[1]]) {
+    expect(row).not.toHaveProperty("icon")
+    expect(row).not.toHaveProperty("iconPlacement")
+  }
 })

@@ -31,12 +31,13 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
 }))
 
-vi.mock("convex/react", () => {
+vi.mock("convex/react", async () => {
+  const { withQueryExperimental } = await import("@/test-utils/convex-query-experimental")
   const callable = (reference: unknown) => {
     const name = getFunctionName(reference as never)
     return (mocks.calls[name] ??= vi.fn())
   }
-  return {
+  return withQueryExperimental({
     useQueries: (request: Record<string, { query: unknown }>) =>
       Object.fromEntries(
         Object.entries(request).map(([key, { query }]) => {
@@ -52,7 +53,7 @@ vi.mock("convex/react", () => {
     },
     useMutation: callable,
     useAction: callable,
-  }
+  })
 })
 vi.mock("../admin-module-state-provider", () => ({
   useModuleGate: (id: string) => mocks.gates[id] ?? { state: "off" },
@@ -146,16 +147,16 @@ const RESULT_DATA = {
   sections: [
     {
       index: 0,
-      blockType: "features-icon-grid",
+      blockType: "hero",
       purpose: "",
       fields: [
-        { label: "Heading", text: "Un atelier qui soigne les détails" },
-        { label: "Text", text: "Nous concevons des sites." },
+        { label: "Eyebrow", text: "Un atelier qui soigne les détails" },
+        { label: "Description", text: "Nous concevons des sites." },
       ],
     },
     {
       index: 1,
-      blockType: "rich-text-body",
+      blockType: "rich-text",
       purpose: "",
       fields: [{ label: "Body", text: "Parlons de votre site." }],
     },
@@ -596,7 +597,7 @@ describe("card", () => {
       expect(mocks.calls[CANCEL]).toHaveBeenCalledWith({ jobId: "job-1" })
     )
     unmount()
-    mocks.data[PROGRESS] = [job("job-1", { state: "failed" })]
+    mocks.data[PROGRESS] = [job("job-1", { state: "failed", canResume: true })]
     mocks.confirm.mockResolvedValue(true)
     mocks.calls[DISMISS] = vi.fn().mockResolvedValue({ pageMovedToTrash: false })
     renderSlot()

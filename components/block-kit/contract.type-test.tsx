@@ -2,6 +2,7 @@ import {
   boolean,
   group,
   image,
+  icon,
   link,
   list,
   richText,
@@ -52,7 +53,8 @@ const customButtonListDescriptor = {
           default: "primary",
         }).optional(),
         withIcon: boolean({ default: false }),
-        icon: image().optional(),
+        icon: icon().optional(),
+        iconPlacement: select({ options: ["left", "right"], default: "left" }).optional(),
         enabled: boolean({ default: true }),
         trackingId: text({ editorial: false }).optional(),
       })
@@ -142,7 +144,8 @@ const wrongCustomButtonList = {
           default: "primary",
         }).optional(),
         withIcon: boolean({ default: false }),
-        icon: image().optional(),
+        icon: icon().optional(),
+        iconPlacement: select({ options: ["left", "right"], default: "left" }).optional(),
         enabled: boolean({ default: true }),
       })
     ),

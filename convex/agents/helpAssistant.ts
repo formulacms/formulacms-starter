@@ -1,3 +1,4 @@
+import { readAiValue } from "../../lib/ai/saved-values"
 // convex/agents/helpAssistant.ts
 // Read-only help assistant (Phase 1 of the in-app agentic command bar).
 //
@@ -137,7 +138,7 @@ export const prepareHelp = internalQuery({
       // Registry default only — the system prompt is unwritable by design.
       systemPrompt: def.defaultSystemPrompt,
       userPromptTemplate:
-        agentConfig?.userPromptTemplate ?? def.defaultUserPromptTemplate,
+        readAiValue(agentConfig?.userPromptTemplate, ""),
       authId: auth.authId,
     }
   },

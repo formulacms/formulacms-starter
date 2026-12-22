@@ -35,7 +35,7 @@ function pageStub(shape: Record<string, unknown>): Page {
     _creationTime: 0,
     slug: "",
     status: "draft",
-    pageType: "author",
+    pageType: "page",
     createdAt: 0,
     updatedAt: 0,
     ...shape,
@@ -57,10 +57,10 @@ describe("extractSharedFieldValues", () => {
     })
   })
 
-  it("excludes system-owned shared keys (tags → Internal Labels adapter)", () => {
-    const page = pageStub({ name: "Ada", tags: ["should", "not", "leak"] })
+  it("keeps a declared shared tags field (no shared key is system-owned)", () => {
+    const page = pageStub({ name: "Ada", tags: ["one", "two"] })
     const values = extractSharedFieldValues(page, sharedFields)
-    expect(values).not.toHaveProperty("tags")
+    expect(values.tags).toEqual(["one", "two"])
   })
 
   it("fills required missing key with the primitive default (never mutates the source)", () => {

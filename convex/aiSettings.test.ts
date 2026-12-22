@@ -34,6 +34,7 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test"
 
 import { BUNDLED_CATALOG_ENTRIES } from "../lib/ai/model-catalog"
 import { beginProviderCheck, finishProviderCheck, runtimeProviderKey } from "./lib/providerConnection"
+import { seedAiDefaults } from "./lib/ai/seedDefaults"
 const modules = import.meta.glob("./**/*.ts")
 
 /** A normally configured fixture: a checked key and its successful live list.
@@ -153,6 +154,14 @@ const PROVIDER_DEFAULTS = {
     reasoning: { kind: "effort", effort: "high" },
   },
 } as const
+
+/** Pins only `Date` to a day before the bundled `gpt-5.6-sol` price ends
+ *  (2026-12-01), so these tests prove settings behavior on any later date.
+ *  The suite's afterEach restores real timers. */
+function pinClockBeforePriceEnd() {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(Date.UTC(2026, 10, 25))
+}
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -477,6 +486,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 
   test("persists only the selected provider and never rewrites legacy fields", async () => {
+    pinClockBeforePriceEnd()
     for (const selectedProvider of [
       "openrouter",
       "anthropic",
@@ -523,6 +533,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 
   test("stored runtime settings contain no secret or local execution fields", async () => {
+    pinClockBeforePriceEnd()
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
@@ -568,6 +579,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 
   test("persists per-task defaults and surfaces them through getModelsSettings", async () => {
+    pinClockBeforePriceEnd()
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
@@ -742,6 +754,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 
   test("rejects an unknown task profile key in the mutation handler", async () => {
+    pinClockBeforePriceEnd()
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t)
@@ -769,6 +782,7 @@ describe("aiSettings.setProductionAiConfiguration", () => {
   })
 
   test("updates updatedAt when only task defaults change (no short-circuit)", async () => {
+    pinClockBeforePriceEnd()
     setAvailability({ openrouter: true, anthropic: true, openai: true })
     const t = convexTest(schema, modules)
     await seed(t, "openai")
@@ -1563,7 +1577,65 @@ describe("Block creator settings (fourth assistant, local-only)", () => {
     await owner.mutation(api.cms.aiSettings.setBlockCreator, { tuple: valid })
     const { blockCreator: replaced, ...threeAfter } = (await storedAssistants(t))!
     expect(threeAfter).toEqual(three)
-    expect(replaced).toEqual({ tuple: valid })
+    expect(replaced).toEqual({ tuple: valid, instructions: "Keep me." })
+  })
+})
+
+describe("assistant settings preserve omitted owner instructions", () => {
+  test.each(
+    (["pageCreator", "writing", "translation", "help", "blockCreator"] as const)
+      .flatMap((id) => ["seeded", "empty", "missing"].map((state) => ({ id, state })))
+  )("$id keeps $state instructions through routing-only and unchanged saves", async ({ id, state }) => {
+    setAvailability({ anthropic: true, openrouter: true, openai: true })
+    const t = convexTest(schema, modules)
+    await seed(t)
+    await t.run((ctx) => seedAiDefaults(ctx, "en"))
+    const owner = identity(t, "admin-1")
+    const save = (change: {
+      tuple?: Exclude<ApiModelTuple, { mode: "legacy" }>
+      provider?: (typeof API_PROVIDERS)[number]
+      instructions?: string
+    }) => id === "blockCreator"
+      ? owner.mutation(api.cms.aiSettings.setBlockCreator, change)
+      : owner.mutation(api.cms.aiSettings.setAssistant, { id, ...change })
+    const stored = () => t.run(async (ctx) => (await ctx.db.query("siteSettings").first())!)
+    if (id === "blockCreator") await save({ instructions: "  Gardez nos mots.\n[first](https://example.test)  " })
+    if (state === "empty") await save({ instructions: "" })
+    if (state === "missing") await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").first())!
+      const assistants = { ...settings.aiRuntime?.assistants }
+      const current: { instructions?: string } = { ...assistants[id] }
+      delete current.instructions
+      await ctx.db.patch("siteSettings", settings._id, {
+        aiRuntime: { ...settings.aiRuntime, assistants: { ...assistants, [id]: current } },
+      })
+    })
+    if (id === "pageCreator" || id === "writing" || id === "translation") {
+      await owner.mutation(api.cms.aiSettings.setAssistantLocalTool, { assistant: id, on: true })
+    }
+    const before = (await stored()).aiRuntime!.assistants!
+    const tuple = taskProfileTuple("anthropic", id === "blockCreator" ? "vision-spec" : ASSISTANT_PROFILES[id][0])
+    await save({ tuple })
+    expect((await stored()).aiRuntime?.assistants).toEqual({ ...before, [id]: { ...before[id], tuple } })
+    await save({ provider: "openai" })
+    const afterProvider = { ...before, [id]: { ...before[id], provider: "openai" } }
+    expect((await stored()).aiRuntime?.assistants).toEqual(afterProvider)
+    await save({})
+    expect((await stored()).aiRuntime?.assistants).toEqual(afterProvider)
+    const shown = id === "writing"
+      ? (await stored()).aiRuntime?.assistants?.writing
+      : id === "blockCreator"
+        ? await owner.query(api.cms.aiSettings.blockCreator, {})
+        : (await owner.query(api.cms.aiSettings.status, {}))?.assistants.find((assistant) => assistant.id === id)
+    expect(shown).toBeDefined()
+    expect(shown?.instructions).toBe(before[id]?.instructions)
+    if (state === "missing") expect(shown).not.toHaveProperty("instructions")
+
+    const beforeRefusal = await stored()
+    await expect(save({ instructions: "x".repeat(4_001) })).rejects.toThrow("AI_ASSISTANT_INSTRUCTIONS_TOO_LONG")
+    expect(await stored()).toEqual(beforeRefusal)
+    await expect(save({ tuple, provider: "openai" })).rejects.toThrow("INVALID_AI_ASSISTANT_SELECTION")
+    expect(await stored()).toEqual(beforeRefusal)
   })
 })
 
@@ -1610,8 +1682,8 @@ describe("saved assistant routes survive connection and catalog changes", () => 
       expect((await stored())?.tuple).toEqual(tuple)
     }
     // Resetting only Instructions also leaves the owner's route unchanged.
-    await owner.mutation(api.cms.aiSettings.setAssistant, { id })
-    expect(await stored()).toEqual({ tuple })
+    await owner.mutation(api.cms.aiSettings.setAssistant, { id, instructions: "" })
+    expect(await stored()).toEqual({ tuple, instructions: "" })
     const prepared = id === "pageCreator" ? await owner.query(internal.agents.contentWriter.prepareGeneration, { pageCreator: true })
       : id === "translation" ? await owner.query(internal.agents.localizer.prepareTranslation, {})
       : await owner.query(internal.agents.helpAssistant.prepareHelp, {})

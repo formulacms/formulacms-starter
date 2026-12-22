@@ -1,7 +1,9 @@
+vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { blockProfile } from "@/test-utils/block-profile"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 vi.mock("./read-renderer-source", () => ({
+  readSampleSourceAction: vi.fn(async () => ({ ok: true, sourceHash: "sample-hash" })),
   applySpacingBatchAction: vi.fn(),
   undoSpacingBatchAction: vi.fn(),
 }))
@@ -54,7 +56,7 @@ function Harness() {
 function mount(missing = false) {
   return render(
     <VisualTweakProvider
-      type="features-icon-grid"
+      type="hero"
       view="desktop"
       typographyTokens={
         missing

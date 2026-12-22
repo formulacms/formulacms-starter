@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "contentTypes": [
-    "landing-page",
     "page"
   ],
   "setup": {
@@ -9,11 +8,8 @@
   },
   "blocks": [
     "contact-form",
-    "faq-simple",
-    "features-icon-grid",
-    "hero-agency",
-    "hero-with-image",
-    "rich-text-body"
+    "hero",
+    "rich-text"
   ],
   "distribution": {
     "artifact": "community",

@@ -1,23 +1,13 @@
-/**
- * Token/scale navigation for the contextual visual tweak editor (ADR-0030).
- *
- * The editor never lets a designer type a raw px value and snap it back: named
- * responsive tokens like `py-section` are `clamp(3rem, …, 6rem)` and have no
- * single computed value to round-trip. Instead the stepper walks an *ordered
- * scale* of utilities — every step is, by construction, a clean token — so the
- * emitted className stays inside the design system (the ADR-0020 drift guard).
- *
- * Spacing values are expressed in rem for ordering; named tokens are pinned to
- * their nominal rem (the clamp midpoint for `section`) so a nudge off a named
- * token lands on the adjacent numeric step.
+/** Numeric scale navigation for the contextual visual tweak editor.
+ * Padding/margin fields show measured px; arrows use this numeric ramp and
+ * typing writes custom px. Named tokens remain valid source utilities.
  */
 
 /** Nominal rem for the named `--spacing-*` tokens (Tailwind v4 → `*-section`,
- *  `*-gutter`, `*-stack` utilities). `section` is a clamp; we pin its nominal to
+ *  `*-stack` utilities). `section` is a clamp; we pin its nominal to
  *  the midpoint purely so stepping resolves a sensible neighbour. */
 const NAMED_SPACING_REM: Record<string, number> = {
   section: 4.5, // clamp(3rem, 2rem + 5vw, 6rem) → midpoint
-  gutter: 1.5,
   stack: 1,
 }
 

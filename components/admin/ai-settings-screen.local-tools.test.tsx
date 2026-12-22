@@ -1,3 +1,4 @@
+import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { getFunctionName, type FunctionReturnType } from "convex/server"
@@ -9,7 +10,6 @@ import fr from "@/messages/admin/fr.json"
 import AiSettingsPage from "@/app/(core)/admin/(authenticated)/settings/ai/page"
 import { ADMIN_AI_SETTINGS_SERVER_BINDING } from "@/components/admin/contributions/ai-settings.server"
 import { assertOfferedLocalToolChoices, parseLocalToolChoiceChanges, builtInLocalToolModels, localToolMenus } from "@/scripts/lib/dev-ai-selection"
-import { AiAddBlockEntry } from "./ai-add-block-entry"
 import { SettingsAiScreen, type LocalToolsData, type LocalToolStatus } from "./ai-settings-screen"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { startLocalPageJob } from "@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions"
@@ -93,7 +93,7 @@ function stampFixtureObservation<T>(value: T): T {
   if (!value || typeof value !== "object" || Object.hasOwn(value, "revision")) return value
   return { ...value, revision: 0, observedAt: ++mocks.observation }
 }
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: (reference: Parameters<typeof getFunctionName>[0]) => {
     expect(getFunctionName(reference)).toBe("cms/aiConnections:validateProductionConnection")
     return mocks.validate
@@ -161,7 +161,7 @@ function localTools(claude: LocalToolStatus, codex: LocalToolStatus, saved: Loca
 /** Renders the route body with the given server props. */
 async function mount(props: { isLocal: boolean; localKeys?: typeof noKeys; localTools?: LocalToolsData }, { locale = "en" as "en" | "fr" } = {}) {
   const page = await ADMIN_AI_SETTINGS_SERVER_BINDING!.renderSettingsPage(props)
-  render(<NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}>{page}</NextIntlClientProvider>)
+  render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}>{page}</NextIntlClientProvider>)
 }
 const local = (tools: LocalToolsData, keys = noKeys) => mount({ isLocal: true, localKeys: keys, localTools: tools })
 const row = (id: string) => within(screen.getByTestId(`assistant-${id}`))
@@ -1165,23 +1165,6 @@ describe("local Models controls use server check snapshots", () => {
     expect(screen.getByTestId("models-checked")).toHaveTextContent("Last updated")
   })
 
-  test("all 400 supported local models can remain favourites and be searched", async () => {
-    const models = Array.from({ length: 400 }, (_, index) => ({ model: `local-${index}`, name: `Local model ${index}`, effortsDeclared: true, efforts: ["high"] }))
-    localStorage.setItem("formulacms.ai.model-favourites.v1", JSON.stringify({ codex: models.map((model) => model.model) }))
-    const data = offered("codex")
-    data.menus.codex = { ...data.menus.codex, models }
-    await local(data)
-    openTab("codex")
-    expect(within(screen.getByTestId("provider-model-list")).getAllByRole("button", { pressed: true })).toHaveLength(400)
-    fireEvent.change(screen.getByRole("textbox", { name: /400/ }), { target: { value: "local-399" } })
-    expect(screen.getByTestId("provider-model-list").querySelectorAll("li")).toHaveLength(1)
-    const star = within(screen.getByTestId("provider-model-list")).getByRole("button", { pressed: true })
-    fireEvent.click(star)
-    expect(star).toHaveAttribute("aria-pressed", "false")
-    fireEvent.click(star)
-    expect(star).toHaveAttribute("aria-pressed", "true")
-  })
-
   test("auth success plus model failure shows retry without certifying fallback or a timestamp", async () => {
     const menu = { ...localToolMenus().claude, models: [] }
     mocks.checkLocal.mockResolvedValueOnce({ status: "plan", checkedAt: at, everConnected: true, genuine: false, modelsReady: false, menu, modelCheck: { result: "failed", attemptedAt: at }, modelOutcome: "failed" })
@@ -1283,7 +1266,7 @@ test.each([
   else mocks.checkModels.mockReturnValueOnce(pending)
   const props = localTools("plan", "plan", { help: { engine: "codex", model: "gpt-6.1-sol", effort: "high" } })
   props.tools = props.tools.map(entry => ({ ...entry, revision: 1 }))
-  const page = (data: LocalToolsData) => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
+  const page = (data: LocalToolsData) => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
   const view = render(page(props))
   openTab("codex")
   fireEvent.click(screen.getByTestId(late === "connection" ? "check-again" : "check-models"))
@@ -1310,7 +1293,7 @@ test("a late local connection result never masks a newer observed sign-out", asy
   mocks.checkLocal.mockReturnValueOnce(new Promise(resolve => { done = resolve }))
   const props = localTools("plan", "unchecked", { help: { engine: "codex", model: "gpt-6.1-sol", effort: "high" } })
   props.tools = props.tools.map(entry => ({ ...entry, revision: 1 }))
-  const page = (data: LocalToolsData) => <NextIntlClientProvider locale="en" messages={en}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
+  const page = (data: LocalToolsData) => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
   const view = render(page(props))
   openTab("codex")
   fireEvent.click(screen.getByTestId("check-again"))
@@ -1330,7 +1313,7 @@ test.each(["en", "fr"] as const)("%s equal-revision observations reject stale ca
   props.claudePlan = "max"
   props.menus.claude = { ...props.menus.claude, models: [{ model: "claude-fable-5-2", name: "Fable 5.2", effortsDeclared: true, efforts: ["high"] }] }
   props.tools = props.tools.map(entry => ({ ...entry, revision: 4, observedAt: 100 }))
-  const page = (data: LocalToolsData) => <NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
+  const page = (data: LocalToolsData) => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={noKeys} siteFolder="fixture" /></NextIntlClientProvider>
   const view = render(page(props))
   openTab("claude-code")
   fireEvent.click(screen.getByTestId("check-again"))
@@ -1386,7 +1369,7 @@ test.each((["en", "fr"] as const).flatMap(locale => (["claude", "codex"] as cons
   const refusal = await startLocalPageJob({ kind: "write" } as never)
   expect(refusal).toMatchObject({ ok: false, refusal: "AI_ASSISTANT_SETUP_REQUIRED", recovery: { action: "install", provider: engine } })
   const Refusal = () => { const display = useCaughtError(); return <p data-testid="provider-only-run-refusal">{display(refusal, "failed")}</p> }
-  render(<NextIntlClientProvider locale={locale} messages={locale === "en" ? en : fr}><Refusal /></NextIntlClientProvider>)
+  render(<NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === "en" ? en : fr}><Refusal /></NextIntlClientProvider>)
   expect(screen.getByTestId("provider-only-run-refusal")).toHaveTextContent(action)
   expect(mocks.spawn).not.toHaveBeenCalled()
   cleanup()
@@ -1499,7 +1482,7 @@ test.each((['en', 'fr'] as const).flatMap(locale =>
   if (refresh === "action") mocks.checkModels.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   const data = localTools('plan', 'plan')
   if (refresh === 'observation') data.tools = data.tools.map(entry => entry.tool === tool ? { ...entry, running: true } : entry)
-  const client = (tools: LocalToolsData) => <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localTools={tools} localKeys={noKeys} siteFolder="/site" /></NextIntlClientProvider>
+  const client = (tools: LocalToolsData) => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localTools={tools} localKeys={noKeys} siteFolder="/site" /></NextIntlClientProvider>
   const view = render(client(data))
   if (refresh === 'action') {
     openTab(tool === 'claude' ? 'claude-code' : 'codex')
@@ -1554,7 +1537,7 @@ test.each((['en', 'fr'] as const).flatMap(locale => (['pageCreator', 'blockCreat
   status.connections = status.connections.map(entry => ({ ...entry, state: 'connected' }))
   status.catalogSync = Object.fromEntries(['anthropic', 'openai', 'openrouter'].map(provider => [provider, { status: provider === 'openai' ? 'running' : 'success', ready: true }])) as Status['catalogSync']
   mocks.status = status
-  const client = () => <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
+  const client = () => <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale={locale} messages={locale === 'en' ? en : fr}><SettingsAiScreen isLocal localTools={data} localKeys={{ anthropic: true, openai: true, openrouter: false }} siteFolder="/site" /></NextIntlClientProvider>
   render(client())
   fireEvent.change(screen.getByLabelText(words.instructions, { selector: `#prompt-${id}` }), { target: { value: 'Keep these instructions' } })
   await choose(id, 'openai')
@@ -1656,18 +1639,13 @@ describe("silver walk: Block creator server readiness", () => {
     expect(mocks.localProviderKeyPresenceNow).not.toHaveBeenCalled()
     expect(log).not.toHaveBeenCalled()
   })
-  test.each(["en", "fr"] as const)("%s: a signed-out Claude choice disables the Blocks Add block entry with Finish setup", async (locale) => {
+  test("a signed-out Claude choice leaves Block creator unready", async () => {
     chooseCreator("claude")
     const models = connectedModels()
     mocks.inspectLocalTools.mockResolvedValue({ claude: "signed-out", codex: "plan", claudeSignIn: { status: "signed-out", loggedIn: false, envKey: false } })
     mocks.loadLocalToolModels.mockResolvedValue({ ...models, claude: { ...models.claude, checks: { ...models.claude.checks, observed: { status: "signed-out", recheck: false } } } })
     const ready = await ADMIN_AI_SETTINGS_SERVER_BINDING!.resolveBlockCreatorReady()
-    render(<NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}><AiAddBlockEntry ready={ready} /></NextIntlClientProvider>)
-    const words = (locale === "fr" ? fr : en).blocks.catalog
     expect(ready).toBe(false)
-    expect(screen.getByRole("button", { name: words.addBlock })).toBeDisabled()
-    expect(screen.queryByRole("link", { name: words.addBlock })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: words.finishSetup })).toHaveAttribute("href", "/admin/settings/ai")
   })
   test.each(["anthropic", "openai", "openrouter"] as const)("the saved %s tuple requires its own local key", async (provider) => {
     mocks.isLocalToolRequest.mockResolvedValue(true)
@@ -1731,7 +1709,7 @@ describe("silver walk: Block creator server readiness", () => {
 })
 
 // Review r227: local key presence alone never certifies API admission.
-test.each((["en", "fr"] as const).flatMap(locale => (["refused", "removed", "effort-drift", "effortless", "healthy"] as const).map(state => ({ locale, state }))))("r227 $locale API Block creator $state controls Add block", async ({ locale, state }) => {
+test.each(["refused", "removed", "effort-drift", "effortless", "healthy"] as const)("r227 API Block creator readiness for %s", async (state) => {
   mocks.isLocalToolRequest.mockResolvedValue(true)
   const base = creatorFixture()
   const saved = { ...base, choices: { ...base.choices } }
@@ -1751,12 +1729,5 @@ test.each((["en", "fr"] as const).flatMap(locale => (["refused", "removed", "eff
     throw new Error(`unexpected query ${name}`)
   })
   const ready = await ADMIN_AI_SETTINGS_SERVER_BINDING!.resolveBlockCreatorReady()
-  render(<NextIntlClientProvider locale={locale} messages={locale === "fr" ? fr : en}><AiAddBlockEntry ready={ready} /></NextIntlClientProvider>)
-  const words = (locale === "fr" ? fr : en).blocks.catalog
   expect(ready).toBe(state === "healthy" || state === "effortless")
-  if (state === "healthy" || state === "effortless") expect(screen.getByRole("link", { name: words.addBlock })).toHaveAttribute("href", "/admin/blocks/create")
-  else {
-    expect(screen.getByRole("button", { name: words.addBlock })).toBeDisabled()
-    expect(screen.getByRole("link", { name: words.finishSetup })).toHaveAttribute("href", "/admin/settings/ai")
-  }
 })

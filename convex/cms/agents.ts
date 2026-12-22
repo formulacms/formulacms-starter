@@ -1,6 +1,6 @@
 // convex/cms/agents.ts
-// Read/write the operator-editable AI agent configs. Defaults live in
-// convex/lib/agents/registry.ts; the DB (`agentConfigs`) stores only overrides.
+// Read/write owner AI agent values; missing editable settings read as empty.
+import { readAiValue } from "../../lib/ai/saved-values"
 import { v, ConvexError } from "convex/values"
 import { mutation, query } from "../_generated/server"
 import {
@@ -53,8 +53,7 @@ function normalizePresets(
     .filter((p) => p.label.length > 0)
 }
 
-/** Effective config for every registered agent: registry defaults merged with
- *  any stored override. `model: null` means "inherit the site default model".
+/** Saved config for every registered agent; missing editable values are empty. `model: null` means "inherit the site default model".
  *  `isCustomized` flags whether any field has been overridden (for UI hints). */
 export const listAgents = query({
   args: {},
@@ -91,8 +90,8 @@ export const listAgents = query({
 
     return Object.values(AGENTS).map((def) => {
       const row = byAgent.get(def.id)
-      const defaultWriteBriefs = def.defaultWriteBriefs ?? []
-      const defaultRefinePresets = def.defaultRefinePresets ?? []
+      const defaultWriteBriefs = readAiValue(row?.writeBriefs, [])
+      const defaultRefinePresets = readAiValue(row?.refinePresets, [])
       return {
         id: def.id,
         label: def.label,
@@ -103,11 +102,11 @@ export const listAgents = query({
         modelOverrides: row?.modelOverrides ?? {},
         profiles: [...AGENT_TASK_PROFILES[def.id]],
         userPromptTemplate:
-          row?.userPromptTemplate ?? def.defaultUserPromptTemplate,
-        defaultUserPromptTemplate: def.defaultUserPromptTemplate,
+          readAiValue(row?.userPromptTemplate, ""),
+        defaultUserPromptTemplate: readAiValue(row?.userPromptTemplate, ""),
         requiredPlaceholders: requiredUserPlaceholders(def),
-        writeBriefs: row?.writeBriefs ?? defaultWriteBriefs,
-        refinePresets: row?.refinePresets ?? defaultRefinePresets,
+        writeBriefs: readAiValue(row?.writeBriefs, []),
+        refinePresets: readAiValue(row?.refinePresets, []),
         defaultWriteBriefs,
         defaultRefinePresets,
         isCustomized: Boolean(
@@ -139,24 +138,19 @@ export const getContentPresets = query({
     await requireOperationAccess(ctx)
     const guard = await resolveOptionalModuleGuardState(ctx, "ai")
     if (!guard.effective) return null
-    const def = AGENTS.content
     const row = await ctx.db
       .query("agentConfigs")
       .withIndex("by_agent", (q) => q.eq("agent", "content"))
       .unique()
     return {
-      writeBriefs: row?.writeBriefs ?? def.defaultWriteBriefs ?? [],
-      refinePresets: row?.refinePresets ?? def.defaultRefinePresets ?? [],
-      // Page-level seeds: registry-only until Phase 4 lands the operator
-      // override column. No `row.pageBriefs` read yet.
-      pageBriefs: def.defaultPageBriefs ?? [],
+      writeBriefs: readAiValue(row?.writeBriefs, []),
+      refinePresets: readAiValue(row?.refinePresets, []),
+      pageBriefs: readAiValue(row?.pageBriefs, []),
     }
   },
 })
 
-/** Upsert one agent's override row. An empty string for a prompt/model field
- *  clears the override (reverting to the registry/site default); `undefined`
- *  leaves the field unchanged. */
+/** Upsert owner settings. Omitted fields stay saved; blank templates refuse. */
 export const updateAgent = mutation({
   args: {
     agent: agentLiteral,
@@ -213,25 +207,19 @@ export const updateAgent = mutation({
     // it is also the one that can still break an agent silently: `renderTemplate`
     // leaves unknown tokens intact, so a template that drops `{specJson}` hands
     // the model the literal token instead of the spec and the agent degrades with
-    // no error. Reject that at the write, not at inference time. ("" is fine — it
-    // clears the override and reverts to the default template.)
+    // no error. Reject that at the write, not at inference time.
     if (args.userPromptTemplate !== undefined) {
       const tpl = args.userPromptTemplate.trim()
-      if (tpl !== "") {
-        const missing = requiredUserPlaceholders(
-          AGENTS[args.agent as AgentId]
-        ).filter((token) => !tpl.includes(token))
-        if (missing.length > 0) {
-          throw new ConvexError(
-            `INVALID_AGENT_TEMPLATE: The user prompt template must keep ${missing.join(", ")}.`
-          )
-        }
+      if (tpl === "") throw new ConvexError("INVALID_AGENT_TEMPLATE: The user prompt template must not be blank.")
+      const missing = requiredUserPlaceholders(
+        AGENTS[args.agent as AgentId]
+      ).filter((token) => !tpl.includes(token))
+      if (missing.length > 0) {
+        throw new ConvexError(
+          `INVALID_AGENT_TEMPLATE: The user prompt template must keep ${missing.join(", ")}.`
+        )
       }
     }
-    // "" ⇒ clear the override; otherwise store the provided value.
-    const norm = (s: string | undefined) =>
-      s === undefined ? undefined : s.trim() === "" ? undefined : s
-
     const existing = await ctx.db
       .query("agentConfigs")
       .withIndex("by_agent", (q) => q.eq("agent", args.agent as AgentId))
@@ -239,7 +227,7 @@ export const updateAgent = mutation({
 
     const fields = {
       ...(args.userPromptTemplate !== undefined && {
-        userPromptTemplate: norm(args.userPromptTemplate),
+        userPromptTemplate: args.userPromptTemplate,
       }),
       ...(args.modelOverrides !== undefined && {
         modelOverrides:

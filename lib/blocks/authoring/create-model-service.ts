@@ -1,3 +1,8 @@
+import {
+  assertNameUnused, isBlockNameError, type NameHistoryReader,
+} from "./name-reservation"
+import { assertSiteBlockWritable } from "../../site/paths"
+import { withBlockWrite } from "./write-lock"
 import { existsSync } from "node:fs"
 import { isAbsolute } from "node:path"
 import { withFileRollback } from "../../factories/file-rollback"
@@ -24,6 +29,7 @@ export type ReviewedBlockCreation = {
  * reader is source-only; the gate uses the installed ordinary typecheck/SSR path.
  * External source writers must remain quiescent throughout apply and rollback. */
 export type BlockCreationAdapters = {
+  readUsage?: NameHistoryReader
   readCatalog: (root: string) => Promise<{
     sourceRevision: string
     registeredTypes: readonly string[]
@@ -73,7 +79,7 @@ function parseRequest(request: ReviewedBlockCreation, root: string) {
     )
   // Only the real model parser and deterministic scaffold are admitted. There
   // is no custom renderer, asset, AI execution or arbitrary source option.
-  return parseBlockSpecJson(request.specJson)
+  return parseBlockSpecJson(request.specJson, { newBlock: true })
 }
 
 async function catalogRefusal(
@@ -103,7 +109,7 @@ async function catalogRefusal(
 }
 
 /** Zero-write review of the actual model validation and persistence projection. */
-export async function reviewBlockModelCreation(
+export async function previewBlockModelCreation(
   request: ReviewedBlockCreation,
   adapters: Pick<BlockCreationAdapters, "readCatalog">,
   root: string
@@ -112,7 +118,7 @@ export async function reviewBlockModelCreation(
   const spec = parseRequest(captured, root)
   if (spec.type !== captured.expectedType)
     return { status: "refused", reason: "wrong_type" }
-  for (const path of blockCreationPersistencePaths(spec)) rootFile(root, path)
+  for (const path of blockCreationPersistencePaths(spec, root)) rootFile(root, path)
   const refusal = await catalogRefusal(captured, adapters.readCatalog, root)
   if (refusal) return refusal
   const preview = await previewBlockSpecPersistence(spec, { root })
@@ -120,7 +126,28 @@ export async function reviewBlockModelCreation(
     ...preview,
     status: "reviewed",
     normalizedSpecJson: JSON.stringify(spec, null, 2),
-    scaffold: scaffoldBlock(spec),
+    scaffold: scaffoldBlock(spec, { root }),
+  }
+}
+
+function nameConflict(error: unknown): CreationRefusal {
+  if (!isBlockNameError(error))
+    throw error
+  return { status: "refused", reason: "conflict", conflicts: [error.message] }
+}
+
+export async function reviewBlockModelCreation(
+  request: ReviewedBlockCreation,
+  adapters: Pick<BlockCreationAdapters, "readCatalog" | "readUsage">,
+  root: string
+): Promise<CreationReview | CreationRefusal> {
+  const preview = await previewBlockModelCreation(request, adapters, root)
+  if (preview.status === "refused" || preview.conflicts.length) return preview
+  try {
+    await assertNameUnused(preview.type, adapters.readUsage)
+    return preview
+  } catch (error) {
+    return nameConflict(error)
   }
 }
 
@@ -132,41 +159,78 @@ export async function createReviewedBlockModel(
   adapters: BlockCreationAdapters,
   root: string
 ): Promise<({ status: "created" } & PersistedBlock) | CreationRefusal> {
-  const captured = captureRequest(request)
-  const review = await reviewBlockModelCreation(captured, adapters, root)
-  if (review.status === "refused") return review
-  if (review.conflicts.length)
-    return {
-      status: "refused",
-      reason: "conflict",
-      conflicts: review.conflicts,
+  assertSiteBlockWritable(request.expectedType, root, true)
+  return withBlockWrite(
+    root,
+    {
+      block: request.expectedType ?? "blocks",
+      source: "createReviewedBlockModel",
+    },
+    async () => {
+      const captured = captureRequest(request)
+      const review = await previewBlockModelCreation(captured, adapters, root)
+      if (review.status === "refused") return review
+      if (review.conflicts.length)
+        return {
+          status: "refused",
+          reason: "conflict",
+          conflicts: review.conflicts,
+        }
+      const spec = parseBlockSpecJson(review.normalizedSpecJson, { newBlock: true })
+      const paths = [
+        ...new Set([
+          ...blockCreationPersistencePaths(spec, root),
+          ...review.files.map(({ path }) => path),
+        ]),
+      ]
+      for (const path of paths) rootFile(root, path)
+      const sourceConflicts = (): CreationRefusal | null => {
+        const conflicts = [review.scaffold.descriptorPath, review.scaffold.rendererPath]
+          .filter((path) => existsSync(rootFile(root, path)))
+          .map((path) => `Source already exists: ${path}`)
+        return conflicts.length ? { status: "refused", reason: "conflict", conflicts } : null
+      }
+      // An error before the first write leaves the rollback untouched, so a file
+      // another process added during the run is never removed.
+      const beforeWrite: { error?: unknown } = {}
+      try {
+        const outcome = await withFileRollback(root, paths, async () => {
+          let ready = false
+          let refusal: CreationRefusal | null = null
+          const checkName = async () => {
+            await assertNameUnused(spec.type, adapters.readUsage)
+            if (ready) return // Cleanup checks usage only, after registration.
+            // No backend call between this final catalog read and the first write.
+            refusal = await catalogRefusal(captured, adapters.readCatalog, root)
+            if (refusal) throw refusal
+            for (const path of paths) rootFile(root, path)
+            refusal = sourceConflicts()
+            if (refusal) throw refusal
+            ready = true
+          }
+          try {
+            const result = await persistBlockSpec(spec, { root, assertNameUnused: checkName })
+            await adapters.runCreationGate(spec.type, root)
+            return { ...result, status: "created" as const }
+          } catch (error) {
+            // Preserve late owner edits on refusal before writing. Cleanup errors
+            // must escape both rollback boundaries before becoming conflicts.
+            if (refusal && error === refusal) return refusal
+            if (!ready) {
+              beforeWrite.error = error
+              return null
+            }
+            throw error
+          }
+        })
+        if (outcome) return outcome
+      } catch (error) {
+        return nameConflict(error)
+      }
+      if (isBlockNameError(beforeWrite.error)) return nameConflict(beforeWrite.error)
+      const conflict = sourceConflicts()
+      if (conflict) return conflict
+      throw beforeWrite.error
     }
-  const spec = parseBlockSpecJson(review.normalizedSpecJson)
-  const paths = [
-    ...new Set([
-      ...blockCreationPersistencePaths(spec),
-      ...review.files.map(({ path }) => path),
-    ]),
-  ]
-  for (const path of paths) rootFile(root, path)
-  return withFileRollback(root, paths, async () => {
-    // The final controller catalog read precedes the commit. Only synchronous
-    // preconditions and ordinary local persistence reads follow it before the
-    // first write; no asynchronous backend operation follows this read.
-    // Refusal resolves rather than triggering restoration over current work.
-    const refusal = await catalogRefusal(captured, adapters.readCatalog, root)
-    if (refusal) return refusal
-    for (const path of paths) rootFile(root, path)
-    const conflicts = [
-      review.scaffold.descriptorPath,
-      review.scaffold.rendererPath,
-    ]
-      .filter((path) => existsSync(rootFile(root, path)))
-      .map((path) => `Source already exists: ${path}`)
-    if (conflicts.length)
-      return { status: "refused", reason: "conflict", conflicts }
-    const result = await persistBlockSpec(spec, { root })
-    await adapters.runCreationGate(spec.type, root)
-    return { ...result, status: "created" }
-  })
+  )
 }

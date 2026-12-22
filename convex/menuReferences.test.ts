@@ -643,7 +643,7 @@ describe("default menu first save", () => {
               id: "recent",
               kind: "dynamicList",
               heading: { en: "Recent <news>" },
-              source: { pageType: "landing-page", limit: 3 },
+              source: { pageType: "page", limit: 3 },
             },
           ],
         },
@@ -684,7 +684,7 @@ describe("default menu first save", () => {
       const targetId = await t.run((ctx) =>
         ctx.db.insert("pages", {
           slug: "target",
-          pageType: "landing-page",
+          pageType: "page",
           status: "published",
           content: { en: { title: "Target", blocks: [] } },
           createdAt: 1,

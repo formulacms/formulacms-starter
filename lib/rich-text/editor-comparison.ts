@@ -45,7 +45,14 @@ export function editorDescriptorComparisonForm(
     // schema defaults must not erase text, marks or empty edge paragraphs.
     if (typeof content === "string") {
       try {
-        value = JSON.stringify(schema.nodeFromJSON(JSON.parse(content)).toJSON())
+        const parsed = JSON.parse(content)
+        // Title comparison keeps only chosen H1. Normalize its inline marks
+        // through a paragraph, then restore H1 before the second projection.
+        const h1 = contract === "title" && parsed.content?.[0]?.type === "heading"
+        if (h1) parsed.content[0] = { ...parsed.content[0], type: "paragraph", attrs: undefined }
+        const normalized = schema.nodeFromJSON(parsed).toJSON()
+        if (h1) normalized.content[0] = { ...normalized.content[0], type: "heading", attrs: { level: 1 } }
+        value = JSON.stringify(normalized)
       } catch {
         // A comparison must never turn an unreadable draft into valid content.
       }

@@ -12,13 +12,14 @@ import type { Page } from "./page-editor/lib/types"
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn<(_options: unknown) => Promise<boolean>>(async () => true),
   convex: { query: vi.fn<(_reference?: unknown) => Promise<unknown>>(async () => []) },
+  liveMenus: [] as string[],
   refusalCode: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
   routerPush: vi.fn(),
   toastError: vi.fn(),
   archive: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: (reference: unknown) => {
@@ -113,7 +114,7 @@ import { PageEditor } from "./page-editor"
 
 const pageId = "page-1" as Id<"pages">
 
-function page(pageType: "page" | "author"): Page {
+function page(pageType: "page"): Page {
   return {
     _id: pageId,
     _creationTime: 1,
@@ -127,7 +128,6 @@ function page(pageType: "page" | "author"): Page {
       en: { title: "Fixture", blocks: [] },
       fr: { title: "Fixture", blocks: [] },
     },
-    tags: [],
     createdBy: "owner-1",
   } as Page
 }
@@ -151,6 +151,15 @@ function publication() {
 describe("PageEditor destructive refusals", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.liveMenus = []
+    mocks.convex.query.mockImplementation(async (reference) =>
+      getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
+        ? { slugs: mocks.liveMenus, truncated: false }
+        : (getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers" ||
+          getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants")
+          ? { pages: [], more: 0 }
+          : []
+    )
     mocks.confirm.mockResolvedValue(true)
     window.localStorage.clear()
     window.sessionStorage.clear()
@@ -178,31 +187,135 @@ describe("PageEditor destructive refusals", () => {
     expect(mocks.confirm).not.toHaveBeenCalled()
   })
 
-  it.each([true, false])("Archive describes navigation only with live membership (%s)", async (inLiveMenu) => {
-    mocks.convex.query.mockImplementation(async (reference) => getFunctionName(reference as never) === "cms/menuMembership:isPageInLiveMenu" ? inLiveMenu : [])
+  it.each([
+    { locale: "en" as const, slugs: ["primary", "footer"], description: "It will also be removed from: Main navigation, Footer navigation." },
+    { locale: "fr" as const, slugs: ["footer"], description: "Elle sera aussi retirée de : Navigation du pied de page." },
+    { locale: "en" as const, slugs: [], description: undefined },
+  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus) (B230)", async (fixture) => {
+    mocks.liveMenus = fixture.slugs
+    mocks.confirm.mockResolvedValue(false)
+    render(<PageEditor page={page("page")} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />, { locale: fixture.locale })
+    const messages = fixture.locale === "fr" ? fr : en
+    fireEvent.click(screen.getByRole("button", { name: messages.editor.page.tabs.settings }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete fixture" }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    const options = mocks.confirm.mock.calls[0]![0] as Record<string, unknown>
+    expect(options).toMatchObject({ title: messages.pages.list.trashDialog.title.replace("{title}", "Fixture"), confirmText: messages.pages.list.trashDialog.confirm, destructive: true })
+    expect(options.description).toBe(fixture.description)
+  })
+
+  it.each([
+    { slugs: ["primary"], description: ["It will be archived in every language.", "Its link is hidden from: Main navigation."] },
+    { slugs: [], description: ["It will be archived in every language."] },
+  ])("Archive names the page and the menus that hide its link ($slugs.length menus) (B251)", async (fixture) => {
+    mocks.liveMenus = fixture.slugs
     render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} />)
     fireEvent.pointerDown(screen.getByRole("button", { name: en.editor.page.moreActions }), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByRole("menuitem", { name: en.editor.page.archive }))
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
-    const options = mocks.confirm.mock.calls[0]![0] as { description: string }
-    expect(options.description.split("\n")).toEqual([
-      en.pages.list.archiveDialog.description,
-      ...(inLiveMenu ? [en.pages.list.archiveDialog.menuLink] : []),
+    const options = mocks.confirm.mock.calls[0]![0] as { title: string; description: string; confirmText: string }
+    expect(options).toEqual({ title: "Archive “Fixture”?", description: fixture.description.join("\n"), confirmText: "Archive", returnFocusTo: expect.any(HTMLElement) })
+  })
+
+  it.each([
+    { locale: "en" as const, more: 0, description: ["It will be archived in every language.", "Still used by: Team."], confirmText: "Archive anyway" },
+    { locale: "fr" as const, more: 2, description: ["Elle sera archivée dans toutes les langues.", "Encore utilisée par : Team et 2 autres."], confirmText: "Archiver quand même" },
+  ])("Archive names the published pages that still use the page ($locale) (B251)", async (fixture) => {
+    mocks.convex.query.mockImplementation(async (reference) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/menuMembership:listPageLiveMenus") return { slugs: [], truncated: false }
+      if (name === "cms/publication:listPublishedPageReferrers") return { pages: [{ pageId: "ref-1", title: "Team" }], more: fixture.more }
+      if (name === "cms/publication:listPublishedPageDescendants") return { pages: [], more: 0 }
+      return []
+    })
+    const messages = fixture.locale === "fr" ? fr : en
+    render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} />, { locale: fixture.locale })
+    fireEvent.pointerDown(screen.getByRole("button", { name: messages.editor.page.moreActions }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole("menuitem", { name: messages.editor.page.archive }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    const options = mocks.confirm.mock.calls[0]![0] as { description: string; confirmText: string }
+    expect(options.description).toBe(fixture.description.join("\n"))
+    expect(options.confirmText).toBe(fixture.confirmText)
+  })
+
+  it.each([
+    { locale: "en" as const, titles: ["Child"], more: 0, referrers: false, line: "The following pages will be unavailable: Child." },
+    { locale: "en" as const, titles: ["One", "Two", "Three"], more: 2, referrers: true, line: "The following pages will be unavailable: One, Two, Three and 2 more." },
+    { locale: "fr" as const, titles: ["Un", "Deux", "Trois"], more: 2, referrers: false, line: "Les pages suivantes seront indisponibles : Un, Deux, Trois et 2 autres." },
+    { locale: "fr" as const, titles: ["Un", "Deux", "Trois"], more: 1, referrers: false, line: "Les pages suivantes seront indisponibles : Un, Deux, Trois et 1 autre." },
+    { locale: "en" as const, titles: ["Team", "Careers", "Press"], more: 2, referrers: false, truncated: true, line: "The following pages will be unavailable: Team, Careers, Press and more." },
+    { locale: "fr" as const, titles: ["Équipe", "Carrières", "Presse"], more: 2, referrers: false, truncated: true, line: "Les pages suivantes seront indisponibles : Équipe, Carrières, Presse et d’autres." },
+  ])("Archive warns about pages under it ($locale, $more more)", async (fixture) => {
+    mocks.convex.query.mockImplementation(async (reference) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/menuMembership:listPageLiveMenus") return { slugs: ["primary"], truncated: false }
+      if (name === "cms/publication:listPublishedPageDescendants") return { pages: fixture.titles.map((title, i) => ({ pageId: `child-${i}`, title })), more: fixture.more, truncated: "truncated" in fixture && fixture.truncated }
+      if (name === "cms/publication:listPublishedPageReferrers") return { pages: fixture.referrers ? [{ pageId: "ref-1", title: "Team" }] : [], more: 0 }
+      return []
+    })
+    const messages = fixture.locale === "fr" ? fr : en
+    render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} />, { locale: fixture.locale })
+    fireEvent.pointerDown(screen.getByRole("button", { name: messages.editor.page.moreActions }), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole("menuitem", { name: messages.editor.page.archive }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    const options = mocks.confirm.mock.calls[0]![0] as { description: string; confirmText: string }
+    const lines = options.description.split("\n")
+    expect(lines).toEqual([
+      messages.pages.list.archiveDialog.description,
+      fixture.locale === "fr" ? "Son lien est masqué de : Navigation principale." : "Its link is hidden from: Main navigation.",
+      fixture.line,
+      ...(fixture.referrers ? ["Still used by: Team."] : []),
     ])
+    expect(options.confirmText).toBe(messages.pages.list.archiveDialog.confirmAnyway)
+    expect(mocks.convex.query).toHaveBeenCalledWith(expect.anything(), { pageId, locale: fixture.locale })
+  })
+
+  it.each([true, false])("Trash warns about pages under it and names an untitled page (menu: %s)", async (hasMenu) => {
+    mocks.confirm.mockResolvedValue(false)
+    mocks.convex.query.mockImplementation(async (reference) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/menuMembership:listPageLiveMenus") return { slugs: hasMenu ? ["primary"] : [], truncated: false }
+      if (name === "cms/publication:listPublishedPageDescendants") return { pages: [{ pageId: "child-1", title: "Child" }, { pageId: "child-2", title: "" }], more: 0 }
+      return []
+    })
+    render(<PageEditor page={page("page")} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />)
+    fireEvent.click(screen.getByRole("button", { name: en.editor.page.tabs.settings }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete fixture" }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    expect(mocks.confirm.mock.calls[0]![0]).toMatchObject({
+      description: `${hasMenu ? "It will also be removed from: Main navigation.\n" : ""}The following pages will be unavailable: Child, Untitled.`,
+      confirmText: "Move to trash",
+      destructive: true,
+    })
+  })
+
+  it.each(["en", "fr"] as const)("Trash uses the truncated wording (%s)", async (locale) => {
+    mocks.convex.query.mockImplementation(async (reference) => {
+      const name = getFunctionName(reference as never)
+      if (name === "cms/menuMembership:listPageLiveMenus") return { slugs: [], truncated: false }
+      if (name === "cms/publication:listPublishedPageDescendants") return { pages: ["Team", "Careers", "Press"].map((title, i) => ({ pageId: `child-${i}`, title })), more: 2, truncated: true }
+      return []
+    })
+    const messages = locale === "fr" ? fr : en
+    render(<PageEditor page={page("page")} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />, { locale })
+    fireEvent.click(screen.getByRole("button", { name: messages.editor.page.tabs.settings }))
+    fireEvent.click(screen.getByRole("button", { name: "Delete fixture" }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    expect(mocks.confirm.mock.calls[0]![0]).toMatchObject({ description: locale === "fr" ? "Les pages suivantes seront indisponibles : Team, Careers, Press et d’autres." : "The following pages will be unavailable: Team, Careers, Press and more." })
   })
 
   it.each([
     {
       locale: "en" as const,
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
-      pageType: "author" as const,
+      pageType: "page" as const,
       expected:
         "A published page still uses this one. Remove it from that page and publish the change, then try again.",
     },
     {
       locale: "fr" as const,
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
-      pageType: "author" as const,
+      pageType: "page" as const,
       expected:
         "Une page publiée utilise encore celle-ci. Retirez-la de cette page, publiez la modification, puis réessayez.",
     },

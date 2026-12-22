@@ -1,4 +1,4 @@
-import { REGISTERED_BLOCK_TYPES } from "./index"
+import { BLOCK_SOURCE_PATHS, REGISTERED_BLOCK_TYPES } from "./index"
 import { blockAuthoringContractState } from "./authoringState"
 import { ConvexError } from "convex/values"
 import type { QueryCtx, MutationCtx } from "../../_generated/server"
@@ -71,7 +71,7 @@ export async function readBlockPresentationCatalog(): Promise<BlockPresentationC
       state: "active" as const,
       installed: true,
       contractSha256: contractDigests[type],
-      rendererSource: `components/blocks/${type}.tsx`,
+      rendererSource: BLOCK_SOURCE_PATHS[type].renderer,
       type,
       id: "default" as const,
     })

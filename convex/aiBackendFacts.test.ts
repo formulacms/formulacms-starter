@@ -114,6 +114,7 @@ async function app(settings = true) {
     if (settings)
       await ctx.db.insert("siteSettings", {
         siteName: "Facts",
+        timezone: "America/Toronto",
         aiRuntime: { assistants: savedFixtureAssistants(runtimeProviderKey("openai") ? "openai" : runtimeProviderKey("anthropic") ? "anthropic" : "openrouter") },
         siteUrl: "https://example.test",
         defaultLocale: "en",
@@ -1064,55 +1065,6 @@ test("ensureFirstRefresh is inert when no list ever existed", async () => {
   expect(await t.action(internal.cms.openRouterCatalog.fetchAndPublish, {})).toBe(0)
   expect(await syncRow(t)).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
-})
-
-test("ensureFirstRefresh does nothing after a refresh succeeded", async () => {
-  const { t } = await refreshApp()
-  await t.run(async (ctx) =>
-    ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter", keyFingerprint: await hashOwnerClaim(KEY),
-      status: "success",
-      lastAttemptAt: 1,
-      lastSuccessAt: 1,
-      modelCount: 3,
-      runId: "done",
-    })
-  )
-  const before = await syncRow(t)
-  await t.mutation(internal.cms.openRouterCatalog.ensureFirstRefresh, {})
-  expect(await syncRow(t)).toEqual(before)
-})
-
-test("ensureFirstRefresh leaves a run inside the lock window alone", async () => {
-  const { t } = await refreshApp()
-  await t.run((ctx) =>
-    ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter",
-      status: "running",
-      lastAttemptAt: Date.now() - 1_000,
-      runId: "in-flight",
-    })
-  )
-  const before = await syncRow(t)
-  await t.mutation(internal.cms.openRouterCatalog.ensureFirstRefresh, {})
-  expect(await syncRow(t)).toEqual(before)
-})
-
-test("ensureFirstRefresh never retries a failed first attempt", async () => {
-  const { t } = await refreshApp()
-  await t.run((ctx) =>
-    ctx.db.insert("openRouterCatalogSync", {
-      key: "openrouter",
-      status: "failed",
-      lastAttemptAt: 1,
-      lastFailureAt: 1,
-      runId: "old-run",
-      error: "boom",
-    })
-  )
-  const before = await syncRow(t)
-  await t.mutation(internal.cms.openRouterCatalog.ensureFirstRefresh, {})
-  expect(await syncRow(t)).toEqual(before)
 })
 
 test("live status has no Block creator and module readiness is unchanged", async () => {

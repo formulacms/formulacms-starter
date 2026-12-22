@@ -38,12 +38,7 @@ describe("ContentTypeCatalog", () => {
       if (name.endsWith("getArchivedContentTypes")) return []
       if (!name.endsWith("getContentTypeUsage")) return undefined
       return [
-        { type: "author", count: 1, capped: false },
-        { type: "testimonial", count: 0, capped: false },
         { type: "page", count: 26, capped: true },
-        { type: "landing-page", count: 25, capped: false },
-        { type: "post", count: 2, capped: false },
-        { type: "job", count: 0, capped: false },
       ].filter((row) => isActive(row.type))
     })
 
@@ -56,9 +51,6 @@ describe("ContentTypeCatalog", () => {
     if (hasNonRoutableType) {
       expect(screen.getByText("Non-routable")).toBeInTheDocument()
     }
-    expect(
-      screen.getByText("25 documents (includes Trash)")
-    ).toBeInTheDocument()
   })
 
   test("renders a query failure boundary", () => {
@@ -88,35 +80,32 @@ describe("ContentTypeCatalog", () => {
       const name = getFunctionName(reference)
       if (name.endsWith("getContentTypeUsage")) {
         return [
-          { type: "landing-page", count: 1, capped: false },
-          { type: "page", count: 0, capped: false },
+          { type: "page", count: 1, capped: false },
         ]
       }
-      if (name.endsWith("getArchivedContentTypes")) return ["landing-page"]
+      if (name.endsWith("getArchivedContentTypes")) return ["page"]
       return undefined
     })
 
     render(<ContentTypeCatalog starterContentTypes={new Set(["page"])} />)
 
-    expect(screen.getByText("In starter")).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: /Archived/ })).toHaveTextContent("1")
-    expect(screen.queryByText("Landing pages")).not.toBeInTheDocument()
+    expect(screen.queryByText("Pages")).not.toBeInTheDocument()
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: /Archived/ }), {
       button: 0,
       ctrlKey: false,
     })
 
-    await waitFor(() =>
-      expect(screen.getByText("Landing pages")).toBeInTheDocument()
-    )
+    await waitFor(() => expect(screen.getByText("Pages")).toBeInTheDocument())
+    expect(screen.getByText("In starter")).toBeInTheDocument()
     expect(screen.getAllByText("Archived").length).toBeGreaterThanOrEqual(2)
   })
 
-  test("minimal Page/Landing selection keeps catalog counts and archives independent of optional types", async () => {
+  test("minimal Page selection keeps catalog counts and archives independent of optional types", async () => {
     vi.resetModules()
     vi.doMock("@/convex/lib/contentTypes/starterSelection", () => ({
-      STARTER_CONTENT_TYPES: ["landing-page", "page"],
+      STARTER_CONTENT_TYPES: ["page"],
     }))
     try {
       const { ContentTypeCatalog: Catalog } =
@@ -128,60 +117,47 @@ describe("ContentTypeCatalog", () => {
         if (name.endsWith("getContentTypeUsage"))
           return [
             { type: "page", count: 26, capped: true },
-            { type: "landing-page", count: 25, capped: false },
           ]
         return undefined
       })
       const view = render(<Catalog starterContentTypes={new Set(["page"])} />)
       expect(screen.getByText("Pages")).toBeInTheDocument()
-      expect(screen.getByText("Landing pages")).toBeInTheDocument()
       expect(
         screen.getByText("25+ documents (includes Trash)")
-      ).toBeInTheDocument()
-      expect(
-        screen.getByText("25 documents (includes Trash)")
       ).toBeInTheDocument()
       expect(screen.queryByText("Authors")).not.toBeInTheDocument()
       expect(screen.queryByText("Posts")).not.toBeInTheDocument()
       expect(screen.queryByText("Non-routable")).not.toBeInTheDocument()
       expect(screen.getByText("In starter")).toBeInTheDocument()
-      archived = ["landing-page"]
+      archived = ["page"]
       view.rerender(<Catalog starterContentTypes={new Set(["page"])} />)
       expect(screen.getByRole("tab", { name: /Archived/ })).toHaveTextContent(
         "1"
       )
-      expect(screen.queryByText("Landing pages")).not.toBeInTheDocument()
+      expect(screen.queryByText("Pages")).not.toBeInTheDocument()
       fireEvent.mouseDown(screen.getByRole("tab", { name: /Archived/ }), {
         button: 0,
         ctrlKey: false,
       })
-      await waitFor(() =>
-        expect(screen.getByText("Landing pages")).toBeInTheDocument()
-      )
+      await waitFor(() => expect(screen.getByText("Pages")).toBeInTheDocument())
     } finally {
       vi.doUnmock("@/convex/lib/contentTypes/starterSelection")
       vi.resetModules()
     }
   })
 
-  test("labels a selected type beyond the shipped four from the admin messages", async () => {
+  test("labels a selected type from the admin messages", async () => {
     // What `content-type:new` writes: the type joins the selection and gets
     // `sidebar.contentType.<type>` in every admin messages file.
     vi.resetModules()
     vi.doMock("@/convex/lib/contentTypes/starterSelection", () => ({
-      STARTER_CONTENT_TYPES: [
-        "landing-page",
-        "page",
-        "post",
-        "author",
-        "testimonial",
-      ],
+      STARTER_CONTENT_TYPES: ["page"],
     }))
     try {
       const { ContentTypeCatalog: Catalog } =
         await import("./content-type-catalog")
       mocks.useQuery.mockReturnValue([
-        { type: "testimonial", count: 3, capped: false },
+        { type: "page", count: 3, capped: false },
       ])
       const messages = {
         ...fr,
@@ -189,7 +165,7 @@ describe("ContentTypeCatalog", () => {
           ...fr.sidebar,
           contentType: {
             ...fr.sidebar.contentType,
-            testimonial: { singular: "Témoignage", plural: "Témoignages" },
+            page: { singular: "Fiche", plural: "Fiches" },
           },
         },
       }
@@ -201,8 +177,7 @@ describe("ContentTypeCatalog", () => {
         { locale: "fr" }
       )
 
-      expect(screen.getByText("Témoignages")).toBeInTheDocument()
-      expect(screen.queryByText("Testimonials")).not.toBeInTheDocument()
+      expect(screen.getByText("Fiches")).toBeInTheDocument()
     } finally {
       vi.doUnmock("@/convex/lib/contentTypes/starterSelection")
       vi.resetModules()

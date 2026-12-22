@@ -1,11 +1,11 @@
 import { REGISTERED_BLOCK_TYPES, type BlockType } from "@/convex/lib/blocks"
-import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import { createSampleBlock } from "@/lib/blocks/sample"
 
-export type PreviewEntryKind = "questions" | "values" | "announcementActions" | "pageActions" | "sectionActions"
+export type PreviewEntryKind = "questions" | "contactForm" | "announcementActions" | "pageActions" | "sectionActions"
 
 // The example blocks by Type: the fixture family and the public HTML digest
-// recorded at pre-fix 4cd432a5 on Oracle. In source this pins the example
+// originally recorded at pre-fix 4cd432a5 on Oracle; contact refreshed for O10, both wrappers for @container (A1).
+// In source this pins the example
 // blocks' public HTML. Starters ship the table empty (the entries are a
 // source-only test input), so owners may edit or copy example blocks freely;
 // a Type without an entry is left out, never refused.
@@ -29,9 +29,6 @@ export function createPreviewEntryFixture(type: BlockType) {
   const entry = previewEntryCases([type])[0]
   if (!entry) throw new Error(`No example baseline for ${type}`)
   const block = createSampleBlock(type)
-  const item = (readBlock(block) as BlockStructure).items?.[0]
-  if (entry.kind === "values" && item && typeof item === "object") Object.assign(item, {
-    link: { type: "external", url: "https://example.com/contact" },
-  })
+  if (block.type === "contact-form") block.primary.submitLabel = "Send"
   return { block, kind: entry.kind, publicDigest: entry.publicDigest }
 }

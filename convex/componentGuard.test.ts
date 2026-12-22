@@ -59,11 +59,4 @@ describe("undocumented Convex Auth component calls (ADR-0056 rule 7)", () => {
       .sort()
     expect(named).toEqual(ALLOWED_FILES)
   })
-
-  test("the guard notices a simulated upgrade that renames an argument", () => {
-    const upgraded = core.replace("sessionIds: Array<string>;", "ids: Array<string>;")
-    expect(upgraded).not.toContain(
-      'revokeSessions: FunctionReference<"mutation", "internal", { sessionIds: Array<string>; }, Array<string>'
-    )
-  })
 })

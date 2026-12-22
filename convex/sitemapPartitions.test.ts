@@ -1,3 +1,4 @@
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
 import { blockProfile, createInstalledDefaultBlock } from "@/test-utils/block-profile"
@@ -20,7 +21,6 @@ import {
   type SitemapPartitionReaders,
 } from "./cms/publication"
 import { insertLanguageLifecycleIntent } from "./lib/language/lifecycle"
-import { buildPMDocForContract } from "./lib/richtext/build"
 
 import {
   digestLocalePublicationCandidate,
@@ -85,26 +85,26 @@ async function publishArgs(t: T, pageId: Id<"pages">, locale: string) {
   })
 }
 
-/** About `kib` KiB of FAQ text: the P22 profile's realistic page body. */
+/** About `kib` KiB of body text: the P22 profile's realistic page body. */
 function bulkBlocks(kib: number) {
   if (kib === 0) return []
-  const faq = createInstalledDefaultBlock("faq-simple") as {
-    primary: { heading: string }
-    items: Array<Record<string, unknown>>
+  const body = createInstalledDefaultBlock("rich-text") as {
+    primary: { body: string; heading?: string }
   }
-  faq.primary.heading = JSON.stringify(
-    buildPMDocForContract("Questions and answers", {
-      contract: "title", heading: { role: "blockTitle" },
-    })
-  )
-  faq.items = Array.from({ length: 12 }, (_, index) => ({
-    question: `Q${index} ${"x".repeat(Math.floor((kib * 1024) / 12))}`,
-    answer: JSON.stringify({
-      type: "doc",
-      content: [{ type: "paragraph", content: [{ type: "text", text: "See the details above." }] }],
-    }),
-  }))
-  return [faq]
+  const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] })
+  // Owner 2026-12-06: publication also requires the section heading.
+      body.primary.heading = createSampleBlock("rich-text").primary.heading
+      body.primary.body = JSON.stringify({
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Questions and answers" }] },
+      ...Array.from({ length: 12 }, (_, index) => [
+        paragraph(`Q${index} ${"x".repeat(Math.floor((kib * 1024) / 12))}`),
+        paragraph("See the details above."),
+      ]).flat(),
+    ],
+  })
+  return [body]
 }
 
 async function createPage(
@@ -115,7 +115,7 @@ async function createPage(
   kib = 0
 ) {
   return owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -1558,7 +1558,7 @@ describe("M05 P22 transaction metrics", () => {
     expectBuilderWithinCeilings("publication", publication)
   })
 
-  test("a child of CEILING + 1 rows under the P22 profile stays within the M23 reserve; a heavier one answers 503 before the hard limit", { ...blockProfile(["faq-simple"]), timeout: 300_000 }, async () => {
+  test("a child of CEILING + 1 rows under the P22 profile stays within the M23 reserve; a heavier one answers 503 before the hard limit", { ...blockProfile(["rich-text"]), timeout: 300_000 }, async () => {
     const site = await snapshotSite(LOCALES)
     const build = async (slug: string, kib: number) => {
       const top = await publishedPage(

@@ -14,7 +14,7 @@ import { useMutation, useQueries } from "convex/react"
 import { ConvexError } from "convex/values"
 import type { FunctionReturnType } from "convex/server"
 import { useRouter } from "next/navigation"
-import { useTranslations } from "next-intl"
+import { useFormatter, useLocale, useNow, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import { Check, CircleAlert, Clock, Loader2, RotateCcw, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
@@ -26,15 +26,16 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { getLocaleLabel } from "@/lib/i18n/config"
+import { formatLocalDayAndTime } from "@/lib/i18n/local-date-format"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { isUnavailableModelError } from "@/lib/i18n/caught-error"
 import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
-import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
-import { blockFieldGaps, fieldPath } from "@/convex/lib/blocks/requiredFields"
+import type { Block } from "@/convex/lib/blocks"
 import { resolveChecklistTarget } from "../page-editor/lib/checklist-target-label"
-import { translateChecklistItem } from "../page-editor/lib/checklist"
+import { blockChecklistItems, translateChecklistItem } from "../page-editor/lib/checklist"
 import type { PrePublishChecklistItem } from "../page-editor/lib/types"
 import { cn } from "@/lib/utils"
+import { useResilientQuery } from "../use-resilient-query"
 
 // `status` is null while the AI module is off: treated as not loaded.
 type AiStatus = NonNullable<FunctionReturnType<typeof api.cms.aiSettings.status>>
@@ -47,7 +48,6 @@ type PageJobResult = FunctionReturnType<typeof api.cms.aiJobs.pageJobResult>
 // the React Compiler does not memoize every component (it skips some
 // statements), so each request below is created once, never per render.
 const STATUS_REQUEST = {
-  status: { query: api.cms.aiSettings.status, args: {} },
   // The settings carry each assistant's local tool marker.
   settings: { query: api.cms.settings.getSettings, args: {} },
 }
@@ -57,6 +57,9 @@ const JOBS_REQUEST = {
 
 export const isActive = (job: PageJob) =>
   job.state === "running" || job.state === "canceling"
+
+/** The deadline line turns amber this close to `expiresAt`. */
+const DEADLINE_WARNING_MS = 48 * 60 * 60 * 1000
 
 /** DOM id of a job card, so the running-job link can scroll to it. */
 export const pageJobCardId = (jobId: string) => `ai-page-job-${jobId}`
@@ -130,8 +133,11 @@ const useLocalRoute = (assistant: PageAssistant) =>
  */
 export function usePageJobState(assistant: PageAssistant) {
   const route = useLocalRoute(assistant)
-  const { status, settings } = useQueries(STATUS_REQUEST) as {
-    status?: AiStatus | Error | null
+  // Read through useResilientQuery like Settings › AI, so its "Try again"
+  // drops this subscription too and the Convex client runs the query again.
+  const statusQuery = useResilientQuery(api.cms.aiSettings.status, {})
+  const status: AiStatus | Error | null | undefined = statusQuery.error ?? statusQuery.data
+  const { settings } = useQueries(STATUS_REQUEST) as {
     settings?: FunctionReturnType<typeof api.cms.settings.getSettings> | Error
   }
   const loaded = status instanceof Error || status === null ? undefined : status
@@ -351,10 +357,32 @@ export function PageJobCard({
     expired: t("expired"),
   }[job.state]
   // A local job that failed for a known reason says it in place of "Failed";
-  // only a failed job offers Resume, so no other state shows that text.
+  // only a failed job offers Resume, so no other state shows that text. Its
+  // text says to choose Resume, so a job the server will not resume keeps "Failed".
   const failed = job.state === "failed"
   const status =
-    failed && job.stopDetail === "local-app-stopped" ? t("localStopped") : stateStatus
+    failed && job.canResume && job.stopDetail === "local-app-stopped" ? t("localStopped") : stateStatus
+  // When the 7-day expiry deletes what waits: a done job's result, or a
+  // stopped job's saved blocks or translation (Resume ends then). Amber in the
+  // last 48 hours. When the server refuses Resume, the line keeps only the expiry.
+  const format = useFormatter()
+  const now = useNow({ updateInterval: 60_000 })
+  const due = formatLocalDayAndTime(format, job.expiresAt)
+  const deadline =
+    job.state === "done"
+      ? translation
+        ? tTranslate("reviewBefore", due)
+        : t("reviewBefore", due)
+      : stopped && saved > 0
+        ? translation
+          ? tTranslate(job.canResume ? "resumeBefore" : "deletedOn", due)
+          : t(job.canResume ? "resumeBefore" : "deletedOn", due)
+        : null
+  const deadlineSoon = job.expiresAt - now.getTime() <= DEADLINE_WARNING_MS
+  // The server says why Resume would refuse (the AI key is gone); the card
+  // shows the fix next to the disabled button, as the Start control does.
+  const resumeBlocked = job.resumeBlockedBy === "ai_not_ready"
+  const resumeReasonId = useId()
 
   async function act(work: () => Promise<unknown>) {
     try {
@@ -451,6 +479,14 @@ export function PageJobCard({
             ))}
           </ol>
         )}
+        {deadline &&
+          (deadlineSoon ? (
+            <AmberNotice testId="job-deadline">{deadline}</AmberNotice>
+          ) : (
+            <p data-testid="job-deadline" className="text-muted-foreground">
+              {deadline}
+            </p>
+          ))}
         <div className="flex flex-wrap items-center gap-2">
           {busy && (
             <Button
@@ -466,7 +502,8 @@ export function PageJobCard({
           {stopped && (
             <Button
               data-testid="resume-job"
-              disabled={otherJobActive}
+              disabled={otherJobActive || resumeBlocked || !job.canResume}
+              aria-describedby={resumeBlocked ? resumeReasonId : undefined}
               onClick={() => act(resume)}
             >
               <RotateCcw />
@@ -497,7 +534,19 @@ export function PageJobCard({
             </Button>
           )}
         </div>
-        {job.localTool && stopped && !here && (
+        {stopped && resumeBlocked && (
+          <p>
+            <Link
+              id={resumeReasonId}
+              data-testid="resume-finish-setup"
+              href="/admin/settings/ai"
+              className="text-sm font-medium text-amber-700 underline underline-offset-4 dark:text-amber-300"
+            >
+              {t("resumeNeedsKey")}
+            </Link>
+          </p>
+        )}
+        {job.localTool && stopped && !here && job.canResume && (
           <AmberNotice testId="local-resume-elsewhere">
             {t("localResumeElsewhere")}
           </AmberNotice>
@@ -521,22 +570,8 @@ export function PageJobCard({
 }
 
 function reviewGapItems(block: Block | undefined, locale: string): PrePublishChecklistItem[] {
-  const definition = block && readBlockDefinition(block.type)
-  if (!block || !definition) return []
-  return blockFieldGaps(definition, block).map((gap) => ({
-    code: "missing_required_block_field",
-    severity: "blocker",
-    message: "",
-    params: {
-      blockType: block.type,
-      blockId: block.id,
-      ...(gap.code === "link_pair" ? { variant: "link_pair" as const }
-        : gap.kind === "image" ? { variant: "image" as const }
-        : gap.kind === "relation" ? { variant: "relation" as const } : {}),
-    },
-    field: fieldPath(locale, block, gap.path),
-    locales: [locale],
-  }))
+  // The editor's own mapping: a grey box is a warning, not a blocker.
+  return block ? blockChecklistItems(block, locale) : []
 }
 
 function ReviewList({
@@ -553,6 +588,7 @@ function ReviewList({
   const t = useTranslations("pages.aiWrite.review")
   const caught = useTranslations("caughtErrors")
   const metadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   const checklistText = useTranslations("editor.prePublish.items")
   const displayError = useCaughtError()
   const router = useRouter()
@@ -609,9 +645,9 @@ function ReviewList({
           })).map((section) => section.index)))
         const overflow = (data.gaps as unknown[]).find((gap): gap is { code: "list_overflow"; blockType: string } =>
           gap !== null && typeof gap === "object" && "code" in gap && gap.code === "list_overflow" &&
-          "blockType" in gap && typeof gap.blockType === "string" && adminBlockMetadata(gap.blockType, metadata) !== undefined)
+          "blockType" in gap && typeof gap.blockType === "string" && adminBlockMetadata(gap.blockType, adminLocale) !== undefined)
         // The translated name, from the same source as the review rows.
-        const label = overflow && adminBlockMetadata(overflow.blockType, metadata)?.label
+        const label = overflow && adminBlockMetadata(overflow.blockType, adminLocale)?.label
         if (label) {
           setSaveError(caught("aiJobRequiredFieldsMissing", { code: "list_overflow", block: label }))
           return null
@@ -677,7 +713,7 @@ function ReviewList({
       </div>
       <ul className="divide-y border-y">
         {sections.map((section) => {
-          const blockLabel = adminBlockMetadata(section.blockType, metadata)?.label ?? section.blockType
+          const blockLabel = adminBlockMetadata(section.blockType, adminLocale)?.label ?? section.blockType
           return (
           <li
             key={section.index}
@@ -700,12 +736,12 @@ function ReviewList({
               </Label>
               <p className="text-muted-foreground">{section.purpose}</p>
               {reviewGapItems("block" in section ? section.block : undefined, result.locale).map((item) => {
-                const target = resolveChecklistTarget(item, metadata, result.locale, checklistText("field"))
+                const target = resolveChecklistTarget(item, metadata, adminLocale, result.locale, checklistText("field"))
                 const text = translateChecklistItem(item, checklistText, {
                   block: () => target.fieldLabel,
                   blockType: (type) => resolveChecklistTarget(
                     { ...item, field: undefined, params: { blockType: type } },
-                    metadata, result.locale, checklistText("blockType")
+                    metadata, adminLocale, result.locale, checklistText("blockType")
                   ).label,
                 })
                 return <p key={item.field} data-testid="review-gap" className="break-words text-muted-foreground">{text}</p>

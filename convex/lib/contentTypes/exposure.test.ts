@@ -11,7 +11,7 @@ import { isDescriptorFieldPublic, publicFieldsOf } from "./exposure"
  *    fail-closed (undefined → false).
  * 2. Descriptor-by-descriptor classification — every currently-shipped
  *    descriptor's public fields are asserted by name. A future refactor that
- *    silently drops `.public()` on `authorIds` or `metaTitle` fails here
+ *    silently drops `.public()` on `title` or `metaTitle` fails here
  *    rather than dropping the field from search/render at runtime.
  *
  * Update this test in the SAME PR as any classification change. That is the
@@ -78,62 +78,6 @@ type ExposureExpectation = {
 const expectations: Record<string, ExposureExpectation> = {
   page: {
     publicKeys: ["heading", "title", "metaTitle", "metaDescription"],
-    adminOnlyKeys: [],
-  },
-  "landing-page": {
-    publicKeys: ["heading", "title", "metaTitle", "metaDescription"],
-    adminOnlyKeys: [],
-  },
-  author: {
-    publicKeys: ["name", "socials", "title", "metaTitle", "metaDescription", "roleTitle"],
-    adminOnlyKeys: [],
-  },
-  post: {
-    publicKeys: [
-      "authorIds",
-      "category",
-      "featured",
-      "promoteToFront",
-      "heading",
-      "title",
-      "metaTitle",
-      "metaDescription",
-    ],
-    // Plan 029 §Recommended editor seam: `tags` is presented as
-    // "Internal Labels" and never crosses the public seam. ADR-0038 §Q9.b.
-    adminOnlyKeys: ["tags"],
-  },
-  testimonial: {
-    publicKeys: [
-      "personName",
-      "personRole",
-      "personCompany",
-      "personImage",
-      "sourceUrl",
-      "quote",
-    ],
-    // `title` is the internal identifier editors see in the admin
-    // ("Grace Hopper @ Yale, 1980"). It must never surface publicly —
-    // fail-closed default keeps it out of every descriptor-walked
-    // surface (search blob, JSON-LD, public renderer). ADR-0038 §Q9.b.
-    adminOnlyKeys: ["title"],
-  },
-  job: {
-    publicKeys: [
-      "department",
-      "location",
-      "remoteType",
-      "employmentType",
-      "salaryCurrency",
-      "salaryMin",
-      "salaryMax",
-      "applyUrl",
-      "applyEmail",
-      "closingDate",
-      "jobStatus",
-      "title",
-      "summary",
-    ],
     adminOnlyKeys: [],
   },
 }

@@ -51,7 +51,7 @@ export interface CanonicalizeOptions {
  *  when the site overrides `--spacing` with something we cannot resolve, which
  *  disables the spacing rewrite rather than guessing at it. */
 export function spacingRemStepFromCss(css: string): number | null {
-  // Only a BARE `--spacing:` redefines the scale; `--spacing-gutter` and friends
+  // Only a BARE `--spacing:` redefines the scale; `--spacing-stack` and friends
   // are named tokens and leave the numeric scale alone.
   const declaration = css.match(/(?<![\w-])--spacing:\s*([^;]+);/)
   if (!declaration) return DEFAULT_SPACING_REM_STEP

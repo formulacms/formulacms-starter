@@ -5,6 +5,7 @@ import type { Locale } from "@/lib/i18n/config"
 import { BlockBuilder } from "../../block-builder"
 import { PageLivePreview } from "../../page-live-preview"
 import { EditorSplit } from "./editor-split"
+import { PartErrorBoundary } from "../../part-load-error"
 import type {
   PreviewActiveEditHandle,
   PreviewFieldSelection,
@@ -18,6 +19,8 @@ import type {
 import type { FieldGenerate, FieldTranslate } from "../../fields/field-editor"
 
 type BlocksPanelProps = {
+  /** Unsaved input exists: a pane's local error says the changes are safe. */
+  hasUnsaved?: boolean
   pageId?: string
   pageType?: string
   languageVersion?: number
@@ -31,7 +34,6 @@ type BlocksPanelProps = {
   blocks: Block[]
   sharedFieldValues?: Record<string, unknown>
   localizedFieldValues?: Record<string, unknown>
-  authorIds?: string[]
   sourceBlocks: Block[]
   fieldTranslate: FieldTranslate | undefined
   fieldGenerate: FieldGenerate | undefined
@@ -59,10 +61,10 @@ type BlocksPanelProps = {
   onPreviewActiveEditChange?(value: PreviewInlineEditCommit | null): void
   onPreviewActiveEditConflict?(): void
   onSave(): void
-  onOpenSavedPreview(): void
 }
 
 export function BlocksPanel({
+  hasUnsaved = false,
   pageId,
   pageType,
   languageVersion,
@@ -76,7 +78,6 @@ export function BlocksPanel({
   blocks,
   sharedFieldValues,
   localizedFieldValues,
-  authorIds,
   sourceBlocks,
   fieldTranslate,
   fieldGenerate,
@@ -100,7 +101,6 @@ export function BlocksPanel({
   onPreviewActiveEditChange,
   onPreviewActiveEditConflict,
   onSave,
-  onOpenSavedPreview,
 }: BlocksPanelProps) {
   const t = useTranslations("editor.blocksPanel")
   return (
@@ -124,60 +124,62 @@ export function BlocksPanel({
       </div>
       <EditorSplit
         blocks={
-          <BlockBuilder
-            pageType={pageType}
-            title={title}
-            pageId={pageId}
-            contentEpoch={contentEpoch}
-            otherLocales={otherLocales}
-            blocks={blocks}
-            onChange={onBlocksChange}
-            currentLocale={currentLocale}
-            sourceBlocks={sourceBlocks}
-            translate={fieldTranslate}
-            generate={fieldGenerate}
-            pickerOpen={blockPickerOpen}
-            onPickerOpenChange={onBlockPickerOpenChange}
-            selectedBlockId={selectedBlockId}
-            focusedFieldTarget={focusedFieldTarget}
-            focusedFirstControlTarget={focusedFirstControlTarget}
-            previewClickSelection={previewClickSelection}
-            onSelectedBlockIdChange={onSelectedBlockIdChange}
-            archiveStateVerificationFailure={archiveStateVerificationFailure}
-            presentationCatalog={presentationCatalog}
-          />
+          <PartErrorBoundary showChangesSafe={hasUnsaved}>
+            <BlockBuilder
+              pageType={pageType}
+              title={title}
+              pageId={pageId}
+              contentEpoch={contentEpoch}
+              otherLocales={otherLocales}
+              blocks={blocks}
+              onChange={onBlocksChange}
+              currentLocale={currentLocale}
+              sourceBlocks={sourceBlocks}
+              translate={fieldTranslate}
+              generate={fieldGenerate}
+              pickerOpen={blockPickerOpen}
+              onPickerOpenChange={onBlockPickerOpenChange}
+              selectedBlockId={selectedBlockId}
+              focusedFieldTarget={focusedFieldTarget}
+              focusedFirstControlTarget={focusedFirstControlTarget}
+              previewClickSelection={previewClickSelection}
+              onSelectedBlockIdChange={onSelectedBlockIdChange}
+              archiveStateVerificationFailure={archiveStateVerificationFailure}
+              presentationCatalog={presentationCatalog}
+            />
+          </PartErrorBoundary>
         }
         preview={(hidePreviewButton) => (
-          <aside className="min-w-0">
-            <PageLivePreview
-              pageId={pageId}
-              pageType={pageType}
-              languageVersion={languageVersion}
-              contentEpoch={contentEpoch}
-              draftRevision={draftRevision}
-              getDraftRevision={getDraftRevision}
-              catalogRevision={presentationCatalog?.revision}
-              inlineEditingBlocked={inlineEditingBlocked}
-              title={title}
-              blocks={blocks}
-              sharedFieldValues={sharedFieldValues}
-              localizedFieldValues={localizedFieldValues}
-              authorIds={authorIds}
-              locale={currentLocale}
-              defaultLocale={defaultLocale}
-              selectedBlockId={selectedBlockId}
-              onSelectBlock={onPreviewSelectBlock}
-              onSelectBlockFallback={onPreviewSelectBlockFallback}
-              onSelectField={onPreviewSelectField}
-              onInlineEditCommit={onPreviewInlineEditCommit}
-              onActiveEditHandleChange={onPreviewActiveEditHandleChange}
-              onActiveEditChange={onPreviewActiveEditChange}
-              onActiveEditConflict={onPreviewActiveEditConflict}
-              onSave={onSave}
-              onOpenSavedPreview={onOpenSavedPreview}
-              toolbarEnd={hidePreviewButton}
-            />
-          </aside>
+          <PartErrorBoundary showChangesSafe={hasUnsaved}>
+            <aside className="min-w-0">
+              <PageLivePreview
+                pageId={pageId}
+                pageType={pageType}
+                languageVersion={languageVersion}
+                contentEpoch={contentEpoch}
+                draftRevision={draftRevision}
+                getDraftRevision={getDraftRevision}
+                catalogRevision={presentationCatalog?.revision}
+                inlineEditingBlocked={inlineEditingBlocked}
+                title={title}
+                blocks={blocks}
+                sharedFieldValues={sharedFieldValues}
+                localizedFieldValues={localizedFieldValues}
+                locale={currentLocale}
+                defaultLocale={defaultLocale}
+                selectedBlockId={selectedBlockId}
+                onSelectBlock={onPreviewSelectBlock}
+                onSelectBlockFallback={onPreviewSelectBlockFallback}
+                onSelectField={onPreviewSelectField}
+                onInlineEditCommit={onPreviewInlineEditCommit}
+                onActiveEditHandleChange={onPreviewActiveEditHandleChange}
+                onActiveEditChange={onPreviewActiveEditChange}
+                onActiveEditConflict={onPreviewActiveEditConflict}
+                onSave={onSave}
+                toolbarEnd={hidePreviewButton}
+              />
+            </aside>
+          </PartErrorBoundary>
         )}
       />
     </div>

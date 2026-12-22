@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest"
 import {
   effectiveMonthlyCapMicros,
   AI_MONTHLY_CAP_ENFORCED,
-  DEFAULT_AI_MONTHLY_CAP_MICROS,
   quote,
   inputTokenEstimate,
   imageTokenEstimate,
@@ -182,6 +181,6 @@ test("parked monthly cap uses a finite BigInt-safe sentinel and retains enforced
   expect(effectiveMonthlyCapMicros(123, true)).toBe(123)
   expect(effectiveMonthlyCapMicros(0, true)).toBe(0)
   expect(effectiveMonthlyCapMicros(undefined, true)).toBe(
-    DEFAULT_AI_MONTHLY_CAP_MICROS
+    0
   )
 })

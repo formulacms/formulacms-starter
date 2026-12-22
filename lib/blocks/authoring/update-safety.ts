@@ -1,11 +1,12 @@
 import { resolveFieldContract } from "../../../convex/lib/richtext/contracts"
 import { diffBlockSpecs, type SpecFieldChange } from "./spec-diff"
 import type { FieldSpec, BlockSpec } from "./scaffold"
-import { isRegisteredTitleMigration } from "./title-migrations"
 
 export type BlockUpdateBlockerCode =
   | "removed-field"
   | "kind-change"
+  | "optional-addition"
+  | "required-to-optional"
   | "required-addition"
   | "optional-to-required"
   | "removed-select-option"
@@ -28,8 +29,6 @@ type FlatField = {
   kind: string
   optional: boolean
   profile?: "title" | "inline" | "basic" | "full"
-  headingRole?: string
-  headingParent?: string
   options?: string[]
 }
 
@@ -51,8 +50,6 @@ function flattenFieldSpec(
   }
   if (field.kind === "richText") {
     row.profile = resolveFieldContract(field.config).contract
-    row.headingRole = field.config.heading?.role
-    row.headingParent = field.config.heading?.parent
   }
   if (field.kind === "select") row.options = field.config.options
   out.set(path, row)
@@ -127,10 +124,7 @@ export function analyzeBlockUpdate(
     const nextField = after.get(path)
     if (!nextField) continue
 
-    const titleMigration =
-      prev.type === next.type &&
-      isRegisteredTitleMigration(next.type, path, prevField, nextField)
-    if (prevField.kind !== nextField.kind && !titleMigration) {
+    if (prevField.kind !== nextField.kind) {
       blockers.push({
         code: "kind-change",
         path,
@@ -138,6 +132,15 @@ export function analyzeBlockUpdate(
         operationMessage: `cannot change field "${path}" from ${prevField.kind} to ${nextField.kind} while the block is in use`,
       })
       continue
+    }
+
+    if (!prevField.optional && nextField.optional) {
+      blockers.push({
+        code: "required-to-optional",
+        path,
+        summary: `Made required field “${path}” optional.`,
+        operationMessage: `cannot make required field "${path}" optional`,
+      })
     }
 
     if (prevField.optional && !nextField.optional) {
@@ -167,8 +170,7 @@ export function analyzeBlockUpdate(
       prevField.kind === "richText" &&
       prevField.profile &&
       nextField.profile &&
-      PROFILE_ORDER[nextField.profile] < PROFILE_ORDER[prevField.profile] &&
-      !titleMigration
+      PROFILE_ORDER[nextField.profile] < PROFILE_ORDER[prevField.profile]
     ) {
       blockers.push({
         code: "narrowed-rich-text-profile",
@@ -180,14 +182,12 @@ export function analyzeBlockUpdate(
   }
 
   for (const path of addedPaths) {
-    if (!after.get(path)?.optional) {
-      blockers.push({
-        code: "required-addition",
-        path,
-        summary: `Added required field “${path}”.`,
-        operationMessage: `new field "${path}" must be optional while the block is in use`,
-      })
-    }
+    blockers.push({
+      code: after.get(path)?.optional ? "optional-addition" : "required-addition",
+      path,
+      summary: `Added field “${path}”.`,
+      operationMessage: `cannot add field "${path}" after the block has been used`,
+    })
   }
 
   const changes = diffBlockSpecs(prev, next)

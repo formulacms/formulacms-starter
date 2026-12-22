@@ -7,6 +7,7 @@ import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { caughtErrorMessage } from "./caught-error"
 
 const codeKeys = {
+  SITE_TIMEZONE_REQUIRED: "siteTimezoneRequired",
   PAGE_LOCALE_DRAFT_REQUIRED: "pageLocaleDraftRequired",
   PAGE_NOT_FOUND: "pageCopySourceMissing",
   PAGE_PUBLICATION_LIFECYCLE_STALE: "pageCopyLifecycleStale",
@@ -99,7 +100,7 @@ const duplicateRefusals = [
     .map(([code, key]) => [code, key, code
 ] as const),
       ['Content Type "page" is archived and cannot be used for new documents. Restore it before creating or duplicating documents.', "copyContentTypeArchived", "PAGE_COPY_CONTENT_TYPE_ARCHIVED"],
-      ['Content Type "landing-page" is not active in this starter and cannot be used to create documents.', "copyContentTypeInactive", "PAGE_COPY_CONTENT_TYPE_INACTIVE"],
+      ['Content Type "page" is not active in this starter and cannot be used to create documents.', "copyContentTypeInactive", "PAGE_COPY_CONTENT_TYPE_INACTIVE"],
       ['Archived Block Type "hero" cannot be added to a Page.', "copyBlockArchived", "PAGE_COPY_BLOCK_ARCHIVED"],
       ["Cannot create content because installed block code is unavailable at PRIVATE.", "copyBlockUnavailable", "PAGE_COPY_BLOCK_UNAVAILABLE"],
       ["Cannot create content because Block presentation unavailable at PRIVATE.", "copyBlockUnavailable", "PAGE_COPY_BLOCK_UNAVAILABLE"],

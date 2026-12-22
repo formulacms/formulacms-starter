@@ -30,3 +30,14 @@ export const isPageInLiveMenu = query({
     return menus.length > 0 || truncated
   },
 })
+
+/** The live menus a page is linked from, by slug; the admin names them. */
+export const listPageLiveMenus = query({
+  args: { pageId: v.id("pages") },
+  returns: v.object({ slugs: v.array(v.string()), truncated: v.boolean() }),
+  handler: async (ctx, { pageId }) => {
+    await requireOperationAccess(ctx)
+    const { menus, truncated } = await readLivePageMenus(ctx, pageId)
+    return { slugs: menus.map((menu) => menu.slug), truncated }
+  },
+})

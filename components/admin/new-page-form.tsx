@@ -9,7 +9,7 @@ import { z } from "zod"
 import { useMutation, useQuery, useConvex } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 import { toast } from "sonner"
@@ -41,14 +41,48 @@ import {
 import { validate } from "convex-helpers/validators"
 import {
   INSTALLED_BLOCK_TYPES,
+  createDefaultBlock,
   installedBlockValidator,
+  readInstalledBlockDefinition,
+  type InstalledBlockType,
 } from "@/convex/lib/blocks"
+import type { BlockStructure } from "@/convex/lib/blocks/identity"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 import { useArchivedContentTypes } from "./content-types/use-archived-content-types"
 import {
   ADMIN_AI_WRITING_BROWSER_BINDING,
   type AdminAiWritingNewPageHostResult,
   type AdminAiWritingRouteData,
 } from "./contributions/ai-writing"
+
+/**
+ * The block a Markdown import writes into: the first installed, non-archived
+ * block whose definition names a `markdownImport` body field. While the
+ * archived list is unknown there is no target.
+ */
+export function markdownImportTarget(
+  installed: readonly string[],
+  archived: readonly string[] | undefined
+): string | undefined {
+  if (!archived) return undefined
+  return installed.find(
+    (type) =>
+      !archived.includes(type) &&
+      readInstalledBlockDefinition(type)?.markdownImport !== undefined
+  )
+}
+
+/** A default block of the target type with the imported document as its body. */
+export function markdownImportBlock(type: string, body: string): BlockStructure {
+  const block: BlockStructure = createDefaultBlock(type as InstalledBlockType)
+  const field = readInstalledBlockDefinition(type)?.markdownImport?.bodyField
+  if (!field?.startsWith("primary."))
+    throw new Error(`Block type has no Markdown import field: ${type}`)
+  return {
+    ...block,
+    primary: { ...block.primary, [field.slice("primary.".length)]: body },
+  }
+}
 
 function createNewPageSchema(titleRequired: string) {
   return z.object({
@@ -68,6 +102,7 @@ export function NewPageForm({
   const tPages = useTranslations("pages")
   const tNew = useTranslations("pages.newForm")
   const tContentType = useTranslations("sidebar.contentType")
+  const adminLocale = useLocale()
   const createPage = useMutation(api.cms.pages.create)
   const convex = useConvex()
   const siteConfig = useQuery(api.cms.settings.getSiteConfig)
@@ -78,6 +113,7 @@ export function NewPageForm({
 
   const contentTypes = adminContentTypes()
   const archivedContentTypes = useArchivedContentTypes()
+  const archivedBlockTypes = useQuery(api.cms.blocks.getArchivedBlockTypes, {})
   const searchParams = useSearchParams()
   const requestedType = searchParams.get("type")
   const initialType: ContentType = (() => {
@@ -94,15 +130,6 @@ export function NewPageForm({
     )
   })()
 
-  const form = useForm<NewPageValues>({
-    resolver: zodResolver(
-      createNewPageSchema(tNew("validation.titleRequired"))
-    ),
-    defaultValues: { title: "" },
-  })
-  // The title also feeds the starter-hero and import flows, which are buttons
-  // beside the form rather than submits of it, so they need the live value.
-  const title = useWatch({ control: form.control, name: "title" })
   const [preferredPageType, setPreferredPageType] =
     useState<ContentType>(initialType)
   // Null until the user picks; falls back to the site default (which may load
@@ -133,6 +160,20 @@ export function NewPageForm({
     )?.type ??
     visibleContentTypes[0]?.type ??
     preferredPageType
+  // A type that owns a page Heading names this field as the page editor
+  // does ("Heading"); other types keep "Title".
+  const ownsHeading = contentTypeDefs[pageType].capabilities.pageHeading
+  const form = useForm<NewPageValues>({
+    resolver: zodResolver(
+      createNewPageSchema(
+        tNew(ownsHeading ? "validation.headingRequired" : "validation.titleRequired")
+      )
+    ),
+    defaultValues: { title: "" },
+  })
+  // The title also feeds the starter-hero and import flows, which are buttons
+  // beside the form rather than submits of it, so they need the live value.
+  const title = useWatch({ control: form.control, name: "title" })
   const currentTypeEntry = visibleContentTypes.find(
     (contentType) => contentType.type === pageType
   )
@@ -149,9 +190,15 @@ export function NewPageForm({
     !archivedContentTypes.archived.has(pageType) &&
     ownerResolved
   const canSubmit = canCreateSelected && title.trim().length > 0
-  const canImportMarkdown =
-    contentTypeDefs[pageType].capabilities.blockBody &&
-    (INSTALLED_BLOCK_TYPES as readonly string[]).includes("rich-text-body")
+  // Read at call time too, so a retained import callback sees current types.
+  const readMarkdownTarget = (archived = archivedBlockTypes) =>
+    contentTypeDefs[pageType].capabilities.blockBody
+      ? markdownImportTarget(INSTALLED_BLOCK_TYPES, archived)
+      : undefined
+  // Shown when an installed block can take the import; usable once the
+  // archived-blocks read confirms a target that is not archived.
+  const canImportMarkdown = readMarkdownTarget([]) !== undefined
+  const markdownTargetReady = readMarkdownTarget() !== undefined
 
   function openCreatedPage(id: string) {
     router.push(`/admin/pages/${id}?locale=${encodeURIComponent(locale)}`)
@@ -210,20 +257,15 @@ export function NewPageForm({
     setIsCreating(true)
     let fallback = tNew("markdownImportFailed")
     try {
-      if (
-        !contentTypeDefs[pageType].capabilities.blockBody ||
-        !(INSTALLED_BLOCK_TYPES as readonly string[]).includes("rich-text-body") ||
-        !canCreateSelected
-      ) {
+      const markdownTarget = readMarkdownTarget()
+      if (!markdownTarget || !canCreateSelected) {
         fallback = tNew("availabilityNotConfirmed")
         throw new Error(fallback)
       }
-      const importedBlock: unknown = {
-        id: crypto.randomUUID(),
-        type: "rich-text-body",
-        enabled: true,
-        primary: { body: data.body },
-      }
+      const importedBlock: unknown = markdownImportBlock(
+        markdownTarget,
+        data.body
+      )
       if (!validate(installedBlockValidator, importedBlock)) {
         fallback = tNew("availabilityNotConfirmed")
         throw new Error(fallback)
@@ -248,7 +290,13 @@ export function NewPageForm({
       if (!id) {
         throw new Error(fallback)
       }
-      toast.success(tNew("createdFromMarkdown"))
+      toast.success(
+        tNew("createdFromMarkdownInBlock", {
+          block:
+            adminBlockMetadata(markdownTarget, adminLocale)?.label ??
+            markdownTarget,
+        })
+      )
       openCreatedPage(id)
     } catch (err) {
       toast.error(displayError(err, fallback))
@@ -282,7 +330,7 @@ export function NewPageForm({
               name="title"
               render={({ field }) => (
                 <FormItem className="space-y-1.5 p-4">
-                  <FormLabel>{tNew("titleLabel")}</FormLabel>
+                  <FormLabel>{tNew(ownsHeading ? "headingLabel" : "titleLabel")}</FormLabel>
                   <FormControl>
                     <Input placeholder={tNew("titlePlaceholder")} {...field} />
                   </FormControl>
@@ -375,14 +423,19 @@ export function NewPageForm({
                       type: currentTypeLabel.toLowerCase(),
                     })}
               </button>
-              {pageType !== "author" && participant?.starterHeroControl}
+              {participant?.starterHeroControl}
               {participant?.pageWizardControl}
-              {pageType !== "author" && canImportMarkdown && (
+              {canImportMarkdown && (
                 <button
                   type="button"
                   ref={importButtonRef}
                   onClick={() => setImportOpen(true)}
-                  disabled={isCreating || participantBusy || !canCreateSelected}
+                  disabled={
+                    isCreating ||
+                    participantBusy ||
+                    !canCreateSelected ||
+                    !markdownTargetReady
+                  }
                   className="inline-flex items-center gap-1.5 rounded-md border px-4 py-2 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FileText className="size-4" />

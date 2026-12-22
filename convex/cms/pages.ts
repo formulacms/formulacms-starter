@@ -22,10 +22,6 @@ import type { PageType } from "../lib/pages/types"
 import { homeSlugsForLocale } from "../../lib/pages/home-aliases"
 import { SUPPORTED_LOCALES } from "../../lib/i18n/config"
 import {
-  findPublishedLandingPageBySlug,
-  resolveEffectiveHomePageId,
-} from "../lib/pages/home"
-import {
   diffBlockMutations,
   requireBlockMutationsPermitted,
 } from "../lib/blocks/permissions"
@@ -77,6 +73,7 @@ import {
   validateContentBlockIds,
   SITEMAP_PARTITION_CEILING,
   snapshotAdminPageRow,
+  type SnapshotAdminPageRow,
   adminPageLocaleValidator,
   projectAdminPageLocales,
   type AdminLocaleSource,
@@ -141,8 +138,8 @@ import {
   buildInitialLocalizedContent,
   descriptorDefaults,
 } from "../lib/domains/contentModel"
-import { ensureTagsForLabels } from "./tags"
 import { publicPageValidator } from "../lib/contentTypes/publicValidator"
+import { sharedValuesDiffer } from "../lib/publishing/localeCandidate"
 import {
   planDraftBackfill,
   sanitizeLocalizedSeo,
@@ -162,6 +159,7 @@ const statusValidator = v.union(
 const pagePickerRowValidator = v.object({
   _id: v.id("pages"),
   path: v.optional(v.string()),
+  livePaths: v.record(v.string(), v.string()),
   slug: v.string(),
   localizedSlugs: v.optional(v.record(v.string(), v.string())),
   localizedTitles: v.record(v.string(), v.string()),
@@ -272,6 +270,7 @@ function pagePickerRow(
   const localizedTitles = { ...publishedTitles, ...page.effectiveTitles }
   return {
     _id: page._id,
+    livePaths: {},
     slug: page.slug,
     localizedTitles,
     // Staged text is an editing source, never proof of publication.
@@ -341,7 +340,7 @@ async function snapshotPagePickerRow(
         path = buildLocaleRelativePath({
           pageType: row.pageType,
           slug: selected.slug!,
-          ancestry: parent.currentPath === "/" ? "" : parent.currentPath,
+          ancestry: parent.currentPath,
         })
       }
     }
@@ -353,6 +352,9 @@ async function snapshotPagePickerRow(
   return {
     _id: row._id,
     ...(typeof path === "string" ? { path } : {}),
+    livePaths: Object.fromEntries(row.locales.flatMap((entry) =>
+      entry.livePath === undefined ? [] : [[entry.locale, entry.livePath]]
+    )),
     slug: row.slug,
     localizedSlugs: Object.fromEntries(
       textLocales.map((locale) => [locale.locale, locale.slug!])
@@ -444,78 +446,6 @@ function clampLimit(
   return Math.min(Math.max(Math.floor(value ?? fallback), 1), max)
 }
 
-/**
- * Normalize a `relation()` input into the primitive's stored shape.
- *
- * Callers pass a raw `Id<"pages">` (or `undefined` to clear) plus the
- * descriptor field's `pageTypes` allowlist; we confirm the target exists,
- * isn't soft-deleted, and matches one of the allowed types before wrapping
- * into `{ pageId }`. The client-side `RelationPicker` filters by the same
- * allowlist — the mutation guards the seam.
- *
- * C7 generalized this from the C5 `resolveAuthorRelation` (which hardcoded
- * `pageType !== "author"`) so the next sharedField relation drops in with no
- * new helper: pass its `pageTypes` config, done.
- */
-async function resolvePageRelation(
-  ctx: MutationCtx,
-  targetPageId: Id<"pages"> | undefined,
-  allowedPageTypes: readonly string[]
-): Promise<{ pageId: Id<"pages"> } | undefined> {
-  if (!targetPageId) return undefined
-  const target = await ctx.db.get("pages", targetPageId)
-  if (!target || target.deletedAt !== undefined) {
-    throw new ConvexError("Selected relation target no longer exists")
-  }
-  if (!allowedPageTypes.includes(target.pageType)) {
-    throw new ConvexError(
-      `Relation target must be one of [${allowedPageTypes.join(", ")}] (got '${target.pageType}')`
-    )
-  }
-  return { pageId: targetPageId }
-}
-
-/**
- * Plural version — resolves a list of page ids to a list of relation objects.
- * Used for `post.authorIds` (plan 029 C10) and any future list-of-relation
- * shared field. Empty input returns `undefined` so the stored row omits the
- * field entirely rather than carrying an empty array.
- */
-async function resolvePageRelations(
-  ctx: MutationCtx,
-  targetPageIds: Id<"pages">[] | undefined,
-  allowedPageTypes: readonly string[],
-  previous?: readonly { pageId?: Id<"pages">; itemId?: string }[]
-): Promise<Array<{ pageId: Id<"pages">; itemId?: string }> | undefined> {
-  if (!targetPageIds || targetPageIds.length === 0) return undefined
-  // De-dup defensively — the admin picker already prevents duplicate adds,
-  // but a direct/racy caller must not be able to persist the same target
-  // twice (doubled byline name, duplicate documentReferences row).
-  const uniqueIds = [...new Set(targetPageIds)]
-  const resolvedAll = await Promise.all(
-    uniqueIds.map((id) => resolvePageRelation(ctx, id, allowedPageTypes))
-  )
-  const previousByPageId = new Map<Id<"pages">, string>()
-  for (const row of previous ?? []) {
-    if (
-      row.pageId !== undefined &&
-      typeof row.itemId === "string" &&
-      row.itemId.trim()
-    ) {
-      previousByPageId.set(row.pageId, row.itemId)
-    }
-  }
-  const results = resolvedAll.flatMap((row) => {
-    if (!row) return []
-    const itemId = previousByPageId.get(row.pageId) ?? crypto.randomUUID()
-    return [itemId !== undefined ? { ...row, itemId } : row]
-  })
-  return results.length > 0 ? results : undefined
-}
-
-/** Allowed target types for `post.sharedFields.authorIds`, per descriptor. */
-const POST_BYLINE_ALLOWED_TYPES: readonly string[] = ["author"]
-
 type LocaleConfig = {
   defaultLocale: string
   enabledLocales: string[]
@@ -557,17 +487,6 @@ async function resolveHomePageIdForLocale(
     return null
   }
 
-  for (const slug of homeSlugsForLocale(requestedLocale, cfg.defaultLocale)) {
-    const page = await findPublishedLandingPageBySlug(ctx, slug)
-    if (
-      page &&
-      (page.content?.[requestedLocale] ||
-        (allowDefaultLocaleFallback && page.content?.[cfg.defaultLocale]))
-    ) {
-      return page._id
-    }
-  }
-
   if (!cfg.homePageId) return null
   const explicitHome = await ctx.db.get("pages", cfg.homePageId)
   if (
@@ -590,11 +509,9 @@ async function getLocaleConfig(
   const settings = await ctx.db.query("siteSettings").first()
   const authority = await readPublicationAuthority(ctx)
   const homePageId =
-    authority === "snapshot_active"
+    authority === "snapshot_active" || authority === "legacy"
       ? (settings?.homePageId ?? null)
-      : authority === "legacy"
-        ? await resolveEffectiveHomePageId(ctx, settings?.homePageId)
-        : null
+      : null
   return {
     defaultLocale: settings?.defaultLocale ?? "en",
     enabledLocales:
@@ -861,6 +778,9 @@ export const getStagedPreviewById = query({
     v.object({
       page: pageDocValidator,
       hasStaging: v.boolean(),
+      // The same per-language lists as `getForEdit`; absent without snapshots.
+      draftLocales: v.optional(v.array(v.string())),
+      sharedPendingLocales: v.optional(v.array(v.string())),
       stagingUpdatedAt: v.optional(v.number()),
     }),
     v.null()
@@ -871,6 +791,8 @@ export const getStagedPreviewById = query({
   ): Promise<{
     page: Doc<"pages">
     hasStaging: boolean
+    draftLocales?: string[]
+    sharedPendingLocales?: string[]
     stagingUpdatedAt?: number
   } | null> => {
     await requireOperationAccess(ctx)
@@ -885,12 +807,16 @@ export const getStagedPreviewById = query({
       const draft: {
         page: Doc<"pages">
         hasStaging: boolean
+        draftLocales: string[]
+        sharedPendingLocales: string[]
         stagingUpdatedAt?: number
       } | null = await ctx.runQuery(api.cms.pages.getForEdit, { id })
       if (!draft) return null
       return {
         page: draft.page,
         hasStaging: draft.hasStaging,
+        draftLocales: draft.draftLocales,
+        sharedPendingLocales: draft.sharedPendingLocales,
         ...(draft.stagingUpdatedAt === undefined
           ? {}
           : { stagingUpdatedAt: draft.stagingUpdatedAt }),
@@ -935,7 +861,7 @@ function localeTitle(localized: Record<string, unknown>): {
 }
 
 export const getForEdit = query({
-  args: { id: v.id("pages") },
+  args: { id: v.id("pages"), liveLocale: v.optional(v.string()) },
   returns: v.union(
     v.object({
       // ADR-0041 Deploy 2 PR B — `pageWithStagedOverlayValidator` admits
@@ -945,6 +871,13 @@ export const getForEdit = query({
       // arm no longer carries the field.
       page: pageWithStagedOverlayValidator,
       hasStaging: v.boolean(),
+      // The languages whose working draft is current: the same rule that sets
+      // `hasStaging`, kept per language so the editor can show each one's state.
+      draftLocales: v.array(v.string()),
+      // The languages that are live now and whose live version lacks a shared
+      // value (parent page, share image, shared custom field) that is saved in
+      // the Shared Draft. A language's own text is in `draftLocales`.
+      sharedPendingLocales: v.array(v.string()),
       stagingUpdatedAt: v.optional(v.number()),
       publication: v.optional(
         v.object({
@@ -957,7 +890,7 @@ export const getForEdit = query({
     }),
     v.null()
   ),
-  handler: async (ctx, { id }) => {
+  handler: async (ctx, { id, liveLocale }) => {
     const page = await ctx.db.get("pages", id)
     if (!page) return null
     if (!isActiveContentType(page.pageType)) return null
@@ -994,6 +927,15 @@ export const getForEdit = query({
       const content: Record<string, unknown> = {}
       const localizedSlugs: Record<string, string> = {}
       let hasLocaleDraft = false
+      const draftLocales: string[] = []
+      // The shared blocks of a live snapshot that this loop reads anyway.
+      const liveShared = new Map<
+        string,
+        {
+          system: Record<string, unknown>
+          descriptor: Record<string, unknown>
+        }
+      >()
       const sources = new Map<string, AdminLocaleSource>()
       let updatedAt = Math.max(pageState.updatedAt, shared.updatedAt)
       for (const state of localeStates) {
@@ -1011,6 +953,7 @@ export const getForEdit = query({
           drafts[0]!.generation === state.draftGeneration
         ) {
           hasLocaleDraft = true
+          draftLocales.push(state.locale)
           updatedAt = Math.max(updatedAt, drafts[0]!.updatedAt)
           slug = drafts[0]!.slug
           localized = drafts[0]!.content as unknown as Record<string, unknown>
@@ -1059,10 +1002,59 @@ export const getForEdit = query({
               ...localeTitle(localized),
               slug,
             })
+            if (state.currentSnapshotId === state.draftBaseSnapshotId)
+              liveShared.set(state.locale, base.payload.shared)
           }
         }
         if (localized) content[state.locale] = localized
         if (slug) localizedSlugs[state.locale] = slug
+      }
+      // A live language lacks the saved shared values when its snapshot's
+      // shared blocks differ from the Shared Draft. Content decides: a History
+      // restore raises the shared generation also when no value changes. The
+      // projection that the loop above read for the live snapshot is reused;
+      // otherwise an equal shared generation says "clean" without reading the
+      // payload. A snapshot that cannot be read gives no mark.
+      const sharedPendingLocales: string[] = []
+      for (const state of localeStates) {
+        if (!state.currentSnapshotId) continue
+        let live = liveShared.get(state.locale)
+        if (!live) {
+          const snapshot = await ctx.db.get(
+            "pagePublishedSnapshots",
+            state.currentSnapshotId
+          )
+          if (
+            !snapshot ||
+            snapshot.pageId !== id ||
+            snapshot.locale !== state.locale ||
+            snapshot.sourceSharedDraftGeneration === shared.generation
+          )
+            continue
+          live = (
+            await readFrozenSnapshotProjection(
+              ctx,
+              state.currentSnapshotId,
+              id,
+              state.locale
+            )
+          )?.payload.shared
+        }
+        if (
+          live &&
+          sharedValuesDiffer(
+            live,
+            {
+              system: shared.system as unknown as Record<string, unknown>,
+              descriptor: shared.descriptor as unknown as Record<
+                string,
+                unknown
+              >,
+            },
+            contentTypeDefs[page.pageType].sharedFields
+          )
+        )
+          sharedPendingLocales.push(state.locale)
       }
       const defaultLocale =
         settings?.defaultLocale ?? localeStates[0]?.locale ?? "en"
@@ -1113,10 +1105,15 @@ export const getForEdit = query({
         ...(settings?.homePageId ? { homePageId: settings.homePageId } : {}),
         localeStates,
         sources,
+        lifecycleState: pageState.lifecycleState,
+        enabledLocales: settings?.enabledLocales ?? [],
+        verifyLiveLocale: liveLocale,
       })
       return {
         page: projected,
         hasStaging: hasLocaleDraft,
+        draftLocales,
+        sharedPendingLocales,
         publication: {
           authority: "snapshot_active" as const,
           lifecycleGeneration: pageState.lifecycleGeneration,
@@ -1126,91 +1123,6 @@ export const getForEdit = query({
       }
     }
     return null
-  },
-})
-
-/**
- * PUBLIC — post byline resolver. Routes through the C2 central resolver
- * (`resolveReferenceCardForDoc`) for the display name/subtitle/href seat,
- * then resolves the card's `imageMediaId` to a URL for the avatar. Draft /
- * archived / soft-deleted / non-author rows resolve to `null` via the
- * central resolver's "no href on non-published or non-routable" invariant
- * combined with `isPubliclyReadablePage` (ADR-0037 §4). No permission gate;
- * this is what a public post page consumes.
- *
- * The requested locale is strict: an author lacking that locale is absent
- * rather than borrowing a default-locale title or role.
- */
-export const getPublicByline = query({
-  args: {
-    authorPageId: v.id("pages"),
-    locale: v.string(),
-    languageVersion: v.number(),
-  },
-  returns: v.union(
-    v.object({
-      name: v.string(),
-      roleTitle: v.optional(v.string()),
-      avatarUrl: v.union(v.string(), v.null()),
-    }),
-    v.null()
-  ),
-  handler: async (ctx, { authorPageId, locale, languageVersion }) => {
-    await assertPublicLanguageVersion(ctx, languageVersion)
-    const authority = await readPublicationAuthority(ctx)
-    if (authority === "invalid") return null
-    if (authority === "snapshot_active") {
-      const snapshot = await readCurrentSnapshotProjection(
-        ctx,
-        authorPageId,
-        locale
-      )
-      const page = snapshotPublicPage(snapshot?.publicPage)
-      if (!snapshot || !page || page.pageType !== "author") return null
-      const card = projectSnapshotReferenceCard(snapshot)
-      const localized = page.content[locale]
-      const roleTitle =
-        localized &&
-        typeof localized === "object" &&
-        "roleTitle" in localized &&
-        typeof localized.roleTitle === "string"
-          ? localized.roleTitle
-          : undefined
-      return {
-        name: page.name,
-        ...(roleTitle ? { roleTitle } : {}),
-        avatarUrl:
-          (card?.imageMediaId
-            ? await snapshotCardImageUrl(ctx, snapshot, card.imageMediaId)
-            : undefined) ?? null,
-      }
-    }
-    const page = await ctx.db.get("pages", authorPageId)
-    const cfg = await getLocaleConfig(ctx)
-    if (
-      !page ||
-      page.pageType !== "author" ||
-      !isActiveContentType(page.pageType) ||
-      !cfg.enabledLocales.includes(locale)
-    ) {
-      return null
-    }
-    const card = projectPublicReferenceCard(page, locale)
-    if (!card) return null
-
-    let avatarUrl: string | null = null
-    if (card.imageMediaId) {
-      const media = await ctx.db.get("media", card.imageMediaId)
-      if (media && media.deletedAt === undefined) {
-        avatarUrl = media.url
-      }
-    }
-
-    return {
-      name: card.title,
-      ...(card.excerpt ? { roleTitle: card.excerpt } : {}),
-      avatarUrl,
-    }
   },
 })
 
@@ -1270,7 +1182,8 @@ export const getPrePublishChecklist = query({
         slug = base?.payload.localized.slug
         content = base?.payload.localized.content
       }
-      if (!slug || !content) throw new ConvexError("PAGE_LOCALE_DRAFT_REQUIRED")
+      // An empty address is a checklist item (missing_address), not a missing draft.
+      if (slug === undefined || !content) throw new ConvexError("PAGE_LOCALE_DRAFT_REQUIRED")
       const shape = await languageChecklistShape(ctx, {
         page,
         shared: sharedRows[0]!,
@@ -1359,6 +1272,7 @@ export const getPageEditorLock = query({
 const pageSummaryRowValidator = v.object({
   _id: v.id("pages"),
   path: v.optional(v.string()),
+  livePaths: v.record(v.string(), v.string()),
   parentId: v.optional(v.id("pages")),
   slug: v.string(),
   localizedSlugs: v.optional(v.record(v.string(), v.string())),
@@ -1369,6 +1283,288 @@ const pageSummaryRowValidator = v.object({
   pageType: pageTypeValidator,
   updatedAt: v.number(),
 })
+
+// The product supports 499 pages and up to five languages. Read the whole
+// site (including parents outside the requested window); refuse at the sentinel
+// rather than silently losing a language or a parent. Legacy rows alone hydrate.
+const SUMMARY_PAGE_SCAN_CAP = 1_001
+const SUMMARY_LOCALE_SCAN_CAP = 5_001
+
+async function joinedSnapshotAdminRows(
+  ctx: QueryCtx,
+  includeProspectivePaths: boolean
+) {
+  const [states, languages, sharedDrafts, pages, settingsRows] =
+    await Promise.all([
+      ctx.db.query("pagePublicationPageStates").take(SUMMARY_PAGE_SCAN_CAP),
+      ctx.db.query("pageLocalePublicationStates").take(SUMMARY_LOCALE_SCAN_CAP),
+      ctx.db.query("pageSharedDrafts").take(SUMMARY_PAGE_SCAN_CAP),
+      ctx.db.query("pages").take(SUMMARY_PAGE_SCAN_CAP),
+      ctx.db.query("siteSettings").take(2),
+    ])
+  if (
+    states.length === SUMMARY_PAGE_SCAN_CAP ||
+    sharedDrafts.length === SUMMARY_PAGE_SCAN_CAP ||
+    pages.length === SUMMARY_PAGE_SCAN_CAP ||
+    languages.length === SUMMARY_LOCALE_SCAN_CAP
+  ) {
+    throw new ConvexError("PAGE_SUMMARY_LOOKUP_LIMIT")
+  }
+  const settings = settingsRows[0]
+  const cfg: LocaleConfig = {
+    defaultLocale: settings?.defaultLocale ?? "en",
+    enabledLocales: settings?.enabledLocales?.length
+      ? settings.enabledLocales
+      : ["en"],
+    homePageId: settings?.homePageId ?? null,
+  }
+  const group = <T extends { pageId: Id<"pages"> }>(entries: T[]) => {
+    const out = new Map<Id<"pages">, T[]>()
+    for (const entry of entries) {
+      const values = out.get(entry.pageId) ?? []
+      values.push(entry)
+      out.set(entry.pageId, values)
+    }
+    return out
+  }
+  const localesByPage = group(languages)
+  const sharedByPage = group(sharedDrafts)
+  const statesByPage = group(states)
+  const pagesById = new Map(pages.map((page) => [page._id, page]))
+  const rows = new Map<Id<"pagePublicationPageStates">, SnapshotAdminPageRow>()
+  for (const state of states) {
+    if (state.lifecycleState === "trashed") continue
+    const page = pagesById.get(state.pageId)
+    const sharedRows = sharedByPage.get(state.pageId) ?? []
+    const localeStates = localesByPage.get(state.pageId) ?? []
+    if (
+      !page ||
+      !isActiveContentType(page.pageType) ||
+      sharedRows.length !== 1 ||
+      settingsRows.length > 1
+    )
+      continue
+    if (localeStates.length > 512)
+      throw new ConvexError("PUBLICATION_LOCALE_LIMIT")
+    if (localeStates.some((locale) => locale.adminSource === undefined)) {
+      const row = await snapshotAdminPageRow(ctx, state, {
+        includeProspectivePaths,
+      })
+      if (row) rows.set(state._id, row)
+      continue
+    }
+    const shared = sharedRows[0]!
+    const system = shared.system as { parentId?: Id<"pages"> }
+    const parentId =
+      typeof system.parentId === "string" ? system.parentId : undefined
+    const localizedTitles: Record<string, string> = {}
+    const localizedSlugs: Record<string, string> = {}
+    let updatedAt = Math.max(state.updatedAt, shared.updatedAt)
+    const locales = localeStates.map((entry) => {
+      const kind = entry.currentSnapshotId
+        ? ("published" as const)
+        : entry.adminSource === "draft" || entry.adminSource === "snapshot"
+          ? ("draft" as const)
+          : ("not_translated" as const)
+      if (entry.adminTitle) localizedTitles[entry.locale] = entry.adminTitle
+      if (entry.adminSlug !== undefined)
+        localizedSlugs[entry.locale] = entry.adminSlug
+      updatedAt = Math.max(
+        updatedAt,
+        entry.updatedAt,
+        entry.adminUpdatedAt ?? 0
+      )
+      const routable = isRoutableContentType(page.pageType)
+      let path: string | null | undefined
+      if (kind === "published")
+        path = entry.currentPath ?? (routable ? undefined : null)
+      else if (kind === "draft" && includeProspectivePaths) {
+        if (!routable) path = null
+        else if (page._id === cfg.homePageId) path = "/"
+        else if (entry.adminSlug) {
+          if (!parentId)
+            path = buildLocaleRelativePath({
+              pageType: page.pageType,
+              slug: entry.adminSlug,
+            })
+          else {
+            const parentStates = statesByPage.get(parentId) ?? []
+            const parents = (localesByPage.get(parentId) ?? []).filter(
+              (parent) => parent.locale === entry.locale
+            )
+            const parent = parents.length === 1 ? parents[0] : undefined
+            if (
+              parentStates.length === 1 &&
+              parentStates[0]!.lifecycleState === "active" &&
+              parent?.hasCurrentSnapshot &&
+              parent.currentPath
+            ) {
+              path = buildLocaleRelativePath({
+                pageType: page.pageType,
+                slug: entry.adminSlug,
+                ancestry: parent.currentPath,
+              })
+            }
+          }
+        }
+      }
+      const livePath =
+        entry.currentSnapshotId &&
+        state.lifecycleState === "active" &&
+        cfg.enabledLocales.includes(entry.locale)
+          ? entry.currentPath
+          : undefined
+      return {
+        locale: entry.locale,
+        state: kind,
+        ...(kind !== "not_translated" && entry.adminTitle
+          ? { title: entry.adminTitle }
+          : {}),
+        ...(kind !== "not_translated" && entry.adminSlug
+          ? { slug: entry.adminSlug }
+          : {}),
+        ...(path === undefined ? {} : { path }),
+        ...(typeof livePath === "string" ? { livePath } : {}),
+        draftGeneration: entry.draftGeneration,
+        publicGeneration: entry.publicGeneration,
+        releaseGeneration: entry.releaseGeneration,
+        ...(entry.currentSnapshotId
+          ? { currentSnapshotId: entry.currentSnapshotId }
+          : {}),
+      }
+    })
+    const defaultLocale =
+      settings?.defaultLocale ?? localeStates[0]?.locale ?? "en"
+    const slug = localizedSlugs[defaultLocale] ?? page.slug
+    delete localizedSlugs[defaultLocale]
+    rows.set(state._id, {
+      _id: page._id,
+      ...(parentId ? { parentId } : {}),
+      slug,
+      localizedSlugs,
+      localizedTitles,
+      status:
+        state.lifecycleState === "archived"
+          ? "archived"
+          : localeStates.some((entry) => entry.currentSnapshotId)
+            ? "published"
+            : "draft",
+      pageType: page.pageType,
+      lifecycleState: state.lifecycleState,
+      ...(state.restoreLifecycleState
+        ? { restoreLifecycleState: state.restoreLifecycleState }
+        : {}),
+      lifecycleGeneration: state.lifecycleGeneration,
+      sharedDraftGeneration: shared.generation,
+      locales,
+      updatedAt,
+    })
+  }
+  return { states, languages, localesByPage, statesByPage, rows, cfg }
+}
+
+function joinedPickerRow(
+  row: SnapshotAdminPageRow,
+  joined: Awaited<ReturnType<typeof joinedSnapshotAdminRows>>,
+  pathLocale: string
+): PagePickerRow | null {
+  if (
+    !row.locales.length ||
+    new Set(row.locales.map((entry) => entry.locale)).size !==
+      row.locales.length
+  )
+    return null
+  const textLocales = row.locales.filter(
+    (entry) => entry.title?.trim() && entry.slug !== undefined
+  )
+  const selected = textLocales.find((entry) => entry.locale === pathLocale)
+  let path = selected?.path
+  if (selected && selected.state === "draft" && path !== "/") {
+    if (!row.parentId || pathPrefixForContentType(row.pageType) !== "") {
+      path = buildLocaleRelativePath({
+        pageType: row.pageType,
+        slug: selected.slug!,
+      })
+    } else {
+      const parents = (joined.localesByPage.get(row.parentId) ?? []).filter(
+        (entry) => entry.locale === selected.locale
+      )
+      const parent = parents.length === 1 ? parents[0] : undefined
+      if (
+        parent?.hasCurrentSnapshot &&
+        parent.currentSnapshotId &&
+        parent.currentPath
+      ) {
+        path = buildLocaleRelativePath({
+          pageType: row.pageType,
+          slug: selected.slug!,
+          ancestry: parent.currentPath,
+        })
+      }
+    }
+  }
+  if (row._id === joined.cfg.homePageId) path = "/"
+  return {
+    _id: row._id,
+    ...(typeof path === "string"
+      ? {
+          path:
+            prefixedSnapshotPath(path, pathLocale, joined.cfg.defaultLocale) ??
+            undefined,
+        }
+      : {}),
+    livePaths: Object.fromEntries(
+      row.locales.flatMap((entry) =>
+        entry.livePath === undefined ? [] : [[entry.locale, entry.livePath]]
+      )
+    ),
+    slug: row.slug,
+    localizedSlugs: Object.fromEntries(
+      textLocales.map((entry) => [entry.locale, entry.slug!])
+    ),
+    localizedTitles: Object.fromEntries(
+      textLocales.map((entry) => [entry.locale, entry.title!])
+    ),
+    localePublicationStates: Object.fromEntries(
+      row.locales.map((entry) => [entry.locale, entry.state])
+    ),
+    status: row.status,
+    pageType: row.pageType,
+  }
+}
+
+function matchesPickerRow(
+  row: PagePickerRow,
+  allowedTypes: Set<PageType>,
+  locale: string | undefined,
+  includeDrafts: boolean,
+  search: string | undefined
+) {
+  if (!allowedTypes.has(row.pageType)) return false
+  if (locale && !row.localizedTitles[locale]?.trim()) return false
+  if (
+    !includeDrafts &&
+    (locale
+      ? row.localePublicationStates[locale] !== "published"
+      : !Object.values(row.localePublicationStates).includes("published"))
+  )
+    return false
+  const normalizedSearch = search?.trim().toLowerCase()
+  if (!normalizedSearch) return true
+  const text = locale
+    ? [
+        row.path,
+        row.localizedTitles[locale],
+        row.localizedSlugs?.[locale] ?? row.slug,
+      ]
+    : [
+        row.path,
+        ...Object.values(row.localizedTitles),
+        row.slug,
+        ...Object.values(row.localizedSlugs ?? {}),
+      ]
+  return text.some((value) => value?.toLowerCase().includes(normalizedSearch))
+}
 
 /**
  * Lightweight sibling of `list` for the parent picker and command palette.
@@ -1392,13 +1588,14 @@ export const listSummaries = query({
       MAX_PAGE_LIST_LIMIT
     )
     const authority = await readPublicationAuthority(ctx)
-    const cfg = await getLocaleConfig(ctx)
+    const joined = authority === "snapshot_active" ? await joinedSnapshotAdminRows(ctx, true) : null
+    const cfg = joined?.cfg ?? await getLocaleConfig(ctx)
     if (authority === "snapshot_active") {
-      const states = await ctx.db.query("pagePublicationPageStates").take(limit)
-      const rows = []
+      const states = joined!.states.slice(0, limit)
+      const rows: Array<Infer<typeof pageSummaryRowValidator>> = []
       for (const state of states) {
         if (state.lifecycleState === "trashed") continue
-        const row = await snapshotAdminPageRow(ctx, state)
+        const row = joined!.rows.get(state._id)
         if (!row || !allowedTypes.has(row.pageType)) continue
         const defaultAddress = row.locales.find(
           (entry) => entry.locale === cfg.defaultLocale
@@ -1410,6 +1607,9 @@ export const listSummaries = query({
             : defaultAddress
         rows.push({
           _id: row._id,
+          livePaths: Object.fromEntries(row.locales.flatMap((entry) =>
+            entry.livePath === undefined ? [] : [[entry.locale, entry.livePath]]
+          )),
           path: prefixedSnapshotPath(
             row._id === cfg.homePageId ? "/" : address?.path ?? null,
             address?.locale ?? cfg.defaultLocale,
@@ -1434,8 +1634,9 @@ export const listSummaries = query({
     )
 
     const enriched = await enrichWithStagingOverlay(ctx, results)
-    return enriched.map((page) => ({
+    return enriched.map<Infer<typeof pageSummaryRowValidator>>((page) => ({
       _id: page._id,
+      livePaths: {},
       path: page._id === cfg.homePageId ? "/" : buildLocaleRelativePath({
         pageType: page.pageType,
         slug: page.localizedSlugs?.[cfg.defaultLocale] ?? page.slug,
@@ -1479,12 +1680,29 @@ export const listLinkablePages = query({
     if (authority === "invalid") {
       throw new ConvexError("PUBLISHED_SNAPSHOT_CUTOVER_INVALID")
     }
-    const cfg = await getLocaleConfig(ctx)
+    const joined = authority === "snapshot_active" && search !== undefined
+      ? await joinedSnapshotAdminRows(ctx, false) : null
+    const cfg = joined?.cfg ?? await getLocaleConfig(ctx)
     const pathLocale = locale ?? cfg.defaultLocale
     const rows: PagePickerRow[] = []
     if (authority === "snapshot_active") {
       const states: Doc<"pagePublicationPageStates">[] = []
-      if (!includeDrafts && locale) {
+      if (joined) {
+        // Preserve the existing candidate order in the locale-index branch.
+        const candidates = !includeDrafts && locale
+          ? joined.languages.filter(entry => entry.hasCurrentSnapshot && entry.locale === locale)
+              .flatMap(entry => {
+                const matches = joined.statesByPage.get(entry.pageId) ?? []
+                return matches.length === 1 && matches[0]!.lifecycleState === "active" ? matches : []
+              })
+          : joined.states.filter(state => state.lifecycleState === "active")
+        for (const state of candidates) {
+          const admin = joined.rows.get(state._id)
+          const row = admin ? joinedPickerRow(admin, joined, pathLocale) : null
+          if (row && matchesPickerRow(row, allowedTypes, locale, includeDrafts, search)) states.push(state)
+          if (states.length === rowLimit) break
+        }
+      } else if (!includeDrafts && locale) {
         const published = await ctx.db
           .query("pageLocalePublicationStates")
           .withIndex("by_hasCurrentSnapshot_and_locale", (q) =>
@@ -1540,35 +1758,8 @@ export const listLinkablePages = query({
         })
       )
     }
-    const normalizedSearch = search?.trim().toLowerCase()
     return rows
-      .filter((row) => {
-        if (!allowedTypes.has(row.pageType)) return false
-        if (locale && !row.localizedTitles[locale]?.trim()) return false
-        if (
-          !includeDrafts &&
-          (locale
-            ? row.localePublicationStates[locale] !== "published"
-            : !Object.values(row.localePublicationStates).includes("published"))
-        )
-          return false
-        if (!normalizedSearch) return true
-        const text = locale
-          ? [
-              row.path,
-              row.localizedTitles[locale],
-              row.localizedSlugs?.[locale] ?? row.slug,
-            ]
-          : [
-              row.path,
-              ...Object.values(row.localizedTitles),
-              row.slug,
-              ...Object.values(row.localizedSlugs ?? {}),
-            ]
-        return text.some((value) =>
-          value?.toLowerCase().includes(normalizedSearch)
-        )
-      })
+      .filter(row => matchesPickerRow(row, allowedTypes, locale, includeDrafts, search))
       .slice(0, rowLimit)
   },
 })
@@ -2003,9 +2194,12 @@ export const listRelationCandidates = query({
     // targeted read).
     const types = [...new Set(pageTypes)].filter((t) => allowedTypes.has(t))
     if (types.length === 0) return []
-    const hasTag = (page: Doc<"pages">) =>
-      !tag ||
-      ((page.pageType === "post" ? page.tags : undefined) ?? []).includes(tag)
+    // A type with a `tags` list field can be filtered by tag; no shipped
+    // type declares one.
+    const hasTag = (page: Doc<"pages">) => {
+      const tags = (page as unknown as { tags?: unknown }).tags
+      return !tag || (Array.isArray(tags) && tags.includes(tag))
+    }
     const seen = new Set<string>()
 
     if ((await readPublicationAuthority(ctx)) === "snapshot_active") {
@@ -2348,7 +2542,7 @@ export const getRelationCardsByIds = query({
     assertIdBatchSize(ids)
     // ADR-0036: when draft mode is on, restrict which draft ids the caller can
     // resolve to their private-readable page types — otherwise a caller with
-    // `pages.post:list:all` could pass landing-page draft ids and receive full
+    // `pages.post:list:all` could pass page draft ids and receive full
     // draft cards. The non-draft path relies on `resolveRelations` returning
     // null for drafts (existing behavior), so it doesn't need filtering here.
     let effectiveIds: Id<"pages">[] = ids
@@ -2730,7 +2924,7 @@ const historicalPublishedPathResultValidator = v.union(
     snapshotId: v.id("pagePublishedSnapshots"),
     publicGeneration: v.number(),
     destinationPath: v.string(),
-    statusCode: v.literal(307),
+    statusCode: v.union(v.literal(307), v.literal(308)),
   }),
   v.object({
     authority: v.literal("snapshot_active"),
@@ -3233,7 +3427,7 @@ export const resolveHistoricalPublishedPath = query({
       snapshotId: currentState.currentSnapshotId,
       publicGeneration: currentState.publicGeneration,
       destinationPath: projection.path,
-      statusCode: 307 as const,
+      statusCode: 308 as const,
     }
   },
 })
@@ -3316,7 +3510,7 @@ export const resolveLocalizedPathQuery = query({
     //   forward defense — it fires the moment C5+ registers one.
     //
     //   No non-empty prefix match → fall through to the root-mount slug lookup
-    //   below, where `page` / `landing-page` / `post` all share the `""`
+    //   below, where `page` / `post` all share the `""`
     //   prefix and the doc's stored `pageType` decides the type (global slug
     //   uniqueness guarantees at most one match).
     const routed = resolveContentTypeByPath(segments)
@@ -3421,12 +3615,6 @@ export const create = mutation({
     title: v.optional(v.string()),
     content: v.optional(v.record(v.string(), localizedContentInput)),
     expectedPresentationCatalogRevision: v.optional(v.string()),
-    tags: v.optional(v.array(v.string())),
-    category: v.optional(v.string()),
-    // Author-arm-only proper noun. Required at runtime when
-    // `pageType === "author"`; rejected for other types.
-    name: v.optional(v.string()),
-    socials: contentTypeDefs.author.sharedFields.socials.validator,
     template: v.optional(v.string()),
     showOnHomepage: v.optional(v.boolean()),
     displayMode: v.optional(
@@ -3434,15 +3622,6 @@ export const create = mutation({
     ),
     cardImageMediaId: v.optional(v.id("media")),
     cardExcerpt: v.optional(v.string()),
-    // Post byline — a list of page ids pointing at `author`-typed rows.
-    // Position = byline order; first = lead author. Server wraps each into
-    // `{ pageId }` for the relation() storage shape. Plan 029 C10 renamed
-    // the singular `authorId` to plural `authorIds`.
-    authorIds: v.optional(v.array(v.id("pages"))),
-    // Post editorial flags (plan 029 C10). Server writes them onto the post
-    // arm only; passing them for a non-post pageType is rejected.
-    featured: v.optional(v.boolean()),
-    promoteToFront: v.optional(v.boolean()),
     parentId: v.optional(v.id("pages")),
     siblingOrder: v.optional(v.number()),
     seo: v.optional(seoValidator),
@@ -3484,11 +3663,6 @@ export const create = mutation({
     assertEditionCanCreatePublished(args.status)
     await assertContentTypeAcceptsCreation(ctx, args.pageType)
     await assertBoundedPilotCanCreate(ctx, args.status === "published")
-    if (args.pageType === "author") {
-      if (args.status !== "draft") {
-        throw new ConvexError("New Authors must be created as drafts.")
-      }
-    }
     await requireBlockMutationsPermitted(
       ctx,
       diffBlockMutations(undefined, args.content),
@@ -3500,7 +3674,7 @@ export const create = mutation({
       }
     )
     validateContentBlockIds(args.content)
-    validateContentRichText(args.content)
+    await validateContentRichText(ctx, args.content)
     const now = Date.now()
     const defaultLocale = args.defaultLocale ?? "en"
 
@@ -3530,8 +3704,8 @@ export const create = mutation({
       defaultLocale,
       title
     )
-    // ADR-0037 amendment (2026-11-17): the search, social and card values and
-    // the post category belong to each language. A new page keeps the ones the
+    // ADR-0037 amendment (2026-11-17): the search, social and card values
+    // belong to each language. A new page keeps the ones the
     // caller sent in every language it is created with.
     if (publicationAuthority === "snapshot_active") {
       const seoValues = sanitizeLocalizedSeo(args.seo)
@@ -3539,8 +3713,6 @@ export const create = mutation({
       for (const localeContent of Object.values(initialContent)) {
         if (seoValues) localeContent.seo = { ...seoValues }
         if (excerpt) localeContent.cardExcerpt = excerpt
-        if (args.pageType === "post" && args.category)
-          localeContent.category = args.category
         // The legacy shared meta text fills the language's empty meta.
         for (const key of ["metaTitle", "metaDescription"] as const) {
           const legacy = args.seo?.[key]
@@ -3568,78 +3740,7 @@ export const create = mutation({
             localizedAncestryPaths: undefined,
           }
 
-    const tags = args.tags
-      ? await ensureTagsForLabels(ctx, args.tags)
-      : undefined
-
-    // Post-only structural fields (byline + classification + editorial
-    // flags) live on the `post` arm of the pages union only (plan 028 C1 /
-    // ADR-0037 §4). A non-post caller passing them gets a typed rejection
-    // here rather than a downstream schema-validator throw.
-    if (args.pageType !== "post") {
-      if (args.authorIds !== undefined && args.authorIds.length > 0) {
-        throw new ConvexError(
-          `authorIds is only valid on pageType='post' (got '${args.pageType}')`
-        )
-      }
-      if (args.tags !== undefined && args.tags.length > 0) {
-        throw new ConvexError(
-          `tags is only valid on pageType='post' (got '${args.pageType}')`
-        )
-      }
-      if (args.category !== undefined && args.category.length > 0) {
-        throw new ConvexError(
-          `category is only valid on pageType='post' (got '${args.pageType}')`
-        )
-      }
-      if (args.featured !== undefined) {
-        throw new ConvexError(
-          `featured is only valid on pageType='post' (got '${args.pageType}')`
-        )
-      }
-      if (args.promoteToFront !== undefined) {
-        throw new ConvexError(
-          `promoteToFront is only valid on pageType='post' (got '${args.pageType}')`
-        )
-      }
-    }
-    // Author-arm-only proper noun. Symmetric with the post-only gate above.
-    if (args.pageType !== "author") {
-      if (args.name !== undefined) {
-        throw new ConvexError(
-          `name is only valid on pageType='author' (got '${args.pageType}')`
-        )
-      }
-      if (args.socials !== undefined && args.socials.length > 0) {
-        throw new ConvexError(
-          `socials is only valid on pageType='author' (got '${args.pageType}')`
-        )
-      }
-    }
-    // Author-arm name defaults from the title if not explicitly supplied —
-    // lets the shared New-Page dialog (which only prompts for a title) create
-    // authors without a bespoke form. Editors can rename the row-level
-    // `name` later via `pages.update`.
-    const resolvedAuthorName =
-      args.pageType === "author" ? args.name?.trim() || title.trim() : undefined
-    if (args.pageType === "author" && !resolvedAuthorName) {
-      throw new ConvexError("Author name is required")
-    }
-    // Post's `authorIds` is a list of `relation()` primitives per the
-    // descriptor — stored as `{ pageId }[]`, not a bare id array. Empty
-    // list means undefined (row omits the field entirely).
-    const resolvedAuthorIds = args.authorIds
-    const authorRelations = await resolvePageRelations(
-      ctx,
-      resolvedAuthorIds,
-      POST_BYLINE_ALLOWED_TYPES
-    )
-
-    // Row-level fields shared across every arm of the pages union. The
-    // per-arm extras (author `name`/`socials`, post `authorIds`/`tags`/
-    // `featured`/`promoteToFront`) are added inside the pageType branch
-    // below so TS sees a concrete arm at each `ctx.db.insert` call — no
-    // cast needed.
+    // Row-level fields shared across every arm of the pages union.
     // `content` is added per-arm below (its shape differs between
     // blockBody arms and pure-form arms); everything else stays common.
     const commonInsertFields = {
@@ -3666,23 +3767,6 @@ export const create = mutation({
     const sharedInsertFields = descriptorDefaults(descriptor.sharedFields, {
       includeOptional: false,
     })
-    if (args.pageType === "post") {
-      sharedInsertFields.authorIds = authorRelations
-      sharedInsertFields.tags = tags
-      sharedInsertFields.category = args.category
-      sharedInsertFields.featured = args.featured ?? false
-      sharedInsertFields.promoteToFront = args.promoteToFront ?? false
-    }
-    if (args.pageType === "author") {
-      sharedInsertFields.name = resolvedAuthorName
-      if (args.socials !== undefined) sharedInsertFields.socials = args.socials
-    }
-    if (args.pageType === "testimonial") {
-      // The universal create dialog only prompts for a title. Preserve the
-      // built-in testimonial's friendlier identity seed while every other
-      // descriptor-required field uses its primitive default.
-      sharedInsertFields.personName = title.trim()
-    }
     Object.assign(
       sharedInsertFields,
       writeFieldMap(descriptor.sharedFields, sharedInsertFields, writeOptions)

@@ -1,6 +1,7 @@
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import { type Primitive, type Block } from "."
+import { SAMPLE_ICON_NAME } from "./iconNames"
 import { walkValue } from "./walk"
 import { buildFieldDoc } from "../richtext/build"
 import { resolveFieldContract } from "../richtext/contracts"
@@ -132,6 +133,8 @@ function sampleValue(def: Primitive, key: string, seed: number): unknown {
       return "2026-01-15"
     case "datetime":
       return "2026-01-15T14:30:00.000Z"
+    case "icon":
+      return SAMPLE_ICON_NAME
     case "geopoint":
       return { lat: 45.5017, lng: -73.5673 }
     case "embed":
@@ -250,13 +253,13 @@ export function createSampleBlock<T extends BlockType = BlockType>(
       : sampleValue(def.primary, "primary", 0)
   // Copy written for one language (the tab the block is added in), keyed by
   // base language: "fr-CA" reads "fr". Other languages keep the sample.
-  const language = options.locale?.split("-")[0]?.toLowerCase()
+  const language = (options.locale ?? "en").split("-")[0]?.toLowerCase()
   const localized = language ? def.localizedSample?.[language] : undefined
   const block: Record<string, unknown> = {
     id: crypto.randomUUID(),
     type,
     enabled: true,
-    primary: localized ? { ...(primary as object), ...localized } : primary,
+    primary,
   }
   if (def.items !== undefined) {
     block.items =
@@ -264,7 +267,23 @@ export function createSampleBlock<T extends BlockType = BlockType>(
         ? structuredClone(preview.items)
         : sampleValue(def.items, "items", 0)
   }
+  for (const [key, value] of Object.entries(localized ?? {}))
+    setSamplePath(block, localizedSamplePath(key), value)
   return block as Extract<Block, { type: T }>
+}
+
+/** A flat key names a `primary` field; any other key is a field path. */
+function localizedSamplePath(key: string): string[] {
+  const path = /[.[]/.test(key) ? key : `primary.${key}`
+  return path.replace(/\[(\d+)\]/g, ".$1").split(".")
+}
+
+function setSamplePath(block: Record<string, unknown>, path: string[], value: string) {
+  let target: unknown = block
+  for (const part of path.slice(0, -1))
+    target = (target as Record<string, unknown> | undefined)?.[part]
+  if (target && typeof target === "object")
+    (target as Record<string, unknown>)[path[path.length - 1]!] = value
 }
 
 export function createSampleRelationCards(

@@ -1,4 +1,5 @@
 import { nextUpdatedAt } from "../lib/versions"
+import { hasAiValue, readAiValue } from "../../lib/ai/saved-values"
 import { ConvexError, v } from "convex/values"
 import { recordPublicChange } from "../lib/language/freshness"
 import { env, mutation, query } from "../_generated/server"
@@ -413,6 +414,7 @@ async function saveAssistantSettings(
   const settings = await getSingleSettings(ctx)
   if (!settings) throw new ConvexError("AI_SETTINGS_NOT_INITIALIZED")
   const previous = settings.aiRuntime?.assistants?.[key]
+  const savedInstructions = readAiValue(instructions, previous?.instructions)
   if (tuple && provider && tuple.provider !== provider) throw new ConvexError("INVALID_AI_ASSISTANT_SELECTION")
   const savedTuple = tuple ?? (provider && provider !== (previous?.provider ?? previous?.tuple?.provider) ? undefined : previous?.tuple)
   const savedProvider = provider ?? (tuple ? undefined : previous?.provider)
@@ -425,7 +427,7 @@ async function saveAssistantSettings(
         [key]: {
           ...(savedTuple ? { tuple: savedTuple } : {}),
           ...(savedProvider ? { provider: savedProvider } : {}),
-          ...(instructions !== undefined ? { instructions } : {}),
+          ...(hasAiValue(savedInstructions) ? { instructions: savedInstructions } : {}),
           ...(settings.aiRuntime?.assistants?.[key as "writing"]?.localTool === true
             ? { localTool: true as const }
             : {}),

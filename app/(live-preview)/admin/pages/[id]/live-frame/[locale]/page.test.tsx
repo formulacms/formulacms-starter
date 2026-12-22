@@ -1,7 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 import type { ReactNode } from "react"
 import LiveFramePage from "./page"
 
@@ -62,7 +61,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (ref) =>
       getFunctionName(ref) === "cms/pages:getForEdit"
-        ? { page: { pageType: "landing-page" } }
+        ? { page: { pageType: "page" } }
         : config
     )
   reads.anonymous.mockReset().mockResolvedValue({ page: "/published" })
@@ -106,7 +105,7 @@ it("NEW B2 suppresses an unpublished current Page path instead of borrowing an a
 it("NEW B2 retries the anonymous bootstrap against fresh language authority rather than mixing versions", async () => {
   reads.auth.mockImplementation(async (ref) =>
     getFunctionName(ref) === "cms/pages:getForEdit"
-      ? { page: { pageType: "landing-page" } }
+      ? { page: { pageType: "page" } }
       : { ...config, languageVersion: reads.auth.mock.calls.length > 2 ? 3 : 2 }
   )
   reads.anonymous
@@ -122,7 +121,7 @@ it("NEW B2 retries the anonymous bootstrap against fresh language authority rath
     "/new-published"
   )
 })
-it.each(["page", "landing-page", "post", "author"].filter(isActiveContentType))(
+it.each(["page"])(
   "bootstraps the live frame for a %s row, including on a single-language site",
   async (pageType) => {
     reads.auth.mockImplementation(async (ref) =>
@@ -135,10 +134,10 @@ it.each(["page", "landing-page", "post", "author"].filter(isActiveContentType))(
     expect(reads.anonymous).toHaveBeenCalledOnce()
   }
 )
-it.each(["session", "page-access", "testimonial", "job", "locale"])(
+it.each(["session", "page-access", "unregistered-type", "locale"])(
   "NEW B2 performs %s bootstrap refusal before an anonymous Page path read",
   async (kind) => {
-    if (kind === "page-access" || kind === "testimonial" || kind === "job")
+    if (kind === "page-access" || kind === "unregistered-type")
       reads.auth.mockImplementation(async (ref) =>
         getFunctionName(ref) === "cms/pages:getForEdit"
           ? kind === "page-access"

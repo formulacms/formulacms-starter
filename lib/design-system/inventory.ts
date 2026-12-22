@@ -300,7 +300,8 @@ function inventoryBindingAnchors(
         anchors.push(...inventorySurfaceAnchors(source, path, fileMap))
       }
     }
-    const kind = path.endsWith("components/content-types/index.ts")
+    const kind = (path.endsWith("components/content-types/index.ts") ||
+      path.endsWith("components/content-types/renderers.generated.ts"))
       ? "content-type"
       : path.endsWith("components/blocks/block-registry.tsx")
         ? "block-type"
@@ -309,6 +310,7 @@ function inventoryBindingAnchors(
 
     const source = parseScript(file)
     const imports = importedSources(source, path, fileMap)
+    const exportNames = importedExportNames(source)
     const registryName =
       kind === "content-type" ? "contentTypeRenderers" : "BLOCK_COMPONENTS"
     const registry = findObjectVariable(source, registryName)
@@ -318,12 +320,15 @@ function inventoryBindingAnchors(
       if (!ts.isPropertyAssignment(property)) continue
       const target = propertyName(property.name)
       if (!target) continue
-      const component =
+      const local =
         kind === "content-type"
           ? componentFromContentTypeEntry(property.initializer)
           : componentFromBlockEntry(property.initializer)
-      if (!component) continue
-      const rendererPath = imports.get(component)
+      if (!local) continue
+      // A generated registry imports `Hero as HeroRenderer`; the renderer
+      // file declares the exported name.
+      const component = exportNames.get(local) ?? local
+      const rendererPath = imports.get(local)
       const rendererFile = rendererPath ? fileMap.get(rendererPath) : undefined
       const root = rendererFile
         ? inspectRendererRoot(rendererFile, component)
@@ -486,6 +491,20 @@ function inventoryConsumers(
     })
   }
   return consumers
+}
+
+/** Each named import's local name mapped to the name its module exports. */
+function importedExportNames(source: ts.SourceFile): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const statement of source.statements) {
+    const bindings = ts.isImportDeclaration(statement)
+      ? statement.importClause?.namedBindings
+      : undefined
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const element of bindings.elements)
+      names.set(element.name.text, (element.propertyName ?? element.name).text)
+  }
+  return names
 }
 
 function importedSources(

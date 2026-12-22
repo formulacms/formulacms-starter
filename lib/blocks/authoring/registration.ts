@@ -1,4 +1,11 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { existsSync, readFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { posix, relative } from "node:path"
+import { englishBlockWrite } from "../../place"
+import {
+  blockModulePaths, LIBRARY_BLOCK_MANIFEST, MODULE_BLOCK_TYPES,
+  readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
+} from "../../site/list-source"
 
 /**
  * Block-registration emitter (ADR-0021). `lib/blocks/blocks.manifest.json` is
@@ -22,8 +29,19 @@ import { readFile, writeFile } from "node:fs/promises"
  * format pass would fight the committed shape and the round-trip tests.
  */
 
-import { toCamel, toPascal } from "./naming"
+import { rendererComponentName, toCamel, toPascal } from "./naming"
 import { assertAuthoringPath, projectRoot, rootFile } from "./paths"
+import {
+  assertBlockWritesReady,
+  writeBlockFileAtomically,
+  withBlockWrite,
+} from "./write-lock"
+
+export const BLOCK_ADMISSION_RULES = [
+  "top-level-items", "heading-as", "title-contract", "heading-floor-parent", "heading-outline",
+] as const
+export type BlockAdmissionRule = (typeof BLOCK_ADMISSION_RULES)[number]
+export const BLOCK_RECORDABLE_EXEMPTIONS: readonly BlockAdmissionRule[] = ["top-level-items"]
 
 /** Mirrors the `BlockOrigin` union in lib/blocks/builder.ts. */
 export type BlockOrigin = "system" | "user"
@@ -34,9 +52,9 @@ export type BlockManifestEntry = {
   description: string
   icon: string
   group: string
-  /** Absent ⇒ "system" (a shipped reference block); the scaffolder stamps
-   *  "user" on blocks authored on this site. */
-  origin?: BlockOrigin
+  /** Explicit provenance: shipped reference block or block authored on this site. */
+  origin: BlockOrigin
+  admission: { exempt: readonly BlockAdmissionRule[] }
   /** False keeps the descriptor readable but removes it from authoring. */
   selected?: boolean
 }
@@ -49,15 +67,23 @@ export type BlockRegistration = BlockManifestEntry & {
   /** PascalCase, e.g. "HeroAgency" (renderer export + `*Block` type prefix). */
   pascal: string
   /** index.ts descriptor module specifier (camelCase file). */
+  descriptorPath: string
+  rendererPath: string
+  /** The block's own style file, loaded in layer `site-blocks`. May not exist. */
+  stylePath: string
   descriptorModule: string
   /** block-list renderer module specifier (kebab-case file). */
   rendererModule: string
   /** Exported renderer component name. */
   componentName: string
+  /** The name a generated registry imports the renderer under, unique per
+   *  type: `rich-text` and `rich-text-section` both export `RichTextSection`. */
+  rendererAlias: string
 }
 
 export type RegistrationFile =
-  "index" | "builder" | "blockRegistry" | "blockSim" | "tweakLocTypes"
+  | "index" | "builder" | "blockRegistry" | "blockSim" | "tweakLocTypes"
+  | "blockStyles"
 
 export const MANIFEST_PATH = "lib/blocks/blocks.manifest.json"
 const INDEX_PATH = "convex/lib/blocks/index.ts"
@@ -65,6 +91,9 @@ const BUILDER_PATH = "lib/blocks/builder.ts"
 const BLOCK_REGISTRY_PATH = "components/blocks/block-registry.tsx"
 const BLOCK_SIM_PATH = "components/blocks/block-sim-registry.tsx"
 const TWEAK_LOC_TYPES_PATH = "components/blocks/tweak-loc-modules.d.ts"
+/** The one CSS file the three block layouts load after app/globals.css. */
+export const BLOCK_STYLES_PATH = "components/blocks/block-styles.css"
+const GLOBALS_CSS_PATH = "app/globals.css"
 
 const FILE_PATHS: Record<RegistrationFile, string> = {
   index: INDEX_PATH,
@@ -72,6 +101,7 @@ const FILE_PATHS: Record<RegistrationFile, string> = {
   blockRegistry: BLOCK_REGISTRY_PATH,
   blockSim: BLOCK_SIM_PATH,
   tweakLocTypes: TWEAK_LOC_TYPES_PATH,
+  blockStyles: BLOCK_STYLES_PATH,
 }
 
 const ALL_FILES: RegistrationFile[] = [
@@ -80,26 +110,34 @@ const ALL_FILES: RegistrationFile[] = [
   "blockRegistry",
   "blockSim",
   "tweakLocTypes",
+  "blockStyles",
 ]
 
-export function toRegistration(entry: BlockManifestEntry): BlockRegistration {
+export function toRegistration(entry: BlockManifestEntry, source?: ListSource): BlockRegistration {
+  assertManifestOrigin(entry)
   const camel = toCamel(entry.type)
   const pascal = toPascal(entry.type)
+  const paths = blockModulePaths(entry.type, source)
   return {
     ...entry,
     selected: entry.selected !== false,
     camel,
     pascal,
-    descriptorModule: `./${camel}`,
-    rendererModule: `./${entry.type}`,
-    componentName: pascal,
+    descriptorPath: paths.descriptor,
+    rendererPath: paths.renderer,
+    stylePath: paths.style,
+    descriptorModule: paths.descriptor.startsWith("site/") ? `../../../${paths.descriptor.slice(0, -3)}` : `./${camel}`,
+    rendererModule: paths.renderer.startsWith("site/") ? `../../${paths.renderer.slice(0, -4)}` : `./${entry.type}`,
+    componentName: rendererComponentName(entry.type),
+    rendererAlias: rendererAlias(pascal),
   }
 }
 
 export function manifestToRegistrations(
-  entries: readonly BlockManifestEntry[]
+  entries: readonly BlockManifestEntry[],
+  source?: ListSource
 ): BlockRegistration[] {
-  return entries.map(toRegistration)
+  return entries.map((entry) => toRegistration(entry, source))
 }
 
 export type BlockCodeProfile = {
@@ -166,35 +204,125 @@ export function isManifestEntry(value: unknown): value is BlockManifestEntry {
     typeof e.description === "string" &&
     typeof e.icon === "string" &&
     typeof e.group === "string" &&
-    (e.origin === undefined || e.origin === "system" || e.origin === "user") &&
+    (e.origin === "system" || e.origin === "user") &&
+    !!e.admission && typeof e.admission === "object" && !Array.isArray(e.admission) &&
+    Array.isArray((e.admission as { exempt?: unknown }).exempt) &&
+    (e.admission as { exempt: unknown[] }).exempt.every((rule) =>
+      typeof rule === "string" && (BLOCK_RECORDABLE_EXEMPTIONS as readonly string[]).includes(rule)
+    ) &&
     (e.selected === undefined || typeof e.selected === "boolean")
   )
 }
 
+/** Approved developer-facing refusal, shared by async and release readers. */
+export function manifestOriginMessage(block: string, file: string): string {
+  return englishBlockWrite("write.origin", { block, file })
+}
+
+export class BlockManifestOriginError extends Error {
+  readonly code = "BLOCK_MANIFEST_ORIGIN_REQUIRED"
+  constructor(
+    readonly block: string,
+    readonly file: string
+  ) {
+    super(manifestOriginMessage(block, file))
+    this.name = "BlockManifestOriginError"
+  }
+}
+
+/** Module namespaces may have different Error constructors; keep finite data. */
+export function asManifestOriginError(
+  error: unknown
+): BlockManifestOriginError | null {
+  if (!error || typeof error !== "object") return null
+  const value = error as { code?: unknown; block?: unknown; file?: unknown }
+  return value.code === "BLOCK_MANIFEST_ORIGIN_REQUIRED" &&
+    typeof value.block === "string" &&
+    typeof value.file === "string"
+    ? new BlockManifestOriginError(value.block, value.file)
+    : null
+}
+
+function assertManifestOrigin(
+  entry: Pick<BlockManifestEntry, "type" | "origin">,
+  file = MANIFEST_PATH
+): void {
+  if (entry.origin !== "system" && entry.origin !== "user") {
+    throw new BlockManifestOriginError(entry.type, file)
+  }
+}
+
+/** Validate every reader against the same metadata and origin contract. */
+export function validateManifestEntries(
+  parsed: unknown,
+  file = MANIFEST_PATH
+): BlockManifestEntry[] {
+  if (Array.isArray(parsed)) {
+    for (const entry of parsed) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.type === "string"
+      ) {
+        assertManifestOrigin(entry, file)
+        assertRecordableExemptions(entry, file)
+      }
+    }
+    if (parsed.every(isManifestEntry)) return parsed
+  }
+  throw new Error(`${file} is not a valid block manifest.`)
+}
+
+function assertRecordableExemptions(entry: unknown, file = MANIFEST_PATH): void {
+  if (!entry || typeof entry !== "object") return
+  const admission = (entry as { admission?: { exempt?: unknown } }).admission
+  if (!admission || !Array.isArray(admission.exempt)) return
+  for (const rule of admission.exempt) {
+    if (typeof rule === "string" &&
+      (BLOCK_ADMISSION_RULES as readonly string[]).includes(rule) &&
+      !(BLOCK_RECORDABLE_EXEMPTIONS as readonly string[]).includes(rule)) {
+      throw new Error(`${file}: admission rule "${rule}" is not exemptable.`)
+    }
+  }
+}
+
 /** Keep persisted key order stable so re-serialization is diff-free. */
 function normalizeEntry(e: BlockManifestEntry): BlockManifestEntry {
+  assertManifestOrigin(e)
+  assertRecordableExemptions(e)
+  if (!isManifestEntry(e)) throw new Error(`${MANIFEST_PATH} is not a valid block manifest.`)
   return {
     type: e.type,
     label: e.label,
     description: e.description,
     icon: e.icon,
     group: e.group,
-    // Only carry `origin` when set, so shipped entries stay `origin`-free.
-    ...(e.origin ? { origin: e.origin } : {}),
+    origin: e.origin,
+    admission: { exempt: [...e.admission.exempt] },
     // Only carry the opt-out; the default installed profile stays diff-free.
     ...(e.selected === false ? { selected: false } : {}),
   }
 }
 
-export async function readManifest(
-  root = projectRoot()
-): Promise<BlockManifestEntry[]> {
-  const raw = await readFile(rootFile(root, MANIFEST_PATH), "utf8")
-  const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed) || !parsed.every(isManifestEntry)) {
-    throw new Error(`${MANIFEST_PATH} is not a valid block manifest.`)
-  }
-  return parsed.map(normalizeEntry)
+export function resolveBlockManifest(source: ListSource, parsed: unknown, moduleManifest?: unknown): BlockManifestEntry[] {
+  const entries = validateManifestEntries(parsed, source.blocks).map(normalizeEntry)
+  if (source.blocks !== SITE_BLOCK_MANIFEST) return entries
+  const modules = validateManifestEntries(moduleManifest)
+    .filter((entry) => MODULE_BLOCK_TYPES.includes(entry.type))
+  for (const type of MODULE_BLOCK_TYPES)
+    if (!modules.some((entry) => entry.type === type)) throw new Error(`Missing module block: ${type}`)
+  return [...modules.map((entry) => ({ ...entry, selected: true })),
+    ...entries.filter((entry) => !MODULE_BLOCK_TYPES.includes(entry.type))]
+}
+
+export function readManifestSync(root = projectRoot()): BlockManifestEntry[] {
+  const source = readListSource(root)
+  return resolveBlockManifest(source, readListFile(root, source.blocks, "blocks"),
+    source.blocks === SITE_BLOCK_MANIFEST ? readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") : undefined)
+}
+
+export async function readManifest(root = projectRoot()): Promise<BlockManifestEntry[]> {
+  return readManifestSync(root)
 }
 
 function serializeManifest(entries: BlockManifestEntry[]): string {
@@ -214,7 +342,7 @@ async function writeIfChanged(
   }
   if (current === next) return false
   assertAuthoringPath(root, path)
-  await writeFile(path, next)
+  writeBlockFileAtomically(root, relative(root, path), next)
   return true
 }
 
@@ -223,22 +351,47 @@ export async function writeManifest(
   root: string,
   entries: BlockManifestEntry[]
 ): Promise<boolean> {
-  return writeIfChanged(
+  return withBlockWrite(
     root,
-    rootFile(root, MANIFEST_PATH),
-    serializeManifest(entries)
+    { block: entries[0]?.type ?? "blocks", source: "writeManifest" },
+    () => {
+      const source = readListSource(root)
+      const site = source.blocks === SITE_BLOCK_MANIFEST
+      const next = site
+        ? `${JSON.stringify({ $format: 1, blocks: entries.filter((entry) => !MODULE_BLOCK_TYPES.includes(entry.type)).map(normalizeEntry) }, null, 2)}\n`
+        : serializeManifest(entries)
+      return writeIfChanged(root, rootFile(root, source.blocks), next)
+    }
   )
 }
 
 // ── region renderers (pure) ─────────────────────────────────────────────────
 
+function rendererAlias(pascal: string) {
+  return `${pascal}Renderer`
+}
+
+function descriptorNames({ camel, pascal }: Pick<BlockRegistration, "camel" | "pascal">) {
+  return [`${camel}Def`, `${camel}Block`, `${pascal}Block`] as const
+}
+
+export function registrationIdentifiers(type: string) {
+  const pascal = toPascal(type)
+  const renderer = [rendererAlias(pascal)]
+  return [
+    [INDEX_PATH, descriptorNames({ camel: toCamel(type), pascal })],
+    [BLOCK_REGISTRY_PATH, renderer],
+    [BLOCK_SIM_PATH, renderer],
+  ] as const
+}
+
 export function renderBlockExports(regs: BlockRegistration[]): string {
   return regs
-    .map(
-      (r) =>
-        `export { ${r.camel}Def, ${r.camel}Block } from "${r.descriptorModule}"\n` +
-        `export type { ${r.pascal}Block } from "${r.descriptorModule}"`
-    )
+    .map((r) => {
+      const [def, validator, block] = descriptorNames(r)
+      return `export { ${def}, ${validator} } from "${r.descriptorModule}"\n` +
+        `export type { ${block} } from "${r.descriptorModule}"`
+    })
     .join("\n\n")
 }
 
@@ -268,7 +421,8 @@ export function renderInstalledBlockValidator(
 
 export function renderBlockDefs(regs: BlockRegistration[]): string {
   const entries = regs.map((r) => `  "${r.type}": ${r.camel}Def,`).join("\n")
-  return `export const blockDefs = {\n${entries}\n} as const`
+  const paths = regs.map((r) => `  "${r.type}": { descriptor: "${r.descriptorPath}", renderer: "${r.rendererPath}" },`).join("\n")
+  return `export const blockDefs = {\n${entries}\n} as const\n\nexport const BLOCK_SOURCE_PATHS = {\n${paths}\n} as const`
 }
 
 export function renderInstalledBlockDefs(regs: BlockRegistration[]): string {
@@ -286,6 +440,7 @@ export function renderLucideImport(regs: BlockRegistration[]): string {
 }
 
 export function renderBlockMetadata(regs: BlockRegistration[]): string {
+  regs.forEach((entry) => assertManifestOrigin(entry))
   const entries = regs
     .map(
       (r) =>
@@ -294,7 +449,7 @@ export function renderBlockMetadata(regs: BlockRegistration[]): string {
         `    description: ${JSON.stringify(r.description)},\n` +
         `    icon: ${r.icon},\n` +
         `    group: ${JSON.stringify(r.group)},\n` +
-        `    origin: ${JSON.stringify(r.origin ?? "system")},\n` +
+        `    origin: ${JSON.stringify(r.origin)},\n` +
         `  },`
     )
     .join("\n")
@@ -307,7 +462,10 @@ export function renderBlockMetadata(regs: BlockRegistration[]): string {
 
 export function renderRendererImports(regs: BlockRegistration[]): string {
   return regs
-    .map((r) => `import { ${r.componentName} } from "${r.rendererModule}"`)
+    .map(
+      (r) =>
+        `import { ${r.componentName} as ${r.rendererAlias} } from "${r.rendererModule}"`
+    )
     .join("\n")
 }
 
@@ -318,7 +476,7 @@ export function renderSimulatorRendererImports(
     .filter((r) => r.selected)
     .map(
       (r) =>
-        `import { ${r.componentName} } from "@/components/blocks/${r.type}?tweak-loc"`
+        `import { ${r.componentName} as ${r.rendererAlias} } from "@/${r.rendererPath.slice(0, -4)}?tweak-loc"`
     )
     .join("\n")
 }
@@ -327,7 +485,7 @@ export function renderBlockComponents(regs: BlockRegistration[]): string {
   const entries = regs
     .map(
       (r) =>
-        `  "${r.type}": (block, ctx) => <${r.componentName} block={block} ctx={ctx} />,`
+        `  "${r.type}": (block, ctx) => <${r.rendererAlias} block={block} ctx={ctx} />,`
     )
     .join("\n")
   return (
@@ -358,15 +516,15 @@ export function renderTweakLocModuleDeclarations(
     .filter((r) => r.selected)
     .map(
       (r) =>
-        `declare module "@/components/blocks/${r.type}?tweak-loc" {\n` +
-        `  export { ${r.componentName} } from "@/components/blocks/${r.type}"\n` +
+        `declare module "@/${r.rendererPath.slice(0, -4)}?tweak-loc" {\n` +
+        `  export { ${r.componentName} } from "@/${r.rendererPath.slice(0, -4)}"\n` +
         `}`
     )
     .join("\n")
 }
 
 const REGION_RENDERERS: Record<
-  RegistrationFile,
+  Exclude<RegistrationFile, "blockStyles">,
   Array<[string, (regs: BlockRegistration[]) => string]>
 > = {
   index: [
@@ -428,11 +586,59 @@ function replaceRegion(source: string, name: string, body: string): string {
   return `${before}\n${body}\n${after}`
 }
 
+/**
+ * The block style index (CSS cannot hold the `//` region markers, so the whole
+ * file is generated). Line 1 repeats the cascade-layer order of
+ * app/globals.css: layer order is set by first appearance, so the index must
+ * declare it identically even if a bundler places it first. Each block that has
+ * a style file on disk (module blocks have none) is imported into layer
+ * `site-blocks`. A missing file is never listed: one bad `@import` breaks the
+ * CSS of every surface. `app/globals-layer-order.node.test.ts` guards the shape.
+ */
+export function renderBlockStyleIndex(
+  regs: BlockRegistration[],
+  layerOrderLine: string,
+  exists: (stylePath: string) => boolean
+): string {
+  const imports = regs
+    .filter((r) => !MODULE_BLOCK_TYPES.includes(r.type) && exists(r.stylePath))
+    .map((r) => {
+      const href = posix.relative(posix.dirname(BLOCK_STYLES_PATH), r.stylePath)
+      return `@import "${href.startsWith(".") ? href : `./${href}`}" layer(site-blocks);`
+    })
+  return [
+    layerOrderLine,
+    "",
+    "/* Generated by `pnpm blocks:sync` from the block list. Do not edit by hand:",
+    " * write a block's CSS in its own style file. */",
+    ...imports,
+    "",
+  ].join("\n")
+}
+
+/** Line 1 of app/globals.css, or the index's own current line 1 when absent. */
+function globalsLayerLine(root: string, current: string): string {
+  try {
+    return readFileSync(rootFile(root, GLOBALS_CSS_PATH), "utf8").split("\n", 1)[0]!
+  } catch {
+    return current.split("\n", 1)[0]!
+  }
+}
+
 export function renderRegistrationFile(
   file: RegistrationFile,
   current: string,
-  regs: BlockRegistration[]
+  regs: BlockRegistration[],
+  root = projectRoot(),
+  assumeStyleFiles: readonly string[] = []
 ): string {
+  if (file === "blockStyles")
+    return renderBlockStyleIndex(
+      regs,
+      globalsLayerLine(root, current),
+      (stylePath) =>
+        assumeStyleFiles.includes(stylePath) || existsSync(rootFile(root, stylePath))
+    )
   let next = current
   for (const [name, render] of REGION_RENDERERS[file]) {
     next = replaceRegion(next, name, render(regs))
@@ -452,58 +658,72 @@ export async function syncRegistration(
     root?: string
     only?: RegistrationFile[]
     dryRun?: boolean
+    /** Style files a dry run treats as present, because the real run writes them first. */
+    assumeStyleFiles?: readonly string[]
     afterWrite?: (file: RegistrationFile, path: string) => void | Promise<void>
   } = {}
 ): Promise<{ files: string[] }> {
   const root = opts.root ?? projectRoot()
-  const targets = opts.only ?? ALL_FILES
-  const targetSet = new Set(targets)
-  const changed: string[] = []
-  // The three registration files share no data, so read them together. The
-  // write pass below stays sequential and ordered — `afterWrite` reports
-  // persistence stages in the canonical index → builder → block-list order.
-  const sources = new Map(
-    (
-      await Promise.all(
-        ALL_FILES.filter((file) => targetSet.has(file)).map(async (file) => {
-          try {
-            return [
-              file,
-              await readFile(rootFile(root, FILE_PATHS[file]), "utf8"),
-            ] as const
-          } catch (error) {
-            // Tools-absent created applications intentionally omit the simulator
-            // projections. Older narrow fixtures also predate these files.
-            // Regenerate them only where the selected application retains them.
-            if (
-              (file === "blockSim" || file === "tweakLocTypes") &&
-              (error as NodeJS.ErrnoException).code === "ENOENT"
-            ) {
-              return null
+  regs = manifestToRegistrations(regs, readListSource(root))
+  const run = async (): Promise<{ files: string[] }> => {
+    const targets = opts.only ?? ALL_FILES
+    const targetSet = new Set(targets)
+    const changed: string[] = []
+    // The three registration files share no data, so read them together. The
+    // write pass below stays sequential and ordered — `afterWrite` reports
+    // persistence stages in the canonical index → builder → block-list order.
+    const sources = new Map(
+      (
+        await Promise.all(
+          ALL_FILES.filter((file) => targetSet.has(file)).map(async (file) => {
+            try {
+              return [
+                file,
+                await readFile(rootFile(root, FILE_PATHS[file]), "utf8"),
+              ] as const
+            } catch (error) {
+              // Tools-absent created applications intentionally omit the simulator
+              // projections. Older narrow fixtures also predate these files.
+              // Regenerate them only where the selected application retains them.
+              if (
+                (file === "blockSim" || file === "tweakLocTypes" || file === "blockStyles") &&
+                (error as NodeJS.ErrnoException).code === "ENOENT"
+              ) {
+                return null
+              }
+              throw error
             }
-            throw error
-          }
-        })
+          })
+        )
+      ).filter(
+        (entry): entry is readonly [RegistrationFile, string] => entry !== null
       )
-    ).filter(
-      (entry): entry is readonly [RegistrationFile, string] => entry !== null
     )
-  )
-  for (const file of ALL_FILES) {
-    if (!targetSet.has(file)) continue
-    if (!sources.has(file)) continue
-    const relPath = FILE_PATHS[file]
-    const absPath = rootFile(root, relPath)
-    const current = sources.get(file)!
-    const next = renderRegistrationFile(file, current, regs)
-    if (next !== current) {
-      if (!opts.dryRun) {
-        assertAuthoringPath(root, absPath)
-        await writeFile(absPath, next)
-        await opts.afterWrite?.(file, relPath)
+    for (const file of ALL_FILES) {
+      if (!targetSet.has(file)) continue
+      if (!sources.has(file)) continue
+      const relPath = FILE_PATHS[file]
+      const absPath = rootFile(root, relPath)
+      const current = sources.get(file)!
+      const next = renderRegistrationFile(file, current, regs, root, opts.assumeStyleFiles)
+      if (next !== current) {
+        if (!opts.dryRun) {
+          assertAuthoringPath(root, absPath)
+          writeBlockFileAtomically(root, relPath, next)
+          await opts.afterWrite?.(file, relPath)
+        }
+        changed.push(relPath)
       }
-      changed.push(relPath)
     }
+    return { files: changed }
   }
-  return { files: changed }
+  if (opts.dryRun) {
+    assertBlockWritesReady(root)
+    return run()
+  }
+  return withBlockWrite(
+    root,
+    { block: regs[0]?.type ?? "blocks", source: "syncRegistration" },
+    run
+  )
 }

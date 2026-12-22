@@ -21,13 +21,13 @@ const current = { ...original, sourcePath: "jsx.0" }
 const edit: AxisEdit = { suffix: "8", valueRem: 2, target: original }
 function batch(scope: Viewport): ScopedEdits {
   return {
-    all: {},
-    "below-sm": {},
-    "sm-and-up": {},
+    desktop: {},
+    "mobile": {},
+    "tablet": {},
     [scope]: { [original.loc]: { pt: edit } },
   }
 }
-test.each(["all", "below-sm", "sm-and-up"] as const)(
+test.each(["desktop", "mobile", "tablet"] as const)(
   "%s exact draft admission works in both event orders",
   (scope) => {
     for (const first of ["load", "targets"]) {
@@ -57,7 +57,7 @@ test.each(["all", "below-sm", "sm-and-up"] as const)(
     }
   }
 )
-test.each(["all", "below-sm", "sm-and-up"] as const)(
+test.each(["desktop", "mobile", "tablet"] as const)(
   "%s unresolved drafts persist through notifications and serialized reload",
   (scope) => {
     for (const snapshot of [
@@ -110,14 +110,14 @@ test("admission renames past and future without erasing samples or selection", (
   })
   state = reducer(state, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: original.loc,
     axis: "pt",
     edit,
   })
   state = reducer(state, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: original.loc,
     axis: "pt",
     edit: { ...edit, suffix: "12", valueRem: 3 },
@@ -138,28 +138,28 @@ test("admission renames past and future without erasing samples or selection", (
     ])
   ).not.toContain(original.loc)
   state = reducer(state, { kind: "redo" })
-  expect(state.edits.all[original.loc].pt?.suffix).toBe("12")
+  expect(state.edits.desktop[original.loc].pt?.suffix).toBe("12")
   state = reducer(state, { kind: "undo" })
-  expect(state.edits.all[original.loc].pt?.suffix).toBe("8")
+  expect(state.edits.desktop[original.loc].pt?.suffix).toBe("8")
 })
 test("a destination conflict keeps both distinct intents and blocks the unresolved one", () => {
   let state = reducer(initialTweakState, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: current.loc,
     axis: "pt",
     edit: { ...edit, target: current, suffix: "12", valueRem: 3 },
   })
   state = reducer(state, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: original.loc,
     axis: "pt",
     edit,
   })
   state = reducer(state, { kind: "targets", targets: [current] })
   expect(scopedEditCount(state.edits)).toBe(2)
-  const rows = Object.values(state.edits.all).map((axes) => axes.pt!)
+  const rows = Object.values(state.edits.desktop).map((axes) => axes.pt!)
   expect(rows.map((row) => row.suffix).sort()).toEqual(["12", "8"])
   expect(rows.filter((row) => row.disabledReason)).toHaveLength(1)
 })

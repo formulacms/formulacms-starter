@@ -1,3 +1,17 @@
+import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const fixtures = await import("@/test-utils/fixture-blocks")
+  Object.assign(fixtures.fixtureCardsDef, {
+    labels: { en: { label: "Cards" }, fr: { label: "Cartes" } },
+    fieldLabels: {
+      "primary.heading": { en: "Heading", fr: "Titre" },
+      "items.title": { en: "Title", fr: "Titre" },
+      "items.body": { en: "Body", fr: "Texte" },
+    },
+  })
+  return withFixtureBlocks(await importOriginal())
+})
 /// <reference types="vite/client" />
 
 import { describe, expect, test, vi } from "vitest"
@@ -6,20 +20,18 @@ import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 import { blockProfile, createInstalledSampleBlock } from "../test-utils/block-profile"
-import { blockDefs, INSTALLED_BLOCK_TYPES, type Block } from "./lib/blocks"
+import { blockDefs, INSTALLED_BLOCK_TYPES, type Block, type ButtonField } from "./lib/blocks"
+import heroSpecimen from "./lib/blocks/__fixtures__/page-creator-hero.json"
 import { image, link, relation } from "./lib/blocks/primitives"
 import { formatCopyName } from "./lib/copyNaming"
 import { readCurrentSnapshotProjection } from "./lib/publishing/snapshots"
+import { allDuplicateRows, duplicateForbiddenTables } from "../test-utils/page-duplicate-rows"
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "page-duplicate-owner", tokenIdentifier: "page-duplicate-owner" }
 type App = ReturnType<typeof convexTest>
 type Owner = ReturnType<App["withIdentity"]>
-const forbiddenTables = [
-  "pagePublishedSnapshots", "pageLocalePublicationCandidates", "pageLocalePublicationReleases",
-  "pageHistoricalLocaleRoutes", "redirects", "pageRevisions", "menus", "menuReferences",
-  "pageEditorLocks", "pagePresence", "pagePublicationPreviewSessions", "pagePurges",
-] as const
+const forbiddenTables = duplicateForbiddenTables
 
 async function fixture(locales = ["en", "fr", "de"]) {
   const t = convexTest({ schema, modules, ownerIdentity: OWNER, publicationAuthority: "missing" })
@@ -34,7 +46,7 @@ async function fixture(locales = ["en", "fr", "de"]) {
 }
 
 function create(owner: Owner, options: {
-  slug?: string; locales?: string[]; pageType?: "page" | "landing-page";
+  slug?: string; locales?: string[]; pageType?: "page";
   parentId?: Id<"pages">; siblingOrder?: number; blocks?: Block[];
 } = {}) {
   const { slug = "product", locales = ["en", "fr"], pageType = "page", blocks = [] } = options
@@ -96,7 +108,7 @@ async function enrichSavedLanguages(t: App, pageId: Id<"pages">) {
   await t.run(async (ctx) => {
     const drafts = await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_updatedAt", (q) => q.eq("pageId", pageId)).collect()
     for (const draft of drafts) {
-      if (draft.pageType !== "page" && draft.pageType !== "landing-page") throw new Error("Wrong fixture type")
+      if (draft.pageType !== "page") throw new Error("Wrong fixture type")
       await ctx.db.patch("pageLocaleDrafts", draft._id, {
         slug: `${draft.locale}-product`,
         content: { ...draft.content, seo: { ogTitle: `${draft.locale} social`, keywords: [draft.locale], noIndex: true } },
@@ -137,10 +149,9 @@ describe("whole-page saved-content duplication", () => {
 
   test.each([
     ["page", "draft"], ["page", "snapshot"],
-    ["landing-page", "draft"], ["landing-page", "snapshot"],
-  ] as const)("%s preserves saved legacy rich text from its %s", blockProfile(["rich-text-body"]), async (pageType, storage) => {
+  ] as const)("%s preserves saved legacy rich text from its %s", blockProfile(["rich-text"]), async (pageType, storage) => {
     const { t, owner } = await fixture(["en", "fr"])
-    const source = await create(owner, { pageType, blocks: [createInstalledSampleBlock("rich-text-body")] })
+    const source = await create(owner, { pageType, blocks: [createInstalledSampleBlock("rich-text")] })
     const bodies = { en: "<p>Saved owner text</p>", fr: "Texte ancien enregistré" }
     await t.run(async (ctx) => {
       const drafts = await ctx.db.query("pageLocaleDrafts")
@@ -148,10 +159,11 @@ describe("whole-page saved-content duplication", () => {
       for (const draft of drafts) {
         if (draft.pageType !== pageType) throw new Error("Wrong fixture type")
         const block = draft.content.blocks![0]
-        if (block.type !== "rich-text-body") throw new Error("Wrong fixture block")
+        if (block.type !== "rich-text") throw new Error("Wrong fixture block")
         // Seed earlier-release content directly; authored HTML still refuses.
         await ctx.db.patch("pageLocaleDrafts", draft._id, {
-          content: { ...draft.content, blocks: [{ ...block, primary: { body: bodies[draft.locale as keyof typeof bodies] } }] },
+          // Owner 2026-12-06: retain the required heading when replacing body copy.
+          content: { ...draft.content, blocks: [{ ...block, primary: { ...block.primary, body: bodies[draft.locale as keyof typeof bodies] } }] },
         })
       }
     })
@@ -167,7 +179,7 @@ describe("whole-page saved-content duplication", () => {
     for (const draft of copy.drafts) {
       if (draft.pageType !== pageType) throw new Error("Wrong copy type")
       expect(draft.content.blocks?.[0]).toMatchObject({
-        type: "rich-text-body", primary: { body: bodies[draft.locale as keyof typeof bodies] },
+        type: "rich-text", primary: { body: bodies[draft.locale as keyof typeof bodies] },
       })
       expect(editor?.page.content?.[draft.locale]).toEqual(draft.content)
     }
@@ -175,9 +187,9 @@ describe("whole-page saved-content duplication", () => {
     expect(await forbiddenRows(t)).toEqual(forbidden)
   })
 
-  test("authored legacy rich text still refuses without writing", blockProfile(["rich-text-body"]), async () => {
+  test("authored legacy rich text still refuses without writing", blockProfile(["rich-text"]), async () => {
     const { t, owner } = await fixture()
-    const block = createInstalledSampleBlock("rich-text-body")
+    const block = createInstalledSampleBlock("rich-text")
     block.primary.body = "<p>Unsaved authored HTML</p>"
     const before = await allRows(t)
     await expect(create(owner, { blocks: [block] })).rejects.toThrow("Invalid rich-text content")
@@ -305,7 +317,7 @@ describe("whole-page saved-content duplication", () => {
     expect(await pageRows(t, source)).toEqual(original)
   })
 
-  test.each(["page", "landing-page"] as const)("%s copies every saved language and shared values, leaves a missing translation missing", async (pageType) => {
+  test.each(["page"] as const)("%s copies every saved language and shared values, leaves a missing translation missing", async (pageType) => {
     const { t, owner } = await fixture()
     const pageId = await create(owner, { pageType })
     await enrichSavedLanguages(t, pageId)
@@ -338,7 +350,7 @@ describe("whole-page saved-content duplication", () => {
     expect(await forbiddenRows(t)).toEqual(forbidden)
   })
 
-  test.each(["page", "landing-page"] as const)("%s preserves each language's Heading and title and keeps copy addresses when copying a copy", async (pageType) => {
+  test.each(["page"] as const)("%s preserves each language's Heading and title and keeps copy addresses when copying a copy", async (pageType) => {
     const { t, owner } = await fixture(["en", "fr"])
     const source = await owner.mutation(api.cms.pages.create, {
       slug: "about", pageType, status: "draft",
@@ -546,15 +558,7 @@ describe("whole-page saved-content duplication", () => {
   })
 })
 
-const refusalTables = [
-  "pages", "pagePublicationPageStates", "pageSharedDrafts", "pageLocaleDrafts", "pageLocalePublicationStates",
-  "pagePublicationDocumentReferences", "pagePublicationMediaReferences", "pagePublicationBlockReferences",
-  "blockOccurrenceUsage", "blockOccurrenceSources", "blockOccurrenceSourceMembers", "blockOccurrenceCounts", "pilotEnvelope",
-  ...forbiddenTables,
-] as const
-function allRows(t: App) {
-  return t.run(async (ctx) => Object.fromEntries(await Promise.all(refusalTables.map(async (table) => [table, await ctx.db.query(table).collect()]))))
-}
+const allRows = allDuplicateRows
 
 describe("duplicate refusals are atomic", () => {
   test.each(["missing", "archived", "trashed"] as const)("%s parent writes nothing", async (kind) => {
@@ -574,7 +578,7 @@ describe("duplicate refusals are atomic", () => {
     expect(await allRows(t)).toEqual(before)
   })
 
-  test.each(["not-owner", "archived", "trashed", "purging", "parent-purging", "unsupported", "disabled-locale", "missing-language", "stale-lifecycle", "invalid-authority"] as const)("%s writes nothing", async (kind) => {
+  test.each(["not-owner", "archived", "trashed", "purging", "parent-purging", "disabled-locale", "missing-language", "stale-lifecycle", "invalid-authority"] as const)("%s writes nothing", async (kind) => {
     const { t, owner } = await fixture()
     const source = await create(owner)
     let locale = "en"
@@ -589,7 +593,6 @@ describe("duplicate refusals are atomic", () => {
         await ctx.db.patch("pageSharedDrafts", shared._id, { system: { ...shared.system, parentId } })
         await ctx.db.insert("pagePurges", { pageId: parentId, slug: "parent", localizedTitles: {}, phase: "drafts", requestedAt: 1, updatedAt: 1, attempts: 0 })
       }
-      if (kind === "unsupported") await ctx.db.replace("pages", source, { pageType: "author", name: "Author", slug: "author", status: "draft", createdAt: 1, updatedAt: 1 })
       if (kind === "invalid-authority") {
         const authority = (await ctx.db.query("pagePublicationCutover").unique())!
         await ctx.db.patch("pagePublicationCutover", authority._id, { phase: "legacy" })
@@ -604,7 +607,7 @@ describe("duplicate refusals are atomic", () => {
     const before = await allRows(t)
     const codes = {
       "not-owner": "CMS_OWNER_REQUIRED", archived: "PAGE_PUBLICATION_LIFECYCLE_STALE", trashed: "PAGE_PUBLICATION_LIFECYCLE_STALE",
-      purging: "PAGE_PURGE_IN_PROGRESS", "parent-purging": "PAGE_PURGE_IN_PROGRESS", unsupported: "PAGE_COPY_TYPE_UNSUPPORTED",
+      purging: "PAGE_PURGE_IN_PROGRESS", "parent-purging": "PAGE_PURGE_IN_PROGRESS",
       "disabled-locale": "LOCALE_NOT_ENABLED", "missing-language": "PAGE_LOCALE_DRAFT_REQUIRED", "stale-lifecycle": "PAGE_PUBLICATION_LIFECYCLE_STALE",
       "invalid-authority": "PUBLISHED_SNAPSHOT",
     }
@@ -621,7 +624,7 @@ function usageCount(t: App) {
 // descriptor and its nested validator together, as primary-list writer tests
 // do, so duplication covers references without depending on an optional Hero.
 async function withPageReferences(run: () => Promise<void>) {
-  const primary = blockDefs["faq-simple"].primary
+  const primary = fixtureCardsDef.primary
   const fields = {
     relatedPage: relation({ pageTypes: ["page"] }).optional(),
     relatedLink: link().optional(),
@@ -642,23 +645,23 @@ async function withPageReferences(run: () => Promise<void>) {
 }
 
 describe("copy owns its content and accounting", () => {
-  test("blocks, repeated items, rich text, media and page references survive with fresh row identities", blockProfile(["faq-simple"]), async () => withPageReferences(async () => {
+  test("blocks, repeated items, rich text, media and page references survive with fresh row identities", blockProfile([]), async () => withPageReferences(async () => {
     const { t, owner, homeId } = await fixture()
     const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["image"], { type: "image/png" })))
     const mediaId = await t.run((ctx) => ctx.db.insert("media", { filename: "product.png", storageId, url: "https://example.test/product.png", mimeType: "image/png", size: 5, uploadedAt: 1 }))
-    const block = createInstalledSampleBlock("faq-simple")
+    const block = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
     block.id = "product-faq"
-    if (block.type !== "faq-simple") throw new Error("Wrong fixture")
-    block.primary.eyebrow = '{"plain":"text"} <tag> **markdown**'
+    if (block.type !== "fixture-cards") throw new Error("Wrong fixture")
+    block.items[0]!.icon = '{"plain":"text"} <tag> **markdown**'
     Reflect.set(block.primary, "relatedLink", { type: "internal", pageId: homeId })
     Reflect.set(block.primary, "relatedPage", { pageId: homeId })
-    block.items[0].answer = JSON.stringify({ type: "doc", content: [
+    block.primary.intro = JSON.stringify({ type: "doc", content: [
       { type: "paragraph", content: [{ type: "text", text: "First linked paragraph", marks: [{ type: "bold" }, { type: "link", attrs: { href: "https://example.test/details" } }] }] },
       { type: "paragraph" },
       { type: "paragraph", content: [{ type: "text", text: "Last paragraph" }] },
     ] })
     Reflect.set(block.primary, "image", { url: "https://example.test/product.png", storageId, alt: "Product" })
-    const source = await create(owner, { blocks: [block] })
+    const source = await create(owner, { blocks: [fixtureAsBlock(block)] })
     await t.run(async (ctx) => {
       const shared = (await ctx.db.query("pageSharedDrafts").withIndex("by_pageId", (q) => q.eq("pageId", source)).unique())!
       await ctx.db.patch("pageSharedDrafts", shared._id, { system: { ...shared.system, cardImageMediaId: mediaId } })
@@ -667,13 +670,14 @@ describe("copy owns its content and accounting", () => {
       for (const draft of drafts) {
         if (!("blocks" in draft.content)) continue
         const blocks = draft.content.blocks?.map((block) => {
-          if (block.type !== "faq-simple") return block
-          const items = block.items.map((item, index) => {
+          if ((block.type as string) !== "fixture-cards") return block
+          const cards = asFixtureCards(block)
+          const items = cards.items.map((item, index) => {
             const next = { ...item }
             if (index === 0) delete next.itemId
             return next
           })
-          return { ...block, items }
+          return fixtureAsBlock({ ...cards, items })
         })
         await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks } })
       }
@@ -692,9 +696,9 @@ describe("copy owns its content and accounting", () => {
     for (const locale of ["en", "fr"]) {
       const old = original.drafts.find((draft) => draft.locale === locale)!
       const draft = copy.drafts.find((row) => row.locale === locale)!
-      const oldBlock = "blocks" in old.content ? old.content.blocks?.[0] : undefined
-      const newBlock = "blocks" in draft.content ? draft.content.blocks?.[0] : undefined
-      if (oldBlock?.type !== "faq-simple" || newBlock?.type !== "faq-simple") throw new Error("Missing copied FAQ")
+      const oldBlock = asFixtureCards("blocks" in old.content ? old.content.blocks?.[0] : undefined)
+      const newBlock = asFixtureCards("blocks" in draft.content ? draft.content.blocks?.[0] : undefined)
+      if (oldBlock?.type !== "fixture-cards" || newBlock?.type !== "fixture-cards") throw new Error("Missing copied FAQ")
       expect(newBlock.primary).toEqual(oldBlock.primary)
       expect(newBlock.items.length).toBeGreaterThan(0)
       expect(newBlock.items.map((item) => item.itemId)).not.toEqual(oldBlock.items.map((item) => item.itemId))
@@ -713,9 +717,9 @@ describe("copy owns its content and accounting", () => {
     expect(await forbiddenRows(t)).toEqual(forbidden)
   }))
 
-  test("supported realistic size: five saved languages with 30 blocks each", blockProfile(["rich-text-body"]), async () => {
+  test("supported realistic size: five saved languages with 30 blocks each", blockProfile(["rich-text"]), async () => {
     const { t, owner } = await fixture(["en", "fr", "de", "es", "it"])
-    const blocks = Array.from({ length: 30 }, (_, index) => ({ ...createInstalledSampleBlock("rich-text-body"), id: `section-${index}` }))
+    const blocks = Array.from({ length: 30 }, (_, index) => ({ ...createInstalledSampleBlock("rich-text"), id: `section-${index}` }))
     const source = await create(owner, { locales: ["en", "fr", "de", "es", "it"], blocks })
     const count = await usageCount(t)
     const result = await duplicate(owner, source, "it")
@@ -726,28 +730,28 @@ describe("copy owns its content and accounting", () => {
     expect(await usageCount(t)).toBe(count + 150)
   })
 
-  test("a reference failure during initialization rolls back the copy and pilot counter", blockProfile(["faq-simple"]), async () => withPageReferences(async () => {
+  test("a reference failure during initialization rolls back the copy and pilot counter", blockProfile([]), async () => withPageReferences(async () => {
     const { t, owner } = await fixture()
     const storageId = await t.run((ctx) => ctx.storage.store(new Blob(["image"], { type: "image/png" })))
     const mediaId = await t.run((ctx) => ctx.db.insert("media", { filename: "removed.png", storageId, url: "https://example.test/removed.png", mimeType: "image/png", size: 5, uploadedAt: 1 }))
-    const block = createInstalledSampleBlock("faq-simple")
+    const block = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
     // Optional reference samples contain placeholder IDs, not persisted pages.
     Reflect.deleteProperty(block.primary, "relatedPage")
     Reflect.deleteProperty(block.primary, "relatedLink")
     Reflect.set(block.primary, "image", { url: "https://example.test/removed.png", storageId, alt: "Removed" })
-    const source = await create(owner, { blocks: [block] })
+    const source = await create(owner, { blocks: [fixtureAsBlock(block)] })
     await t.run((ctx) => ctx.db.delete("media", mediaId))
     const before = await allRows(t)
     await expect(duplicate(owner, source)).rejects.toThrow("PUBLICATION_MEDIA_REFERENCE_MISSING")
     expect(await allRows(t)).toEqual(before)
   }))
 
-  test("new content cannot reassign an archived block type and the refusal leaves no copy", blockProfile(["rich-text-body"]), async () => {
+  test("new content cannot reassign an archived block type and the refusal leaves no copy", blockProfile(["rich-text"]), async () => {
     const { t, owner } = await fixture()
-    const source = await create(owner, { blocks: [createInstalledSampleBlock("rich-text-body")] })
+    const source = await create(owner, { blocks: [createInstalledSampleBlock("rich-text")] })
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").unique())!
-      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: ["rich-text-body"] })
+      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: ["rich-text"] })
     })
     const before = await allRows(t)
     await expect(duplicate(owner, source)).rejects.toThrow("Archived Block Type")
@@ -783,7 +787,7 @@ describe("duplicate presentation metadata", () => {
     async (storage) => {
       const { t, owner } = await fixture(["en", "fr"])
       const pageId = await create(owner, {
-        pageType: "landing-page",
+        pageType: "page",
         blocks: [createInstalledSampleBlock(copiedPresentation.type)],
       })
       await t.run(async (ctx) => {
@@ -792,7 +796,7 @@ describe("duplicate presentation metadata", () => {
           .withIndex("by_pageId_and_updatedAt", (q) => q.eq("pageId", pageId))
           .collect()
         for (const draft of drafts) {
-          if (draft.pageType !== "landing-page")
+          if (draft.pageType !== "page")
             throw new Error("Wrong fixture type")
           await ctx.db.patch("pageLocaleDrafts", draft._id, {
             content: {
@@ -815,7 +819,7 @@ describe("duplicate presentation metadata", () => {
           slug: english.slug,
           expectedGeneration: english.generation,
           draft: {
-            pageType: "landing-page",
+            pageType: "page",
             localized: { title: "Owner edited title" },
             blocks: (english.content as { blocks: Block[] }).blocks,
           },
@@ -857,7 +861,7 @@ describe("duplicate presentation metadata", () => {
     async (choice) => {
       const { t, owner } = await fixture(["en"])
       const pageId = await create(owner, {
-        pageType: "landing-page",
+        pageType: "page",
         locales: ["en"],
         blocks: [createInstalledSampleBlock(copiedPresentation.type)],
       })
@@ -898,7 +902,7 @@ describe("duplicate presentation metadata", () => {
     async () => {
       const { t, owner } = await fixture(["en"])
       const pageId = await create(owner, {
-        pageType: "landing-page",
+        pageType: "page",
         locales: ["en"],
         blocks: [createInstalledSampleBlock(copiedPresentation.type)],
       })
@@ -933,4 +937,31 @@ describe("duplicate presentation metadata", () => {
       expect(await allRows(t)).toEqual(before)
     }
   )
+})
+
+
+test("duplicatePage preserves itemId-only historical button images and allocates fresh row IDs", blockProfile([heroSpecimen.type]), async () => {
+  const { t, owner } = await fixture(["en", "fr"])
+  const pageId = await create(owner, { locales: ["en"] })
+  const block = createInstalledSampleBlock(heroSpecimen.type) as Block & { items: Array<ButtonField & { itemId?: string }> }
+  const icons = await t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(new Blob(["old image"], { type: "image/png" }))
+    const url = (await ctx.storage.getUrl(storageId))!
+    await ctx.db.insert("media", { storageId, url, kind: "image", filename: "old.png", mimeType: "image/png", size: 9, uploadedAt: 1 })
+    return [{ storageId, url }, { url: "https://example.com/old.svg" }]
+  })
+  block.items = icons.map((icon, i) => ({ label: `Old ${i}`, link: { type: "none" }, withIcon: true, icon, enabled: true, itemId: `old-${i}` }))
+  await t.run(async (ctx) => {
+    const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", pageId).eq("locale", "en")).unique())!
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [block] } })
+  })
+  const resultPromise = duplicate(owner, pageId)
+  await expect(resultPromise).resolves.toHaveProperty("pageId")
+  const result = await resultPromise
+  const copied = (await pageRows(t, result.pageId)).drafts[0]!
+  if (copied.pageType !== "page") throw new Error("Expected page")
+  const saved = copied.content.blocks![0] as typeof block
+  expect(saved.items.map(row => JSON.stringify(row.icon))).toEqual(icons.map(icon => JSON.stringify(icon)))
+  expect(new Set(saved.items.map(row => row.itemId)).size).toBe(2)
+  saved.items.forEach((row, i) => expect(row.itemId).not.toBe(block.items[i]!.itemId))
 })

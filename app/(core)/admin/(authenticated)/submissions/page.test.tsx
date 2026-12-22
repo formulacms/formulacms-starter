@@ -67,7 +67,9 @@ test.each(["en", "fr"] as const)("a message whose email was not sent shows one p
   expect(screen.getByRole("link", { name: `← ${m.title}` })).toHaveAttribute("href", "/admin/submissions")
   expect(screen.getByText(m.status.failed)).toBeInTheDocument()
   expect(screen.getByText(m.reason.emailNotConfigured)).toBeInTheDocument()
-  expect(screen.getByRole("link", { name: m.reply })).toHaveAttribute("href", "mailto:ada@example.test")
+  const replyLabel = locale === "fr" ? "Répondre depuis votre messagerie" : "Reply in your email app"
+  expect(m.reply).toBe(replyLabel)
+  expect(screen.getByRole("link", { name: replyLabel })).toHaveAttribute("href", "mailto:ada@example.test")
   for (const key of ["from", "received", "status", "attempts", "sourcePage", "sourceLocale", "message"] as const) {
     expect(screen.getAllByText(m.detail[key]).length).toBeGreaterThan(0)
   }

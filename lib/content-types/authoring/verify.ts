@@ -13,6 +13,8 @@ import {
   planContentTypeRegistration,
   readContentTypeManifest,
 } from "./registration"
+import { contentTypePaths } from "../../site/paths"
+import { readListSource, SITE_CONTENT_TYPE_MANIFEST } from "../../site/list-source"
 
 export type ContentTypeVerification = {
   verifiedTypes: string[]
@@ -36,35 +38,6 @@ export const UNIVERSAL_LOCALIZED_FIELDS = new Set([
   "metaTitle",
   "metaDescription",
 ])
-
-/**
- * Type pairs that are field-identical on purpose, and whose duplication is
- * already a recorded decision. The similarity warning is a prompt to reconsider
- * a *new* type; re-raising it against a locked decision on every run would
- * train readers to ignore the whole check.
- *
- * Keep this list short and cite the decision. A pair belongs here only when the
- * duplication has been argued and accepted somewhere durable — not merely
- * because it is inconvenient to see.
- */
-const SANCTIONED_FIELD_TWINS: ReadonlyArray<{
-  types: readonly [string, string]
-  reason: string
-}> = [
-  {
-    types: ["landing-page", "page"],
-    reason:
-      "ADR-0037: page and landing-page are deliberately discriminator-only siblings — same row shape, different editorial surface.",
-  },
-]
-
-function isSanctionedTwin(left: string, right: string): boolean {
-  return SANCTIONED_FIELD_TWINS.some(
-    (pair) =>
-      (pair.types[0] === left && pair.types[1] === right) ||
-      (pair.types[0] === right && pair.types[1] === left)
-  )
-}
 
 /**
  * Overlap between two types' *distinguishing* fields, in [0, 1].
@@ -128,19 +101,19 @@ async function starterSelectionErrors(
   root: string,
   entries: ContentTypeManifestEntry[]
 ): Promise<string[]> {
-  const path = join(root, "convex/lib/contentTypes/starterSelection.ts")
+  const path = join(root, "convex/lib/contentTypes/starterSelection.generated.ts")
   let source: string
   try {
     source = await readFile(path, "utf8")
   } catch {
-    return ["convex/lib/contentTypes/starterSelection.ts is missing."]
+    return ["convex/lib/contentTypes/starterSelection.generated.ts is missing."]
   }
   const match = /STARTER_CONTENT_TYPES\s*=\s*\[([\s\S]*?)\]\s*as const/.exec(
     source
   )
   if (!match) {
     return [
-      "convex/lib/contentTypes/starterSelection.ts has no STARTER_CONTENT_TYPES declaration.",
+      "convex/lib/contentTypes/starterSelection.generated.ts has no STARTER_CONTENT_TYPES declaration.",
     ]
   }
   const selected = [...match[1]!.matchAll(/["']([^"']+)["']/g)].map(
@@ -168,6 +141,18 @@ async function verifyMessages(
   entries: ContentTypeManifestEntry[],
   errors: string[]
 ): Promise<void> {
+  if (readListSource(root).contentTypes === SITE_CONTENT_TYPE_MANIFEST) {
+    for (const entry of entries.filter((candidate) => candidate.selected)) {
+      for (const locale of ADMIN_DICTIONARY_LOCALES) {
+        const label = entry.labels[locale] ?? (locale === "fr" ? entry.labels.en : undefined)
+        if (!label || typeof label.singular !== "string" || !label.singular.trim() ||
+          typeof label.plural !== "string" || !label.plural.trim()) {
+          errors.push(`${entry.type}: manifest is missing labels.${locale}.`)
+        }
+      }
+    }
+    return
+  }
   for (const locale of ADMIN_DICTIONARY_LOCALES) {
     const file = adminMessagesPath(locale)
     let source: string
@@ -235,7 +220,7 @@ async function verifyDescriptor(
   cache: DescriptorModuleCache,
   errors: string[]
 ): Promise<void> {
-  const path = join(root, "convex/lib/contentTypes", `${entry.module}.ts`)
+  const path = join(root, contentTypePaths(entry.type, entry.module, root).descriptor)
   let source: string
   try {
     source = await readFile(path, "utf8")
@@ -260,11 +245,6 @@ async function verifyDescriptor(
     const descriptorModule = await importDescriptor(path, cache)
     const descriptor = descriptorModule[entry.exportName] as
       | {
-          type?: unknown
-          capabilities?: { blockBody?: unknown }
-          routing?: { pathPrefix?: unknown }
-          sharedValidator?: { fields?: Record<string, unknown> }
-          localizedValidator?: { fields?: Record<string, unknown> }
           referenceCard?: unknown
         }
       | undefined
@@ -274,37 +254,8 @@ async function verifyDescriptor(
       )
       return
     }
-    if (descriptor.type !== entry.type) {
-      errors.push(`${entry.type}: descriptor type does not match manifest.`)
-    }
-    if (descriptor.capabilities?.blockBody !== entry.blockBody) {
-      errors.push(
-        `${entry.type}: descriptor blockBody capability does not match manifest.`
-      )
-    }
-    if ((descriptor.routing?.pathPrefix ?? undefined) !== entry.pathPrefix) {
-      errors.push(
-        `${entry.type}: descriptor pathPrefix does not match manifest.`
-      )
-    }
     if (typeof descriptor.referenceCard !== "function") {
       errors.push(`${entry.type}: referenceCard is not callable.`)
-    }
-    const sharedKeys = Object.keys(descriptor.sharedValidator?.fields ?? {})
-    const localizedKeys = Object.keys(
-      descriptor.localizedValidator?.fields ?? {}
-    )
-    if (JSON.stringify(sharedKeys) !== JSON.stringify(entry.sharedFieldKeys)) {
-      errors.push(
-        `${entry.type}: shared validator fields do not match manifest.`
-      )
-    }
-    if (
-      JSON.stringify(localizedKeys) !== JSON.stringify(entry.localizedFieldKeys)
-    ) {
-      errors.push(
-        `${entry.type}: localized validator fields do not match manifest.`
-      )
     }
   } catch (error) {
     errors.push(
@@ -366,9 +317,12 @@ export async function verifyContentTypes(
 
   const planned = await planContentTypeRegistration(entries, root)
   for (const file of planned) {
-    const current = await readFile(join(root, file.path), "utf8")
+    const current = await readFile(join(root, file.path), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null
+      throw error
+    })
     if (current !== file.content) {
-      errors.push(`${file.path} is stale; run pnpm content-types:sync.`)
+      errors.push(`${file.path} is stale; run pnpm content-types:sync, then run pnpm typecheck.`)
     }
   }
 
@@ -379,7 +333,6 @@ export async function verifyContentTypes(
 
   for (let left = 0; left < entries.length; left += 1) {
     for (let right = left + 1; right < entries.length; right += 1) {
-      if (isSanctionedTwin(entries[left]!.type, entries[right]!.type)) continue
       const similarity = contentTypeFieldSimilarity(
         entries[left]!,
         entries[right]!

@@ -36,4 +36,11 @@ describe("local-key model evidence", () => {
     expect(catalog.list("openai", Date.now()).map((model) => model.model)).toEqual([offered.model])
     expect(catalog.get("openai", offered.model)?.price).toEqual(offered.price)
   })
+  test("B623: local model catalog sends lifecycle[]", async () => {
+    const urls: string[] = []
+    await fetchLocalApiModelCatalog("anthropic", key, BUNDLED_MODEL_CATALOG, { fetch: async (url) => { urls.push(String(url)); return Response.json({ data: [], has_more: false }) } })
+    const list = new URL(urls.find((u) => u.includes("/models"))!)
+    expect(list.searchParams.getAll("lifecycle[]")).toEqual(["active", "deprecated", "retired"])
+    expect(list.searchParams.has("lifecycle")).toBe(false)
+  })
 })

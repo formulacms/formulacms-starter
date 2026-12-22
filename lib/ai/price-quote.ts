@@ -1,9 +1,9 @@
+import { readAiValue } from "./saved-values"
 import type {
   GenerationRequest,
   GenerationUsage,
 } from "./execution-contract"
 
-export const DEFAULT_AI_MONTHLY_CAP_MICROS = 5_000_000
 /** Owner 2026-11-08: enforcement is parked until after launch; keep the meter. */
 export const AI_MONTHLY_CAP_ENFORCED = false
 
@@ -12,7 +12,7 @@ export function effectiveMonthlyCapMicros(
   enforced: boolean = AI_MONTHLY_CAP_ENFORCED
 ): number {
   return enforced
-    ? (stored ?? DEFAULT_AI_MONTHLY_CAP_MICROS)
+    ? readAiValue(stored, 0)
     : Number.MAX_SAFE_INTEGER
 }
 export const PRICE_CHECKED_AT = "2026-11-15"

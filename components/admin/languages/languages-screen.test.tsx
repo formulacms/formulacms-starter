@@ -1,6 +1,6 @@
 import type { ModuleGateState } from "../module-gate"
-const moduleTestGate = vi.hoisted(() => ({ state: "on" as ModuleGateState, forced: null as ModuleGateState | null }))
-vi.mock("../admin-module-state-provider", () => ({ useModuleGate: () => ({ state: moduleTestGate.state }) }))
+const moduleTestGate = vi.hoisted(() => ({ state: "on" as ModuleGateState, redirects: "on" as ModuleGateState, forced: null as ModuleGateState | null }))
+vi.mock("../admin-module-state-provider", () => ({ useModuleGate: (id: string) => ({ state: id === "redirects" ? moduleTestGate.redirects : moduleTestGate.state }) }))
 import { StrictMode } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { ConvexError } from "convex/values"
@@ -306,6 +306,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   moduleTestGate.forced = null
+  moduleTestGate.redirects = "on"
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.error).mockClear()
 })
@@ -652,6 +653,18 @@ describe("add a language, silently", () => {
     expect(toast.success).toHaveBeenCalledTimes(1)
     expect(toast.success).toHaveBeenCalledWith("Français was added.")
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  test.each(["en", "fr"] as const)("a stored redirect conflict explains how to enable Redirects (%s)", async (locale) => {
+    moduleTestGate.redirects = "off"
+    const setup = makeProps()
+    setup.actions.addSiteLanguage.mockResolvedValue({ ok: false, code: "LANGUAGE_ADDRESS_CONFLICT", conflicts: [{ kind: "redirect", publicPath: "/fr", redirectId: "redirect1" }], moreConflicts: false })
+    renderScreen(oneLanguageOn(), setup, locale)
+    fireEvent.keyDown(screen.getByRole("button", { name: locale === "en" ? "Language to add" : "Langue à ajouter" }), { key: "ArrowDown" })
+    fireEvent.click(await screen.findByRole("option", { name: /Français/ }))
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Add" : "Ajouter" }))
+    await flush()
+    expect(screen.getByTestId("add-conflict")).toHaveTextContent((locale === "en" ? en : fr).settings.multilingualLanguages.add.redirectOffHint)
   })
 
   test("an address conflict keeps the language selected and shows the conflicts beside Add", async () => {

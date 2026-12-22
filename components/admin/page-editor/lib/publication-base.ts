@@ -67,6 +67,25 @@ export function adoptLocaleBase(
   else base.locales.push(copy)
 }
 
+/** Refresh only publication clocks when the held draft still matches. */
+export function adoptPublicClocks(
+  base: SnapshotEditorPublication,
+  fresh: SnapshotEditorPublication | undefined,
+  locale: string
+): boolean {
+  const held = base.locales.find((entry) => entry.locale === locale)
+  const source = fresh?.locales.find((entry) => entry.locale === locale)
+  if (!fresh || !held || !source ||
+      fresh.lifecycleGeneration !== base.lifecycleGeneration ||
+      fresh.sharedDraftGeneration !== base.sharedDraftGeneration ||
+      source.draftGeneration !== held.draftGeneration) return false
+  held.publicGeneration = source.publicGeneration
+  held.releaseGeneration = source.releaseGeneration
+  held.currentSnapshotId = source.currentSnapshotId
+  held.state = source.state
+  return true
+}
+
 /** Forget one language's base so its next load adopts from a payload. */
 export function dropLocaleBase(
   base: SnapshotEditorPublication,

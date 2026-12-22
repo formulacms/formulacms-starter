@@ -1,0 +1,93 @@
+{
+  "testFiles": [
+    "*.test.ts",
+    "*.test.tsx"
+  ],
+  "modules": [
+    {
+      "path": "convex/lib/blocks/primitives",
+      "kind": "behaviour",
+      "reason": "field builders (text, richText, image, link, group, list) every descriptor uses"
+    },
+    {
+      "path": "convex/lib/blocks/fields",
+      "kind": "behaviour",
+      "reason": "shared field descriptors such as the button group"
+    },
+    {
+      "path": "convex/lib/blocks",
+      "kind": "behaviour",
+      "reason": "block types and descriptors (generated registry) that a renderer reads"
+    },
+    {
+      "path": "convex/lib/richtext/build",
+      "kind": "behaviour",
+      "reason": "rich-text builder that the shipped Hero and Rich text descriptors call"
+    },
+    {
+      "path": "convex/lib/contentTypes/types",
+      "kind": "behaviour",
+      "reason": "content type descriptor type"
+    },
+    {
+      "path": "convex/lib/contentTypes/perLanguageFields",
+      "kind": "behaviour",
+      "reason": "page heading fields that a content type descriptor spreads"
+    },
+    {
+      "path": "convex/lib/contentTypes/exposure",
+      "kind": "behaviour",
+      "reason": "public field filter that a content type renderer calls"
+    },
+    {
+      "path": "convex/_generated/dataModel",
+      "kind": "behaviour",
+      "reason": "Convex document types"
+    },
+    {
+      "path": "lib/blocks/links",
+      "kind": "behaviour",
+      "reason": "link resolution and the render context type"
+    },
+    {
+      "path": "lib/blocks/page-outline",
+      "kind": "behaviour",
+      "reason": "outline helpers (which heading level a block may use)"
+    },
+    {
+      "path": "components/content-types/types",
+      "kind": "behaviour",
+      "reason": "renderer prop types for content types"
+    },
+    {
+      "path": "lib/utils",
+      "kind": "behaviour",
+      "reason": "`cn` and its Tailwind merge setup (design section 6)"
+    },
+    {
+      "path": "lib/media/image-presentation",
+      "kind": "frozen",
+      "reason": "image sizing and crop behaviour (design sections 6 and 10)"
+    },
+    {
+      "path": "components/block-kit",
+      "kind": "frozen",
+      "reason": "binds block fields to markup; holds look until L1a splits it (design section 10)"
+    },
+    {
+      "path": "components/blocks/render-helpers",
+      "kind": "frozen",
+      "reason": "link, image, button and icon helpers; hold look until L1a splits them"
+    },
+    {
+      "path": "components/blocks/block-list",
+      "kind": "frozen",
+      "reason": "block list that a content type renderer calls; holds look until L1a splits it"
+    },
+    {
+      "path": "components/blocks/_shared/default-block-body",
+      "kind": "frozen",
+      "reason": "default body of the Page renderer; holds look until the Page copy (lane 2, L2a)"
+    }
+  ]
+}

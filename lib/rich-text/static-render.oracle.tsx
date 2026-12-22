@@ -1,3 +1,4 @@
+import { BASIC_PARAGRAPH_GAP, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 import { Fragment, createElement, type Key, type ReactNode } from "react"
 import type { JSONContent } from "@tiptap/core"
 
@@ -399,11 +400,11 @@ export function renderFrozenDocument(
     profile === "inline"
       ? cn(linkClasses, className)
       : cn(
-          "prose max-w-none prose-neutral dark:prose-invert",
+          RICH_TEXT_PROSE_CLASSES,
           linkClasses,
           className,
-          // ED10b 2026-11-09: basic-field paragraph gap from approved prototype 47221a3f.
-          profile === "basic" && "[&>p]:m-0 [&>p+p]:mt-[0.75em]"
+          // BB3: paragraph spacing now uses the shared public token.
+          profile === "basic" && BASIC_PARAGRAPH_GAP
         )
   const rendered =
     profile === "inline" ? (

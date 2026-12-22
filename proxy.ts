@@ -293,10 +293,13 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
       // in the default URL space can name another language (M11). F08 history
       // and F09 continuity return the request locale, so their URLs are as
       // before.
-      return redirectTo(
+      const response = redirectTo(
         pageUrl(publicationRoute.locale, publicationRoute.destinationPath),
         publicationRoute.statusCode
       )
+      if (Number(publicationRoute.statusCode) === 308)
+        response.headers.set("Cache-Control", "no-store")
+      return response
     }
     if (publicationRoute.disposition === "current") {
       // The page is served as requested: next-intl's own response, intact.
@@ -348,7 +351,10 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
       if (hit && hit.destination.startsWith("/") && safeHref(hit.destination)) {
         const target = new URL(hit.destination, request.url)
         if (target.origin === request.nextUrl.origin) {
-          return redirectTo(target, hit.statusCode)
+          const response = redirectTo(target, hit.statusCode)
+          // A browser may keep a 301 forever; the owner can switch this off.
+          response.headers.set("Cache-Control", "no-store")
+          return response
         }
       }
     } catch (error) {

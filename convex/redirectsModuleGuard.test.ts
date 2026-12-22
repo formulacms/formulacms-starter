@@ -88,7 +88,7 @@ async function publishTarget(owner: Caller, slug: string) {
   const settings = await owner.run((ctx) => ctx.db.query("siteSettings").first())
   if (!settings?.homePageId) {
     const homePageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "home", title: "Home",
+      pageType: "page", status: "draft", slug: "home", title: "Home",
       content: { en: { title: "Home", blocks: [] } },
     })
     await owner.run(async (ctx) => {
@@ -100,7 +100,7 @@ async function publishTarget(owner: Caller, slug: string) {
     })
   }
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug,
+    pageType: "page", status: "draft", slug, title: slug,
     content: { en: { title: slug, blocks: [] } },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
@@ -419,14 +419,14 @@ describe("M01b Redirects public entries", () => {
 async function installHistoricalFixture(t: App, owner: Caller) {
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "m01b-page",
     title: "M01b page",
@@ -468,7 +468,7 @@ async function installHistoricalFixture(t: App, owner: Caller) {
     await ctx.db.insert("pageLocaleDrafts", {
       pageId,
       locale: "en",
-      pageType: "landing-page",
+      pageType: "page",
       generation: 2,
       slug: "m01b-page-v2",
       content: { title: "English v2", blocks: [] },
@@ -527,7 +527,7 @@ describe("M01b required Publication isolation", () => {
       locale: "en",
       snapshotId: second.snapshotId,
       destinationPath: "/m01b-page-v2",
-      statusCode: 307,
+      statusCode: 308,
     })
     await expect(
       t.query(api.cms.redirects.resolve, {
@@ -579,7 +579,7 @@ describe("M01b required Publication isolation", () => {
       pageId,
       snapshotId: second.snapshotId,
       destinationPath: "/m01b-page-v2",
-      statusCode: 307,
+      statusCode: 308,
     })
   })
 })

@@ -50,7 +50,8 @@ export type NormalizedReferenceImage = {
  * merely imports a reference path helper.
  */
 async function loadSharp() {
-  return (await import("sharp")).default
+  // Only local reference uploads and the capture CLI normalize images.
+  return (await import(/* turbopackIgnore: true */ "sharp")).default
 }
 
 export async function normalizeReferenceImage(

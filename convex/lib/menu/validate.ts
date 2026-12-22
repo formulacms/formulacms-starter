@@ -9,8 +9,15 @@ import {
 } from "../menu"
 import { menuTextLeaves } from "./canonical"
 import { isActiveContentType } from "../contentTypes"
-import { hasUnsafeUrlCharacters, isContactHref } from "../linkSchemes"
+import {
+  hasUnsafeUrlCharacters,
+  isContactHref,
+  isHttpSchemeWithoutSlashes,
+} from "../linkSchemes"
 import { guardOutboundUrl, OutboundUrlError } from "../urlGuard"
+
+import { isSystemIconName } from "../blocks/iconNames"
+import { isUploadedIconValue } from "../blocks/primitives"
 
 const MENU_ICON_NAME_SET = new Set<string>(MENU_ICON_NAMES)
 
@@ -61,7 +68,8 @@ function validateTarget(target: Target, path: string, siteUrl?: string | null): 
       try {
         if (!isSameSiteMenuAddress(url, siteUrl)) guardOutboundUrl(url)
         // Reject characters URL parsing would otherwise normalize.
-        if (hasUnsafeUrlCharacters(url) || /\s/.test(url)) {
+        // "https:evil.com" passes the guard but a browser reads it as relative.
+        if (hasUnsafeUrlCharacters(url) || /\s/.test(url) || isHttpSchemeWithoutSlashes(url)) {
           throw new OutboundUrlError("invalid_url", "Enter a valid absolute URL")
         }
       } catch (error) {
@@ -78,6 +86,13 @@ function validateTarget(target: Target, path: string, siteUrl?: string | null): 
   }
 }
 
+function validateIcon(value: NavItem["icon"], path: string): void {
+  if (value === undefined) return
+  if (typeof value === "string"
+    ? !MENU_ICON_NAME_SET.has(value) && !isSystemIconName(value)
+    : !isUploadedIconValue(value)) reject(`${path} uses unknown icon`)
+}
+
 function validateMenuStructure(nav: readonly NavItem[], siteUrl?: string | null): void {
   const ids = new Set<string>()
   const registerId = (id: string, path: string) => {
@@ -89,6 +104,7 @@ function validateMenuStructure(nav: readonly NavItem[], siteUrl?: string | null)
   for (const item of nav) {
     const itemPath = `nav[${item.id}]`
     registerId(item.id, itemPath)
+    validateIcon(item.icon, itemPath)
     if (item.target) validateTarget(item.target, `${itemPath}.target`, siteUrl)
 
     const panel = item.panel
@@ -118,9 +134,7 @@ function validateMenuStructure(nav: readonly NavItem[], siteUrl?: string | null)
           const linkPath = `${sectionPath}.links[${link.id}]`
           registerId(link.id, linkPath)
           validateTarget(link.target, `${linkPath}.target`, siteUrl)
-          if (link.icon && !MENU_ICON_NAME_SET.has(link.icon)) {
-            reject(`${linkPath} uses unknown icon "${link.icon}"`)
-          }
+          validateIcon(link.icon, linkPath)
         }
         continue
       }

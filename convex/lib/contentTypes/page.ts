@@ -7,8 +7,7 @@ import { pageHeadingFields } from "./perLanguageFields"
  * Generic page — the parent-hierarchy-participating, blockBody-driven default.
  * Routable at `<locale>/<slug>` (empty pathPrefix = mounted at the locale
  * root); scheduling + revisions + presence all on. No type-specific row
- * fields — page and landing-page are identical at the row level today; only
- * the `pageType` discriminator distinguishes them.
+ * fields — page is a discriminator-only descriptor at the row level.
  */
 
 const sharedFields = {} as const
@@ -40,6 +39,7 @@ export const pageContentType: ContentTypeDescriptor<typeof sharedFields, typeof 
     scheduling: true,
     presence: true,
     requiresBodyContent: false,
+    duplicate: true,
   },
   referenceCard: (doc, locale) => {
     const content = (doc as { content?: Record<string, { title?: string }> }).content

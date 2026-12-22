@@ -1,3 +1,9 @@
+import { fixtureCardsType } from "@/test-utils/fixture-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
+import { vi } from "vitest"
 import { describe, expect, test } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import type { Block } from "@/convex/lib/blocks"
@@ -104,7 +110,7 @@ describe("canonicalTitleLine", () => {
 })
 
 function hero(title: string, description?: string): Block {
-  const sample = createSampleBlock("features-icon-grid")
+  const sample = createSampleBlock("rich-text")
   return {
     ...sample,
     id: "h1",
@@ -113,10 +119,7 @@ function hero(title: string, description?: string): Block {
       heading: title,
       ...(description === undefined ? {} : { body: description }),
     },
-    items: sample.items.map((row, index) => ({
-      ...row,
-      itemId: `h1-row-${index}`,
-    })),
+
   } as Block
 }
 const titleOf = (block: Block) =>
@@ -179,8 +182,7 @@ describe("prepareBlockTitles makes a title one line when it prepares a save", ()
   })
 
   test.each([
-    ["features-icon-grid", "title"],
-    ["faq-simple", "question"],
+    [fixtureCardsType, "title"],
   ] as const)(
     "list rows: %s items[].%s becomes one line on write and on a draft read",
     (type, field) => {

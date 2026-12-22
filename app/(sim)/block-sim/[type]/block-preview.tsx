@@ -11,7 +11,9 @@ import {
 
 import { SIM_ACCENT } from "./sim-accent"
 
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { type ComponentPropsWithRef, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useLocale } from "next-intl"
+import { adminBlockMetadata, adminBlockFieldLabel } from "@/lib/i18n/admin-metadata"
 import { Monitor, Smartphone, Tablet } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -20,6 +22,7 @@ import {
 } from "@/lib/blocks/visual-tweak/capabilities"
 import type { ClassAnchorVerdict } from "@/lib/blocks/visual-tweak/class-anchor"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { EmptyLook } from "@/lib/blocks/empty-looks"
 import {
   INITIAL_BLOCK_PREVIEW_HEIGHT,
   BLOCK_PREVIEW_WIDTHS,
@@ -81,9 +84,10 @@ export type TargetInfo = {
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6
   sourceHash: string
   sourceClassTokens: string[]
+  originalSourceClassTokens?: string[]
   editable: boolean
   templateWide: boolean
-  isList?: boolean
+  gapAxes?: ("gap-x" | "gap-y")[]
   parentLoc?: string | null
   path: string
   label: string
@@ -115,6 +119,23 @@ function readHeadingLevel(value: unknown): TargetInfo["headingLevel"] {
 // document's viewport width, so Tailwind's sm:/md:/lg: breakpoints actually
 // evaluate at these widths - unlike a plain narrow <div>, which never triggers
 // them. This is what makes the Mobile toggle show real reflow, not just shrink.
+// A fresh document captures the current choice before navigation. Later
+// toggles reach this same document by postMessage without changing its src.
+function PreviewDocument({
+  documentUrl,
+  previewTheme,
+  title,
+  ...props
+}: Omit<ComponentPropsWithRef<"iframe">, "src"> & {
+  documentUrl: string
+  previewTheme?: "light" | "dark"
+  title: string
+}) {
+  const [initialTheme] = useState(previewTheme)
+  const src = initialTheme ? `${documentUrl}&theme=${initialTheme}` : documentUrl
+  return <iframe {...props} title={title} src={src} />
+}
+
 // Height is driven by the block's intrinsic content via postMessage from the
 // bare route (see sim-size-reporter.tsx); the initial value is just a
 // placeholder until the first message arrives.
@@ -122,23 +143,33 @@ export function BlockPreview({
   type,
   selectedPath = null,
   view: controlledView,
+  frameWidth,
   onViewChange,
   onFrameChange,
   onFrameBridge,
   showTabs = true,
-  pageOpening,
-  showOpeningControl = true,
   fit = false,
+  look,
+  locale = "en",
+  previewTheme,
+  editingEnabled = true,
+  editorCanvas = false,
 }: {
   type: string
+  /** Render the block in one of its empty looks instead of its sample. */
+  locale?: string
+  previewTheme?: "light" | "dark"
+  editingEnabled?: boolean
+  /** Gray editing surround; other simulator/thumbnail consumers retain page styling. */
+  editorCanvas?: boolean
+  look?: EmptyLook
   selectedPath?: string | null
   view?: BlockPreviewView
+  frameWidth?: number
   onViewChange?: (view: BlockPreviewView) => void
   onFrameChange?: (frame: BlockPreviewFrame) => void
   onFrameBridge?: (bridge: SimFrameBridge | null) => void
   showTabs?: boolean
-  pageOpening?: boolean
-  showOpeningControl?: boolean
   /** Scale the whole frame down to fit the available width (contain), instead
    *  of the workbench's true 1:1 render + horizontal scroll. The `.relative`
    *  wrapper — iframe *and* its overlays — scales as one unit, so highlight
@@ -147,6 +178,15 @@ export function BlockPreview({
    *  clipped by the narrow card. */
   fit?: boolean
 }) {
+  const adminLocale = useLocale()
+  function fieldLabel(path: string, fallback: string) {
+    if (fallback === "Block") return adminBlockMetadata(type, adminLocale)?.label ?? type
+    if (!fallback || fallback === "Container") return adminLocale === "fr" ? "Conteneur" : "Container"
+
+    if (path === "page.heading") return adminLocale === "fr" ? "Titre de la page" : "Page heading"
+    if (path === "items") return adminLocale === "fr" ? "Boutons" : "Buttons"
+    return adminBlockFieldLabel({ blockType: type, path }, adminLocale) ?? fallback
+  }
   const [internalView, setInternalView] = useState<BlockPreviewView>("desktop")
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [contentHeight, setContentHeight] = useState(
@@ -158,23 +198,109 @@ export function BlockPreview({
   )
   const fitRef = useRef<HTMLDivElement>(null)
   const [fitScale, setFitScale] = useState(1)
+  const [reloadRevision, setReloadRevision] = useState(0)
+  const documentUrl = `/block-sim/${type}?bare=1&locale=${encodeURIComponent(locale)}${look ? `&look=${look}` : ""}${editorCanvas ? "&canvas=1" : ""}`
+
+  // A fresh frame already boots in the requested theme. Only a click during
+  // navigation needs to keep the canvas empty until the new document catches up.
+  const navigation = useRef<{
+    frame: HTMLIFrameElement
+    theme: "light" | "dark"
+    loaded: boolean
+    ready: boolean
+    revealTimer?: number
+    expired?: boolean
+    check?: () => void
+  } | null>(null)
+  useLayoutEffect(() => {
+    const frame = iframeRef.current
+    if (!frame || !previewTheme) return
+    const current = navigation.current
+    if (current?.frame !== frame) {
+      navigation.current = { frame, theme: previewTheme, loaded: false, ready: false }
+      return
+    }
+    if (current.expired || current.theme === previewTheme) return
+    current.theme = previewTheme
+    if (current.loaded && current.ready && !frame.style.visibility) return
+
+    // The ready message only confirms the bridge. Check the same-origin
+    // theme class itself, including changes made after the queued replay.
+    const sync = () => {
+      const root = frame.contentDocument?.documentElement
+      if (root?.classList.contains(previewTheme)) {
+        window.clearTimeout(current.revealTimer)
+        current.revealTimer = undefined
+        frame.style.visibility = ""
+        return
+      }
+
+      frame.style.visibility = "hidden"
+      // Later clicks replace the observer but keep the first hide's deadline.
+      if (current.revealTimer === undefined) {
+        current.revealTimer = window.setTimeout(() => {
+          current.expired = true
+          current.check?.()
+          frame.style.visibility = ""
+        }, 2000)
+      }
+    }
+    const observer = new MutationObserver(sync)
+    current.check = () => {
+      observer.disconnect()
+      if (current.expired) return
+      const root = frame.contentDocument?.documentElement
+      if (root) observer.observe(root, { attributes: true, attributeFilter: ["class"] })
+      sync()
+    }
+    current.check()
+    return () => {
+      observer.disconnect()
+      current.check = undefined
+    }
+  }, [documentUrl, reloadRevision, previewTheme])
+
+  // Match the iframe key so only replacement or unmount cancels a pending wait.
+  const frameKey = `${documentUrl}:${!!previewTheme}:${reloadRevision}`
+  useLayoutEffect(() => {
+    const current = navigation.current
+    return () => window.clearTimeout(current?.revealTimer)
+  }, [frameKey])
+
   const view = controlledView ?? internalView
-  const [localOpening, setShowOpening] = useState(false)
-  const showOpening = pageOpening ?? localOpening
+  const width = frameWidth ?? BLOCK_PREVIEW_WIDTHS[view]
   const reportBridge = useEffectEvent((bridge: SimFrameBridge | null) => {
     onFrameBridge?.(bridge)
   })
   const reportFrameChange = useEffectEvent((height: number) => {
-    onFrameChange?.({ width: BLOCK_PREVIEW_WIDTHS[view], height })
+    onFrameChange?.({ width, height })
   })
 
   const selected =
     measuredSelection?.path === selectedPath ? measuredSelection : null
+  const canEdit = useEffectEvent(() => editingEnabled)
+  const [previousEditingEnabled, setPreviousEditingEnabled] = useState(editingEnabled)
+  if (editingEnabled !== previousEditingEnabled) {
+    setPreviousEditingEnabled(editingEnabled)
+    if (!editingEnabled) {
+      setHovered(null)
+      setMeasuredSelection(null)
+    }
+  }
+  const reloadingDocument = useRef<Document | null>(null)
   const receiveSelection = useEffectEvent(
     (data: Record<string, unknown>, bridge: SimFrameBridge) => {
       const currentPath = bridge.readTargetPath
         ? bridge.readTargetPath()
         : selectedPath
+      if (data.type === "parts-available" && Array.isArray(data.paths)) {
+        window.dispatchEvent(
+          new CustomEvent("formulacms:sim-parts", {
+            detail: data.paths.filter((path) => typeof path === "string"),
+          })
+        )
+        return
+      }
       if (data.type === "target-missing") {
         if (
           data.path === currentPath &&
@@ -186,7 +312,10 @@ export function BlockPreview({
         return
       }
       if (data.type === "target-hidden") {
-        if (data.path === currentPath) setMeasuredSelection(null)
+        if (data.path === currentPath) {
+          setMeasuredSelection(null)
+          window.dispatchEvent(new Event(BLOCK_TARGET_CLEAR_REQUEST_EVENT))
+        }
         return
       }
       if (data.type === "samples-applied") {
@@ -196,6 +325,7 @@ export function BlockPreview({
       if (data.type === "target-refresh" && data.path !== currentPath) return
       const info = {
         ...data,
+        label: fieldLabel(String(data.path ?? ""), String(data.label ?? "")),
         headingLevel: readHeadingLevel(data.headingLevel),
       } as unknown as TargetInfo
       setMeasuredSelection(info)
@@ -212,7 +342,7 @@ export function BlockPreview({
   const receiveSize = useEffectEvent(
     (data: { width?: number; height?: number }) => {
       if (
-        data.width !== BLOCK_PREVIEW_WIDTHS[view] ||
+        data.width !== width ||
         !Number.isFinite(data.height)
       )
         return
@@ -221,6 +351,17 @@ export function BlockPreview({
       reportFrameChange(next)
     }
   )
+
+  const sendTheme = useEffectEvent(() => {
+    if (previewTheme)
+      postToSimFrame(iframeRef.current?.contentWindow ?? null, {
+        type: "preview-theme",
+        theme: previewTheme,
+      })
+  })
+  useEffect(() => {
+    sendTheme()
+  }, [previewTheme])
 
   useEffect(() => {
     let currentGeneration = ""
@@ -258,10 +399,12 @@ export function BlockPreview({
         receiveSize(data)
         return
       }
+      if (typeof data.type === "string" && data.type.startsWith("target-") &&
+          (!canEdit() || reloadingDocument.current === frameWindow?.document)) return
       if (data.type === "target-hover") {
         setHovered({
           path: data.path,
-          label: data.label,
+          label: fieldLabel(data.path, data.label),
           text: data.text,
           rect: data.rect,
           metrics: data.metrics,
@@ -275,7 +418,7 @@ export function BlockPreview({
           sourceClassTokens: data.sourceClassTokens,
           editable: data.editable,
           templateWide: data.templateWide,
-          isList: data.isList === true,
+          gapAxes: Array.isArray(data.gapAxes) ? data.gapAxes.filter((axis: string) => axis === "gap-x" || axis === "gap-y") : [],
           parentLoc: data.parentLoc,
         })
         return
@@ -297,6 +440,7 @@ export function BlockPreview({
           "target-missing",
           "target-hidden",
           "samples-applied",
+          "parts-available",
         ].includes(data.type)
       ) {
         receiveSelection(data, bridge!)
@@ -307,10 +451,17 @@ export function BlockPreview({
       // iframe so it stops re-announcing (the retry exists to survive a parent
       // that attached its listener after the iframe's first announcement).
       if (data.type === "layer-ready") {
+        if (navigation.current) {
+          navigation.current.ready = true
+          navigation.current.check?.()
+        }
         reportBridge(bridge)
         window.dispatchEvent(
           new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })
         )
+        // Connecting assigns the session ID. Replay the latest choice on every
+        // ready so a click before installation or under the old ID survives.
+        sendTheme()
         postToSimFrame(frameWindow, { type: "layer-ack" })
         receiveSize(data)
         window.dispatchEvent(new Event(BLOCK_LAYER_READY_EVENT))
@@ -359,7 +510,11 @@ export function BlockPreview({
   useEffect(() => {
     function onApplied() {
       const win = iframeRef.current?.contentWindow
-      if (win && currentSimBridge(win)?.flush() !== false) win.location.reload()
+      if (!win || currentSimBridge(win)?.flush() === false) return
+      // The outgoing document can report its fields as missing. Only the
+      // reloaded document may change the selection.
+      reloadingDocument.current = win.document
+      setReloadRevision((revision) => revision + 1)
     }
     window.addEventListener(BLOCK_APPLIED_EVENT, onApplied)
     return () => window.removeEventListener(BLOCK_APPLIED_EVENT, onApplied)
@@ -430,7 +585,6 @@ export function BlockPreview({
     return () => window.removeEventListener(BLOCK_TARGET_CLEAR_EVENT, onClear)
   }, [])
 
-  const width = BLOCK_PREVIEW_WIDTHS[view]
 
   // Fit-to-width: measure the available container and scale the frame so the
   // full render is visible instead of clipped. Never upscales past 1:1. Kept as
@@ -481,16 +635,21 @@ export function BlockPreview({
             : null),
         }}
       >
-        <iframe
-          onLoad={() =>
+        <PreviewDocument
+          key={frameKey}
+          documentUrl={documentUrl}
+          previewTheme={previewTheme}
+          onLoad={() => {
+            if (navigation.current) {
+              navigation.current.loaded = true
+              navigation.current.check?.()
+            }
             iframeRef.current?.contentWindow?.postMessage(
               { source: SIM_FRAME_SOURCE, type: "hello" },
               window.location.origin
             )
-          }
+          }}
           ref={iframeRef}
-          key={type}
-          src={`/block-sim/${type}?bare=1${showOpening ? "&opening=1" : ""}`}
           title={`${type} preview`}
           width={width}
           height={contentHeight}
@@ -502,13 +661,13 @@ export function BlockPreview({
           // is safe and restores the styled render. (block-sim is never served
           // in production - see page.tsx `notFound()`.)
           sandbox="allow-scripts allow-same-origin"
-          className="block border-0 bg-background"
+          className={cn("block border-0", editorCanvas ? "bg-gray-600" : "bg-background")}
           style={{ width, height: contentHeight }}
         />
-        {selected && selected.rect.width > 0 && selected.rect.height > 0 && (
+        {editingEnabled && selected && selected.rect.width > 0 && selected.rect.height > 0 && (
           <TargetBox target={selected} scale={1} variant="selected" />
         )}
-        {hovered && hovered.path !== selected?.path && (
+        {editingEnabled && hovered && hovered.path !== selected?.path && (
           <>
             <TargetBox target={hovered} scale={1} variant="hover" />
             <HoverBadge target={hovered} scale={1} />
@@ -522,23 +681,6 @@ export function BlockPreview({
   // component owns only the render, click targeting, and highlight overlays.
   const framedPreview = (
     <div className="min-w-0">
-      {showOpeningControl && (
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={showOpening}
-            onChange={(event) => {
-              if (
-                currentSimBridge(
-                  iframeRef.current?.contentWindow ?? null
-                )?.flush() !== false
-              )
-                setShowOpening(event.target.checked)
-            }}
-          />
-          Show as page opening
-        </label>
-      )}
       {previewFrame}
     </div>
   )
@@ -589,13 +731,19 @@ function TargetBox({
   scale: number
   variant: "hover" | "selected"
 }) {
+  const fr = useLocale() === "fr"
   const { rect } = target
+  // The frame clips anything outside it, so a box on its edge (the block's
+  // outer element) draws its ring and its name inside.
+  const onEdge = rect.left < 1 || rect.top < 1
+  const tagInside = rect.top * scale < 22
   // The selected heading tag uses existing target metadata and coordinates;
   // no iframe adapter or targeting protocol is needed.
   return (
     <div
       className={cn(
         "pointer-events-none absolute z-10 ring-1",
+        onEdge && "ring-inset",
         variant === "selected" ? SIM_ACCENT.selectionRing : SIM_ACCENT.hoverRing
       )}
       style={{
@@ -605,15 +753,16 @@ function TargetBox({
         height: rect.height * scale,
       }}
     >
-      {variant === "selected" && (
+      {variant === "selected" && target.label && (
         <span
-          aria-label={`Selected ${target.label || target.tag}${target.headingLevel ? ` · H${target.headingLevel}` : ""}`}
+          aria-label={`${fr ? "Sélectionné :" : "Selected"} ${target.label}${target.headingLevel ? ` · H${target.headingLevel}` : ""}`}
           className={cn(
-            "absolute top-0 left-0 -translate-y-full rounded-t px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
+            "absolute top-0 left-0 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
+            tagInside ? "rounded-br" : "-translate-y-full rounded-t",
             SIM_ACCENT.tag
           )}
         >
-          {target.label || target.tag}
+          {target.label}
           {target.headingLevel ? ` · H${target.headingLevel}` : ""}
         </span>
       )}
@@ -632,10 +781,11 @@ function TargetBox({
  * Phase 1 loc-stamping rebuild, not on this model.
  */
 function HoverBadge({ target, scale }: { target: TargetInfo; scale: number }) {
+  const fr = useLocale() === "fr"
   const { rect, label, path } = target
   const editable = isSpacingEditablePath(path)
   const card = parseListItemIndex(path)
-  const scopeNote = card === null ? null : `card ${card + 1}`
+  const scopeNote = card === null ? null : `${fr ? "carte" : "card"} ${card + 1}`
   return (
     <div
       className={cn(
@@ -651,9 +801,9 @@ function HoverBadge({ target, scale }: { target: TargetInfo; scale: number }) {
         maxWidth: rect.width * scale,
       }}
     >
-      <span className="truncate">{label || "Element"}</span>
+      <span className="truncate">{label}</span>
       {scopeNote ? <span className="opacity-80">· {scopeNote}</span> : null}
-      <span className="opacity-90">· {editable ? "spacing" : "AI tweak"}</span>
+      <span className="opacity-90">· {editable ? (fr ? "marges et écarts" : "spacing") : (fr ? "Retouche IA" : "AI tweak")}</span>
     </div>
   )
 }

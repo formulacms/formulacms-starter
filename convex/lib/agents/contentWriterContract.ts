@@ -1,5 +1,5 @@
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
-import { readBlock } from "@/convex/lib/blocks/identity"
+import { isBlockModuleAvailable } from "@/convex/lib/blocks/identity"
 import { withSlugFallback } from "../contentTypes/routing"
 import { writeBlockFields } from "../richtext/write"
 import { validate } from "convex-helpers/validators"
@@ -10,7 +10,6 @@ import { buildContextSection, type PageContext } from "./pageContext"
 import { renderTemplate } from "./registry"
 import { buildFieldDoc } from "../richtext/build"
 import { resolveFieldContract, type FieldContract } from "../richtext/contracts"
-import { validateStrict } from "../richtext/strict"
 import {
   collectTextSegments,
   parsePMDoc,
@@ -25,11 +24,6 @@ import {
   type InstalledBlock,
   type InstalledBlockType,
 } from "../blocks"
-import {
-  primaryFieldProtocol,
-  primaryListInstructions,
-} from "../blocks/repeating"
-import { isEditorialTextPrimitive } from "../blocks/primitives"
 import { MAX_CONCURRENT_LLM_CALLS, Semaphore } from "../semaphore"
 
 export type PageMeta = {
@@ -130,21 +124,30 @@ export type BlockGenerationInput = Omit<ContentSystemInput, "blockType"> & {
   userTemplate: string
   blockType: InstalledBlockType
   brief: string
+  /** Fields the previous answer left empty: asks for one repair. */
+  missingFields?: readonly string[]
+}
+
+/** The one repair sentence, shared by Writing, page fill and the Page creator. */
+function repairNote(missingFields: readonly string[] | undefined): string[] {
+  return missingFields?.length
+    ? ["", `Repair the previous response. Missing or invalid fields: ${missingFields.join(", ")}. Return the complete section with these fields filled.`]
+    : []
 }
 
 export function buildBlockGenerationInput(
   input: BlockGenerationInput
 ): ContentGenerationInput {
+  const brief = [input.brief, ...repairNote(input.missingFields)].join("\n")
   return {
     instructions: buildContentSystemInstructions(input),
-    prompt: `${renderTemplate(input.userTemplate, { brief: input.brief })}\n\n${buildBlockFieldInstructions(input.blockType)}`,
+    prompt: `${renderTemplate(input.userTemplate, { brief })}\n\n${buildBlockFieldInstructions(input.blockType)}`,
   }
 }
 
 export type PageFillGenerationInput = Omit<BlockGenerationInput, "brief"> & {
   pageBrief: string
   purpose: string
-  missingFields?: readonly string[]
   outputContract?: "page-creator"
 }
 
@@ -155,21 +158,17 @@ export function buildPageFillGenerationInput(
     `Page-level brief: ${input.pageBrief.trim()}`,
     "",
     `This "${input.blockType}" block's purpose on the page: ${input.purpose.trim()}`,
-    ...(input.outputContract === "page-creator" && input.missingFields?.length ? ["", `Repair the previous response. Missing or invalid fields: ${input.missingFields.join(", ")}. Return the complete section with these fields filled.`] : []),
   ].join("\n")
-  const generation = buildBlockGenerationInput({
+  return buildBlockGenerationInput({
     systemTemplate: input.systemTemplate,
     userTemplate: input.userTemplate,
     language: input.language,
     blockType: input.blockType,
     brief,
+    missingFields: input.missingFields,
     context: input.context,
     brandVoice: input.brandVoice,
   })
-  if (input.outputContract === "page-creator") {
-    generation.prompt = `${renderTemplate(input.userTemplate, { brief })}\n\n${buildPageCreatorFieldInstructions(input.blockType)}`
-  }
-  return generation
 }
 
 export const META_TITLE_MAX = 60
@@ -352,24 +351,21 @@ export function assembleOutline(
   return { title, slug, metaTitle, metaDescription, outline }
 }
 
-/** Writing retains its authored hints and existing primary-list protocol. */
+/**
+ * The one set of field lines every AI writer reads: built from the block
+ * definition (`blockOutputShape`), with `aiHint.purpose` as guidance only.
+ * Writing, page fill and the Page creator share it. Only the Block creator
+ * still reads `aiHint.fields`.
+ */
 export function buildBlockFieldInstructions(blockType: InstalledBlockType): string {
   const definition = readInstalledBlockDefinition(blockType)
-  const listInstructions = primaryListInstructions(definition.primary)
-  return listInstructions
-    ? `${definition.aiHint.fields}\n\n${listInstructions}`
-    : definition.aiHint.fields
-}
-
-/** Page creator uses the definition rather than Writing's authored hints. */
-export function buildPageCreatorFieldInstructions(blockType: InstalledBlockType): string {
-  const definition = readInstalledBlockDefinition(blockType)
+  const writable = blockOutputShape(definition).filter((field) => field.writable)
   const bounds: string[] = []
   for (const [path, root] of Object.entries({ primary: definition.primary, ...(definition.items ? { items: definition.items } : {}) })) {
     walkDef(root, ({ def, path }) => {
-      if (def.kind !== "list") return
+      if (def.kind !== "list" || !writable.some((field) => field.path.startsWith(`${path}[]`))) return
       const max = Math.min((def.config.max as number | undefined) ?? 24, 24)
-      bounds.push(`${path}: ${def.config.min ?? 0}–${max} rows (maximum ${max}). Use aligned leaf-tag arrays${path.includes("[]") ? " for each parent row" : ""}; nested lists use nested arrays.`)
+      bounds.push(`${path}: ${Math.max(1, (def.config.min as number | undefined) ?? 0)}–${max} rows (maximum ${max}). Use aligned leaf-tag arrays${path.includes("[]") ? " for each parent row" : ""}; nested lists use nested arrays.`)
     }, { path })
   }
   return [
@@ -377,13 +373,17 @@ export function buildPageCreatorFieldInstructions(blockType: InstalledBlockType)
     "Return only these matching tagged fields, with each opening tag at the start of a line.",
     "Use plain text for text fields; light Markdown emphasis and paragraphs for rich text. No links or images.",
     "For a path containing [], supply a JSON array of text values in row order; nested lists use nested arrays. Align all arrays for the same list. At most 24 rows and 2 list levels, subject to the definition's lower maximum.",
-    "A required field is required only when its optional container is used. Omit optional containers that are not useful.",
+    "Fill every editorial text field listed below. Each listed list needs at least one row (or its higher declared minimum). Destinations, images, links and their paired labels are left blank for the owner before publication.",
     ...bounds,
-    ...blockOutputShape(definition).filter((field) => field.writable).map((field) =>
-      `[${field.path}]\n${field.required ? "required" : "optional, omit if not useful"}; ${field.kind}${field.path.includes("[]") ? "; JSON array of values" : ""}\n[/${field.path}]`
+    ...writable.map((field) =>
+      `[${field.path}]\n${field.required ? "required" : "setting"}; ${field.kind}${field.path.includes("[]") ? "; JSON array of values" : ""}\n[/${field.path}]`
     ),
   ].join("\n\n")
 }
+
+
+/** The Page creator reads the same definition-built lines as Writing. */
+export const buildPageCreatorFieldInstructions = buildBlockFieldInstructions
 
 export type PageCreatorParseGap = { code: "parse_gap" | "list_overflow"; field: string }
 export type PageCreatorParseResult = { block: InstalledBlock; parseGaps: PageCreatorParseGap[] }
@@ -479,11 +479,45 @@ export function assemblePageCreatorBlock(
   }
   // Missing tags follow the validator's ancestor activation. Container minima
   // stay with that same validator, rather than a second parser admission rule.
-  for (const gap of blockFieldGaps(def, normalized)) {
-    const path = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
-    if (gap.code === "required_empty" && allowed.has(path) && !values.has(path)) gaps.add(path)
+  for (const gap of writableRequiredGaps(def, normalized)) {
+    const path = gap.field.replace(/\.\d+(?=\.|$)/g, "[]")
+    gaps.add(path)
   }
   return { block: normalized, parseGaps: parseGaps() }
+}
+
+type BlockDefinition = Parameters<typeof blockOutputShape>[0]
+
+/**
+ * The required fields the writer may write that a block still leaves empty.
+ * A required image, link or relation is never its to write, so it is not a
+ * gap here. One filter behind Writing, the Page creator and Accept's repair.
+ */
+export function writableRequiredGaps(
+  def: BlockDefinition,
+  block: Parameters<typeof blockFieldGaps>[1]
+): { code: "required_empty"; field: string }[] {
+  const writable = blockOutputShape(def).filter((field) => field.writable)
+  return blockFieldGaps(def, block).flatMap((gap) => {
+    if (gap.code === "placeholder_image") return []
+    return (gap.emptyPaths ?? [gap.path]).flatMap((path) => {
+      const schemaPath = path.replace(/\.\d+(?=\.|$)/g, "[]")
+      return writable.some((field) => field.path === schemaPath || field.path.startsWith(`${schemaPath}[]`))
+        ? [{ code: "required_empty" as const, field: path }]
+        : []
+    })
+  })
+}
+
+/** What the writer can still repair in one assembled answer: parse gaps and required writable fields. */
+export function writableGaps(
+  blockType: InstalledBlockType,
+  result: PageCreatorParseResult
+): { code: "parse_gap" | "list_overflow" | "required_empty"; field: string }[] {
+  return [
+    ...result.parseGaps,
+    ...writableRequiredGaps(readInstalledBlockDefinition(blockType), result.block),
+  ]
 }
 
 /** One-shot callers have no repair/evidence channel: never return unusable copy. */
@@ -492,14 +526,7 @@ export function assembleCompletePageCreatorBlock(
   raw: string
 ): InstalledBlock {
   const result = assemblePageCreatorBlock(blockType, raw)
-  const def = readInstalledBlockDefinition(blockType)
-  const writable = blockOutputShape(def).filter((field) => field.writable)
-  const missing = blockFieldGaps(def, result.block).some((gap) => {
-    if (gap.code !== "required_empty") return false
-    const schemaPath = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
-    return writable.some((field) => field.path === schemaPath || field.path.startsWith(`${schemaPath}[]`))
-  })
-  if (result.parseGaps.length || missing) throw new ConvexError("INVALID_OUTPUT")
+  if (writableGaps(blockType, result).length) throw new ConvexError("INVALID_OUTPUT")
   return result.block
 }
 
@@ -531,27 +558,64 @@ export function fullSentinelOutput(blockType: InstalledBlockType): string {
 }
 
 /**
- * The Page creator's block list, the one rule behind the planner prompt,
- * `assembleOutline`, the wizard's menu and Start's admission. Every answer
- * the prompt permits must be acceptable; this is checked on the fullest
- * answer, run through the production `assemblePageCreatorBlock`: a type is
- * offered iff that answer has no parse gap (including `list_overflow` and a
- * failed validator) and no field gap Accept refuses (only `placeholder_image`
- * may stay). Why fill-all: a block with an optional part the AI may fill but
- * cannot complete (optional cards whose rows need a relation) stays hidden,
- * because if offered the model can fill those rows, their required relation
- * stays empty, and Accept refuses a paid job. Read at call time, so an
- * owner-made block follows its current definition. The hand editor's list
- * (`activeBlockTypes`) is unchanged.
+ * The writer's own list limits (AI spending). Block types may nest lists more
+ * deeply (owner, 2026-12-19, admission limits removed); the writer keeps these.
+ */
+export const WRITER_LIST_LEVELS = 2
+
+type OutputShapeDefinition = Parameters<typeof blockOutputShape>[0]
+const listLevels = (path: string, kind: string) => (path.match(/\[\]/g) ?? []).length + (kind === "list" ? 1 : 0)
+
+/** True when every list of the definition stays within the writer's list levels. */
+export function withinWriterListLevels(def: OutputShapeDefinition): boolean {
+  return blockOutputShape(def).every((field) => listLevels(field.path, field.kind) <= WRITER_LIST_LEVELS)
+}
+
+/** "Write with AI" for one block: refuse a type deeper than the writer's list levels before any generation starts. */
+export function assertWriterBlockType(blockType: InstalledBlockType): void {
+  if (!withinWriterListLevels(readInstalledBlockDefinition(blockType))) throw new ConvexError("AI_JOB_INPUT_INVALID")
+}
+
+/**
+ * The spending estimate's repair gaps: every possible concrete required-empty
+ * path at the writer's 24-row cap, plus its missing-tag parse gap. Undefined
+ * for a type deeper than the writer's list levels, so no estimate is ever
+ * computed on an unbounded depth.
+ */
+export function pageCreatorEstimateGapFields(def: OutputShapeDefinition): string[] | undefined {
+  if (!withinWriterListLevels(def)) return undefined
+  return blockOutputShape(def).flatMap((field) => {
+    if (!field.writable && field.kind !== "list") return []
+    const depth = (field.path.match(/\[\]/g) ?? []).length
+    return [field.path, ...Array.from({ length: 24 ** depth }, () => field.path.replace(/\[\]/g, ".23"))]
+  })
+}
+
+/**
+ * Offer types whose editorial text the writer can complete. A pending proposal
+ * may still need owner-selected destinations, relations and the approved grey
+ * image. Publish enforces the complete content contract; Accept saves a draft.
  */
 export function pageCreatorBlockTypes(
-  archived: readonly string[]
+  archived: readonly string[],
+  /** `readBlockModuleAvailability`: a block whose module is off is never offered (the block menu's rule). */
+  moduleAvailability: Readonly<Record<string, boolean>>
 ): InstalledBlockType[] {
   return activeBlockTypes(archived).filter((type) => {
+    if (!isBlockModuleAvailable(readInstalledBlockDefinition(type), moduleAvailability)) return false
+    // A list deeper than the writer's levels is never offered (AI spending).
+    if (!withinWriterListLevels(readInstalledBlockDefinition(type))) return false
     const parsed = assemblePageCreatorBlock(type, fullSentinelOutput(type))
+    const shape = blockOutputShape(readInstalledBlockDefinition(type))
     return parsed.parseGaps.length === 0 &&
-      blockFieldGaps(readInstalledBlockDefinition(type), parsed.block)
-        .every((gap) => gap.code === "placeholder_image")
+      blockFieldGaps(readInstalledBlockDefinition(type), parsed.block).every((gap) => {
+        if (gap.code === "placeholder_image" || gap.kind === "link" || gap.kind === "relation") return true
+        const path = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
+        if (shape.some((field) => field.path === path && !field.writable && (field.kind === "text" || field.kind === "richText"))) return true
+        const prefix = `${path}[]`
+        const children = shape.filter((field) => field.path.startsWith(prefix))
+        return gap.kind === "list" && children.some((field) => field.kind === "link") && !children.some((field) => field.writable)
+      })
   })
 }
 
@@ -562,58 +626,38 @@ export function assertBlockType(value: string): InstalledBlockType {
   throw new ConvexError(`UNKNOWN_BLOCK_TYPE: ${value}`)
 }
 
-/** Assemble model-authored editorial fields onto trusted structural defaults. */
+/**
+ * Assemble one written block from the tagged fields the definition asked for.
+ * A missing required field the writer can write refuses with
+ * `AI_JOB_REQUIRED_FIELDS_MISSING`; callers that can ask again use
+ * `writeBlockWithOneRepair`.
+ */
 export function assembleBlock(
   blockType: InstalledBlockType,
   raw: string
 ): InstalledBlock {
-  const def = readInstalledBlockDefinition(blockType)
-  const defaults = createDefaultBlock(blockType)
-  const primary = structuredClone(readBlock(defaults).primary) as Record<
-    string,
-    unknown
-  >
-  const protocol = primaryFieldProtocol(def.primary)
-  const fieldsByLabel = parseLabeled(
-    raw,
-    protocol.scalars.flatMap(({ path, legacyAlias }) =>
-      legacyAlias ? [path, legacyAlias] : [path]
-    )
-  )
-  fillGeneratedPrimary(primary, protocol.scalars, fieldsByLabel)
-  const declaredLists = protocol.lists.filter(
-    ({ path }) => !path.includes("[]")
-  )
-  const fieldListsByLabel = parseLabeled(
-    raw,
-    declaredLists.map(({ path }) => path)
-  )
-  for (const { path, definition } of declaredLists) {
-    if (!Object.hasOwn(fieldListsByLabel, path)) continue
-    const value = parsePrimaryList(fieldListsByLabel[path]!, path, definition)
-    assignPrimaryPath(primary, path, value)
-  }
+  const result = assemblePageCreatorBlock(blockType, raw)
+  const gaps = writableGaps(blockType, result)
+  if (gaps.length) throw new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps })
+  return result.block
+}
 
-  const block: Record<string, unknown> = {
-    id: crypto.randomUUID(),
-    type: blockType,
-    enabled: true,
-    primary,
-  }
-  if (def.items !== undefined) {
-    const generatedItems = assembleGeneratedItems(blockType, raw)
-    block.items =
-      generatedItems.length > 0
-        ? generatedItems
-        : structuredClone((defaults as { items?: unknown[] }).items ?? [])
-  }
-  const normalized = writeBlockFields(block as InstalledBlock).value
-  if (!validate(installedBlockValidator, normalized)) {
-    throw new ConvexError(
-      `INVALID_GENERATED_BLOCK: ${String(blockType)} does not match its installed contract.`
-    )
-  }
-  return normalized
+/**
+ * One block from a model that may need one repair: generate, check the answer
+ * against the definition, and on a gap ask once more with the missing fields
+ * named. A second gap refuses with `AI_JOB_REQUIRED_FIELDS_MISSING`. Returns
+ * every generation so the caller can add up usage.
+ */
+export async function writeBlockWithOneRepair<R extends { text: string }>(
+  blockType: InstalledBlockType,
+  generate: (missingFields?: readonly string[]) => Promise<R>
+): Promise<{ block: InstalledBlock; results: R[] }> {
+  const first = await generate()
+  const firstResult = assemblePageCreatorBlock(blockType, first.text)
+  const firstGaps = writableGaps(blockType, firstResult)
+  if (!firstGaps.length) return { block: firstResult.block, results: [first] }
+  const second = await generate(firstGaps.map((gap) => gap.field))
+  return { block: assembleBlock(blockType, second.text), results: [first, second] }
 }
 
 export async function refineRichTextSegments(
@@ -637,263 +681,6 @@ export async function refineRichTextSegments(
     })
   )
   return JSON.stringify(replaceTextSegments(doc, refined))
-}
-
-function fillGeneratedPrimary(
-  primary: Record<string, unknown>,
-  fields: ReturnType<typeof primaryFieldProtocol>["scalars"],
-  fieldsByLabel: Record<string, string>
-): void {
-  for (const { path, definition: field, legacyAlias } of fields) {
-    const hasCanonical = Object.hasOwn(fieldsByLabel, path)
-    const sourceKey = hasCanonical ? path : legacyAlias
-    if (!sourceKey || !Object.hasOwn(fieldsByLabel, sourceKey)) continue
-    const value = fieldsByLabel[sourceKey]!
-    if (!hasCanonical && !value) continue
-    let authoredValue: unknown
-    if (field.kind === "text") {
-      authoredValue = stripWrappingQuotes(value)
-    } else if (field.kind === "richText") {
-      authoredValue = JSON.stringify(
-        buildFieldDoc(
-          value,
-          field.config,
-          resolveFieldContract(field.config).headingRole,
-          {
-            emphasis: true,
-            markdown: true,
-          }
-        )
-      )
-    } else {
-      continue
-    }
-    assignPrimaryPath(primary, path, authoredValue)
-  }
-}
-
-function parsePrimaryList(
-  fieldText: string,
-  path: string,
-  definition: Primitive
-): unknown[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(fieldText)
-  } catch {
-    throw new ConvexError(`PRIMARY_LIST_INVALID_JSON: ${path}`)
-  }
-  if (!Array.isArray(parsed))
-    throw new ConvexError(`PRIMARY_LIST_EXPECTED_ARRAY: ${path}`)
-  return shapePrimaryList(parsed, path, definition)
-}
-
-function shapePrimaryList(
-  rows: unknown[],
-  path: string,
-  definition: Primitive
-): unknown[] {
-  const minimum = (definition.config.min as number | undefined) ?? 0
-  const maximum = (definition.config.max as number | undefined) ?? 24
-  if (rows.length < minimum)
-    throw new ConvexError(`PRIMARY_LIST_TOO_FEW_ROWS: ${path}`)
-  const item = definition.config.item as Primitive
-  return rows.slice(0, maximum).map((row) => shapePrimaryValue(row, item, path))
-}
-
-function shapePrimaryValue(
-  value: unknown,
-  definition: Primitive,
-  path: string
-): unknown {
-  if (
-    definition.kind !== "group" &&
-    definition.kind !== "list" &&
-    !isEditorialTextPrimitive(definition)
-  )
-    return structuredClone(definition.default)
-
-  if (definition.kind === "text") {
-    if (typeof value !== "string")
-      throw new ConvexError(`PRIMARY_LIST_EXPECTED_STRING: ${path}`)
-    return stripWrappingQuotes(value)
-  }
-
-  if (definition.kind === "richText") {
-    if (typeof value !== "string")
-      throw new ConvexError(`PRIMARY_LIST_EXPECTED_STRING: ${path}`)
-    const contract = resolveFieldContract(definition.config)
-    return JSON.stringify(
-      buildFieldDoc(
-        stripWrappingQuotes(value),
-        definition.config,
-        contract.headingRole,
-        { emphasis: true, markdown: true }
-      )
-    )
-  }
-
-  if (definition.kind === "list") {
-    if (!Array.isArray(value))
-      throw new ConvexError(`PRIMARY_LIST_EXPECTED_ARRAY: ${path}`)
-    return shapePrimaryList(value, path, definition)
-  }
-
-  if (definition.kind === "group") {
-    if (!isRecordValue(value))
-      throw new ConvexError(`PRIMARY_LIST_EXPECTED_OBJECT: ${path}`)
-    const result = structuredClone(definition.default) as Record<
-      string,
-      unknown
-    >
-    const fields = definition.config.fields as Record<string, Primitive>
-    for (const [key, child] of Object.entries(fields)) {
-      if (!Object.hasOwn(value, key)) continue
-      result[key] = shapePrimaryValue(value[key], child, `${path}.${key}`)
-    }
-    return result
-  }
-
-  return structuredClone(definition.default)
-}
-
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-}
-
-function assignPrimaryPath(
-  primary: Record<string, unknown>,
-  path: string,
-  value: unknown
-): void {
-  const segments = path.split(".").slice(1)
-  let target = primary
-  for (const segment of segments.slice(0, -1)) {
-    const next = target[segment]
-    if (!isRecordValue(next)) return
-    target = next
-  }
-  const key = segments.at(-1)
-  if (key !== undefined) target[key] = value
-}
-
-function assembleGeneratedItems(
-  blockType: InstalledBlockType,
-  raw: string
-): unknown[] {
-  const def = readInstalledBlockDefinition(blockType)
-  if (!def.items) return []
-  const item = def.items.config.item as Primitive
-  if (item.kind !== "group") return structuredClone(def.items.default) as unknown[]
-  const fields = item.config.fields as Record<string, Primitive>
-  const max = (def.items.config.max as number | undefined) ?? 24
-  // The plain-label fallback writes a text label and an id. Contact detail
-  // groups also have label/link, but their title label is rich text and they
-  // do not declare an id. Keep those on the keyed-row path.
-  const hasButtonShape = fields.label?.kind === "text" &&
-    fields.id?.kind === "text" && fields.link?.kind === "link"
-  const fieldsByLabel = parseLabeled(raw, ["items", "buttons"])
-  const rows: Array<Record<string, unknown>> = []
-  for (const line of parseList(fieldsByLabel.items ?? fieldsByLabel.buttons ?? "")) {
-    // `key: value | key: value` lines (the format the aiHint teaches) first;
-    // a line with no declared key is a button label when the item is a button.
-    const keyed = parseKeyedItemLine(line, fields)
-    const row = keyed
-      ? shapeKeyedItem(keyed, item)
-      : hasButtonShape
-        ? buttonLineToItem(line, item)
-        : undefined
-    if (row) rows.push(row)
-  }
-  return rows.slice(0, max)
-}
-
-/** Split `key: value | key: value` at ` | `, then each pair at its first `:`.
- * Only keys the item declares start a pair; any other piece continues the
- * previous value, so a value may hold ` | ` or a `word:` of its own. */
-function parseKeyedItemLine(
-  line: string,
-  fields: Record<string, Primitive>
-): Record<string, string> | undefined {
-  const names = new Map(Object.keys(fields).map((key) => [key.toLowerCase(), key]))
-  const values: Record<string, string> = {}
-  let current: string | undefined
-  for (const piece of line.replace(/^\d+[.)]\s+/, "").split(" | ")) {
-    const pair = piece.match(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*:([\s\S]*)$/)
-    const key = pair ? names.get(pair[1]!.toLowerCase()) : undefined
-    if (pair && key) {
-      values[key] = pair[2]!.trim()
-      current = key
-    } else if (current) {
-      values[current] += ` | ${piece.trim()}`
-    } else {
-      return undefined
-    }
-  }
-  return current ? values : undefined
-}
-
-/** Shape one keyed line with the rules the primary list rows use. A line that
- * carries no copy, or whose copy the save validation would refuse, is skipped
- * (undefined) instead of failing the block. */
-function shapeKeyedItem(
-  values: Record<string, string>,
-  item: Primitive
-): Record<string, unknown> | undefined {
-  const fields = item.config.fields as Record<string, Primitive>
-  const copy: Record<string, string> = {}
-  for (const [key, value] of Object.entries(values)) {
-    const field = fields[key]!
-    if (!isEditorialTextPrimitive(field)) continue
-    // `icon` names one of the curated icons; anything that is not a single
-    // name keeps the default (the renderer shows nothing for an unknown name).
-    if (key === "icon" && !/^[A-Za-z][A-Za-z0-9]*$/.test(stripWrappingQuotes(value)))
-      continue
-    copy[key] = value
-  }
-  if (!Object.values(copy).some((value) => value.trim())) return undefined
-  try {
-    const row = shapePrimaryValue(copy, item, "items") as Record<string, unknown>
-    for (const key of Object.keys(copy)) {
-      const field = fields[key]!
-      if (
-        field.kind === "richText" &&
-        !validateStrict(
-          resolveFieldContract(field.config),
-          row[key] as string
-        ).ok
-      )
-        return undefined
-    }
-    return row
-  } catch {
-    return undefined
-  }
-}
-
-/** `Label` or `Label (variant)`: a trailing `(word)` is removed and sets the
- * button variant only when the word is an option of the button's `variant`
- * field (case-insensitive). Any other parenthesis stays in the label. The link
- * is left empty: the model must not invent destinations. */
-function buttonLineToItem(
-  line: string,
-  item: Primitive
-): Record<string, unknown> | undefined {
-  const fields = item.config.fields as Record<string, Primitive>
-  const options = (fields.variant?.config.options as string[] | undefined) ?? []
-  const unquoted = stripWrappingQuotes(line)
-  const suffix = unquoted.match(/^([\s\S]*?)\s*\(([A-Za-z-]+)\)\s*$/)
-  const variant = suffix
-    ? options.find((option) => option === suffix[2]!.toLowerCase())
-    : undefined
-  const label = stripWrappingQuotes(variant ? suffix![1]! : unquoted).trim()
-  if (!label) return undefined
-  return {
-    ...(structuredClone(item.default) as Record<string, unknown>),
-    id: crypto.randomUUID(),
-    label,
-    ...(variant ? { variant } : {}),
-  }
 }
 
 function stripWrappingQuotes(text: string): string {

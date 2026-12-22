@@ -3,11 +3,17 @@ import { blockProfile } from "@/test-utils/block-profile"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { NextIntlClientProvider } from "next-intl"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import en from "../../messages/admin/en.json"
 import fr from "../../messages/admin/fr.json"
 import type { MarkdownImportData } from "./import-markdown-dialog"
-import { isActiveContentType } from "@/convex/lib/contentTypes"
+import { createDefaultBlock } from "@/convex/lib/blocks"
+import { CONTENT_TYPES, contentTypeDefs } from "@/convex/lib/contentTypes"
+
+// The import writes only the body; the optional section heading keeps its empty default.
+const emptyHeading = () =>
+  (createDefaultBlock("rich-text").primary as Record<string, unknown>).heading
 
 const mocks = vi.hoisted(() => ({
   createPage: vi.fn(),
@@ -157,7 +163,7 @@ describe("NewPageForm", () => {
 
   test(
     "opens no AI subscription while the AI module is off",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     () => {
       // Writing is installed; the route passes its (empty) route data.
       render(
@@ -174,7 +180,7 @@ describe("NewPageForm", () => {
         </NextIntlClientProvider>
       )
 
-      fireEvent.change(screen.getByLabelText("Title"), {
+      fireEvent.change(screen.getByLabelText("Heading"), {
         target: { value: "Ordinary page" },
       })
       expect(screen.getByRole("button", { name: "Create page" })).toBeEnabled()
@@ -194,13 +200,29 @@ describe("NewPageForm", () => {
     }
   )
 
+  // The page editor's word for the page Heading (approved plan 2026-11-30, audit #13).
+  test.each([
+    ["en", "Heading", "Give the new page a heading."],
+    ["fr", "Titre principal", "Donnez un titre principal au nouveau contenu."],
+  ] as const)(
+    "names the field Heading and asks for one when it is empty (%s)",
+    blockProfile([]),
+    async (locale, label, required) => {
+      renderForm(locale)
+      const heading = screen.getByLabelText(label)
+      fireEvent.submit(heading.closest("form")!)
+      expect(await screen.findByText(required)).toBeInTheDocument()
+      expect(mocks.createPage).not.toHaveBeenCalled()
+    }
+  )
+
   test.each([
     ["en", []],
     ["fr", []],
-    ["en", ["hero-agency"]],
-    ["fr", ["hero-agency"]],
+    ["en", ["hero"]],
+    ["fr", ["hero"]],
   ] as const)(
-    "hides Markdown import and its dialog without Rich Text Body while blank Create stays available in %s (%j)",
+    "hides Markdown import and its dialog without Rich text while blank Create stays available in %s (%j)",
     blockProfile([]),
     async (locale, installedTypes) => {
       mocks.installedTypes = [...installedTypes]
@@ -215,7 +237,7 @@ describe("NewPageForm", () => {
       ).toBeNull()
       expect(mocks.importCallbacks).toHaveLength(0)
       fireEvent.change(
-        screen.getByLabelText(locale === "fr" ? "Titre" : "Title"),
+        screen.getByLabelText(locale === "fr" ? "Titre principal" : "Heading"),
         { target: { value: "Ordinary page" } }
       )
       const create = screen.getByRole("button", {
@@ -236,11 +258,11 @@ describe("NewPageForm", () => {
   test.each([
     ["en", []],
     ["fr", []],
-    ["en", ["hero-agency"]],
-    ["fr", ["hero-agency"]],
+    ["en", ["hero"]],
+    ["fr", ["hero"]],
   ] as const)(
-    "refuses a retained import callback before creating a page when Rich Text Body is absent in %s (%j)",
-    blockProfile(["rich-text-body"]),
+    "refuses a retained import callback before creating a page when Rich text is absent in %s (%j)",
+    blockProfile(["rich-text"]),
     async (locale, installedTypes) => {
       renderForm(locale)
       const retainedImport = mocks.importCallbacks.at(-1)!
@@ -264,7 +286,7 @@ describe("NewPageForm", () => {
 
   test.each(["en", "fr"] as const)(
     "invalid Markdown candidate refuses before writes and handoff in %s",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async (locale) => {
       renderForm(locale)
       await act(async () => {
@@ -281,11 +303,11 @@ describe("NewPageForm", () => {
     }
   )
 
-  test(
-    "creates the saved Markdown body in one write without a draft handoff",
-    blockProfile(["rich-text-body"]),
-    async () => {
-      renderForm()
+  test.each(["en", "fr"] as const)(
+    "creates the saved Markdown body in one write without a draft handoff (%s admin)",
+    blockProfile(["rich-text"]),
+    async (adminLocale) => {
+      renderForm(adminLocale)
       const imported = {
         title: "Imported",
         heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })),
@@ -295,11 +317,17 @@ describe("NewPageForm", () => {
       expect(mocks.createPage).toHaveBeenCalledOnce()
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
         content: { en: { title: imported.title, heading: imported.heading, blocks: [expect.objectContaining({
-          type: "rich-text-body", primary: { body: imported.body },
+          type: "rich-text", primary: { heading: emptyHeading(), body: imported.body },
         })] } },
       }))
       expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
       expect(mocks.push).toHaveBeenCalledWith("/admin/pages/page-1?locale=en")
+      // The message names the target block in the admin language.
+      const messages = adminLocale === "fr" ? fr : en
+      const block = adminBlockMetadata("rich-text", adminLocale)!.label
+      expect(mocks.success).toHaveBeenCalledWith(
+        messages.pages.newForm.createdFromMarkdownInBlock.replace("{block}", block)
+      )
     }
   )
 
@@ -310,7 +338,7 @@ describe("NewPageForm", () => {
       renderForm(adminLocale)
       const messages = adminLocale === "fr" ? fr : en
       fireEvent.change(screen.getByLabelText(messages.pages.newForm.languageLabel), { target: { value: contentLocale } })
-      fireEvent.change(screen.getByLabelText(adminLocale === "fr" ? "Titre" : "Title"), { target: { value: "Chosen language" } })
+      fireEvent.change(screen.getByLabelText(adminLocale === "fr" ? "Titre principal" : "Heading"), { target: { value: "Chosen language" } })
       fireEvent.click(screen.getByRole("button", { name: adminLocale === "fr" ? "Créer : page" : "Create page" }))
       await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-1?locale=${contentLocale}`))
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
@@ -319,14 +347,29 @@ describe("NewPageForm", () => {
     }
   )
 
-  test("hides Markdown import for a type without a block body", blockProfile(["rich-text-body"]), () => {
+  test("hides Markdown import for a type without a block body", blockProfile(["rich-text"]), () => {
     mocks.blockBody = false
     renderForm()
     expect(screen.queryByRole("button", { name: "Import .md" })).toBeNull()
     expect(mocks.importCallbacks).toHaveLength(0)
   })
 
-  test("a retained import callback refuses a type whose block body is unavailable", blockProfile(["rich-text-body"]), async () => {
+  test.each([
+    ["while the archived blocks are loading", undefined],
+    ["when the import block is archived", ["rich-text"]],
+  ])("shows Markdown import disabled %s", blockProfile(["rich-text"]), (_, archived) => {
+    mocks.installedTypes = ["rich-text"]
+    const queries = mocks.useQuery.getMockImplementation()!
+    mocks.useQuery.mockImplementation((reference, args) =>
+      getFunctionName(reference).endsWith("getArchivedBlockTypes")
+        ? archived
+        : queries(reference, args)
+    )
+    renderForm()
+    expect(screen.getByRole("button", { name: "Import .md" })).toBeDisabled()
+  })
+
+  test("a retained import callback refuses a type whose block body is unavailable", blockProfile(["rich-text"]), async () => {
     renderForm()
     const importMarkdown = mocks.importCallbacks.at(-1)!
     mocks.blockBody = false
@@ -337,7 +380,7 @@ describe("NewPageForm", () => {
     expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
   })
 
-  test("two import submissions before a render create only once", blockProfile(["rich-text-body"]), async () => {
+  test("two import submissions before a render create only once", blockProfile(["rich-text"]), async () => {
     renderForm()
     const importMarkdown = mocks.importCallbacks.at(-1)!
     const data = { title: "Imported", heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })), body: '{"type":"doc","content":[]}' }
@@ -351,7 +394,7 @@ describe("NewPageForm", () => {
     expect(mocks.push).toHaveBeenCalledOnce()
   })
 
-  test("a rejected import propagates without navigation and can be retried", blockProfile(["rich-text-body"]), async () => {
+  test("a rejected import propagates without navigation and can be retried", blockProfile(["rich-text"]), async () => {
     mocks.createPage.mockRejectedValueOnce(new Error("write refused"))
     renderForm()
     const data = { title: "Imported", heading: JSON.stringify(buildPMDocForContract("Imported", { contract: "title" })), body: '{"type":"doc","content":[]}' }
@@ -369,7 +412,7 @@ describe("NewPageForm", () => {
 
   test("double-clicking ordinary Create page creates only once", async () => {
     renderForm()
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Ordinary page" } })
+    fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "Ordinary page" } })
     const create = screen.getByRole("button", { name: "Create page" })
     await act(async () => {
       fireEvent.click(create)
@@ -381,7 +424,7 @@ describe("NewPageForm", () => {
 
   test(
     "Markdown imported from French admin opens the creation language",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async () => {
       mocks.siteConfig = { enabledLocales: ["en", "fr"], defaultLocale: "fr" }
       renderForm("fr")
@@ -390,7 +433,7 @@ describe("NewPageForm", () => {
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
         defaultLocale: "en",
         content: { en: { title: "English import", heading: JSON.stringify(buildPMDocForContract("English import", { contract: "title" })), blocks: [expect.objectContaining({
-          type: "rich-text-body", primary: { body: '{"type":"doc","content":[]}' },
+          type: "rich-text", primary: { heading: emptyHeading(), body: '{"type":"doc","content":[]}' },
         })] } },
       }))
       expect(mocks.stashPageDraftHandoff).not.toHaveBeenCalled()
@@ -423,155 +466,13 @@ describe("NewPageForm", () => {
     }
   )
 
-  test(
-    "lets the owner create an Author without a member account",
-    { ...blockProfile([]), skip: !isActiveContentType("author") },
-    async () => {
-      mocks.requestedType = "author"
-      mocks.useQuery.mockImplementation((reference) => {
-        const name = getFunctionName(reference)
-        if (name === "cms/owner:getOwnerSession") {
-          return {
-            ownerId: "owner-1",
-            authId: "owner-auth-1",
-            email: "owner@example.com",
-            role: "admin",
-          }
-        }
-        if (name === "cms/settings:getSiteConfig") {
-          return { enabledLocales: ["en"], defaultLocale: "en" }
-        }
-        if (name.endsWith("getArchivedContentTypes")) return []
-        return undefined
-      })
-
-      renderForm()
-
-      fireEvent.change(screen.getByLabelText("Title"), {
-        target: { value: "Ada Lovelace" },
-      })
-      fireEvent.click(screen.getByRole("button", { name: "Create author" }))
-
-      await waitFor(() => {
-        expect(mocks.createPage).toHaveBeenCalledWith(
-          expect.objectContaining({
-            pageType: "author",
-            status: "draft",
-          })
-        )
-      })
-      expect(screen.queryByText("Starter hero")).not.toBeInTheDocument()
-    }
+  // A second active type, when the checkout has one; a starter has Page only.
+  const otherType: string | undefined = (CONTENT_TYPES as readonly string[]).find(
+    (type) => type !== "page"
   )
-
-  test(
-    "keeps Author creation independent of Team permissions",
-    { ...blockProfile([]), skip: !isActiveContentType("author") },
-    () => {
-      mocks.requestedType = "author"
-      mocks.useQuery.mockImplementation((reference) => {
-        const name = getFunctionName(reference)
-        if (name === "cms/owner:getOwnerSession") {
-          return {
-            ownerId: "owner-1",
-            authId: "owner-auth-1",
-            email: "owner@example.com",
-            role: "admin",
-          }
-        }
-        if (name === "cms/settings:getSiteConfig") {
-          return { enabledLocales: ["en"], defaultLocale: "en" }
-        }
-        if (name.endsWith("getArchivedContentTypes")) return []
-        return undefined
-      })
-
-      renderForm()
-
-      expect(screen.getByRole("option", { name: "Author" })).toBeInTheDocument()
-      expect(screen.getByLabelText("Content type")).toHaveValue("author")
-    }
-  )
-
-  test(
-    "prospective create-own keeps the Post creation path visible",
-    { ...blockProfile([]), skip: !isActiveContentType("post") },
-    () => {
-      mocks.requestedType = "post"
-      mocks.useQuery.mockImplementation((reference) => {
-        const name = getFunctionName(reference)
-        if (name === "cms/owner:getOwnerSession") {
-          return {
-            ownerId: "owner-1",
-            authId: "owner-auth-1",
-            email: "owner@example.com",
-            role: "admin",
-          }
-        }
-        if (name === "cms/settings:getSiteConfig") {
-          return { enabledLocales: ["en"], defaultLocale: "en" }
-        }
-        if (name === "cms/roles:myPermissions") {
-          return { permissions: ["pages.post:create:own"] }
-        }
-        if (name.endsWith("getArchivedContentTypes")) return []
-        return undefined
-      })
-
-      renderForm()
-      fireEvent.change(screen.getByLabelText("Title"), {
-        target: { value: "Owned Post" },
-      })
-      expect(screen.getByRole("button", { name: "Create post" })).toBeEnabled()
-    }
-  )
-
-  test(
-    "starts with the first owner-available type when no type is requested",
-    blockProfile([]),
-    async () => {
-      mocks.useQuery.mockImplementation((reference) => {
-        const name = getFunctionName(reference)
-        if (name === "cms/owner:getOwnerSession") {
-          return {
-            ownerId: "owner-1",
-            authId: "owner-auth-1",
-            email: "owner@example.com",
-            role: "admin",
-          }
-        }
-        if (name === "cms/settings:getSiteConfig") {
-          return { enabledLocales: ["en"], defaultLocale: "en" }
-        }
-        if (name === "cms/roles:myPermissions") {
-          return { permissions: ["pages.post:create:own"] }
-        }
-        if (name.endsWith("getArchivedContentTypes")) return []
-        return undefined
-      })
-
-      renderForm()
-
-      expect(screen.getByLabelText("Content type")).toHaveValue("page")
-      fireEvent.change(screen.getByLabelText("Title"), {
-        target: { value: "Owned landing page" },
-      })
-      fireEvent.click(screen.getByRole("button", { name: "Create page" }))
-
-      await waitFor(() => {
-        expect(mocks.createPage).toHaveBeenCalledWith(
-          expect.objectContaining({
-            pageType: "page",
-            title: "Owned landing page",
-          })
-        )
-      })
-    }
-  )
-
   test(
     "heading and submit button track the selected content type",
-    blockProfile([]),
+    { ...blockProfile([]), skip: !otherType },
     () => {
       mocks.useQuery.mockImplementation((reference) => {
         const name = getFunctionName(reference)
@@ -594,31 +495,28 @@ describe("NewPageForm", () => {
       })
 
       renderForm()
-      expect(
-        screen.getByRole("heading", { name: "New page" })
-      ).toBeInTheDocument()
-      expect(
-        screen.getByRole("button", { name: "Create page" })
-      ).toBeInTheDocument()
+      expect(screen.getByRole("heading", { name: "New page" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Create page" })).toBeInTheDocument()
 
       fireEvent.change(screen.getByLabelText("Content type"), {
-        target: { value: "landing-page" },
+        target: { value: otherType },
       })
 
-      expect(
-        screen.getByRole("heading", { name: "New landing page" })
-      ).toBeInTheDocument()
-      expect(
-        screen.getByRole("button", { name: "Create landing page" })
-      ).toBeInTheDocument()
+      const label = (
+        (en.sidebar.contentType as Record<string, { singular: string } | undefined>)[otherType!]
+          ?.singular ??
+        (contentTypeDefs as Record<string, { label: { singular: string } }>)[otherType!].label
+          .singular
+      ).toLowerCase()
+      expect(screen.getByRole("heading", { name: `New ${label}` })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: `Create ${label}` })).toBeInTheDocument()
     }
   )
 
   test(
-    "keeps the requested Author type available to the owner",
-    { ...blockProfile([]), skip: !isActiveContentType("author") },
+    "starts with the first owner-available type when no type is requested",
+    blockProfile([]),
     async () => {
-      mocks.requestedType = "author"
       mocks.useQuery.mockImplementation((reference) => {
         const name = getFunctionName(reference)
         if (name === "cms/owner:getOwnerSession") {
@@ -632,23 +530,26 @@ describe("NewPageForm", () => {
         if (name === "cms/settings:getSiteConfig") {
           return { enabledLocales: ["en"], defaultLocale: "en" }
         }
+        if (name === "cms/roles:myPermissions") {
+          return { permissions: ["pages.page:create:own"] }
+        }
         if (name.endsWith("getArchivedContentTypes")) return []
         return undefined
       })
 
       renderForm()
 
-      expect(screen.getByLabelText("Content type")).toHaveValue("author")
-      fireEvent.change(screen.getByLabelText("Title"), {
-        target: { value: "Owner author" },
+      expect(screen.getByLabelText("Content type")).toHaveValue("page")
+      fireEvent.change(screen.getByLabelText("Heading"), {
+        target: { value: "Owned page" },
       })
-      fireEvent.click(screen.getByRole("button", { name: "Create author" }))
+      fireEvent.click(screen.getByRole("button", { name: "Create page" }))
 
       await waitFor(() => {
         expect(mocks.createPage).toHaveBeenCalledWith(
           expect.objectContaining({
-            pageType: "author",
-            title: "Owner author",
+            pageType: "page",
+            title: "Owned page",
           })
         )
       })
@@ -657,7 +558,7 @@ describe("NewPageForm", () => {
 
   test(
     "fails closed while archive state is loading",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     () => {
       mocks.useQuery.mockImplementation((reference) => {
         const name = getFunctionName(reference)
@@ -693,14 +594,14 @@ describe("NewPageForm", () => {
 
   test(
     "renders the new-page form in French",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     () => {
       renderForm("fr")
 
       expect(
         screen.getByRole("heading", { name: "Nouveau contenu : page" })
       ).toBeInTheDocument()
-      expect(screen.getByLabelText("Titre")).toHaveAttribute(
+      expect(screen.getByLabelText("Titre principal")).toHaveAttribute(
         "placeholder",
         "Ma nouvelle page"
       )

@@ -118,3 +118,31 @@ export function withInlineHeadingProjection(
     },
   })
 }
+
+/** Predict setHeading through the same page-outline projection as the renderer. */
+export function paragraphStyleOptions(
+  editor: Editor,
+  floor: number,
+  allowed: ReadonlySet<number>
+) {
+  const options: { value: string; rank: number }[] = []
+  for (const rank of allowed) {
+    if (rank < 1 || rank > 6) continue
+    const transaction = editor.state.tr
+    const manager = new CommandManager({ editor, state: editor.state })
+    if (
+      !manager
+        .createChain(transaction)
+        .setHeading({ level: rank as 1 | 2 | 3 | 4 | 5 | 6 })
+        .run()
+    )
+      continue
+    const level = selectedHeadingLevel(transaction, floor)
+    if (
+      level !== null &&
+      !options.some((option) => option.value === `H${level}`)
+    )
+      options.push({ value: `H${level}`, rank })
+  }
+  return options
+}

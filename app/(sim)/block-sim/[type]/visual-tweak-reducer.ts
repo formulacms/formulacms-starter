@@ -6,16 +6,22 @@
  */
 
 import type {
-  ToolbarSpacingAxis,
+  ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
+import type { CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = SideAxis | CornerAxis
 import {
   emitScopedSpacingUtility,
+  operationGroup,
   findExpectedSpacingUtility,
+  scopedSpacingSuffix,
 } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { SPACING_SCOPES } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { signedSpacingSuffixToRem } from "@/lib/blocks/visual-tweak/scale"
 import {
   canonicalSampleValue,
+  retainSampleText,
   type SampleField,
   type SampleSelection,
   type SampleValues,
@@ -31,6 +37,7 @@ export type PendingTweakTarget = {
   tag: string
   sourceHash: string
   sourceClassTokens: string[]
+  originalSourceClassTokens?: string[]
   editable: boolean
   templateWide: boolean
   label: string
@@ -42,6 +49,15 @@ export type PendingTweakTarget = {
 export interface AxisEdit {
   suffix: string
   valueRem: number
+  baselineValueRem?: number
+  baselineValues?: Partial<Record<ToolbarSpacingAxis, number>>
+  sourceValues?: Partial<Record<ToolbarSpacingAxis, number>>
+  /** Margin axes that were "auto" when this edit was made. Their baseline is
+   *  not a number, so a typed number is never "the same as" it. */
+  autoMargins?: readonly ToolbarSpacingAxis[]
+  /** The same for the original source (before any saved change): a saved
+   *  number can sit over an original "auto". */
+  sourceAutoMargins?: readonly ToolbarSpacingAxis[]
   target: PendingTweakTarget
   remove?: boolean
   expected?: string
@@ -61,6 +77,18 @@ export type PendingEdits = Record<
 /** The whole batch, nested by exact responsive scope before loc and axis. */
 export type ScopedEdits = Record<Viewport, PendingEdits>
 
+export function spacingEdits(edits: ScopedEdits): {
+  scope: Viewport; path: string; axis: ToolbarSpacingAxis; edit: AxisEdit
+}[] {
+  return scopes.flatMap(scope =>
+    Object.entries(edits[scope]).flatMap(([path, axes]) =>
+      Object.entries(axes).flatMap(([axis, edit]) => edit
+        ? [{ scope, path, axis: axis as ToolbarSpacingAxis, edit }]
+        : [])
+    )
+  )
+}
+
 export interface PendingEditFailure {
   scope: Viewport
   path: string
@@ -79,7 +107,7 @@ export function pendingEditId(
 
 /** An empty batch — a `PendingEdits` per viewport. */
 export function emptyScopedEdits(): ScopedEdits {
-  return { all: {}, "below-sm": {}, "sm-and-up": {} }
+  return { desktop: {}, mobile: {}, tablet: {} }
 }
 
 import {
@@ -88,7 +116,10 @@ import {
   type TypographyStep,
 } from "@/lib/blocks/visual-tweak/typography"
 
-type AppearanceValue = { suffix: string | null; valueRem: number }
+/** `notNumber`: a baseline without a class whose value is not a known number:
+ *  an "auto" margin, or a value nobody measured (a restored draft). A typed
+ *  number is never "the same as" it. */
+type AppearanceValue = { suffix: string | null; valueRem: number; notNumber?: true }
 export type AppearanceValues = Record<
   Viewport,
   Record<string, Partial<Record<ToolbarSpacingAxis, AppearanceValue>>>
@@ -97,6 +128,7 @@ export type HistoryEntry = {
   typography: TypographyPreviewEdits
   appearance: AppearanceValues
   samples: Record<string, SampleValues>
+  sampleExpected: Record<string, SampleValues>
   preset: string
   selection: SampleSelection
 }
@@ -118,7 +150,11 @@ export interface State extends HistoryEntry {
   status: ToolbarStatus | null
   failures: Record<string, PendingEditFailure>
   /** One successful writer transition; traversal identity is valid only here. */
-  refreshHash: { beforeHash: string; afterHash: string } | null
+  refreshHash: {
+    beforeHash: string
+    afterHash: string
+    restoredTargets?: PendingTweakTarget[]
+  } | null
   targetSnapshot: PendingTweakTarget[]
   admissionReasons: Record<string, string>
 }
@@ -143,6 +179,7 @@ export type Action =
   | { kind: "redo" }
   | { kind: "saving"; value: boolean }
   | { kind: "status"; status: ToolbarStatus | null }
+  | { kind: "clearReapplyWarning" }
   | {
       kind: "reconcileSave"
       sourceHash?: string
@@ -160,7 +197,6 @@ export type Action =
       }>
     }
   | { kind: "clearEdits" }
-  | { kind: "resetTarget"; scope: Viewport; path: string }
   | {
       kind: "sample"
       path: string
@@ -169,19 +205,27 @@ export type Action =
       group?: string
       field?: SampleField
     }
-  | { kind: "sampleSeed"; values: SampleValues }
+  | { kind: "sampleRestore"; field: SampleField; value: string }
+  | {
+      kind: "samplesSaved"
+      values: Record<string, SampleValues>
+      scope?: string
+      preserveNewer?: boolean
+      written?: Record<string, string[]>
+    }
   | {
       kind: "samplePresets"
       scope: string
       defaults: Record<string, SampleValues>
       stored: Record<string, SampleValues>
+      expected?: Record<string, SampleValues>
+      fields?: SampleField[]
     }
   | { kind: "sampleSelection"; selection: SampleSelection }
   | { kind: "closeGroup" }
   | { kind: "preset"; key: string }
-  | { kind: "resetSamples" }
   | { kind: "targets"; targets: PendingTweakTarget[] }
-  | { kind: "sourceRestored"; targets: PendingTweakTarget[] }
+  | { kind: "sourceRestored"; targets: PendingTweakTarget[]; beforeHash?: string; afterHash?: string }
 
 export const initialTweakState: State = {
   typography: {},
@@ -193,6 +237,7 @@ export const initialTweakState: State = {
   targets: {},
   samples: { default: {} },
   sampleDefaults: {},
+  sampleExpected: {},
   sampleStorageScope: null,
   preset: "default",
   selection: null,
@@ -208,12 +253,13 @@ export const initialTweakState: State = {
   targetSnapshot: [],
   admissionReasons: {},
 }
-const scopes = ["all", "below-sm", "sm-and-up"] as const
+const scopes = SPACING_SCOPES
 function snapshot(state: State): HistoryEntry {
   return {
     typography: state.typography,
     appearance: state.appearance,
     samples: state.samples,
+    sampleExpected: state.sampleExpected,
     preset: state.preset,
     selection: state.selection,
   }
@@ -320,22 +366,40 @@ function establish(
 ): State {
   let next = { ...state, targets: { ...state.targets, [loc]: edit.target } }
   if (state.initialAppearance[scope][loc]?.[axis] === undefined) {
-    const token = findExpectedSpacingUtility(
-      edit.target.sourceClassTokens,
-      axis,
-      scope
-    )
-    const raw = token?.split(":").at(-1)
-    const suffix = raw
-      ? `${raw.startsWith("-") ? "-" : ""}${raw.replace(new RegExp(`^-?${axis}-`), "")}`
-      : null
-    const value = {
+    // An edit can arrive from the retiring canvas. Use the verified restored
+    // bytes for its baseline, and keep the old target pending acknowledgement.
+    const transition = state.refreshHash
+    const restored = transition?.beforeHash === edit.target.sourceHash && edit.target.sourcePath
+      ? transition?.restoredTargets?.filter((target) =>
+          target.sourceHash === transition.afterHash &&
+          target.sourcePath === edit.target.sourcePath &&
+          target.tag === edit.target.tag && target.editable)
+      : undefined
+    const baseline = restored?.length === 1 ? restored[0] : edit.target
+    const token = findExpectedSpacingUtility(baseline.sourceClassTokens, axis, scope)
+    const frameToken = findExpectedSpacingUtility(edit.target.sourceClassTokens, axis, scope)
+    const measured = token === frameToken ? edit.baselineValues?.[axis] ?? edit.baselineValueRem : undefined
+    const suffix = token === null ? null : scopedSpacingSuffix(token, axis, scope)
+    const value: AppearanceValue = {
       suffix,
-      valueRem: suffix === null ? 0 : (signedSpacingSuffixToRem(suffix) ?? 0),
+      valueRem: measured ?? (suffix === null ? 0 : (signedSpacingSuffixToRem(suffix) ?? 0)),
+      ...(suffix === null && (measured === undefined || edit.autoMargins?.includes(axis)) ? { notNumber: true as const } : {}),
     }
+    const originalToken = baseline.originalSourceClassTokens
+      ? findExpectedSpacingUtility(baseline.originalSourceClassTokens, axis, scope) : token
+    const originalSuffix = originalToken === null ? null : scopedSpacingSuffix(originalToken, axis, scope)
+    const original: AppearanceValue = baseline.originalSourceClassTokens && edit.sourceValues?.[axis] !== undefined
+      ? {
+          suffix: originalSuffix,
+          valueRem: edit.sourceValues[axis]!,
+          ...(originalSuffix === null && edit.sourceAutoMargins?.includes(axis) ? { notNumber: true as const } : {}),
+        }
+      : value
     next = {
       ...next,
-      initialAppearance: put(state.initialAppearance, scope, loc, axis, value),
+      ...(original !== value && token && token !== originalToken
+        ? { removalEvidence: put(state.removalEvidence, scope, loc, axis, { suffix: token, valueRem: 0 }) } : {}),
+      initialAppearance: put(state.initialAppearance, scope, loc, axis, original),
       savedAppearance: put(state.savedAppearance, scope, loc, axis, value),
       appearance: put(state.appearance, scope, loc, axis, value),
     }
@@ -500,34 +564,85 @@ function admitTargets(
 
 export function reducer(state: State, action: Action): State {
   switch (action.kind) {
-    case "samplePresets":
+    case "samplePresets": {
+      const sameScope = state.sampleStorageScope === action.scope
+      const isEdit = (path: string, value: string, before: string | undefined) => {
+        if (before === undefined) return true
+        const field = action.fields?.find((field) => field.path === path)
+        return field
+          ? canonicalSampleValue(field, retainSampleText(field, value)) !== canonicalSampleValue(field, before)
+          : value !== before
+      }
+      // Snapshots contain rendered defaults too. Only intent survives a source
+      // refresh; all untouched values follow the new definition, even in Undo.
+      const rebase = (samples: Record<string, SampleValues>) => Object.fromEntries(
+        Object.entries(action.defaults).map(([key, defaults]) => [key, {
+          ...defaults,
+          ...Object.fromEntries(Object.entries(samples[key] ?? {}).filter(
+            ([path, value]) => isEdit(path, value, state.sampleDefaults[key]?.[path])
+          )),
+        }])
+      )
+      const samples = sameScope ? rebase(state.samples) : Object.fromEntries(
+        Object.entries(action.defaults).map(([key, defaults]) => [key, {
+          ...defaults,
+          ...action.stored[key],
+        }])
+      )
       return {
         ...state,
         sampleDefaults: action.defaults,
         sampleStorageScope: action.scope,
-        samples: Object.fromEntries(
-          Object.entries(action.defaults).map(([key, defaults]) => [
-            key,
-            {
-              ...defaults,
-              ...action.stored[key],
-              ...(state.sampleStorageScope === null ||
-              state.sampleStorageScope === action.scope
-                ? state.samples[key]
-                : {}),
-            },
-          ])
-        ),
+        samples,
+        sampleExpected: sameScope ? state.sampleExpected : action.expected ?? {},
+        // History keeps look edits, but text intent belongs only to its language.
+        past: state.past.map((entry) => sameScope
+          ? { ...entry, samples: rebase(entry.samples) }
+          : { ...entry, samples, sampleExpected: action.expected ?? {}, selection: null }),
+        future: state.future.map((entry) => sameScope
+          ? { ...entry, samples: rebase(entry.samples) }
+          : { ...entry, samples, sampleExpected: action.expected ?? {}, selection: null }),
+        ...(!sameScope ? { selection: null, group: null } : {}),
         reapplyNonce: state.reapplyNonce + 1,
       }
-    case "sampleSeed":
+    }
+    case "samplesSaved": {
+      if (action.scope && action.scope !== state.sampleStorageScope)
+        return state
+      // A receipt may arrive after HMR updated other fields. A successful
+      // write acknowledges only its submitted fields, never that older snapshot.
+      const defaults = Object.fromEntries(Object.entries(action.values).map(([preset, values]) => [preset,
+        action.written ? {
+          ...state.sampleDefaults[preset],
+          ...Object.fromEntries((action.written[preset] ?? []).map((path) => [path, values[path]])),
+        } : values,
+      ]))
+      const samples = action.preserveNewer
+        ? Object.fromEntries(Object.entries(defaults).map(([preset, values]) => [preset, {
+            ...values,
+            ...Object.fromEntries(Object.entries(state.samples[preset] ?? {}).filter(([path, value]) =>
+              value !== values[path] && (!action.written || action.written[preset]?.includes(path) || value !== state.sampleDefaults[preset]?.[path])
+            )),
+          }]))
+        : defaults
       return {
         ...state,
-        samples: {
-          ...state.samples,
-          [state.preset]: { ...action.values, ...state.samples[state.preset] },
-        },
+        samples,
+        sampleDefaults: defaults,
+        sampleExpected: action.preserveNewer ? Object.fromEntries(
+          Object.entries(state.sampleExpected).map(([preset, expected]) => [preset,
+            Object.fromEntries(Object.entries(expected).map(([path, before]) => [path,
+              !action.written || action.written[preset]?.includes(path) ? defaults[preset]?.[path] ?? before : before,
+            ])),
+          ])
+        ) : {},
+        past: [],
+        future: [],
+        group: null,
+        selection: null,
+        reapplyNonce: state.reapplyNonce + 1,
       }
+    }
     case "sampleSelection":
       return { ...state, selection: action.selection }
     case "closeGroup":
@@ -558,6 +673,58 @@ export function reducer(state: State, action: Action): State {
         reapplyNonce: state.reapplyNonce + 1,
       }
     }
+    case "sampleRestore": {
+      const { field, value } = action
+      // An edit may cross several typing groups. Repair their empty snapshots,
+      // then remove semantic duplicates so the refused edit costs no Undo click.
+      const restore = (entry: HistoryEntry): HistoryEntry => {
+        const values = entry.samples[state.preset] ?? {}
+        const current = values[field.path]
+        if (current === undefined) return entry
+        const retained = retainSampleText(field, current, value)
+        if (retained === current) return entry
+        return {
+          ...entry,
+          samples: {
+            ...entry.samples,
+            [state.preset]: { ...values, [field.path]: retained },
+          },
+        }
+      }
+      const key = (entry: HistoryEntry) => JSON.stringify({
+        typography: entry.typography,
+        appearance: entry.appearance,
+        preset: entry.preset,
+        samples: Object.keys({ ...state.sampleDefaults, ...entry.samples })
+          .sort()
+          .map((preset) => [preset,
+            Object.entries({ ...state.sampleDefaults[preset], ...entry.samples[preset] })
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([path, text]) => {
+                const baseline = state.sampleDefaults[preset]?.[path]
+                const shown = path === field.path ? canonicalSampleValue(field, text) : text
+                const saved = path === field.path && baseline !== undefined ? canonicalSampleValue(field, baseline) : baseline
+                // Equal text with a different edit base is different intent.
+                return [path, shown, shown !== saved ? entry.sampleExpected[preset]?.[path] : null]
+              }),
+          ]),
+      })
+      const current = restore(snapshot(state))
+      const clean = (entries: HistoryEntry[]) => {
+        const result: HistoryEntry[] = []
+        for (const entry of entries.map(restore))
+          if (!result.length || key(result.at(-1)!) !== key(entry)) result.push(entry)
+        if (result.length && key(result.at(-1)!) === key(current)) result.pop()
+        return result
+      }
+      return {
+        ...state,
+        samples: current.samples,
+        past: clean(state.past),
+        future: clean(state.future),
+        group: null,
+      }
+    }
     case "sample": {
       const previous = state.samples[state.preset]?.[action.path]
       const canonical =
@@ -575,6 +742,15 @@ export function reducer(state: State, action: Action): State {
             ))
       )
         return { ...state, selection: action.selection }
+      const baseline = state.sampleDefaults[state.preset]?.[action.path]
+      const expected = { ...state.sampleExpected[state.preset] }
+      // Establish provenance only on a real edit from the current baseline.
+      // A recovered draft without a base remains unsaveable until Discard.
+      const field = action.field
+      const wasClean = baseline !== undefined && (field
+        ? canonicalSampleValue(field, previous ?? baseline) === canonicalSampleValue(field, baseline)
+        : (previous ?? baseline) === baseline)
+      if (wasClean) expected[action.path] = baseline
       const group = action.group
         ? `${state.preset}:${action.path}:${action.group}`
         : null
@@ -582,6 +758,7 @@ export function reducer(state: State, action: Action): State {
         ...state,
         ...(group && group === state.group ? {} : remember(state)),
         group,
+        sampleExpected: { ...state.sampleExpected, [state.preset]: expected },
         samples: {
           ...state.samples,
           [state.preset]: {
@@ -604,23 +781,16 @@ export function reducer(state: State, action: Action): State {
         selection: null,
         group: null,
       }
-    case "resetSamples":
-      return {
-        ...state,
-        reapplyNonce: state.reapplyNonce + 1,
-        resetNonce: state.resetNonce + 1,
-        samples: {
-          ...state.samples,
-          [state.preset]: state.sampleDefaults[state.preset] ?? {},
-        },
-        selection: null,
-        group: null,
-      }
     case "sourceRestored":
       return {
         ...initialTweakState,
+        saving: state.saving,
         targetSnapshot: action.targets,
+        refreshHash: action.beforeHash && action.afterHash && action.beforeHash !== action.afterHash
+          ? { beforeHash: action.beforeHash, afterHash: action.afterHash, restoredTargets: action.targets }
+          : null,
         samples: state.samples,
+        sampleExpected: state.sampleExpected,
         typography: state.typography,
         sampleDefaults: state.sampleDefaults,
         sampleStorageScope: state.sampleStorageScope,
@@ -670,24 +840,20 @@ export function reducer(state: State, action: Action): State {
       let next = {
         ...initialTweakState,
         samples: state.samples,
+        sampleExpected: state.sampleExpected,
         sampleDefaults: state.sampleDefaults,
         sampleStorageScope: state.sampleStorageScope,
         resetNonce: state.resetNonce,
         preset: state.preset,
       }
-      for (const scope of scopes)
-        for (const [loc, axes] of Object.entries(action.edits[scope]))
-          for (const [axis, edit] of Object.entries(axes) as [
-            ToolbarSpacingAxis,
-            AxisEdit,
-          ][]) {
-            const key = edit.admissionKey ?? edit.target.sourcePath ?? loc
-            next = establish(next, scope, key, axis, edit)
-            next.appearance = put(next.appearance, scope, key, axis, {
-              suffix: edit.remove ? null : edit.suffix,
-              valueRem: edit.valueRem,
-            })
-          }
+      for (const { scope, path: loc, axis, edit } of spacingEdits(action.edits)) {
+        const key = edit.admissionKey ?? edit.target.sourcePath ?? loc
+        next = establish(next, scope, key, axis, edit)
+        next.appearance = put(next.appearance, scope, key, axis, {
+          suffix: edit.remove ? null : edit.suffix,
+          valueRem: edit.valueRem,
+        })
+      }
       return finish({
         ...admitTargets(next, state.targetSnapshot, true),
         reapplyNonce: state.reapplyNonce + 1,
@@ -700,50 +866,33 @@ export function reducer(state: State, action: Action): State {
       const axes = action.kind === "set" ? [action.axis] : action.axes
       for (const axis of axes)
         next = establish(next, action.scope, key, axis, action.edit)
-      if (
-        axes.every(
-          (axis) =>
-            next.appearance[action.scope][key]?.[axis]?.suffix ===
-            action.edit.suffix
-        )
-      ) {
+      const intended = new Map(axes.map((axis) => {
+        const saved = next.savedAppearance[action.scope][key]?.[axis]
+        const original = next.initialAppearance[action.scope][key]?.[axis]
+        const matches = (value?: AppearanceValue) => value &&
+          (value.suffix === action.edit.suffix ||
+            (value.suffix !== "auto" && !value.notNumber && Math.abs(value.valueRem - action.edit.valueRem) < 0.0001))
+        const value = matches(saved) ? saved! : matches(original) ? original! : {
+          suffix: action.edit.suffix,
+          valueRem: action.edit.valueRem,
+        }
+        return [axis, value] as const
+      }))
+      if (axes.every((axis) => next.appearance[action.scope][key]?.[axis]?.suffix === intended.get(axis)?.suffix)) {
         const previous = state.targets[key]
         const current = action.edit.target
-        return previous?.sourceHash === current.sourceHash &&
-          JSON.stringify(previous.sourceClassTokens) ===
-            JSON.stringify(current.sourceClassTokens)
-          ? state
-          : finish(next)
+        return previous?.sourceHash === current.sourceHash && JSON.stringify(previous.sourceClassTokens) === JSON.stringify(current.sourceClassTokens) ? state : finish(next)
       }
       const remembered = remember(next)
-      for (const axis of axes)
-        next = {
-          ...next,
-          appearance: put(next.appearance, action.scope, key, axis, {
-            suffix: action.edit.suffix,
-            valueRem: action.edit.valueRem,
-          }),
-        }
-      return finish({ ...next, ...remembered, status: null, failures: {} })
-    }
-    case "resetTarget": {
-      if (!state.edits[action.scope][action.path]) return state
-      const key =
-        Object.keys(state.targets).find(
-          (key) => state.targets[key].loc === action.path
-        ) ?? action.path
+      let restorePreview = false
+      for (const [axis, value] of intended) {
+        restorePreview ||= value === next.savedAppearance[action.scope][key]?.[axis] ||
+          value === next.initialAppearance[action.scope][key]?.[axis]
+        next = { ...next, appearance: put(next.appearance, action.scope, key, axis, value) }
+      }
       return finish({
-        ...state,
-        ...remember(state),
-        appearance: {
-          ...state.appearance,
-          [action.scope]: {
-            ...state.appearance[action.scope],
-            [key]: state.savedAppearance[action.scope][key] ?? {},
-          },
-        },
-        reapplyNonce: state.reapplyNonce + 1,
-        failures: {},
+        ...next, ...remembered, status: null, failures: {},
+        reapplyNonce: next.reapplyNonce + (restorePreview ? 1 : 0),
       })
     }
     case "undo":
@@ -770,7 +919,11 @@ export function reducer(state: State, action: Action): State {
       })
     }
     case "saving": {
-      const next = { ...state, saving: action.value }
+      const next = {
+        ...state,
+        saving: action.value,
+      }
+
       return state.saving && !action.value && state.targetSnapshot.length
         ? reducer(
             { ...next, refreshHash: null },
@@ -780,10 +933,15 @@ export function reducer(state: State, action: Action): State {
     }
     case "status":
       return { ...state, status: action.status }
+    case "clearReapplyWarning":
+      return state.status?.source === "reapply"
+        ? { ...state, status: null }
+        : state
     case "clearEdits": {
       if (
         !scopedEditCount(state.edits) &&
-        !Object.keys(state.typography).length
+        !Object.keys(state.typography).length &&
+        JSON.stringify(state.samples) === JSON.stringify(state.sampleDefaults)
       )
         return { ...state, group: null }
       return finish({
@@ -791,8 +949,16 @@ export function reducer(state: State, action: Action): State {
         ...remember(state),
         appearance: state.savedAppearance,
         typography: {},
+        samples: Object.fromEntries(
+          Object.keys(state.samples).map((key) => [
+            key,
+            state.sampleDefaults[key] ?? {},
+          ])
+        ),
         failures: {},
         reapplyNonce: state.reapplyNonce + 1,
+        resetNonce: state.resetNonce + 1,
+        selection: null,
       })
     }
     case "reconcileSave": {
@@ -826,7 +992,7 @@ export function reducer(state: State, action: Action): State {
                 diff.target === row.path &&
                 diff.tag === current.target.tag &&
                 diff.scope === row.scope &&
-                diff.group === `spacing:${row.axis}`
+                diff.group === operationGroup(row.axis)
             ) ?? []
           const diffToken =
             diffs.length === 1
@@ -912,9 +1078,5 @@ export function pendingEditCount(edits: PendingEdits): number {
 
 /** Total axis edits across every viewport in the batch. */
 export function scopedEditCount(edits: ScopedEdits): number {
-  return (
-    pendingEditCount(edits.all) +
-    pendingEditCount(edits["below-sm"]) +
-    pendingEditCount(edits["sm-and-up"])
-  )
+  return scopes.reduce((count, scope) => count + pendingEditCount(edits[scope]), 0)
 }

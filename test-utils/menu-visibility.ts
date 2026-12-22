@@ -4,11 +4,11 @@ export const placeholderTarget = {
   type: "placeholder" as const,
   url: "#" as const,
 }
-export const postSource = { pageType: "post", limit: 2 }
-export function postCards({
-  pageId = "post",
-  title = "Post",
-  href = "/post",
+export const pageSource = { pageType: "page", limit: 2 }
+export function pageCards({
+  pageId = "page",
+  title = "Page",
+  href = "/page",
   excerpt,
 }: {
   pageId?: string
@@ -17,10 +17,10 @@ export function postCards({
   excerpt?: string
 } = {}): MenuCardsBySource {
   return {
-    [dynamicListSourceKey(postSource)]: [
+    [dynamicListSourceKey(pageSource)]: [
       {
         pageId: pageId as never,
-        pageType: "post",
+        pageType: "page",
         title,
         href,
         ...(excerpt ? { excerpt } : {}),

@@ -59,3 +59,6 @@ CI runs the extraction gate against a disposable local Convex deployment:
 When verifying a production build against local Convex storage URLs, build with
 `FORMULACMS_ALLOW_LOCAL_IMAGE_IPS=1`. That opt-in is only for private local
 verification; leave it unset for public production deployments.
+
+## Writing tests
+Wait for the result the test checks (an auto-waiting assertion such as toHaveURL, toBeVisible, toHaveAttribute, or expect.poll) under one bounded deadline; never wait a fixed time for something to happen. A fixed pause is allowed only when the pause itself is the input under test (click spacing, typing gaps).

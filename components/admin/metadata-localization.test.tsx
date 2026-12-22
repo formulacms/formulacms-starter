@@ -14,13 +14,14 @@ import { getFunctionName } from "convex/server"
 import { MultiRelationPicker } from "./relation-picker"
 import { EmailSettings } from "./email-settings"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
-import { ContentTypeFieldsPanel } from "./content-type-fields-panel"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import { PageLivePreviewCanvas as PageLivePreview } from "./page-live-preview-canvas"
 import { ButtonsEditor } from "./fields/buttons-editor"
 import { LinkPagePicker } from "./fields/link-page-picker"
+import { GroupFields } from "./fields/field-editor"
+import { blockDefs, button, group, link, type Primitive } from "@/convex/lib/blocks"
 // Match the real-preview DOM harness; jsdom does not implement Range geometry.
 const rangeRects = {
   getClientRects: Object.getOwnPropertyDescriptor(
@@ -49,20 +50,22 @@ afterAll(() => {
   }
 })
 const state = vi.hoisted(() => ({ mode: "default" }))
+const SUCCESS_EMPTY = vi.hoisted(() => ({ status: "success" as const, data: [] }))
 vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
+  useQuery_experimental: () => SUCCESS_EMPTY,
   useQuery: (ref: unknown) => {
     const name = getFunctionName(ref as never)
     if (state.mode === "relations")
       return [
         {
           id: "a",
-          type: "author",
+          type: "page",
           title: "Untitled",
           titleFallback: "untitled",
         },
-        { id: "b", type: "author", title: "Untitled" },
+        { id: "b", type: "page", title: "Untitled" },
       ]
     if (state.mode === "email") {
       if (name.endsWith("getOwnerSession")) return { ownerId: "owner" }
@@ -142,6 +145,104 @@ test("French button options keep their serialized values and owner label", () =>
   expect(screen.getByRole("option", { name: "Aucun" })).toHaveValue("none")
   expect(screen.getByDisplayValue("Owner label")).toBeInTheDocument()
 })
+test("two blocks sharing the button field show their own field labels in the form", blockProfile(["hero", "rich-text"]), () => {
+  const labels = {
+    hero: { cta: "Bouton principal", label: "Libellé" },
+    "rich-text": { cta: "Appel à l’action", label: "Action du bouton" },
+  } as const
+  const originals = { hero: blockDefs.hero, "rich-text": blockDefs["rich-text"] }
+  for (const [type, label] of Object.entries(labels) as [keyof typeof labels, (typeof labels)[keyof typeof labels]][]) {
+    const def = originals[type]
+    Reflect.set(blockDefs, type, {
+      ...def,
+      primary: group({ ...(def.primary.config.fields as Record<string, Primitive>), cta: button }),
+      fieldLabels: {
+        ...def.fieldLabels,
+        "primary.cta": { en: "Button", fr: label.cta },
+        "primary.cta.label": { en: "Label", fr: label.label },
+      },
+    })
+  }
+  try {
+    for (const [type, label] of Object.entries(labels)) {
+      const { unmount } = french(
+        <ConfirmProvider>
+          <GroupFields def={group({ cta: button })} value={{}} onChange={() => {}} locale="en" blockType={type} />
+        </ConfirmProvider>
+      )
+      expect(screen.getByText(label.cta)).toBeInTheDocument()
+      expect(screen.getByText(label.label)).toBeInTheDocument()
+      unmount()
+    }
+  } finally {
+    for (const [type, def] of Object.entries(originals)) Reflect.set(blockDefs, type, def)
+  }
+})
+const siteAddressHintEn =
+  "This address opens on this site, exactly as typed. For a link that follows the page language, choose Internal."
+const siteAddressHintFr =
+  "Cette adresse s’ouvre sur ce site, telle que saisie. Pour un lien qui suit la langue de la page, choisissez Interne."
+function buttonWithLink(target: { type: "external" | "internal"; url?: string }) {
+  return [
+    {
+      id: "a",
+      label: "Go",
+      link: target,
+      variant: "primary" as const,
+      enabled: true,
+      withIcon: false,
+    },
+  ]
+}
+// B430 case 2: the site owner types a path that starts with "/" under External.
+test("B430 buttons editor warns under an External address that starts with a slash and links it to the input", () => {
+  const { unmount } = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ButtonsEditor value={buttonWithLink({ type: "external", url: "/contact" })} onChange={() => {}} />
+    </NextIntlClientProvider>
+  )
+  const hint = screen.getByText(siteAddressHintEn)
+  expect(screen.getByDisplayValue("/contact")).toHaveAttribute("aria-describedby", hint.id)
+  unmount()
+  for (const next of [
+    { type: "external" as const, url: "https://example.com" },
+    { type: "internal" as const },
+  ]) {
+    const view = render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <ButtonsEditor value={buttonWithLink(next)} onChange={() => {}} />
+      </NextIntlClientProvider>
+    )
+    expect(screen.queryByText(siteAddressHintEn)).toBeNull()
+    view.unmount()
+  }
+})
+test("B430 buttons editor shows the French warning text", () => {
+  french(<ButtonsEditor value={buttonWithLink({ type: "external", url: "/contact" })} onChange={() => {}} />)
+  expect(screen.getByText(siteAddressHintFr)).toBeInTheDocument()
+})
+test("B430 link field warns under an External address that starts with a slash and links it to the input", () => {
+  const renderLink = (value: unknown, messages = en, locale = "en") =>
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        <ConfirmProvider>
+          <GroupFields def={group({ href: link() })} value={{ href: value }} onChange={() => {}} locale="en" />
+        </ConfirmProvider>
+      </NextIntlClientProvider>
+    )
+  const first = renderLink({ type: "external", url: "/contact" })
+  const hint = screen.getByText(siteAddressHintEn)
+  expect(screen.getByDisplayValue("/contact")).toHaveAttribute("aria-describedby", hint.id)
+  first.unmount()
+  const second = renderLink({ type: "external", url: "https://example.com" })
+  expect(screen.queryByText(siteAddressHintEn)).toBeNull()
+  second.unmount()
+  const third = renderLink({ type: "internal" })
+  expect(screen.queryByText(siteAddressHintEn)).toBeNull()
+  third.unmount()
+  renderLink({ type: "external", url: "/contact" }, fr as typeof en, "fr")
+  expect(screen.getByText(siteAddressHintFr)).toBeInTheDocument()
+})
 test("generic internal-link picker has a French default without menu overrides", () => {
   french(<LinkPagePicker value={undefined} locale="en" onChange={() => {}} />)
   expect(
@@ -159,34 +260,11 @@ test("new button editable text follows content locale independently of admin lan
   fireEvent.click(screen.getByRole("button", { name: "Add button" }))
   expect(onChange.mock.calls[0][0][0].label).toBe("Bouton")
 })
-test("generic author shared and localized field consumers display French metadata", () => {
-  french(
-    <ContentTypeFieldsPanel
-      contentType={{
-        type: "author",
-        singular: "Author",
-        plural: "Authors",
-        routable: true,
-        dictionaryKey: "author",
-      }}
-      sharedValues={{ name: "Owner name" }}
-      localizedValues={{ roleTitle: "Owner role" }}
-      currentLocale="en"
-      onSharedChange={() => {}}
-      onLocalizedChange={() => {}}
-    />
-  )
-  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveValue("Owner name")
-  expect(screen.getByPlaceholderText("Nom complet")).toBeInTheDocument()
-  expect(screen.getByRole("textbox", { name: "Fonction" })).toHaveValue(
-    "Owner role"
-  )
-})
 test("reference picker translates marked fallbacks and retains owner literal Untitled", () => {
   state.mode = "relations"
   french(
     <MultiRelationPicker
-      pageTypes={["author"]}
+      pageTypes={["page"]}
       value={[]}
       onChange={() => {}}
       locale="en"
@@ -240,10 +318,10 @@ test("inline preview accessible field labels use admin French while keeping owne
       blocks={[
         {
           id: "hero",
-          type: "features-icon-grid",
+          type: "contact-form",
           enabled: true,
           primary: {
-            eyebrow: "Owner eyebrow",
+
             heading: JSON.stringify({
               type: "doc",
               content: [
@@ -253,9 +331,9 @@ test("inline preview accessible field labels use admin French while keeping owne
                 },
               ],
             }),
-            body: "Owner description",
+
           },
-          items: [],
+
         },
       ]}
       locale="en"

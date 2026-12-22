@@ -252,7 +252,7 @@ describe("draftInputFromContent: every common per-language field survives", () =
         expect(Object.keys(arm.fields)).toContain(key)
   })
 
-  test.each(["landing-page", "page", "post", "author", "testimonial", "job"] as const)(
+  test.each(Object.keys(contentTypeDefs) as (keyof typeof contentTypeDefs)[])(
     "%s: the seo block and card excerpt are sent beside localized, never inside it",
     (pageType) => {
       const draft = build(pageType)
@@ -266,14 +266,6 @@ describe("draftInputFromContent: every common per-language field survives", () =
       expect("blocks" in draft).toBe(contentTypeDefs[pageType].capabilities.blockBody)
     }
   )
-
-  test("the category is a declared localized field of the post only", () => {
-    for (const pageType of ["landing-page", "page", "post", "author", "testimonial", "job"] as const) {
-      expect("category" in build(pageType).localized, pageType).toBe(
-        pageType === "post"
-      )
-    }
-  })
 
   test("an unset field stays unset, so a save keeps the stored value", () => {
     expect(perLanguageDraftFields({ title: "T" })).toEqual({})

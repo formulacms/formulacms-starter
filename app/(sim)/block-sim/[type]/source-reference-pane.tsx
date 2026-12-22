@@ -6,6 +6,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from "react"
+import { useLocale } from "next-intl"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { ClipboardPaste, ImagePlus, Loader2 } from "lucide-react"
@@ -35,10 +36,12 @@ export function SourceReferencePane({
   frame: BlockPreviewFrame
   onChange: (variant: ThumbnailVariant, url: string) => void
 }) {
+  const fr = useLocale() === "fr"
   const router = useRouter()
   const inputRef = useRef<HTMLInputElement>(null)
   const frameWrapRef = useRef<HTMLDivElement>(null)
   const label = view === "mobile" ? "mobile" : "desktop"
+  const displayLabel = fr && view === "desktop" ? "ordinateur" : label
   const {
     acceptFile,
     isSaving: isUploading,
@@ -65,7 +68,7 @@ export function SourceReferencePane({
   async function acceptClipboard() {
     try {
       if (!navigator.clipboard?.read) {
-        toast.error("Clipboard image paste is not available in this browser.")
+        toast.error(fr ? "Le collage d’images n’est pas disponible dans ce navigateur." : "Clipboard image paste is not available in this browser.")
         return
       }
       const items = await navigator.clipboard.read()
@@ -78,11 +81,11 @@ export function SourceReferencePane({
           })
         )
       } else {
-        toast.error("Clipboard does not contain an image.")
+        toast.error(fr ? "Le presse-papiers ne contient pas d’image." : "Clipboard does not contain an image.")
       }
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Could not read clipboard."
+        error instanceof Error ? error.message : (fr ? "Impossible de lire le presse-papiers." : "Could not read clipboard.")
       )
     }
   }
@@ -100,7 +103,7 @@ export function SourceReferencePane({
         ref={inputRef}
         type="file"
         accept="image/*"
-        aria-label="Upload source image"
+        aria-label={fr ? "Importer le modèle de référence" : "Upload source image"}
         className="hidden"
         onChange={(event) => {
           void acceptFile(event.target.files?.[0])
@@ -110,7 +113,7 @@ export function SourceReferencePane({
       <button
         type="button"
         aria-label={
-          url ? `Replace ${label} source image` : `Upload ${label} source image`
+          fr ? (url ? `Remplacer le modèle de référence ${displayLabel}` : `Importer le modèle de référence ${displayLabel}`) : (url ? `Replace ${label} source image` : `Upload ${label} source image`)
         }
         disabled={isUploading}
         className="relative flex w-full items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/20 text-left transition-colors hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
@@ -135,7 +138,7 @@ export function SourceReferencePane({
             >
               <Image
                 src={url}
-                alt={`${type} ${label} source image`}
+                alt={fr ? `Modèle de référence ${type} ${displayLabel}` : `${type} ${label} source image`}
                 fill
                 unoptimized
                 sizes="(min-width: 1280px) 50vw, 100vw"
@@ -150,9 +153,9 @@ export function SourceReferencePane({
             <span className="flex flex-col items-center gap-2 px-6 text-center text-sm text-muted-foreground">
               <ImagePlus className="size-8" />
               <span>
-                No {label} design was supplied.
+                {fr ? `Aucun modèle de référence ${displayLabel} n’a été fourni.` : `No ${label} design was supplied.`}
                 <br />
-                Click, drop, or paste one here to add it.
+                {fr ? "Cliquez, déposez ou collez une image ici pour l’ajouter." : "Click, drop, or paste one here to add it."}
               </span>
             </span>
           )}
@@ -164,7 +167,7 @@ export function SourceReferencePane({
         )}
       </button>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>Click, drop, or paste into this pane.</span>
+        <span>{fr ? "Cliquez, déposez ou collez une image ici." : "Click, drop, or paste into this pane."}</span>
         <Button
           type="button"
           variant="outline"
@@ -173,7 +176,7 @@ export function SourceReferencePane({
           onClick={() => void acceptClipboard()}
         >
           <ClipboardPaste className="size-4" />
-          Paste image
+          {fr ? "Coller une image" : "Paste image"}
         </Button>
       </div>
 

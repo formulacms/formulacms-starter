@@ -22,7 +22,7 @@ const rule = { fromPath: "/old", toPath: "/", statusCode: 301 as const }
 
 async function publishedPage(owner: Awaited<ReturnType<typeof fixture>>["owner"], slug: string, locale = "en") {
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page", status: "draft", slug, title: slug,
+    pageType: "page", status: "draft", slug, title: slug,
     defaultLocale: "en", content: { en: { title: slug, blocks: [] }, ...(locale !== "en" ? { [locale]: { title: slug, blocks: [] } } : {}) },
   })
   await owner.mutation(api.cms.publication.publishLocale, {
@@ -188,7 +188,7 @@ describe("public language prefixes in owner redirect input", () => {
 describe("typed redirect destinations must be published pages", () => {
   test.each(["/no-such-page", "/draft", "/fr/draft"])("refuses unmatched destination %s without writes", async (toPath) => {
     const { t, owner } = await fixture()
-    await owner.mutation(api.cms.pages.create, { pageType: "landing-page", status: "draft", slug: "draft", title: "Draft", defaultLocale: "en" })
+    await owner.mutation(api.cms.pages.create, { pageType: "page", status: "draft", slug: "draft", title: "Draft", defaultLocale: "en" })
     const before = await t.run((ctx) => ctx.db.query("redirects").take(10))
     await expect(owner.mutation(api.cms.redirects.create, { ...rule, toPath, locale: "en" }))
       .rejects.toMatchObject({ data: { code: "REDIRECT_TARGET_UNAVAILABLE" } })
@@ -322,7 +322,7 @@ describe("redirect admission matches the language-specific page picker", () => {
   test("requires a published snapshot in the rule's language", async () => {
     const { t, owner } = await fixture()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "about", title: "About",
+      pageType: "page", status: "draft", slug: "about", title: "About",
       defaultLocale: "en", content: { en: { title: "About", blocks: [] } },
     })
     const destination = { fromPath: "/old", toPageId: pageId, locale: "en", statusCode: 301 as const }

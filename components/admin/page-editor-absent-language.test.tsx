@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   checklist: { canPublish: true, blockers: [], warnings: [] } as PrePublishChecklist,
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => mocks.convex,
   useMutation: () =>
@@ -108,7 +108,7 @@ beforeEach(() => {
 function mount(options: {
   admin: "en" | "fr"
   tab: "en" | "fr"
-  pageType?: "page" | "landing-page"
+  pageType?: "page"
 }) {
   const page = {
     _id: "page-1" as Id<"pages">,
@@ -120,7 +120,6 @@ function mount(options: {
     createdAt: 100,
     updatedAt: 100,
     content: { fr: { title: "À propos", blocks: [] } },
-    tags: [],
     createdBy: "owner-1",
   } as Page
   const view = render(
@@ -152,7 +151,7 @@ const FR_WRITE = "Cette page n’a pas encore de version en anglais. Rédigez-la
 const FR_TRANSLATE =
   "Cette page n’a pas encore de version en anglais. Rédigez-la ici ou traduisez-la depuis la version en français."
 
-test.each(["page", "landing-page"] as const)(
+test.each(["page"] as const)(
   "English admin, %s: the English tab of a French-only page names the missing language",
   async (pageType) => {
     const { header } = mount({ admin: "en", tab: "en", pageType })

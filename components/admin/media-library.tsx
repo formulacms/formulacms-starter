@@ -1,14 +1,21 @@
 "use client"
 
 import Image from "next/image"
-import { useEffect, useReducer, useState, type CSSProperties } from "react"
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react"
 import { useConvex, useQuery, useMutation } from "convex/react"
 import { useLocale, useTranslations } from "next-intl"
+import { iconWarnings, fileTypeLabel } from "@/lib/media/icon-warnings"
 import { formatMediaBytes } from "@/lib/i18n/admin-format"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { api } from "@/convex/_generated/api"
 import { toast } from "sonner"
-import { SlidersHorizontal, Trash2 } from "lucide-react"
+import { CircleAlert, SlidersHorizontal, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { MediaBrowser, type Media } from "./media-browser"
 import { ImageTransformEditorDialog } from "./media-image-editor"
@@ -30,11 +37,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
-
 const NO_FOLDER = "__none__"
 
 type MediaDraft = {
   loadedId: string | null
+  kind: "image" | "icon"
   folder: string
   tags: string[]
   focal?: ImageField["focal"]
@@ -43,7 +50,8 @@ type MediaDraft = {
 }
 
 type MediaDraftAction =
-  | { type: "load"; media: Media }
+  | { type: "setKind"; value: "image" | "icon" }
+  | { type: "load"; media: Media; initialIcon?: boolean }
   | { type: "close" }
   | { type: "setFolder"; value: string }
   | { type: "setTags"; value: string[] }
@@ -51,13 +59,15 @@ type MediaDraftAction =
 
 const emptyDraft: MediaDraft = {
   loadedId: null,
+  kind: "image",
   folder: "",
   tags: [],
 }
 
-function draftFromMedia(media: Media): MediaDraft {
+function draftFromMedia(media: Media, initialIcon = false): MediaDraft {
   return {
     loadedId: media._id,
+    kind: initialIcon ? "icon" : (media.kind ?? "image"),
     folder: media.folder ?? "",
     tags: media.tags ?? [],
     focal: media.focal,
@@ -74,9 +84,11 @@ function mediaDraftReducer(
     case "load":
       return state.loadedId === action.media._id
         ? state
-        : draftFromMedia(action.media)
+        : draftFromMedia(action.media, action.initialIcon)
     case "close":
       return state.loadedId === null ? state : emptyDraft
+    case "setKind":
+      return { ...state, kind: action.value }
     case "setFolder":
       return { ...state, folder: action.value }
     case "setTags":
@@ -128,7 +140,13 @@ function imageFramingSummary(
   return details
 }
 
-function MediaImagePreview({ image }: { image: ImageField }) {
+function MediaImagePreview({
+  image,
+  light,
+}: {
+  image: ImageField
+  light: boolean
+}) {
   if (!image.url) return null
 
   const crop = image.crop
@@ -176,7 +194,9 @@ function MediaImagePreview({ image }: { image: ImageField }) {
         }
 
     return (
-      <div className="flex h-64 items-center justify-center rounded-lg border bg-muted p-2">
+      <div
+        className={`flex h-64 items-center justify-center rounded-lg border p-2 ${light ? "bg-white" : "bg-muted"}`}
+      >
         <span
           className="relative block max-h-full overflow-hidden"
           style={frameStyle}
@@ -196,7 +216,9 @@ function MediaImagePreview({ image }: { image: ImageField }) {
   }
 
   return (
-    <div className="flex h-64 items-center justify-center rounded-lg border bg-muted p-2">
+    <div
+      className={`flex h-64 items-center justify-center rounded-lg border p-2 ${light ? "bg-white" : "bg-muted"}`}
+    >
       <Image
         src={image.url}
         alt=""
@@ -212,34 +234,54 @@ function MediaImagePreview({ image }: { image: ImageField }) {
 
 export function MediaLibrary() {
   const t = useTranslations("inventory.mediaLibrary")
+  const tb = useTranslations("editor.mediaBrowser")
   const [selected, setSelected] = useState<Media | null>(null)
+  const selectedRef = useRef<Media | null>(null)
 
   return (
     <div className="flex h-[calc(100vh-8rem)] flex-col">
       <div className="mb-4 shrink-0">
         <h1 className="text-2xl font-semibold">{t("title")}</h1>
-        <p className="text-sm text-muted-foreground">
-          {t("subtitle")}
-        </p>
+        <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
       </div>
       <div data-help-clearance className="min-h-0 flex-1">
-        <MediaBrowser onItemClick={setSelected} />
+        <MediaBrowser
+          onItemClick={(media) => {
+            selectedRef.current = media
+            setSelected(media)
+          }}
+          onUploaded={(media) => {
+            if (selectedRef.current) {
+              toast.success(tb("uploaded", { count: 1 }))
+              return
+            }
+            selectedRef.current = media
+            setSelected((current) => current ?? media)
+          }}
+        />
       </div>
       <MediaDetailDialog
         key={selected?._id ?? "no-media-selected"}
         media={selected}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          selectedRef.current = null
+          setSelected(null)
+        }}
       />
     </div>
   )
 }
 
-function MediaDetailDialog({
+export function MediaDetailDialog({
   media,
   onClose,
+  initialIcon = false,
+  onSaved,
 }: {
   media: Media | null
   onClose: () => void
+  initialIcon?: boolean
+  onSaved?: (media: Media, kind: "image" | "icon") => void
 }) {
   const displayError = useCaughtError()
   const adminLocale = useLocale()
@@ -251,17 +293,77 @@ function MediaDetailDialog({
   const confirm = useConfirm()
   const [draft, dispatchDraft] = useReducer(mediaDraftReducer, emptyDraft)
   const [editorOpen, setEditorOpen] = useState(false)
+  const [svgText, setSvgText] = useState<string>()
+  const [actionPending, setActionPending] = useState(false)
+  const detailRequest = useRef(0)
+  useEffect(
+    () => () => {
+      detailRequest.current += 1
+    },
+    [media?._id]
+  )
+  function closeDetails() {
+    detailRequest.current += 1
+    onClose()
+  }
 
   useEffect(() => {
-    if (media) {
-      dispatchDraft({ type: "load", media })
-    } else {
-      dispatchDraft({ type: "close" })
+    if (!media || fileTypeLabel(media.mimeType) !== "SVG") return
+    let active = true
+    fetch(media.url)
+      .then((response) => {
+        if (!response.ok) throw new Error("fetch failed")
+        return response.text()
+      })
+      .then((text) => {
+        if (active) setSvgText(text)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
     }
   }, [media])
 
+  useEffect(() => {
+    if (media) {
+      dispatchDraft({ type: "load", media, initialIcon })
+    } else {
+      dispatchDraft({ type: "close" })
+    }
+  }, [media, initialIcon])
+
   const currentDraft =
-    media && draft.loadedId !== media._id ? draftFromMedia(media) : draft
+    media && draft.loadedId !== media._id
+      ? draftFromMedia(media, initialIcon)
+      : draft
+
+  const warning = media
+    ? iconWarnings({
+        kind: currentDraft.kind,
+        mimeType: media.mimeType,
+        width: media.width,
+        height: media.height,
+        svgText,
+      })[0]
+    : undefined
+  const scripts =
+    warning?.type === "code" && warning.scripts
+      ? t("scripts", { count: warning.scripts })
+      : ""
+  const links =
+    warning?.type === "code" && warning.links
+      ? t("links", { count: warning.links })
+      : ""
+  const parts =
+    scripts && links ? t("join", { scripts, links }) : scripts || links
+  const warningText =
+    warning?.type === "code"
+      ? t("warnCode", { parts })
+      : warning?.type === "jpeg"
+        ? t("warnJpeg")
+        : warning?.type === "small"
+          ? t("warnSmall", { w: warning.w ?? "?", h: warning.h ?? "?" })
+          : ""
 
   const folderOptions =
     currentDraft.folder && !folders.includes(currentDraft.folder)
@@ -275,11 +377,23 @@ function MediaDetailDialog({
     focal: (x, y) => t("focal", { x, y }),
   })
 
+  async function runDetailAction(action: () => Promise<void>) {
+    if (actionPending) return
+    setActionPending(true)
+    try {
+      await action()
+    } finally {
+      setActionPending(false)
+    }
+  }
+
   async function handleSave() {
     if (!media) return
+    const request = ++detailRequest.current
     try {
       await update({
         id: media._id,
+        kind: currentDraft.kind,
         // `null` clears the folder; the server keeps it when `folder` is omitted.
         folder: currentDraft.folder.trim() || null,
         tags: currentDraft.tags,
@@ -287,24 +401,36 @@ function MediaDetailDialog({
         crop: currentDraft.crop ?? null,
         cropSize: currentDraft.cropSize ?? null,
       })
+      if (request !== detailRequest.current) return
       toast.success(t("saved"))
+      onSaved?.(
+        {
+          ...media,
+          focal: currentDraft.focal,
+          crop: currentDraft.crop,
+          cropSize: currentDraft.cropSize,
+        },
+        currentDraft.kind
+      )
       onClose()
     } catch (err) {
+      if (request !== detailRequest.current) return
       toast.error(displayError(err, t("saveFailed")))
     }
   }
 
   async function handleDelete() {
     if (!media) return
+    const request = ++detailRequest.current
     let usage
     try {
       usage = await convex.query(api.cms.media.usage, { id: media._id })
     } catch (err) {
-      toast.error(
-        displayError(err, t("usageFailed"))
-      )
+      if (request !== detailRequest.current) return
+      toast.error(displayError(err, t("usageFailed")))
       return
     }
+    if (request !== detailRequest.current) return
     // The server refuses an image still in use, so say so before asking.
     if (usage.settings.length > 0 || usage.pages.length > 0) {
       toast.error(t("referencedDeleteRefusal"))
@@ -316,12 +442,14 @@ function MediaDetailDialog({
       confirmText: t("confirm"),
       destructive: true,
     })
-    if (!ok) return
+    if (!ok || request !== detailRequest.current) return
     try {
       await softDelete({ id: media._id })
+      if (request !== detailRequest.current) return
       toast.success(t("movedToTrash"))
       onClose()
     } catch (err) {
+      if (request !== detailRequest.current) return
       toast.error(
         destructiveRefusalMessage(err, t("deleteFailed"), {
           MEDIA_SOFT_DELETE_REFERENCED: t("referencedDeleteRefusal"),
@@ -337,7 +465,7 @@ function MediaDetailDialog({
         onOpenChange={(open) => {
           if (!open) {
             setEditorOpen(false)
-            onClose()
+            closeDetails()
           }
         }}
       >
@@ -348,37 +476,91 @@ function MediaDetailDialog({
                 <DialogTitle className="truncate">{media.filename}</DialogTitle>
               </DialogHeader>
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-                {imageDefaults ? (
-                  <MediaImagePreview image={imageDefaults} />
+                {imageDefaults && currentDraft.kind === "icon" ? (
+                  <div className="mx-auto flex size-44 items-center justify-center rounded-lg border bg-muted">
+                    <span
+                      className={`flex size-24 items-center justify-center ${fileTypeLabel(media.mimeType) !== "JPEG" ? "rounded-lg border bg-white" : ""}`}
+                    >
+                      <Image
+                        src={media.url}
+                        alt=""
+                        width={96}
+                        height={96}
+                        unoptimized
+                        className="size-24 object-contain select-none"
+                      />
+                    </span>
+                  </div>
+                ) : imageDefaults ? (
+                  <MediaImagePreview
+                    image={imageDefaults}
+                    light={fileTypeLabel(media.mimeType) !== "JPEG"}
+                  />
                 ) : null}
+                {warningText && (
+                  <div
+                    role="status"
+                    className="flex gap-2 rounded-md border p-3 text-sm"
+                  >
+                    <CircleAlert className="size-4 shrink-0" />
+                    <span>{warningText}</span>
+                  </div>
+                )}
                 <p className="text-xs text-muted-foreground">
-                  {media.mimeType} ·{" "}
+                  {fileTypeLabel(media.mimeType)} ·{" "}
                   {formatMediaBytes(media.size, adminLocale, t)}
                   {media.width && media.height
                     ? ` · ${media.width}×${media.height}`
                     : ""}
                 </p>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {framingSummary.map((item) => (
-                      <span
-                        key={item}
-                        className="rounded border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                <div className="space-y-1.5">
+                  <span className="block text-sm font-medium">{t("kind")}</span>
+                  <div
+                    role="group"
+                    aria-label={t("kind")}
+                    className="inline-flex rounded-md border p-1"
+                  >
+                    {(["image", "icon"] as const).map((kind) => (
+                      <Button
+                        key={kind}
+                        type="button"
+                        size="sm"
+                        variant={
+                          currentDraft.kind === kind ? "secondary" : "ghost"
+                        }
+                        aria-pressed={currentDraft.kind === kind}
+                        onClick={() =>
+                          dispatchDraft({ type: "setKind", value: kind })
+                        }
                       >
-                        {item}
-                      </span>
+                        {t(kind)}
+                      </Button>
                     ))}
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setEditorOpen(true)}
-                  >
-                    <SlidersHorizontal className="size-3.5" />
-                    {t("edit")}
-                  </Button>
                 </div>
+                {currentDraft.kind === "image" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {framingSummary.map((item) => (
+                        <span
+                          key={item}
+                          className="rounded border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditorOpen(true)}
+                    >
+                      <SlidersHorizontal className="size-3.5" />
+                      {t("edit")}
+                    </Button>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label
@@ -430,13 +612,18 @@ function MediaDetailDialog({
               <div className="flex shrink-0 items-center justify-between">
                 <button
                   type="button"
-                  onClick={handleDelete}
-                  className="flex items-center gap-1.5 text-sm text-destructive hover:underline"
+                  disabled={actionPending}
+                  onClick={() => runDetailAction(handleDelete)}
+                  className="flex items-center gap-1.5 text-sm text-destructive hover:underline disabled:opacity-50"
                 >
                   <Trash2 className="size-3.5" />
                   {t("trash")}
                 </button>
-                <Button type="button" onClick={handleSave}>
+                <Button
+                  type="button"
+                  disabled={actionPending}
+                  onClick={() => runDetailAction(handleSave)}
+                >
                   {t("save")}
                 </Button>
               </div>

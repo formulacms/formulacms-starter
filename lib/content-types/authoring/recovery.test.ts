@@ -97,7 +97,8 @@ describe("content-type creation record", () => {
     const recovery = await recoverContentTypeCreation(context.root)
     expect(recovery).toEqual({
       type: "event",
-      restored: ["convex/lib/contentTypes/event.ts", "messages/admin/en.json"],
+      removed: ["convex/lib/contentTypes/event.ts"],
+      restored: ["messages/admin/en.json"],
       kept: [],
       temporaryFilesRemoved: 0,
     })
@@ -105,7 +106,7 @@ describe("content-type creation record", () => {
     expect(hasCreationRecord(context.root)).toBe(false)
     expect(recoveryReport(recovery!)).toEqual({
       ok: true,
-      text: 'Removed the half-created content type "event" (2 files restored). You can run pnpm content-type:new again.',
+      text: 'Removed the half-created content type "event" (1 file removed, 1 file restored). You can run pnpm content-type:new again.',
     })
     // Nothing left to recover.
     expect(await recoverContentTypeCreation(context.root)).toBeNull()
@@ -121,7 +122,8 @@ describe("content-type creation record", () => {
     const recovery = await recoverContentTypeCreation(context.root)
     expect(recovery).toEqual({
       type: "event",
-      restored: ["convex/lib/contentTypes/event.ts", "convex/schema.ts"],
+      removed: ["convex/lib/contentTypes/event.ts"],
+      restored: ["convex/schema.ts"],
       kept: ["messages/admin/en.json"],
       temporaryFilesRemoved: 0,
     })
@@ -131,6 +133,8 @@ describe("content-type creation record", () => {
     expect(hasCreationRecord(context.root)).toBe(true)
     const report = recoveryReport(recovery!)
     expect(report.ok).toBe(false)
+    expect(report.text).toContain("1 file removed, 1 file restored")
+    expect(context.read("convex/schema.ts")?.equals(PRIOR_BINARY)).toBe(true)
     expect(report.text).toContain(
       "  messages/admin/en.json (changed after the interrupted run)"
     )
@@ -143,12 +147,15 @@ describe("content-type creation record", () => {
 
     // Once the owner resolves the file, --recover finishes.
     context.put("messages/admin/en.json", PRIOR_TEXT)
-    expect(await recoverContentTypeCreation(context.root)).toEqual({
+    const retry = await recoverContentTypeCreation(context.root)
+    expect(retry).toEqual({
       type: "event",
+      removed: [],
       restored: [],
       kept: [],
       temporaryFilesRemoved: 0,
     })
+    expect(recoveryReport(retry!).text).toContain("0 files removed, 0 files restored")
     expectPriorState(context)
     expect(hasCreationRecord(context.root)).toBe(false)
   })
@@ -165,6 +172,8 @@ describe("content-type creation record", () => {
     context.put(lookAlike, "owner file")
 
     const recovery = await recoverContentTypeCreation(context.root)
+    expect(recovery?.removed).toEqual(["convex/lib/contentTypes/event.ts"])
+    expect(recovery?.restored).toEqual([])
     expect(recovery?.temporaryFilesRemoved).toBe(1)
     expect(context.read(leftover)).toBeNull()
     expect(context.read(lookAlike)?.toString()).toBe("owner file")
@@ -189,12 +198,32 @@ describe("content-type creation record", () => {
     expect((error as ContentTypeCreationError).message).toBe("disk full")
     expect((error as ContentTypeCreationError).recovery).toEqual({
       type: "event",
+      removed: [],
       restored: [],
       kept: [],
       temporaryFilesRemoved: 0,
     })
+    expect(recoveryReport((error as ContentTypeCreationError).recovery!).text)
+      .toContain("0 files removed, 0 files restored")
     expectPriorState(context)
     expect(hasCreationRecord(context.root)).toBe(false)
+  })
+
+  test("restores binary bytes and counts only actual recovery actions", async () => {
+    const context = fixture()
+    await writeFilesUnderCreationRecord(context.root, context.plan, {
+      afterWrite: (written) => written === 3,
+    })
+    const recovery = await recoverContentTypeCreation(context.root)
+    expect(recovery).toEqual({
+      type: "event",
+      removed: ["convex/lib/contentTypes/event.ts"],
+      restored: ["messages/admin/en.json", "convex/schema.ts"],
+      kept: [],
+      temporaryFilesRemoved: 0,
+    })
+    expectPriorState(context)
+    expect(recoveryReport(recovery!).text).toContain("1 file removed, 2 files restored")
   })
 
   test("content-type:new refuses while a record exists and names --recover", async () => {

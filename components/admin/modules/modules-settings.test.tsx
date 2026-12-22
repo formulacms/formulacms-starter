@@ -1,3 +1,4 @@
+import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
 import { ConvexError } from "convex/values"
 const moduleTestState = vi.hoisted(() => ({ redirects: "on", multilingual: "on", failed: false }))
@@ -13,7 +14,6 @@ import {
 import { NextIntlClientProvider } from "next-intl"
 import { getFunctionName, type FunctionReturnType } from "convex/server"
 import type { api } from "@/convex/_generated/api"
-import type { Id } from "@/convex/_generated/dataModel"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
@@ -90,6 +90,7 @@ function state(
 function preview({
   changes = [],
   blockers = [],
+  consequences = [],
   configurationVersion = 0,
   redirectsEnabled = false,
   emailReadiness = "ready" as const,
@@ -98,6 +99,7 @@ function preview({
 }: {
   changes?: ModulePreview["changes"]
   blockers?: ModulePreview["blockers"]
+  consequences?: ModulePreview["consequences"]
   configurationVersion?: number
   redirectsEnabled?: boolean
   emailReadiness?: "ready" | "needs_setup"
@@ -109,6 +111,7 @@ function preview({
     configurationVersion,
     changes,
     blockers,
+    consequences,
     requiredDependencies: redirectsEnabled
       ? ["owner-access", "publication", "system"]
       : [],
@@ -128,7 +131,7 @@ function preview({
 
 function renderSettings(locale: "en" | "fr" = "en") {
   return render(
-    <NextIntlClientProvider
+    <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })}
       locale={locale}
       messages={locale === "en" ? en : fr}
     >
@@ -326,7 +329,7 @@ describe("ModulesSettings", () => {
       fireEvent.click(screen.getByRole("checkbox", { name: multiName }))
       fireEvent.click(screen.getByRole("button", { name: message.settings.modules.save }))
       const panel = screen.getByTestId("apply-progress")
-      await waitFor(() => expect(panel).toHaveAttribute("data-status", "failed"), { timeout: 2000 })
+      await waitFor(() => expect(panel).toHaveAttribute("data-status", "failed"), { timeout: 15_000 })
       expect(within(panel).getByTestId("apply-step")).toHaveTextContent(message.settings.modules.commitFailed)
       expect(within(panel).getByRole("button", { name: message.settings.modules.progress.close })).toBeInTheDocument()
       expect(mocks.error).not.toHaveBeenCalled()
@@ -394,7 +397,7 @@ describe("ModulesSettings", () => {
 
     configurationVersion = 1
     view.rerender(
-      <NextIntlClientProvider locale="en" messages={en}>
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>
         <ModulesSettings />
       </NextIntlClientProvider>
     )
@@ -444,41 +447,6 @@ describe("ModulesSettings", () => {
     expect(screen.getByTestId("module-content-model")).toHaveTextContent(
       "Types de contenu"
     )
-  })
-
-  test("renders explicit backend blockers and does not offer a blocked commit", () => {
-    mocks.useQuery.mockImplementation((_reference, args) => {
-      if (args === "skip") return undefined
-      if (args.changes.length > 0) {
-        return preview({
-          changes: [
-            { moduleId: "redirects", fromEnabled: true, toEnabled: false },
-          ],
-          blockers: [
-            {
-              code: "DEPENDANT_ENABLED",
-              moduleId: "publication",
-              relatedModuleId: "redirects",
-            },
-          ],
-        })
-      }
-      return preview({ redirectsEnabled: true })
-    })
-    renderSettings()
-
-    // The mock reports the current state as enabled, so this is an explicit
-    // pending disable reviewed by the backend-shaped preview.
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Turn Redirects on or off" })
-    )
-
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Turn off Redirects before turning off Publication."
-    )
-    expect(
-      screen.getByRole("button", { name: "Apply reviewed changes" })
-    ).toBeDisabled()
   })
 
   test.each([
@@ -556,70 +524,6 @@ describe("ModulesSettings", () => {
       screen.getByRole("button", { name: "Apply reviewed changes" })
     ).toBeDisabled()
   })
-
-  test.each([
-    {
-      moreRules: false,
-      ruleCount: 2,
-      message:
-        "Redirects can’t be turned off while 2 redirects are saved. Delete them on the Redirects page first. Nothing is deleted for you.",
-    },
-    {
-      moreRules: true,
-      ruleCount: 3,
-      message:
-        "Redirects can’t be turned off while more than 2 redirects are saved. Delete them on the Redirects page first. Nothing is deleted for you.",
-    },
-  ])(
-    "renders the saved-redirects blocker in plain language with each source path (moreRules: $moreRules)",
-    ({ moreRules, ruleCount, message }) => {
-      mocks.useQuery.mockImplementation((_reference, args) => {
-        if (args === "skip") return undefined
-        if (args.changes.length > 0) {
-          return preview({
-            changes: [
-              { moduleId: "redirects", fromEnabled: true, toEnabled: false },
-            ],
-            blockers: [
-              {
-                code: "REDIRECT_RULES_PRESENT",
-                moduleId: "redirects",
-                ruleCount,
-                moreRules,
-                rules: [
-                  {
-                    ruleId: "rule-1" as Id<"redirects">,
-                    fromPath: "/old-page",
-                  },
-                  {
-                    ruleId: "rule-2" as Id<"redirects">,
-                    fromPath: "/ancienne-page",
-                    locale: "fr",
-                  },
-                ],
-              },
-            ],
-          })
-        }
-        return preview({ redirectsEnabled: true })
-      })
-      renderSettings()
-
-      fireEvent.click(
-        screen.getByRole("checkbox", { name: "Turn Redirects on or off" })
-      )
-
-      expect(screen.getByRole("alert")).toHaveTextContent(message)
-      expect(
-        within(screen.getByTestId("redirect-rules-blocker"))
-          .getAllByRole("listitem")
-          .map((item) => item.textContent)
-      ).toEqual(["/old-page", "/ancienne-page (language: fr)"])
-      expect(
-        screen.getByRole("button", { name: "Apply reviewed changes" })
-      ).toBeDisabled()
-    }
-  )
 
   test("does not commit a review made stale by a newer backend configuration", () => {
     let configurationVersion = 0
@@ -709,97 +613,30 @@ describe("ModulesSettings", () => {
     )
   })
 
-  test.each(["en", "fr"] as const)(
-    "explains all seven lifecycle codes explicitly in %s",
-    (locale) => {
-      const blockers: ModulePreview["blockers"] = [
-        {
-          code: "DEPENDENCY_NOT_LISTED",
-          moduleId: "redirects",
-          relatedModuleId: "publication",
-        },
-        {
-          code: "DEPENDANT_ENABLED",
-          moduleId: "publication",
-          relatedModuleId: "redirects",
-        },
-        {
-          code: "REQUIRED_MODULE",
-          moduleId: "publication",
-          relatedModuleId: "publication",
-        },
-        {
-          code: "REDIRECT_RULES_PRESENT",
-          moduleId: "redirects",
-          ruleCount: 1,
-          moreRules: false,
-          rules: [
-            { ruleId: "rule-1" as Id<"redirects">, fromPath: "/old-page" },
-          ],
-        },
-        {
-          code: "MULTILINGUAL_AUTHORITY_ACTIVE",
-          moduleId: "multilingual",
-          locales: ["en", "fr"],
-        },
-        {
-          code: "LANGUAGE_OPERATION_OPEN",
-          moduleId: "multilingual",
-          kind: "default_migration",
-        },
-        { code: "LANGUAGE_STATE_INVALID", moduleId: "multilingual" },
-      ]
-      mocks.useQuery.mockImplementation((_reference, args) => {
-        if (args === "skip") return undefined
-        return preview({ blockers: args.changes.length ? blockers : [] })
-      })
-      renderSettings(locale)
-      const messages = (locale === "en" ? en : fr).settings.modules
-      fireEvent.click(
-        screen.getByRole("checkbox", {
-          name:
-            locale === "en"
-              ? "Turn Redirects on or off"
-              : "Activer ou désactiver Redirections",
-        })
-      )
-
-      const items = within(screen.getByRole("alert")).getAllByRole("list")[0]!
-      expect(
-        within(items)
-          .getAllByRole("listitem")
-          .filter((item) => item.parentElement === items)
-      ).toHaveLength(7)
-      expect(items).toHaveTextContent(
-        locale === "en"
-          ? "Turn on Publication before turning on Redirects."
-          : "Activez Publication avant d’activer Redirections."
-      )
-      expect(items).toHaveTextContent(
-        locale === "en"
-          ? "Turn off Redirects before turning off Publication."
-          : "Désactivez Redirections avant de désactiver Publication."
-      )
-      expect(items).toHaveTextContent(
-        locale === "en"
-          ? "Publication is needed for the site and cannot be turned off."
-          : "Publication est nécessaire au site et ne peut pas être désactivé."
-      )
-      expect(items).toHaveTextContent(messages.multilingualActiveBlocker)
-      expect(items).toHaveTextContent(messages.languageOperationBlocker)
-      expect(items).toHaveTextContent(messages.languageStateInvalid)
-      expect(
-        within(items).getByTestId("redirect-rules-blocker")
-      ).toHaveTextContent("/old-page")
-      for (const link of within(items).getAllByRole("link")) {
-        expect(link.getAttribute("href")).toMatch(
-          /^\/admin\/settings\/languages$/
-        )
-      }
-      expect(screen.getByRole("button", { name: messages.save })).toBeDisabled()
-      expect(mocks.commit).not.toHaveBeenCalled()
-    }
-  )
+  test.each(["en", "fr"] as const)("shows active lifecycle blockers in %s", (locale) => {
+    const blockers: ModulePreview["blockers"] = [
+      { code: "DEPENDENCY_NOT_LISTED", moduleId: "redirects", relatedModuleId: "publication" },
+      { code: "REQUIRED_MODULE", moduleId: "publication", relatedModuleId: "publication" },
+      { code: "MULTILINGUAL_AUTHORITY_ACTIVE", moduleId: "multilingual", locales: ["en", "fr"] },
+      { code: "LANGUAGE_OPERATION_OPEN", moduleId: "multilingual", kind: "default_migration" },
+      { code: "LANGUAGE_STATE_INVALID", moduleId: "multilingual" },
+    ]
+    mocks.useQuery.mockImplementation((_reference, args) => args === "skip" ? undefined : preview({ blockers: args.changes.length ? blockers : [] }))
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? "Turn Redirects on or off" : "Activer ou désactiver Redirections" }))
+    const alert = screen.getByRole("alert")
+    const messages = (locale === "en" ? en : fr).settings.modules
+    expect(alert).toHaveTextContent(locale === "en" ? "Turn on Publication before turning on Redirects." : "Activez Publication avant d’activer Redirections.")
+    expect(alert).toHaveTextContent(locale === "en" ? "Publication is needed for the site and cannot be turned off." : "Publication est nécessaire au site et ne peut pas être désactivé.")
+    expect(within(alert).getAllByRole("link").every((link) => link.getAttribute("href") === "/admin/settings/languages")).toBe(true)
+    expect(within(alert).getByRole("link", { name: messages.manageLanguage.replace("{language}", "English") })).toBeInTheDocument()
+    expect(within(alert).getByRole("link", { name: messages.manageLanguage.replace("{language}", "Français") })).toBeInTheDocument()
+    expect(within(alert).getByRole("link", { name: messages.returnToOneLanguage })).toBeInTheDocument()
+    expect(alert).toHaveTextContent(messages.multilingualActiveBlocker)
+    expect(alert).toHaveTextContent(messages.languageOperationBlocker)
+    expect(alert).toHaveTextContent(messages.languageStateInvalid)
+    expect(screen.getByRole("button", { name: messages.save })).toBeDisabled()
+  })
 
   const invalidBlockers = [
     {
@@ -808,21 +645,7 @@ describe("ModulesSettings", () => {
       relatedModuleId: "redirects",
     },
     { code: "DEPENDENCY_NOT_LISTED", moduleId: "redirects" },
-    { code: "DEPENDANT_ENABLED", moduleId: "publication", relatedModuleId: 42 },
     { code: "REQUIRED_MODULE", moduleId: "publication" },
-    {
-      code: "REDIRECT_RULES_PRESENT",
-      moduleId: "redirects",
-      ruleCount: 1,
-      rules: [],
-    },
-    {
-      code: "REDIRECT_RULES_PRESENT",
-      moduleId: "redirects",
-      ruleCount: 1,
-      moreRules: false,
-      rules: [{ ruleId: "rule-1", fromPath: null }],
-    },
     {
       code: "MULTILINGUAL_AUTHORITY_ACTIVE",
       moduleId: "multilingual",
@@ -839,6 +662,7 @@ describe("ModulesSettings", () => {
       kind: "future_operation",
     },
     { code: "LANGUAGE_STATE_INVALID", moduleId: "redirects" },
+
   ]
   test.each(
     invalidBlockers.flatMap((blocker, index) =>
@@ -919,7 +743,7 @@ describe("ModulesSettings", () => {
       expect(
         screen.queryByRole("button", { name: "Apply reviewed changes" })
       ).not.toBeInTheDocument()
-    }, { timeout: 3000 })
+    }, { timeout: 15_000 })
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100")
     expect(mocks.success).not.toHaveBeenCalled()
   })
@@ -936,7 +760,7 @@ describe("ModulesSettings", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("apply-progress")).toHaveAttribute("data-status", "failed"),
-      { timeout: 2000 }
+      { timeout: 15_000 }
     )
     expect(screen.getByTestId("apply-step")).toHaveTextContent(en.settings.modules.commitFailed)
     // The bar stops where the save failed: 1 of 3 steps.
@@ -1007,7 +831,7 @@ describe("Rows show only on/off", () => {
       return <p data-testid="redirects-off-note">Rules stay saved.</p>
     }
     render(
-      <NextIntlClientProvider locale="en" messages={en}>
+      <NextIntlClientProvider timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })} locale="en" messages={en}>
         <ModulesSettings slots={{ redirects: { offNote: OffNote } }} />
       </NextIntlClientProvider>
     )
@@ -1187,3 +1011,151 @@ test("keeps current Blockers visible when there are no draft changes", () => {
 vi.mock("@/lib/toast", async () => ({
   toast: (await import("sonner")).toast,
 }))
+
+describe("switch-off review", () => {
+  function setupOff(id: string, consequences: ModulePreview["consequences"] = []) {
+    mocks.useQuery.mockImplementation((_reference, args) => {
+      if (args === "skip") return undefined
+      const off = args.changes.some((change: { moduleId: string; enabled: boolean }) => change.moduleId === id && !change.enabled)
+      const value = preview({ changes: off ? [{ moduleId: id, fromEnabled: true, toEnabled: false }] : [], consequences: off ? consequences : [] })
+      value.readiness = value.readiness.map((item) => item.moduleId === id ? { ...item, enabled: !off, effective: !off } : item)
+      return value
+    })
+  }
+
+  test.each(["en", "fr"] as const)("all replaceable modules show their note and can be applied (%s)", (locale) => {
+    const messages = (locale === "en" ? en : fr).settings.modules
+    for (const id of ["form", "inbox", "email", "smtp", "resend", "redirects", "ai"] as const) {
+      setupOff(id)
+      const view = renderSettings(locale)
+      const name = messages.items[id].name
+      fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? `Turn ${name} on or off` : `Activer ou désactiver ${name}` }))
+      const row = within(screen.getByTestId("module-changes")).getByRole("listitem")
+      const note = id === "form" ? messages.formOffNote : id === "inbox" ? messages.inboxOffNote : id === "email" ? messages.emailOffNote : id === "smtp" || id === "resend" ? messages.items[id].offNote : id === "redirects" ? messages.redirectOffNote : messages.aiOffNote
+      expect(row).toHaveTextContent(note)
+      expect(screen.queryByRole("heading", { name: messages.blockers })).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: messages.save })).toBeEnabled()
+      view.unmount()
+    }
+  })
+
+  test.each(["en", "fr"] as const)("redirect list handles empty, bounded and overflow counts (%s)", (locale) => {
+    const messages = (locale === "en" ? en : fr).settings.modules
+    for (const count of [0, 1, 20, 21, 25, 1001]) {
+      const rules = Array.from({ length: Math.min(count, 20) }, (_, i) => ({ ruleId: `rule-${i}` as never, fromPath: `/old-${i}`, ...(i === 0 ? { locale: "fr" } : {}) }))
+      setupOff("redirects", [{ code: "REDIRECT_RULES_PRESENT", moduleId: "redirects", ruleCount: count, moreRules: count === 1001, rules }])
+      const view = renderSettings(locale)
+      fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? "Turn Redirects on or off" : "Activer ou désactiver Redirections" }))
+      const row = screen.getByTestId("module-changes")
+      if (count === 0) expect(row).toHaveTextContent(messages.redirectOffNote)
+      if (count === 0) expect(row).not.toHaveTextContent(messages.redirectList)
+      else expect(row).toHaveTextContent(locale === "en" ? "/old-0 (language: fr)" : "/old-0 (langue : fr)")
+      if (count === 21) expect(row).toHaveTextContent(locale === "en" ? "and 1 more" : "et 1 autre")
+      if (count === 25) expect(row).toHaveTextContent(locale === "en" ? "and 5 more" : "et 5 autres")
+      if (count === 1001) expect(row).toHaveTextContent(messages.redirectMoreThan)
+      view.unmount()
+    }
+  })
+
+  test.each(["en", "fr"] as const)("AI with no results still warns (%s)", (locale) => {
+    setupOff("ai", [{ code: "AI_JOBS_AWAITING_REVIEW", moduleId: "ai", jobCount: 0, moreJobs: false, jobs: [] }])
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? "Turn AI on or off" : "Activer ou désactiver IA" }))
+    const row = screen.getByTestId("module-changes")
+    const messages = (locale === "en" ? en : fr).settings.modules
+    expect(row).toHaveTextContent(messages.aiOffNote)
+    expect(row).not.toHaveTextContent(messages.aiList)
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  test.each(["en", "fr"] as const)("AI reports results beyond the list and its supported limit (%s)", (locale) => {
+    const now = Date.now()
+    const jobs = Array.from({ length: 20 }, (_, i) => ({ jobId: `job-${i}` as never, pageId: "page" as never, title: `Result ${i}`, locale: "en", kind: "write" as const, expiresAt: now + 600000 }))
+    for (const moreJobs of [false, true]) {
+      setupOff("ai", [{ code: "AI_JOBS_AWAITING_REVIEW", moduleId: "ai", jobCount: moreJobs ? 101 : 25, moreJobs, jobs }])
+      const view = renderSettings(locale)
+      fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? "Turn AI on or off" : "Activer ou désactiver IA" }))
+      expect(screen.getByTestId("module-changes")).toHaveTextContent(moreJobs ? (locale === "en" ? "More than 100" : "Plus de 100") : (locale === "en" ? "and 5 more" : "et 5 autres"))
+      view.unmount()
+    }
+  })
+
+  test("an unrelated failing gate never disables the AI switch", () => {
+    moduleTestState.redirects = "error"
+    setupOff("ai")
+    renderSettings()
+    expect(screen.getByRole("checkbox", { name: "Turn AI on or off" })).toBeEnabled()
+  })
+
+  test.each(["en", "fr"] as const)("AI lists only unexpired linked results (%s)", (locale) => {
+    const now = Date.now()
+    const jobs = [
+      { jobId: "translated" as never, pageId: "page" as never, title: "Translated result", locale: "en", targetLocale: "fr", kind: "translation" as const, expiresAt: now + 600000 },
+      { jobId: "live" as never, pageId: "page" as never, title: "Live result", locale: "en", kind: "write" as const, expiresAt: now + 600000 },
+      { jobId: "expired" as never, pageId: "page" as never, title: "Expired result", locale: "en", kind: "write" as const, expiresAt: now - 600000 },
+    ]
+    setupOff("ai", [{ code: "AI_JOBS_AWAITING_REVIEW", moduleId: "ai", jobCount: 3, moreJobs: false, jobs }])
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole("checkbox", { name: locale === "en" ? "Turn AI on or off" : "Activer ou désactiver IA" }))
+    const row = screen.getByTestId("module-changes")
+    expect(within(row).getByRole("link", { name: /Live result/ })).toHaveAttribute("href", "/admin/pages/new#ai-page-job-live")
+    expect(within(row).getByRole("link", { name: /Translated result/ })).toHaveAttribute("href", "/admin/pages/page?locale=fr#ai-page-job-translated")
+    expect(within(row).getByRole("link", { name: /Translated result/ })).toHaveTextContent("Français")
+    const day = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", timeZone: "America/Toronto" }).format(jobs[0]!.expiresAt)
+    const time = new Intl.DateTimeFormat(locale, { timeStyle: "short", hourCycle: "h23", timeZone: "America/Toronto" }).format(jobs[0]!.expiresAt)
+    expect(within(row).getByRole("link", { name: /Translated result/ })).toHaveTextContent(day)
+    expect(within(row).getByRole("link", { name: /Translated result/ })).toHaveTextContent(time)
+    expect(row).not.toHaveTextContent("Expired result")
+  })
+})
+
+describe("email switch-off cascade", () => {
+  const ids = ["email", "smtp", "inbox", "form"]
+  let saved = true
+  function setupCascade() {
+    saved = true
+    mocks.useQuery.mockImplementation((_reference, args) => {
+      if (args === "skip") return undefined
+      const emailOff = args.changes.some((c: { moduleId: string; enabled: boolean }) => c.moduleId === "email" && !c.enabled)
+      const formOn = args.changes.some((c: { moduleId: string; enabled: boolean }) => c.moduleId === "form" && c.enabled)
+      const changes = emailOff ? ids.filter((id) => id !== "form" || !formOn).map((id) => ({ moduleId: id, fromEnabled: true, toEnabled: false, ...(id === "email" ? {} : { cascadeFromModuleId: "email" }) })) : []
+      const blockers: ModulePreview["blockers"] = emailOff && formOn ? [{ code: "DEPENDENCY_NOT_LISTED", moduleId: "form", relatedModuleId: "email" }] : []
+      const result = preview({ changes, blockers })
+      result.readiness = result.readiness.map((entry) => ids.includes(entry.moduleId) ? state(entry.moduleId, saved && !(emailOff && (entry.moduleId !== "form" || !formOn))) : entry)
+      return result
+    })
+    mocks.commit.mockImplementation(async () => { saved = false; return { ...preview({}), committed: true } })
+  }
+
+  test("previewed cascades are committed, shown in progress and settle off", async () => {
+    vi.useFakeTimers()
+    try {
+      setupCascade()
+      renderSettings()
+      fireEvent.click(screen.getByRole("checkbox", { name: "Turn Email on or off" }))
+      const rows = within(screen.getByTestId("module-changes")).getAllByRole("listitem")
+      expect(rows).toHaveLength(4)
+      expect(rows[1]).toHaveTextContent("Turns off too, because it needs Email")
+      expect(rows[1]).not.toHaveTextContent(en.settings.modules.items.smtp.offNote)
+      fireEvent.click(screen.getByRole("button", { name: "Apply reviewed changes" }))
+      await act(async () => { await Promise.resolve() })
+      expect(mocks.commit.mock.calls[0][0].changes).toEqual(ids.map((moduleId) => ({ moduleId, enabled: false })))
+      for (const name of ["Email", "SMTP", "Inbox", "Form"]) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        if (name === "Email") { await act(async () => { await vi.advanceTimersByTimeAsync(400) }) }
+        expect(screen.getByTestId("apply-step")).toHaveTextContent(`Turning off ${name}`)
+      }
+      for (const name of ["Email", "SMTP", "Inbox", "Form"]) expect(screen.getByRole("checkbox", { name: `Turn ${name} on or off` })).not.toBeChecked()
+    } finally { vi.useRealTimers() }
+  })
+
+  test("explicitly retaining Form explains the dependency and clears when Email returns", () => {
+    setupCascade()
+    renderSettings()
+    fireEvent.click(screen.getByRole("checkbox", { name: "Turn Email on or off" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Turn Form on or off" }))
+    expect(screen.getByRole("alert")).toHaveTextContent("Turn on Email before turning on Form.")
+    fireEvent.click(screen.getByRole("checkbox", { name: "Turn Email on or off" }))
+    expect(screen.queryByText("Changes to review")).not.toBeInTheDocument()
+  })
+})

@@ -9,7 +9,7 @@ const target = {
   sourcePath: "loc",
   tag: "section",
   sourceHash: "before",
-  sourceClassTokens: ["pt-4"],
+  sourceClassTokens: ["lg:[&&&]:pt-4"],
   editable: true,
   templateWide: false,
   label: "Section",
@@ -36,7 +36,7 @@ test("storage readiness stays outside semantic history and survives source resto
   expect(JSON.stringify(state.past)).not.toContain("sampleStorageScope")
   state = reducer(state, {
     kind: "load",
-    edits: { all: {}, "below-sm": {}, "sm-and-up": {} },
+    edits: { desktop: {}, "mobile": {}, "tablet": {} },
   })
   expect(state.sampleStorageScope).toBe("scope")
   state = reducer(state, { kind: "sourceRestored", targets: [] })
@@ -54,7 +54,7 @@ test("sample and appearance share history; Save rebases hashes and Discard is on
   })
   state = reducer(state, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: "loc",
     axis: "pt",
     edit,
@@ -64,7 +64,7 @@ test("sample and appearance share history; Save rebases hashes and Discard is on
     sourceHash: "after",
     rows: [
       {
-        scope: "all",
+        scope: "desktop",
         path: "loc",
         axis: "pt",
         suffix: "8",
@@ -76,16 +76,16 @@ test("sample and appearance share history; Save rebases hashes and Discard is on
   expect(state.past).toHaveLength(2)
   state = reducer(state, {
     kind: "targets",
-    targets: [{ ...target, sourceHash: "after", sourceClassTokens: ["pt-8"] }],
+    targets: [{ ...target, sourceHash: "after", sourceClassTokens: ["lg:[&&&]:pt-8"] }],
   })
   state = reducer(state, { kind: "undo" })
-  expect(state.edits.all.loc.pt?.suffix).toBe("4")
-  expect(state.edits.all.loc.pt?.target.sourceHash).toBe("after")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("4")
+  expect(state.edits.desktop.loc.pt?.target.sourceHash).toBe("after")
   expect(JSON.stringify(state.past)).not.toContain('"sourceHash"')
   state = reducer(state, { kind: "clearEdits" })
-  expect(state.samples.default["primary.title"]).toBe("one")
+  expect(state.samples.default["primary.title"]).toBeUndefined()
   state = reducer(state, { kind: "undo" })
-  expect(state.edits.all.loc.pt?.suffix).toBe("4")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("4")
 })
 test("typing groups, composition boundary, preset switching and reset have one owner", () => {
   let state = reducer(initialTweakState, {
@@ -113,7 +113,6 @@ test("typing groups, composition boundary, preset switching and reset have one o
   })
   expect(state.past).toHaveLength(2)
   state = reducer(state, { kind: "preset", key: "french" })
-  state = reducer(state, { kind: "resetSamples" })
   expect(state.past).toHaveLength(2)
 })
 test.each(["set", "setMany"] as const)(
@@ -122,12 +121,12 @@ test.each(["set", "setMany"] as const)(
     const set = (
       suffix: string,
       sourceHash = "before",
-      sourceClassTokens = ["pt-4"]
+      sourceClassTokens = ["lg:[&&&]:pt-4"]
     ) =>
       kind === "set"
         ? {
             kind,
-            scope: "all" as const,
+            scope: "desktop" as const,
             path: "loc",
             axis: "pt" as const,
             edit: {
@@ -138,7 +137,7 @@ test.each(["set", "setMany"] as const)(
           }
         : {
             kind,
-            scope: "all" as const,
+            scope: "desktop" as const,
             path: "loc",
             axes: ["pt", "pb"] as const,
             edit: {
@@ -151,66 +150,44 @@ test.each(["set", "setMany"] as const)(
     state = reducer(state, set("12"))
     state = reducer(state, { kind: "undo" })
     const counts = [state.past.length, state.future.length, state.reapplyNonce]
-    state = reducer(state, set("8", "fresh", ["pt-4", "gap-4"]))
+    state = reducer(state, set("8", "fresh", ["lg:[&&&]:pt-4", "gap-4"]))
     expect([
       state.past.length,
       state.future.length,
       state.reapplyNonce,
     ]).toEqual(counts)
-    expect(state.edits.all.loc.pt?.target.sourceHash).toBe("fresh")
-    expect(state.edits.all.loc.pt?.target.sourceClassTokens).toContain("gap-4")
+    expect(state.edits.desktop.loc.pt?.target.sourceHash).toBe("fresh")
+    expect(state.edits.desktop.loc.pt?.target.sourceClassTokens).toContain("gap-4")
     if (kind === "setMany")
-      expect(state.edits.all.loc.pb?.target.sourceHash).toBe("fresh")
+      expect(state.edits.desktop.loc.pb?.target.sourceHash).toBe("fresh")
     state = reducer(state, { kind: "redo" })
-    expect(state.edits.all.loc.pt?.target.sourceHash).toBe("fresh")
+    expect(state.edits.desktop.loc.pt?.target.sourceHash).toBe("fresh")
     state = reducer(state, { kind: "undo" })
-    const changed = reducer(state, set("16", "fresh", ["pt-4", "gap-4"]))
+    const changed = reducer(state, set("16", "fresh", ["lg:[&&&]:pt-4", "gap-4"]))
     expect(changed.past).toHaveLength(state.past.length + 1)
     state = reducer(state, set("8", "", []))
-    expect(state.edits.all.loc).toBeUndefined()
+    expect(state.edits.desktop.loc).toBeUndefined()
   }
 )
 test("existing persisted spacing drafts survive acquisition of stable source paths", () => {
   let state = reducer(initialTweakState, {
     kind: "load",
     edits: {
-      all: {
+      desktop: {
         loc: { pt: { ...edit, target: { ...target, sourcePath: undefined } } },
       },
-      "below-sm": {},
-      "sm-and-up": {},
+      "mobile": {},
+      "tablet": {},
     },
   })
   state = reducer(state, {
     kind: "targets",
     targets: [{ ...target, sourcePath: "jsx.0" }],
   })
-  expect(state.edits.all.loc.pt?.suffix).toBe("8")
-  expect(state.edits.all.loc.pt?.target.sourceHash).toBe("before")
+  expect(state.edits.desktop.loc.pt?.suffix).toBe("8")
+  expect(state.edits.desktop.loc.pt?.target.sourceHash).toBe("before")
 })
 
-test("Reset marker is monotonic state-only and does not travel through sample/appearance history", () => {
-  let state = reducer(initialTweakState, {
-    kind: "sample",
-    path: "primary.eyebrow",
-    value: "Edited",
-    selection: null,
-  })
-  state = reducer(state, { kind: "resetSamples" })
-  expect(state.resetNonce).toBe(1)
-  expect(JSON.stringify(state.past)).not.toContain("resetNonce")
-  for (const action of [
-    { kind: "preset", key: "french" },
-    { kind: "undo" },
-    { kind: "redo" },
-    { kind: "closeGroup" },
-  ] as const) {
-    state = reducer(state, action)
-    expect(state.resetNonce).toBe(1)
-  }
-  state = reducer(state, { kind: "resetSamples" })
-  expect(state.resetNonce).toBe(2)
-})
 test.each(["sourceRestored", "load"] as const)(
   "%s preserves Reset marker outside history",
   (kind) => {
@@ -219,7 +196,7 @@ test.each(["sourceRestored", "load"] as const)(
       kind === "load"
         ? reducer(state, {
             kind,
-            edits: { all: {}, "below-sm": {}, "sm-and-up": {} },
+            edits: { desktop: {}, "mobile": {}, "tablet": {} },
           })
         : reducer(state, { kind, targets: [] })
     expect(next.resetNonce).toBe(7)

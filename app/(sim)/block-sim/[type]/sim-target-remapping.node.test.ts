@@ -78,7 +78,15 @@ async function expectRefusedWithoutWrites(
   originalHash: string
 ) {
   const root = await mkdtemp(join(tmpdir(), "sim-pending-revision-"))
-  const checkpointDir = join(root, ".formulacms/local/visual-tweak-checkpoints/example")
+  await mkdir(join(root, ".formulacms"), { recursive: true })
+  await writeFile(
+    join(root, ".formulacms/place.json"),
+    JSON.stringify({ format: 1, place: "child" })
+  )
+  const checkpointDir = join(
+    root,
+    ".formulacms/local/visual-tweak-checkpoints/example"
+  )
   try {
     await mkdir(dirname(join(root, file)), { recursive: true })
     await mkdir(checkpointDir, { recursive: true })
@@ -114,7 +122,7 @@ async function expectRefusedWithoutWrites(
     await rm(root, { recursive: true, force: true })
   }
 }
-const revisionScopes = ["all", "below-sm", "sm-and-up"] as const
+const revisionScopes = ["desktop", "mobile", "tablet"] as const
 test.each(
   revisionScopes.flatMap((scope) =>
     ["insert", "reorder", "other-class"].map((change) => ({ scope, change }))
@@ -274,7 +282,7 @@ function save(
     status: "applied"
   }> = []
   const operations: ClassTweakOperation[] = []
-  for (const scope of ["all", "below-sm", "sm-and-up"] as const)
+  for (const scope of ["desktop", "mobile", "tablet"] as const)
     for (const [path, axes] of Object.entries(state.edits[scope]))
       for (const [axis, edit] of Object.entries(axes) as [
         ToolbarSpacingAxis,
@@ -332,7 +340,7 @@ function save(
     }),
   }
 }
-test.each(["all", "below-sm", "sm-and-up"] as const)(
+test.each(["desktop", "mobile", "tablet"] as const)(
   "two %s absent-add-Save-undo-remove-redo-restore cycles retain samples, scopes, hashes and source paths",
   (scope) => {
     let source =
@@ -347,7 +355,7 @@ test.each(["all", "below-sm", "sm-and-up"] as const)(
     })
     state = reducer(state, {
       kind: "set",
-      scope: "all",
+      scope: "desktop",
       path: target.loc,
       axis: "gap",
       edit: { suffix: "4", valueRem: 1, target },
@@ -384,7 +392,7 @@ test("external revision disables removal; restoring the exact saved revision rec
   const target = metadata(source)[0]
   let state = reducer(initialTweakState, {
     kind: "set",
-    scope: "all",
+    scope: "desktop",
     path: target.loc,
     axis: "pt",
     edit: { suffix: "8", valueRem: 2, target },
@@ -393,15 +401,15 @@ test("external revision disables removal; restoring the exact saved revision rec
   state = reducer(saved.state, { kind: "undo" })
   const external = saved.source.replace("pt-8", "pt-12")
   state = reducer(state, { kind: "targets", targets: metadata(external) })
-  expect(Object.values(state.edits.all)[0].pt?.disabledReason).toContain(
+  expect(Object.values(state.edits.desktop)[0].pt?.disabledReason).toContain(
     "cannot be matched"
   )
-  expect(Object.values(state.edits.all)[0].pt?.target.sourceHash).toBe(
+  expect(Object.values(state.edits.desktop)[0].pt?.target.sourceHash).toBe(
     hashTweakSource(saved.source)
   )
   state = reducer(state, { kind: "targets", targets: metadata(saved.source) })
-  expect(Object.values(state.edits.all)[0].pt?.disabledReason).toBeUndefined()
-  expect(Object.values(state.edits.all)[0].pt?.remove).toBe(true)
+  expect(Object.values(state.edits.desktop)[0].pt?.disabledReason).toBeUndefined()
+  expect(Object.values(state.edits.desktop)[0].pt?.remove).toBe(true)
 })
 test.each([
   "missing",
@@ -420,7 +428,7 @@ test.each([
     const target = metadata(source)[0]
     const state = reducer(initialTweakState, {
       kind: "set",
-      scope: "all",
+      scope: "desktop",
       path: target.loc,
       axis: "pt",
       edit: { suffix: "8", valueRem: 2, target },
@@ -435,20 +443,20 @@ test.each([
           ...diff,
           ...(invalid === "target" ? { target: "another-loc" } : {}),
           ...(invalid === "tag" ? { tag: "span" } : {}),
-          ...(invalid === "scope" ? { scope: "sm-and-up" as const } : {}),
+          ...(invalid === "scope" ? { scope: "tablet" as const } : {}),
           ...(invalid === "group" ? { group: "spacing:pb" as const } : {}),
-          ...(invalid === "after" ? { after: "bg-surface pt-12" } : {}),
+          ...(invalid === "after" ? { after: "bg-surface lg:[&&&]:pt-12" } : {}),
         }))
       },
       (source) =>
         metadata(source).map((target) =>
           invalid === "snapshot"
-            ? { ...target, sourceClassTokens: ["bg-surface", "pt-12"] }
+            ? { ...target, sourceClassTokens: ["bg-surface", "lg:[&&&]:pt-12"] }
             : target
         )
     )
     const undone = reducer(saved.state, { kind: "undo" })
-    const pending = Object.values(undone.edits.all)[0].pt!
+    const pending = Object.values(undone.edits.desktop)[0].pt!
     expect(pending.remove).toBe(true)
     expect(pending.expected).toBeUndefined()
     expect(pending.disabledReason).toContain("diff evidence")

@@ -15,13 +15,14 @@ import type { Page } from "./page-editor/lib/types"
 const headingDoc = (text: string) =>
   JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => ({ query: vi.fn(async () => []) }),
   useMutation: () =>
     vi.fn(async () => ({ status: "acquired", updatedAt: 101, generation: 1 })),
   useQuery: (reference: unknown) => {
     const name = getFunctionName(reference as never)
+    if (name === "cms/blocks:getArchivedBlockTypes") return []
     if (name === "cms/owner:getOwnerSession")
       return { ownerId: "owner-1", role: "admin" }
     if (name === "cms/settings:getSiteConfig")
@@ -32,7 +33,6 @@ vi.mock("convex/react", () => ({
     if (name === "cms/pages:getPageEditorLock") return { status: "available" }
     return undefined
   },
-  useQuery_experimental: () => ({ status: "success", data: [] }),
   useQueries: (queries: Record<string, unknown>) =>
     Object.keys(queries).length
       ? { checklist: { canPublish: true, blockers: [], warnings: [] } }
@@ -63,6 +63,7 @@ vi.mock("./contributions/history", () => ({
 import { PageEditor } from "./page-editor"
 import * as pageSaveHook from "./page-editor/hooks/use-page-save"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { blockProfile } from "@/test-utils/block-profile"
 
 beforeAll(() => {
@@ -80,7 +81,7 @@ const KEYS =
   "Nous créons des sites rapides et accessibles pour les petites équipes qui veulent posséder."
 
 function renderEditor(locale: "en" | "fr") {
-  const hero = { ...createSampleBlock("hero-agency"), id: "hero-1" }
+  const hero = { ...createSampleBlock("hero"), id: "hero-1" }
   const title = locale === "en" ? "About us" : "À propos"
   return render(
     <PageEditor
@@ -89,7 +90,7 @@ function renderEditor(locale: "en" | "fr") {
         localizedSlugs: {}, pageType: "page", status: "draft",
         createdAt: 100, updatedAt: 100,
         content: { [locale]: { title, heading: headingDoc(title), blocks: [hero] } },
-        tags: [], createdBy: "owner-1",
+        createdBy: "owner-1",
       } as Page}
       requestedLocale={locale}
       hasStaging={false}
@@ -127,10 +128,10 @@ function burst(host: HTMLElement & { editor: Editor }) {
 
 test.each(["en", "fr"] as const)(
   "%s fast typing in a block Description form field renders once per key",
-  blockProfile(["hero-agency"]),
+  blockProfile(["hero"]),
   async (locale) => {
     const view = renderEditor(locale)
-    const blockName = (locale === "fr" ? fr : en).metadata.blocks["hero-agency"].label
+    const blockName = readBlockDefinition("hero")!.labels![locale].label
     const open = await waitFor(() => {
       const button = [...view.container.querySelectorAll("button")].find((b) => b.textContent?.startsWith(blockName))
       expect(button).toBeDefined()
@@ -150,7 +151,7 @@ test.each(["en", "fr"] as const)(
 
 test.each(["en", "fr"] as const)(
   "%s fast typing in the Heading form field renders once per key",
-  blockProfile(["hero-agency"]),
+  blockProfile(["hero"]),
   async (locale) => {
     const view = renderEditor(locale)
     const copy = (locale === "fr" ? fr : en).editor.page

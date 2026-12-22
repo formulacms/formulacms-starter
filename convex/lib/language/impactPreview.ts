@@ -363,12 +363,10 @@ const SECTION_ORDER: readonly ImpactPreviewSection[] = [
 
 function nextSection(
   section: ImpactPreviewSection,
-  redirectsEffective: boolean,
   kind: ImpactPreviewKind
 ): ImpactPreviewSection | null {
   if (section === "locale_prefix_shadowing") return null
-  let index = SECTION_ORDER.indexOf(section) + 1
-  if (SECTION_ORDER[index] === "manual_rules" && !redirectsEffective) index += 1
+  const index = SECTION_ORDER.indexOf(section) + 1
   return (
     SECTION_ORDER[index] ??
     (kind === "reveal" ? "locale_prefix_shadowing" : null)
@@ -531,7 +529,7 @@ export async function stepImpactPreviewInTransaction(
   }
   const following =
     batch.cursor === "section_done"
-      ? nextSection(section, live.redirectsEffective, preview.kind)
+      ? nextSection(section, preview.kind)
       : section
   if (following === null) {
     const expiresAt = now + IMPACT_PREVIEW_TTL_MS
@@ -821,9 +819,7 @@ async function readSectionPage(
             if (await afterItem()) return { kind: "halve" }
           }
           prefixCursor = result.isDone
-            ? live.redirectsEffective
-              ? { page: null, prefixSource: "manual_rules" }
-              : "section_done"
+            ? { page: null, prefixSource: "manual_rules" }
             : { page: result.continueCursor, prefixSource: source }
         } else if (transitionId) {
           const result = await guard(() =>
@@ -852,17 +848,12 @@ async function readSectionPage(
             if (await afterItem()) return { kind: "halve" }
           }
           prefixCursor = result.isDone
-            ? live.redirectsEffective
-              ? { page: null, prefixSource: "manual_rules" }
-              : "section_done"
+            ? { page: null, prefixSource: "manual_rules" }
             : { page: result.continueCursor, prefixSource: source }
         } else {
-          prefixCursor = live.redirectsEffective
-            ? { page: null, prefixSource: "manual_rules" }
-            : "section_done"
+          prefixCursor = { page: null, prefixSource: "manual_rules" }
         }
       } else {
-        if (!live.redirectsEffective) return { kind: "stale" }
         const result = await guard(() =>
           impactPreviewSeam.paginate(
             ctx.db
@@ -1082,7 +1073,7 @@ export async function readLocalePrefixShadow(
     if (exact.length > 0 || descendant.length > 0) return true
   }
 
-  if (!inputs.redirectsEffective) return false
+  // A dormant rule can clash when Redirects returns.
   const [ruleExact, ruleDescendant] = await Promise.all([
     ctx.db
       .query("redirects")

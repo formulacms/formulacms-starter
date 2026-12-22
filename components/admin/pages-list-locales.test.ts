@@ -7,6 +7,7 @@ import {
   pageMatchesStatus,
   rowAddress,
   rowStatus,
+  rowUnavailable,
   siteLocaleOrder,
   titledRowLanguage,
 } from "./pages-list-locales"
@@ -27,6 +28,14 @@ const locale = (
   }) as never
 
 describe("per-language list logic", () => {
+  it("marks only a published language blocked by an ancestor unavailable", () => {
+    const reason = {}
+    const availability = ["en", "fr", "de"].map((locale) => ({ locale, ancestorNotPublic: true }))
+    const page = { locales: [locale("en", "published", reason), locale("fr", "draft", reason), locale("de", "not_translated", reason), locale("es", "published")] }
+    expect(rowUnavailable(page, "en", availability)).toBe(true)
+    for (const language of ["fr", "de", "es", "it"]) expect(rowUnavailable(page, language, availability)).toBe(false)
+    expect(rowStatus(page, "en")).toBe("published")
+  })
   it("orders site languages with the default first", () => {
     expect(siteLocaleOrder(["en", "fr", "de"], "fr")).toEqual([
       "fr",

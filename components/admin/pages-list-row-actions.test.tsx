@@ -64,13 +64,13 @@ test("list Publish shows the specific approved route refusal and no success", as
       kind: "taken",
       path: "/news",
       locale: "en",
-      holder: { pageId: "holder", pageType: "landing-page", title: "News" },
+      holder: { pageId: "holder", pageType: "page", title: "News" },
     })
   )
   const { result } = renderHook(() => usePageRowActions(), { wrapper })
   await act(() => result.current.publish(target))
   expect(mocks.error).toHaveBeenCalledWith(
-    "This page can’t be published: /news is already used by “News” (Landing page). Change the URL identifier, then try again."
+    "This page can’t be published: /news is already used by “News”. Change the URL identifier, then try again."
   )
   expect(mocks.success).not.toHaveBeenCalled()
 })

@@ -41,6 +41,8 @@
     "node_modules",
     "scripts/starter/overlay/**",
     "lib/design-system/__fixtures__/**",
+    // Parked example blocks (A2): kept for restore, never compiled.
+    "parked/**",
 
     // Test files are deliberately NOT excluded wholesale. When they were, the
     // editor opened every `*.test.ts(x)` in an inferred project with no `@/*`

@@ -195,7 +195,7 @@ function reactHookCalls(file: string): string[] {
 }
 
 describe("R1 import and client-island boundaries", () => {
-  it("keeps the eight public client islands free of TipTap, rich-text, and kit-barrel imports", () => {
+  it("keeps the seven public client islands free of TipTap, rich-text, and kit-barrel imports", () => {
     for (const relative of publicClientIslands) {
       const entry = resolve(root, relative)
       expect(existsSync(entry), relative).toBe(true)

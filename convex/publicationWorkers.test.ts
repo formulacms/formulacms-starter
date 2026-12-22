@@ -1,11 +1,9 @@
 /// <reference types="vite/client" />
 
-import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
-import { isActiveContentType } from "./lib/contentTypes"
 import schema from "./schema"
 import {
   PUBLICATION_REVALIDATION_LEASE_MS,
@@ -31,18 +29,6 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-})
-
-const bodyBlock = (id: string, text: string) => ({
-  id,
-  type: "rich-text-body" as const,
-  enabled: true,
-  primary: {
-    body: JSON.stringify({
-      type: "doc",
-      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-    }),
-  },
 })
 
 const firstPublish = (pageId: Id<"pages">, locale = "en") => ({
@@ -81,7 +67,7 @@ async function activeApp() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -151,93 +137,17 @@ async function insertIntent(
 }
 
 describe("F08c required revalidation worker", () => {
-  test("a real withdrawal purges its path, then only same-locale current referrers", { ...blockProfile(["rich-text-body"]), skip: blockProfile(["rich-text-body"]).skip || !isActiveContentType("post") || !isActiveContentType("author") }, async () => {
-    const { t, owner } = await activeApp()
-    const authorId = await owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "ada",
-      title: "Ada",
-      name: "Ada",
-      content: {
-        en: { title: "Ada", blocks: [] },
-        fr: { title: "Ada", blocks: [] },
-      },
-    })
-    const postId = await owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug: "proof",
-      title: "Proof",
-      authorIds: [authorId],
-      content: {
-        en: { title: "Proof", blocks: [bodyBlock("en", "English proof")] },
-        fr: { title: "Preuve", blocks: [bodyBlock("fr", "Preuve")] },
-      },
-    })
-    for (const locale of ["en", "fr"]) {
-      await owner.mutation(
-        api.cms.publication.publishLocale,
-        firstPublish(authorId, locale)
-      )
-      await owner.mutation(
-        api.cms.publication.publishLocale,
-        firstPublish(postId, locale)
-      )
-    }
-    const fetchMock = stubRevalidationTarget()
-    await drain(t)
-    expect((await allIntents(t)).map((intent) => intent.status)).toEqual([
-      "complete",
-      "complete",
-      "complete",
-      "complete",
-    ])
-
-    const author = await localeState(t, authorId, "en")
-    const postEn = await localeState(t, postId, "en")
-    const postFr = await localeState(t, postId, "fr")
-    await owner.mutation(api.cms.publication.withdrawLocale, {
-      pageId: authorId,
-      locale: "en",
-      expectedSnapshotId: author.currentSnapshotId!,
-      expectedPublicGeneration: 1,
-      expectedLifecycleGeneration: 1,
-    })
-    fetchMock.mockClear()
-    await drain(t)
-
-    expect(postedBodies(fetchMock)).toEqual([
-      {
-        paths: author.currentPath ? [author.currentPath, `/en${author.currentPath}`] : [],
-        tags: PAGE_TAGS,
-      },
-      { paths: [postEn.currentPath, `/en${postEn.currentPath}`], tags: [] },
-    ])
-    expect(JSON.stringify(postedBodies(fetchMock))).not.toContain(
-      `/fr${postFr.currentPath}`
-    )
-    const withdraw = (await allIntents(t)).find(
-      (intent) => intent.operationKind === "withdraw"
-    )
-    expect(withdraw).toMatchObject({
-      status: "complete",
-      phase: "complete",
-      attempts: 1,
-    })
-  })
-
   test("descendants come from ancestry references in bounded cursor steps", async () => {
     const { t, owner } = await activeApp()
     const parentId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "parent",
       title: "Parent",
       content: { en: { title: "Parent", blocks: [] } },
     })
     const childId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "child",
       title: "Child",
@@ -303,7 +213,7 @@ describe("F08c required revalidation worker", () => {
   test("a failed POST retries the same step after the delay and a stale lease is reclaimed", async () => {
     const { t, owner } = await activeApp()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "retry",
       title: "Retry",
@@ -410,7 +320,7 @@ describe("F08c required revalidation worker", () => {
   test("publish, withdraw and archive each schedule exactly one immediate drain", async () => {
     const { t, owner } = await activeApp()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "instant",
       title: "Instant",
@@ -447,7 +357,7 @@ describe("F08c required revalidation worker", () => {
   test("two drains claiming at once never share an intent, even after a lease expires", async () => {
     const { t, owner } = await activeApp()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "claims",
       title: "Claims",
@@ -478,41 +388,10 @@ describe("F08c required revalidation worker", () => {
     ).toMatchObject({ status: "running", attempts: 4 })
   })
 
-  test("one throwing intent fails alone; the others still complete", async () => {
-    const { t, owner } = await activeApp()
-    const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
-      status: "draft",
-      slug: "throws",
-      title: "Throws",
-      content: { en: { title: "Throws", blocks: [] } },
-    })
-    const first = await insertIntent(t, pageId, "/throws-a")
-    const second = await insertIntent(t, pageId, "/throws-b")
-    vi.stubEnv("REVALIDATE_SECRET", "f08c-secret")
-    let calls = 0
-    // An out-of-range HTTP status makes the attempt log throw inside the action.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        calls++ === 0
-          ? ({ ok: false, status: 700, text: async () => "" } as unknown as Response)
-          : new Response("{}", { status: 200 })
-      )
-    )
-    await drain(t)
-    const rows = await Promise.all(
-      [first, second].map((id) =>
-        t.run((ctx) => ctx.db.get("pagePublicationRevalidationIntents", id))
-      )
-    )
-    expect(rows.map((r) => r?.status).sort()).toEqual(["complete", "failed"])
-  })
-
   test("an unconfigured target completes the intent without fetching", async () => {
     const { t, owner } = await activeApp()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "quiet",
       title: "Quiet",
@@ -570,12 +449,15 @@ describe("F08c required revalidation worker", () => {
       publicationSource.slice(purgeEnd, sitemapStart)
     const sitemap = publicationSource.slice(sitemapStart)
     const schedulerCalls = publication.match(/scheduler\.run(?:After|At)\(/g)
-    // Publication intents and structural menu changes schedule their existing revalidation workers.
-    expect(schedulerCalls).toHaveLength(2)
-    expect(new Set([...publication.matchAll(/scheduler\.run(?:After|At)\(\s*0,\s*(internal\.[\w.]+)/g)].map((match) => match[1]))).toEqual(new Set([
+    // Two revalidation sites plus the initial and continuation child-move sites.
+    expect(schedulerCalls).toHaveLength(4)
+    const publicationTargets = [...publication.matchAll(/scheduler\.run(?:After|At)\(\s*0,\s*(internal\.[\w.]+)/g)].map((match) => match[1])
+    expect(publicationTargets.sort()).toEqual([
+      "internal.cms.publication.movePublishedDescendants",
+      "internal.cms.publication.movePublishedDescendants",
       "internal.cms.revalidate.drainPublicationRevalidationIntents",
       "internal.cms.revalidate.revalidateMenus",
-    ]))
+    ].sort())
     expect(publication).toContain(
       "internal.cms.revalidate.drainPublicationRevalidationIntents"
     )
@@ -604,7 +486,7 @@ describe("drain loop error handling", () => {
   test("an intent that throws fails alone; the others finish", async () => {
     const { t, owner } = await activeApp()
     const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "throws",
       title: "Throws",

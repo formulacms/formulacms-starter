@@ -1,3 +1,4 @@
+import { readAiValue } from "../../lib/ai/saved-values"
 import { writePostAdmissionAudit } from "../cms/ai"
 import { ConvexError, v, type Infer, type ObjectType } from "convex/values"
 import { internal } from "../_generated/api"
@@ -7,10 +8,10 @@ import type { Doc } from "../_generated/dataModel"
 import { getActor } from "../lib/access/actor"
 import { readOwnerState } from "../lib/access/owner"
 import { requireOperationAccess } from "../lib/access/policy"
-import { requireOwnerAndOptionalModule } from "../lib/modules/state"
+import { readBlockModuleAvailability, requireOwnerAndOptionalModule } from "../lib/modules/state"
 import { requireAiTranslationModule } from "../lib/ai"
 import { enforceAiAuditRateLimit, enforceAiRateLimit } from "../lib/aiRateLimit"
-import { AGENTS, type AgentId } from "../lib/agents/registry"
+import { type AgentId } from "../lib/agents/registry"
 import {
   aiAttemptCountValidator,
   generationEngineValidator,
@@ -312,6 +313,7 @@ const localGenerationPreflightValidator = v.object({
   brandVoice: v.union(v.string(), v.null()),
   assistantInstructions: v.union(v.string(), v.null()),
   archivedBlockTypes: v.optional(v.array(v.string())),
+  blockModuleAvailability: v.optional(v.record(v.string(), v.boolean())),
 })
 
 type LocalGenerationPreflight = {
@@ -323,6 +325,8 @@ type LocalGenerationPreflight = {
   assistantInstructions: string | null
   /** The page planner only: its block list is `pageCreatorBlockTypes` (contentWriterContract) of these. */
   archivedBlockTypes?: string[]
+  /** The page planner only: `readBlockModuleAvailability`, so a block whose module is off is not offered. */
+  blockModuleAvailability?: Record<string, boolean>
 }
 
 export const prepare = internalQuery({
@@ -344,9 +348,8 @@ export const prepare = internalQuery({
         .withIndex("by_agent", (q) => q.eq("agent", task.agent))
         .unique(),
     ])
-    const definition = AGENTS[task.agent]
     // Same source as the Convex jobs (`composeRuntimeAssistant`): the saved
-    // Instructions, or the code default when none was saved. Read without the
+    // Instructions, or empty when none was saved. Read without the
     // provider-readiness check, which only API routes need. Never log them.
     const assistantId = assistantForProfile(task.profile)
     const instructions = assistantId
@@ -359,12 +362,16 @@ export const prepare = internalQuery({
       profile: task.profile,
       phase: task.phase,
       userPromptTemplate: task.usesUserPrompt
-        ? (agentConfig?.userPromptTemplate ??
-          definition.defaultUserPromptTemplate)
+        ? readAiValue(agentConfig?.userPromptTemplate, "")
         : null,
       brandVoice: task.usesBrandVoice ? (settings?.brandVoice ?? null) : null,
       assistantInstructions: instructions || null,
-      ...(kind === "page-generate-outline" ? { archivedBlockTypes: settings?.archivedBlockTypes ?? [] } : {}),
+      ...(kind === "page-generate-outline"
+        ? {
+            archivedBlockTypes: settings?.archivedBlockTypes ?? [],
+            blockModuleAvailability: await readBlockModuleAvailability(ctx),
+          }
+        : {}),
     }
   },
 })

@@ -7,13 +7,14 @@
 // Raw IPs are resolved only from trusted deployment headers and hashed before
 // crossing the Convex boundary; absent trust signs a shared 20-per-hour budget.
 
+import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { headers } from "next/headers"
 import crypto from "node:crypto"
 import { resolveContactClientIp } from "@/lib/forms/client-ip"
 import { fetchMutation } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { CONTACT_UNVERIFIED_ADDRESS, signContactIpHash } from "@/convex/lib/contactIpProof"
-import { CONTACT_FIELDS, contactFormSchema, contactFormIdSchema, contactRefusalText, getContactFormCopy, type ContactRefusal, type ContactValues } from "@/lib/forms/contact"
+import { CONTACT_FIELDS, contactFormSchema, contactFormIdSchema, contactRefusalText, type ContactRefusal, type ContactValues } from "@/lib/forms/contact"
 
 function hashIp(ip: string): string {
   return crypto
@@ -57,7 +58,7 @@ export async function submitContactAction(
     return [name, typeof entry === "string" ? entry : ""]
   })) as ContactValues
   const refuse = (refusal: ContactRefusal): ContactFormState => ({
-    status: "error", ...refusal, values, message: contactRefusalText(refusal, getContactFormCopy(locale)),
+    status: "error", ...refusal, values, message: contactRefusalText(refusal, locale, { ...getPublicMessages(locale).contactForm, submitLabel: "" }),
   })
   const form = contactFormIdSchema.safeParse(formData.get("form"))
   const payload = contactFormSchema.safeParse({

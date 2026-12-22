@@ -1,12 +1,9 @@
+import { readAiValue } from "../../lib/ai/saved-values"
 /** AI1 U1b: owner-started durable jobs. No catalog entry is added here. */
 import { ConvexError, v, type Infer } from "convex/values"
 import type { FunctionReturnType } from "convex/server"
-import {
-  Workpool,
-  vOnCompleteValidator,
-  type WorkId,
-} from "@convex-dev/workpool"
-import { api, components, internal } from "../_generated/api"
+import { vOnCompleteValidator, type WorkId } from "@convex-dev/workpool"
+import { api, internal } from "../_generated/api"
 import {
   query,
   mutation,
@@ -17,8 +14,10 @@ import {
 import type { Doc, Id } from "../_generated/dataModel"
 import schema, { aiPageJobStateValidator, aiJobRepairValidator } from "../schema"
 import {
+  readBlockModuleAvailability,
   requireOwnerAndOptionalModule,
   resolveOptionalModuleGuardState,
+  readModuleState,
 } from "../lib/modules/state"
 import {
   assistantInstructionsForProfile,
@@ -53,7 +52,10 @@ import {
 import {
   assertBlockType,
   buildPageFillGenerationInput,
+  writableRequiredGaps,
   pageCreatorBlockTypes,
+  pageCreatorEstimateGapFields,
+  withinWriterListLevels,
 } from "../lib/agents/contentWriterContract"
 import {
   flattenBlockText,
@@ -70,11 +72,11 @@ import {
   type Block,
 } from "../lib/blocks"
 import { richTextToPlainText } from "../lib/richtext/pmText"
-import { readBlock } from "../lib/blocks/identity"
+import { isBlockModuleAvailable, readBlock } from "../lib/blocks/identity"
 import { readFrozenSnapshotProjection } from "../lib/publishing/snapshots"
 import { assertSnapshotPageDismissAllowed } from "./publication"
 import { pageTypeValidator } from "../lib/pages/types"
-import { blockFieldGaps, blockOutputShape, fieldPath } from "../lib/blocks/requiredFields"
+import { fieldPath } from "../lib/blocks/requiredFields"
 import { contentTypeDefs } from "../lib/contentTypes"
 import { isPrimitiveValueEmpty } from "../lib/blocks/primitives"
 import { collectTranslatableLeaves } from "../../components/admin/page-editor/lib/descriptor-values"
@@ -92,7 +94,17 @@ import { assertOrdinaryLocale } from "../lib/language/state"
 import {
   assertPageJobEligible,
   isPageJobEligibilityRefusal,
+  pageJobOutputContractSupported,
 } from "../lib/ai/pageJobEligibility"
+import {
+  expired,
+  jobListed,
+  lifecycleFor,
+  PAGE_JOB_LIST_LIMIT,
+  pageActive,
+  resultReviewable,
+  unreviewedJobs,
+} from "../lib/ai/pageJobReview"
 import { assertPageTypeTranslatedIn } from "../lib/publishing/translationSwitch"
 import {
   enumerateSegments,
@@ -101,10 +113,18 @@ import {
   type PageTranslationContent,
 } from "../lib/agents/translationWorkflow"
 import {
+  cancelLeaseCheck,
+  endJob,
+  expire,
+  pageJobPool,
+  releasePageJobReservation,
+  stop,
+  unitsFor,
+} from "../lib/ai/pageJobLifecycle"
+import {
   currentMonth,
   pricing,
   reservePageJob,
-  releasePageJobReservation,
   settleAttempt,
 } from "./ai"
 import { inputTokenEstimate, moneyInteger } from "../../lib/ai/price-quote"
@@ -121,10 +141,6 @@ import type {
   ApiModelTuple,
 } from "../../lib/ai/execution-contract"
 
-export const pageJobPool = new Workpool(components.aiPageJobs, {
-  maxParallelism: 6,
-  retryActionsByDefault: false,
-})
 const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000
 /**
  * A local job's runner must call in at least this often (it heartbeats every
@@ -184,11 +200,6 @@ const monthValidator = v.object({
     v.literal("reached")
   ),
 })
-export const unitsFor = (ctx: Ctx, jobId: Id<"aiJobs">) =>
-  ctx.db
-    .query("aiJobUnits")
-    .withIndex("by_jobId_and_index", (q) => q.eq("jobId", jobId))
-    .take(61)
 async function unitHasOpenAttempt(ctx: Ctx, unit: Unit): Promise<boolean> {
   for (const key of unit.attemptKeys) {
     const attempt = await ctx.db
@@ -217,8 +228,8 @@ async function jobIsStillSettling(
       return true
   return false
 }
-export const expired = (job: Job) =>
-  Date.now() >= job.expiresAt || job.state === "expired"
+// cms/aiLocalJobs imports `expired` from here.
+export { expired }
 export const active = (job: Job) =>
   job.state === "running" || job.state === "canceling"
 
@@ -232,8 +243,10 @@ export function apiTupleOf(job: Pick<Job, "tuple">): NonNullable<Job["tuple"]> {
 }
 
 /**
- * Owner and module gate. `requireReady` is the AI module's own readiness, which
- * today means an API connection: a local job needs none, so it passes false.
+ * Owner, AI module on and, unless `requireReady` is false, the AI module's
+ * readiness (today an API connection). For calls that may reach a provider:
+ * Start and Resume. A local job needs no connection, so it passes false. A
+ * translation also needs the Multilingual gate.
  */
 export async function taskGate(
   ctx: Ctx,
@@ -260,8 +273,9 @@ async function requireJobProvider(ctx: Ctx, job: Job): Promise<void> {
     throw new ConvexError("AI_JOB_PROVIDER_UNAVAILABLE")
 }
 /**
- * Owner and AI-module checks only: for calls that reach no provider. An API job
- * also needs the module's readiness (an API connection); a local job does not.
+ * The owner's job, with the AI module on; no API connection needed, local or
+ * API job alike. For calls that reach no provider: Cancel and Dismiss (which
+ * also work while Multilingual is off), and the base of every other gate.
  */
 export async function ownedJobNoTaskGate(
   ctx: Ctx,
@@ -273,9 +287,19 @@ export async function ownedJobNoTaskGate(
   const job = await ctx.db.get("aiJobs", id)
   if (!job || job.authId !== owner.authId)
     throw new ConvexError("AI_JOB_NOT_FOUND")
-  if (!job.localRoute) await requireOwnerAndOptionalModule(ctx, "ai")
   return job
 }
+/**
+ * Review and Accept: `ownedJobNoTaskGate` plus the Multilingual gate for a
+ * translation. No API connection needed, so a done job stays reviewable and
+ * acceptable while the AI key is gone.
+ */
+async function ownedJobForReview(ctx: Ctx, id: Id<"aiJobs">): Promise<Job> {
+  const job = await ownedJobNoTaskGate(ctx, id)
+  if (job.kind === "translation") await requireAiTranslationModule(ctx)
+  return job
+}
+/** `ownedJobNoTaskGate` plus `taskGate`: Resume, which may reach a provider. */
 export async function ownedJob(ctx: Ctx, id: Id<"aiJobs">): Promise<Job> {
   const job = await ownedJobNoTaskGate(ctx, id)
   await taskGate(ctx, job.kind, !job.localRoute)
@@ -350,7 +374,7 @@ export function jobGenerationInput(
         false
       ),
       prompt: renderTemplate(
-        job.userPromptTemplate ?? AGENTS.translation.defaultUserPromptTemplate,
+        readAiValue(job.userPromptTemplate, ""),
         { text: unit.input! }
       ),
     }
@@ -359,7 +383,7 @@ export function jobGenerationInput(
     outputContract: job.outputContract,
     systemTemplate: job.systemPrompt ?? agent.defaultSystemPrompt,
     userTemplate:
-      job.userPromptTemplate ?? agent.defaultUserPromptTemplate,
+      readAiValue(job.userPromptTemplate, ""),
     language: languageName(job.locale),
     blockType: assertBlockType(unit.blockType!),
     pageBrief: job.brief!,
@@ -382,6 +406,22 @@ export function jobGenerationInput(
     },
   })
 }
+/**
+ * True while every outstanding write unit's block type still fits the
+ * writer's list levels. A type edited deeper after Start is never resumed
+ * or prompted (the estimate guard covers API jobs only).
+ */
+export function outstandingUnitsWritable(
+  job: { kind: string },
+  units: readonly { state: string; blockType?: string }[]
+): boolean {
+  if (job.kind !== "write") return true
+  return units.every((unit) => {
+    if (unit.state === "saved" || !unit.blockType) return true
+    const def = readBlockDefinition(unit.blockType)
+    return !def || withinWriterListLevels(def)
+  })
+}
 async function estimateUnits(
   ctx: Ctx,
   job: Parameters<typeof jobGenerationInput>[0] & {
@@ -393,17 +433,16 @@ async function estimateUnits(
   let total = 0
   for (const unit of units) {
     if (unit.state === "saved") continue
+    // Bounded by the writer's own 24-row and list-level limits; a block type
+    // edited deeper than the writer supports is refused, never estimated.
+    const gapFields = job.outputContract === "page-creator"
+      ? pageCreatorEstimateGapFields(readBlockDefinition(assertBlockType(unit.blockType!)))
+      : []
+    if (!gapFields) throw new ConvexError("AI_JOB_INPUT_INVALID")
     const estimateUnit = job.outputContract === "page-creator" ? {
       ...unit,
       repair: { attempt: unit.repair?.attempt ?? 0, gaps: [
-        ...blockOutputShape(readBlockDefinition(assertBlockType(unit.blockType!))).flatMap((field) => {
-          if (!field.writable && field.kind !== "list") return []
-          // Bound every possible concrete required-empty path at the supported
-          // 24-row/two-list-level limit, plus its missing-tag parse gap.
-          const depth = (field.path.match(/\[\]/g) ?? []).length
-          return [field.path, ...Array.from({ length: 24 ** depth }, () => field.path.replace(/\[\]/g, ".23"))]
-            .map((field) => ({ code: "parse_gap" as const, field }))
-        }),
+        ...gapFields.map((field) => ({ code: "parse_gap" as const, field })),
         { code: "parse_gap" as const, field: "output" },
       ] },
     } : unit
@@ -575,7 +614,7 @@ async function readLocalJobConfig(ctx: Ctx, kind: Input["kind"]) {
       settings?.aiRuntime?.assistants?.[assistantId]?.instructions
     ),
     userPromptTemplate:
-      agentConfig?.userPromptTemplate ?? def.defaultUserPromptTemplate,
+      readAiValue(agentConfig?.userPromptTemplate, ""),
     // The system prompt is the registry default (write only); brand voice too.
     systemPrompt: kind === "write" ? def.defaultSystemPrompt : undefined,
     brandVoice:
@@ -610,12 +649,19 @@ async function prepare(
     const archived =
       (await ctx.db.query("siteSettings").first())?.archivedBlockTypes ?? []
     const active: readonly string[] = activeBlockTypes(archived)
-    const offered: readonly string[] = pageCreatorBlockTypes(archived)
+    const availability = await readBlockModuleAvailability(ctx)
+    const offered: readonly string[] = pageCreatorBlockTypes(
+      archived,
+      availability
+    )
     for (const row of input.rows) {
-      assertBlockType(row.blockType)
-      if (!active.includes(row.blockType))
+      const blockType = assertBlockType(row.blockType)
+      if (!active.includes(blockType))
         throw new ConvexError("BLOCK_TYPE_ARCHIVED")
-      if (!offered.includes(row.blockType))
+      // A stale tab may still list a block whose module was turned off.
+      if (!isBlockModuleAvailable(readBlockDefinition(blockType), availability))
+        throw new ConvexError("AI_JOB_BLOCK_MODULE_OFF")
+      if (!offered.includes(blockType))
         throw new ConvexError("AI_JOB_INPUT_INVALID")
       if (!row.purpose.trim() || row.purpose.length > 500)
         throw new ConvexError("AI_JOB_INPUT_INVALID")
@@ -804,7 +850,7 @@ export async function noOtherActive(
   for (const state of ["running", "canceling"] as const) {
     const rows = await ctx.db
       .query("aiJobs")
-      .withIndex("by_authId_and_state", (q) =>
+      .withIndex("by_authId_and_state_and_reviewedAt", (q) =>
         q.eq("authId", authId).eq("state", state)
       )
       .take(2)
@@ -966,10 +1012,6 @@ export async function renewRunnerLease(
     runner: { secretHash: hash, leaseExpiresAt, checkId },
   })
 }
-async function cancelLeaseCheck(ctx: MutationCtx, job: Job): Promise<void> {
-  if (job.runner?.checkId) await ctx.scheduler.cancel(job.runner.checkId)
-}
-
 export async function finish(
   ctx: MutationCtx,
   job: Job,
@@ -994,17 +1036,11 @@ export async function finish(
         draft: translatedDraft(job.sourcePage.draft, suggestion),
       }
   }
-  // A local job has no reservation (undefined returns at once) and no pending
-  // lease check once it ends.
-  await releasePageJobReservation(ctx, job.reservationKey)
-  await cancelLeaseCheck(ctx, job)
-  await ctx.db.patch("aiJobs", job._id, {
+  await endJob(
+    ctx,
+    job,
     state,
-    stopReason: undefined,
-    // The canceled check's id is dropped, so Expire, erasure and Resume never
-    // cancel it a second time.
-    ...(job.runner ? { runner: { ...job.runner, checkId: undefined } } : {}),
-    ...(state === "done"
+    state === "done"
       ? {
           brief: undefined,
           sourcePage: undefined,
@@ -1014,25 +1050,11 @@ export async function finish(
           brandVoice: undefined,
           suggestion,
         }
-      : {}),
-  })
+      : {}
+  )
   if (state === "done")
     for (const unit of units)
       await ctx.db.patch("aiJobUnits", unit._id, { input: undefined })
-}
-export async function stop(
-  ctx: MutationCtx,
-  job: Job,
-  reason: "canceled" | "failed" | "capped"
-): Promise<void> {
-  await ctx.db.patch("aiJobs", job._id, {
-    state: "canceling",
-    stopReason: reason,
-  })
-  // Only an API unit has Workpool work. A canceling local job keeps its lease
-  // check, which ends the job if its runner never releases its units.
-  for (const unit of await unitsFor(ctx, job._id))
-    if (unit.workId) await pageJobPool.cancel(ctx, unit.workId as WorkId)
 }
 export async function advance(ctx: MutationCtx, job: Job): Promise<void> {
   if (expired(job)) return expire(ctx, job)
@@ -1048,6 +1070,8 @@ export async function advance(ctx: MutationCtx, job: Job): Promise<void> {
       await finish(ctx, job, job.stopReason ?? "canceled")
     return
   }
+  // Settle existing results/cancellation above, but never queue another old unit.
+  if (!pageJobOutputContractSupported(job)) return
   try {
     await assertPageJobEligible(ctx, job)
   } catch (error) {
@@ -1099,7 +1123,10 @@ export const resumePageJob = mutation({
   handler: async (ctx, { jobId }): Promise<null> => {
     // A local job resumes through `aiLocalJobs.resumeLocalPageJob`, which
     // brings its own runner secret.
-    if ((await ownedJobNoTaskGate(ctx, jobId)).localRoute)
+    const owned = await ownedJobNoTaskGate(ctx, jobId)
+    if (!pageJobOutputContractSupported(owned))
+      throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
+    if (owned.localRoute)
       throw new ConvexError("AI_JOB_RESUME_LOCAL")
     const job = await ownedJob(ctx, jobId)
     if (
@@ -1160,11 +1187,13 @@ export const resumePageJob = mutation({
  * other failure is thrown.
  */
 export async function jobModulesAvailable(
-  ctx: MutationCtx,
+  ctx: Ctx,
   job: Job,
   api: boolean
 ): Promise<boolean> {
   try {
+    // An emergency stop must not depend on readable AI/provider settings.
+    if (!(await readModuleState(ctx)).enabledModuleIds.has("ai")) return false
     const guard = await resolveOptionalModuleGuardState(ctx, "ai")
     if (!guard.effective) throw new ConvexError("CMS_MODULE_DISABLED")
     if (api && guard.readiness !== "ready")
@@ -1213,6 +1242,7 @@ export const claimUnit = internalMutation({
     const job = await ctx.db.get("aiJobs", jobId),
       unit = await ctx.db.get("aiJobUnits", unitId)
     if (!job || !unit || unit.jobId !== jobId) return null
+    if (!pageJobOutputContractSupported(job)) return null
     // A local job's units are claimed by its runner (`aiLocalJobs`), never here.
     if (job.localRoute) return null
     if (expired(job)) {
@@ -1255,14 +1285,9 @@ export const claimUnit = internalMutation({
 /** Shared API/local repair state transition; never fails a job for content gaps. */
 export function writeUnitResult(unit: Pick<Unit, "repair">, output: Extract<NonNullable<Unit["output"]>, object>, parseGaps: readonly (string | NonNullable<Unit["repair"]>["gaps"][number])[] = []) {
   const def = readBlockDefinition(assertBlockType(output.type))
-  const writable = new Set(blockOutputShape(def).filter((field) => field.writable).map((field) => field.path))
   const gaps: NonNullable<Unit["repair"]>["gaps"] = [
     ...parseGaps.map((gap) => typeof gap === "string" ? { code: "parse_gap" as const, field: gap } : gap),
-    ...blockFieldGaps(def, output).filter((gap) => {
-      if (gap.code !== "required_empty") return false
-      const schemaPath = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
-      return [...writable].some((path) => path === schemaPath || path.startsWith(`${schemaPath}[]`))
-    }).map((gap) => ({ code: "required_empty" as const, field: gap.path })),
+    ...writableRequiredGaps(def, output),
   ]
   const retry = gaps.length > 0 && (unit.repair?.attempt ?? 0) < 1
   return {
@@ -1346,6 +1371,7 @@ export const completeUnit = internalMutation({
       // Use the original admission refusal, even if the target was restored
       // before completion. A live recheck could also relabel provider errors.
       const targetRefused = result.kind === "failed" && (
+        result.errorData === "CMS_MODULE_DISABLED" ||
         result.errorData === "AI_JOB_SOURCE_UNAVAILABLE" ||
         result.errorData === "PAGE_PURGE_IN_PROGRESS" ||
         result.errorData === "LOCALE_NOT_ENABLED"
@@ -1391,34 +1417,6 @@ export const onComplete = internalMutation({
     return null
   },
 })
-export async function expire(ctx: MutationCtx, job: Job): Promise<void> {
-  if (job.state === "expired") return
-  await cancelLeaseCheck(ctx, job)
-  for (const unit of await unitsFor(ctx, job._id)) {
-    if (unit.workId) await pageJobPool.cancel(ctx, unit.workId as WorkId)
-    await ctx.db.patch("aiJobUnits", unit._id, {
-      input: undefined,
-      output: undefined,
-      purpose: undefined,
-      workId: undefined,
-      claimToken: undefined,
-    })
-  }
-  await releasePageJobReservation(ctx, job.reservationKey)
-  await ctx.db.patch("aiJobs", job._id, {
-    state: "expired",
-    brief: undefined,
-    sourcePage: undefined,
-    suggestion: undefined,
-    systemPrompt: undefined,
-    assistantInstructions: undefined,
-    userPromptTemplate: undefined,
-    brandVoice: undefined,
-    stopReason: undefined,
-    // The runner credential ends with the job.
-    runner: undefined,
-  })
-}
 export const expireJob = internalMutation({
   args: { jobId: v.id("aiJobs") },
   returns: v.null(),
@@ -1520,13 +1518,6 @@ function blockTextFields(
     add("Items", def.items, read.items, "items")
   return fields
 }
-const lifecycleFor = async (ctx: Ctx, pageId: Id<"pages">) => {
-  const rows = await ctx.db
-    .query("pagePublicationPageStates")
-    .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
-    .take(2)
-  return rows.length === 1 ? rows[0]! : null
-}
 const readableFieldValidator = v.object({
   label: v.string(),
   text: v.string(),
@@ -1596,25 +1587,19 @@ export const pageJobResult = query({
     ),
   }),
   handler: async (ctx, { jobId }) => {
-    const job = await ownedJob(ctx, jobId)
+    const job = await ownedJobForReview(ctx, jobId)
     if (job.reviewedAt !== undefined) return {
       jobId,
       kind: job.kind,
       pageId: job.pageId,
       title: job.title,
       locale: job.locale,
-      pageAvailable: (await lifecycleFor(ctx, job.pageId))?.lifecycleState === "active",
+      pageAvailable: await pageActive(ctx, job.pageId),
       closed: true,
       sections: [],
     }
-    if (
-      job.state !== "done" ||
-      expired(job) ||
-      (job.kind === "translation" && !job.suggestion)
-    )
-      throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
-    const pageAvailable =
-      (await lifecycleFor(ctx, job.pageId))?.lifecycleState === "active"
+    if (!resultReviewable(job)) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
+    const pageAvailable = await pageActive(ctx, job.pageId)
     if (job.kind === "translation") {
       const suggestion = job.suggestion!
       const sourceState = await ctx.db
@@ -1865,14 +1850,17 @@ export const acceptPageJob = mutation({
     saved: number
     draftGeneration?: number
   }> => {
-    const job = await ownedJob(ctx, jobId)
+    const job = await ownedJobForReview(ctx, jobId)
     if (job.reviewedAt !== undefined) return { pageId: job.pageId, saved: 0 }
     if (expired(job)) {
       await expire(ctx, job)
       throw new ConvexError("AI_JOB_EXPIRED")
     }
     if (job.kind === "translation") return acceptTranslation(ctx, job, chosen)
-    if (job.state !== "done") throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
+    // Pre-contract write jobs cannot certify their stored output against the
+    // current definition. Keep them dismissible without widening acceptance.
+    if (job.state !== "done" || job.outputContract !== "page-creator")
+      throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
     const saved = (await unitsFor(ctx, jobId)).filter(
       (unit) => unit.state === "saved" && typeof unit.output === "object"
     )
@@ -1887,15 +1875,18 @@ export const acceptPageJob = mutation({
       .filter((unit) => chosen.includes(unit.index))
       .sort((a, b) => a.index - b.index)
     const chosenBlocks = chosenUnits.map((unit) => unit.output as Block)
-    const gaps = (job.outputContract === "page-creator" ? chosenUnits : []).flatMap((unit, blockIndex) => {
+    // A module turned off after Start: its block is never saved.
+    const availability = await readBlockModuleAvailability(ctx)
+    if (chosenBlocks.some((block) =>
+      !isBlockModuleAvailable(readBlockDefinition(assertBlockType(block.type)), availability)))
+      throw new ConvexError("AI_JOB_BLOCK_MODULE_OFF")
+    // Acceptance saves a working draft; only Publish requires complete content.
+    const gaps = chosenUnits.flatMap((unit, blockIndex) => {
       const block = unit.output as Block
       const identity = { locale: job.locale, blockIndex, blockType: block.type, blockId: block.id }
       return [
         ...(unit.repair?.gaps ?? []).filter((gap) => gap.code === "list_overflow")
           .map((gap) => ({ ...identity, code: gap.code, path: gap.field, field: fieldPath(job.locale, block, gap.field) })),
-        ...blockFieldGaps(readBlockDefinition(assertBlockType(block.type)), block)
-          .filter((gap) => gap.code !== "placeholder_image")
-          .map((gap) => ({ ...identity, field: fieldPath(job.locale, block, gap.path) })),
       ]
     })
     if (gaps.length) throw new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps })
@@ -2063,6 +2054,12 @@ export const pageJobProgress = query({
       failedIndex: v.optional(v.number()),
       reusedCount: v.number(),
       canResume: v.boolean(),
+      /**
+       * Set when Resume refuses for a reason the owner fixes elsewhere: a
+       * stopped, unexpired API job while the AI module is not ready (Resume's
+       * first refusal, `CMS_MODULE_NOT_READY`). The card shows the fix.
+       */
+      resumeBlockedBy: v.optional(v.literal("ai_not_ready")),
       resumeEstimateMicros: v.number(),
       /** What Dismiss would do to the page now; the same test Dismiss uses. */
       dismissMovesPageToTrash: v.boolean(),
@@ -2075,8 +2072,9 @@ export const pageJobProgress = query({
     })
   ),
   handler: async (ctx) => {
-    // Readiness is an API connection. A local job needs none, so the list
-    // opens for an owner with no key; an API job in the list still needs it.
+    // Owner and AI module on; no API connection needed. Every unreviewed job
+    // is listed, local or API, so a job waiting for review stays visible
+    // while the AI key is gone; only `canResume` needs the module's readiness.
     // While the AI module is off the list is empty, not an error: Convex
     // re-runs open subscriptions in the same transition that turns AI off,
     // before the client learns it (as `aiSettings.status` returns null). The
@@ -2096,47 +2094,34 @@ export const pageJobProgress = query({
     }
     const ready =
       (await resolveOptionalModuleGuardState(ctx, "ai")).readiness === "ready"
-    const jobs = await ctx.db
-      .query("aiJobs")
-      .withIndex("by_authId_and_reviewedAt", (q) =>
-        q.eq("authId", owner.authId).eq("reviewedAt", undefined)
-      )
-      .order("desc")
-      .take(100)
+    const jobs = await unreviewedJobs(ctx, owner.authId, PAGE_JOB_LIST_LIMIT)
     const result = []
     const localeChecks = new Map<string, Promise<unknown>>()
     for (const job of jobs) {
-      // An API job needs a ready AI module; without it the job is hidden, not
-      // an error, so a local job in the same list still shows.
-      if (!job.localRoute && !ready) continue
       // Owner and AI-module refusals already failed above. A translation job
       // whose Multilingual gate is not ready is hidden, not an error.
-      if (job.kind === "translation")
-        try {
-          await requireAiTranslationModule(ctx)
-        } catch (error) {
-          if (
-            error instanceof ConvexError &&
-            error.data === "CMS_MODULE_NOT_READY"
-          )
-            continue
-          throw error
-        }
+      if (!(await jobListed(ctx, job))) continue
       const units = expired(job) ? [] : await unitsFor(ctx, job._id)
       const month = await monthBlock(ctx, job)
       let resumeEstimateMicros = 0,
         canResume = false
+      const stopped =
+        !expired(job) && ["canceled", "failed", "capped"].includes(job.state)
       if (
-        !expired(job) &&
-        ["canceled", "failed", "capped"].includes(job.state) &&
+        stopped &&
         !(await jobIsStillSettling(ctx, units))
       ) {
         try {
           // The list uses the same live-target decision as Resume.
           await assertPageJobEligible(ctx, job, localeChecks)
+          if (!outstandingUnitsWritable(job, units))
+            throw new ConvexError("AI_JOB_INPUT_INVALID")
           // A local job has no provider and no price. Whether this computer
           // may resume it is the caller's check (the local Next server).
           if (!job.localRoute) {
+            // Resume's own gate (`ownedJob`): a ready AI module, then the
+            // job's frozen provider.
+            if (!ready) throw new ConvexError("CMS_MODULE_NOT_READY")
             await requireJobProvider(ctx, job)
             resumeEstimateMicros = await estimateUnits(
               ctx,
@@ -2146,13 +2131,13 @@ export const pageJobProgress = query({
           }
           const others = await ctx.db
             .query("aiJobs")
-            .withIndex("by_authId_and_state", (q) =>
+            .withIndex("by_authId_and_state_and_reviewedAt", (q) =>
               q.eq("authId", owner.authId).eq("state", "running")
             )
             .take(1)
           const canceling = await ctx.db
             .query("aiJobs")
-            .withIndex("by_authId_and_state", (q) =>
+            .withIndex("by_authId_and_state_and_reviewedAt", (q) =>
               q.eq("authId", owner.authId).eq("state", "canceling")
             )
             .take(1)
@@ -2184,6 +2169,10 @@ export const pageJobProgress = query({
           : {}),
         reusedCount: units.filter((unit) => unit.reused).length,
         canResume,
+        // Resume refuses a not-ready AI module first, for an API job only.
+        ...(stopped && !job.localRoute && !ready
+          ? { resumeBlockedBy: "ai_not_ready" as const }
+          : {}),
         resumeEstimateMicros,
         // Follows Dismiss's own order: expired is allowed, then a running or
         // canceling job is refused, then the shared Trash decision.
@@ -2219,13 +2208,13 @@ export async function erasePageJobsForUser(
 ): Promise<boolean> {
   const running = await ctx.db
     .query("aiJobs")
-    .withIndex("by_authId_and_state", (q) =>
+    .withIndex("by_authId_and_state_and_reviewedAt", (q) =>
       q.eq("authId", authId).eq("state", "running")
     )
     .take(2)
   const canceling = await ctx.db
     .query("aiJobs")
-    .withIndex("by_authId_and_state", (q) =>
+    .withIndex("by_authId_and_state_and_reviewedAt", (q) =>
       q.eq("authId", authId).eq("state", "canceling")
     )
     .take(2)

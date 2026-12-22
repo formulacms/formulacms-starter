@@ -62,14 +62,14 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "policy-page",
     title: "Policy page",
@@ -254,7 +254,7 @@ describe("F08 publication policy composition", () => {
       input: {
         pageId,
         locale: "en",
-        pageType: "landing-page",
+        pageType: "page",
         candidateId: result.candidateId,
         candidateDigest: candidate?.digest,
         releaseId: release?._id,

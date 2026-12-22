@@ -75,7 +75,7 @@ async function createPage(
   parentId?: Id<"pages">
 ): Promise<Id<"pages">> {
   return site.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -244,7 +244,7 @@ describe("M05 C5 getPublicLocaleAlternates (P13a, P20)", () => {
         expectedDraftGeneration: state?.draftGeneration ?? 0,
         expectedLifecycleGeneration: 1,
         draft: {
-          pageType: "landing-page",
+          pageType: "page",
           localized: { title: locale === "fr" ? "Accueil" : "Home" },
           blocks: [],
         },

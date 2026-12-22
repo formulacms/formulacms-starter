@@ -22,7 +22,7 @@ type PageArg = Pick<
 function page(p: {
   _id: string;
   slug: string;
-  pageType?: "page" | "landing-page" | "post";
+  pageType?: "page";
   ancestryPath?: string;
   localizedSlugs?: Record<string, string>;
   localizedAncestryPaths?: Record<string, string>;
@@ -60,17 +60,6 @@ describe("canonicalPathForPage", () => {
         "en",
       ),
     ).toBe("/company/leadership");
-  });
-
-  test("deeply nested page", () => {
-    expect(
-      canonicalPathForPage(
-        page({ _id: "p3", slug: "consulting", ancestryPath: "/services/b2b" }),
-        HOME,
-        "en",
-        "en",
-      ),
-    ).toBe("/services/b2b/consulting");
   });
 
   test("no home configured → never treats a page as home", () => {

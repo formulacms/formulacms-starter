@@ -10,14 +10,7 @@ export interface FieldTransition {
   to: "title"
 }
 
-export const FIELD_TRANSITIONS: readonly FieldTransition[] = [
-  {
-    blockType: "faq-simple",
-    fieldPath: "items.question",
-    from: "text",
-    to: "title",
-  },
-]
+export const FIELD_TRANSITIONS: readonly FieldTransition[] = []
 
 export type TransitionRead =
   { kind: "plain"; value: string } | { kind: "title"; value: string }

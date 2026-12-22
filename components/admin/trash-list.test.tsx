@@ -135,7 +135,7 @@ const page = {
   _id: "page-id" as Id<"pages">,
   _creationTime: 1,
   slug: "old-page",
-  pageType: "landing-page",
+  pageType: "page",
   status: "archived",
   content: { en: { title: "Old page", blocks: [] } },
   createdAt: 1,
@@ -271,7 +271,7 @@ describe("TrashList snapshot pages", () => {
           kind: "taken",
           locale,
           path,
-          holder: { pageId: "holder", pageType: "landing-page", title },
+          holder: { pageId: "holder", pageType: "page", title },
         },
       })
       mocks.restoreSnapshot.mockResolvedValue({
@@ -925,7 +925,7 @@ describe("TrashList snapshot pages", () => {
                     path: "/workshops",
                     holder: {
                       pageId: "holder",
-                      pageType: "landing-page",
+                      pageType: "page",
                       title: "Workshops 2026",
                     },
                   },

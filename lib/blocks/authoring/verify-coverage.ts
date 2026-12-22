@@ -10,18 +10,24 @@ import {
   type BlockRendererRegistry,
 } from "@/components/blocks/block-list"
 import { blockDefs, type Block } from "@/convex/lib/blocks"
-import { walkValue } from "@/convex/lib/blocks/walk"
+import { isOptionalField } from "@/convex/lib/blocks/requiredFields"
+import { walkDef, walkValue } from "@/convex/lib/blocks/walk"
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
+import { isPlaceholderImage } from "@/convex/lib/blocks/primitives"
+import { isPlaceholderImageSource } from "@/components/block-kit"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
-import { CONTACT_VISIBLE_COPY_KEYS, resolveContactFormCopy } from "@/lib/forms/contact"
+import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
+import { contactFormPresentation } from "@/lib/forms/contact-presentation"
+import type { ContactFormBlock } from "@/convex/lib/blocks/contactForm"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { CoverageOutcome } from "./coverage-report"
 import {
   COVERAGE_EXCLUSIONS,
   COVERAGE_MIGRATION_PENDING,
-  LEGACY_WHOLE_BLOCK_TYPE,
   type CoverageExclusion,
   fieldCoverageInventory,
   type CoverageDescriptor,
@@ -29,8 +35,10 @@ import {
 import {
   createCoverageFixtures,
   coverageValueAt,
+  requiredHostPaths,
   type CoverageFixture,
 } from "./coverage-fixtures"
+import { EMPTY_LOOKS, emptyLookBlock } from "@/lib/blocks/empty-looks"
 
 const escape = (value: string) =>
   value
@@ -81,12 +89,15 @@ export type CoverageDefect = { path: string; kind?: string; problem: string }
 function inspectCoverageFixture(
   fixture: CoverageFixture,
   descriptor: CoverageDescriptor,
-  render: (block: Block, ctx: BlockRenderContext) => ReactNode
-): { defects: CoverageDefect[]; renderError?: string } {
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode,
+  isolated = false
+): { defects: CoverageDefect[]; renderError?: string; provenPaths?: string[] } {
   // Expected values come from the pure engine definition, never from emitted
   // callbacks. Render the original omitted/empty fixture below unchanged.
-  const effectiveBlock = fixture.block.type === "contact-form"
-    ? { ...fixture.block, primary: { ...(fixture.block.primary as Record<string, unknown>), ...resolveContactFormCopy(fixture.block.primary as Record<string, string>, "en") } }
+  // Form module: its blocks render default contact copy for empty fields.
+  const formBlock = descriptor.requiresModule === "form"
+  const effectiveBlock = formBlock
+    ? { ...fixture.block, primary: { ...(fixture.block.primary as Record<string, unknown>), ...Object.fromEntries(Object.entries(CONTACT_EDITABLE_DEFAULTS.en).map(([key, fallback]) => [key, (fixture.block.primary as Record<string, string>)[key]?.trim() || fallback])) } }
     : fixture.block
   const defects: CoverageDefect[] = []
   const fail = (path: string, problem: string) =>
@@ -109,8 +120,9 @@ function inspectCoverageFixture(
   if (descriptor.items) inspect(descriptor.items, fixture.block.items, "items")
   if (fixture.pageHeading) kinds.set("page.heading", "richText")
   const expected = new Set(fixture.expectedPaths)
-  if (fixture.block.type === "contact-form")
-    for (const key of CONTACT_VISIBLE_COPY_KEYS) expected.add(`primary.${key}`)
+  if (formBlock && !isolated)
+    for (const field of fieldCoverageInventory("contact-form", descriptor))
+      if (field.kind === "text" && field.status !== "unsupported") expected.add(field.path)
   const stamp = ({
     fieldPath,
     kind,
@@ -157,11 +169,21 @@ function inspectCoverageFixture(
       const url = src ? new URL(src, "https://formulacms.invalid") : undefined
       const original =
         url?.pathname === "/_next/image" ? url.searchParams.get("url") : src
-      if (original !== image.url)
+      // A required image that is still the placeholder shows the grey box.
+      if (
+        isPlaceholderImage(image)
+          ? !isPlaceholderImageSource(original)
+          : original !== image.url
+      )
         fail(
           path,
           `image host/value association disagrees with descriptor source URL`
         )
+    } else if (kind === "icon") {
+      // The host draws the stored system icon (an svg), or nothing while empty.
+      const drawn = html.includes("<svg")
+      if (drawn !== (typeof value === "string" && value.trim().length > 0))
+        fail(path, `icon host/value association disagrees with descriptor value`)
     } else {
       const text =
         kind === "richText" ? richTextToPlainText(String(value)) : String(value)
@@ -217,7 +239,37 @@ function inspectCoverageFixture(
       renderError: error instanceof Error ? error.message : String(error),
     }
   }
-  return { defects }
+  return { defects, provenPaths: [...expected].filter((path) => seen.has(path) && !defects.some((defect) => defect.path === path)) }
+}
+
+/** Prove conditional slots using the same host/value stamping as block coverage. */
+export function inspectConditionalContactCoverage(
+  fixture: CoverageFixture,
+  presentation: typeof contactFormPresentation = contactFormPresentation
+): { defects: CoverageDefect[]; proofs: { path: string; reason: string }[] } {
+  const defects: CoverageDefect[] = []
+  const proofs: { path: string; reason: string }[] = []
+  for (const { path } of blockDefs["contact-form"].coverage) {
+    const key = path.slice("primary.".length) as keyof ReturnType<typeof contactFormPresentation>["slots"]
+    const authored = coverageValueAt(fixture.block, path)
+    let copyMatches = false
+    const result = inspectCoverageFixture(
+      { ...fixture, expectedPaths: [path] },
+      blockDefs["contact-form"],
+      (block, ctx) => {
+        const view = presentation(block as ContactFormBlock, ctx)
+        copyMatches = typeof authored === "string" && authored.trim().length > 0 && (key === "submitLabel" ? view.copy.submitLabel : view.thankYouMessage) === authored
+        return view.slots[key]
+      },
+      true
+    )
+    defects.push(...result.defects)
+    if (result.renderError) defects.push({ path, kind: "text", problem: `slot render threw: ${result.renderError}` })
+    if (!copyMatches) defects.push({ path, kind: "text", problem: "authored value did not reach presentation copy" })
+    if (copyMatches && !result.renderError && !result.defects.length && result.provenPaths?.includes(path))
+      proofs.push({ path, reason: "shown only after an action; coverage proves the binding" })
+  }
+  return { defects, proofs }
 }
 
 /** Checks emitted native hosts as well as callback execution. A helper import,
@@ -238,8 +290,99 @@ export function verifyCoverageFixture(
   ].map((failure) => `${fixture.block.type}/${fixture.id}: ${failure}`)
 }
 
+/**
+ * The editor preview keeps every `expected` host: the render runs in preview
+ * mode with the editor's interception and fails when it throws, when an
+ * expected host is missing, or when an empty slot is not marked as one.
+ * Presence only: the public pass checks values.
+ */
+export function verifyPreviewHosts(
+  label: string,
+  block: CoverageFixture["block"],
+  expected: { hosts: readonly string[]; slots?: readonly string[] },
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode
+): string[] {
+  const seen = new Map<string, boolean>()
+  const record = (field: {
+    fieldPath: string
+    rendered: ReactNode
+    emptyRequired?: boolean
+  }) => {
+    seen.set(canonical(field.fieldPath), field.emptyRequired === true)
+    return field.rendered
+  }
+  try {
+    renderToStaticMarkup(
+      render(structuredClone(block) as Block, {
+        locale: "en",
+        defaultLocale: "en",
+        pagePaths: {},
+        isPreview: true,
+        previewField: record,
+        previewRichText: record,
+      })
+    )
+  } catch (error) {
+    return [
+      `${label}: render threw in the editor preview: ${error instanceof Error ? error.message : String(error)}`,
+    ]
+  }
+  return [
+    ...expected.hosts
+      .filter((path) => !seen.has(path))
+      .map((path) => `${label}: ${path}: required field host missing in the editor preview`),
+    ...(expected.slots ?? [])
+      .filter((path) => seen.get(path) !== true)
+      .map((path) => `${label}: ${path}: empty required field keeps no marked slot in the editor preview`),
+  ]
+}
+
+/**
+ * Both empty looks of a block (lib/blocks/empty-looks) render on the public
+ * page and in the editor preview, and the preview keeps every required field's
+ * host. Presence only: whether the look is good is the designer's call.
+ */
+export function verifyEmptyLooks(
+  type: string,
+  descriptor: CoverageDescriptor,
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode
+): string[] {
+  // Validate old metadata for round-trip integrity only. No host or sample is exempted.
+  const approvals = descriptor.emptyLookApproved ?? []
+  const optional = new Set<string>()
+  for (const [path, root] of Object.entries({ primary: descriptor.primary, ...(descriptor.items ? { items: descriptor.items } : {}) }))
+    walkDef(root, (node) => { if (isOptionalField(node.def)) optional.add(node.path) }, { path })
+  const invalid = approvals.filter((path) => !optional.has(path))
+  if (invalid.length) return invalid.map((path) => `empty look ${type}: ${path}: approved-empty path must be an optional field`)
+  return EMPTY_LOOKS.flatMap((look) => {
+    const label = `empty look ${type}/${look}`
+    let block: Block
+    try {
+      block = emptyLookBlock(type, look)
+      renderToStaticMarkup(
+        render(structuredClone(block), {
+          locale: "en",
+          defaultLocale: "en",
+          pagePaths: {},
+        })
+      )
+    } catch (error) {
+      return [
+        `${label}: render threw: ${error instanceof Error ? error.message : String(error)}`,
+      ]
+    }
+    const coverageBlock = block as unknown as CoverageFixture["block"]
+    return verifyPreviewHosts(
+      label,
+      coverageBlock,
+      { hosts: requiredHostPaths(type, descriptor, coverageBlock) },
+      render
+    )
+  })
+}
+
 /** Render one block through the public BlockList, as a page renders it. */
-function renderInBlockList(
+export function renderInBlockList(
   catalog: BlockPresentationCatalog,
   registry?: BlockRendererRegistry
 ) {
@@ -298,6 +441,15 @@ export async function verifyFieldCoverage(
             `field coverage presentation ${presentation.id}: ${failure}`
         )
       )
+      if (fixture.previewPaths?.length)
+        failures.push(
+          ...verifyPreviewHosts(
+            `field coverage presentation ${presentation.id}: ${fixture.block.type}/${fixture.id}`,
+            recorded,
+            { hosts: fixture.previewPaths, slots: fixture.previewPaths },
+            renderInBlockList(catalog, options.registry)
+          )
+        )
     }
   return failures
 }
@@ -315,20 +467,20 @@ export function checkPresentationCoverage(
   const whole = exclusions.find(
     (exclusion) => exclusion.type === entry.type && exclusion.path === "*"
   )
-  if (whole && entry.type !== LEGACY_WHOLE_BLOCK_TYPE)
+  if (whole)
     return {
       ...entry,
       outcome: "failed",
       defects: [
         {
           path: "*",
-          problem: `only the legacy ${LEGACY_WHOLE_BLOCK_TYPE} block may skip field coverage as a whole`,
+          problem: "no block may skip field coverage as a whole",
         },
       ],
     }
-  if (whole) return { ...entry, outcome: "legacy", reason: whole.reason }
   let inspected: ReturnType<typeof inspectCoverageFixture>
   let fields: number
+  let labProofs: { path: string; reason: string }[] = []
   try {
     if (!descriptor)
       throw new Error(`No block descriptor is registered for ${entry.type}.`)
@@ -350,6 +502,11 @@ export function checkPresentationCoverage(
       descriptor,
       render
     )
+    if (entry.type === "contact-form" && entry.presentation === "default") {
+      const conditional = inspectConditionalContactCoverage(filled)
+      inspected.defects.push(...conditional.defects)
+      labProofs = conditional.proofs
+    }
   } catch (error) {
     return {
       ...entry,
@@ -361,7 +518,7 @@ export function checkPresentationCoverage(
     return { ...entry, outcome: "unverified", error: inspected.renderError }
   return inspected.defects.length
     ? { ...entry, outcome: "failed", defects: inspected.defects }
-    : { ...entry, outcome: "passed", fields }
+    : { ...entry, outcome: "passed", fields, labProofs }
 }
 
 /** Every installed, active presentation of the registered catalog. */

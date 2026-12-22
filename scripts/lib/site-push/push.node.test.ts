@@ -1,0 +1,265 @@
+import nextEnv from "@next/env"
+import { main as pushMain } from "../../site-push"
+import * as pushModule from "./push"
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { buildPushPages } from "../../site-push-build"
+import { pushSite, pushBuildEnvironment, hasEarlierPush } from "./push"
+import { PushStore, RESTORE_PENDING, type PushRecord } from "./store"
+import { type CommandRunner, type CommandOptions } from "./process"
+
+vi.mock("@next/env", () => ({ default: {
+  initialEnv: { LOCAL_ORIGIN: "http://localhost:4000", SHELL_OVERRIDE: "shell" },
+  loadEnvConfig: vi.fn(),
+} }))
+
+let fixture: string
+let root: string
+let home: string
+let calls: { command: string; args: string[]; options: CommandOptions }[]
+let lines: string[]
+const backend = { deploymentName: "test-site", url: "https://test-site.convex.cloud" }
+const sha = "b".repeat(40)
+const previousSha = "a".repeat(40)
+let fail: string | undefined
+let dirty: boolean
+let identityUrl: string
+const runner: CommandRunner = async (command, args, options) => {
+  calls.push({ command, args, options })
+  const step = args.join(" ")
+  if (fail && step.startsWith(fail)) {
+    if (args.includes("export")) await writeFile(args[args.indexOf("--path") + 1], "partial fixture", { mode: 0o600 })
+    return { code: 1, stdout: "fixture secret: never replayed" }
+  }
+  if (command === "git") return { code: 0, stdout: args[0] === "status" ? (dirty ? " M fixture.ts" : "") : sha }
+  if (step.startsWith("exec convex function-spec")) return { code: 0, stdout: JSON.stringify({ url: identityUrl, functions: [] }) }
+  if (step.startsWith("exec convex export")) {
+    await writeFile(args[args.indexOf("--path") + 1], "fixture backup", { mode: 0o600 })
+  }
+  return { code: 0, stdout: command === "vercel" ? "https://fixture.vercel.app\n" : "" }
+}
+const storeFor = () => PushStore.create({ root, home, backend, vercelProjectId: "prj_fixture" })
+const push = (env: Partial<NodeJS.ProcessEnv> = {}) => pushSite({ root, home, env: { NODE_ENV: "test", ...env }, runner, print: (line) => lines.push(line) })
+const seed = async (kind: PushRecord["kind"] = "push", steps: PushRecord["steps"] = { backend: "passed", pages: "passed" }) => {
+  const store = await storeFor()
+  return store.append({
+    kind, utcTime: "2026-12-04T19:00:00.000Z", commitSha: previousSha, backend,
+    vercelProjectId: "prj_fixture", backupPath: store.newBackupPath(), deploymentUrl: "https://previous.vercel.app", steps,
+  })
+}
+
+beforeEach(async () => {
+  fixture = await realpath(await mkdtemp(join(homedir(), ".formulacms-push-run-test-")))
+  root = join(fixture, "app")
+  home = join(fixture, "home")
+  await mkdir(join(root, ".formulacms"), { recursive: true })
+  await mkdir(join(root, ".vercel"))
+  await mkdir(join(root, "convex/_generated"), { recursive: true })
+  await mkdir(home)
+  await writeFile(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "child" }))
+  await writeFile(join(root, ".vercel/project.json"), JSON.stringify({ projectId: "prj_fixture", orgId: "org_fixture" }))
+  for (const name of ["api.js", "api.d.ts", "server.js", "dataModel.d.ts"]) {
+    await writeFile(join(root, "convex/_generated", name), "// fixture")
+  }
+  calls = []; lines = []; fail = undefined; dirty = false; identityUrl = backend.url
+})
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(fixture, { recursive: true, force: true }) })
+
+describe("site:push", () => {
+  test("runs checks, backs up, builds/pushes the backend, deploys prebuilt pages and records the result", async () => {
+    await seed()
+    const result = await push()
+    expect(calls.filter((call) => call.command !== "git").map((call) => [call.command, ...call.args])).toEqual([
+      ["pnpm", "typecheck"],
+      ["pnpm", "check:factories"],
+      ["vercel", "pull", "--yes", "--environment=production"],
+      ["pnpm", "exec", "convex", "function-spec", "--prod"],
+      ["pnpm", "exec", "convex", "export", "--prod", "--include-file-storage", "--path", result.backupPath],
+      ["pnpm", "deploy:backend", "-y", "--cmd", "pnpm exec tsx scripts/site-push-build.ts", "--cmd-url-env-var-name", "NEXT_PUBLIC_CONVEX_URL"],
+      ["vercel", "deploy", "--prebuilt", "--prod"],
+    ])
+    expect(calls.find((call) => call.args[0] === "deploy:backend")?.options.env).toMatchObject({
+      FORMULACMS_PUSH_BUILD: "strict", FORMULACMS_PUSH_BACKEND_URL: backend.url,
+    })
+    expect(calls.find((call) => call.args.includes("export"))?.options.privateFiles).toBe(true)
+    expect(calls.filter((call) => call.args[0] !== "deploy:backend").every((call) => call.options.env.FORMULACMS_PUSH_BUILD === "")).toBe(true)
+    expect(result).toMatchObject({ number: 2, kind: "push", commitSha: sha, backend, vercelProjectId: "prj_fixture", deploymentUrl: "https://fixture.vercel.app", steps: { checks: "passed", backup: "passed", backend: "passed", pages: "passed" } })
+    expect((await (await storeFor()).readRecords()).at(-1)).toEqual(result)
+    expect(lines.join("\n")).toContain(`${result.backupPath} (14 bytes)`)
+    expect(lines.join("\n")).not.toContain("fixture backup")
+  })
+
+  test("a failed production settings pull refuses before backup or backend changes", async () => {
+    fail = "pull --yes"
+    await expect(push()).rejects.toThrow("Vercel settings failed (exit 1).")
+    expect(calls.filter((c) => c.command !== "git").map((c) => c.args[0])).toEqual(["typecheck", "check:factories", "pull"])
+    expect(calls.at(-1)?.options.privateFiles).toBe(true)
+    const store = await storeFor()
+    expect(await store.readRecords()).toEqual([])
+    expect(await readdir(store.backupsPath)).toEqual([])
+  })
+
+  test("first push turns strict OFF even if the caller set it, subsequent pushes turn it on", async () => {
+    await push({ FORMULACMS_PUSH_BUILD: "strict" })
+    expect(calls.find((c) => c.args[0] === "deploy:backend")?.options.env.FORMULACMS_PUSH_BUILD).toBe("")
+    calls = []
+    await push()
+    expect(calls.find((c) => c.args[0] === "deploy:backend")?.options.env.FORMULACMS_PUSH_BUILD).toBe("strict")
+    expect(pushBuildEnvironment({ NODE_ENV: "test", FORMULACMS_PUSH_BUILD: "strict" }, false, backend.url).FORMULACMS_PUSH_BUILD).toBe("")
+  })
+
+  test("a backup record or failed backend push does not count as an earlier push", async () => {
+    const backup = await seed("backup")
+    const failed = { ...backup, kind: "push" as const, steps: { backend: "failed" as const } }
+    expect(hasEarlierPush([backup, failed])).toBe(false)
+    await push()
+    expect(calls.find((c) => c.args[0] === "deploy:backend")?.options.env.FORMULACMS_PUSH_BUILD).toBe("")
+  })
+
+  test.each([
+    { CONVEX_DEPLOY_KEY: "prod:test-site|fixture" },
+    { CONVEX_SELF_HOSTED_URL: "http://127.0.0.1:3910", CONVEX_SELF_HOSTED_ADMIN_KEY: "fixture" },
+  ])("uses no --prod flag when environment settings choose the backend", async (env) => {
+    await push(env)
+    const backendCalls = calls.filter((c) => c.args.includes("convex") || c.args[0] === "deploy:backend")
+    expect(backendCalls).toHaveLength(3)
+    expect(backendCalls.every((c) => !c.args.includes("--prod") && !c.args.some((arg) => arg.includes("|fixture")))).toBe(true)
+  })
+
+  test("refuses a dirty tree before checks, backup or deployment", async () => {
+    dirty = true
+    await expect(push()).rejects.toThrow("uncommitted changes")
+    expect(calls.every((c) => c.command === "git")).toBe(true)
+  })
+
+  test("refuses missing project configuration or generated bindings", async () => {
+    await rm(join(root, ".vercel/project.json"))
+    await expect(push()).rejects.toThrow("Vercel project is missing")
+    await writeFile(join(root, ".vercel/project.json"), '{"projectId":"prj_fixture"}')
+    await rm(join(root, "convex/_generated"), { recursive: true })
+    await expect(push()).rejects.toThrow("bindings")
+    expect(calls.every((c) => c.command === "git")).toBe(true)
+  })
+
+  test("refuses mismatched Vercel environment settings before checks", async () => {
+    await expect(push({ VERCEL_PROJECT_ID: "prj_other" })).rejects.toThrow("does not match")
+    await expect(push({ VERCEL_ORG_ID: "org_other" })).rejects.toThrow("does not match")
+    expect(calls.every((c) => c.command === "git")).toBe(true)
+  })
+
+  test("refuses a reported URL that does not match the deploy key before export", async () => {
+    identityUrl = "https://other.convex.cloud"
+    await expect(push({ CONVEX_DEPLOY_KEY: "prod:test-site|fixture" })).rejects.toThrow("do not match")
+    expect(calls.some((c) => c.args.includes("export"))).toBe(false)
+  })
+
+  test("refuses a record target mismatch and an unfinished restore before export", async () => {
+    const store = await storeFor()
+    const existing = await seed()
+    await writeFile(store.recordsPath, JSON.stringify({ ...existing, vercelProjectId: "prj_other" }) + "\n")
+    await expect(push()).rejects.toThrow("does not match the push record")
+    await writeFile(store.markerPath, "{}", { mode: 0o600 })
+    await expect(push()).rejects.toThrow(RESTORE_PENDING)
+    expect(calls.some((c) => c.args.includes("export"))).toBe(false)
+  })
+
+  test("the source repository cannot run the command", async () => {
+    await writeFile(join(root, ".formulacms/place.json"), '{"format":1,"place":"mother"}')
+    await expect(push()).rejects.toThrow("never the source repository")
+    expect(calls).toEqual([])
+  })
+
+  test.each(["typecheck", "check:factories", "exec convex export", "deploy:backend"])(
+    "stops after a failed %s, without deploying pages", async (step) => {
+      fail = step
+      await expect(push()).rejects.toThrow("failed")
+      expect(calls.some((c) => c.command === "vercel" && c.args[0] !== "pull")).toBe(false)
+      expect(lines.join("\n")).not.toContain("fixture secret")
+      expect(lines.join("\n")).not.toContain("re-push the previous")
+      const records = await (await storeFor()).readRecords()
+      expect(records).toHaveLength(step === "deploy:backend" ? 1 : 0)
+      if (step === "deploy:backend") expect(records[0].steps.backend).toBe("failed")
+      if (step === "exec convex export") expect(await readdir((await storeFor()).backupsPath)).toEqual([])
+    }
+  )
+
+  test("a page deployment failure records the backup and tells the owner to fix forward", async () => {
+    await seed()
+    fail = "deploy --prebuilt"
+    await expect(push()).rejects.toThrow("Page deployment failed")
+    const latest = (await (await storeFor()).readRecords()).at(-1)
+    expect(latest?.steps).toMatchObject({ backend: "passed", pages: "failed" })
+    expect(lines.join("\n")).toContain(`Fix and push again, or re-push the previous commit ${previousSha}`)
+    expect(lines.join("\n")).not.toMatch(/restore/i)
+    expect(await readFile(latest!.backupPath, "utf8")).toBe("fixture backup")
+  })
+
+  test("a first-push page failure never invents an earlier commit", async () => {
+    fail = "deploy --prebuilt"
+    await expect(push()).rejects.toThrow("Page deployment failed")
+    expect(lines.join("\n")).toContain("Fix and push again. There is no earlier recorded push.")
+    expect(lines.join("\n")).not.toContain("previous commit")
+  })
+})
+
+describe("the build wrapper", () => {
+  test("the CLI parent passes pre-dotenv shell provenance through Convex to its page-build child", async () => {
+    await writeFile(join(root, ".env.local"), "LOCAL_ORIGIN=http://localhost:3000\nNEXT_PUBLIC_SITE_URL=$LOCAL_ORIGIN\nSHELL_OVERRIDE=file\n")
+    await writeFile(join(root, ".vercel/.env.production.local"), "NEXT_PUBLIC_SITE_URL=https://site.example\n")
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    vi.spyOn(nextEnv, "loadEnvConfig").mockImplementation(() => {
+      vi.stubEnv("LOCAL_ORIGIN", "http://localhost:4000")
+      vi.stubEnv("NEXT_PUBLIC_SITE_URL", "http://localhost:4000")
+      vi.stubEnv("SHELL_OVERRIDE", "shell")
+      return { combinedEnv: process.env, parsedEnv: {}, loadedEnvFiles: [] }
+    })
+    const actualPush = pushModule.pushSite
+    vi.spyOn(pushModule, "pushSite").mockImplementation((options) => actualPush({ ...options, home, runner, print: () => {} }))
+    await pushMain([])
+    const childEnv = calls.find((call) => call.args[0] === "deploy:backend")!.options.env
+    expect(JSON.parse(childEnv.FORMULACMS_PUSH_SHELL_KEYS!)).toEqual(["LOCAL_ORIGIN", "SHELL_OVERRIDE"])
+    const buildRunner = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: "" }))
+    // Convex injects --cmd-url-env-var-name after inheriting the parent env.
+    await buildPushPages(root, { ...childEnv, NEXT_PUBLIC_CONVEX_URL: backend.url }, buildRunner)
+    expect(buildRunner.mock.calls[0][2].env).not.toHaveProperty("NEXT_PUBLIC_SITE_URL")
+    expect(buildRunner.mock.calls[0][2].env).toMatchObject({ LOCAL_ORIGIN: "http://localhost:4000", SHELL_OVERRIDE: "shell" })
+  })
+
+  test("drops file-sourced development dotenv values for pages, preserves shell overrides and pins target and strict mode", async () => {
+    await writeFile(join(root, ".env.local"), 'NEXT_PUBLIC_SITE_URL="http://localhost:3000"\nNEXT_PUBLIC_CONVEX_URL=https://dev.convex.cloud\nFORMULACMS_PUSH_BUILD=strict\n')
+    await writeFile(join(root, ".env"), 'SHARED_DEV_VALUE=development\nSHELL_OVERRIDE=development\n')
+    const env = {
+      NODE_ENV: "test" as const, NEXT_PUBLIC_SITE_URL: "http://localhost:3000", SHARED_DEV_VALUE: "development",
+      SHELL_OVERRIDE: "production", FORMULACMS_PUSH_SHELL_KEYS: JSON.stringify(["SHELL_OVERRIDE"]), NEXT_PUBLIC_CONVEX_URL: backend.url,
+      FORMULACMS_PUSH_BACKEND_URL: backend.url, FORMULACMS_PUSH_BUILD: "strict",
+    }
+    const buildRunner = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: "" }))
+    await buildPushPages(root, env, buildRunner)
+    const childEnv = buildRunner.mock.calls[0][2].env
+    expect(childEnv.NEXT_PUBLIC_SITE_URL).toBe("")
+    expect(childEnv.SHARED_DEV_VALUE).toBe("")
+    expect(childEnv).toMatchObject({ NEXT_PUBLIC_CONVEX_URL: backend.url, SHELL_OVERRIDE: "production", FORMULACMS_PUSH_BUILD: "strict" })
+    expect(env.NEXT_PUBLIC_SITE_URL).toBe("http://localhost:3000")
+  })
+
+  test("checks the injected URL before starting the only Vercel build", async () => {
+    const env = { NODE_ENV: "test" as const, NEXT_PUBLIC_CONVEX_URL: backend.url, FORMULACMS_PUSH_BACKEND_URL: backend.url, FORMULACMS_PUSH_BUILD: "strict" }
+    const buildRunner = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: "" }))
+    await buildPushPages(root, env, buildRunner)
+    expect(buildRunner.mock.calls.map(([command, args]) => [command, ...args])).toEqual([
+      ["vercel", "build", "--prod", "--yes"], ["git", "status", "--porcelain", "--untracked-files=all"],
+    ])
+    buildRunner.mockClear()
+    await expect(buildPushPages(root, { ...env, NEXT_PUBLIC_CONVEX_URL: "https://other.convex.cloud" }, buildRunner)).rejects.toThrow("not pushed")
+    expect(buildRunner).not.toHaveBeenCalled()
+  })
+
+  test("refuses backend push when the build leaves uncommitted source changes", async () => {
+    const env = { NODE_ENV: "test" as const, NEXT_PUBLIC_CONVEX_URL: backend.url, FORMULACMS_PUSH_BACKEND_URL: backend.url }
+    const buildRunner: CommandRunner = async (command) => ({ code: 0, stdout: command === "git" ? " M generated.ts" : "" })
+    await expect(buildPushPages(root, env, buildRunner)).rejects.toThrow("build changed")
+  })
+
+})

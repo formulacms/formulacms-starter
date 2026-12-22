@@ -1,8 +1,10 @@
+import { blockModulePaths, readListSource } from "../../site/list-source"
+import { undefinedRendererNames } from "./style-values"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import {
   resolvePageOutline,
-  BLOCK_OUTLINE_DESCRIPTORS,
+  deriveOutlineDescriptor,
   validateOutlineDescriptor,
 } from "@/lib/blocks/page-outline"
 import { readFileSync } from "node:fs"
@@ -45,7 +47,7 @@ import {
 import {
   loadReferenceContractFile,
   referenceContractKey,
-  REFERENCE_CONTRACT_PATH,
+  referenceContractPath,
   REFERENCE_VARIANTS,
 } from "@/lib/blocks/authoring/reference-contract"
 import {
@@ -62,10 +64,17 @@ import {
   lintRendererSourceTextWithHeadingResolver,
   type RendererSourceLintResult,
 } from "./renderer-source-lint"
-import { toPascal } from "./naming"
+import { rendererComponentName } from "./naming"
 import { validateRendererBindings } from "./renderer-binding-rule"
-import { verifyFieldCoverage } from "./verify-coverage"
+import {
+  renderInBlockList,
+  verifyEmptyLooks,
+  verifyFieldCoverage,
+} from "./verify-coverage"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
+import { readManifestSync } from "./registration"
+import { blockTypeToSpec, primitiveToAdmissionSpec } from "./despec"
+import { admitBlockSpec, assertOpenerTitleContract, sampleFieldGaps } from "./factory-policy"
 import { COVERAGE_MIGRATION_PENDING } from "./field-coverage"
 export { lintRendererSourceText } from "./renderer-source-lint"
 
@@ -188,7 +197,7 @@ export function lintRendererSource(
         ? resolveFieldContract(field.config).contract
         : undefined
     const path = `${access.root === "item" ? "items" : "primary"}.${access.path.join(".")}`
-    const outlineField = BLOCK_OUTLINE_DESCRIPTORS[type]?.fields[path]
+    const outlineField = deriveOutlineDescriptor(descriptor)?.fields[path]
     // Existing outline declarations are the narrow fallback for legacy schemas
     // without richText.heading metadata. Body regions are never heading fields.
     const outlineHeading = Boolean(
@@ -199,9 +208,6 @@ export function lintRendererSource(
       state: "resolved",
       contract,
       outlineHeading,
-      ...(type === "faq-simple" && path === "items.question"
-        ? { inlineTitleHost: "accordion-row" as const }
-        : {}),
       legacyHeading:
         !hasAdoptedTitle &&
         outlineHeading &&
@@ -209,7 +215,7 @@ export function lintRendererSource(
         contract === "inline",
     }
   }
-  const defaultSource = `components/blocks/${type}.tsx`
+  const defaultSource = blockModulePaths(type, readListSource(root)).renderer
   const sources = new Set([defaultSource, ...(declaredSources ?? [])])
   for (const source of [...sources])
     sources.add(`scripts/starter/overlay/${source}`)
@@ -228,27 +234,19 @@ export function lintRendererSource(
       continue
     }
     if (descriptor && "opensPage" in descriptor && descriptor.opensPage) {
-      const primaryFields = fields?.primary.config.fields as
-        Record<string, Primitive> | undefined
-      let ownsTitle = Boolean(primaryFields?.title)
-      for (const definition of [fields?.primary, fields?.items]) {
-        if (definition)
-          walkDef(definition, ({ def }) => {
-            const heading = def.config.heading
-            if (
-              def.kind === "richText" &&
-              heading &&
-              typeof heading === "object" &&
-              "role" in heading &&
-              heading.role === "blockTitle"
-            )
-              ownsTitle = true
-          })
+      if (fields?.primary) {
+        try {
+          const item = fields.items?.config.item as Primitive | undefined
+          assertOpenerTitleContract(
+            true,
+            primitiveToAdmissionSpec(fields.primary),
+            item && primitiveToAdmissionSpec(item),
+            rendererSource
+          )
+        } catch (error) {
+          result.failures.push(message(error))
+        }
       }
-      if (ownsTitle)
-        result.failures.push(
-          `${rendererSource}: an opener cannot own a title field`
-        )
       if (!/<PageHeading\b[^>]*\bctx=\{ctx\}/.test(source))
         result.failures.push(
           `${rendererSource}: an opener must render <PageHeading ctx={ctx} />`
@@ -276,6 +274,18 @@ export function lintRendererSource(
           (failure) => `renderer content-model leak: ${failure}`
         )
       )
+    }
+    if (!overlay) {
+      // A `(--name)` class reads a custom property: the block's own style file
+      // or the site's app/globals.css must define it, or the class does nothing.
+      let styleCss = ""
+      try {
+        styleCss = readFileSync(join(root, blockModulePaths(type, readListSource(root)).style), "utf8")
+      } catch {
+        // A module block or a test root has no style file: nothing is set.
+      }
+      const setNames = new Set([...styleCss.matchAll(/(--[a-z][a-z0-9-]*)\s*:/g)].map((m) => m[1]!))
+      lint.failures.push(...undefinedRendererNames(source, setNames, root))
     }
     const label = (failure: string) =>
       rendererSource === defaultSource
@@ -335,14 +345,14 @@ export function inspectBlockRendererRoot(
   type: string,
   root = process.cwd()
 ): RendererRootInspection {
-  const path = `components/blocks/${type}.tsx`
+  const path = blockModulePaths(type, readListSource(root)).renderer
   try {
     return inspectRendererRoot(
       {
         path,
         content: readFileSync(join(root, path), "utf8"),
       },
-      toPascal(type)
+      rendererComponentName(type)
     )
   } catch {
     return {
@@ -420,6 +430,13 @@ export async function verifyBlock(
   }: VerifyBlockOptions = {}
 ): Promise<VerifyResult> {
   const failures: string[] = []
+  try {
+    const entry = readManifestSync(root).find((item) => item.type === type)
+    if (!entry) throw new Error(`Block "${type}" has no manifest entry.`)
+    admitBlockSpec(blockTypeToSpec(type, true), entry.admission.exempt)
+  } catch (error) {
+    failures.push(message(error))
+  }
   const catalog = await readRegisteredVerificationCatalog()
   const { failures: lintFailures, warnings } = lintRendererSource(
     type,
@@ -468,11 +485,17 @@ export async function verifyBlock(
     failures.push("no renderer registered (would render FallbackBlock)")
   }
 
-  const outlineDescriptor = BLOCK_OUTLINE_DESCRIPTORS[type]
+  const def = readBlockDefinition(type)
+  // Manual and generated descriptors pass the same sample check. Empty
+  // rendering fixtures and historic approvals never substitute for a sample.
+  for (const gap of sampleFieldGaps(def, sample)) {
+    failures.push(`sample: ${gap.path} needs content`)
+  }
+  const outlineDescriptor = deriveOutlineDescriptor(def)
   if (outlineDescriptor)
     failures.push(...validateOutlineDescriptor(outlineDescriptor))
-  const def = readBlockDefinition(type)
   failures.push(...(await verifyFieldCoverage(type, def)))
+  failures.push(...verifyEmptyLooks(type, def, renderInBlockList(catalog)))
   failures.push(
     ...validatePrimaryListRichTextFixtures(
       def.primary,
@@ -586,7 +609,7 @@ export async function verifyBlock(
           // here as well would tell that author to fix the same thing twice,
           // in the one place least able to explain what accepting a width is.
           warnings.push(
-            `fidelity(${variant}): this design has no accepted width on record yet, so it was not compared. Record its accepted width in ${REFERENCE_CONTRACT_PATH}.`
+            `fidelity(${variant}): this design has no accepted width on record yet, so it was not compared. Record its accepted width in ${referenceContractPath(fidelityRoot)}.`
           )
           continue
         }

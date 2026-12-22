@@ -161,9 +161,10 @@ describe("startLocalPageJob", () => {
   })
 
   // Review 9 P2: the archived-block refusal survives the Server Action boundary.
-  test("an archived block comes back as its refusal value; no runner starts", async () => {
-    mocks.fetchAuthMutation.mockRejectedValue(new ConvexError("BLOCK_TYPE_ARCHIVED"))
-    await expect(startLocalPageJob(WRITE_INPUT as never)).resolves.toEqual({ ok: false, refusal: "BLOCK_TYPE_ARCHIVED" })
+  // A2 walk 3, fix 1: so does a block whose module is off (a stale tab).
+  test.each(["BLOCK_TYPE_ARCHIVED", "AI_JOB_BLOCK_MODULE_OFF"])("%s comes back as its refusal value; no runner starts", async (code) => {
+    mocks.fetchAuthMutation.mockRejectedValue(new ConvexError(code))
+    await expect(startLocalPageJob(WRITE_INPUT as never)).resolves.toEqual({ ok: false, refusal: code })
     expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
   })
 
@@ -269,13 +270,21 @@ test("Resume refuses removed frozen A even when the current B is listed", async 
 })
 
 
-test.each([false, true])("Resume chooses the authenticated job's Writing/Page creator mark=%s", async (marked) => {
-  mocks.fetchAuthQuery.mockResolvedValue({ ...WRITING, ...(marked ? { outputContract: "page-creator" } : {}) })
-  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: marked ? { "page-creation": WRITING } : { "editorial-copy": WRITING, "structured-outline-meta": WRITING } })
+test("Resume chooses the authenticated Page creator job's profile", async () => {
+  mocks.fetchAuthQuery.mockResolvedValue({ ...WRITING, outputContract: "page-creator" })
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: { "page-creation": WRITING } })
   await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: true, value: null })
   mocks.fetchAuthMutation.mockClear()
   mocks.startLocalJobRunner.mockClear()
-  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: marked ? { "editorial-copy": WRITING } : { "page-creation": WRITING } })
+  mocks.readDevAiSelection.mockReturnValue({ version: 3, engine: "openrouter", tasks: { "editorial-copy": WRITING } })
   await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: false, refusal: "LOCAL_TOOL_NOT_CHOSEN" })
   expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+})
+
+// The backend refuses legacy write jobs before disclosing their frozen route.
+test("unmarked write Resume returns the existing refusal without starting a local runner", async () => {
+  mocks.fetchAuthQuery.mockRejectedValueOnce(new ConvexError("AI_JOB_NOT_REVIEWABLE"))
+  await expect(resumeLocalPageJob(JOB, "write")).resolves.toEqual({ ok: false, refusal: "AI_JOB_NOT_REVIEWABLE" })
+  expect(mocks.fetchAuthMutation).not.toHaveBeenCalled()
+  expect(mocks.startLocalJobRunner).not.toHaveBeenCalled()
 })

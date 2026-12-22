@@ -2,6 +2,9 @@ const LOCAL_AI_AUDIT_PROOF_VERSION = "v1"
 const LOCAL_AI_AUDIT_PROOF_TTL_MS = 5 * 60 * 1000
 const LOCAL_AI_AUDIT_PROOF_MAX_FUTURE_MS = 10 * 60 * 1000
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/
+/** Signed with a local API attempt's settlement (`cms/ai:settleLocalAttempt`)
+ *  so that proof can never pass as an audit proof, nor an audit proof as it. */
+export const LOCAL_AI_SETTLE_PROOF = "settle-local-attempt"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 

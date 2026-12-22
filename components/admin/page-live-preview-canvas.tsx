@@ -1,11 +1,15 @@
 "use client"
 
+import { RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
+
 import type { Editor } from "@tiptap/core"
 import type { PreviewToolbarInfo } from "./rich-text-editor"
 
 import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 
 import { readBlockDefinition } from "@/convex/lib/blocks"
+import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { isPrimitiveValueEmpty, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import {
   mergeRemovedLinks,
@@ -20,7 +24,6 @@ import {
 import {
   adminFieldMetadata,
   adminBlockMetadata,
-  type AdminMetadataTranslator,
 } from "@/lib/i18n/admin-metadata"
 
 import {
@@ -31,10 +34,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react"
 import { flushSync } from "react-dom"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import {
   type ImageField,
   type Primitive,
@@ -108,7 +112,7 @@ function loadPreviewInlineEditor() {
 type PreviewFieldTarget = {
   fieldPath: string
   label: string
-  kind: "text" | "richText" | "image"
+  kind: "text" | "richText" | "image" | "icon"
   text?: string
   url?: string
   alt?: string
@@ -121,6 +125,9 @@ type PreviewFieldTarget = {
   /** A one-line plain text field, edited in place like a title. */
   plainLine?: boolean
   maxLength?: number
+  /** A required field still empty: the kit keeps its host as a marked slot. */
+  emptyRequired?: boolean
+  isEmptyRequired?: (value: string) => boolean
 }
 
 type PreviewFieldMatch = {
@@ -202,24 +209,32 @@ function richTextPlainText(value: string) {
   }
 }
 
+/** A field's admin label from its primitive, key and path in the block. */
+type PreviewFieldLabel = (def: Primitive, name: string, path: string) => string
+
 function collectPreviewTargets(
   def: Primitive,
   value: unknown,
   fieldPath: string,
   label: string,
   targets: PreviewFieldTarget[],
-  tMetadata: AdminMetadataTranslator
+  fieldLabel: PreviewFieldLabel,
+  required: (fieldPath: string) => boolean = () => false
 ) {
   switch (def.kind) {
     case "text": {
       const text = typeof value === "string" ? normalizeText(value) : ""
-      if (text) {
+      // An empty required field keeps a slot the owner can write into.
+      const emptyRequired = !text && required(fieldPath)
+      if (text || emptyRequired) {
         targets.push({
           fieldPath,
           label,
           kind: "text",
           text,
-          value: value as string,
+          value: typeof value === "string" ? value : "",
+          ...(emptyRequired ? { emptyRequired } : {}),
+          ...(required(fieldPath) ? { isEmptyRequired: (value: string) => isPrimitiveValueEmpty(def, value) } : {}),
           ...(isInPlacePlainText(def)
             ? {
                 plainLine: true,
@@ -233,8 +248,12 @@ function collectPreviewTargets(
     case "richText": {
       const raw = typeof value === "string" ? value : ""
       const text = richTextPlainText(raw)
-      if (text) {
-        const resolvedContract = resolveFieldContract(def.config)
+      const resolvedContract = resolveFieldContract(def.config)
+      // Never for a title: an empty heading keeps no slot (page outline).
+      const empty = isPrimitiveValueEmpty(def, raw)
+      const emptyRequired =
+        empty && resolvedContract.contract !== "title" && required(fieldPath)
+      if (!empty || emptyRequired) {
         const profile = resolvedContract.contract
         // All profiles remain form-selectable; direct canvas editing is
         // qualified only for explicitly instrumented supported renderers.
@@ -246,8 +265,28 @@ function collectPreviewTargets(
           value: raw,
           profile,
           resolvedContract,
+          ...(emptyRequired ? { emptyRequired } : {}),
+          ...(resolvedContract.contract !== "title" && required(fieldPath)
+            ? { isEmptyRequired: (value: string) => isPrimitiveValueEmpty(def, value) }
+            : {}),
         })
       }
+      return
+    }
+    case "icon": {
+      // A click on a drawn icon selects the field; the form's picker edits it.
+      const name = typeof value === "string" ? value : ""
+      const filled = name.trim() ||
+        (isUploadedIconValue(value) && typeof value.url === "string" && value.url.trim())
+      const emptyRequired = !filled && required(fieldPath)
+      if (filled || emptyRequired)
+        targets.push({
+          fieldPath,
+          label,
+          kind: "icon",
+          value: name,
+          ...(emptyRequired ? { emptyRequired } : {}),
+        })
       return
     }
     case "image": {
@@ -274,9 +313,10 @@ function collectPreviewTargets(
           child,
           obj[key],
           `${fieldPath}.${key}`,
-          adminFieldMetadata(child, key, tMetadata).label,
+          fieldLabel(child, key, `${fieldPath}.${key}`),
           targets,
-          tMetadata
+          fieldLabel,
+          required
         )
       }
       return
@@ -291,7 +331,8 @@ function collectPreviewTargets(
           `${fieldPath}.${index}`,
           `${label} ${index + 1}`,
           targets,
-          tMetadata
+          fieldLabel,
+          required
         )
       })
       return
@@ -302,18 +343,21 @@ function collectPreviewTargets(
 function previewTargetsForBlock(
   block: Block,
   labels: { primary: string; items: string },
-  tMetadata: AdminMetadataTranslator
+  fieldLabel: PreviewFieldLabel
 ): PreviewFieldTarget[] {
   const def = readBlockDefinition(readBlock(block).type)
   if (!def) return []
   const targets: PreviewFieldTarget[] = []
+  const required = (fieldPath: string) =>
+    isRequiredField(def, fieldPath, readBlock(block))
   collectPreviewTargets(
     def.primary,
     readBlock(block).primary,
     "primary",
     labels.primary,
     targets,
-    tMetadata
+    fieldLabel,
+    required
   )
   if (def.items !== undefined && "items" in block) {
     collectPreviewTargets(
@@ -322,7 +366,8 @@ function previewTargetsForBlock(
       "items",
       labels.items,
       targets,
-      tMetadata
+      fieldLabel,
+      required
     )
   }
   return targets
@@ -580,7 +625,7 @@ function PreviewFieldEntries({
       })
     : []
   return (
-    <span ref={host} className="contents">
+    <span ref={host} data-preview-chrome="" className="contents">
       {shown.map((target) => {
         const path = target.fieldPath
         const open = () => {
@@ -683,6 +728,12 @@ function AdminBlockPreviewZone({
 }) {
   const t = useTranslations("editor.livePreview")
   const tMetadata = useTranslations("metadata")
+  const adminLocale = useLocale()
+  const fieldLabel =
+    (blockType: string): PreviewFieldLabel =>
+    (def, name, path) =>
+      adminFieldMetadata(def, name, tMetadata, adminLocale, { blockType, path })
+        .label
   const visible = blocks.filter((block) => readBlock(block).enabled !== false)
 
   const interceptedContext: BlockRenderContext = {
@@ -695,7 +746,7 @@ function AdminBlockPreviewZone({
         (entry) => readBlock(entry).id === readBlock(block).id
       )
       const label =
-        adminBlockMetadata(readBlock(block).type, tMetadata)?.label ??
+        adminBlockMetadata(readBlock(block).type, adminLocale)?.label ??
         readBlock(block).type
       const selected = selectedBlockId === readBlock(block).id
       const fieldTargets = pageHost
@@ -706,7 +757,7 @@ function AdminBlockPreviewZone({
               primary: t("primary"),
               items: t("items"),
             },
-            tMetadata
+            fieldLabel(readBlock(block).type)
           )
 
       if (
@@ -724,6 +775,15 @@ function AdminBlockPreviewZone({
           resolvedContract: resolveFieldContract("title"),
         })
       }
+      // A Rich text body being written shows only its caret: no selection
+      // ring and no block label (owner, 2026-12-02).
+      const writingBody =
+        activeSession?.blockId === readBlock(block).id &&
+        fieldTargets.some(
+          (target) =>
+            target.fieldPath === activeSession.fieldPath &&
+            target.profile === "full"
+        )
 
       function selectBlock() {
         onSelectBlock(readBlock(block).id)
@@ -757,11 +817,17 @@ function AdminBlockPreviewZone({
         // The click is read now, on the field's own host: its spot and click
         // count reach the form control or the in-place editor, and the frame
         // may scroll the block before either one is ready.
-        const click =
+        const point =
           match.target.kind !== "image" &&
           match.element.dataset.previewField === match.target.fieldPath
             ? readPreviewClick(match.element, event)
             : undefined
+        // An empty slot's visible text is the Required marker, not the
+        // field's: its letters give no caret position.
+        const click =
+          point && match.target.emptyRequired
+            ? { left: point.left, top: point.top, clickCount: point.clickCount }
+            : point
         if (!inlineEditingEnabled) {
           // While the editor blocks editing in the preview (a recovered
           // draft waits, a repeated conflict, a lock, a reload needed),
@@ -821,6 +887,33 @@ function AdminBlockPreviewZone({
           : t("editField", { label })
       }
 
+      /** The empty slot of a required field: the in-place editor's outline
+       * (preview-inline-editor PREVIEW_EDITING_OUTLINE; a Rich text body draws
+       * none) around "Required: <field>" in muted text. */
+      function requiredSlot(
+        rendered: ReactElement<Record<string, unknown>>,
+        target: PreviewFieldTarget
+      ) {
+        return cloneElement(
+          rendered,
+          {
+            className: cn(
+              rendered.props.className as string | undefined,
+              target.profile !== "full" && "outline outline-1 outline-ring"
+            ),
+            "data-preview-required": "",
+          },
+          <>
+            <span aria-hidden className="text-muted-foreground">
+              {t("requiredField", { field: target.label })}
+            </span>
+            <span className="sr-only">
+              {t("requiredFieldDescription", { field: target.label })}
+            </span>
+          </>
+        )
+      }
+
       function openField(target: PreviewFieldTarget, element: HTMLElement) {
         const ownerId = target.fieldPath === "page.heading" ? "page" : readBlock(block).id
         selectField(target.fieldPath, onBeginInlineEdit(ownerId, { target, element }))
@@ -851,7 +944,9 @@ function AdminBlockPreviewZone({
       return (
         <div
           key={readBlock(block).id}
-          {...(pageHost ? {} : { "data-preview-block-occurrence": "" })}
+          {...(pageHost
+            ? {}
+            : { "data-preview-block-occurrence": "", "data-block-space": "" })}
           ref={
             pageHost
               ? undefined
@@ -988,7 +1083,7 @@ function AdminBlockPreviewZone({
             // (the in-place editor's own outline-1 outline-ring).
             "[&_[data-preview-keyboard-focus]]:outline [&_[data-preview-keyboard-focus]]:outline-1 [&_[data-preview-keyboard-focus]]:outline-ring",
             inlineEditingEnabled && "cursor-text",
-            selected && "ring-2 ring-primary/70"
+            selected && !writingBody && "ring-2 ring-primary/70"
           )}
         >
           {pageHost && entries}
@@ -996,6 +1091,7 @@ function AdminBlockPreviewZone({
           <button
             type="button"
             data-preview-block-control
+            data-preview-chrome=""
             aria-label={t("editBlock", { label, index: index + 1 })}
             aria-pressed={selected}
             onClick={(event) => {
@@ -1005,8 +1101,9 @@ function AdminBlockPreviewZone({
             }}
             className={cn(
               "absolute top-3 left-3 z-30 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground opacity-0 shadow-sm transition-opacity outline-none",
-              "group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/60",
-              selected && "opacity-100"
+              "focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/60",
+              !writingBody && "group-hover:opacity-100",
+              selected && !writingBody && "opacity-100"
             )}
           >
             {label}
@@ -1048,7 +1145,7 @@ function AdminBlockPreviewZone({
                         onFocusToolbar={onFocusToolbar}
                         className={
                           contract === "basic" || contract === "full"
-                            ? "prose max-w-none prose-neutral dark:prose-invert"
+                            ? RICH_TEXT_PROSE_CLASSES
                             : undefined
                         }
                         headingFloor={headingFloor}
@@ -1060,6 +1157,7 @@ function AdminBlockPreviewZone({
                         onChange={onDraftChange}
                         onCancel={onCancel}
                         onCommit={onCommit}
+                        isEmptyRequired={target?.isEmptyRequired}
                         onCompositionChange={onCompositionChange}
                         onFlushHandleChange={onFlushHandleChange}
                       />
@@ -1079,12 +1177,15 @@ function AdminBlockPreviewZone({
                   }
                   // Retain the exact public host, including flex-item geometry.
                   // An opening field keeps it until its editor code is loaded.
-                  return isValidElement<Record<string, unknown>>(rendered)
-                    ? cloneElement(rendered, {
-                        "data-preview-field": fieldPath,
-                        "data-preview-inline-contract": contract,
-                      })
-                    : rendered
+                  if (!isValidElement<Record<string, unknown>>(rendered))
+                    return rendered
+                  const stamped = cloneElement(rendered, {
+                    "data-preview-field": fieldPath,
+                    "data-preview-inline-contract": contract,
+                  })
+                  return target?.emptyRequired && !editingThisField
+                    ? requiredSlot(stamped, target)
+                    : stamped
                 },
                 previewField: ({ fieldPath, kind, rendered }) => {
                   const normalized = parseFieldPath(fieldPath).join(".")
@@ -1131,14 +1232,18 @@ function AdminBlockPreviewZone({
                         onChange={onDraftChange}
                         onCancel={onCancel}
                         onCommit={onCommit}
+                        isEmptyRequired={target?.isEmptyRequired}
                         onCompositionChange={onCompositionChange}
                         onFlushHandleChange={onFlushHandleChange}
                       />
                     )
-                  return cloneElement(rendered, {
+                  const stamped = cloneElement(rendered, {
                     "data-preview-field": normalized,
                     ...marker,
                   })
+                  return target?.emptyRequired && !editingThisField
+                    ? requiredSlot(stamped, target)
+                    : stamped
                 },
                 previewKitBlock: (rendered) =>
                   isValidElement<Record<string, unknown>>(rendered)
@@ -1151,10 +1256,12 @@ function AdminBlockPreviewZone({
           {!pageHost && (
           <div
             aria-hidden={true}
+            data-preview-chrome=""
             className={cn(
-              "pointer-events-none absolute inset-0 z-20 opacity-0 ring-2 ring-primary/55 transition-opacity ring-inset",
-              "group-hover:opacity-100 group-focus-visible:opacity-100",
-              selected && "opacity-100"
+              "pointer-events-none absolute inset-0 z-20 opacity-0 transition-opacity",
+              !writingBody &&
+                "ring-2 ring-primary/55 ring-inset group-hover:opacity-100 group-focus-visible:opacity-100",
+              selected && !writingBody && "opacity-100"
             )}
           />
           )}
@@ -1785,22 +1892,22 @@ export function PageLivePreviewCanvas({
     })
   }
   const projected = projection?.input === blocks ? projection.blocks : blocks
-  // A plain text field being edited renders its opening value: its editor
-  // owns the host's text, and a renderer hides an empty field (`Text`, or
-  // `{primary.eyebrow && …}`), so clearing it in place must not remove its
-  // host (or move the page under the pointer).
-  const shown =
-    session?.kind === "text"
-      ? projected.map((block) =>
-          readBlock(block).id === session.blockId
-            ? (setValueAtFieldPath(
-                block,
-                parseFieldPath(session.fieldPath),
-                session.cancellationValue
-              ) as Block)
-            : block
-        )
-      : projected
+  // The field being edited renders its opening value: its editor owns the
+  // host's content, and a renderer hides an empty field (`Text`, `RichText`,
+  // or `{!fields.isEmpty(…) && …}`), so clearing it in place must not remove
+  // its host, the open editor and its undo history (or move the page under
+  // the pointer).
+  const shown = session
+    ? projected.map((block) =>
+        readBlock(block).id === session.blockId
+          ? (setValueAtFieldPath(
+              block,
+              parseFieldPath(session.fieldPath),
+              session.cancellationValue
+            ) as Block)
+          : block
+      )
+    : projected
   const renderBlocks = withUniqueBlockRenderIds(
     renderBlocksTransform ? renderBlocksTransform(shown) : shown
   )

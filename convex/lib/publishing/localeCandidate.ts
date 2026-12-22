@@ -1,6 +1,8 @@
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import { contentTypeDefs } from "../contentTypes"
+import { comparableSharedValues } from "../contentTypes/perLanguageFields"
+import type { Primitive } from "../blocks/primitives"
 
 export const LOCALE_PUBLICATION_CANDIDATE_FORMAT_VERSION = 1
 export const MAX_LOCALE_PUBLICATION_CANDIDATE_BYTES = 512 * 1024
@@ -51,11 +53,33 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalize(value))
 }
 
+/**
+ * True when two shared blocks (a snapshot's and the saved Shared Draft's) hold
+ * different values, as far as the owner can tell: see `comparableSharedValues`.
+ */
+export function sharedValuesDiffer(
+  live: LocalePublicationCandidatePayload["shared"],
+  saved: LocalePublicationCandidatePayload["shared"],
+  sharedFields: Readonly<Record<string, Primitive>>
+): boolean {
+  return (
+    canonicalJson(comparableSharedValues(live, sharedFields)) !==
+    canonicalJson(comparableSharedValues(saved, sharedFields))
+  )
+}
+
+const utf8Bytes = (json: string) => new TextEncoder().encode(json).byteLength
+
+/** The publication ceiling's own measure: UTF-8 bytes of the canonical JSON. */
+export function localePublicationBytes(value: unknown): number {
+  return utf8Bytes(canonicalJson(value))
+}
+
 export function serializeLocalePublicationCandidate(
   payload: LocalePublicationCandidatePayload
 ): { payloadJson: string; payloadBytes: number } {
   const payloadJson = canonicalJson(payload)
-  const payloadBytes = new TextEncoder().encode(payloadJson).byteLength
+  const payloadBytes = utf8Bytes(payloadJson)
   if (payloadBytes > MAX_LOCALE_PUBLICATION_CANDIDATE_BYTES) {
     throw new ConvexError("PUBLISHED_SNAPSHOT_PAYLOAD_TOO_LARGE")
   }

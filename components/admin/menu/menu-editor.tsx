@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  collectDynamicListSources,
+  dynamicListSourceKey,
   isColumnPanel,
   panelSections,
   type LocalePanelSection,
@@ -10,7 +12,7 @@ import {
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useConfirm } from "@/components/providers/confirm-provider"
@@ -27,7 +29,8 @@ import {
   MenuValidationContext,
   useMenuReorder,
 } from "./menu-validation"
-import { useMutation, useQuery } from "convex/react"
+import { decideMenu } from "@/lib/admin/menu/public-visibility"
+import { useMutation, useQueries, useQuery } from "convex/react"
 import {
   ArrowLeft,
   CircleAlert,
@@ -41,6 +44,8 @@ import {
 import { useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
+import { MenuLabel } from "@/components/menu-icons"
+import { useMenuIcon } from "./icon-picker"
 import { generateMenuId, type LocaleNavItem } from "@/convex/lib/menu"
 import type { Locale } from "@/lib/i18n/config"
 import {
@@ -312,7 +317,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
   if (!canList) {
     return <StateMessage heading={heading} message={t("noAccess")} />
   }
-  if (menu === undefined || !savedDraft || !activeLocale || !defaultLocale) {
+  if (!siteConfig || menu === undefined || !savedDraft || !activeLocale || !defaultLocale) {
     return <StateMessage heading={heading} message={t("loading")} />
   }
 
@@ -421,7 +426,8 @@ export function MenuEditor({ slug }: MenuEditorProps) {
         }}
       >
         {canEditStructure && feedback}
-        <div className="space-y-4">
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-4">
           {nav.map((item, index) => (
             <div
               key={item.id}
@@ -498,8 +504,71 @@ export function MenuEditor({ slug }: MenuEditorProps) {
             </p>
           )}
         </div>
+        <HeaderPreview nav={nav} savedNav={savedNav} slug={slug} locale={activeLocale} languageVersion={siteConfig.languageVersion} />
+        </div>
       </MenuValidationContext.Provider>
     </div>
+  )
+}
+
+function PreviewLabel({ item, dark, populated }: { item: LocaleNavItem; dark: boolean; populated: boolean }) {
+  const icon = useMenuIcon(item.icon) ?? undefined
+  const label = <MenuLabel item={{ ...item, icon }} dark={dark} />
+  if (!populated || !icon) return label
+  return <><span>{item.label}</span><span className="block rounded border p-2">{label}</span></>
+}
+
+function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
+  savedNav: LocaleNavItem[]
+  nav: LocaleNavItem[]; slug: string; locale: string; languageVersion: number
+}) {
+  // Placement follows the published locale. Labels and icons stay live from the draft.
+  const resolved = useQuery(api.cms.menus.getWithResolvedLinks,
+    savedNav.length ? { slug, locale, languageVersion } : "skip")
+  const requests = useMemo(() => Object.fromEntries(
+    collectDynamicListSources(resolved?.nav ?? []).map(source => [
+      dynamicListSourceKey(source),
+      { query: api.cms.pages.listRecentPublicRelationCards, args: { ...source, locale, languageVersion } },
+    ])
+  ), [resolved, locale, languageVersion])
+  const cards = useQueries(requests)
+  const { items } = decideMenu(resolved?.nav ?? [], cards)
+  const shown = new Map(items.map(item => [item.id, item]))
+  const savedIds = new Set(savedNav.map(item => item.id))
+  const t = useTranslations("menus.editor")
+  const brand = useQuery(api.cms.settings.getPublicChrome, {})
+  return (
+    <aside className="min-w-0 space-y-4">
+      <h2 className="font-medium">{t("preview")}</h2>
+      {(["light", "dark"] as const).map((mode) => (
+        <div key={mode} className="space-y-1.5">
+          <div className="text-xs text-muted-foreground">{t(mode)}</div>
+          <header data-public-ui className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm [overflow-wrap:anywhere] ${mode === "dark" ? "dark bg-neutral-950 text-white" : "bg-white text-neutral-950"}`}>
+            <strong>{brand?.siteName}</strong>
+            <div className="flex flex-wrap gap-3">
+              {nav.map(item => {
+                const published = shown.get(item.id)
+                if (item.isDisabled || (!published && savedIds.has(item.id))) return null
+                // New rows have no public decision until their first save.
+                const target = published ? published.target : item.target
+                return (
+                  <span key={item.id}>
+                    {target ? <PreviewLabel item={item} populated={!!published?.panel} dark={mode === "dark"} /> : item.label}
+                    {panelSections(published?.panel).map(({ section }) =>
+                      section.kind === "linkGroup" && section.links.map(link => (
+                        <span className="block" key={link.id}>
+                          <MenuLabel item={link} dark={mode === "dark"} />
+                        </span>
+                      ))
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          </header>
+        </div>
+      ))}
+    </aside>
   )
 }
 
@@ -552,6 +621,7 @@ function LocalizedNavItemEditor({
           className="size-8"
           onClick={() => setExpanded((current) => !current)}
           aria-label={expanded ? t("collapse") : t("expand")}
+          aria-expanded={expanded}
         >
           {expanded ? (
             <ChevronUp className="size-4" />

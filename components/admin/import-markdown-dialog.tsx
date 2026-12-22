@@ -19,7 +19,7 @@ import {
 export type MarkdownImportData = {
   title: string
   heading: string
-  /** PM-JSON string for the rich-text-body block. */
+  /** PM-JSON string for the rich-text block. */
   body: string
 }
 

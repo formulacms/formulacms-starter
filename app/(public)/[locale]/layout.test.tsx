@@ -59,7 +59,7 @@ const dynamicSection = {
   id: "recent",
   kind: "dynamicList" as const,
   heading: "Recent",
-  source: { pageType: "post" as const, limit: 4 },
+  source: { pageType: "page" as const, limit: 4 },
 }
 
 beforeEach(() => {
@@ -93,7 +93,7 @@ beforeEach(() => {
         : { slug: "footer", nav: [] }
     }
     if (name === "cms/pages:listRecentPublicRelationCards") {
-      return [{ pageId: "post-1", pageType: "post", title: "Latest", excerpt: "Published excerpt", href: "/fr/latest" }]
+      return [{ pageId: "latest-1", pageType: "page", title: "Latest", excerpt: "Published excerpt", href: "/fr/latest" }]
     }
     if (name === "cms/settings:getBrandingUrls") {
       return { logo: null, favicon: null, og: null }
@@ -172,8 +172,8 @@ test("hydrates each unique dynamic source through a locale-and-limit cache key",
     })
   )
 
-  expect(screen.getByTestId("header-sources")).toHaveTextContent("post:4")
-  expect(screen.getByTestId("footer-sources")).toHaveTextContent("post:4")
+  expect(screen.getByTestId("header-sources")).toHaveTextContent("page:4")
+  expect(screen.getByTestId("footer-sources")).toHaveTextContent("page:4")
   expect(screen.getByTestId("header-cards")).toHaveTextContent("Published excerpt")
   expect(screen.getByTestId("header-cards")).toHaveTextContent("/fr/latest")
 
@@ -182,7 +182,7 @@ test("hydrates each unique dynamic source through a locale-and-limit cache key",
   )
   expect(recentReads).toEqual([
     {
-      key: ["cms-recent", "post", "4", "fr", "7"],
+      key: ["cms-recent", "page", "4", "fr", "7"],
       tags: ["cms:pages"],
     },
   ])

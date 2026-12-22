@@ -110,7 +110,8 @@ test.each(["inline", "title", "basic", "full"] as const)(
   }
 )
 
-test.each(["title", "basic", "full"] as const)(
+// A Rich text body (full) draws no box (A2 owner order 2026-12-01, 9h).
+test.each(["title", "basic"] as const)(
   "%s preview keeps the editing outline on mount and label rerender",
   async (contract) => {
     const props = {
@@ -225,7 +226,7 @@ test("opt-in simulator owns replay/history and body structure without value-echo
   expect(controller!.historyOwnedExternally).toBe(true)
 })
 
-test("page defaults retain phrasing host, inline Enter and independent document undo", async () => {
+test("page defaults retain phrasing host, standard Enter and independent document undo", async () => {
   const change = vi.fn()
   const { container } = render(
     <h2>
@@ -242,11 +243,12 @@ test("page defaults retain phrasing host, inline Enter and independent document 
   )
   const editor = container.querySelector("[contenteditable]")!
   expect(editor.tagName).toBe("SPAN")
+  // A2 owner order 2026-12-01: Enter starts a paragraph (TipTap's default).
   fireEvent.keyDown(editor, { key: "Enter" })
   await waitFor(() => expect(change).toHaveBeenCalled())
-  expect(change.mock.calls.at(-1)![0]).toContain("hardBreak")
+  expect(JSON.parse(change.mock.calls.at(-1)![0]).content).toHaveLength(2)
   fireEvent.keyDown(editor, { key: "z", ctrlKey: true })
-  expect(change.mock.calls.at(-1)![0]).not.toContain("hardBreak")
+  expect(JSON.parse(change.mock.calls.at(-1)![0]).content).toHaveLength(1)
 })
 test("simulator basic bodies render stored relative ranks using the real outline floor", async () => {
   const content = JSON.stringify({
@@ -850,16 +852,20 @@ test("title preview: a paste in the middle of the title keeps the text around it
   expect(breaksIn(lastValue(change))).toBe(0)
 })
 
-test("inline preview (not a title): Enter and paste behave as before", async () => {
+test("inline preview (not a title): Enter and paste work as in the form", async () => {
   const { change, editor } = mountPreview("inline", pm)
+  // A2 owner order 2026-12-01: Enter starts a paragraph, Shift+Enter breaks the line.
   fireEvent.keyDown(editor, { key: "Enter" })
   await waitFor(() => expect(change).toHaveBeenCalled())
+  expect(JSON.parse(lastValue(change)).content).toHaveLength(2)
+  fireEvent.keyDown(editor, { key: "Enter", shiftKey: true })
   expect(breaksIn(lastValue(change))).toBe(1)
+  // A plain-text paste takes ProseMirror's default, as the form editor does.
   fireEvent.paste(editor, {
     clipboardData: clipboardOf({ "text/plain": "x\n\ny" }),
   })
-  // Plain lines keep every newline as a break, blank lines included.
-  expect(breaksIn(lastValue(change))).toBe(3)
+  expect(JSON.parse(lastValue(change)).content.map((block: { content?: { text?: string }[] }) =>
+    (block.content ?? []).map((node) => node.text ?? "").join(""))).toEqual(["Body", "x", "y"])
 })
 
 test("title simulator: the line-break command inserts nothing and does not throw", async () => {

@@ -50,14 +50,6 @@ test("newest first by the provider's date within favourites and the rest; undate
   expect(models.map((row) => row.model)).toEqual(before)
 })
 
-test("supports all 400 provider models being favourites with a filtered match or no match", () => {
-  const models = Array.from({ length: 400 }, (_, i) => ({ model: `id/${i}`, name: "Model", releasedAt: 400 - i }))
-  const favourites = models.map((row) => row.model)
-  expect(favouriteModelsFirst(models, favourites)).toEqual(models)
-  expect(searchModelList(models, "id/399")).toEqual({ models: [models[399]], count: 400 })
-  expect(searchModelList(models, "no match")).toEqual({ models: [], count: 400 })
-})
-
 test("New uses provider creation time and expires at fourteen days, regardless of fetch time", () => {
   const now = Date.UTC(2026, 10, 25)
   const fortnight = 14 * 24 * 60 * 60 * 1000

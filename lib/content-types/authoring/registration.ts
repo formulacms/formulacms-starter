@@ -1,11 +1,12 @@
-import { readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import type { ContentTypeManifestEntry } from "./manifest"
+import { contentTypeDescriptorModule, listEntries, readListSource, SITE_CONTENT_TYPE_MANIFEST, type ListSource } from "../../site/list-source"
 
 export const CONTENT_TYPE_MANIFEST_PATH =
   "convex/lib/contentTypes/content-types.manifest.json"
 
-type RegistrationFile =
+export type RegistrationFile =
   | "index"
   | "pageTypes"
   | "schema"
@@ -13,16 +14,23 @@ type RegistrationFile =
   | "selection"
   | "renderers"
 
-const FILE_PATHS: Record<RegistrationFile, string> = {
-  index: "convex/lib/contentTypes/index.ts",
-  pageTypes: "convex/lib/pages/types.ts",
-  schema: "convex/schema.ts",
-  inputShapes: "convex/lib/contentTypes/inputShapes.ts",
-  selection: "convex/lib/contentTypes/starterSelection.ts",
-  renderers: "components/content-types/index.ts",
+export const CONTENT_TYPE_REGISTRATION_FILES: Record<RegistrationFile, string> = {
+  index: "convex/lib/contentTypes/registry.generated.ts",
+  pageTypes: "convex/lib/pages/pageTypes.generated.ts",
+  schema: "convex/lib/contentTypes/schemaArms.generated.ts",
+  inputShapes: "convex/lib/contentTypes/inputShapes.generated.ts",
+  selection: "convex/lib/contentTypes/starterSelection.generated.ts",
+  renderers: "components/content-types/renderers.generated.ts",
 }
 
-const ALL_FILES = Object.keys(FILE_PATHS) as RegistrationFile[]
+const ALL_FILES = Object.keys(CONTENT_TYPE_REGISTRATION_FILES) as RegistrationFile[]
+
+function generatedFile(source: ListSource | undefined, ...sections: string[]): string {
+  return [
+    `// Generated from ${source?.contentTypes ?? CONTENT_TYPE_MANIFEST_PATH}. Do not edit; run pnpm content-types:sync.`,
+    ...sections.filter(Boolean),
+  ].join("\n\n") + "\n"
+}
 
 function objectKey(value: string): string {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value)
@@ -40,13 +48,14 @@ function validatorArms(entries: ContentTypeManifestEntry[]): string {
     .join(",\n")
 }
 
-export function renderContentTypeIndexRegions(
-  entries: ContentTypeManifestEntry[]
+export function renderRegistryFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ) {
   const imports = entries
     .map(
       (entry) =>
-        `import { ${entry.exportName} } from "./${entry.module}"`
+        `import { ${entry.exportName} } from "${contentTypeDescriptorModule(entry.type, entry.module, source)}"`
     )
     .join("\n")
   const definitions = [
@@ -74,16 +83,24 @@ export function renderContentTypeIndexRegions(
     "const _registryValidatorGuard: _RegistryMatchesValidator = true",
     "void _registryValidatorGuard",
   ].join("\n")
-  return { imports, definitions, validator, guard }
+  return generatedFile(source,
+    'import { v } from "convex/values"',
+    'import type { ContentTypeDescriptor } from "./types"',
+    imports, definitions, validator, guard,
+    source?.contentTypes === SITE_CONTENT_TYPE_MANIFEST
+      ? `export const siteContentTypeLabels = ${JSON.stringify(Object.fromEntries(entries.map((entry) => [entry.type, entry.labels])), null, 2)} as const`
+      : ""
+  )
 }
 
-export function renderPageTypeRegions(
-  entries: ContentTypeManifestEntry[]
+export function renderPageTypesFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ) {
   const values = entries
     .map((entry) => `  ${JSON.stringify(entry.type)},`)
     .join("\n")
-  return {
+  const sections = {
     pageTypes: `export const PAGE_TYPES = [\n${values}\n] as const`,
     validator: [
       "export const pageTypeValidator = v.union(",
@@ -91,6 +108,7 @@ export function renderPageTypeRegions(
       ")",
     ].join("\n"),
   }
+  return generatedFile(source, 'import { v } from "convex/values"', ...Object.values(sections))
 }
 
 function localizedValidator(
@@ -172,14 +190,15 @@ function renderDocumentUnion(
   ].join("\n")
 }
 
-export function renderSchemaRegions(
-  entries: ContentTypeManifestEntry[]
+export function renderSchemaArmsFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ) {
-  return {
+  const sections = {
     imports: entries
       .map(
         (entry) =>
-          `import { ${entry.exportName} } from "./lib/contentTypes/${entry.module}"`
+          `import { ${entry.exportName} } from "${contentTypeDescriptorModule(entry.type, entry.module, source)}"`
       )
       .join("\n"),
     liveArms: entries.map(renderLiveArm).join("\n\n"),
@@ -224,6 +243,12 @@ export function renderSchemaRegions(
       ")",
     ].join("\n"),
   }
+  return generatedFile(source,
+    'import { v } from "convex/values"',
+    'import { systemPageFields, stagingBookkeepingFields, stagingSystemFields } from "../pages/storageFields"',
+    'import { armLocalizedContentValidator, armLocalizedContentValidatorNoBlocks, optionalizeSharedFieldsForStaging, stagedOverlayExtras } from "./schemaShapes"',
+    ...Object.values(sections)
+  )
 }
 
 function draftInputName(entry: ContentTypeManifestEntry): string {
@@ -241,15 +266,16 @@ function renderDraftInput(entry: ContentTypeManifestEntry): string {
   ].join("\n")
 }
 
-export function renderInputShapeRegions(
-  entries: ContentTypeManifestEntry[]
+export function renderInputShapesFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ) {
   const union = literalUnion(entries.map((entry) => entry.type))
-  return {
+  const sections = {
     imports: entries
       .map(
         (entry) =>
-          `import { ${entry.exportName} } from "./${entry.module}"`
+          `import { ${entry.exportName} } from "${contentTypeDescriptorModule(entry.type, entry.module, source)}"`
       )
       .join("\n"),
     arms: entries.map(renderDraftInput).join("\n\n"),
@@ -273,19 +299,27 @@ export function renderInputShapeRegions(
       "void _draftArmsGuard",
     ].join("\n"),
   }
+  return generatedFile(source,
+    'import { v } from "convex/values"',
+    'import { blockValidator } from "../blocks"',
+    'import type { ContentType } from "./index"',
+    'import { perLanguageDraftValidatorFields as perLanguageInput } from "./perLanguageFields"',
+    ...Object.values(sections)
+  )
 }
 
-export function renderSelectionRegion(
-  entries: ContentTypeManifestEntry[]
+export function renderSelectionFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ): string {
   const values = entries
     .filter((entry) => entry.selected)
     .map((entry) => `  ${JSON.stringify(entry.type)},`)
     .join("\n")
-  return `export const STARTER_CONTENT_TYPES = [\n${values}\n] as const`
+  return generatedFile(source, `export const STARTER_CONTENT_TYPES = [\n${values}\n] as const`)
 }
 
-function rendererDetails(entry: ContentTypeManifestEntry): {
+function rendererDetails(entry: ContentTypeManifestEntry, source?: ListSource): {
   kind: "blockBody" | "pureForm"
   module: string
   component: string
@@ -308,16 +342,17 @@ function rendererDetails(entry: ContentTypeManifestEntry): {
       entry.renderer === "custom-pure-form"
         ? "pureForm"
         : "blockBody",
-    module: entry.rendererModule,
+    module: source?.contentTypes === SITE_CONTENT_TYPE_MANIFEST ? `../../site/content-types/${entry.type}/renderer` : entry.rendererModule,
     component: entry.rendererExport,
   }
 }
 
-export function renderRendererRegions(
-  entries: ContentTypeManifestEntry[]
+export function renderRenderersFile(
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ) {
   const details = entries.flatMap((entry) => {
-    const renderer = rendererDetails(entry)
+    const renderer = rendererDetails(entry, source)
     return renderer ? [{ entry, renderer }] : []
   })
   const imports = [
@@ -331,7 +366,7 @@ export function renderRendererRegions(
     ).values(),
   ].join("\n")
   const registry = [
-    "const contentTypeRenderers: Partial<",
+    "export const contentTypeRenderers: Partial<",
     "  Record<ContentType, ContentTypeRenderer>",
     "> = {",
     ...details.map(
@@ -342,147 +377,31 @@ export function renderRendererRegions(
     ),
     "}",
   ].join("\n")
-  return { imports, registry }
+  return generatedFile(source,
+    'import type { ContentType } from "@/convex/lib/contentTypes"',
+    'import type { ContentTypeRenderer } from "./types"',
+    imports, registry
+  )
 }
 
-const REGION_RENDERERS: Record<
+const FILE_RENDERERS: Record<
   RegistrationFile,
-  Array<
-    [
-      string,
-      (entries: ContentTypeManifestEntry[]) => string,
-    ]
-  >
+  (entries: ContentTypeManifestEntry[], source?: ListSource) => string
 > = {
-  index: [
-    [
-      "content-type-imports",
-      (entries) => renderContentTypeIndexRegions(entries).imports,
-    ],
-    [
-      "content-type-definitions",
-      (entries) => renderContentTypeIndexRegions(entries).definitions,
-    ],
-    [
-      "content-type-validator",
-      (entries) => renderContentTypeIndexRegions(entries).validator,
-    ],
-    [
-      "content-type-guard",
-      (entries) => renderContentTypeIndexRegions(entries).guard,
-    ],
-  ],
-  pageTypes: [
-    [
-      "page-types",
-      (entries) => renderPageTypeRegions(entries).pageTypes,
-    ],
-    [
-      "page-type-validator",
-      (entries) => renderPageTypeRegions(entries).validator,
-    ],
-  ],
-  schema: [
-    [
-      "schema-content-type-imports",
-      (entries) => renderSchemaRegions(entries).imports,
-    ],
-    [
-      "schema-live-arms",
-      (entries) => renderSchemaRegions(entries).liveArms,
-    ],
-    [
-      "schema-pages-table-validator",
-      (entries) => renderSchemaRegions(entries).pagesTableValidator,
-    ],
-    [
-      "schema-staging-arms",
-      (entries) => renderSchemaRegions(entries).stagingArms,
-    ],
-    [
-      "schema-page-staging-table-validator",
-      (entries) =>
-        renderSchemaRegions(entries).pageStagingTableValidator,
-    ],
-    [
-      "schema-page-staging-doc-validator",
-      (entries) =>
-        renderSchemaRegions(entries).pageStagingDocValidator,
-    ],
-    [
-      "schema-page-doc-validator",
-      (entries) => renderSchemaRegions(entries).pageDocValidator,
-    ],
-    [
-      "schema-page-with-staged-overlay-validator",
-      (entries) =>
-        renderSchemaRegions(entries).pageWithStagedOverlayValidator,
-    ],
-  ],
-  inputShapes: [
-    [
-      "content-draft-imports",
-      (entries) => renderInputShapeRegions(entries).imports,
-    ],
-    [
-      "content-draft-arms",
-      (entries) => renderInputShapeRegions(entries).arms,
-    ],
-    [
-      "content-draft-validator",
-      (entries) => renderInputShapeRegions(entries).validator,
-    ],
-    [
-      "content-draft-guard",
-      (entries) => renderInputShapeRegions(entries).guard,
-    ],
-  ],
-  selection: [
-    ["content-type-selection", renderSelectionRegion],
-  ],
-  renderers: [
-    [
-      "content-type-renderer-imports",
-      (entries) => renderRendererRegions(entries).imports,
-    ],
-    [
-      "content-type-renderers",
-      (entries) => renderRendererRegions(entries).registry,
-    ],
-  ],
-}
-
-function replaceRegion(
-  source: string,
-  name: string,
-  body: string
-): string {
-  const start = `// @content-type-codegen:${name}:start`
-  const end = `// @content-type-codegen:${name}:end`
-  const startIndex = source.indexOf(start)
-  const endIndex = source.indexOf(end)
-  if (
-    startIndex === -1 ||
-    endIndex === -1 ||
-    endIndex < startIndex
-  ) {
-    throw new Error(`Missing @content-type-codegen region "${name}".`)
-  }
-  const before = source.slice(0, startIndex + start.length)
-  const after = source.slice(endIndex)
-  return `${before}\n${body}\n${after}`
+  index: renderRegistryFile,
+  pageTypes: renderPageTypesFile,
+  schema: renderSchemaArmsFile,
+  inputShapes: renderInputShapesFile,
+  selection: renderSelectionFile,
+  renderers: renderRenderersFile,
 }
 
 export function renderContentTypeRegistrationFile(
   file: RegistrationFile,
-  source: string,
-  entries: ContentTypeManifestEntry[]
+  entries: ContentTypeManifestEntry[],
+  source?: ListSource
 ): string {
-  let next = source
-  for (const [name, render] of REGION_RENDERERS[file]) {
-    next = replaceRegion(next, name, render(entries))
-  }
-  return next
+  return FILE_RENDERERS[file](entries, source)
 }
 
 function isManifestEntry(
@@ -511,43 +430,45 @@ function isManifestEntry(
 export async function readContentTypeManifest(
   root = process.cwd()
 ): Promise<ContentTypeManifestEntry[]> {
+  const path = readListSource(root).contentTypes
   const source = await readFile(
-    join(root, CONTENT_TYPE_MANIFEST_PATH),
+    join(root, path),
     "utf8"
   )
-  const value: unknown = JSON.parse(source)
+  const parsed: unknown = JSON.parse(source)
+  const value = path === SITE_CONTENT_TYPE_MANIFEST ? listEntries(parsed, "contentTypes") : parsed
   if (!Array.isArray(value) || !value.every(isManifestEntry)) {
     throw new Error(
-      `${CONTENT_TYPE_MANIFEST_PATH} is not a valid content-type manifest.`
+      `${path} is not a valid content-type manifest.`
+    )
+  }
+  if (path === SITE_CONTENT_TYPE_MANIFEST && !value.some((entry) => entry.type === "page")) {
+    throw new Error(
+      "site/content-types.manifest.json has no Page content type (`page`). Every site needs it. Put back its entry in that file and the folder site/content-types/page, for example from a Git commit that still has them."
     )
   }
   return value
 }
 
 export function serializeContentTypeManifest(
-  entries: ContentTypeManifestEntry[]
+  entries: ContentTypeManifestEntry[],
+  root = process.cwd()
 ): string {
-  return `${JSON.stringify(entries, null, 2)}\n`
+  const value = readListSource(root).contentTypes === SITE_CONTENT_TYPE_MANIFEST
+    ? { $format: 1, contentTypes: entries }
+    : entries
+  return `${JSON.stringify(value, null, 2)}\n`
 }
 
 export async function planContentTypeRegistration(
   entries: ContentTypeManifestEntry[],
   root = process.cwd()
 ): Promise<Array<{ path: string; content: string }>> {
-  const files: Array<{ path: string; content: string }> = []
-  for (const file of ALL_FILES) {
-    const path = FILE_PATHS[file]
-    const source = await readFile(join(root, path), "utf8")
-    files.push({
-      path,
-      content: renderContentTypeRegistrationFile(
-        file,
-        source,
-        entries
-      ),
-    })
-  }
-  return files
+  const source = readListSource(root)
+  return ALL_FILES.map((file) => ({
+    path: CONTENT_TYPE_REGISTRATION_FILES[file],
+    content: renderContentTypeRegistrationFile(file, entries, source),
+  }))
 }
 
 export async function syncContentTypeRegistration(
@@ -558,10 +479,14 @@ export async function syncContentTypeRegistration(
   const planned = await planContentTypeRegistration(entries, root)
   const changed: string[] = []
   for (const file of planned) {
-    const current = await readFile(join(root, file.path), "utf8")
+    const current = await readFile(join(root, file.path), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null
+      throw error
+    })
     if (current === file.content) continue
     changed.push(file.path)
     if (!options.dryRun) {
+      await mkdir(dirname(join(root, file.path)), { recursive: true })
       await writeFile(join(root, file.path), file.content)
     }
   }

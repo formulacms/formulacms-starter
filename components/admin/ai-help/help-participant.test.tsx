@@ -12,6 +12,8 @@ import type {
 } from "../contributions/ai-help"
 import type { ModuleGate } from "../module-gate"
 import { HelpParticipant } from "./help-participant"
+import { useResilientQuery } from "../use-resilient-query"
+import { api } from "@/convex/_generated/api"
 import { loadDevGroundedHelpRoute } from "@/app/(core)/admin/(authenticated)/help-ai-routing"
 
 vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-routing", () => ({
@@ -26,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   emailGate: { state: "on" } as ModuleGate,
   data: {} as Record<string, unknown>,
   queryNames: [] as string[],
+  // Every object-form (useResilientQuery) read of the status query, in order.
+  statusArgs: [] as unknown[],
   calls: {} as Record<string, ReturnType<typeof vi.fn>>,
   results: [] as unknown[],
   push: vi.fn(),
@@ -65,6 +69,17 @@ vi.mock("convex/react", () => {
       const name = getFunctionName(reference as never)
       if (args !== "skip") mocks.queryNames.push(name)
       return mocks.data[name]
+    },
+    // As in the Convex client: an Error is `status: "error"`, undefined and
+    // "skip" are pending.
+    useQuery_experimental: ({ query, args }: { query: unknown; args: unknown }) => {
+      const name = getFunctionName(query as never)
+      if (name === "cms/aiSettings:status") mocks.statusArgs.push(args)
+      if (args === "skip") return { status: "pending" }
+      mocks.queryNames.push(name)
+      const data = mocks.data[name]
+      if (data instanceof Error) return { status: "error", error: data }
+      return data === undefined ? { status: "pending" } : { status: "success", data }
     },
     useMutation: callable,
     useAction: callable,
@@ -168,6 +183,7 @@ beforeEach(() => {
   mocks.gate = { state: "on" }
   mocks.emailGate = { state: "on" }
   mocks.queryNames.length = 0
+  mocks.statusArgs.length = 0
   mocks.results.length = 0
   mocks.calls = {}
   mocks.calls[ANSWER] = vi.fn()
@@ -205,6 +221,33 @@ describe("(a) AI module off", () => {
       expect.stringContaining("module=ai boundary=admin.contribution"),
       expect.objectContaining({ cause: "status read failed" })
     )
+    report.mockRestore()
+  })
+
+  test("Settings › AI's Try again re-subscribes Help's status read in the same commit (J6)", () => {
+    // Settings › AI reads the same query through useResilientQuery. The Convex
+    // client runs it again only once BOTH subscriptions are dropped.
+    function SettingsReader() {
+      const query = useResilientQuery(api.cms.aiSettings.status, {})
+      return <button type="button" onClick={query.retry}>Settings retry</button>
+    }
+    mocks.data = { "cms/aiSettings:status": new Error("status read failed") }
+    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    render(
+      <>
+        <SettingsReader />
+        {slot()}
+      </>
+    )
+    const before = mocks.statusArgs.length
+    mocks.data = { "cms/aiSettings:status": status(true) }
+    fireEvent.click(screen.getByRole("button", { name: "Settings retry" }))
+    // One commit skips both readers, then both subscribe with the args again.
+    const after = mocks.statusArgs.slice(before)
+    expect(after.slice(0, 2)).toEqual(["skip", "skip"])
+    expect(after.slice(2).length).toBeGreaterThanOrEqual(2)
+    expect(after.slice(2).every((args) => JSON.stringify(args) === "{}")).toBe(true)
+    expect(openButton()).toBeInTheDocument()
     report.mockRestore()
   })
 

@@ -192,8 +192,31 @@ export type BlockDescriptorStructure = {
   validator: GenericValidator
   aiHint: AIHint
   preview?: { primary?: unknown; items?: unknown; pageHeading?: Record<string, string> }
-  /** Primary text fields per base language ("fr"), used when a block is added in that language. */
+  /**
+   * Sample copy per base language ("fr"), used when a block is added in that
+   * language. Keys are field paths (`primary.eyebrow`, `items[0].label`,
+   * `primary.image.alt`) or flat `primary` field names; rich-text values are
+   * serialized documents. The definition check refuses an unknown path or a
+   * value its field's contract refuses.
+   */
   localizedSample?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  /** Admin name and description per admin language. Never stored on rows. */
+  labels?: BlockLabels
+  /** Admin field labels keyed by editor path (`primary.heading`, `items[].label`). */
+  fieldLabels?: Readonly<Record<string, BlockFieldLabel>>
+  /** Markdown import writes the document into this `primary` rich-text field. */
+  markdownImport?: { readonly bodyField: string }
+  /** Field-coverage exceptions for this block, by coverage path (`items[].link`). */
+  coverage?: readonly BlockCoverageException[]
+}
+
+export type BlockLabel = { readonly label: string; readonly description: string }
+export type BlockLabels = { readonly en: BlockLabel; readonly fr: BlockLabel }
+export type BlockFieldLabel = { readonly en: string; readonly fr: string }
+export type BlockCoverageException = {
+  readonly path: string
+  readonly status: "structural" | "unsupported"
+  readonly reason: string
 }
 
 /** Unknown/loading/failed module state cannot enable a module-owned block. */

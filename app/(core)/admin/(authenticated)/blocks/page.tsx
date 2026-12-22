@@ -3,7 +3,6 @@ import { stat } from "node:fs/promises"
 import { connection } from "next/server"
 import { notFound } from "next/navigation"
 import { ADMIN_AI_SETTINGS_BROWSER_BINDING } from "@/components/admin/contributions/ai-settings"
-import { ADMIN_AI_SETTINGS_SERVER_BINDING } from "@/components/admin/contributions/ai-settings.server"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
@@ -56,17 +55,7 @@ export default async function AdminBlocksPage({
         )
   const archivedTypes = archivedTypeList ? new Set(archivedTypeList) : null
 
-  // "Add block" comes from the AI module's settings binding; without it the
-  // header row stays as it is. A failed readiness read means "not ready".
-  const addBlock =
-    ADMIN_AI_SETTINGS_BROWSER_BINDING && ADMIN_AI_SETTINGS_SERVER_BINDING
-      ? {
-          Entry: ADMIN_AI_SETTINGS_BROWSER_BINDING.BlocksAddEntry,
-          ready: await ADMIN_AI_SETTINGS_SERVER_BINDING.resolveBlockCreatorReady().catch(
-            () => false
-          ),
-        }
-      : null
+  const AddBlockEntry = ADMIN_AI_SETTINGS_BROWSER_BINDING?.BlocksAddEntry
 
   // Which blocks are marked to ship to formulacms-starter. `null` ⇒ the engine-only
   // ship-list file doesn't resolve (a generated starter / agency fork), so the
@@ -104,7 +93,7 @@ export default async function AdminBlocksPage({
             </span>
           </p>
         </div>
-        {addBlock && <addBlock.Entry ready={addBlock.ready} />}
+        {AddBlockEntry && <AddBlockEntry />}
       </div>
 
       {/* Shipping writes the committed engine-only ship-list, so the toggle

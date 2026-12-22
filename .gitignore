@@ -55,3 +55,7 @@ next-env.d.ts
 # records in .formulacms/ stay tracked)
 /.formulacms/local/
 /.nextcms/
+
+# the first-copy step builds site/ here, then renames it in one step; never commit this
+/.site-staging/
+/app/(sim)/block-sim/from-code/preview.jsx

@@ -57,12 +57,12 @@ export function SiteHeader({
 
   return (
     <header className="border-b border-border bg-surface">
-      <div className="mx-auto flex max-w-content items-center justify-between gap-gutter px-gutter py-gutter">
+      <div className="mx-auto flex max-w-content items-center justify-between gap-6 px-6 py-6">
         {/* Logo */}
         {logoSlot}
 
         {/* Desktop nav */}
-        <div className="hidden md:flex md:flex-1 md:items-center md:gap-gutter">
+        <div className="hidden md:flex md:flex-1 md:items-center md:gap-6">
           {rawMainMenuItems.length > 0 && (
             <MainNav items={mainMenuItems} cardsBySource={cardsBySource} />
           )}

@@ -1,4 +1,5 @@
 import { createElement } from "react"
+export { getImageProps } from "next/image.js"
 
 function Image({ src, alt, className, style, width, height }) {
   return createElement("img", {
@@ -12,7 +13,3 @@ function Image({ src, alt, className, style, width, height }) {
 }
 
 export default Image
-
-export function getImageProps(props) {
-  return { props }
-}

@@ -13,7 +13,7 @@ import {
 } from "./presentations"
 
 let catalog: BlockPresentationCatalog
-const hero = "hero-with-image"
+const hero = "hero"
 
 beforeAll(async () => {
   catalog = await readBlockPresentationCatalog()
@@ -75,7 +75,7 @@ describe("owned source presentation catalog", () => {
     expect(Object.isFrozen(catalog.entries[0])).toBe(true)
   })
 
-  test("has deterministic revisions independent of map/entry ordering", blockProfile(["hero-with-image"]), async () => {
+  test("has deterministic revisions independent of map/entry ordering", blockProfile(["hero"]), async () => {
     expect((await readBlockPresentationCatalog()).revision).toBe(
       catalog.revision
     )
@@ -104,7 +104,7 @@ describe("owned source presentation catalog", () => {
   })
 
   test.each(["default"])(
-    "accepts an active installed compatible Hero %s at the current revision", blockProfile(["hero-with-image"]),
+    "accepts an active installed compatible Hero %s at the current revision", blockProfile(["hero"]),
     (id) => {
       for (const intent of [
         "new-assignment",
@@ -125,7 +125,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("live Default keeps omitted identity for new, existing and historical use", blockProfile(["hero-with-image"]), () => {
+  test("live Default keeps omitted identity for new, existing and historical use", blockProfile(["hero"]), () => {
     for (const intent of ["new-assignment", "existing", "historical"] as const)
       expect(resolveBlockPresentation(catalog, request(intent))).toMatchObject({
         status: "resolved",
@@ -135,7 +135,7 @@ describe("owned source presentation catalog", () => {
       })
   })
 
-  test("keeps the current default for every installed Type, including legacy absence", blockProfile(["hero-agency"]), () => {
+  test("keeps the current default for every installed Type, including legacy absence", blockProfile(["rich-text"]), () => {
     for (const type of catalog.installedTypes) {
       expect(
         resolveBlockPresentation(catalog, { type, intent: "existing" })
@@ -157,7 +157,7 @@ describe("owned source presentation catalog", () => {
     }
     expect(
       resolveBlockPresentation(catalog, {
-        type: "hero-agency",
+        type: "rich-text",
         intent: "new-assignment",
         presentationId: "centered",
         expectedCatalogRevision: catalog.revision,
@@ -166,7 +166,7 @@ describe("owned source presentation catalog", () => {
   })
 
   test.each(["new-assignment", "existing", "historical"] as const)(
-    "handles archived identity for %s", blockProfile(["hero-with-image"]),
+    "handles archived identity for %s", blockProfile(["hero"]),
     async (intent) => {
       const archived = await changedEntry("centered", { state: "archived" })
       expect(
@@ -203,7 +203,7 @@ describe("owned source presentation catalog", () => {
       reason: "contract-incompatible",
     },
   ])(
-    "refuses a new choice and discloses retained fallback for $reason/$changes", blockProfile(["hero-with-image"]),
+    "refuses a new choice and discloses retained fallback for $reason/$changes", blockProfile(["hero"]),
     async ({ changes, reason }) => {
       const unavailable = await changedEntry("centered", changes)
       expect(
@@ -235,7 +235,7 @@ describe("owned source presentation catalog", () => {
   )
 
   test.each(["new-assignment", "existing", "historical"] as const)(
-    "preserves a missing identity for %s", blockProfile(["hero-with-image"]),
+    "preserves a missing identity for %s", blockProfile(["hero"]),
     (intent) => {
       expect(
         resolveBlockPresentation(
@@ -278,7 +278,7 @@ describe("owned source presentation catalog", () => {
   )
 
   test.each(["missing", "unavailable", "incompatible"])(
-    "refuses the whole retained decision when its fallback is %s", blockProfile(["hero-with-image"]),
+    "refuses the whole retained decision when its fallback is %s", blockProfile(["hero"]),
     async (kind) => {
       const unavailable =
         kind === "missing"
@@ -310,7 +310,7 @@ describe("owned source presentation catalog", () => {
 
   test.each(["field-label", "default", "preview", "hint", "placeholder"])(
     "Default follows live descriptor %s edits without a pin",
-    blockProfile(["hero-with-image"]),
+    blockProfile(["hero"]),
     async (kind) => {
       const state = blockAuthoringContractState()
       const descriptors = JSON.parse(state.contracts)
@@ -360,7 +360,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("requires an exact current revision rather than silently upgrading a new assignment", blockProfile(["hero-with-image"]), () => {
+  test("requires an exact current revision rather than silently upgrading a new assignment", blockProfile(["hero"]), () => {
     expect(
       resolveBlockPresentation(catalog, {
         type: hero,
@@ -372,7 +372,7 @@ describe("owned source presentation catalog", () => {
   })
 
   test.each(["", "../default", "Centered", "__proto__", "a".repeat(65)])(
-    "refuses malformed identity %j", blockProfile(["hero-with-image"]),
+    "refuses malformed identity %j", blockProfile(["hero"]),
     (presentationId) => {
       expect(
         resolveBlockPresentation(
@@ -386,7 +386,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("prototype names cannot resolve to a presentation entry", blockProfile(["hero-with-image"]), () => {
+  test("prototype names cannot resolve to a presentation entry", blockProfile(["hero"]), () => {
     expect(
       resolveBlockPresentation(
         catalog,
@@ -401,7 +401,7 @@ describe("owned source presentation catalog", () => {
   })
 
   test.each(["new-assignment", "existing", "historical"] as const)(
-    "refuses a final newline in a %s identity rather than treating it as retained", blockProfile(["hero-with-image"]),
+    "refuses a final newline in a %s identity rather than treating it as retained", blockProfile(["hero"]),
     (intent) => {
       expect(
         resolveBlockPresentation(catalog, request(intent, catalog, "default\n"))
@@ -412,7 +412,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("refuses a final newline in the catalog revision", blockProfile(["hero-with-image"]), () => {
+  test("refuses a final newline in the catalog revision", blockProfile(["hero"]), () => {
     expect(
       resolveBlockPresentation(
         { ...catalog, revision: `${catalog.revision}\n` },
@@ -422,7 +422,7 @@ describe("owned source presentation catalog", () => {
   })
 
   test.each(["new-assignment", "existing", "historical"] as const)(
-    "refuses a missing catalog revision for %s", blockProfile(["hero-with-image"]),
+    "refuses a missing catalog revision for %s", blockProfile(["hero"]),
     (intent) => {
       const malformed = {
         ...catalog,
@@ -434,7 +434,7 @@ describe("owned source presentation catalog", () => {
     }
   )
 
-  test("refuses unsupported catalog versions and undefined operation intent", blockProfile(["hero-with-image"]), () => {
+  test("refuses unsupported catalog versions and undefined operation intent", blockProfile(["hero"]), () => {
     expect(
       resolveBlockPresentation(
         { ...catalog, version: "old" } as unknown as BlockPresentationCatalog,
@@ -453,4 +453,12 @@ describe("owned source presentation catalog", () => {
       reason: "invalid-intent",
     })
   })
+})
+
+// The source-path map changes no mother's catalog bytes or revision recipe.
+test("mother catalog retains the base renderer paths and revision", async () => {
+  const current = await readBlockPresentationCatalog()
+  const baseShape = { ...current, entries: current.entries.map((entry) => ({ ...entry, rendererSource: `components/blocks/${entry.type}.tsx` })) }
+  expect(current.entries.map((entry) => entry.rendererSource)).toEqual(baseShape.entries.map((entry) => entry.rendererSource))
+  expect(await blockPresentationCatalogRevision(baseShape)).toBe(current.revision)
 })

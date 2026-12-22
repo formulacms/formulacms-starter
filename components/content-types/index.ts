@@ -1,20 +1,9 @@
 /** Public renderer registry for the curated starter content-type catalog. */
 
 import type { ContentType } from "@/convex/lib/contentTypes"
-// @content-type-codegen:content-type-renderer-imports:start
-import { LandingPageRenderer } from "./landing-page"
-import { PageRenderer } from "./page"
-// @content-type-codegen:content-type-renderer-imports:end
 import type { ContentTypeRenderer } from "./types"
+import { contentTypeRenderers } from "./renderers.generated"
 
-// @content-type-codegen:content-type-renderers:start
-const contentTypeRenderers: Partial<
-  Record<ContentType, ContentTypeRenderer>
-> = {
-  "landing-page": { kind: "blockBody", Component: LandingPageRenderer },
-  page: { kind: "blockBody", Component: PageRenderer },
-}
-// @content-type-codegen:content-type-renderers:end
 
 export function getContentTypeRenderer(type: ContentType): ContentTypeRenderer {
   const renderer = contentTypeRenderers[type]
@@ -28,5 +17,4 @@ export type {
   ContentTypeRenderer,
   BlockBodyRendererProps,
   PureFormRendererProps,
-  PublicByline,
 } from "./types"

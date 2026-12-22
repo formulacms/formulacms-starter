@@ -1,6 +1,6 @@
 "use client"
 
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { convexToJson, jsonToConvex } from "convex/values"
 import type { Block } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
@@ -20,16 +20,17 @@ export { resolveChecklistTarget, type ChecklistTarget } from "./checklist-target
 
 export function useChecklistTarget() {
   const metadata = useTranslations("metadata")
+  const adminLocale = useLocale()
   const t = useTranslations("editor.prePublish.items")
   const tContentType = useTranslations("sidebar.contentType")
   const tField = useTranslations("inventory.contentTypes.fieldLabels")
   return (item: PrePublishChecklistItem, fallbackLocale = "en", fallbackLabel = t("field")) => {
-    const target = resolveChecklistTarget(item, metadata, fallbackLocale, fallbackLabel)
+    const target = resolveChecklistTarget(item, metadata, adminLocale, fallbackLocale, fallbackLabel)
     const reason = translateChecklistItem(item, t, {
       block: () => target.fieldLabel,
       blockType: (type) => resolveChecklistTarget(
         { code: "", severity: "blocker", message: "", params: { blockType: type } },
-        metadata, fallbackLocale, t("blockType")
+        metadata, adminLocale, fallbackLocale, t("blockType")
       ).label,
       contentType: (type) => {
         const key = adminContentTypeSingularMessageKey(type)

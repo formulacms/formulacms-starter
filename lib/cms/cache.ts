@@ -23,6 +23,18 @@ const CMS_CACHE_REVALIDATE_SECONDS = 300
 // static/dynamic problem this guards against never occurs under `next dev`.
 const isDev = process.env.NODE_ENV === "development"
 
+export function strictPushBuildReadError(key: string, cause: unknown): Error {
+  const safeKey = key.replace(/[^\p{L}\p{N}_.:/%-]/gu, "_")
+  const characters = Array.from(safeKey)
+  const label = characters.length > 200
+    ? `${characters.slice(0, 200).join("")}...`
+    : safeKey
+  return new Error(
+    `Push build could not read ${label}. Push in two steps: first push the new backend function without using it in pages, then push the pages that use it.`,
+    { cause }
+  )
+}
+
 export const SITE_LANGUAGE_VERSION_CHANGED =
   "SITE_LANGUAGE_VERSION_CHANGED" as const
 
@@ -85,6 +97,9 @@ export async function cachedCmsRead<T>(
     // Returning or caching a fallback here could combine two language releases.
     if (isSiteLanguageVersionChanged(error)) throw error
     const keyLabel = key.join(":")
+    if (process.env.FORMULACMS_PUSH_BUILD === "strict") {
+      throw strictPushBuildReadError(keyLabel, error)
+    }
     if (isDev) {
       if (keyLabel === "cms-config") {
         console.warn(

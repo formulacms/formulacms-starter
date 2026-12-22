@@ -95,6 +95,8 @@
     "components/admin/blocks/block-sim-events.ts",
     "components/admin/blocks/create-block-brief.tsx",
     "components/admin/blocks/dev-ai-readiness-notice.tsx",
+    "components/admin/blocks/from-code-preview-frame.tsx",
+    "components/admin/blocks/from-code-split.tsx",
     "components/admin/blocks/use-design-replace.tsx",
     "components/admin/command-palette.tsx",
     "components/admin/content-type-fields-panel.tsx",
@@ -130,6 +132,8 @@
     "components/admin/fields/image-field-editor.tsx",
     "components/admin/fields/link-page-picker.tsx",
     "components/admin/fields/relation-picker.tsx",
+    "components/admin/fields/required-mark.tsx",
+    "components/admin/fields/system-icon-picker-dialog.tsx",
     "components/admin/general-settings.tsx",
     "components/admin/help-availability.ts",
     "components/admin/import-markdown-dialog.tsx",
@@ -209,6 +213,7 @@
     "components/admin/pages-list-locales.ts",
     "components/admin/pages-list-row-actions.ts",
     "components/admin/pages-list-snapshot-rows.tsx",
+    "components/admin/part-load-error.tsx",
     "components/admin/pinned-page-header.tsx",
     "components/admin/preview-inline-document.ts",
     "components/admin/preview-inline-editor.tsx",
@@ -219,7 +224,9 @@
     "components/admin/revalidation-diagnostics.tsx",
     "components/admin/rich-text-caret.ts",
     "components/admin/rich-text-editor.tsx",
-    "components/admin/settings/account-language-picker.tsx",
+    "components/admin/rich-text-heading-floor.tsx",
+    "components/admin/search-list-picker.tsx",
+    "components/admin/settings/account-preferences.tsx",
     "components/admin/settings/change-password.tsx",
     "components/admin/setup-steps.tsx",
     "components/admin/sidebar.tsx",
@@ -230,6 +237,7 @@
     "components/admin/tag-field.tsx",
     "components/admin/trash-list.tsx",
     "components/admin/use-phone-viewport.ts",
+    "components/admin/use-resilient-query.ts",
     "components/admin/visual-editing-types.ts",
     "components/auth/password-field.tsx",
     "components/blocks/_shared/default-block-body.tsx",
@@ -237,22 +245,20 @@
     "components/blocks/block-list.tsx",
     "components/blocks/block-registry.tsx",
     "components/blocks/block-sim-registry.tsx",
+    "components/blocks/brand-icons.tsx",
     "components/blocks/contact-form-client.tsx",
     "components/blocks/contact-form.tsx",
-    "components/blocks/faq-simple.tsx",
-    "components/blocks/features-icon-grid.tsx",
-    "components/blocks/hero-agency.tsx",
-    "components/blocks/hero-with-image.tsx",
+    "components/blocks/hero.tsx",
     "components/blocks/presentations/registry.tsx",
     "components/blocks/presentations/resolution.ts",
     "components/blocks/presentations/site-defaults.ts",
     "components/blocks/render-helpers.tsx",
-    "components/blocks/rich-text-body.tsx",
+    "components/blocks/rich-text.tsx",
     "components/blocks/rich-text-content.tsx",
-    "components/content-types/byline.ts",
+    "components/blocks/system-icon-map.tsx",
     "components/content-types/index.ts",
-    "components/content-types/landing-page.tsx",
     "components/content-types/page.tsx",
+    "components/content-types/renderers.generated.ts",
     "components/content-types/types.ts",
     "components/development-instance-badge.tsx",
     "components/edition/page-workflow.tsx",
@@ -277,12 +283,8 @@
     {
       "literal": "publish-blockers",
       "reason": "Stable Sonner identity prefix required by B262; used only as toast options.id, never visible interface copy.",
-      "categories": [
-        "helper-return-label"
-      ],
-      "paths": [
-        "components/admin/pages-list-row-actions.ts"
-      ]
+      "categories": ["helper-return-label"],
+      "paths": ["components/admin/pages-list-row-actions.ts"]
     },
     {
       "literal": "true",
@@ -476,7 +478,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/admin/languages/language-picker.tsx"
+        "components/admin/search-list-picker.tsx"
       ]
     },
     {
@@ -486,7 +488,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/admin/languages/language-picker.tsx"
+        "components/admin/search-list-picker.tsx"
       ]
     },
     {
@@ -662,13 +664,14 @@
     },
     {
       "literal": "page",
-      "reason": "ARIA current-page token (aria-current) of the Settings › AI rail and the Settings navigation, not user-facing text.",
+      "reason": "ARIA current-page token (aria-current) of the Settings › AI rail, the Settings navigation and the admin sidebar, not user-facing text.",
       "categories": [
         "conditional-label"
       ],
       "paths": [
         "components/admin/ai-settings-screen.tsx",
-        "app/(core)/admin/(authenticated)/settings/layout.tsx"
+        "app/(core)/admin/(authenticated)/settings/layout.tsx",
+        "components/admin/sidebar.tsx"
       ]
     },
     {

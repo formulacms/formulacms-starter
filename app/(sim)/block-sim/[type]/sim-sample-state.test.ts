@@ -16,21 +16,22 @@ const paragraph = (text: string) =>
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
 describe("real simulator sample contracts", () => {
+  it("keeps every contact form text field editable and rejects unknown paths", blockProfile(["contact-form"]), () => {
+    const seed = createSampleBlock("contact-form")
+    const fields = sampleFields(seed)
+    expect(fields.map(field => field.path)).toEqual(["primary.heading", "primary.submitLabel", "primary.thankYouMessage"])
+    const values = Object.fromEntries(fields.map((field) => [field.path, field.value]))
+    let saved = ""
+    expect(writeSampleStorage({ setItem: (_key, value) => { saved = value } }, "key", values, fields)).toBe(true)
+    expect(readSampleStorage({ getItem: () => saved }, "key", fields)).toEqual(values)
+    expect(writeSampleStorage({ setItem: () => {} }, "key", { ...values, "primary.unknown": "bad" }, fields)).toBe(false)
+  })
   it("derives at most ten text fields from each real curated descriptor", blockProfile([]), () => {
     const expected = {
-      "hero-agency": 4,
-      "hero-with-image": 5,
-      "features-icon-grid": 9,
-      "faq-simple": 9,
-      "rich-text-body": 1,
+      "hero": 5,
+      "rich-text": 2,
     }
-    for (const type of [
-      "hero-agency",
-      "hero-with-image",
-      "features-icon-grid",
-      "faq-simple",
-      "rich-text-body",
-    ] as const) {
+    for (const type of ["hero", "rich-text"] as const) {
       const fields = sampleFields(createSampleBlock(type))
       expect(fields.length).toBeGreaterThan(0)
       expect(fields.length).toBeLessThanOrEqual(10)
@@ -44,7 +45,7 @@ describe("real simulator sample contracts", () => {
     }
   })
   it("refuses internal button ID injection through projection and storage while preserving labels and identity", blockProfile([]), () => {
-    const seed = createSampleBlock("hero-agency")
+    const seed = createSampleBlock("hero")
     const fields = sampleFields(seed)
     const values = {
       "items.0.id": "changed-identity",
@@ -63,31 +64,25 @@ describe("real simulator sample contracts", () => {
     ).toEqual({})
   })
   it("projects real block values, retaining stable row identity", blockProfile([]), () => {
-    const seed = createSampleBlock("faq-simple")
+    const seed = createSampleBlock("hero")
     const fields = sampleFields(seed)
-    const field = fields.find((field) => field.path === "items.0.question")!
-    const title = JSON.stringify({
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Changed" }],
-        },
-      ],
-    })
-    const next = projectSamples(seed, { [field.path]: title })
-    expect(next.items[0].question).toBe(title)
+    const field = fields.find((field) => field.path === "items.0.label")!
+    const label = "Changed"
+    const next = projectSamples(seed, { [field.path]: label })
+    expect(next.items[0].label).toBe(label)
     expect(next.items[0].itemId).toBe(projectSamples(seed, {}).items[0].itemId)
-    expect(seed.items[0].question).not.toBe(next.items[0].question)
+    expect(seed.items[0].label).not.toBe(next.items[0].label)
     expect(projectSamples(seed, { "primary.noSuchField": "bad" })).toEqual(
       projectSamples(seed, {})
     )
   })
-  it("admits canonical real-profile bodies and rejects structure in inline fields", blockProfile([]), () => {
-    const fields = sampleFields(createSampleBlock("faq-simple"))
-    const answer = fields.find((field) => field.path === "items.0.answer")!
-    const intro = fields.find((field) => field.path === "primary.body")!
+  it("admits canonical real-profile bodies and rejects structure in inline fields", blockProfile(["contact-form"]), () => {
+    const answer = sampleFields(createSampleBlock("rich-text")).find(
+      (field) => field.path === "primary.body"
+    )!
+    const intro = sampleFields(createSampleBlock("hero")).find(
+      (field) => field.path === "primary.description" && field.contract === "inline"
+    )!
     const doc = JSON.stringify({
       type: "doc",
       content: [
@@ -133,9 +128,9 @@ describe("real simulator sample contracts", () => {
     }
   })
   it("uses versioned storage and safely refuses malformed or blocked storage", blockProfile([]), () => {
-    const fields = sampleFields(createSampleBlock("hero-agency"))
+    const fields = sampleFields(createSampleBlock("hero"))
     expect(
-      sampleStorageKey("hero-agency", "default", "en", "default")
+      sampleStorageKey("hero", "default", "en", "default")
     ).toContain(":v1:")
     expect(
       readSampleStorage(
@@ -157,7 +152,7 @@ describe("real simulator sample contracts", () => {
     ).toEqual({})
   })
   it("isolates storage by block, presentation, locale and preset and refuses partial corruption", blockProfile([]), () => {
-    const base = ["hero-agency", "default", "en", "default"] as const
+    const base = ["hero", "default", "en", "default"] as const
     const keys = [
       sampleStorageKey(...base),
       ...base.map((_, index) =>
@@ -169,7 +164,7 @@ describe("real simulator sample contracts", () => {
       ),
     ]
     expect(new Set(keys).size).toBe(5)
-    const fields = sampleFields(createSampleBlock("hero-agency"))
+    const fields = sampleFields(createSampleBlock("hero"))
     const plain = fields.find((field) => field.path === "primary.eyebrow")!
     const values = { [plain.path]: '<b>{"literal":true}</b>' }
     let stored = ""
@@ -214,18 +209,17 @@ describe("real simulator sample contracts", () => {
   })
 })
 
-for (const profileRow of ["features-icon-grid", "hero-with-image", "hero-agency"] as const) {
-  it.each([profileRow])("%s simulator projects basic body blocks and reset preserves one-paragraph defaults", blockProfile([]),
+for (const profileRow of ["hero"] as const) {
+  it.each([profileRow])("%s simulator projects its inline description, refuses lists and reset preserves one paragraph", blockProfile([]),
     (type) => {
       const seed = createSampleBlock(type)
       const fields = sampleFields(seed).filter(
-        (field) => field.contract === "basic"
+        (field) => field.path === "primary.description"
       )
-      expect(fields.length).toBeGreaterThan(0)
-      const value = JSON.stringify({
+      expect(fields.map((field) => field.contract)).toEqual(["inline"])
+      const list = JSON.stringify({
         type: "doc",
         content: [
-          { type: "paragraph", content: [{ type: "text", text: "First" }] },
           {
             type: "bulletList",
             content: [
@@ -240,19 +234,43 @@ for (const profileRow of ["features-icon-grid", "hero-with-image", "hero-agency"
               },
             ],
           },
-          { type: "paragraph", content: [{ type: "text", text: "Last" }] },
         ],
       })
-      for (const field of fields)
+      const value = JSON.stringify({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "First", marks: [{ type: "bold" }] },
+              { type: "hardBreak" },
+              { type: "text", text: "Last" },
+            ],
+          },
+        ],
+      })
+      for (const field of fields) {
+        expect(validSampleValue(field, list)).toBe(false)
         expect(validSampleValue(field, value)).toBe(true)
+      }
       const edited = projectSamples(
         seed,
         Object.fromEntries(fields.map((field) => [field.path, value]))
       )
-      expect(JSON.stringify(edited)).toContain("bulletList")
+      expect(edited.primary.description).toBe(value)
       expect(sampleFields(projectSamples(seed, {}))).toEqual(sampleFields(seed))
       for (const field of fields)
         expect(JSON.parse(field.value).content).toHaveLength(1)
     }
   )
 }
+
+
+it("reads legacy reserved metadata without writing revision metadata again", () => {
+  const fields = [{ path: "primary.text", contract: "plain" as const, value: "Saved" }]
+  const legacy = JSON.stringify({ "primary.text": "Draft", __sourceHash: "old-revision", __expected: { "primary.text": "Saved" } })
+  expect(readSampleStorage({ getItem: () => legacy }, "key", fields)).toEqual({ "primary.text": "Draft" })
+  let stored = ""
+  expect(writeSampleStorage({ setItem: (_key, value) => { stored = value } }, "key", { "primary.text": "Draft" }, fields, "obsolete", { "primary.text": "Saved" })).toBe(true)
+  expect(JSON.parse(stored)).toEqual({ "primary.text": "Draft", __expected: { "primary.text": "Saved" } })
+})

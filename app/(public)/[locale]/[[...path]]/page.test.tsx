@@ -1,3 +1,4 @@
+import { getPublicMessages } from "@/lib/i18n/public-messages"
 import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import { blockProfile } from "@/test-utils/block-profile"
 import { render, screen } from "@testing-library/react"
@@ -105,22 +106,6 @@ vi.mock("@/convex/lib/contentTypes/routing", async (importOriginal) => {
 vi.mock("@/convex/lib/contentTypes/exposure", () => ({
   publicFieldsOf: () => ({}),
 }))
-vi.mock("@/convex/lib/contentTypes/post", async (importOriginal) => {
-  // The registry checks every descriptor when it loads, so the stub keeps the
-  // real descriptor and only empties the shared fields and, to keep the two in
-  // step (the definition check's validator-parity rule), the stored validator.
-  const actual =
-    await importOriginal<typeof import("@/convex/lib/contentTypes/post")>()
-  const { v } = await import("convex/values")
-  return {
-    postContentType: {
-      ...actual.postContentType,
-      sharedFields: {},
-      sharedValidator: v.object({}),
-    },
-  }
-})
-
 import CmsPage, { generateMetadata } from "./page"
 import AdminPreviewPage from "@/app/(core)/admin/(authenticated)/pages/[id]/preview/page"
 
@@ -789,7 +774,8 @@ describe("public localized Page route", () => {
     async function renderStagedFallback(
       locale: string,
       renderLocale: string,
-      blocks: unknown[]
+      blocks: unknown[],
+      moduleQueries: Array<[string, object]> = []
     ) {
       mocks.realConsumers = true
       config.defaultLocale = renderLocale
@@ -823,7 +809,7 @@ describe("public localized Page route", () => {
           getFunctionName(reference),
           args,
         ])
-      ).toEqual([["cms/settings:getSiteConfig", {}]])
+      ).toEqual([["cms/settings:getSiteConfig", {}], ...moduleQueries])
       expect(mocks.buildBlockRenderContext).not.toHaveBeenCalled()
       expect(screen.getByText("Admin title")).toBeVisible()
       expect(
@@ -831,44 +817,58 @@ describe("public localized Page route", () => {
       ).toBeInTheDocument()
     }
 
-    for (const [locale, renderLocale, emptyCopy, faqLabel] of [
+    for (const [locale, renderLocale, emptyCopy] of [
       [
         "fr",
         "en",
         "Aucun contenu pour le moment.",
-        "Questions : Owner heading",
       ],
-      ["en", "fr", "No content yet.", "Owner heading questions"],
+      ["en", "fr", "No content yet."],
     ]) {
       test(`${locale} over ${renderLocale} uses requested fixed empty copy`, async () => {
         await renderStagedFallback(locale, renderLocale, [])
         expect(screen.getByText(emptyCopy)).toBeVisible()
       })
-      test(`${locale} over ${renderLocale} uses requested FAQ grammar and preserves owner values`, blockProfile(["faq-simple"]), async () => {
+      test(`${locale} over ${renderLocale} uses requested form copy and preserves owner values`, blockProfile(["contact-form"]), async () => {
         const richText = (text: string) =>
           JSON.stringify({
             type: "doc",
             content: [{ type: "paragraph", content: [{ type: "text", text }] }],
           })
-        await renderStagedFallback(locale, renderLocale, [
-          {
-            id: "staged-faq",
-            type: "faq-simple",
-            enabled: true,
-            primary: { heading: richText("Owner heading") },
-            items: [
-              { question: "Owner question", answer: richText("Owner answer") },
-            ],
-          },
-        ])
+        const availability = vi.fn(async () => ({ form: true }))
+        mocks.fetchQuery.mockImplementation(async (reference, args) =>
+          getFunctionName(reference as never) === "cms/modules:publicBlockAvailability"
+            ? availability()
+            : queryResult(reference, args as { locale?: string })
+        )
+        await renderStagedFallback(
+          locale,
+          renderLocale,
+          [
+            {
+              id: "staged-contact",
+              type: "contact-form",
+              enabled: true,
+              primary: {
+                heading: richText("Owner heading"),
+                submitLabel: "Owner send",
+              },
+            },
+          ],
+          [["cms/modules:publicBlockAvailability", {}]]
+        )
+        expect(availability).toHaveBeenCalledOnce()
         expect(
           screen.getByRole("heading", { name: "Owner heading" })
         ).toBeVisible()
         expect(
-          screen.getByRole("button", { name: "Owner question" })
+          screen.getByRole("button", { name: "Owner send" })
         ).toBeVisible()
-        expect(screen.getByText("Owner answer")).toBeVisible()
-        expect(screen.getByLabelText(faqLabel)).toBeVisible()
+        // Copy the owner left empty follows the requested language, not the
+        // language of the content shown.
+        expect(
+          screen.getByLabelText(new RegExp(`^${getPublicMessages(locale).contactForm.nameLabel} \\(`))
+        ).toBeVisible()
       })
     }
   })

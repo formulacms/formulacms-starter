@@ -16,30 +16,27 @@ function page(fields: Record<string, unknown>): Doc<"pages"> {
 }
 
 describe("publicDisplayTitle (search title fallback)", () => {
-  it("names a testimonial by the person, never by its admin-only internal label", () => {
+  it("names a page by its reference card title", () => {
     const doc = page({
-      pageType: "testimonial",
-      personName: "Grace Hopper",
-      content: { en: { title: "Internal: secret label", quote: "Great." } },
+      pageType: "page",
+      content: { en: { title: "About us", blocks: [] } },
     })
-    expect(publicDisplayTitle(doc, "en")).toBe("Grace Hopper")
+    expect(publicDisplayTitle(doc, "en")).toBe("About us")
   })
 
   it("does not need the page to be published", () => {
     const doc = page({
-      pageType: "testimonial",
+      pageType: "page",
       status: "draft",
-      personName: "Ada",
-      content: { en: { title: "t", quote: "q" } },
+      content: { en: { title: "Ada", blocks: [] } },
     })
     expect(publicDisplayTitle(doc, "en")).toBe("Ada")
   })
 
   it("gives an empty title for a language the page does not have, or a trashed page", () => {
     const doc = page({
-      pageType: "testimonial",
-      personName: "Ada",
-      content: { en: { title: "t", quote: "q" } },
+      pageType: "page",
+      content: { en: { title: "t", blocks: [] } },
     })
     expect(publicDisplayTitle(doc, "fr")).toBe("")
     expect(publicDisplayTitle({ ...doc, deletedAt: 1 }, "en")).toBe("")

@@ -197,7 +197,7 @@ async function fetchAnthropic(key: string): Promise<VendorModel[]> {
   for (let page = 0; page < ANTHROPIC_MAX_PAGES; page += 1) {
     const params = new URLSearchParams({ limit: "1000" })
     for (const lifecycle of ["active", "deprecated", "retired"]) {
-      params.append("lifecycle", lifecycle)
+      params.append("lifecycle[]", lifecycle)
     }
     if (afterId) params.set("after_id", afterId)
     const body = await getJson(

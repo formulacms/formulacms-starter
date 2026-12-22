@@ -7,59 +7,6 @@ import { catalogSchema } from "./schema"
 export const catalogAssets = catalogSchema.parse([
   {
     schemaVersion: 1,
-    id: "block:hero-agency",
-    slug: "hero-agency",
-    kind: "block",
-    name: "Hero Agency",
-    summary:
-      "High-impact agency hero with eyebrow text and split footer layout.",
-    group: "heroes",
-    tags: ["agency", "hero", "services", "value-proposition"],
-    version: "0.2.0",
-    visibility: "public",
-    status: "stable",
-    compatibility: {
-      nextcms: ">=0.2.0 <0.3.0",
-      node: ">=20",
-    },
-    discovery: {
-      purpose:
-        "Capture an agency's primary value proposition and location or status.",
-      goodFor: ["agency home pages", "studio landing pages", "service brands"],
-    },
-    availability: {
-      mode: "included",
-    },
-    updatedAt: "2026-07-23T00:00:00.000Z",
-  },
-  {
-    schemaVersion: 1,
-    id: "block:features-icon-grid",
-    slug: "features-icon-grid",
-    kind: "block",
-    name: "Features Icon Grid",
-    summary: "Responsive grid of feature cards under a section heading.",
-    group: "features",
-    tags: ["capabilities", "features", "grid", "services"],
-    version: "0.2.0",
-    visibility: "public",
-    status: "stable",
-    compatibility: {
-      nextcms: ">=0.2.0 <0.3.0",
-      node: ">=20",
-    },
-    discovery: {
-      purpose:
-        "Present product capabilities or service highlights as scannable cards.",
-      goodFor: ["feature overviews", "service lists", "benefit summaries"],
-    },
-    availability: {
-      mode: "included",
-    },
-    updatedAt: "2026-07-23T00:00:00.000Z",
-  },
-  {
-    schemaVersion: 1,
     id: "block:contact-form",
     slug: "contact-form",
     kind: "block",

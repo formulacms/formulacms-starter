@@ -1,5 +1,14 @@
+import * as blockRegistry from "./index"
+import { assertRequiredBlockContent } from "./requiredContent"
+import { buildPrePublishChecklistWithReferences } from "../publishing/checklist"
+import { linkToHref } from "../../../lib/blocks/links"
+import * as rendererLinks from "../../../lib/blocks/links"
+import * as linkSchemes from "../linkSchemes"
+import type { Id } from "../../_generated/dataModel"
+import { publishPreparedTargetLocale } from "../../cms/publication"
+import { digestLocalePublicationCandidate, serializeLocalePublicationCandidate } from "../publishing/localeCandidate"
 /// <reference types="vite/client" />
-import { describe, expect, test, vi } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { convexTest } from "../../../convexTestWithExplicitAdmin"
 import { api } from "../../_generated/api"
 import schema from "../../schema"
@@ -21,11 +30,13 @@ import {
   PLACEHOLDER_IMAGE_URL,
 } from "./primitives"
 import { createSampleBlock } from "./sample"
+import { blockProfile } from "@/test-utils/block-profile"
 import {
   blockFieldGaps,
   blockOutputShape,
   fieldPath,
   isOptionalField,
+  isRequiredField,
 } from "./requiredFields"
 
 const modules = import.meta.glob("../../**/*.ts")
@@ -45,7 +56,7 @@ const codes = (gaps: ReturnType<typeof blockFieldGaps>) =>
   gaps.map(({ code, path, kind }) => ({ code, path, kind }))
 
 describe("blockFieldGaps", () => {
-  test("uses validator optionality and existing semantic emptiness", () => {
+  test("storage optionality does not make editorial content optional", () => {
     const def = {
       primary: group({
         title: text(),
@@ -82,6 +93,8 @@ describe("blockFieldGaps", () => {
       { code: "placeholder_image", path: "primary.photo", kind: "image" },
       { code: "required_empty", path: "primary.destination", kind: "link" },
       { code: "required_empty", path: "primary.reference", kind: "relation" },
+      { code: "required_empty", path: "primary.optionalText", kind: "text" },
+      { code: "placeholder_image", path: "primary.optionalIcon", kind: "image" },
     ])
     expect(
       blockFieldGaps({ primary: group({ photo: image() }) }, block())
@@ -128,17 +141,17 @@ describe("blockFieldGaps", () => {
     ).toEqual([])
   })
 
-  test("optional pairs may be absent but must be complete once either member is filled", () => {
+  test("storage-optional pairs require both members", () => {
     const def = {
       primary: group({
         caption: text().optional(),
         target: link({ pairsWith: "caption" }),
       }),
     }
-    expect(blockFieldGaps(def, block())).toEqual([])
+    expect(codes(blockFieldGaps(def, block()))).toEqual([{ code: "link_pair", path: "primary.target", kind: "link" }])
     expect(
-      blockFieldGaps(def, block({ caption: " ", target: { type: "none" } }))
-    ).toEqual([])
+      codes(blockFieldGaps(def, block({ caption: " ", target: { type: "none" } })))
+    ).toEqual([{ code: "link_pair", path: "primary.target", kind: "link" }])
     expect(codes(blockFieldGaps(def, block({ caption: "More" })))).toEqual([
       { code: "link_pair", path: "primary.target", kind: "link" },
     ])
@@ -183,41 +196,41 @@ describe("blockFieldGaps", () => {
     ])
     expect(
       blockFieldGaps({ ...def, items: def.items.optional() }, block({}, []))
-    ).toEqual([])
+    ).toHaveLength(1)
     expect(
       blockFieldGaps({ ...def, items: list(button) }, block({}, []))
-    ).toEqual([])
+    ).toHaveLength(1)
     expect(
       blockFieldGaps({ ...def, items: list(button, { min: 0 }) }, block({}, []))
-    ).toEqual([])
+    ).toHaveLength(1)
     expect(
       blockFieldGaps(
         { primary: group({ nested: group({ title: text() }).optional() }) },
         block()
       )
-    ).toEqual([])
+    ).toHaveLength(1)
   })
 
-  // Settled rule (2026-11-28): a container has no completeness rule of its own.
-  test("containers have no completeness rule: a required group of only optional children saved empty has no gaps", () => {
+  // R1 supersedes the 2026-11-28 optional-content rule.
+  test("absent groups expose storage-optional content gaps", () => {
     const def = {
       primary: group({
         nested: group({ title: text().optional(), body: richText({ contract: "basic" }).optional() }),
       }),
     }
-    expect(blockFieldGaps(def, block({ nested: {} }))).toEqual([])
-    expect(blockFieldGaps(def, block({}))).toEqual([])
+    expect(blockFieldGaps(def, block({ nested: {} }))).toHaveLength(2)
+    expect(blockFieldGaps(def, block({}))).toHaveLength(2)
   })
 
-  test("containers have no completeness rule: an enabled list row of only optional fields saved empty has no gaps", () => {
+  test("enabled list rows require storage-optional content", () => {
     const def = {
       primary: group({}),
       items: list(group({ label: text().optional(), note: text().optional() })),
     }
-    expect(blockFieldGaps(def, block({}, [{ enabled: true }]))).toEqual([])
+    expect(blockFieldGaps(def, block({}, [{ enabled: true }]))).toHaveLength(2)
     expect(
       blockFieldGaps(def, block({}, [{ enabled: true, label: "", note: "" }]))
-    ).toEqual([])
+    ).toHaveLength(2)
   })
 
   test.each(REGISTERED_BLOCK_TYPES)(
@@ -272,7 +285,7 @@ describe("blockFieldGaps", () => {
       })
       if (
         !published ||
-        published.pageType !== "landing-page" ||
+        published.pageType !== "page" ||
         !published.content.en
       )
         throw new Error("Missing published bootstrap home")
@@ -290,7 +303,7 @@ describe("blockFieldGaps", () => {
 })
 
 describe("blockOutputShape", () => {
-  test("discovers custom fields on each call and limits writes to editorial text outside pairs", () => {
+  test("discovers custom fields on each call and leaves pair labels to the owner", () => {
     const fields = {
       copy: text(),
       body: richText({ contract: "basic" }).optional(),
@@ -309,10 +322,11 @@ describe("blockOutputShape", () => {
       {
         path: "primary.body",
         kind: "richText",
-        required: false,
+        required: true,
         writable: true,
       },
     ])
+    expect(shape.find((field) => field.path === "primary.caption")).toMatchObject({ required: true, writable: false })
     expect(shape.find((field) => field.path === "items[].label")).toMatchObject(
       { writable: false }
     )
@@ -330,7 +344,7 @@ describe("blockOutputShape", () => {
     ).toEqual({
       path: "primary.newCopy",
       kind: "text",
-      required: false,
+      required: true,
       writable: true,
     })
     expect(shape.some((field) => field.path === "primary.newCopy")).toBe(false)
@@ -346,17 +360,19 @@ const primitiveCases = [
   { name: "relation", def: relation({ pageTypes: ["page"] }), empty: {}, filled: { pageId: "page-1" }, content: true },
   { name: "date", def: primitives.date(), empty: "", filled: "2026-11-27", content: true },
   { name: "datetime", def: primitives.datetime(), empty: " ", filled: "2026-11-27T12:00", content: true },
+  { name: "icon", def: primitives.icon(), empty: "", filled: "Mail", content: true },
   { name: "boolean", def: boolean({ default: false }), empty: false, filled: true, content: false },
   { name: "select", def: select({ options: ["a", "b"], default: "a" }), empty: "a", filled: "b", content: false },
   { name: "number", def: primitives.number({ default: 0 }), empty: 0, filled: 1, content: false },
   { name: "geopoint", def: primitives.geopoint(), empty: { lat: 0, lng: 0 }, filled: { lat: 1, lng: 1 }, content: false },
-  { name: "embed", def: primitives.embed(), empty: { url: "" }, filled: { url: "https://example.test" }, content: false },
-  { name: "table", def: primitives.table(), empty: { rows: [] }, filled: { rows: [["Cell"]] }, content: false },
+  // review1 case 2: schema-valid empty embed/table objects have no rendered content.
+  { name: "embed", def: primitives.embed(), empty: { url: "" }, filled: { url: "https://example.test" }, content: true },
+  { name: "table", def: primitives.table(), empty: { rows: [] }, filled: { rows: [["Cell"]] }, content: true },
 ]
 
 describe("all exported primitive kinds have an explicit emptiness decision", () => {
   test("factory inventory includes every leaf and both containers", () => {
-    const helpers = ["isPrimitiveValueEmpty", "isPlaceholderImage", "isEditorialTextPrimitive", "isTranslatableTextPrimitive"]
+    const helpers = ["isUploadedIconValue", "isPrimitiveValueEmpty", "isPlaceholderImage", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
     const factories = Object.entries(primitives).filter(([name, value]) => typeof value === "function" && !helpers.includes(name)).map(([name]) => name).sort()
     expect(factories).toEqual([...primitiveCases.map((row) => row.name), "group", "list"].sort())
   })
@@ -365,15 +381,18 @@ describe("all exported primitive kinds have an explicit emptiness decision", () 
       const descriptor = { primary: group({ value: optional ? def.optional() : def }) }
       for (const [value, missing] of [[undefined, true], [null, true], [empty, content], [filled, false]] as const) {
         const gaps = blockFieldGaps(descriptor, block({ value }))
-        expect(gaps, JSON.stringify(value)).toHaveLength(!optional && missing ? 1 : 0)
-        if (gaps.length) expect(gaps[0]).toMatchObject({ code: "required_empty", kind: def.kind, path: "primary.value" })
+        expect(gaps, JSON.stringify(value)).toHaveLength(missing && !["boolean", "number", "select"].includes(def.kind) ? 1 : 0)
+        // One placeholder meaning: a required image holding `{}` is a placeholder
+        // image (a warning on Publish); a missing or null image is still empty.
+        const code = "required_empty"
+        if (gaps.length) expect(gaps[0]).toMatchObject({ code, kind: def.kind, path: "primary.value" })
       }
     })
   })
   test.each([false, true])("group container optional=%s follows child emptiness and inactive ancestors", (optional) => {
     const value = group({ child: text() })
     const descriptor = { primary: group({ value: optional ? value.optional() : value }) }
-    for (const empty of [undefined, null, {}]) expect(blockFieldGaps(descriptor, block({ value: empty }))).toHaveLength(optional ? 0 : 1)
+    for (const empty of [undefined, null, {}]) expect(blockFieldGaps(descriptor, block({ value: empty }))).toHaveLength(1)
     expect(blockFieldGaps(descriptor, block({ value: { child: "Copy" } }))).toEqual([])
   })
 })
@@ -391,14 +410,17 @@ describe("list minimum class guard", () => {
       for (const value of [[{ copy: "One" }], [{ enabled: false, copy: "Inactive" }, { copy: "One" }]])
         expect(codes(blockFieldGaps(descriptor, input(value)))).toEqual([{ code: "required_empty", path, kind: "list" }])
       expect(blockFieldGaps(descriptor, input([{ copy: "One" }, { copy: "Two" }]))).toEqual([])
-      expect(blockFieldGaps(descriptor, input([]))).toHaveLength(optional ? 0 : 1)
+      expect(blockFieldGaps(descriptor, input([]))).toHaveLength(1)
     }
   })
-  test("nested lists below inactive/absent optional ancestors and no-min lists stay gap-free", () => {
+  test("absent and inactive lists still require active rows", () => {
     const inner = list(group({ copy: text() }), { min: 2 })
     const descriptor = { primary: group({ outer: list(group({ rows: inner })).optional(), empty: list(text()) }) }
-    expect(blockFieldGaps(descriptor, block({ empty: [] }))).toEqual([])
-    expect(blockFieldGaps(descriptor, block({ outer: [{ enabled: false, rows: [{ copy: "One" }] }], empty: [] }))).toEqual([])
+    expect(codes(blockFieldGaps(descriptor, block({ empty: [] })))).toEqual([
+      { code: "required_empty", path: "primary.outer", kind: "list" },
+      { code: "required_empty", path: "primary.empty", kind: "list" },
+    ])
+    expect(blockFieldGaps(descriptor, block({ outer: [{ enabled: false, rows: [{ copy: "One" }] }], empty: [] }))).toHaveLength(2)
   })
 })
 
@@ -421,4 +443,379 @@ test("Fix4 internal gaps and schema-pattern paths stay dotted while emitted addr
   expect(gaps.map(({ path }) => path)).toEqual([
     "primary.title", "primary.buttons.0.label", "primary.cards.0.rows.1.body", "items.0.caption", "items.0.rows.1.body",
   ])
+})
+
+describe("isRequiredField", () => {
+  test("Hero: all editorial fields and the button list are required", blockProfile(["hero"]), () => {
+    const hero = blockDefs.hero
+    expect(
+      Object.fromEntries(
+        [
+          "primary.eyebrow",
+          "primary.eyebrowLink",
+          "primary.eyebrowLinkLabel",
+          "items",
+          "primary.description",
+          "primary.image",
+          "items[].label",
+          "items[].link",
+        ].map((path) => [path, isRequiredField(hero, path)])
+      )
+    ).toEqual({
+      "primary.eyebrow": true,
+      "primary.eyebrowLink": true,
+      "primary.eyebrowLinkLabel": true,
+      items: true,
+      "primary.description": true,
+      "primary.image": true,
+      "items[].label": true,
+      "items[].link": true,
+    })
+    expect(isRequiredField(hero, "items.1.label")).toBe(true)
+    expect(isRequiredField(hero, "items[1].label")).toBe(true)
+    expect(isRequiredField(hero, "primary.missing")).toBe(false)
+  })
+
+  test("Rich text: Body and section title are required", blockProfile(["rich-text"]), () => {
+    expect(isRequiredField(blockDefs["rich-text"], "primary.body")).toBe(true)
+    expect(isRequiredField(blockDefs["rich-text"], "primary.heading")).toBe(
+      true
+    )
+  })
+
+  test("lists count their min, groups are never required on their own", () => {
+    const def = {
+      primary: group({
+        rows: list(group({ label: text() }), { min: 1 }),
+        loose: list(text()),
+        optionalRows: list(text(), { min: 2 }).optional(),
+        part: group({ copy: text() }),
+      }),
+    }
+    expect(isRequiredField(def, "primary.rows")).toBe(true)
+    expect(isRequiredField(def, "primary.rows[].label")).toBe(true)
+    expect(isRequiredField(def, "primary.loose")).toBe(true)
+    expect(isRequiredField(def, "primary.optionalRows")).toBe(true)
+    expect(isRequiredField(def, "primary.part")).toBe(false)
+    expect(isRequiredField(def, "primary.part.copy")).toBe(true)
+  })
+
+  test("storage optionality does not hide gaps; disabled rows stay inactive", () => {
+    const def = {
+      primary: group({
+        card: group({ photo: image() }).optional(),
+        rows: list(group({ label: text(), enabled: boolean({ default: true }) })),
+      }),
+    }
+    expect(isRequiredField(def, "primary.card.photo", block({}))).toBe(true)
+    expect(
+      isRequiredField(def, "primary.card.photo", block({ card: { photo: { url: "/x.png" } } }))
+    ).toBe(true)
+    const rows = block({ rows: [{ label: "", enabled: false }, { label: "" }] })
+    expect(isRequiredField(def, "primary.rows.0.label", rows)).toBe(false)
+    expect(isRequiredField(def, "primary.rows.1.label", rows)).toBe(true)
+  })
+
+  test("blockOutputShape and blockFieldGaps follow the same rule for every registered block", () => {
+    for (const type of REGISTERED_BLOCK_TYPES) {
+      const def = blockDefs[type]
+      for (const field of blockOutputShape(def))
+        expect(
+          { type, path: field.path, required: field.required },
+          `${type} ${field.path}`
+        ).toEqual({
+          type,
+          path: field.path,
+          required: isRequiredField(def, field.path),
+        })
+    }
+  })
+
+  test("an emptied Hero reports gaps only for its required fields", blockProfile(["hero"]), () => {
+    const hero = createSampleBlock("hero") as BlockStructure & {
+      primary: Record<string, unknown>
+      items: unknown[]
+    }
+    hero.primary = {
+      ...hero.primary,
+      eyebrow: "",
+      eyebrowLinkLabel: "",
+      eyebrowLink: { type: "none" },
+      description: EMPTY_PM_DOC,
+    }
+    hero.items = []
+    expect(codes(blockFieldGaps(blockDefs.hero, hero))).toEqual([
+      { code: "required_empty", path: "items", kind: "list" },
+      { code: "required_empty", path: "primary.eyebrow", kind: "text" },
+      { code: "link_pair", path: "primary.eyebrowLink", kind: "link" },
+      { code: "required_empty", path: "primary.description", kind: "richText" },
+    ])
+  })
+})
+
+
+describe("R1 registered content writes", () => {
+const OWNER = { subject: "r1-owner", tokenIdentifier: "r1-owner" }
+type T = ReturnType<typeof convexTest>
+afterEach(() => vi.useRealTimers())
+
+async function fixture() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const t = convexTest({ schema, modules, ownerIdentity: OWNER, publicationAuthority: "missing" })
+  const owner = t.withIdentity(OWNER)
+  await owner.mutation(api.cms.settings.bootstrapInstallation, { siteName: "R1", timezone: "UTC", defaultLocale: "en" })
+  const pageId = await owner.mutation(api.cms.pages.create, {
+    pageType: "page", status: "draft", slug: "r1", content: { en: { title: "R1", blocks: [] } },
+  })
+  return { t, owner, pageId }
+}
+
+async function clocks(t: T, pageId: Id<"pages">, locale = "en") {
+  return t.run(async (ctx) => {
+    const state = await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", q => q.eq("pageId", pageId).eq("locale", locale)).unique()
+    const shared = await ctx.db.query("pageSharedDrafts").withIndex("by_pageId", q => q.eq("pageId", pageId)).unique()
+    const life = await ctx.db.query("pagePublicationPageStates").withIndex("by_pageId", q => q.eq("pageId", pageId)).unique()
+    return { pageId, locale, expectedDraftGeneration: state?.draftGeneration ?? 0, expectedSharedDraftGeneration: shared!.generation,
+      expectedLifecycleGeneration: life!.lifecycleGeneration, expectedPublicGeneration: state?.publicGeneration ?? 0,
+      expectedReleaseGeneration: state?.releaseGeneration ?? 0 }
+  })
+}
+
+async function state(t: T) {
+  return t.run(async ctx => {
+    const tables = ["pages", "pageLocaleDrafts", "pageSharedDrafts", "pagePublicationPageStates", "pageLocalePublicationStates",
+      "pageLocalePublicationCandidates", "pagePublishedSnapshots", "pageLocalePublicationReleases", "pagePublicationBlockReferences",
+      "pagePublicationDocumentReferences", "pagePublicationMediaReferences", "blockTypeFirstUses"] as const
+    return Promise.all(tables.map(table => ctx.db.query(table).collect()))
+  })
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+async function save(f: Fixture, blocks: ReturnType<typeof createSampleBlock>[], locale = "en") {
+  const c = await clocks(f.t, f.pageId, locale)
+  return f.owner.mutation(api.cms.publication.saveLocaleDraft, {
+    pageId: f.pageId, locale, slug: "r1", expectedDraftGeneration: c.expectedDraftGeneration,
+    expectedLifecycleGeneration: c.expectedLifecycleGeneration, draft: { pageType: "page", localized: { title: "R1" }, blocks },
+  })
+}
+
+test.each(["en", "fr"])("2026-11-28: Save keeps each incomplete editorial draft in %s, then repairs", blockProfile(["hero"]), async locale => {
+  const f = await fixture()
+  if (locale === "fr") {
+    await f.owner.mutation(api.cms.modules.commit, { expectedConfigurationVersion: 0, changes: [{ moduleId: "multilingual", enabled: true }] })
+    const preview = await f.owner.query(api.cms.multilingual.previewAdoption, {})
+    if (!preview.canAdopt) throw new Error(preview.blockerCode)
+    const { canAdopt, defaultLocale, enabledLocales, ...tokens } = preview
+    expect(canAdopt).toBe(true); void defaultLocale; void enabledLocales
+    await f.owner.mutation(api.cms.multilingual.adoptMultilingualAuthority, tokens)
+    const versions = await f.t.run(async ctx => ({ authority: (await ctx.db.query("siteLanguageAuthority").unique())!.version,
+      module: (await ctx.db.query("cmsModuleState").unique())!.configurationVersion }))
+    await f.owner.mutation(api.cms.multilingual.addLanguage, { locale: "fr", expectedAuthorityVersion: versions.authority,
+      expectedModuleConfigurationVersion: versions.module })
+  }
+  for (const mutate of [
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.primary.eyebrow = "   " },
+    // Save accepts an empty editor paragraph, while malformed document shapes still refuse.
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.primary.description = JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }) },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.primary.image = {} },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.primary.image = { url: " " } },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.primary.eyebrowLink = { type: "none" } },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.items = [] },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.items = b.items.map(row => ({ ...row, enabled: false })) },
+    (b: ReturnType<typeof createSampleBlock<"hero">>) => { b.items[0]!.label = "" },
+  ]) {
+    const b = createSampleBlock("hero")
+    mutate(b)
+    // 2026-11-28: incomplete drafts remain saveable; Publish owns completeness.
+    await expect(save(f, [b], locale)).resolves.toBeDefined()
+  }
+  await save(f, [createSampleBlock("hero")], locale)
+  expect((await f.owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: "hero" })).hasHistory).toBe(true)
+})
+
+test("2026-11-28: partial Save retains shape validation; incomplete content and shared-only saves work", blockProfile(["hero"]), async () => {
+  const f = await fixture()
+  await save(f, [createSampleBlock("hero")])
+  await f.t.run(async ctx => {
+    const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "en")).unique())!
+    if (!("blocks" in draft.content)) throw new Error("fixture")
+    const blocks = draft.content.blocks!
+    const b = blocks[0]!
+    if (b.type !== "hero") throw new Error("fixture")
+    b.items[0]!.label = ""
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks } })
+  })
+  const c = await clocks(f.t, f.pageId)
+  const before = await state(f.t)
+  for (const editor of [false, true]) {
+    const draft = { pageType: "page" as const, localized: { title: "Keep content" } }
+    const request = editor
+      ? f.owner.mutation(api.cms.publication.saveEditorDraft, { pageId: f.pageId, expectedLifecycleGeneration: c.expectedLifecycleGeneration,
+        shared: { expectedGeneration: c.expectedSharedDraftGeneration, seo: { noIndex: true } },
+        localized: { locale: "en", slug: "r1", expectedGeneration: c.expectedDraftGeneration, draft: draft as never } })
+      : f.owner.mutation(api.cms.publication.saveLocaleDraft, { pageId: f.pageId, locale: "en", slug: "r1", expectedLifecycleGeneration: c.expectedLifecycleGeneration,
+        expectedDraftGeneration: c.expectedDraftGeneration, draft: draft as never })
+    await expect(request).rejects.toThrow(/Validator error/)
+    expect(await state(f.t)).toEqual(before)
+  }
+  const invalid = createSampleBlock("hero"); invalid.items[0]!.label = ""
+  // 2026-11-28: incomplete drafts save successfully.
+  await expect(save(f, [invalid])).resolves.toBeDefined()
+  await f.owner.mutation(api.cms.publication.saveEditorDraft, { pageId: f.pageId, expectedLifecycleGeneration: c.expectedLifecycleGeneration,
+    shared: { expectedGeneration: c.expectedSharedDraftGeneration, seo: { noIndex: true } } })
+  await save(f, [createSampleBlock("hero")])
+  await f.owner.mutation(api.cms.publication.publishLocale, await clocks(f.t, f.pageId))
+})
+
+test("R1 failed Save creates no use; last removal and legacy discard retain only a type fact", blockProfile(["hero", "rich-text"]), async () => {
+  const f = await fixture()
+  const invalid = createSampleBlock("hero"); invalid.items[0]!.withIcon = true; invalid.items[0]!.icon = "UnknownButtonIcon"
+  await expect(save(f, [invalid])).rejects.toThrow("ICON_NAME_UNKNOWN")
+  expect((await f.owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: "hero" })).hasHistory).toBe(false)
+  await save(f, [createSampleBlock("hero")])
+  await save(f, [])
+  expect(await f.owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: "hero" })).toMatchObject({ usageCount: 0, hasHistory: true })
+  // Simulate a pre-upgrade draft, which has never crossed the new writer.
+  await f.t.run(async ctx => {
+    const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "en")).unique())!
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [createSampleBlock("rich-text")] } })
+  })
+  const c = await clocks(f.t, f.pageId)
+  await f.owner.mutation(api.cms.publication.discardLocaleDraft, { pageId: f.pageId, locale: "en", expectedDraftGeneration: c.expectedDraftGeneration, expectedLifecycleGeneration: c.expectedLifecycleGeneration })
+  expect(await f.owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: "rich-text" })).toMatchObject({ usageCount: 0, hasHistory: true })
+  expect(await f.t.run(ctx => ctx.db.query("blockTypeFirstUses").collect())).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: "hero" }), expect.objectContaining({ type: "rich-text" }),
+  ]))
+})
+
+test("R1 Publish independently refuses seeded invalid content, preserves public snapshot, then repairs", blockProfile(["hero"]), async () => {
+  const f = await fixture()
+  await save(f, [createSampleBlock("hero")])
+  const published = await f.owner.mutation(api.cms.publication.publishLocale, await clocks(f.t, f.pageId))
+  await save(f, [createSampleBlock("hero")])
+  await f.t.run(async ctx => {
+    const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "en")).unique())!
+    const b = createSampleBlock("hero"); b.primary.image = {}
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [b] } })
+  })
+  const before = await state(f.t)
+  await expect(f.owner.mutation(api.cms.publication.publishLocale, await clocks(f.t, f.pageId))).rejects.toThrow("PAGE_PUBLISH_BLOCKED")
+  expect(await state(f.t)).toEqual(before)
+  const grey = createSampleBlock("hero"); grey.primary.image = { url: PLACEHOLDER_IMAGE_URL }
+  await save(f, [grey])
+  await f.owner.mutation(api.cms.publication.publishLocale, await clocks(f.t, f.pageId))
+  expect(await f.t.run(ctx => ctx.db.get("pagePublishedSnapshots", published.snapshotId))).not.toBeNull()
+})
+
+test.each(["draft", "frozen"] as const)("R1 prepared %s publication rejects incomplete content", blockProfile(["hero"]), async arm => {
+  const f = await fixture()
+  await save(f, [createSampleBlock("hero")])
+  const source = await f.owner.mutation(api.cms.publication.publishLocale, await clocks(f.t, f.pageId))
+  const transitionId = await f.t.run(async ctx => {
+    const settings = (await ctx.db.query("siteSettings").unique())!
+    const authority = (await ctx.db.query("siteLanguageAuthority").unique())!
+    // The registered start below performs all transition authorization.
+    return { settings: settings.updatedAt, authority: authority.version }
+  })
+  const id = await f.owner.mutation(api.cms.language.startLanguageTransition, { mode: arm === "draft" ? "replace_content" : "correct_label",
+    sourceLocale: "en", targetLocale: "fr", expectedSettingsUpdatedAt: transitionId.settings, expectedAuthorityVersion: transitionId.authority })
+  await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+  if (arm === "draft") await save(f, [createSampleBlock("hero")], "fr")
+  await f.t.run(async ctx => {
+    if (arm === "draft") {
+      const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "fr")).unique())!
+      const b = createSampleBlock("hero"); b.items = []
+      await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [b] } })
+    } else {
+      const candidate = (await ctx.db.get("pageLocalePublicationCandidates", source.candidateId))!
+      const payload = JSON.parse(candidate.payloadJson)
+      payload.localized.content.blocks[0].items = []
+      const serialized = serializeLocalePublicationCandidate(payload)
+      const digest = await digestLocalePublicationCandidate(serialized.payloadJson)
+      await ctx.db.patch("pageLocalePublicationCandidates", candidate._id, { ...serialized, digest })
+      await ctx.db.patch("pagePublishedSnapshots", source.snapshotId, { candidateDigest: digest })
+    }
+  })
+  const c = await clocks(f.t, f.pageId, "fr"), before = await state(f.t)
+  await expect(f.t.run(ctx => publishPreparedTargetLocale(ctx, { transitionId: id, pageId: f.pageId,
+    expectedTargetPublicGeneration: c.expectedPublicGeneration, expectedLifecycleGeneration: c.expectedLifecycleGeneration,
+    expectedReleaseGeneration: c.expectedReleaseGeneration,
+    ...(arm === "draft" ? { arm, expectedTargetDraftGeneration: c.expectedDraftGeneration, expectedSharedDraftGeneration: c.expectedSharedDraftGeneration }
+      : { arm, sourceSnapshotId: source.snapshotId, sourcePublicGeneration: 1 }),
+  }))).rejects.toThrow("PAGE_PUBLISH_BLOCKED")
+  expect(await state(f.t)).toEqual(before)
+})
+
+})
+
+
+describe("review1 completeness regressions", () => {
+  test("destination compatibility exports use the shared primitive copy", () => {
+    for (const name of ["safeExternalHref", "safeMediaHref", "safeMailtoHref", "safeTelHref", "isSiteRelativeAddress"] as const) {
+      expect(rendererLinks[name]).toBe(primitives[name])
+    }
+    for (const name of ["anchorHref", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref"] as const) {
+      expect(linkSchemes[name]).toBe(primitives[name])
+    }
+  })
+
+  test("review1 case 1: disabled incomplete blocks do not block descendant move admission", blockProfile(["hero"]), () => {
+    const disabled = { ...createSampleBlock("hero"), enabled: false, primary: {}, items: [] }
+    expect(() => assertRequiredBlockContent("en", { blocks: [disabled] })).not.toThrow()
+    expect(blockFieldGaps(blockDefs.hero, disabled)).toEqual([])
+  })
+
+  test("review1 case 2: empty embed and table objects fail definition and Publish completeness", () => {
+    for (const [field, value] of [[primitives.embed(), { url: "" }], [primitives.table(), { rows: [] }]] as const) {
+      expect(primitives.isPrimitiveValueEmpty(field, value)).toBe(true)
+      expect(blockFieldGaps({ primary: group({ value: field }) }, block({ value }))).toEqual([
+        expect.objectContaining({ code: "required_empty", path: "primary.value" }),
+      ])
+    }
+  })
+
+  test("review1 case 3: a bare hash has no destination on server or renderer", () => {
+    const destination = { type: "anchor", anchor: "#" } as const
+    expect(linkToHref(destination, { locale: "en", defaultLocale: "en", pagePaths: {} })).toBeUndefined()
+    expect(primitives.isPrimitiveValueEmpty(link(), destination)).toBe(true)
+  })
+
+  test.each([{ type: "external", url: "#" }, { type: "media", mediaId: "live-media-id" as Id<"media"> }] as const)(
+    "review2 case 2: $type without a renderable destination is empty", destination => {
+      expect(linkToHref(destination, { locale: "en", defaultLocale: "en", pagePaths: {} })).toBeUndefined()
+      expect(primitives.isPrimitiveValueEmpty(link(), destination)).toBe(true)
+    }
+  )
+
+  test.each(["en", "fr"])("review1/review2 shared guard: Publish and move see the same missing content in %s", blockProfile(["hero"]), async locale => {
+    const t = convexTest({ schema, modules, ownerIdentity: owner, publicationAuthority: "missing" })
+    const def = { ...blockDefs.hero, primary: group({ ...blockDefs.hero.primary.config.fields, embed: primitives.embed(), table: primitives.table() }) }
+    const read = vi.spyOn(blockRegistry, "readBlockDefinition").mockReturnValue(def as unknown as ReturnType<typeof blockRegistry.readBlockDefinition>)
+    try {
+      const valid = { ...createSampleBlock("hero"), primary: { ...createSampleBlock("hero").primary, embed: { url: "https://example.test" }, table: { rows: [["Cell"]] } } }
+      const samples = [
+        { ...valid, enabled: false, primary: {}, items: [] },
+        { ...valid, primary: { ...valid.primary, embed: { url: "" } } },
+        { ...valid, primary: { ...valid.primary, table: { rows: [] } } },
+        { ...valid, primary: { ...valid.primary, eyebrowLink: { type: "anchor", anchor: "#" } } },
+        { ...valid, primary: { ...valid.primary, eyebrowLink: { type: "external", url: "#" } } },
+        { ...valid, primary: { ...valid.primary, eyebrowLink: { type: "media", mediaId: "live-media-id" as Id<"media"> } } },
+        { ...valid, primary: { ...valid.primary, eyebrow: "   " } },
+        { ...valid, items: valid.items.map((row, i) => i ? row : { ...row, label: "" }) },
+      ]
+      for (const sample of samples) {
+        const gaps = blockFieldGaps(def, sample).filter(gap => gap.code !== "placeholder_image")
+        let moveFields: string[] = []
+        try { assertRequiredBlockContent(locale, { blocks: [sample] }) } catch (error) {
+          moveFields = (error as { data: { blockers: { field: string }[] } }).data.blockers.map(item => item.field)
+        }
+        const checklist = await t.run(ctx => buildPrePublishChecklistWithReferences(ctx, {
+          pageType: "page", content: { [locale]: { title: "Test", slug: "test", blocks: [sample] } },
+        } as unknown as Parameters<typeof buildPrePublishChecklistWithReferences>[1], { defaultLocale: locale, enabledLocales: [locale] }, "prepare"))
+        expect(checklist.blockers.filter(item => item.code === "missing_required_block_field").map(item => item.field)).toEqual(moveFields)
+        expect(moveFields).toEqual(gaps.map(gap => fieldPath(locale, sample, gap.path)))
+
+      }
+    } finally { read.mockRestore() }
+  })
 })

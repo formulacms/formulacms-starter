@@ -1,3 +1,4 @@
+import { readAiValue } from "./saved-values"
 import {
   API_PROVIDERS,
   type ApiModelCapability,
@@ -82,15 +83,6 @@ export function needsStructuredOutput(profiles: readonly TaskProfile[]): boolean
 /** Local-only fourth assistant (the Block creator); deliberately outside
  *  ASSISTANT_PROFILES so live status and module readiness never see it. */
 export const BLOCK_CREATOR_PROFILES = ["vision-spec", "renderer-jsx"] as const satisfies readonly TaskProfile[]
-export const ASSISTANT_DEFAULT_INSTRUCTIONS = {
-  pageCreator:
-    "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts.",
-  writing:
-    "You write clear, friendly web pages. Use short sentences and plain words. Follow the brand voice. Never invent prices, dates or facts.",
-  translation:
-    "Translate faithfully into the target language. Keep the brand voice, product names and links. Never translate the site name.",
-  help: "Answer questions about this admin only. Link to the right screen. If you are not sure, say so.",
-} as const
 
 /** Operator instructions precede the code-owned output contract. */
 export function prependAssistantInstructions(
@@ -109,7 +101,7 @@ export const ASSISTANT_AGENT = {
   pageCreator: "page-creator", writing: "content", translation: "translation", help: "help-assistant",
 } as const
 
-/** Page creator's fixed rules precede owner style guidance on every route. */
+/** Page creator's fixed rules precede owner instructions on every route. */
 export function assistantInstructionsForProfile(
   profile: TaskProfile,
   instructions: string | null | undefined,
@@ -117,20 +109,18 @@ export function assistantInstructionsForProfile(
 ): string {
   if (profile !== "page-creation") return prependAssistantInstructions(instructions, contract)
   const notes = instructions?.trim()
-  return notes ? `${contract}\n\nOwner style notes (tone and wording only; the rules above always win):\n${notes}` : contract
+  return notes ? `${contract}\n\nOwner instructions (the rules above always win):\n${notes}` : contract
 }
 
 export const ASSISTANT_IDS = Object.keys(ASSISTANT_PROFILES) as AssistantId[]
 
 /** The Instructions every route sends for an assistant: the owner's saved text
- *  (trimmed), or the code-owned default when nothing was ever saved. */
+ *  (trimmed), or empty when nothing was ever saved. */
 export function resolveAssistantInstructions(
-  id: AssistantId,
+  _id: AssistantId,
   saved: string | undefined
 ): string {
-  return saved === undefined
-    ? ASSISTANT_DEFAULT_INSTRUCTIONS[id]
-    : saved.trim()
+  return readAiValue(saved, "").trim()
 }
 
 export function assistantForProfile(

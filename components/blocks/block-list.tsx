@@ -1,7 +1,7 @@
+import { Fragment } from "react"
 import { isBlockModuleRendered, readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
-import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import {
   isOutlineFieldVisible,
@@ -48,61 +48,30 @@ function FallbackBlock({ block }: { block: Block }) {
   )
 }
 
-const REGION_HEADING_FIELDS: Record<string, "title" | "heading"> = {
-  "faq-simple": "heading",
-  "faq-accordion-two-column": "title",
-  "features-icon-grid": "heading",
-  "cta-band": "heading",
-  "contact-form": "heading",
-  "site-search": "heading",
-  "starter-steps-numbered": "heading",
-}
-
 function regionNameKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase()
 }
 
-/** Match the shipped renderers, including retained starter-only block types. */
+/**
+ * Match the renderers: an opener is named by the page Heading, any other
+ * block by its `blockTitle` field. Both come from the block definition.
+ */
 function renderedRegionNames(block: BlockStructure, outline: PageOutline) {
-  const names: string[] = []
-  const field = REGION_HEADING_FIELDS[block.type]
-  const hero = [
-    "hero-with-image",
-    "hero-agency",
-    "hero-with-testimonial-overlay",
-  ].includes(block.type)
+  const occurrence = outline.fieldsByBlockId[block.id]
+  const hero = readBlockDefinition(block.type)?.opensPage === true
+  const title = occurrence?.blockTitle?.replace(/^primary\./, "")
   const heading = hero
-    ? outline.fieldsByBlockId[block.id]?.pageHeading
-    : field
-      ? block.primary[field]
+    ? occurrence?.pageHeading
+    : title
+      ? block.primary[title]
       : undefined
+  const names: string[] = []
   if (typeof heading === "string" && isOutlineFieldVisible(heading)) {
     // Kit titles and legacy HeadingSlot content both use this tolerant reader.
     // Project its document, never the stored HTML (inline joins and entities).
     names.push(
       richTextToPlainText(JSON.stringify(richTextToDocument(heading, "inline")))
     )
-  }
-  if (
-    block.type === "faq-simple" ||
-    block.type === "faq-accordion-two-column"
-  ) {
-    const items =
-      block.type === "faq-simple" ? block.items : block.primary.items
-    const fieldPath =
-      block.type === "faq-simple" ? "items.question" : "primary.items.question"
-    if (Array.isArray(items)) {
-      for (const item of items) {
-        if (typeof item?.question !== "string") continue
-        // FAQ Simple transitions recognized title documents; plain questions
-        // and the two-column renderer's questions remain literal text.
-        const name = readFieldText(
-          { blockType: block.type, fieldPath },
-          item.question
-        )
-        if (name.trim()) names.push(name)
-      }
-    }
   }
   return names.map((name) => ({
     id: block.id,
@@ -196,7 +165,12 @@ export function BlockList({
     <>
       {visible.map((block) => {
         const { id, type, presentationIdV1 } = readBlock(block)
-        if (!isModuleVisible(block, ctx)) return null
+        if (!isModuleVisible(block, ctx)) {
+          // The public contact renderer returns only a matching postback result
+          // when Form is off (nothing when idle), outside any block layout.
+          if (type !== "contact-form" || registry !== BLOCK_COMPONENTS || ctx.previewBlock) return null
+          return <Fragment key={id}>{registryReads[type]?.(block as never, ctx)}</Fragment>
+        }
         if (!installedIds.has(id)) {
           if (!ctx.previewBlock) return null
           return (
@@ -238,8 +212,18 @@ export function BlockList({
           }
           return renderDefault(block as never, context)
         }
+        // This div marks where the shared block space applies (app/globals.css,
+        // `[data-block-space]`). The page preview marks its own occurrence div
+        // instead, because that div also holds the editor controls.
+        // `data-block` names the block type for the block's own style file
+        // (`<type>.custom.css`, layer `site-blocks`).
         return (
-          <div key={id}>
+          <div
+            key={id}
+            className="@container"
+            data-block={type}
+            {...(ctx.previewBlock ? {} : { "data-block-space": "" })}
+          >
             {ctx.previewBlock
               ? ctx.previewBlock(block, renderOccurrence)
               : renderOccurrence(ctx)}

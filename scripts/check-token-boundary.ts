@@ -18,7 +18,7 @@
  *   - any utility resolving to public-tokens that is unambiguously editorial
  *     (currently `bg-surface, bg-surface-2, bg-surface-3, text-brand, text-heading,
  *      text-display, text-lead, text-body, text-caption, text-on-surface,
- *      text-on-surface-muted, py-section, px-gutter, max-w-content, max-w-wide,
+ *      text-on-surface-muted, py-section, max-w-content, max-w-wide,
  *      max-w-prose-content`).
  *
  * Anything not in either ban list is treated as base-tokens and allowed.
@@ -36,7 +36,7 @@ const ADMIN_GLOBS = ["components/admin/**/*.{ts,tsx}", "app/(core)/**/*.{ts,tsx}
 
 // Negative lookbehind `(?<![-\w])` keeps the regex from matching tokens that
 // sit inside a longer identifier or kebab-case string (e.g. the block slug
-// `rich-text-body` would otherwise hit `text-body`). The token must be at a
+// `rich-text` would otherwise hit `text-body`). The token must be at a
 // class-list boundary — start of line, whitespace, or a quote.
 const ADMIN_ONLY_TOKEN_PATTERNS = [
   /(?<![-\w])(bg|text|border|ring|outline|from|to|via|fill|stroke|divide|placeholder)-sidebar(-[a-z]+)?\b/g,
@@ -45,7 +45,6 @@ const PUBLIC_ONLY_TOKEN_PATTERNS = [
   /(?<![-\w])bg-surface(-[23])?\b/g,
   /(?<![-\w])text-(brand|heading|display|lead|body|caption|on-surface(-muted)?)\b/g,
   /(?<![-\w])py-section\b/g,
-  /(?<![-\w])px-gutter\b/g,
   /(?<![-\w])max-w-(content|wide|prose-content)\b/g,
 ];
 

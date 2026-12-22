@@ -17,26 +17,25 @@ const heading = JSON.stringify({
 })
 
 describe("block rich-text validation tiers", () => {
-  test("registered basic bodies accept relative headings and refuse full-only blocks without rewriting", blockProfile([]), () => {
-    const sample = createSampleBlock("hero-agency")
-    const block = {
-      ...sample,
-      primary: { ...sample.primary, description: heading },
-    }
+  test("registered bodies keep their contract without rewriting: Rich text takes headings, the Hero description refuses them", blockProfile([]), () => {
+    const body = createSampleBlock("rich-text")
+    const block = { ...body, primary: { ...body.primary, body: heading } }
     const before = JSON.stringify(block)
     expect(() => validateBlocksRichText([block])).not.toThrow()
     expect(JSON.stringify(block)).toBe(before)
-    const fullOnly = {
-      ...block,
-      primary: {
-        ...block.primary,
-        description: JSON.stringify({
-          type: "doc",
-          content: [{ type: "blockquote", content: [{ type: "paragraph" }] }],
-        }),
-      },
+    const hero = createSampleBlock("hero")
+    for (const description of [
+      heading,
+      JSON.stringify({
+        type: "doc",
+        content: [{ type: "blockquote", content: [{ type: "paragraph" }] }],
+      }),
+    ]) {
+      const refused = { ...hero, primary: { ...hero.primary, description } }
+      const bytes = JSON.stringify(refused)
+      expect(() => validateBlocksRichText([refused])).toThrow(/heading|blockquote/)
+      expect(JSON.stringify(refused)).toBe(bytes)
     }
-    expect(() => validateBlocksRichText([fullOnly])).toThrow(/blockquote/)
   })
 
   test("field-map validation defaults to the same raw write check", () => {

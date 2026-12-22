@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { ICON_CARD_TYPE, iconCardBlock } from "@/test-utils/icon-card-fixture"
 import { blockProfile } from "@/test-utils/block-profile"
 import {
   finishMediaUsageBackfill,
@@ -14,14 +15,30 @@ import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 import type { Block } from "./lib/blocks"
+import { fixtureButtonsDef, fixtureButtonsType } from "@/test-utils/fixture-blocks"
+import { imagePrimitive } from "./lib/blocks/fields"
+import type { Infer } from "convex/values"
 import { MEDIA_KEYED_TABLES, MEDIA_STRING_KEYED } from "./lib/media/purge"
+
+type ButtonBlock = Infer<typeof fixtureButtonsDef.validator>
+
+// Register the test-only icon descriptor through the same registry harness
+// used by core tests; no library block is changed to exercise icon behaviour.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const { ICON_CARD_TYPE, ICON_CARD_DEF } = await import("@/test-utils/icon-card-fixture")
+  const { FIXTURE_BUTTONS_TYPE, fixtureButtonsDef } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), {
+    definitions: { [ICON_CARD_TYPE]: ICON_CARD_DEF, [FIXTURE_BUTTONS_TYPE]: fixtureButtonsDef },
+  })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
   subject: "media-purge-owner",
   tokenIdentifier: "media-purge-owner",
 }
-const PROFILE = ["hero-with-image", "rich-text-body"]
+const PROFILE = ["hero", "rich-text"]
 
 type Site = Awaited<ReturnType<typeof setup>>
 
@@ -36,7 +53,7 @@ async function setup() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
@@ -80,7 +97,7 @@ type Stored = Awaited<ReturnType<typeof media>>
 const heroBlock = (m: Stored): Block =>
   ({
     id: "hero",
-    type: "hero-with-image",
+    type: "hero",
     enabled: true,
     primary: {
       eyebrow: "E",
@@ -98,16 +115,18 @@ const heroBlock = (m: Stored): Block =>
         alt: "Hero",
       },
     },
-    items: createSampleBlock("hero-with-image").items,
+    items: createSampleBlock("hero").items,
   }) as Block
 
 /** A rich-text body that shows the image the way the editor inserts it. */
 const richBlock = (src: string): Block =>
   ({
     id: "body",
-    type: "rich-text-body",
+    type: "rich-text",
     enabled: true,
     primary: {
+      // Owner 2026-12-06: publish fixtures include the required section heading.
+      heading: createSampleBlock("rich-text").primary.heading,
       body: JSON.stringify({
         type: "doc",
         content: [
@@ -120,7 +139,7 @@ const richBlock = (src: string): Block =>
 
 async function newPage(f: Site, slug: string, blocks: Block[]) {
   return f.owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug,
     title: slug,
@@ -140,6 +159,9 @@ async function gens(f: Site, pageId: Id<"pages">) {
       .query("pagePublicationPageStates")
       .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
       .unique())!,
+    snapshotCount: (await ctx.db.query("pagePublishedSnapshots")
+      .withIndex("by_pageId_and_locale_and_generation", (q) => q.eq("pageId", pageId).eq("locale", "en"))
+      .take(100)).length,
     shared: (await ctx.db
       .query("pageSharedDrafts")
       .withIndex("by_pageId", (q) => q.eq("pageId", pageId))
@@ -156,7 +178,7 @@ async function saveBlocks(f: Site, pageId: Id<"pages">, blocks: Block[]) {
       locale: "en",
       slug: (await f.t.run((ctx) => ctx.db.get("pages", pageId)))!.slug,
       expectedGeneration: g.locale.draftGeneration,
-      draft: { pageType: "landing-page", localized: { title: "T" }, blocks },
+      draft: { pageType: "page", localized: { title: "T" }, blocks },
     },
   })
 }
@@ -173,6 +195,284 @@ async function publish(f: Site, pageId: Id<"pages">) {
     expectedLifecycleGeneration: g.page.lifecycleGeneration,
   })
 }
+
+describe("D1a button icons through save and publication", () => {
+  const buttonBlock = (icon: ButtonBlock["items"][number]["icon"], withIcon = true): ButtonBlock => ({
+    ...(createSampleBlock(fixtureButtonsType) as unknown as ButtonBlock),
+    items: [{
+      id: "button-a", itemId: "row-a", label: "Contact", link: { type: "external", url: "https://example.com/contact" },
+      variant: "primary", withIcon, icon, enabled: true,
+    }],
+  })
+  const saveButtons = (f: Site, pageId: Id<"pages">, blocks: ButtonBlock[]) =>
+    saveBlocks(f, pageId, blocks as unknown as Block[])
+  const draft = (f: Site, pageId: Id<"pages">) => f.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+    .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en")).unique())
+  const storedButtons = async (f: Site, pageId: Id<"pages">) => {
+    const value = (await draft(f, pageId))!.content
+    if (!("blocks" in value)) throw new Error("Missing blocks")
+    return value.blocks![0] as unknown as ButtonBlock
+  }
+  const refs = (f: Site, mediaId: Id<"media">) => f.t.run((ctx) => ctx.db.query("pagePublicationMediaReferences")
+    .withIndex("by_mediaId_and_sourceKind", (q) => q.eq("mediaId", mediaId)).take(100))
+  const candidate = (f: Site, candidateId: Id<"pageLocalePublicationCandidates">) =>
+    f.t.run((ctx) => ctx.db.get("pageLocalePublicationCandidates", candidateId))
+  const image = (m: Stored) => ({
+    storageId: m.storageId, url: m.url, width: 100, height: 50, alt: "Original arrow",
+    crop: { x: 1, y: 2, width: 40, height: 30 }, cropSize: { width: 40, height: 30 },
+    focal: { x: 0.2, y: 0.8 },
+  })
+  async function seedOld(f: Site, pageId: Id<"pages">, block: ButtonBlock) {
+    const row = (await draft(f, pageId))!
+    await f.t.run((ctx) => ctx.db.patch("pageLocaleDrafts", row._id, {
+      content: { ...row.content, blocks: [block] as unknown as Block[] },
+    }))
+  }
+
+  test("Icon-kind Media right survives save/publication and protects draft, snapshot and older candidate", blockProfile([]), async () => {
+    const f = await setup(), m = await media(f, "button-icon.png")
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "icon" }))
+    const pageId = await newPage(f, "button-icon", [])
+    const block = buttonBlock(image(m))
+    block.items[0]!.iconPlacement = "right"
+    const fileBefore = await f.t.run((ctx) => ctx.storage.get(m.storageId).then((file) => file!.text()))
+    await saveButtons(f, pageId, [block])
+    expect((await storedButtons(f, pageId)).items).toEqual(block.items)
+    expect((await refs(f, m.mediaId)).map((r) => r.sourceKind)).toContain("locale_draft")
+    await expect(f.owner.mutation(api.cms.media.softDelete, { id: m.mediaId })).rejects.toThrow("MEDIA_SOFT_DELETE_REFERENCED")
+    const old = await publish(f, pageId)
+    const frozen = (await candidate(f, old.candidateId))!
+    expect(JSON.parse(frozen.payloadJson).localized.content.blocks[0].items).toEqual(block.items)
+    expect((await refs(f, m.mediaId)).map((r) => r.sourceKind)).toEqual(expect.arrayContaining(["candidate", "current_public"]))
+    // A system name contributes no new Media use; old history still protects the file.
+    await saveButtons(f, pageId, [buttonBlock("Mail")])
+    expect((await refs(f, m.mediaId)).some((r) => r.sourceKind === "locale_draft")).toBe(false)
+    await publish(f, pageId)
+    const retained = await refs(f, m.mediaId)
+    expect(retained.some((r) => r.sourceKind === "current_public")).toBe(false)
+    expect(retained).toContainEqual(expect.objectContaining({ sourceKind: "candidate", sourceId: old.candidateId }))
+    expect(await candidate(f, old.candidateId)).toEqual(frozen)
+    const [refused] = await purge(f, [m.mediaId])
+    expect(refused).toMatchObject({ status: "refused", reason: "in_use", detail: { olderVersionsOnly: true } })
+    expect(await f.t.run((ctx) => ctx.storage.get(m.storageId).then((file) => file!.text()))).toBe(fileBefore)
+  })
+
+  test.each([true, false])("old Image-kind button (withIcon=%s) keeps exact metadata through unrelated saves, frozen-base saves, restore and republish", blockProfile([]), async (withIcon) => {
+    const f = await setup(), m = await media(f, "old-button-image.png")
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "image" }))
+    const pageId = await newPage(f, "old-button", [])
+    const oldBlock = buttonBlock(image(m), withIcon)
+    await seedOld(f, pageId, oldBlock)
+    const bytes = JSON.stringify((await storedButtons(f, pageId)).items[0]!.icon)
+    const first = await publish(f, pageId)
+    const frozen = (await candidate(f, first.candidateId))!
+    const snapshot = await f.t.run((ctx) => ctx.db.get("pagePublishedSnapshots", first.snapshotId))
+    const edit = structuredClone(oldBlock)
+    edit.items[0]!.label = "Contact us"
+    edit.items[0]!.link = { type: "external", url: "https://example.com/new-contact" }
+    await saveButtons(f, pageId, [edit])
+    expect(JSON.stringify((await storedButtons(f, pageId)).items[0]!.icon)).toBe(bytes)
+    expect((await storedButtons(f, pageId)).items[0]!.link).toEqual(edit.items[0]!.link)
+    await publish(f, pageId)
+    const clocks = await gens(f, pageId)
+    await f.owner.mutation(api.cms.publication.restoreSnapshotAsDraft, {
+      pageId, locale: "en", snapshotId: first.snapshotId,
+      expectedDraftGeneration: clocks.locale.draftGeneration,
+      expectedSharedDraftGeneration: clocks.shared.generation,
+      expectedLifecycleGeneration: clocks.page.lifecycleGeneration,
+      expectedPublicGeneration: clocks.locale.publicGeneration,
+      expectedReleaseGeneration: clocks.locale.releaseGeneration,
+    })
+    expect(JSON.stringify((await storedButtons(f, pageId)).items[0]!.icon)).toBe(bytes)
+    await publish(f, pageId)
+    expect(await candidate(f, first.candidateId)).toEqual(frozen)
+    expect(await f.t.run((ctx) => ctx.db.get("pagePublishedSnapshots", first.snapshotId))).toEqual(snapshot)
+  })
+
+  test.each([
+    { name: "URL-only", value: { url: "https://example.com/icon.svg", alt: "Arrow" }, withIcon: true },
+    { name: "placeholder", value: imagePrimitive.default, withIcon: true },
+    { name: "empty placeholder", value: {}, withIcon: true },
+    { name: "hidden leftover", value: imagePrimitive.default, withIcon: false },
+  ])("2026-12-06: $name survives Save; Publish requires a nonempty icon", blockProfile([]), async ({ value, withIcon }) => {
+    const f = await setup(), pageId = await newPage(f, "old-url", [])
+    const block = buttonBlock(value, withIcon)
+    await seedOld(f, pageId, block)
+    const bytes = JSON.stringify((await storedButtons(f, pageId)).items[0]!.icon)
+    block.items[0]!.label = '{"json":"label"} <b>HTML</b> **Markdown**'
+    await saveButtons(f, pageId, [block])
+    expect(JSON.stringify((await storedButtons(f, pageId)).items[0]!.icon)).toBe(bytes)
+    expect((await storedButtons(f, pageId)).items[0]).not.toHaveProperty("iconPlacement")
+    // Owner 2026-12-06: an empty active icon is incomplete content, not the grey asset.
+    if (withIcon && (!value || Object.keys(value).length === 0)) {
+      const before = await gens(f, pageId)
+      await expect(publish(f, pageId)).rejects.toThrow("PAGE_PUBLISH_BLOCKED")
+      expect(await gens(f, pageId)).toEqual(before)
+      return
+    }
+    const result = await publish(f, pageId)
+    const payload = JSON.parse((await candidate(f, result.candidateId))!.payloadJson)
+    expect(payload.localized.content.blocks[0].items).toEqual(block.items)
+  })
+
+  test("Remove omits icon and placement while retaining all other button data", blockProfile([]), async () => {
+    const f = await setup(), pageId = await newPage(f, "remove-icon", [])
+    const block = buttonBlock({ url: "https://example.com/old.svg" })
+    block.items[0]!.iconPlacement = "right"
+    await seedOld(f, pageId, block)
+    const { icon, iconPlacement, ...remaining } = block.items[0]!
+    expect(icon).toBeDefined(); expect(iconPlacement).toBe("right")
+    const removed = { ...remaining, withIcon: false }
+    await saveButtons(f, pageId, [{ ...block, items: [removed] }])
+    expect((await storedButtons(f, pageId)).items).toEqual([removed])
+    const result = await publish(f, pageId)
+    expect(JSON.parse((await candidate(f, result.candidateId))!.payloadJson).localized.content.blocks[0].items).toEqual([removed])
+  })
+
+  test("reorder keeps identified icons and two id-less legacy Media icons through save and publish", blockProfile([]), async () => {
+    const f = await setup(), pageId = await newPage(f, "reorder-icons", [])
+    const block = buttonBlock({ url: "https://example.com/a.svg" })
+    block.items.push({ ...block.items[0]!, itemId: "b", id: "b", icon: { url: "https://example.com/b.svg" } })
+    await seedOld(f, pageId, block)
+    const reordered = { ...block, items: [...block.items].reverse() }
+    await saveButtons(f, pageId, [reordered])
+    expect((await storedButtons(f, pageId)).items).toEqual(reordered.items)
+    const { itemId, id, ...withoutId } = block.items[0]!
+    expect(itemId).toBeTruthy(); expect(id).toBeTruthy()
+    const idless = { ...block, items: [withoutId, block.items[1]!] }
+    await seedOld(f, pageId, idless)
+    await saveButtons(f, pageId, [idless])
+    expect((await storedButtons(f, pageId)).items[0]!.icon).toEqual(withoutId.icon)
+    // Mixed reorder keeps an identified historical image and an ID-less system icon.
+    const mixed = { ...idless, items: [{ ...withoutId, icon: "Mail" }, block.items[1]!] }
+    await seedOld(f, pageId, mixed)
+    await saveButtons(f, pageId, [{ ...mixed, items: [...mixed.items].reverse() }])
+    const saved = (await storedButtons(f, pageId)).items
+    expect(saved[0]!.icon).toEqual(block.items[1]!.icon)
+    expect(saved[1]!.icon).toBe("Mail")
+    const first = await media(f, "idless-first.png"), second = await media(f, "idless-second.png")
+    const legacy = { ...block, items: [
+      { ...withoutId, icon: image(first) },
+      { ...withoutId, label: "Other", icon: image(second) },
+    ] }
+    await seedOld(f, pageId, legacy)
+    const swapped = { ...legacy, items: [...legacy.items].reverse() }
+    const bytes = (await storedButtons(f, pageId)).items.map((r) => JSON.stringify(r.icon)).reverse()
+    await saveButtons(f, pageId, [swapped])
+    expect((await storedButtons(f, pageId)).items.map((r) => JSON.stringify(r.icon))).toEqual(bytes)
+    const result = await publish(f, pageId)
+    const published = JSON.parse((await candidate(f, result.candidateId))!.payloadJson).localized.content.blocks[0]
+    expect(published.items.map((r: ButtonBlock["items"][number]) => JSON.stringify(r.icon))).toEqual(bytes)
+  })
+
+  test("id-less row accepts a changed copy of another row's Media image", blockProfile([]), async () => {
+    const f = await setup(), first = await media(f, "idless-alt-first.png"), second = await media(f, "idless-alt-second.png")
+    const pageId = await newPage(f, "idless-changed-alt", [])
+    const block = buttonBlock(image(first))
+    block.items.push({ ...block.items[0]!, label: "Other", icon: image(second) })
+    for (const row of block.items) { delete row.itemId; delete row.id }
+    await seedOld(f, pageId, block)
+    const changed = structuredClone(block)
+    changed.items[0]!.icon = { ...image(second), alt: "Changed" }
+    await saveButtons(f, pageId, [changed])
+    expect((await storedButtons(f, pageId)).items.map(row => row.icon)).toEqual(changed.items.map(row => row.icon))
+    expect((await refs(f, second.mediaId)).some(row => row.sourceKind === "locale_draft")).toBe(true)
+  })
+
+  test("unknown button name refuses before any write, including hidden icons", blockProfile([]), async () => {
+    const f = await setup(), pageId = await newPage(f, "unknown-button", [])
+    const before = await draft(f, pageId), beforeGens = await gens(f, pageId)
+    for (const withIcon of [true, false]) {
+      await expect(saveButtons(f, pageId, [buttonBlock("UnknownButtonIcon", withIcon)])).rejects.toThrow("ICON_NAME_UNKNOWN")
+      expect(await draft(f, pageId)).toEqual(before)
+      expect(await gens(f, pageId)).toEqual(beforeGens)
+    }
+  })
+
+  test.each([true, false])("new Image-kind and changed metadata are accepted withIcon=%s", blockProfile([]), async (withIcon) => {
+    const f = await setup(), m = await media(f, "old-shape-button.png")
+    await f.t.run(ctx => ctx.db.patch("media", m.mediaId, { kind: "image" }))
+    const pageId = await newPage(f, "old-shape-button", [])
+    const block = buttonBlock(image(m), withIcon)
+    await saveButtons(f, pageId, [block])
+    expect((await storedButtons(f, pageId)).items).toEqual(block.items)
+    block.items[0]!.icon = { ...image(m), crop: { x: 0, y: 0, width: 20, height: 20 } }
+    await saveButtons(f, pageId, [block])
+    expect((await storedButtons(f, pageId)).items).toEqual(block.items)
+  })
+
+})
+
+describe("uploaded icon save and Media use", () => {
+  const withIcon = (value: unknown) =>
+    // Owner 2026-12-06: the other content fields and a row are required at Publish.
+    iconCardBlock({ title: "Icon card", badge: value, decoration: "Mail" }, "card-1", [{ label: "Details", glyph: "Mail" }]) as unknown as Block
+  const uploaded = (m: Stored) => ({ storageId: m.storageId, url: m.url, width: 100, height: 50 })
+
+  test.each(["image-first", "icon-first"])("%s: icon aliases agree on save, lookup, references and trash", blockProfile([ICON_CARD_TYPE]), async (order) => {
+    const f = await setup(), first = await media(f, "uploaded-icon.png")
+    const secondId = await f.t.run(async (ctx) => {
+      const row = (await ctx.db.get("media", first.mediaId))!
+      await ctx.db.patch("media", first.mediaId, { kind: order === "icon-first" ? "icon" : "image" })
+      return ctx.db.insert("media", {
+        storageId: row.storageId, url: row.url, size: row.size, mimeType: row.mimeType,
+        filename: "alias.png", uploadedAt: Date.now(), kind: order === "icon-first" ? "image" : "icon",
+      })
+    })
+    const m = { ...first, mediaId: order === "icon-first" ? first.mediaId : secondId }
+    expect(await f.owner.query(api.cms.media.iconFileByStorageId, { storageId: m.storageId }))
+      .toMatchObject({ _id: m.mediaId, filename: order === "icon-first" ? "uploaded-icon.png" : "alias.png" })
+    const pageId = await newPage(f, "uploaded-icon", [])
+    const blocks = [withIcon(uploaded(m))]
+    await saveBlocks(f, pageId, blocks)
+    const draft = await f.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "en")).unique())
+    expect(draft && "blocks" in draft.content ? draft.content.blocks?.[0]?.primary : undefined)
+      .toEqual(blocks[0]!.primary)
+    const refs = () => f.t.run((ctx) => ctx.db.query("pagePublicationMediaReferences")
+      .withIndex("by_mediaId_and_sourceKind", (q) => q.eq("mediaId", m.mediaId)).collect())
+    expect(await refs()).toEqual(expect.arrayContaining([expect.objectContaining({ sourceKind: "locale_draft", storageId: m.storageId })]))
+    await expect(f.owner.mutation(api.cms.media.softDelete, { id: m.mediaId })).rejects.toThrow("MEDIA_SOFT_DELETE_REFERENCED")
+    await publish(f, pageId)
+    expect(await refs()).toEqual(expect.arrayContaining([expect.objectContaining({ sourceKind: "current_public", storageId: m.storageId })]))
+    await expect(f.owner.mutation(api.cms.media.softDelete, { id: m.mediaId })).rejects.toThrow("MEDIA_SOFT_DELETE_REFERENCED")
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "image" }))
+    await expect(saveBlocks(f, pageId, blocks)).resolves.toBeDefined()
+    await expect(publish(f, pageId)).resolves.toBeDefined()
+    expect(await f.owner.query(api.cms.media.iconFileByStorageId, { storageId: m.storageId }))
+      .toMatchObject({ _id: first.mediaId, kind: "image" })
+  })
+
+  test("hostile uploads refuse before writes; old names and unchanged objects survive a save", blockProfile([ICON_CARD_TYPE]), async () => {
+    const f = await setup(), m = await media(f, "hostile-icon.png")
+    const pageId = await newPage(f, "hostile-icon", [])
+    const before = await gens(f, pageId)
+    await expect(saveBlocks(f, pageId, [withIcon(uploaded(m))])).rejects.toThrow("ICON_MEDIA_INVALID")
+    expect(await gens(f, pageId)).toEqual(before)
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "icon" }))
+    await saveBlocks(f, pageId, [withIcon(uploaded(m))])
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "image" }))
+    await expect(saveBlocks(f, pageId, [withIcon(uploaded(m))])).resolves.toBeDefined()
+    // Q3 also applies when publishing the saved unchanged object.
+    await expect(publish(f, pageId)).resolves.toBeDefined()
+    await expect(saveBlocks(f, pageId, [withIcon("Mail")])).resolves.toBeDefined()
+    await expect(saveBlocks(f, pageId, [withIcon("")])).resolves.toBeDefined()
+    await expect(saveBlocks(f, pageId, [withIcon("UnknownName")])).rejects.toThrow("ICON_NAME_UNKNOWN")
+  })
+
+  test("publish refuses an icon trashed after save without changing clocks", blockProfile([ICON_CARD_TYPE]), async () => {
+    const f = await setup(), m = await media(f, "trashed-icon.png")
+    await f.t.run((ctx) => ctx.db.patch("media", m.mediaId, { kind: "icon" }))
+    const pageId = await newPage(f, "trashed-icon", [withIcon(uploaded(m))])
+    await trashMediaDirectly(f.t, m.mediaId)
+    const before = await gens(f, pageId)
+    await expect(publish(f, pageId)).rejects.toThrow("MEDIA_TRASHED")
+    expect(await gens(f, pageId)).toEqual(before)
+    await f.owner.mutation(api.cms.media.restore, { id: m.mediaId })
+    await expect(publish(f, pageId)).resolves.toBeDefined()
+    expect((await gens(f, pageId)).snapshotCount).toBe(before.snapshotCount + 1)
+  })
+})
 
 type Result = {
   id: Id<"media">
@@ -905,7 +1205,7 @@ describe("B26 stale media picker admission", () => {
       await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en", "fr"] })
     })
     const pageId = await f.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page", status: "draft", slug: "locale-media", title: "Locale media",
+      pageType: "page", status: "draft", slug: "locale-media", title: "Locale media",
       content: {
         en: { title: "English", blocks: [] },
         fr: { title: "Français", blocks: [heroBlock(m)] },
@@ -985,6 +1285,9 @@ describe("B26 stale media picker admission", () => {
     const before = await gens(f, pageId)
     await expect(publish(f, pageId)).rejects.toThrow("MEDIA_TRASHED")
     expect(await gens(f, pageId)).toEqual(before)
+    await f.owner.mutation(api.cms.media.restore, { id: m.mediaId })
+    await expect(publish(f, pageId)).resolves.toBeDefined()
+    expect((await gens(f, pageId)).snapshotCount).toBe(before.snapshotCount + 1)
   })
 
   test("block save prefers a live alias over an earlier trashed alias", blockProfile(PROFILE), async () => {
@@ -1003,4 +1306,46 @@ describe("B26 stale media picker admission", () => {
       .withIndex("by_pageId_and_sourceKind", (q) => q.eq("pageId", pageId)).take(20))
     expect(refs.some((ref) => ref.mediaId === liveId)).toBe(true)
   })
+})
+
+test.each(["item", "body", "footer"] as const)("D2 %s menu icons protect stored files in live and trashed menus", async (place) => {
+  const f = await setup()
+  const m = await media(f, `menu-icon-${place}.svg`)
+  const menuId = await f.t.run(async (ctx) => {
+    await ctx.db.patch("media", m.mediaId, { kind: "icon" })
+    const section = {
+      id: "group", kind: "linkGroup" as const, links: [{
+        id: "link", label: { en: "Link" }, target: { type: "placeholder" as const },
+        icon: { storageId: m.storageId }, iconPlacement: "right" as const,
+      }],
+    }
+    return ctx.db.insert("menus", { slug: "primary", updatedAt: 1, nav: [{
+      id: "item", label: { en: "Menu" },
+      ...(place === "item" ? { icon: { storageId: m.storageId } } : {
+        panel: { layout: "columns" as const, columns: [{ id: "col", sections: place === "body" ? [section] : [] }],
+          ...(place === "footer" ? { footer: { sections: [section] } } : {}),
+        },
+      }),
+    }] })
+  })
+  for (const trashed of [false, true]) {
+    if (trashed) await f.t.run((ctx) => ctx.db.patch("menus", menuId, { deletedAt: 2 }))
+    const result = (await purge(f, [m.mediaId]))[0]!
+    expect(result.status).toBe("refused")
+    expect(result.detail?.uses).toContainEqual({ kind: "menu", name: "primary", ...(trashed ? { inTrash: true } : {}) })
+    expect(await exists(f, m.mediaId)).toBe(true)
+    expect(await f.t.run((ctx) => ctx.storage.getUrl(m.storageId))).not.toBeNull()
+  }
+})
+
+test("D2 submitted icon URL cannot pin another stored file", async () => {
+  const f = await setup()
+  const icon = await media(f, "real-icon.svg")
+  const unrelated = await media(f, "unrelated.png")
+  await f.t.run((ctx) => ctx.db.insert("menus", {
+    slug: "primary", updatedAt: 1,
+    nav: [{ id: "link", label: { en: "Link" }, icon: { storageId: icon.storageId, url: unrelated.url } }],
+  }))
+  expect((await purge(f, [unrelated.mediaId]))[0]!.status).toBe("purged")
+  expect(await exists(f, icon.mediaId)).toBe(true)
 })

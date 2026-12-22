@@ -21,7 +21,9 @@ import Subscript from "@tiptap/extension-subscript"
 import Superscript from "@tiptap/extension-superscript"
 import Code from "@tiptap/extension-code"
 import Link from "@tiptap/extension-link"
-import type { Extensions, JSONContent } from "@tiptap/core"
+import type { CommandProps, Extensions, JSONContent } from "@tiptap/core"
+import { isHistoryTransaction } from "@tiptap/pm/history"
+import { Plugin, type Transaction } from "@tiptap/pm/state"
 import { toFieldShape } from "@/convex/lib/richtext/shape"
 import {
   PROFILE_SPECS,
@@ -31,6 +33,7 @@ import {
   contractSpec,
   resolveFieldContract,
   type FieldContract,
+  type ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
 
 /**
@@ -90,11 +93,60 @@ export function extensionsForProfile(profile: RichTextProfile): Extensions {
   return extensionsForSpec(PROFILE_SPECS[profile])
 }
 
+/** Explicit application reseeds may replace a title's heading level. */
+export const TITLE_CONTENT_RESEED_META = "titleContentReseed"
+
 /** Schema-ready extension list for a field contract; not adopted by editors in D1. */
 export function extensionsForContract(contract: FieldContract): Extensions {
   return extensionsForSpec(contractSpec(contract)).map((extension) =>
     contract === "title" && extension.name === "doc"
-      ? extension.extend({ content: "heading" })
+      ? extension.extend({
+          content: "heading",
+          addCommands() {
+            return {
+              // Keep select-all typing inside the required heading.
+              selectAll: () => ({ tr, commands }: CommandProps) => commands.setTextSelection({
+                from: 1,
+                to: tr.doc.content.size - 1,
+              }),
+            }
+          },
+        })
+      : contract === "title" && extension.name === "heading"
+        ? (extension as typeof Heading).extend({
+            dispatchTransaction({ transaction, next }) {
+              transaction.setMeta("preventClearDocument", true)
+              next(transaction)
+            },
+            addInputRules: () => [],
+            addKeyboardShortcuts: () => ({}),
+            addCommands() {
+              return {
+                ...this.parent?.(),
+                setHeading: (attributes) => ({ tr, commands }) => {
+                  if (!this.options.levels.includes(attributes.level)) return false
+                  tr.setMeta("titleHeadingStyle", true)
+                  return commands.setNode(this.name, attributes)
+                },
+              }
+            },
+            addProseMirrorPlugins() {
+              return [new Plugin({
+                appendTransaction(transactions, oldState, newState) {
+                  if (transactions.some((tr) => tr.getMeta("titleHeadingStyle") || tr.getMeta("preventUpdate") || isHistoryTransaction(tr))) return null
+                  // An appended clearNodes transaction points back to its
+                  // originating edit. Only marked application reseeds may
+                  // replace the level; a DOM rebuild must keep the old level.
+                  const roots = transactions.map((tr): Transaction => (tr.getMeta("appendedTransaction") as Transaction | undefined) ?? tr)
+                  if (roots.some((tr) => tr.getMeta("titleHeadingStyle") || tr.getMeta("preventUpdate") || isHistoryTransaction(tr) || tr.getMeta(TITLE_CONTENT_RESEED_META))) return null
+                  const previous = oldState.doc.firstChild
+                  const current = newState.doc.firstChild
+                  if (!previous || !current || current.content.size !== 0 || previous.type !== current.type || previous.attrs.level === current.attrs.level) return null
+                  return newState.tr.setNodeMarkup(0, undefined, { ...current.attrs, level: previous.attrs.level })
+                },
+              })]
+            },
+          })
       : extension
   )
 }
@@ -149,9 +201,10 @@ function extensionsForSpec(
 export function toEditorContent(
   value: string,
   profile: RichTextProfile,
-  contract?: FieldContract
+  contract?: FieldContract,
+  resolvedContract?: ResolvedFieldContract
 ): JSONContent | string {
-  if (!value) return ""
+  if (!value) return contract === "title" ? JSON.parse(toFieldShape(resolvedContract ?? resolveFieldContract("title"), "").value) : ""
   try {
     const parsed = JSON.parse(value)
     if (
@@ -163,11 +216,9 @@ export function toEditorContent(
       // joined by breaks), so the editor and the parent agree on its bytes.
       const shaped =
         contract === "title"
-          ? toFieldShape(resolveFieldContract("title"), value).value
+          ? toFieldShape(resolvedContract ?? resolveFieldContract("title"), value).value
           : value
-      return JSON.parse(
-        toFieldShape(resolveFieldContract(profile), shaped).value
-      )
+      return JSON.parse(contract === "title" ? shaped : toFieldShape(resolveFieldContract(profile), shaped).value)
     }
   } catch {
     // not JSON — fall through and treat as legacy HTML

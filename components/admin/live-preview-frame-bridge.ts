@@ -48,12 +48,10 @@ export type LiveFrameInput = LiveFrameIdentity & PageHeadingContent & {
   catalogRevision?: string
   title: string
   blocks: Block[]
-  /** Unsaved descriptor values shared by every language (e.g. author name). */
+  /** Unsaved descriptor values shared by every language (e.g. a name). */
   sharedFields?: Record<string, unknown>
-  /** Unsaved descriptor values of this language (e.g. author role title). */
+  /** Unsaved descriptor values of this language (e.g. a role title). */
   localizedFields?: Record<string, unknown>
-  /** Unsaved Post author selection in byline order, lead author first. */
-  authorIds?: string[]
   contentEpoch?: number
   /** Parent-qualified own-edit receipt, scoped to one inline activation. */
   inlineEditEcho?: PreviewInlineEditCommit
@@ -65,6 +63,8 @@ export type LiveFrameInput = LiveFrameIdentity & PageHeadingContent & {
   }
   selectedBlockId: string | null
   inlineEditingEnabled: boolean
+  /** Only history is paused; ordinary inline typing remains available. */
+  historyActionsPending?: boolean
   mode: "light" | "dark"
 }
 export type LiveFrameCallbacks = {
@@ -130,10 +130,8 @@ export function validLiveFrameInput(value: unknown): value is LiveFrameInput {
     (input.heading !== undefined && typeof input.heading !== "string") ||
     !optionalPlainObject(input.sharedFields) ||
     !optionalPlainObject(input.localizedFields) ||
-    (input.authorIds !== undefined &&
-      (!Array.isArray(input.authorIds) ||
-        !input.authorIds.every((id) => typeof id === "string" && id))) ||
     typeof input.inlineEditingEnabled !== "boolean" ||
+    (input.historyActionsPending !== undefined && typeof input.historyActionsPending !== "boolean") ||
     (input.mode !== "light" && input.mode !== "dark") ||
     (input.selectedBlockId !== null &&
       typeof input.selectedBlockId !== "string") ||

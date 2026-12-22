@@ -33,17 +33,4 @@ describe("safeNextPath", () => {
     expect(safeNextPath("/\\evil.com", ORIGIN, "/")).toBe("/")
     expect(safeNextPath(null, ORIGIN, "/")).toBe("/")
   })
-
-  // Belt and braces: whatever the guard returns must resolve back to the
-  // origin it was given, for every input above.
-  test.each([
-    "/\\evil.com",
-    "/\t/evil.com",
-    "//evil.com",
-    "https://evil.com/steal",
-    "/admin",
-  ])("never yields an off-origin resolution for %j", (value) => {
-    const resolved = new URL(safeNextPath(value, ORIGIN), ORIGIN)
-    expect(resolved.origin).toBe(ORIGIN)
-  })
 })

@@ -1,5 +1,7 @@
 "use client"
 
+import { spacingScopeAtWidth, type SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import { gapAxesForElement } from "./gap-layout"
 import {
   currentSimBridge,
   postSimMessage,
@@ -49,6 +51,8 @@ function elementRole(el: Element): string | null {
 function measureTarget(el: Element): TargetBox {
   const r = el.getBoundingClientRect()
   const style = window.getComputedStyle(el)
+  const element = el as Element & { computedStyleMap?(): { get(property: string): { toString(): string } | undefined } }
+  const computed = element.computedStyleMap?.()
   return {
     rect: { left: r.left, top: r.top, width: r.width, height: r.height },
     metrics: {
@@ -68,7 +72,12 @@ function measureTarget(el: Element): TargetBox {
         bottom: style.marginBottom,
         left: style.marginLeft,
       },
+      autoMargins: computed && ["top", "right", "bottom", "left"].filter((side) =>
+        computed.get(`margin-${side}`)?.toString() === "auto"
+      ),
       gap: style.gap,
+      columnGap: style.columnGap,
+      rowGap: style.rowGap,
       fontSize: style.fontSize,
       lineHeight: style.lineHeight,
       letterSpacing: style.letterSpacing,
@@ -91,6 +100,8 @@ const AXIS_STYLE_PROP: Record<string, string> = {
   mb: "marginBottom",
   ml: "marginLeft",
   gap: "gap",
+  "gap-x": "columnGap",
+  "gap-y": "rowGap",
 }
 
 /** Every optimistic inline style this layer has applied (element → CSS props),
@@ -144,17 +155,19 @@ export function BlockTargetLayer({
   targets,
   onSelectionChange,
   typographyRevision,
+  screenSizes,
 }: {
   entries: TargetEntry[]
   targets: TweakTargetMetadata[]
   onSelectionChange?(selected: boolean): void
   typographyRevision?: string
+  screenSizes?: SpacingScreenSizes
 }) {
-  const latest = useRef({ entries, targets, onSelectionChange })
+  const latest = useRef({ entries, targets, onSelectionChange, screenSizes })
   const revalidate = useRef<() => void>(() => {})
   useLayoutEffect(() => {
-    latest.current = { entries, targets, onSelectionChange }
-  }, [entries, targets, onSelectionChange])
+    latest.current = { entries, targets, onSelectionChange, screenSizes }
+  }, [entries, targets, onSelectionChange, screenSizes])
   const lastPath = useRef<string | null>(null)
   const selectedPath = useRef<string | null>(null)
   const selectedEl = useRef<Element | null>(null)
@@ -181,7 +194,7 @@ export function BlockTargetLayer({
       const target = located?.dataset.tweakLoc
         ? targetFor(located.dataset.tweakLoc)
         : undefined
-      return target && located?.dataset.tweakSource === target.sourceHash
+      return target && located?.isConnected && located.dataset.tweakSource === target.sourceHash
         ? located
         : null
     }
@@ -193,6 +206,27 @@ export function BlockTargetLayer({
         (element) =>
           element.dataset.tweakLoc === loc && locElement(element) === element
       )
+    }
+
+    // These selectable parts are structural, not flattened content leaves.
+    function structuralPath(target: TweakTargetMetadata, el?: HTMLElement) {
+      if (target.tag === "PageHeading") return "page.heading"
+      if (target.tag === "Buttons") return el?.dataset.tweakPath ?? "items"
+      return null
+    }
+    function structuralParts() {
+      return latest.current.targets.flatMap((target) =>
+        structuralPath(target)
+          ? elementsForLoc(target.loc)
+              .map((el) => resolveLoc(el))
+              .filter((part) => part !== null)
+          : []
+      )
+    }
+    function knownPath(path: string) {
+      return entryFor(path) || targetFor(path) ||
+        latest.current.targets.some((target) => structuralPath(target) === path) ||
+        structuralParts().some((part) => part.path === path)
     }
 
     function resolveLoc(hit: Element | null) {
@@ -207,12 +241,35 @@ export function BlockTargetLayer({
       const entry = path ? entryFor(path) : undefined
       const content =
         entry && findElementForEntry(entry) === stamped ? entry : undefined
+      if (target.tag === "Buttons")
+        return {
+          el,
+          target,
+          path: structuralPath(target, el)!,
+          label: "Buttons",
+          text: "",
+        }
+      if (target.tag === "PageHeading")
+        return {
+          el,
+          target,
+          path: structuralPath(target, el)!,
+          label: "Page heading",
+          text: content?.text ?? "",
+        }
+      if (!content?.fieldLabel) return {
+        el,
+        target,
+        path: loc,
+        label: locElement(el.parentElement) ? "Container" : "Block",
+        text: "",
+      }
       return {
         el,
         target,
-        path: content?.path ?? loc,
-        label: content?.fieldLabel ?? `<${target.tag}>`,
-        text: content?.text ?? "",
+        path: content.path,
+        label: content.fieldLabel,
+        text: content.text,
       }
     }
 
@@ -248,14 +305,8 @@ export function BlockTargetLayer({
         classAnchor: classAnchorVerdict(className),
         role: elementRole(resolved.el),
         parentLoc:
-          resolved.el.parentElement?.closest<HTMLElement>("[data-tweak-loc]")
-            ?.dataset.tweakLoc ?? null,
-        isList:
-          !resolved.target.templateWide &&
-          Array.from(resolved.el.children).some((child) => {
-            const childLoc = (child as HTMLElement).dataset.tweakLoc
-            return childLoc ? targetFor(childLoc)?.templateWide === true : false
-          }),
+          resolveLoc(resolved.el.parentElement)?.target.loc ?? null,
+        gapAxes: gapAxesForElement(resolved.el, resolved.target, targetFor),
         ...resolved.target,
         headingLevel: /^h[1-6]$/.test(resolved.el.localName)
           ? Number(resolved.el.localName.slice(1))
@@ -265,7 +316,17 @@ export function BlockTargetLayer({
 
     function resolvePath(path: string) {
       const target = targetFor(path)
-      if (target) return resolveLoc(elementsForLoc(path)[0] ?? null)
+      if (target) {
+        const matches = elementsForLoc(path)
+        return matches.length === 1 ? resolveLoc(matches[0]) : null
+      }
+      const structural = structuralParts().filter(
+        (part) => canonicalPath(part.path) === canonicalPath(path)
+      )
+      if (structural.length)
+        return structural.length === 1 && structural[0].el.getClientRects().length > 0
+          ? structural[0]
+          : null
       const entry = entryFor(path)
       const el = entry ? findElementForEntry(entry) : null
       const anchor = locElement(el)
@@ -282,11 +343,25 @@ export function BlockTargetLayer({
           }
         : null
     }
+    function reportParts() {
+      post({
+        type: "parts-available",
+        paths: [...new Set([
+          ...latest.current.entries.map((entry) => entry.path),
+          ...structuralParts().map((part) => part.path),
+        ])].filter((path) => {
+          const resolved = resolvePath(path)
+          return resolved && resolved.el.getClientRects().length > 0
+        }),
+      })
+    }
     function refreshSelection() {
       if (refreshRaf) cancelAnimationFrame(refreshRaf)
       refreshRaf = requestAnimationFrame(() => {
         refreshRaf = 0
         if (!live) return
+        reportParts()
+        if (document.documentElement.dataset.simMode === "preview") return
         const bridge = currentSimBridge(window)
         const controlled = !!bridge?.readTargetPath
         const path = controlled
@@ -295,7 +370,7 @@ export function BlockTargetLayer({
         if (!path) return
         const resolved = resolvePath(path)
         if (resolved) postLocTarget("target-refresh", resolved, controlled)
-        else if (!controlled || entryFor(path) || targetFor(path))
+        else if (!controlled || knownPath(path))
           post({ type: "target-hidden", path })
         else
           post({
@@ -305,6 +380,7 @@ export function BlockTargetLayer({
           })
       })
     }
+    refreshSelection()
     revalidate.current = refreshSelection
 
     // Nested stamps describe the same field; only the unique innermost one
@@ -331,9 +407,11 @@ export function BlockTargetLayer({
 
     let raf = 0
     function onMove(event: MouseEvent) {
+      if (document.documentElement.dataset.simMode === "preview") return
       if (raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
+        if (document.documentElement.dataset.simMode === "preview") return
         const hit = resolveLoc(
           document.elementFromPoint(event.clientX, event.clientY)
         )
@@ -428,6 +506,9 @@ export function BlockTargetLayer({
         return
       }
 
+      const sizes = latest.current.screenSizes
+      const scope = sizes && spacingScopeAtWidth(window.innerWidth, sizes)
+
       // Optimistic spacing preview: apply the nudged value as an inline style on
       // the selected element, instantly, without a write or reload. Dev-only,
       // in-iframe, never persisted (ADR-0030 addendum).
@@ -435,11 +516,7 @@ export function BlockTargetLayer({
         const loc = typeof data.loc === "string" ? data.loc : ""
         const target = targetFor(loc)
         if (!target || data.sourceHash !== target.sourceHash) return
-        const active =
-          data.scope === "all" ||
-          (data.scope === "below-sm" && window.innerWidth < 640) ||
-          (data.scope === "sm-and-up" && window.innerWidth >= 640)
-        const elements = active ? elementsForLoc(loc) : []
+        const elements = scope && data.scope === scope ? elementsForLoc(loc) : []
         let applied = false
         if (typeof data.valueRem === "number") {
           for (const element of elements) {
@@ -483,22 +560,19 @@ export function BlockTargetLayer({
           ) {
             continue
           }
-          const active =
-            edit.scope === "all" ||
-            (edit.scope === "below-sm" && window.innerWidth < 640) ||
-            (edit.scope === "sm-and-up" && window.innerWidth >= 640)
-          if (!active && !edit.remove) continue
+          if (!scope || edit.scope !== scope) continue
           const target = targetFor(edit.loc)
           if (!target || edit.sourceHash !== target.sourceHash) {
             missing += 1
             continue
           }
+          // Conditional content can hide a valid source target. Keep its edit
+          // admitted; the next sample/view reconcile applies it when rendered.
           const elements = elementsForLoc(edit.loc)
           if (edit.remove) {
             if (
               typeof edit.expected !== "string" ||
-              !target.sourceClassTokens.includes(edit.expected) ||
-              elements.length === 0
+              !target.sourceClassTokens.includes(edit.expected)
             ) {
               missing += 1
               continue
@@ -513,7 +587,6 @@ export function BlockTargetLayer({
             continue // CSS fallback owns the result; never synthesize an inline zero.
           }
           if (
-            elements.length === 0 ||
             !elements.every((el) => setAxisStyle(el, edit.axis, edit.valueRem))
           ) {
             missing += 1
@@ -544,8 +617,9 @@ export function BlockTargetLayer({
           : typeof data.path === "string"
             ? data.path
             : null
+      if (document.documentElement.dataset.simMode === "preview" && path) return
       if (!path) {
-        if (advisory) return
+        if (advisory && !(isSelect && data.path === null)) return
         if (isHighlight) post({ type: "target-out" })
         if (isSelect) {
           selectedPath.current = null
@@ -567,7 +641,7 @@ export function BlockTargetLayer({
           advisory
         )
       } else if (isHighlight) post({ type: "target-out" })
-      else if (advisory && (entryFor(path) || targetFor(path)))
+      else if (advisory && knownPath(path))
         post({ type: "target-hidden", path })
       else {
         if (!advisory) {

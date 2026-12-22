@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest"
 import { Toaster } from "sonner"
 import { toast } from "@/lib/toast"
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import type { Id } from "@/convex/_generated/dataModel"
 import { render } from "@/test-utils/admin-i18n"
 import { usePageRowActions } from "./pages-list-row-actions"
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   publish: vi.fn(),
   delay: undefined as Promise<void> | undefined,
   distinguishFrench: false,
+  ready: false,
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: vi.fn() }) }))
 vi.mock("convex/react", () => ({
@@ -18,6 +20,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => mocks.publish,
   useConvex: () => ({ query: async (ref: never, { locale }: { locale: string }) => {
     if (getFunctionName(ref) !== "cms/pages:getPrePublishChecklist") return null
+    if (mocks.ready) return { canPublish: true, warnings: [], blockers: [] }
     if (locale === "en") await mocks.delay
     if (locale === "fr" && mocks.distinguishFrench) {
       return { canPublish: false, warnings: [], blockers: [{
@@ -26,8 +29,8 @@ vi.mock("convex/react", () => ({
     }
     return { canPublish: false, warnings: [], blockers: [{
       code: "missing_required_block_field", severity: "blocker", message: "raw", locales: [locale],
-      params: { blockId: "hero-1", blockType: "hero-with-image", fieldName: "image", variant: "image" },
-      field: `content.${locale}.blocks.hero-with-image.primary.image`,
+      params: { blockId: "hero-1", blockType: "hero", fieldName: "image", variant: "image" },
+      field: `content.${locale}.blocks.hero.primary.image`,
     }] }
   } }),
 }))
@@ -45,10 +48,10 @@ function Harness({ locale = "en" }: { locale?: "en" | "fr" }) {
     <Toaster theme="light" closeButton expand />
   </>
 }
-afterEach(() => { toast.dismiss(); cleanup(); vi.clearAllMocks(); mocks.delay = undefined; mocks.distinguishFrench = false })
+afterEach(() => { toast.dismiss(); cleanup(); vi.clearAllMocks(); mocks.delay = undefined; mocks.distinguishFrench = false; mocks.ready = false })
 test.each([
-  ["en", 'Can’t publish "About": Hero with Image › Image: replace the placeholder image.', "Go to field"],
-  ["fr", 'Impossible de publier « About » : Bannière avec image › Image : remplacez l’image provisoire.', "Aller au champ"],
+  ["en", 'Can’t publish "About": Hero › Image: add an image.', "Go to field"],
+  ["fr", 'Impossible de publier « About » : Bannière › Image : ajoutez une image.', "Aller au champ"],
 ] as const)("repeated row Publish replaces one toast with the full reason (%s)", async (locale, reason, action) => {
   const view = render(<Harness locale={locale} />, { locale })
   fireEvent.click(screen.getByRole("button", { name: "Publish row" }))
@@ -97,4 +100,21 @@ test.each(["replacement", "dismissed", "reverse completion"] as const)("one bloc
   fireEvent.click(within(latest.closest<HTMLElement>("[data-sonner-toast]")!).getByRole("button", { name: "Go to field" }))
   expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/admin/pages/page-1?locale=fr&fix=first-blocker")
   expect(mocks.publish).not.toHaveBeenCalled()
+})
+
+// An empty address refuses Publish with the shared checklist code (B310): the
+// row says what to do in Settings, never the Save wording "before saving".
+test.each([
+  ["en", "Add a URL identifier in Settings."],
+  ["fr", "Ajoutez un identifiant d’URL dans Paramètres."],
+] as const)("a Publish refused for an empty address shows the checklist reason (%s)", async (locale, reason) => {
+  mocks.ready = true
+  mocks.publish.mockRejectedValueOnce(new ConvexError({
+    code: "PAGE_PUBLISH_BLOCKED", locale: "en", blockers: [{ code: "missing_address", field: "content.slug" }],
+  }))
+  render(<Harness locale={locale} />, { locale })
+  fireEvent.click(screen.getByRole("button", { name: "Publish row" }))
+  expect(await screen.findByText(reason)).toBeInTheDocument()
+  expect(mocks.publish).toHaveBeenCalledOnce()
+  expect(document.body).not.toHaveTextContent(/before saving|avant d’enregistrer/)
 })

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest"
 import { group, list, text, richText, type Block } from "@/convex/lib/blocks"
 import { bindBlockFields, RichText, Text } from "@/components/block-kit"
 import type { BlockRenderContext } from "@/lib/blocks/links"
-import { COVERAGE_EXCLUSIONS, LEGACY_WHOLE_BLOCK_TYPE } from "./field-coverage"
+import { COVERAGE_EXCLUSIONS } from "./field-coverage"
 import { coverageReport } from "./coverage-report"
 import {
   checkBlockFieldCoverage,
@@ -102,7 +102,7 @@ describe("block field coverage in pnpm build", () => {
       'Bind it with <Text> fieldPath="primary.eyebrow" from @/components/block-kit, or wrap its element with ctx.previewField({ fieldPath: "primary.eyebrow", kind: "text", rendered }), then run pnpm build again.'
     )
     expect(text).toContain(
-      'If this field is shown only for some values, the build sample hides it: list it in COVERAGE_EXCLUSIONS in lib/blocks/authoring/field-coverage.ts with status "structural" and a reason, then run pnpm build again.'
+      'If this field is shown only for some values, the build sample hides it: add { path: "primary.eyebrow", status: "structural", reason } to the coverage list of the block definition, then run pnpm build again.'
     )
     expect(text).not.toContain("items[].title")
   })
@@ -134,7 +134,7 @@ describe("block field coverage in pnpm build", () => {
     )
   })
 
-  test("a renderer that throws is unverified, never a failure", () => {
+  test("a renderer that throws refuses the coverage check", () => {
     const outcome = checkPresentationCoverage(
       entry,
       def,
@@ -145,59 +145,40 @@ describe("block field coverage in pnpm build", () => {
       error: "Cannot read properties of undefined (reading 'map')",
     })
     const { passed, text } = coverageReport([outcome])
-    expect(passed).toBe(true)
+    expect(passed).toBe(false)
     expect(text).toContain(
       "Block field coverage unverified: components/blocks/owner-steps.tsx (block owner-steps, presentation default) could not render."
     )
-    expect(text).toContain("The build continues.")
+    expect(text).toContain("Fix the error")
   })
 
   test("renderers that cannot load leave the whole catalog unverified", () => {
     const { passed, text } = coverageReport({
       catalogError: "Cannot find module './promo'",
     })
-    expect(passed).toBe(true)
+    expect(passed).toBe(false)
     expect(text).toContain("unverified for the whole block catalog")
     expect(text).toContain("Cannot find module './promo'")
   })
 
-  // A starter that prunes the legacy block may not name it in a test: read
-  // its type from the field-coverage source.
-  test("the legacy CTA band is reported with 0 fields covered", () => {
-    const outcome = checkPresentationCoverage(
-      { ...entry, type: LEGACY_WHOLE_BLOCK_TYPE },
-      def,
-      renderer({ throws: true })
-    )
-    expect(outcome.outcome).toBe("legacy")
-    expect(coverageReport([outcome]).text).toContain(
-      `${LEGACY_WHOLE_BLOCK_TYPE}/default: legacy, 0 fields covered.`
-    )
-  })
-
-  test("only the legacy CTA band may skip coverage as a whole", () => {
+  test("no block may skip coverage as a whole", () => {
     expect(
-      COVERAGE_EXCLUSIONS.filter((exclusion) => exclusion.path === "*").map(
-        ({ type }) => type
-      )
-    ).toEqual([LEGACY_WHOLE_BLOCK_TYPE])
+      COVERAGE_EXCLUSIONS.filter((exclusion) => exclusion.path === "*")
+    ).toEqual([])
     const outcome = checkPresentationCoverage(entry, def, renderer(), [
       ...COVERAGE_EXCLUSIONS,
       { type: "owner-steps", path: "*", status: "legacy", reason: "Skip it." },
     ])
     expect(outcome.outcome).toBe("failed")
     expect(coverageReport([outcome]).text).toContain(
-      `only the legacy ${LEGACY_WHOLE_BLOCK_TYPE} block may skip field coverage as a whole`
+      "no block may skip field coverage as a whole"
     )
   })
 
-  test("every registered presentation passes or is the legacy CTA band", async () => {
+  test("every registered presentation passes", async () => {
     const outcomes = await checkBlockFieldCoverage()
     expect(outcomes.length).toBeGreaterThan(0)
     for (const outcome of outcomes)
-      expect([outcome.type, outcome.outcome]).toEqual([
-        outcome.type,
-        outcome.type === LEGACY_WHOLE_BLOCK_TYPE ? "legacy" : "passed",
-      ])
+      expect([outcome.type, outcome.outcome]).toEqual([outcome.type, "passed"])
   })
 })

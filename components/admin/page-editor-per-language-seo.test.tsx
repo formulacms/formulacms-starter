@@ -11,7 +11,6 @@ vi.mock("./page-editor/components/heading-input", async () => {
       onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
   ) }
 })
-import { isActiveContentType } from "@/convex/lib/contentTypes"
 import type { ReactNode } from "react"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -69,7 +68,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: (reference: unknown) => {
     mocks.actionNames.push(getFunctionName(reference as never))
     return vi.fn()
@@ -238,32 +237,28 @@ import { PageEditor } from "./page-editor"
 
 const pageId = "page-1" as Id<"pages">
 
-// ADR-0037 amendment (2026-11-17): a post whose search, social and card values
-// and category are written in each language; the social image is shared.
-function post(): Page {
+// ADR-0037 amendment (2026-11-17): a page whose search, social and card values
+// are written in each language; the social image is shared.
+function translatedPage(): Page {
   return {
     _id: pageId,
     _creationTime: 1,
     slug: "hello-world",
     localizedSlugs: { fr: "bonjour-le-monde" },
-    pageType: "post",
+    pageType: "page",
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    featured: false,
-    promoteToFront: false,
     seo: { ogImage: "https://example.com/hello.jpg" },
     content: {
       en: {
         title: "Hello world", heading: headingDoc("Hello world"),
         blocks: [],
-        category: "News",
         seo: { ogTitle: "Hello social", ogDescription: "Hello text" },
       },
       fr: {
         title: "Bonjour le monde", heading: headingDoc("Bonjour le monde"),
         blocks: [],
-        category: "Actualités",
         cardExcerpt: "Un petit bonjour.",
         seo: {
           ogTitle: "Bonjour social",
@@ -273,7 +268,6 @@ function post(): Page {
         },
       },
     },
-    tags: [],
     createdBy: "owner-1",
   } as unknown as Page
 }
@@ -310,7 +304,7 @@ describe("PageEditor per-language search and social values", () => {
   test("each language tab shows its own values; the social image is shared", () => {
     render(
       <PageEditor
-        page={post()}
+        page={translatedPage()}
         hasStaging={false}
         stagingUpdatedAt={undefined}
         publication={publication()}
@@ -344,10 +338,10 @@ describe("PageEditor per-language search and social values", () => {
     })
   })
 
-  test.runIf(isActiveContentType("post"))("Copy from copies the other language's search, social and card values and category", async () => {
+  test("Copy from copies the other language's search, social and card values", async () => {
     render(
       <PageEditor
-        page={post()}
+        page={translatedPage()}
         hasStaging={false}
         stagingUpdatedAt={undefined}
         publication={publication()}
@@ -359,9 +353,6 @@ describe("PageEditor per-language search and social values", () => {
         "Bonjour le monde"
       )
     )
-    expect(
-      JSON.parse(screen.getByTestId("localized-values").textContent ?? "{}")
-    ).toMatchObject({ category: "Actualités" })
     fireEvent.click(screen.getByTitle("SEO"))
     expect(seoValues()).toEqual({
       ogTitle: "Bonjour social",
@@ -393,10 +384,10 @@ describe("PageEditor per-language search and social values", () => {
     )
   })
 
-  test.runIf(isActiveContentType("post"))("Push sends this language's search, social and card values and category", async () => {
+  test("Push sends this language's search, social and card values", async () => {
     render(
       <PageEditor
-        page={post()}
+        page={translatedPage()}
         hasStaging={false}
         stagingUpdatedAt={undefined}
         publication={publication()}
@@ -426,7 +417,6 @@ describe("PageEditor per-language search and social values", () => {
           localized: expect.objectContaining({
             locale: "en",
             draft: expect.objectContaining({
-              localized: expect.objectContaining({ category: "Actualités" }),
               cardExcerpt: "Un petit bonjour.",
               seo: {
                 ogTitle: "Bonjour social",

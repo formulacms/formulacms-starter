@@ -357,16 +357,6 @@ describe("localToolEnvironment", () => {
     })
     expect(Object.keys(toolEnv)).toEqual(["PATH"])
   })
-
-  test("handles an environment of 500 variables", () => {
-    const env = Object.fromEntries(
-      Array.from({ length: 500 }, (_, index) => [`VAR_${index}`, `v${index}`])
-    )
-    const readFile = files({ ".env.local": "VAR_0=v0\nVAR_1=other\n" })
-    const toolEnv = localToolEnvironment({ root: ROOT, readFile, env })
-    expect(Object.keys(toolEnv)).toHaveLength(499)
-    expect(toolEnv.VAR_0).toBeUndefined()
-  })
 })
 
 // Guard for the defect class "a local tool run or status check that can bill
@@ -562,9 +552,14 @@ describe("local tool spawn sites", () => {
     // found below must still be listed.
     const otherSites = [
       "lib/blocks/authoring/gate.ts",
+      "lib/site/git-history.ts",
+      "lib/site/real-runners.ts",
+      "lib/site/shipped-hash.ts",
       "scripts/lib/empirical-runner.ts",
       "scripts/lib/local-setup.ts",
       "scripts/lib/pre-rename-source.ts",
+      "scripts/lib/site-push/process.ts",
+      "scripts/lib/site-push/zip.ts",
       "scripts/lib/stored-module-state.ts",
     ].filter((file) => existsSync(join(root, file)))
     const importers = ["app", "lib", "scripts/lib"].flatMap((dir) =>

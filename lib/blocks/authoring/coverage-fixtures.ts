@@ -2,6 +2,9 @@ import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { isPrimitiveValueEmpty } from "@/convex/lib/blocks/primitives"
 import { buildFieldDoc } from "@/convex/lib/richtext/build"
 import { walkValue } from "@/convex/lib/blocks/walk"
+import { SAMPLE_ICON_NAME } from "@/convex/lib/blocks/iconNames"
+import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import {
   coveragePattern,
   fieldCoverageInventory,
@@ -21,6 +24,9 @@ export type CoverageFixture = {
   id: string
   block: CoverageBlock
   expectedPaths: string[]
+  /** Empty required text and rich text (not titles): the editor preview keeps
+   * their hosts as slots; public renders hide them. */
+  previewPaths?: string[]
   pageHeading?: string
 }
 const canonical = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
@@ -81,6 +87,7 @@ function filled(def: Primitive, path: string, depth = 0, row = 0): unknown {
       width: 800,
       height: 600,
     }
+  if (def.kind === "icon") return SAMPLE_ICON_NAME
   if (def.kind === "link")
     return {
       type: "external",
@@ -132,6 +139,9 @@ export function createCoverageFixtures(
       ({ path, def }) => leaves.push({ path, def }),
       "items"
     )
+  const leafDefs = new Map(
+    leaves.map(({ path, def }) => [coveragePattern(path), def])
+  )
   const candidates = new Map<string, CoverageBlock>([["filled", base]])
   const optional = structuredClone(base)
   const lists: string[] = []
@@ -236,20 +246,29 @@ export function createCoverageFixtures(
       "disabled-first",
       "unresolved-first",
       "icons-off",
+      "icons-left",
+      "icons-right",
     ] as const) {
       const block = structuredClone(base)
       const rows = coverageValueAt(block, path) as Record<string, unknown>[]
-      if (rows.length < 2 && mode !== "icons-off") continue
+      if (rows.length < 2 && (mode === "disabled-first" || mode === "unresolved-first")) continue
       if (mode === "disabled-first") rows[0].enabled = false
       if (mode === "unresolved-first") rows[0].link = { type: "none" }
       if (mode === "icons-off")
         rows.forEach((item) => {
           item.withIcon = false
         })
+      if (mode === "icons-left" || mode === "icons-right")
+        rows.forEach((item) => {
+          item.withIcon = true
+          item.icon = "Mail"
+          item.iconPlacement = mode === "icons-left" ? "left" : "right"
+        })
       candidates.set(`${mode}:${path}`, block)
     }
   return [...candidates].map(([id, block]) => {
     const expectedPaths: string[] = []
+    const previewPaths: string[] = []
     const inspect = (def: Primitive, value: unknown, path: string) =>
       walkValue(
         def,
@@ -260,21 +279,37 @@ export function createCoverageFixtures(
           const buttonLabel = buttonLists.some(
             (list) => at.startsWith(`${list}[`) && at.endsWith(".label")
           )
+          // A required image that is still the placeholder keeps its grey box.
+          const greyBox =
+            field.kind === "image" && !isOptionalField(field) && isRequiredField(descriptor, at, block)
+          const empty = isPrimitiveValueEmpty(field, actual)
+          // An empty required text, rich text or icon keeps its place in preview.
+          const slot =
+            empty &&
+            !buttonLabel &&
+            (field.kind === "text" ||
+              field.kind === "icon" ||
+              (field.kind === "richText" &&
+                resolveFieldContract(field.config).contract !== "title")) &&
+            !isOptionalField(field) && isRequiredField(descriptor, at, block)
           if (
             inventory.find((entry) => entry.path === coveragePattern(at))
               ?.status !== "bound" ||
-            (!buttonLabel && isPrimitiveValueEmpty(field, actual))
+            (!buttonLabel && !greyBox && !slot && empty)
           )
             return
+          // A `shownWith` field renders only while each named sibling is
+          // non-empty (a link of type "none" is empty).
+          const parent = at.slice(0, at.lastIndexOf("."))
+          const shownWith = field.config.shownWith as
+            | readonly string[]
+            | undefined
           if (
-            type === "hero-with-image" &&
-            at === "primary.eyebrowLinkLabel" &&
-            (!coverageValueAt(block, "primary.eyebrow") ||
-              (
-                coverageValueAt(block, "primary.eyebrowLink") as {
-                  type?: string
-                }
-              )?.type === "none")
+            shownWith?.some((sibling) => {
+              const path = `${parent}.${sibling}`
+              const def = leafDefs.get(coveragePattern(path))
+              return !def || isPrimitiveValueEmpty(def, coverageValueAt(block, path))
+            })
           )
             return
           for (const list of buttonLists)
@@ -289,7 +324,7 @@ export function createCoverageFixtures(
               )
                 return
             }
-          expectedPaths.push(canonical(at))
+          ;(slot ? previewPaths : expectedPaths).push(canonical(at))
         },
         path
       )
@@ -299,6 +334,71 @@ export function createCoverageFixtures(
       ? descriptor.preview?.pageHeading?.en
       : undefined
     if (pageHeading) expectedPaths.push("page.heading")
-    return { id, block, expectedPaths, ...(pageHeading ? { pageHeading } : {}) }
+    return {
+      id,
+      block,
+      expectedPaths,
+      previewPaths,
+      ...(pageHeading ? { pageHeading } : {}),
+    }
   })
+}
+
+/**
+ * The hosts the editor preview must render for a block: every active required
+ * text, rich text and image field the renderer binds, filled or empty. An
+ * empty title is the one exception: it never keeps a slot. Used by the empty
+ * looks check in verify-block.
+ */
+export function requiredHostPaths(
+  type: string,
+  descriptor: CoverageDescriptor,
+  block: CoverageBlock
+): string[] {
+  const inventory = fieldCoverageInventory(type, descriptor)
+  const paths: string[] = []
+  const inspect = (def: Primitive, value: unknown, path: string) =>
+    walkValue(
+      def,
+      value,
+      ({ def: field, value: actual, path: at }) => {
+        if (
+          inventory.find((entry) => entry.path === coveragePattern(at))
+            ?.status !== "bound" ||
+          !["text", "richText", "image", "icon"].includes(field.kind) ||
+          isButtonRowField(descriptor, at) ||
+          isOptionalField(field) || !isRequiredField(descriptor, at, block)
+        )
+          return
+        if (
+          field.kind === "richText" &&
+          resolveFieldContract(field.config).contract === "title" &&
+          isPrimitiveValueEmpty(field, actual)
+        )
+          return
+        paths.push(canonical(at))
+      },
+      path
+    )
+  inspect(descriptor.primary, block.primary, "primary")
+  if (descriptor.items) inspect(descriptor.items, block.items, "items")
+  return paths
+}
+
+/** A field inside a shared button row: the Buttons host owns it. */
+function isButtonRowField(descriptor: CoverageDescriptor, path: string) {
+  const parts = canonical(path).split(".")
+  let def: Primitive | undefined =
+    parts[0] === "primary" ? descriptor.primary : descriptor.items
+  for (const part of parts.slice(1)) {
+    if (!def) return false
+    if (isButtonDefinition(def)) return true
+    def =
+      def.kind === "group"
+        ? (def.config.fields as Record<string, Primitive>)[part]
+        : def.kind === "list"
+          ? (def.config.item as Primitive)
+          : undefined
+  }
+  return false
 }

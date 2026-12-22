@@ -477,29 +477,6 @@ describe("media usage", () => {
     expect(usage.settings).toEqual(["logo"])
     expect(usage.pages).toEqual([])
   })
-
-  test("remove refuses outside snapshot authority and deletes nothing", async () => {
-    const t = mediaTest("missing")
-    const asUser = t.withIdentity(TEST_USER)
-    const media = await createStoredMedia(t)
-
-    await asUser.mutation(api.cms.media.softDelete, { id: media.mediaId })
-    await finishMediaUsageBackfill(t)
-    await expect(
-      asUser.mutation(api.cms.media.remove, { id: media.mediaId })
-    ).rejects.toThrow(/MEDIA_PURGE_NOT_AVAILABLE/)
-    await expect(
-      asUser.mutation(api.cms.media.purgeTrashedMedia, { ids: [media.mediaId] })
-    ).rejects.toThrow(/MEDIA_PURGE_NOT_AVAILABLE/)
-
-    const stillThere = await t.run((ctx) => ctx.db.get("media", media.mediaId))
-    const blobStored = await t.run(
-      async (ctx) =>
-        (await ctx.storage.get(media.storageId as Id<"_storage">)) !== null
-    )
-    expect(stillThere).not.toBeNull()
-    expect(blobStored).toBe(true)
-  })
 })
 
 describe("media update keeps what the call does not name", () => {

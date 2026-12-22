@@ -1,4 +1,3 @@
-import { isActiveContentType } from "../convex/lib/contentTypes"
 import { describe, expect, test } from "vitest"
 import {
   formatR1LiteralInventory,
@@ -7,17 +6,7 @@ import {
   scanR1Source,
 } from "./admin-literal-ratchet"
 
-// The generator intentionally prunes only these optional renderer paths.
-// Keep the core count and every core path independent of scanner output.
-const OPTIONAL_RENDERER_PATHS = [
-  ["author", "components/content-types/author.tsx"],
-  ["post", "components/content-types/post.tsx"],
-] as const
-const selectedOptionalRendererPaths = OPTIONAL_RENDERER_PATHS.filter(([type]) =>
-  isActiveContentType(type)
-).map(([, path]) => path)
-// Merged selector: 274 source UI files, including two optional content renderers.
-const REQUIRED_UI_FILE_COUNT = 272
+const REQUIRED_UI_FILE_COUNT = 278
 
 const SETUP_SURFACE_PATHS = new Set([
   "app/(core)/setup/layout.tsx",
@@ -60,6 +49,8 @@ const EDITOR_DIALOG_TOAST_PATHS = new Set([
   "components/admin/fields/field-editor.tsx",
   "components/admin/fields/image-field-editor.tsx",
   "components/admin/fields/relation-picker.tsx",
+  "components/admin/fields/required-mark.tsx",
+  "components/admin/fields/system-icon-picker-dialog.tsx",
   "components/admin/import-markdown-dialog.tsx",
   "components/admin/link-picker-dialog.tsx",
   "components/admin/live-preview-frame-bridge.ts",
@@ -90,6 +81,7 @@ const EDITOR_DIALOG_TOAST_PATHS = new Set([
   "components/admin/relation-picker.tsx",
   "components/admin/rich-text-caret.ts",
   "components/admin/rich-text-editor.tsx",
+  "components/admin/rich-text-heading-floor.tsx",
   "components/admin/block-builder.tsx",
   "components/admin/block-editor.tsx",
   "components/admin/block-presentation-selector.tsx",
@@ -148,7 +140,6 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/ai-connection-status.tsx",
   "components/admin/ai-model-favourites.ts",
   "components/admin/setup-steps.tsx",
-  ...selectedOptionalRendererPaths,
   "components/admin/admin-module-state-provider.tsx",
   "components/admin/help-availability.ts",
   "components/admin/module-gate.ts",
@@ -201,6 +192,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/ai-writing/page-jobs.tsx",
   "components/admin/ai-writing/page-wizard.tsx",
   "components/admin/amber-notice.tsx",
+  "components/admin/part-load-error.tsx",
   "components/admin/pinned-page-header.tsx",
   "components/admin/authenticated-admin-shell.tsx",
   "components/admin/content-types/content-type-catalog.tsx",
@@ -251,10 +243,12 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/preview-inline-headings.ts",
   "components/admin/public-site-updates-row.tsx",
   "components/admin/revalidation-diagnostics.tsx",
-  "components/admin/settings/account-language-picker.tsx",
+  "components/admin/search-list-picker.tsx",
+  "components/admin/settings/account-preferences.tsx",
   "components/admin/settings/change-password.tsx",
   "components/admin/block-editor-text.ts",
   "components/admin/trash-list.tsx",
+  "components/admin/use-resilient-query.ts",
   "components/admin/visual-editing-types.ts",
   "components/auth/password-field.tsx",
   "components/edition/page-workflow.tsx",
@@ -263,10 +257,9 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "app/(public)/[locale]/error.tsx",
   "app/(public)/[locale]/layout.tsx",
   "app/(public)/[locale]/not-found.tsx",
-  "components/content-types/byline.ts",
   "components/content-types/index.ts",
-  "components/content-types/landing-page.tsx",
   "components/content-types/page.tsx",
+  "components/content-types/renderers.generated.ts",
   "components/content-types/types.ts",
   "components/development-instance-badge.tsx",
   "components/public/footer.tsx",
@@ -281,13 +274,10 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/public/site-header.tsx",
   "components/blocks/_shared/default-block-body.tsx",
   "components/blocks/_shared/page-heading-host.tsx",
-  "components/blocks/faq-simple.tsx",
-  "components/blocks/features-icon-grid.tsx",
-  "components/blocks/hero-agency.tsx",
-  "components/blocks/hero-with-image.tsx",
+  "components/blocks/hero.tsx",
   "components/blocks/presentations/registry.tsx",
   "components/blocks/render-helpers.tsx",
-  "components/blocks/rich-text-body.tsx",
+  "components/blocks/rich-text.tsx",
   "components/blocks/rich-text-content.tsx",
   "components/blocks/block-registry.tsx",
   "components/blocks/block-list.tsx",
@@ -307,6 +297,8 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/page-editor/lib/page-save-refused-error.ts",
   "components/admin/blocks/create-block-brief.tsx",
   "components/admin/blocks/dev-ai-readiness-notice.tsx",
+  "components/admin/blocks/from-code-preview-frame.tsx",
+  "components/admin/blocks/from-code-split.tsx",
   "components/admin/blocks/block-card-actions.tsx",
   "components/admin/blocks/block-catalog-grid.tsx",
   "components/admin/blocks/block-lifecycle-panel.tsx",
@@ -317,6 +309,8 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/blocks/presentations/resolution.ts",
   "components/blocks/presentations/site-defaults.ts",
   "components/blocks/block-sim-registry.tsx",
+  "components/blocks/brand-icons.tsx",
+  "components/blocks/system-icon-map.tsx",
 ])
 
 describe("admin literal ratchet", () => {
@@ -354,7 +348,7 @@ describe("admin literal ratchet", () => {
     const inventory = scanR1LiteralInventory(process.cwd())
     expect(inventory.files.length).toBeGreaterThan(0)
     expect(inventory.files).toHaveLength(
-      REQUIRED_UI_FILE_COUNT + selectedOptionalRendererPaths.length
+      REQUIRED_UI_FILE_COUNT
     )
     if (inventory.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(inventory))
@@ -455,7 +449,7 @@ describe("admin literal ratchet", () => {
         EDITOR_DIALOG_TOAST_PATHS.has(finding.path)
       ),
     }
-    expect(editorInventory.files).toHaveLength(48)
+    expect(editorInventory.files).toHaveLength(51)
     if (editorInventory.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(editorInventory))
     }
@@ -550,7 +544,7 @@ describe("admin literal ratchet", () => {
       ),
     }
     expect(otherInventoryRoutes.files).toHaveLength(
-      184 + selectedOptionalRendererPaths.length
+      187
     )
     if (otherInventoryRoutes.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(otherInventoryRoutes))

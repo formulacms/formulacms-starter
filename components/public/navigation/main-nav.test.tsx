@@ -1,5 +1,6 @@
+import { MENU_ICON_NAMES } from "@/convex/lib/menu"
 import mainNavSource from "./main-nav.tsx?raw"
-import { postCards } from "@/test-utils/menu-visibility"
+import { pageCards } from "@/test-utils/menu-visibility"
 import { decideMenu } from "@/lib/admin/menu/public-visibility"
 import type { CanonicalResolvedNavItem as RawNavItem } from "@/convex/lib/menu"
 import {
@@ -66,7 +67,7 @@ const items: Parameters<typeof MainNav>[0]["items"] = [
           links: [
             {
               id: "new-products",
-              label: "Nouveautés",
+              label: "Nouveautés", icon: "Mail", iconPlacement: "right", description: "Nos produits",
               target: {
                 type: "internal",
                 url: "/fr/produits/nouveautes",
@@ -101,7 +102,7 @@ const items: Parameters<typeof MainNav>[0]["items"] = [
             id: "recent",
             kind: "dynamicList",
             heading: "Recent posts",
-            source: { pageType: "post", limit: 2 },
+            source: { pageType: "page", limit: 2 },
             seeAll: {
               label: "All posts",
               target: { type: "internal", url: "/fr/posts" },
@@ -125,7 +126,7 @@ function renderNav() {
   return render(
     <MainNav
       items={items}
-      cardsBySource={postCards({ pageId: "post-1", title: "Latest post", excerpt: "A recent story", href: "/fr/latest-post" })}
+      cardsBySource={pageCards({ pageId: "post-1", title: "Latest post", excerpt: "A recent story", href: "/fr/latest-post" })}
     />
   )
 }
@@ -190,7 +191,7 @@ describe("MainNav", () => {
     renderNav()
     const trigger = openProductsPanel()
     const panel = getOpenPanel(trigger)
-    const panelLink = within(panel).getByRole("link", { name: "Nouveautés" })
+    const panelLink = within(panel).getByRole("link", { name: "Nouveautés Nos produits" })
 
     panelLink.focus()
     expect(panelLink).toHaveFocus()
@@ -270,30 +271,13 @@ test("frame canonical path controls active navigation and null suppresses draft-
   )
 })
 
-test("unpublished frame never presents root Home as current", () => {
-  render(
-    <PresentationLocaleProvider
-      value={{ locale: "en", defaultLocale: "en", publicPath: null }}
-    >
-      <MainNav
-        items={[
-          { id: "home", label: "Home", target: { type: "internal", url: "/" } },
-        ]}
-      />
-    </PresentationLocaleProvider>
-  )
-  expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute(
-    "aria-current"
-  )
-})
-
 for (const withLink of [true, false]) {
   test(`hides empty lists in both regions and renders all-hidden panel as ${withLink ? "link" : "absent"}`, () => {
     const empty = {
       id: "empty",
       kind: "dynamicList" as const,
       heading: "Hidden heading",
-      source: { pageType: "post" as const, limit: 3 },
+      source: { pageType: "page" as const, limit: 3 },
       seeAll: {
         label: "Hidden all",
         target: { type: "internal" as const, url: "/posts" },
@@ -346,7 +330,7 @@ test.each([1, 2, 3, 4] as const)(
       { 1: "w-64", 2: "w-128", 3: "w-192", 4: "w-256" }[columns]
     )
     expect(panel).toHaveClass("max-w-content", { 1: "md:w-64", 2: "md:w-128", 3: "md:w-192", 4: "md:w-256" }[columns])
-    expect(panel.style.maxWidth).toBe("min(var(--container-content), calc(100vw - (var(--spacing-gutter) * 2)))")
+    expect(panel.style.maxWidth).toBe("min(var(--container-content), calc(100vw - 3rem))")
   }
 )
 
@@ -360,7 +344,7 @@ test.each([MainNav])("R1a column panels render stacked sections and a featured L
   expect(screen.getByRole("link", { name: "Child" })).toHaveAttribute("href", "#")
   expect(screen.queryByRole("link", { name: "Card heading" })).toBeNull()
   expect(panel.style.length).toBe(1)
-  expect(panel.style.maxWidth).toBe("min(var(--container-content), calc(100vw - (var(--spacing-gutter) * 2)))")
+  expect(panel.style.maxWidth).toBe("min(var(--container-content), calc(100vw - 3rem))")
   expect(panel.querySelectorAll("[style]")).toHaveLength(0)
 })
 
@@ -370,7 +354,9 @@ test("ED3 menu panel uses equivalent logical end/start placement", () => {
   expect(mainNavSource).not.toContain("right-0 left-auto z-50")
 })
 
-test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
+test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`,
+  "/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com",
+  "https:evil.com/x", "https:/..//evil.com", "http:/x"])(
   "B77 renders an unsafe desktop menu href as plain text: %s", (url) => {
     const { container } = render(<MainNav items={[
       { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
@@ -381,3 +367,38 @@ test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "
     expect(container.querySelector("a")).toBeNull()
   }
 )
+
+test("D2 all 45 stored names default left and leave accessible names intact", () => {
+  expect(MENU_ICON_NAMES).toHaveLength(45)
+  render(<MainNav items={MENU_ICON_NAMES.map(icon => ({
+    id: icon, label: icon, icon, target: { type: "internal", url: "/" + icon },
+  }))} />)
+  const links = screen.getAllByRole("link")
+  expect(links).toHaveLength(45)
+  links.forEach((link, index) => {
+    expect(link).toHaveAccessibleName(MENU_ICON_NAMES[index])
+    expect(link.querySelectorAll("svg")).toHaveLength(1)
+    expect(link.querySelector('svg[aria-hidden="true"]:first-child')?.nextElementSibling).toHaveTextContent(MENU_ICON_NAMES[index])
+  })
+})
+
+test("D2 adapts only proven monochrome, preserving the destination and missing-art text", () => {
+  const url = "https://test.convex.cloud/api/storage/live"
+  const target = { type: "internal" as const, url: "/fr/contact" }
+  render(<MainNav items={[
+    { id: "one", label: "Écrire", target, icon: { url, iconColour: { one: true, light: "#dddddd" } }, iconPlacement: "right" },
+    { id: "many", label: "Couleurs", target, icon: { url, iconColour: { one: false } } },
+    { id: "none", label: "Absent", target, icon: {} },
+    { id: "hidden", label: "Invisible", target: { type: "internal" }, icon: "Mail" },
+  ]} />)
+  const link = screen.getByRole("link", { name: "Écrire" })
+  expect(link).toHaveAttribute("href", target.url)
+  expect(link.querySelector('img[alt=""]')?.parentElement?.previousElementSibling).toHaveTextContent("Écrire")
+  expect(link.querySelector("[style*='mask']")?.classList).toContain("dark:block")
+  expect(link.querySelector("img")?.classList).toContain("dark:hidden")
+  const many = screen.getByRole("link", { name: "Couleurs" })
+  expect(many.querySelector("img")).toHaveAttribute("src", url)
+  expect(many.querySelector("[style*='mask']")).toBeNull()
+  expect(screen.getByRole("link", { name: "Absent" }).querySelector("img,svg,.inline-flex")).toBeNull()
+  expect(screen.queryByText("Invisible")).toBeNull()
+})

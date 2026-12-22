@@ -3,7 +3,7 @@ import type { Doc } from "../../_generated/dataModel"
 import type { MutationCtx } from "../../_generated/server"
 import { collectDocumentReferences, collectPublicationPageLinks } from "../documentReferences"
 import { buildPrePublishChecklistWithReferences } from "./checklist"
-import type { SnapshotPayload } from "./snapshots"
+import { addressHomePage, type SnapshotPayload } from "./snapshots"
 
 export async function assertLocalePublishAllowed(
   ctx: MutationCtx,
@@ -34,7 +34,11 @@ export async function assertLocalePublishAllowed(
   const { blockers } = await buildPrePublishChecklistWithReferences(
     ctx,
     checklistPage,
-    { defaultLocale: locale, enabledLocales: [locale] },
+    {
+      defaultLocale: locale,
+      enabledLocales: [locale],
+      homePageId: (await addressHomePage(ctx)) ?? null,
+    },
     checkPublicTargets ? "readiness" : intent === "prepare" ? "prepare" : "edit"
   )
   if (blockers.length > 0) {

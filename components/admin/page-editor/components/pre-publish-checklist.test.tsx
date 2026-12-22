@@ -93,7 +93,7 @@ it("translates a known server code instead of displaying its English message", (
 it("localizes descriptor and field parameters in the rendered checklist", async () => {
   vi.resetModules()
   vi.doMock("@/convex/lib/contentTypes/starterSelection", () => ({
-    STARTER_CONTENT_TYPES: ["landing-page", "page", "author"],
+    STARTER_CONTENT_TYPES: ["page"],
   }))
   try {
     const { PrePublishChecklistContent: Content } =
@@ -104,7 +104,7 @@ it("localizes descriptor and field parameters in the rendered checklist", async 
         ...fr.sidebar,
         contentType: {
           ...fr.sidebar.contentType,
-          author: { singular: "Auteur", plural: "Auteurs" },
+          page: { singular: "Fiche", plural: "Fiches" },
         },
       },
     }
@@ -117,8 +117,8 @@ it("localizes descriptor and field parameters in the rendered checklist", async 
               {
                 code: "missing_required_field",
                 severity: "blocker",
-                message: "Author is missing required name.",
-                params: { contentType: "author", fieldName: "name" },
+                message: "Page is missing required name.",
+                params: { contentType: "page", fieldName: "name" },
               },
             ],
           })}
@@ -128,12 +128,12 @@ it("localizes descriptor and field parameters in the rendered checklist", async 
       { locale: "fr" }
     )
     expect(
-      screen.getByText("Auteur : le champ obligatoire Nom est vide.", {
+      screen.getByText("Fiche : le champ obligatoire Nom est vide.", {
         exact: true,
       })
     ).toBeInTheDocument()
     expect(
-      screen.queryByText("Author is missing required name.")
+      screen.queryByText("Page is missing required name.")
     ).not.toBeInTheDocument()
   } finally {
     vi.doUnmock("@/convex/lib/contentTypes/starterSelection")

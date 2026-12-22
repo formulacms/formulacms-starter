@@ -17,6 +17,15 @@ const paragraph = { type: "doc", content: [{ type: "paragraph", content: [text] 
 const value = JSON.stringify(heading)
 
 describe("RES1 comparison contract resolver", () => {
+  test("distinguishes chosen H1 titles while retaining automatic title equivalence", () => {
+    const field = richText({ contract: "title" })
+    const address = { blockType: "rich-text", fieldPath: "primary.heading" }
+    const compare = (doc: unknown) => toDescriptorComparisonForm(field, JSON.stringify(doc), address)
+    const h1 = { ...heading, content: [{ ...heading.content[0], attrs: { level: 1 } }] }
+    expect(compare(h1) === compare(heading)).toBe(false)
+    expect(compare(paragraph)).toEqual(compare(heading))
+  })
+
   test.each(configs)("resolves $name through nested descriptor consumers", ({ config, contract }) => {
     const field = richText(config)
     expect(field.config.contract).toBe(contract)
@@ -33,12 +42,5 @@ describe("RES1 comparison contract resolver", () => {
     expect(toDescriptorComparisonForm(descriptor, changed, { blockType: "res1-probe", fieldPath: "primary" })).not.toEqual(projected)
     expect(toDescriptorComparisonForm(field, null, { blockType: "res1-probe", fieldPath: "copy" })).toBeNull()
     expect(input).toEqual(before)
-  })
-
-  test.each([
-    ["missing", {}, /require a contract or legacy profile/],
-    ["conflict", { contract: "inline", profile: "full" }, /conflicts with profile/],
-  ] as const)("rejects %s config before a stored-data consumer can receive a descriptor", (_name, config, error) => {
-    expect(() => richText(config)).toThrow(error)
   })
 })

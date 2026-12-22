@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   requests: [] as Record<string, { query: unknown }>[],
 }))
 
-vi.mock("convex/react", () => ({
+vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useQueries: (request: Record<string, { query: unknown }>) => {
     mocks.requests.push(request)
     return Object.fromEntries(
@@ -148,8 +148,8 @@ beforeEach(() => {
       locale: "en",
       pageAvailable: true,
       sections: [
-        { index: 0, blockType: "faq-simple", purpose: "Intro", fields: [] },
-        { index: 1, blockType: "faq-simple", purpose: "Outro", fields: [] },
+        { index: 0, blockType: "hero", purpose: "Intro", fields: [] },
+        { index: 1, blockType: "rich-text", purpose: "Outro", fields: [] },
       ],
     },
   }
@@ -161,7 +161,7 @@ describe("useQueries requests keep their identity across renders", () => {
     mocks.data["cms/aiSettings:status"] = status(false)
     const view = render(slot())
     view.rerender(slot(true))
-    expectOneIdentity("status,settings")
+    expectOneIdentity("settings")
     expectOneIdentity("jobs")
   })
 
@@ -172,7 +172,7 @@ describe("useQueries requests keep their identity across renders", () => {
     fireEvent.change(screen.getByLabelText("Brief"), {
       target: { value: "AB" },
     })
-    expectOneIdentity("status,settings")
+    expectOneIdentity("settings")
     expectOneIdentity("jobs")
     expectOneIdentity("presets")
   })

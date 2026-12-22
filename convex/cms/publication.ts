@@ -1,3 +1,5 @@
+import { assertRequiredBlockContent } from "../lib/blocks/requiredContent"
+import { refreshLocaleStateSummary } from "../lib/publishing/localeStateSummary"
 import {
   occurrenceUsageWrites,
   occurrenceUsageInternalMutation as internalMutation,
@@ -36,6 +38,8 @@ import { contentDraftInputValidator } from "../lib/domains/contentModel"
 import {
   validateFieldMapRichText,
   validateBlocksRichText,
+  validateBlocksIcons,
+  storedContentPreservation,
   validateUniqueBlockIds,
   validateOpenerPlacement,
 } from "../lib/blocks/validate"
@@ -45,6 +49,7 @@ import {
   buildLocaleRelativePath,
   isRoutableContentType,
   futurePageAddress,
+  normalizePageSlugForSave,
 } from "../lib/contentTypes/routing"
 import {
   INSTALLED_PUBLICATION_POLICY,
@@ -62,6 +67,7 @@ import {
   readHiddenTargetSnapshotProjection,
   readPublicationAuthority,
   readCurrentSnapshotProjection,
+  createPublicSnapshotProjectionReader,
   requireSnapshotAuthority,
   type SnapshotPayload,
   checkPageAddress,
@@ -78,9 +84,13 @@ import {
   pageAddressNoticeValidator,
   type PageAddressCheck,
   type PageAddressNotice,
+  readSnapshotDisplayTitle,
+  frozenAncestryIsPublic,
+  type ProjectionCache,
 } from "../lib/publishing/snapshots"
 import {
   assertPageTypeTranslatedIn,
+  isHiddenByTranslationSwitch,
 } from "../lib/publishing/translationSwitch"
 import {
   OPEN_TRANSITION_PHASES,
@@ -176,6 +186,9 @@ export const adminPageLocaleValidator = v.object({
   // Locale-relative path without the language prefix. "/" is the home page,
   // null is non-routable content, absent means not (yet) knowable.
   path: v.optional(v.union(v.string(), v.null())),
+  // An explicitly requested getForEdit locale verifies public reachability;
+  // other rows use current selection, active lifecycle and enabled language.
+  livePath: v.optional(v.string()),
   draftGeneration: v.number(),
   publicGeneration: v.number(),
   releaseGeneration: v.number(),
@@ -188,6 +201,7 @@ export type AdminPageLocale = {
   title?: string
   slug?: string
   path?: string | null
+  livePath?: string
   draftGeneration: number
   publicGeneration: number
   releaseGeneration: number
@@ -204,8 +218,9 @@ export type AdminLocaleSource = {
 
 /**
  * The single per-language projection behind `listAdminPages`,
- * `pages.listSummaries` and `pages.getForEdit`, so the list and the editor
- * cannot disagree. Lifecycle (archived/trashed) stays a page-level field.
+ * `pages.listSummaries` and `pages.getForEdit`. Lists use the already-read
+ * lifecycle and enabled-language flags; only an explicitly requested locale
+ * of the edited page verifies full reachability, including frozen ancestry.
  */
 export async function projectAdminPageLocales(
   ctx: PublicationCtx,
@@ -215,10 +230,16 @@ export async function projectAdminPageLocales(
     homePageId?: Id<"pages">
     localeStates: Doc<"pageLocalePublicationStates">[]
     sources: Map<string, AdminLocaleSource>
+    lifecycleState: Doc<"pagePublicationPageStates">["lifecycleState"]
+    enabledLocales: readonly string[]
     includeProspectivePaths?: boolean
+    verifyLiveLocale?: string
   }
 ): Promise<AdminPageLocale[]> {
   const out: AdminPageLocale[] = []
+  const readPublic = args.verifyLiveLocale !== undefined
+    ? await createPublicSnapshotProjectionReader(ctx)
+    : null
   for (const state of args.localeStates) {
     const source = args.sources.get(state.locale)
     const published = Boolean(state.currentSnapshotId)
@@ -272,6 +293,14 @@ export async function projectAdminPageLocales(
         }
       }
     }
+    const livePath = args.verifyLiveLocale === state.locale
+      ? (published && readPublic
+          ? await readPublic(args.page._id, state.locale)
+          : null)?.path
+      : published && args.lifecycleState === "active" &&
+          args.enabledLocales.includes(state.locale)
+        ? state.currentPath
+        : undefined
     out.push({
       locale: state.locale,
       state: kind,
@@ -282,6 +311,7 @@ export async function projectAdminPageLocales(
         ? { slug: source.slug }
         : {}),
       ...(path === undefined ? {} : { path }),
+      ...(typeof livePath === "string" ? { livePath } : {}),
       draftGeneration: state.draftGeneration,
       publicGeneration: state.publicGeneration,
       releaseGeneration: state.releaseGeneration,
@@ -409,6 +439,8 @@ export async function snapshotAdminPageRow(
       : {}),
     localeStates,
     sources,
+    lifecycleState: state.lifecycleState,
+    enabledLocales: settingsRows[0]?.enabledLocales ?? [],
     includeProspectivePaths: options.includeProspectivePaths,
   })
   return {
@@ -598,6 +630,7 @@ async function preflightPageDraftAddresses(
     localeState?: Doc<"pageLocalePublicationStates">
     homePageId?: Id<"pages">
     cache?: Map<string, Promise<unknown>>
+    preserveSlugs?: boolean
   }
 ) {
   const cache = input.cache ?? new Map<string, Promise<unknown>>()
@@ -671,7 +704,7 @@ async function preflightPageDraftAddresses(
       pageId: input.page._id,
       pageType: input.page.pageType,
       locale,
-      slug: next.slug.trim(),
+      slug: input.preserveSlugs ? next.slug : next.slug.trim(),
       parentId: nextParent,
       homePageId,
       cache,
@@ -855,6 +888,446 @@ export const addressAvailability = query({
       })
     }
     return { parentChanged, entries }
+  },
+})
+
+
+/** Address-only moves never read a descendant's Working Draft. */
+export function publishedDescendantTargetPath(
+  state: Pick<Doc<"pageLocalePublicationStates">, "currentSlug" | "currentParentId">,
+  pageType: Doc<"pages">["pageType"],
+  parent: Pick<Doc<"pageLocalePublicationStates">, "pageId" | "currentPath">
+): string | null {
+  if (!state.currentSlug || state.currentParentId !== parent.pageId || !parent.currentPath)
+    return null
+  return buildLocaleRelativePath({ pageType, slug: state.currentSlug, ancestry: parent.currentPath })
+}
+
+/** Direct-current-parent readiness. Preview/remaining work also includes its closure. */
+export function isPublishedDescendantStale(
+  state: Doc<"pageLocalePublicationStates">,
+  pageType: Doc<"pages">["pageType"],
+  parent: Doc<"pageLocalePublicationStates">
+): boolean {
+  const target = publishedDescendantTargetPath(state, pageType, parent)
+  return Boolean(state.hasCurrentSnapshot && state.currentSnapshotId && state.currentPath &&
+    parent.hasCurrentSnapshot && parent.currentSnapshotId &&
+    state.currentParentPath !== parent.currentPath && target && target !== state.currentPath)
+}
+
+type PublishedMoveNode = {
+  page: Doc<"pages">
+  state: Doc<"pageLocalePublicationStates">
+}
+export type PublishedDescendantMove = PublishedMoveNode & {
+  parent: Doc<"pageLocalePublicationStates">
+  oldPath: string
+  newPath: string
+  depth: number
+  stale: boolean
+}
+
+/** In-memory routing hints from the verified selected snapshot, never drafts. */
+function withFrozenPublishedHints(
+  state: Doc<"pageLocalePublicationStates">,
+  frozen: SnapshotPayload
+): Doc<"pageLocalePublicationStates"> {
+  const parent = frozen.payload.route.kind === "routable"
+    ? frozen.payload.route.ancestry.at(-1) : undefined
+  return { ...state, currentSlug: frozen.payload.localized.slug,
+    currentTitle: titleFromPublicPage(frozen.publicPage, state.locale).trim(),
+    currentParentId: parent?.pageId as Id<"pages"> | undefined,
+    currentParentPath: parent?.canonicalPath }
+}
+
+/**
+ * Ancestry references find candidates; selected snapshot IDs and frozen immediate
+ * parents decide membership. The optional root overlay is used only for preview
+ * and admission. No stored list survives this transaction.
+ */
+export async function listPublishedDescendantMoves(
+  ctx: PublicationCtx,
+  rootPageId: Id<"pages">,
+  locale: string,
+  rootPath?: string
+): Promise<PublishedDescendantMove[]> {
+  const settings = await ctx.db.query("siteSettings").take(2)
+  if (settings.length !== 1 || !settings[0]!.enabledLocales?.includes(locale)) return []
+  const references = await ctx.db.query("pagePublicationDocumentReferences")
+    .withIndex("by_targetId_and_sourceKind_and_referenceOrigin", (q) => q
+      .eq("targetId", rootPageId).eq("sourceKind", "current_public").eq("referenceOrigin", "ancestry"))
+    .take(513)
+  if (references.length > 512) throw new ConvexError("PAGE_ANCESTRY_REFERENCE_LIMIT")
+  const nodes = new Map<Id<"pages">, Promise<PublishedMoveNode | null>>()
+  const readNode = (pageId: Id<"pages">): Promise<PublishedMoveNode | null> => {
+    let pending = nodes.get(pageId)
+    if (!pending) {
+      pending = (async () => {
+        const page = await ctx.db.get("pages", pageId)
+        if (!page || !isRoutableContentType(page.pageType)) return null
+        const lifecycle = await ctx.db.query("pagePublicationPageStates")
+          .withIndex("by_pageId", (q) => q.eq("pageId", pageId)).take(2)
+        const states = await ctx.db.query("pageLocalePublicationStates")
+          .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", locale)).take(2)
+        if (lifecycle.length !== 1 || lifecycle[0]!.lifecycleState !== "active" || states.length !== 1) return null
+        let state = states[0]!
+        if (!state.hasCurrentSnapshot || !state.currentSnapshotId || !state.currentPath) return null
+        const snapshot = await ctx.db.get("pagePublishedSnapshots", state.currentSnapshotId)
+        if (!snapshot || snapshot.pageId !== pageId || snapshot.locale !== locale || snapshot.generation !== state.publicGeneration) return null
+        if (state.currentReleaseId) {
+          const release = await ctx.db.get("pageLocalePublicationReleases", state.currentReleaseId)
+          if (!release || release.status === "pending" || release.status === "held") return null
+        }
+        // Defensive support for a row without summary hints. This is not a
+        // migration/backfill; read only its selected frozen projection.
+        // Parentless roots legitimately have no parent hints. Descendants
+        // must also recover partially missing parent hints from frozen ancestry.
+        if (state.currentSlug === undefined || state.currentTitle === undefined ||
+          (pageId !== rootPageId && (state.currentParentId === undefined || state.currentParentPath === undefined))) {
+          const frozen = await readFrozenSnapshotProjection(ctx, state.currentSnapshotId, pageId, locale)
+          if (!frozen || frozen.payload.page.pageType !== page.pageType) return null
+          state = withFrozenPublishedHints(state, frozen)
+        }
+        return { page, state }
+      })()
+      nodes.set(pageId, pending)
+    }
+    return pending
+  }
+  type Effective = { node: PublishedMoveNode; path: string; depth: number; inRoot: boolean }
+  const effective = new Map<Id<"pages">, Effective | null>()
+  const resolve = async (pageId: Id<"pages">, visiting = new Set<Id<"pages">>()): Promise<Effective | null> => {
+    if (visiting.has(pageId)) throw new ConvexError("PAGE_ANCESTRY_CYCLE")
+    if (effective.has(pageId)) return effective.get(pageId)!
+    const node = await readNode(pageId)
+    if (!node) { effective.set(pageId, null); return null }
+    // The root is the planning anchor, including a proposed reparent out of
+    // unavailable OLD ancestry. Never resolve ancestors beyond this boundary.
+    if (pageId === rootPageId) {
+      const value = { node, path: rootPath ?? node.state.currentPath!, inRoot: true, depth: 0 }
+      effective.set(pageId, value)
+      return value
+    }
+    const next = new Set(visiting).add(pageId)
+    const parentId = node.state.currentParentId
+    const parent = parentId ? await resolve(parentId, next) : null
+    if (parentId && !parent) { effective.set(pageId, null); return null }
+    const inRoot = pageId === rootPageId || Boolean(parent?.inRoot)
+    const path = pageId === rootPageId ? (rootPath ?? node.state.currentPath!)
+      : parent?.inRoot ? publishedDescendantTargetPath(node.state, node.page.pageType, { pageId: parent.node.page._id, currentPath: parent.path })
+      : node.state.currentPath!
+    const value = path ? { node, path, inRoot, depth: pageId === rootPageId ? 0 : (parent?.depth ?? 0) + 1 } : null
+    effective.set(pageId, value)
+    return value
+  }
+  const moves: PublishedDescendantMove[] = []
+  const seen = new Set<Id<"pages">>()
+  for (const ref of references) {
+    if (ref.sourceKind !== "current_public" || ref.referenceKind !== "ancestry" || ref.locale !== locale || ref.targetLocale !== locale || ref.pageId === rootPageId || seen.has(ref.pageId)) continue
+    const node = await readNode(ref.pageId)
+    if (!node || node.state.currentSnapshotId !== ref.sourceId) continue
+    seen.add(ref.pageId)
+    const target = await resolve(ref.pageId)
+    if (!target?.inRoot || target.path === node.state.currentPath || !node.state.currentParentId) continue
+    const parent = await readNode(node.state.currentParentId)
+    if (!parent) continue
+    moves.push({ ...node, parent: parent.state, oldPath: node.state.currentPath!, newPath: target.path,
+      depth: target.depth, stale: isPublishedDescendantStale(node.state, node.page.pageType, parent.state) })
+  }
+  return moves.sort((a, b) => a.depth - b.depth || a.oldPath.localeCompare(b.oldPath) || String(a.page._id).localeCompare(String(b.page._id)))
+}
+
+/** Transactional confirmation always re-enumerates; a preview is not authority. */
+export async function admitPublishedDescendantMoves(
+  ctx: PublicationCtx,
+  page: Doc<"pages">,
+  locale: string,
+  path: string | null,
+  parentTitle: string,
+  cache = new Map<string, Promise<unknown>>()
+): Promise<PublishedDescendantMove[]> {
+  if (path === null) return []
+  const moves = await listPublishedDescendantMoves(ctx, page._id, locale, path)
+  if (moves.length > 100) throw new ConvexError({ code: "PAGE_DESCENDANT_MOVE_LIMIT", locale, count: moves.length, limit: 100 })
+  const homePageId = await addressHomePage(ctx, cache)
+  const proposed = new Map<string, NonNullable<PageAddressCheck["holder"]>>()
+  for (const move of moves) {
+    const check = await checkPageAddress(ctx, { pageId: move.page._id, pageType: move.page.pageType, locale,
+      slug: move.state.currentSlug!, parentId: move.state.currentParentId, path: move.newPath, homePageId, cache, proposed })
+    if (check.kind !== "free") throw new ConvexError({ code: "PUBLISHED_CHILD_ROUTE_TAKEN", source: "publish", locale, path,
+      parentTitle, childTitle: move.state.currentTitle ?? move.page.slug, childPath: check.path, check })
+    proposed.set(`${locale}:${move.newPath}`, { pageId: move.page._id, pageType: move.page.pageType, title: move.state.currentTitle ?? move.page.slug })
+  }
+  return moves
+}
+
+export const previewPublishedDescendantMoves = query({
+  args: { pageId: v.id("pages"), locale: v.string() },
+  returns: v.object({ pages: v.array(v.object({ pageId: v.id("pages"), title: v.string(), oldPath: v.string(), newPath: v.string() })), total: v.number() }),
+  handler: async (ctx, { pageId, locale }) => {
+    await requireOperationAccess(ctx)
+    await requireSnapshotAuthority(ctx)
+    const { settings } = await assertOrdinaryLocale(ctx, locale, "PUBLICATION_LOCALE_CONFIG_INVALID")
+    const page = await ctx.db.get("pages", pageId)
+    if (!page) throw new ConvexError("PAGE_NOT_FOUND")
+    const shared = await oneSharedDraft(ctx, pageId)
+    const state = await optionalLocaleState(ctx, pageId, locale)
+    if (!state) return { pages: [], total: 0 }
+    const source = await readAdminLocaleSource(ctx, pageId, state)
+    if (source.kind === "duplicate_drafts") throw new ConvexError("PAGE_LOCALE_DRAFT_INVALID")
+    if (source.kind !== "draft" && source.kind !== "snapshot") return { pages: [], total: 0 }
+    const slug = source.kind === "draft" ? source.draft.slug : source.projection.payload.localized.slug
+    const path = await futurePageAddress(ctx, { pageId, pageType: page.pageType, locale, slug, parentId: shared.system.parentId, homePageId: settings.homePageId })
+    const moves = path === null || path === state.currentPath ? [] : await listPublishedDescendantMoves(ctx, pageId, locale, path)
+    return { pages: moves.map((move) => ({ pageId: move.page._id, title: move.state.currentTitle ?? move.page.slug, oldPath: move.oldPath, newPath: move.newPath })), total: moves.length }
+  },
+})
+
+type ChildMoveFailure = NonNullable<NonNullable<Doc<"pageLocalePublicationStates">["childMove"]>["failure"]>
+
+/** Child-move metadata never owns the working or published summary fields. */
+async function writeChildMoveState(
+  ctx: MutationCtx,
+  state: Doc<"pageLocalePublicationStates">,
+  childMove: Doc<"pageLocalePublicationStates">["childMove"]
+) {
+  await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", state._id, { childMove })
+  await refreshLocaleStateSummary(ctx, state._id)
+}
+
+async function cancelPendingChildMove(ctx: MutationCtx, state: Doc<"pageLocalePublicationStates">) {
+  if (!state.childMove) return
+  const job = await ctx.db.system.get("_scheduled_functions", state.childMove.jobId)
+  if (job?.state.kind === "pending" || job?.state.kind === "inProgress")
+    await ctx.scheduler.cancel(state.childMove.jobId)
+}
+
+async function schedulePublishedDescendantMove(ctx: MutationCtx, rootPageId: Id<"pages">, locale: string) {
+  const state = await oneLocaleState(ctx, rootPageId, locale)
+  await cancelPendingChildMove(ctx, state)
+  const moves = await listPublishedDescendantMoves(ctx, rootPageId, locale)
+  if (!moves.length) {
+    if (state.childMove) await writeChildMoveState(ctx, state, undefined)
+    return
+  }
+  const jobId = await ctx.scheduler.runAfter(0, internal.cms.publication.movePublishedDescendants, { rootPageId, locale })
+  await writeChildMoveState(ctx, state, { jobId })
+}
+
+export const getChildMoveFailure = query({
+  args: { pageId: v.id("pages"), locale: v.string() },
+  returns: v.union(v.null(), v.object({
+    count: v.number(), code: v.union(v.literal("PAGE_ADDRESS_TAKEN"), v.literal("PAGE_ADDRESS_MOVE_ERROR")),
+    path: v.optional(v.string()), pageId: v.optional(v.id("pages")), title: v.optional(v.string()),
+  })),
+  handler: async (ctx, { pageId, locale }) => {
+    await requireOperationAccess(ctx)
+    await requireSnapshotAuthority(ctx)
+    const state = await optionalLocaleState(ctx, pageId, locale)
+    if (!state?.childMove) return null
+    const moves = await listPublishedDescendantMoves(ctx, pageId, locale)
+    if (!moves.length) return null
+    const job = await ctx.db.system.get("_scheduled_functions", state.childMove.jobId)
+    const failure = state.childMove.failure
+    if (job && (job.state.kind === "pending" || job.state.kind === "inProgress")) return null
+    const result: { count: number; code: ChildMoveFailure["code"]; path?: string; pageId?: Id<"pages">; title?: string } = { count: moves.length, code: failure?.code ?? "PAGE_ADDRESS_MOVE_ERROR" as const,
+      ...(failure?.path ? { path: failure.path } : {}), ...(failure?.pageId ? { pageId: failure.pageId } : {}) }
+    if (!failure?.pageId) return result
+    const holders = await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", q => q.eq("pageId", failure.pageId!).eq("locale", locale)).take(2)
+    // Published summary only: a holder's newer working title is private.
+    const title = holders.length === 1 ? holders[0]!.currentTitle : undefined
+    return { ...result, ...(title ? { title } : {}) }
+  },
+})
+
+export const retryPublishedDescendantMove = mutation({
+  args: { pageId: v.id("pages"), locale: v.string() }, returns: v.null(),
+  handler: async (ctx, { pageId, locale }) => {
+    await requireOperationAccess(ctx)
+    await requireSnapshotAuthority(ctx)
+    await assertOrdinaryLocale(ctx, locale)
+    if (!(await listPublishedDescendantMoves(ctx, pageId, locale)).length) return null
+    await schedulePublishedDescendantMove(ctx, pageId, locale)
+    return null
+  },
+})
+
+// Complete one-language maximum-page measurement (phase1), rounded up by25%.
+// The remainder stays reserved until the outer occurrence reconcile finishes.
+const CHILD_MOVE_RESERVATION = {
+  databaseQueries: 305, documentsRead: 209, documentsWritten: 63,
+  bytesRead: 2_738_398, bytesWritten: 673_959,
+  functionsScheduled: 2, scheduledFunctionArgsBytes: 10,
+  filesWritten: 0, fileWriteBytes: 0, filesRead: 0, fileReadBytes: 0,
+} as const
+const CHILD_MOVE_FINISH_RESERVATION = {
+  databaseQueries: 128, documentsRead: 128, documentsWritten: 16,
+  bytesRead: 262_144, bytesWritten: 65_536,
+  functionsScheduled: 2, scheduledFunctionArgsBytes: 1024,
+  filesWritten: 0, fileWriteBytes: 0, filesRead: 0, fileReadBytes: 0,
+} as const
+// Existing language-worker pattern: an injectable metrics seam, not a second
+// scheduler or a benchmark implementation. Backend ranges decide qualification.
+export const childMoveBudgetSeam = {
+  metrics: (ctx: MutationCtx) => ctx.meta.getTransactionMetrics(),
+}
+
+type FrozenDescendantMoveOutcome =
+  | { kind: "moved"; state: Doc<"pageLocalePublicationStates"> }
+  | { kind: "skipped" }
+  | { kind: "blocked"; failure: ChildMoveFailure }
+
+/** Build one successor from frozen content, independently of working clocks. */
+async function moveFrozenPublishedDescendant(
+  ctx: MutationCtx,
+  move: PublishedDescendantMove,
+  parent: Doc<"pageLocalePublicationStates">,
+  reader: NonNullable<Awaited<ReturnType<typeof createPublicSnapshotProjectionReader>>>
+): Promise<FrozenDescendantMoveOutcome> {
+  const fresh = await oneLocaleState(ctx, move.page._id, move.state.locale)
+  if (fresh.currentSnapshotId !== move.state.currentSnapshotId || fresh.publicGeneration !== move.state.publicGeneration ||
+    fresh.releaseGeneration !== move.state.releaseGeneration) return { kind: "skipped" }
+  const pageState = await onePageState(ctx, move.page._id)
+  if (pageState.lifecycleState !== "active" || !fresh.currentSnapshotId) return { kind: "skipped" }
+  // Validate fresh selection/clocks first, then use the same frozen routing
+  // view as planning. This is the projection read already required for a move.
+  const frozen = await readFrozenSnapshotProjection(ctx, fresh.currentSnapshotId, move.page._id, fresh.locale)
+  if (!frozen || frozen.payload.page.pageType !== move.page.pageType)
+    throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
+  const state = withFrozenPublishedHints(fresh, frozen)
+  if (!isPublishedDescendantStale(state, move.page.pageType, parent)) return { kind: "skipped" }
+  const source = await ctx.db.get("pagePublishedSnapshots", fresh.currentSnapshotId)
+  if (!source) throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
+  const path = publishedDescendantTargetPath(state, move.page.pageType, parent)
+  if (!path) return { kind: "skipped" }
+  const project: ProjectionReader = (_ctx, pageId, locale) => reader(pageId, locale)
+  const ancestry = await captureAncestry(ctx, move.page._id, state.currentParentId, state.locale, project)
+  const payload: LocalePublicationPayload = { ...frozen.payload, route: { kind: "routable", canonicalPath: path, ancestry } }
+  // Route growth can exceed the app's unchanged candidate ceiling. Only this
+  // synchronous preflight's known size rejection is an expected branch block.
+  try {
+    serializeLocalePublicationCandidate(payload)
+  } catch (error) {
+    if (error instanceof ConvexError && error.data === "PUBLISHED_SNAPSHOT_PAYLOAD_TOO_LARGE")
+      return { kind: "blocked", failure: { code: "PAGE_ADDRESS_MOVE_ERROR", pageId: move.page._id } }
+    throw error
+  }
+  const publishedAt = Date.now()
+  const snapshotSource = { _id: move.page._id, _creationTime: move.page._creationTime,
+    pageType: move.page.pageType, ...payload.shared.descriptor, ...payload.shared.system,
+    status: "published", slug: payload.localized.slug, content: { [state.locale]: payload.localized.content },
+    updatedAt: publishedAt, publishedAt }
+  await selectFrozenPublication(ctx, {
+    arm: "frozen", page: move.page, pageState, localeState: state, locale: state.locale,
+    attribution: source.attribution, payload, snapshotSource,
+    sourceDraftGeneration: source.sourceDraftGeneration,
+    sourceSharedDraftGeneration: source.sourceSharedDraftGeneration,
+    resolver: { project, ancestryProject: project, deferDocumentTarget: async () => false },
+    includePageLinks: true, linkTargetChecks: "skip_availability", publishedAt, addressOnly: true,
+  })
+  reader.invalidate(move.page._id, state.locale)
+  const updated = await ctx.db.get("pageLocalePublicationStates", state._id)
+  return updated ? { kind: "moved", state: updated } : { kind: "skipped" }
+}
+
+export const movePublishedDescendants = internalMutation({
+  args: { rootPageId: v.id("pages"), locale: v.string() }, returns: v.null(),
+  handler: async (ctx, { rootPageId, locale }) => {
+    const root = await oneLocaleState(ctx, rootPageId, locale)
+    const moves = await listPublishedDescendantMoves(ctx, rootPageId, locale)
+    if (!moves.length) return null
+    const reader = await createPublicSnapshotProjectionReader(ctx, { ignoreTranslationSwitch: true })
+    if (!reader || !root.childMove) return null
+    const states = new Map<Id<"pages">, Doc<"pageLocalePublicationStates">>([[rootPageId, root]])
+    for (const move of moves) { states.set(move.page._id, move.state); if (!states.has(move.parent.pageId)) states.set(move.parent.pageId, move.parent) }
+    const blocked = new Set<Id<"pages">>(), completed = new Set<Id<"pages">>()
+    const isBlocked = async (id: Id<"pages">): Promise<boolean> => {
+      if (!blocked.size) return false
+      const seen = new Set<Id<"pages">>()
+      let cursor: Id<"pages"> | undefined = id
+      while (cursor) {
+        if (blocked.has(cursor)) return true
+        if (cursor === rootPageId) return false
+        // Match captureAncestry's cycle guard without inventing a depth limit.
+        if (seen.has(cursor)) throw new ConvexError("PAGE_ANCESTRY_CYCLE")
+        seen.add(cursor)
+        let state = states.get(cursor)
+        if (!state) {
+          state = await oneLocaleState(ctx, cursor, locale)
+          if (!state.hasCurrentSnapshot || !state.currentSnapshotId)
+            throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
+          if (state.currentParentId === undefined || state.currentParentPath === undefined) {
+            const frozen = await readFrozenSnapshotProjection(ctx, state.currentSnapshotId, cursor, locale)
+            if (!frozen) throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
+            state = withFrozenPublishedHints(state, frozen)
+          }
+          states.set(cursor, state)
+        }
+        cursor = state.currentParentId
+      }
+      return false
+    }
+    const outstanding: Partial<Record<keyof typeof CHILD_MOVE_RESERVATION, number>> = {}
+    let failure: ChildMoveFailure | undefined = root.childMove.failure, exhausted = false
+    const addressCache = new Map<string, Promise<unknown>>()
+    for (const move of moves) {
+      if (await isBlocked(move.page._id)) continue
+      const parent = move.state.currentParentId ? states.get(move.state.currentParentId) : undefined
+      if (!parent || !isPublishedDescendantStale(move.state, move.page.pageType, parent)) continue
+      const before = await childMoveBudgetSeam.metrics(ctx)
+      const canMove = Object.entries(CHILD_MOVE_RESERVATION).every(([name, next]) => {
+        const key = name as keyof typeof CHILD_MOVE_RESERVATION, metric = before[key]
+        return metric.used + (outstanding[key] ?? 0) + next + CHILD_MOVE_FINISH_RESERVATION[key] <= (metric.used + metric.remaining) / 2
+      })
+      // Keep the first implementation conservative even for small payloads.
+      if (!canMove || completed.size >= 2) {
+        exhausted = true
+        if (!completed.size) failure ??= { code: "PAGE_ADDRESS_MOVE_ERROR" }
+        break
+      }
+      const path = publishedDescendantTargetPath(move.state, move.page.pageType, parent)!
+      const check = await checkPageAddress(ctx, { pageId: move.page._id, pageType: move.page.pageType, locale,
+        slug: move.state.currentSlug!, parentId: move.state.currentParentId, path, cache: addressCache })
+      if (check.kind !== "free") {
+        blocked.add(move.page._id)
+        failure ??= { code: "PAGE_ADDRESS_TAKEN", path, ...(check.holder ? { pageId: check.holder.pageId } : {}) }
+        continue
+      }
+      // No catch: any later throw, including deferred reconciliation, rolls
+      // back this complete batch and its successor schedule atomically.
+      const next = await moveFrozenPublishedDescendant(ctx, move, parent, reader)
+      if (next.kind === "blocked") {
+        blocked.add(move.page._id)
+        failure ??= next.failure
+        continue
+      }
+      if (next.kind === "skipped") continue
+      states.set(move.page._id, next.state)
+      completed.add(move.page._id)
+      addressCache.clear()
+      const after = await childMoveBudgetSeam.metrics(ctx)
+      for (const [name, reserve] of Object.entries(CHILD_MOVE_RESERVATION)) {
+        const key = name as keyof typeof CHILD_MOVE_RESERVATION
+        outstanding[key] = (outstanding[key] ?? 0) + Math.max(0, reserve - (after[key].used - before[key].used))
+      }
+    }
+    const remaining = moves.filter(move => !completed.has(move.page._id))
+    let unblockedRemaining = false
+    if (exhausted && completed.size) {
+      for (const move of remaining) {
+        if (!(await isBlocked(move.page._id))) { unblockedRemaining = true; break }
+      }
+    }
+    if (exhausted && completed.size && unblockedRemaining) {
+      const jobId = await ctx.scheduler.runAfter(0, internal.cms.publication.movePublishedDescendants, { rootPageId, locale })
+      await writeChildMoveState(ctx, root, { jobId, ...(failure ? { failure } : {}) })
+    } else if (failure && remaining.length) {
+      await writeChildMoveState(ctx, root, { jobId: root.childMove.jobId, failure })
+    } else if (completed.size && root.childMove.failure) {
+      await writeChildMoveState(ctx, root, { jobId: root.childMove.jobId })
+    }
+    return null
   },
 })
 
@@ -1091,6 +1564,41 @@ async function oneSharedDraft(ctx: PublicationCtx, pageId: Id<"pages">) {
   return rows[0]!
 }
 
+/** Only the two editor Save mutations prepare user input through this seam. */
+async function preparePageSlugForSave(
+  ctx: PublicationCtx,
+  page: Doc<"pages">,
+  input: { locale: string; slug: string; addressIntent?: "typed" | "generated" },
+  current?: {
+    draft?: Doc<"pageLocaleDrafts">
+    state?: Doc<"pageLocalePublicationStates">
+  }
+) {
+  if (!current) {
+    const [drafts, states] = await Promise.all([
+      ctx.db.query("pageLocaleDrafts")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", page._id).eq("locale", input.locale))
+        .take(2),
+      ctx.db.query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", page._id).eq("locale", input.locale))
+        .take(2),
+    ])
+    if (drafts.length > 1 || states.length > 1)
+      throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+    current = { draft: drafts[0], state: states[0] }
+  }
+  const storedSlug = current.draft?.slug ??
+    (await verifiedDraftBase(ctx, page, input.locale, current.state))?.payload.localized.slug
+  const addressIntent = (current.state?.publicGeneration ?? 0) > 0
+    ? "typed" as const
+    : input.addressIntent
+  return {
+    locale: input.locale,
+    slug: normalizePageSlugForSave(input.slug, addressIntent ?? "typed", storedSlug),
+    addressIntent,
+  }
+}
+
 /** One verified baseline for editor restaging and shared-only publication. */
 async function verifiedDraftBase(
   ctx: PublicationCtx,
@@ -1125,12 +1633,17 @@ export async function presentationWorkingContent(
 }
 
 /** Run the rich-text write-path gate over every locale's blocks (ADR-0009). */
-export function validateContentRichText(
+export async function validateContentRichText(
+  ctx: MutationCtx,
   content: Record<string, { blocks?: Block[] | undefined }> | undefined
-): void {
+): Promise<void> {
   if (!content) return
   for (const locale of Object.values(content)) {
-    if (locale?.blocks) validateBlocksRichText(locale.blocks)
+    if (locale?.blocks) {
+      validateBlocksRichText(locale.blocks)
+      // A new page has no stored content: icon names are checked in full.
+      await validateBlocksIcons(ctx, locale.blocks)
+    }
   }
 }
 
@@ -1333,7 +1846,7 @@ export const duplicatePage = mutation({
     if (authority !== "snapshot_active") await requireSnapshotAuthority(ctx)
     const source = await ctx.db.get("pages", args.pageId)
     if (!source) throw new ConvexError("PAGE_NOT_FOUND")
-    if (source.pageType !== "page" && source.pageType !== "landing-page")
+    if (!contentTypeDefs[source.pageType].capabilities.duplicate)
       throw new ConvexError("PAGE_COPY_TYPE_UNSUPPORTED")
     await assertContentTypeAcceptsCreation(ctx, source.pageType)
     await assertNoPagePurge(ctx, source._id)
@@ -1410,18 +1923,19 @@ export const duplicatePage = mutation({
     const named = saved as Record<string, { title: string; blocks?: Block[] }>
     const presentationCatalog = hasExplicitBlockPresentations([named])
       ? await readEffectiveBlockPresentationCatalog(ctx) : undefined
-    const copied = Object.fromEntries(Object.entries(named).map(([locale, content]) => {
+    const copied = Object.fromEntries(await Promise.all(Object.entries(named).map(async ([locale, content]) => {
       const options = copyOptionsByLocale.get(locale)!
       const value = writePageContent(source.pageType, { [locale]: content }, options).value[locale]
       if (value.blocks) {
         validateBlocksRichText(value.blocks, "write", { options, locale })
+        await validateBlocksIcons(ctx, value.blocks, { options, locale })
         if (presentationCatalog)
           value.blocks = value.blocks.map((block) =>
             copyBlockWithAvailablePresentation(block, presentationCatalog)
           )
       }
       return [locale, value]
-    }))
+    })))
     validateContentBlockIds(copied)
     const catalogRevision = presentationCatalog?.revision
     await assertBlockMutationIntegrity(ctx, diffBlockMutations(undefined, copied), {
@@ -1443,7 +1957,10 @@ export const duplicatePage = mutation({
     const now = Date.now()
     const created = await createPageIdentity(ctx, {
       ...system,
-      pageType: source.pageType,
+      // A `duplicate` type has no shared fields (refused by the factory spec
+      // and the load-time definition check, rule "duplicate-shared-fields"),
+      // so its row has the `page` arm's shape; the insert validator checks it.
+      pageType: source.pageType as "page",
       slug: addresses.get(args.locale)!.slug,
       status: "draft",
       createdAt: now, updatedAt: now, createdBy: owner.tokenIdentifier,
@@ -1491,7 +2008,6 @@ export async function initializeSuccessorPageLocale(
         updatedAt: now,
       }
     )
-    void localeStateId
     const slug = typeof localeContent.slug === "string" ? localeContent.slug : page.slug
     const localized = writeLocalizedFields(
       contentTypeDefs[page.pageType],
@@ -1528,6 +2044,23 @@ export async function initializeSuccessorPageLocale(
       undefined,
       now
     )
+    await refreshLocaleStateSummary(ctx, localeStateId)
+}
+
+/** Observational reads may inspect a language that has never been saved. */
+async function optionalLocaleState(
+  ctx: QueryCtx,
+  pageId: Id<"pages">,
+  locale: string
+): Promise<Doc<"pageLocalePublicationStates"> | null> {
+  const rows = await ctx.db
+    .query("pageLocalePublicationStates")
+    .withIndex("by_pageId_and_locale", (q) =>
+      q.eq("pageId", pageId).eq("locale", locale)
+    )
+    .take(2)
+  if (rows.length > 1) throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+  return rows[0] ?? null
 }
 
 async function oneLocaleState(
@@ -1588,6 +2121,7 @@ type ProjectionReader = (
  * that is not yet selected (invariant 17); ancestry stays strict.
  */
 type ReferenceTargetResolver = {
+  ancestryProject?: ProjectionReader
   project: ProjectionReader
   deferDocumentTarget: (
     ctx: MutationCtx,
@@ -1628,7 +2162,8 @@ async function writeReferences(
   ancestry: LocalePublicationAncestryItem[] = [],
   validatePublicTargets = true,
   resolver: ReferenceTargetResolver = PUBLIC_REFERENCE_TARGETS,
-  includePageLinks = false
+  includePageLinks = false,
+  linkTargetChecks: "strict" | "skip_availability" = "strict"
 ) {
   const sourceMetadata =
     sourceKind === "candidate"
@@ -1639,6 +2174,7 @@ async function writeReferences(
   const documents = collectDocumentReferences(source)
   const pageLinks = includePageLinks ? collectPublicationPageLinks(source) : []
   documents.push(...pageLinks)
+  const linkSet = new Set(pageLinks)
   const sourceDocuments = documents.filter((ref) =>
     sourceKind === "shared_draft"
       ? ref.sourceLocale === undefined
@@ -1710,17 +2246,18 @@ async function writeReferences(
   for (const ref of sourceDocuments) {
     const targetId = includePageLinks ? ctx.db.normalizeId("pages", ref.targetId) : ref.targetId
     const target = targetId ? await ctx.db.get("pages", targetId) : null
-    if (!target || (includePageLinks && target.deletedAt !== undefined))
+    if (!target || (linkTargetChecks === "strict" && includePageLinks && target.deletedAt !== undefined))
       throw new ConvexError("PUBLICATION_REFERENCE_TARGET_MISSING")
     await assertNoPagePurge(ctx, ref.targetId)
-    // This transaction selects the self-link's snapshot. Relation targets and
-    // other pages retain their public-target checks; all reference rows remain.
+    // This transaction selects the self-link's snapshot. Document targets use
+    // availability checks by default; address moves opt out explicitly. All
+    // reference rows and the separate integrity and ancestry checks remain.
     const isSelfLink = targetId === pageId && pageLinks.includes(ref)
     if (
       validatePublicTargets &&
       (sourceKind === "candidate" || sourceKind === "current_public") &&
       (!locale ||
-        (!isSelfLink &&
+        (linkTargetChecks === "strict" && !isSelfLink &&
           !(await resolver.project(ctx, ref.targetId, locale)) &&
           !(await resolver.deferDocumentTarget(ctx, ref.targetId)) &&
           // ADR-0037 amendment (2026-11-17), clause 3: a target whose type is
@@ -1738,6 +2275,7 @@ async function writeReferences(
       targetType: target.pageType,
       sourcePath: ref.path,
       referenceKind: ref.source,
+      referenceOrigin: linkSet.has(ref) ? "link" : "relation",
       createdAt: now,
       updatedAt: now,
       ...(sourceKind !== "shared_draft" && locale
@@ -1753,7 +2291,7 @@ async function writeReferences(
       !target ||
       !locale ||
       (validatePublicTargets &&
-        !(await resolver.project(ctx, targetId, locale)))
+        !(await (resolver.ancestryProject ?? resolver.project)(ctx, targetId, locale)))
     ) {
       throw new ConvexError("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
     }
@@ -1765,6 +2303,7 @@ async function writeReferences(
       targetType: target.pageType,
       sourcePath: "route.ancestry",
       referenceKind: "ancestry",
+      referenceOrigin: "ancestry",
       targetLocale: locale,
       createdAt: now,
       updatedAt: now,
@@ -2081,8 +2620,8 @@ export const listSnapshotHistory = query({
     await requireOperationAccess(ctx)
     const snapshots = await ctx.db
       .query("pagePublishedSnapshots")
-      .withIndex("by_pageId_and_locale_and_generation", (q) =>
-        q.eq("pageId", args.pageId).eq("locale", args.locale)
+      .withIndex("by_pageId_and_locale_and_addressOnly_and_generation", (q) =>
+        q.eq("pageId", args.pageId).eq("locale", args.locale).eq("addressOnly", undefined)
       )
       .order("desc")
       .take(20)
@@ -2109,6 +2648,16 @@ export const listSnapshotHistory = query({
   },
 })
 
+const restoreSnapshotDraftResultValidator = v.object({
+  pageId: v.id("pages"),
+  locale: v.string(),
+  draftGeneration: v.number(),
+  sharedDraftGeneration: v.number(),
+  updatedAt: v.number(),
+  removedTitleLinks: removedTitleLinksValidator,
+  addressNotices: v.optional(v.array(pageAddressNoticeValidator)),
+})
+
 /** Replace complete drafts from history; never select or rewrite public history. */
 export const restoreSnapshotAsDraft = mutation({
   args: {
@@ -2121,16 +2670,8 @@ export const restoreSnapshotAsDraft = mutation({
     expectedPublicGeneration: v.number(),
     expectedReleaseGeneration: v.number(),
   },
-  returns: v.object({
-    pageId: v.id("pages"),
-    locale: v.string(),
-    draftGeneration: v.number(),
-    sharedDraftGeneration: v.number(),
-    updatedAt: v.number(),
-    removedTitleLinks: removedTitleLinksValidator,
-    addressNotices: v.optional(v.array(pageAddressNoticeValidator)),
-  }),
-  handler: async (ctx, args) => {
+  returns: restoreSnapshotDraftResultValidator,
+  handler: async (ctx, args): Promise<Infer<typeof restoreSnapshotDraftResultValidator>> => {
     await requireSnapshotAuthority(ctx)
     const owner = await requireOperationAccess(ctx)
     const { settings } = await assertOrdinaryLocale(ctx, args.locale)
@@ -2204,13 +2745,15 @@ export const restoreSnapshotAsDraft = mutation({
       content: converted.value[args.locale],
     }
     const content = converted.value
-    const presentationBaseline = await presentationWorkingContent(
-      ctx,
-      page,
-      args.locale,
-      drafts[0],
-      state
-    )
+    // Keep the draft first. Otherwise reuse only the exact verified base.
+    const verifiedBase = !drafts[0]
+      ? frozen.snapshotId === state.draftBaseSnapshotId
+        ? frozen
+        : await verifiedDraftBase(ctx, page, args.locale, state)
+      : undefined
+    const presentationBaseline = drafts[0]
+      ? drafts[0].content
+      : verifiedBase?.payload.localized.content
     // The profile check precedes all writes and inspects both whole bags.
     await requireBlockMutationsPermitted(
       ctx,
@@ -2246,59 +2789,26 @@ export const restoreSnapshotAsDraft = mutation({
         options: copyOptions,
         locale: args.locale,
       })
-    }
-    if (!localized.slug.trim()) throw new ConvexError("SLUG_REQUIRED")
-    let restoredSlug = localized.slug
-    const restoredSystem = { ...historicalShared.system }
-    const addressNotices: PageAddressNotice[] = []
-    try {
-      await preflightPageDraftAddresses(ctx, {
-        page,
-        shared,
-        drafts,
-        localeState: state,
-        homePageId: settings.homePageId,
-        parentId: (restoredSystem.parentId as Id<"pages"> | undefined) ?? null,
-        localized: { locale: args.locale, slug: restoredSlug },
-      })
-    } catch (error) {
-      if (
-        !(error instanceof ConvexError) ||
-        typeof error.data !== "object" ||
-        error.data === null ||
-        !("source" in error.data) ||
-        !("kind" in error.data)
-      )
-        throw error
-      const { code, source, ...checkPayload } = error.data
-      void code
-      void source
-      const check = checkPayload as unknown as PageAddressCheck
-      const current =
-        drafts[0]?.slug ??
-        (await verifiedDraftBase(ctx, page, args.locale, state))?.payload
-          .localized.slug
-      if (!current) throw error
-      restoredSlug = current
-      if (shared.system.parentId)
-        restoredSystem.parentId = shared.system.parentId
-      else delete restoredSystem.parentId
-      const currentPath = await futurePageAddress(ctx, {
-        pageId: page._id,
-        pageType: page.pageType,
+      await validateBlocksIcons(ctx, localized.content.blocks as Block[], {
+        options: copyOptions,
         locale: args.locale,
-        slug: current,
-        parentId: shared.system.parentId,
-        homePageId: await addressHomePage(ctx),
       })
-      if (check.locale === args.locale && check.path && currentPath)
-        addressNotices.push({
-          locale: args.locale,
-          oldPath: check.path,
-          newPath: currentPath,
-          check,
-        })
     }
+    const restoredSlug = drafts[0]?.slug ?? verifiedBase?.payload.localized.slug ?? localized.slug
+    if (!restoredSlug.trim()) throw new ConvexError("SLUG_REQUIRED")
+    const restoredSystem = { ...historicalShared.system }
+    // History restores content and settings, while the current address stays put.
+    if (shared.system.parentId) restoredSystem.parentId = shared.system.parentId
+    else delete restoredSystem.parentId
+    await preflightPageDraftAddresses(ctx, {
+      page,
+      shared,
+      drafts,
+      localeState: state,
+      homePageId: settings.homePageId,
+      parentId: shared.system.parentId ?? null,
+      localized: { locale: args.locale, slug: restoredSlug },
+    })
     const now = Date.now()
     const draftGeneration = state.draftGeneration + 1
     const sharedDraftGeneration = shared.generation + 1
@@ -2368,6 +2878,10 @@ export const restoreSnapshotAsDraft = mutation({
       draftGeneration,
       updatedAt: now,
     })
+    const currentProjection = frozen.snapshotId === state.currentSnapshotId
+      ? frozen
+      : verifiedBase?.snapshotId === state.currentSnapshotId ? verifiedBase : undefined
+    await refreshLocaleStateSummary(ctx, state._id, currentProjection ? { current: currentProjection } : undefined)
     await recordSharedDraftChange(ctx, args.pageId)
     await recordPublicChange(ctx, { pageId: args.pageId, scopes: [] })
     return {
@@ -2377,7 +2891,6 @@ export const restoreSnapshotAsDraft = mutation({
       sharedDraftGeneration,
       updatedAt: now,
       removedTitleLinks: converted.reports,
-      ...(addressNotices.length ? { addressNotices } : {}),
     }
   },
 })
@@ -2399,8 +2912,6 @@ export const saveSharedDraft = mutation({
     ),
     cardImageMediaId: v.optional(v.id("media")),
     cardExcerpt: v.optional(v.string()),
-    authorIds: v.optional(v.array(v.id("pages"))),
-    tags: v.optional(v.array(v.string())),
   },
   returns: successorGenerationResultValidator,
   handler: async (ctx, args) => {
@@ -2432,10 +2943,6 @@ export const saveSharedDraft = mutation({
     )
     // A client from before the change may still send the moved category.
     for (const key of MOVED_SHARED_FIELD_KEYS) delete descriptorPatch[key]
-    if (args.authorIds !== undefined) {
-      descriptorPatch.authorIds = args.authorIds.map((pageId) => ({ pageId }))
-    }
-    if (args.tags !== undefined) descriptorPatch.tags = args.tags
     const nextDescriptor = mergeSharedDescriptor(
       shared.descriptor as unknown as Record<string, unknown>,
       descriptorPatch,
@@ -2581,8 +3088,23 @@ export const saveLocaleDraft = mutation({
       existingRows[0],
       stateRows[0]
     )
+    // Icon names are checked against the stored content, so an unchanged
+    // stored value is never refused.
+    if (incomingBlocks)
+      await validateBlocksIcons(
+        ctx,
+        incomingBlocks as readonly Block[],
+        storedContentPreservation(
+          args.locale,
+          presentationBaseline,
+          existingRows[0]?._id ?? stateRows[0]?.draftBaseSnapshotId,
+          existingRows[0]?.generation
+        )
+      )
     // The language's own search, social and card values: a save that does not
     // send them keeps the stored ones.
+    if (incomingBlocks === undefined && isRecord(presentationBaseline) && presentationBaseline.blocks !== undefined)
+      localizedContent.blocks = presentationBaseline.blocks
     const content = applyPerLanguageInput(
       localizedContent,
       { seo: args.draft.seo, cardExcerpt: args.draft.cardExcerpt },
@@ -2593,35 +3115,36 @@ export const saveLocaleDraft = mutation({
       ...(eligibility.kind === "target"
         ? { source: "transition" as const }
         : {}),
-      localized: {
+      preserveSlugs: true,
+      localized: await preparePageSlugForSave(ctx, page, {
         locale: args.locale,
         slug: args.slug,
         addressIntent:
           eligibility.kind === "target" ? "typed" : args.addressIntent,
-      },
+      }, { draft: existingRows[0], state: stateRows[0] }),
+      localeState: stateRows[0],
+      drafts: existingRows,
     })
     const addressPlan = addressPlans.get(args.locale)!
     const now = Date.now()
-    const state =
-      stateRows[0] ??
-      (await (async () => {
-        const stateId = await occurrenceUsageWrites(ctx).insert(
-          "pageLocalePublicationStates",
-          {
-            pageId: args.pageId,
-            locale: args.locale,
-            draftGeneration: 0,
-            publicGeneration: 0,
-            releaseGeneration: 0,
-            hasCurrentSnapshot: false,
-            updatedAt: now,
-          }
-        )
-        const created = await ctx.db.get("pageLocalePublicationStates", stateId)
-        if (!created)
-          throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
-        return created
-      })())
+    let state: Doc<"pageLocalePublicationStates"> | null = stateRows[0] ?? null
+    if (!state) {
+      const stateId = await occurrenceUsageWrites(ctx).insert(
+        "pageLocalePublicationStates",
+        {
+          pageId: args.pageId,
+          locale: args.locale,
+          draftGeneration: 0,
+          publicGeneration: 0,
+          releaseGeneration: 0,
+          hasCurrentSnapshot: false,
+          updatedAt: now,
+        }
+      )
+      state = await ctx.db.get("pageLocalePublicationStates", stateId)
+      if (!state)
+        throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+    }
     const row = {
       pageId: args.pageId,
       locale: args.locale,
@@ -2680,6 +3203,7 @@ export const saveLocaleDraft = mutation({
       draftGeneration: state.draftGeneration + 1,
       updatedAt: now,
     })
+    await refreshLocaleStateSummary(ctx, state._id)
     if (eligibility.kind === "target") {
       await recordTargetDraftWrite(ctx, eligibility.transition, args.pageId, {
         draftGeneration: state.draftGeneration + 1,
@@ -2713,8 +3237,6 @@ export const saveEditorDraft = mutation({
         seo: v.optional(seoValidator),
         parentId: v.optional(v.id("pages")),
         clearParent: v.optional(v.boolean()),
-        authorIds: v.optional(v.array(v.id("pages"))),
-        tags: v.optional(v.array(v.string())),
       })
     ),
     localized: v.optional(
@@ -2755,12 +3277,15 @@ export const saveEditorDraft = mutation({
     }
     const addressPlans = await preflightPageDraftAddresses(ctx, {
       page,
+      preserveSlugs: true,
       ...(args.shared?.clearParent
         ? { parentId: null }
         : args.shared?.parentId
           ? { parentId: args.shared.parentId }
           : {}),
-      ...(args.localized ? { localized: args.localized } : {}),
+      ...(args.localized ? {
+        localized: await preparePageSlugForSave(ctx, page, args.localized),
+      } : {}),
     })
     const descriptor = contentTypeDefs[page.pageType]
     // Copy the page's old shared values into its Working Drafts first (once).
@@ -2781,13 +3306,6 @@ export const saveEditorDraft = mutation({
       )
       // A client from before the change may still send the moved category.
       for (const key of MOVED_SHARED_FIELD_KEYS) delete descriptorPatch[key]
-      if (args.shared.authorIds !== undefined) {
-        descriptorPatch.authorIds = args.shared.authorIds.map((pageId) => ({
-          pageId,
-        }))
-      }
-      if (args.shared.tags !== undefined)
-        descriptorPatch.tags = args.shared.tags
       const nextDescriptor = mergeSharedDescriptor(
         shared.descriptor as unknown as Record<string, unknown>,
         descriptorPatch,
@@ -2906,8 +3424,23 @@ export const saveEditorDraft = mutation({
         existingRows[0],
         stateRows[0]
       )
+      // Icon names are checked against the stored content, so an unchanged
+      // stored value is never refused.
+      if (incomingBlocks)
+        await validateBlocksIcons(
+          ctx,
+          incomingBlocks as readonly Block[],
+          storedContentPreservation(
+            locale,
+            presentationBaseline,
+            existingRows[0]?._id ?? stateRows[0]?.draftBaseSnapshotId,
+            existingRows[0]?.generation
+          )
+        )
       // The language's own search, social and card values: a save that does
       // not send them keeps the stored ones.
+      if (incomingBlocks === undefined && isRecord(presentationBaseline) && presentationBaseline.blocks !== undefined)
+        localizedContent.blocks = presentationBaseline.blocks
       const content = applyPerLanguageInput(
         localizedContent,
         {
@@ -2935,26 +3468,24 @@ export const saveEditorDraft = mutation({
             args.expectedPresentationCatalogRevision,
         }
       )
-      const state =
-        stateRows[0] ??
-        (await (async () => {
-          const stateId = await occurrenceUsageWrites(ctx).insert(
-            "pageLocalePublicationStates",
-            {
-              pageId: args.pageId,
-              locale,
-              draftGeneration: 0,
-              publicGeneration: 0,
-              releaseGeneration: 0,
-              hasCurrentSnapshot: false,
-              updatedAt: now,
-            }
-          )
-          const created = await ctx.db.get("pageLocalePublicationStates", stateId)
-          if (!created)
-            throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
-          return created
-        })())
+      let state: Doc<"pageLocalePublicationStates"> | null = stateRows[0] ?? null
+      if (!state) {
+        const stateId = await occurrenceUsageWrites(ctx).insert(
+          "pageLocalePublicationStates",
+          {
+            pageId: args.pageId,
+            locale,
+            draftGeneration: 0,
+            publicGeneration: 0,
+            releaseGeneration: 0,
+            hasCurrentSnapshot: false,
+            updatedAt: now,
+          }
+        )
+        state = await ctx.db.get("pageLocalePublicationStates", stateId)
+        if (!state)
+          throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+      }
       draftGeneration = state.draftGeneration + 1
       const row = {
         pageId: args.pageId,
@@ -2994,6 +3525,7 @@ export const saveEditorDraft = mutation({
         draftGeneration,
         updatedAt: now,
       })
+      await refreshLocaleStateSummary(ctx, state._id)
       await recordPublicChange(ctx, { pageId: args.pageId, scopes: [] })
     }
     return {
@@ -3004,7 +3536,7 @@ export const saveEditorDraft = mutation({
       updatedAt: now,
       ...(args.localized &&
       addressPlans.get(args.localized.locale)?.slug !==
-        args.localized.slug.trim()
+        args.localized.slug
         ? { slug: addressPlans.get(args.localized.locale)!.slug }
         : {}),
     }
@@ -3059,6 +3591,7 @@ export const discardLocaleDraft = mutation({
       draftGeneration: state.draftGeneration + 1,
       updatedAt: now,
     })
+    await refreshLocaleStateSummary(ctx, state._id)
     if (eligibility.kind === "target") {
       await recordTargetDraftWrite(ctx, eligibility.transition, args.pageId, {
         draftGeneration: state.draftGeneration + 1,
@@ -3135,6 +3668,7 @@ export const deleteLocaleContent = mutation({
       draftGeneration: state.draftGeneration + 1,
       updatedAt: now,
     })
+    await refreshLocaleStateSummary(ctx, state._id)
     // No M05 domain: the locale must already be withdrawn, so this never clears
     // a selection (ledger C2b.1).
     await recordPublicChange(ctx, { pageId: args.pageId, scopes: [] })
@@ -3171,9 +3705,18 @@ export const publishLocale = mutation({
   },
 })
 
-function requireDraftPublishAddress(page: Doc<"pages">, slug: string, homePageId: Id<"pages"> | undefined) {
+function requireDraftPublishAddress(
+  page: Doc<"pages">,
+  slug: string,
+  homePageId: Id<"pages"> | undefined,
+  locale: string
+) {
   if (page._id !== homePageId && isRoutableContentType(page.pageType) && !slug.trim()) {
-    throw new ConvexError("SLUG_REQUIRED")
+    throw new ConvexError({
+      code: "PAGE_PUBLISH_BLOCKED",
+      locale,
+      blockers: [{ code: "missing_address", field: "content.slug" }],
+    })
   }
 }
 
@@ -3317,7 +3860,7 @@ export async function publishLocaleInTransaction(
     if (!settings.homePageId) {
       throw new ConvexError("PUBLICATION_LOCALE_CONFIG_INVALID")
     }
-    requireDraftPublishAddress(page, draft.slug, settings.homePageId)
+    requireDraftPublishAddress(page, draft.slug, settings.homePageId, args.locale)
     const ancestry = await captureAncestry(
       ctx,
       args.pageId,
@@ -3365,14 +3908,10 @@ export async function publishLocaleInTransaction(
         path,
         addressCache
       )
-    await recheckPublishedChildren(
-      ctx,
-      page,
-      args.locale,
-      path,
-      localeState.currentPath,
-      String(draft.content.title ?? page.slug),
-      addressCache
+    const addressChanged = path !== null && path !== localeState.currentPath
+    if (addressChanged) await admitPublishedDescendantMoves(
+      ctx, page, args.locale, path,
+      String(draft.content.title ?? page.slug), addressCache
     )
 
     const publishedAt = Date.now()
@@ -3579,6 +4118,7 @@ export async function publishLocaleInTransaction(
       await clearSourceReferences(ctx, "locale_draft", draftRows[0]._id)
       await occurrenceUsageWrites(ctx).delete("pageLocaleDrafts", draftRows[0]._id)
     }
+    await refreshLocaleStateSummary(ctx, localeState._id)
     // Step 10: optional History/Search run last; a throw rolls back all of it.
     await runPublicationContributions(
       ctx,
@@ -3625,6 +4165,7 @@ export async function publishLocaleInTransaction(
         retiredReason: "to_historical",
       })
     }
+    if (addressChanged) await schedulePublishedDescendantMove(ctx, args.pageId, args.locale)
     return {
       pageId: args.pageId,
       locale: args.locale,
@@ -3796,6 +4337,12 @@ export const withdrawLocale = mutation({
           localized: { locale: args.locale, slug: base.payload.localized.slug },
         })
     }
+    if (state.currentPath && await historicalPathNeedsReservation(ctx, args.pageId, args.locale, state.currentPath)) {
+      await ctx.db.insert("pageHistoricalLocaleRoutes", {
+        pageId: args.pageId, locale: args.locale, fromPath: state.currentPath,
+        createdFromSnapshotId: state.currentSnapshotId!, createdAt: Date.now(),
+      })
+    }
     const now = Date.now()
     await clearCurrentReferences(ctx, args.pageId, args.locale)
     await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", state._id, {
@@ -3808,6 +4355,7 @@ export const withdrawLocale = mutation({
       currentPublishedAt: undefined,
       updatedAt: now,
     })
+    await refreshLocaleStateSummary(ctx, state._id)
     await insertRevalidationIntent(ctx, {
       operationId: `withdraw:${args.expectedSnapshotId}`,
       operationKind: "withdraw",
@@ -3837,10 +4385,18 @@ export const withdrawLocale = mutation({
         occurredAt: now,
       }
     )
-    await recordPublicChange(ctx, {
+    const authorityRows = await recordPublicChange(ctx, {
       pageId: args.pageId,
       scopes: [{ locale: args.locale, domains: BOTH_FRESHNESS_DOMAINS }],
     })
+    if (state.currentPath) {
+      await retireContinuityRowForClaim(ctx, authorityRows, {
+        locale: args.locale,
+        path: state.currentPath,
+        retiredAt: now,
+        retiredReason: "to_historical",
+      })
+    }
     return {
       pageId: args.pageId,
       locale: args.locale,
@@ -3923,47 +4479,91 @@ export async function assertSnapshotPageDismissAllowed(
   await assertSnapshotPageSoftDeleteAllowed(ctx, pageId)
 }
 
-export async function assertSnapshotPageSoftDeleteAllowed(
+/**
+ * The published pages that use this page through a relation: the read
+ * behind the Trash guard and the Archive dialog's "Still used by" line.
+ */
+async function readPublishedRelationReferences(
   ctx: PublicationCtx,
   pageId: Id<"pages">
-): Promise<void> {
+): Promise<{
+  references: {
+    pageId: Id<"pages">
+    locale: string
+    sourcePath: string
+    sourceId: Id<"pagePublishedSnapshots">
+  }[]
+  truncated: boolean
+}> {
   const target = await ctx.db.get("pages", pageId)
-  if (!target) return
-  // The pages whose descriptor relates to this page's type (a post's byline
-  // points at an author). The error code and `posts` key keep their original
+  if (!target) return { references: [], truncated: false }
+  // Stored relation marks decide, not the current descriptors: a developer
+  // who removes a relation field must not unprotect a target that published
+  // pages still show. The error code and `posts` key keep their original
   // names: the admin messages read them.
-  const referrerTypes = referrerContentTypes(target.pageType)
-  if (referrerTypes.size === 0) return
-  const currentReferences = await ctx.db
+  const marked = await ctx.db
     .query("pagePublicationDocumentReferences")
-    .withIndex("by_targetId_and_sourceKind_and_locale", (q) =>
-      q.eq("targetId", pageId).eq("sourceKind", "current_public")
+    .withIndex("by_targetId_and_sourceKind_and_referenceOrigin", (q) =>
+      q
+        .eq("targetId", pageId)
+        .eq("sourceKind", "current_public")
+        .eq("referenceOrigin", "relation")
     )
     .take(PAGE_SOFT_DELETE_REFERENCE_READ_LIMIT + 1)
-  // A page that references itself (a self-relation) goes away with its own
-  // references, so its own rows never block it.
-  const boundedCurrentReferences = currentReferences
+  // Legacy rows written before the mark existed keep the descriptor rule.
+  const referrerTypes = referrerContentTypes(target.pageType)
+  const unmarked =
+    referrerTypes.size === 0
+      ? []
+      : await ctx.db
+          .query("pagePublicationDocumentReferences")
+          .withIndex("by_targetId_and_sourceKind_and_referenceOrigin", (q) =>
+            q
+              .eq("targetId", pageId)
+              .eq("sourceKind", "current_public")
+              .eq("referenceOrigin", undefined)
+          )
+          .take(PAGE_SOFT_DELETE_REFERENCE_READ_LIMIT + 1)
+  const combined = [...marked, ...unmarked]
+  const truncated = combined.length > PAGE_SOFT_DELETE_REFERENCE_READ_LIMIT
+  // The read bound applies across both buckets, before self rows are removed.
+  const bounded = combined
     .slice(0, PAGE_SOFT_DELETE_REFERENCE_READ_LIMIT)
     .filter((reference) => reference.sourceKind === "current_public")
     .filter((reference) => reference.pageId !== pageId)
-  const sourceIds = Array.from(
-    new Set(boundedCurrentReferences.map((reference) => reference.pageId))
+  // A page that references itself (a self-relation) goes away with its own
+  // references, so its own rows never block it.
+  const boundedMarked = bounded.filter(
+    (reference) => reference.referenceOrigin === "relation"
   )
-  const sourcePages = await Promise.all(sourceIds.map((id) => ctx.db.get("pages", id)))
-  const publishedReferrerIds = new Set(
-    sourcePages
+  const boundedUnmarked = bounded.filter(
+    (reference) => reference.referenceOrigin === undefined
+  )
+  const legacySourceIds = Array.from(
+    new Set(boundedUnmarked.map((reference) => reference.pageId))
+  )
+  const legacySourcePages = await Promise.all(
+    legacySourceIds.map((id) => ctx.db.get("pages", id))
+  )
+  const legacyReferrerIds = new Set(
+    legacySourcePages
       .filter(
         (page): page is Doc<"pages"> =>
           page !== null && referrerTypes.has(page.pageType)
       )
       .map((page) => page._id)
   )
-  const postReferences = boundedCurrentReferences
-    .filter((reference) => publishedReferrerIds.has(reference.pageId))
+  const references = [
+    ...boundedMarked,
+    ...boundedUnmarked.filter((reference) =>
+      legacyReferrerIds.has(reference.pageId)
+    ),
+  ]
     .map((reference) => ({
       pageId: reference.pageId,
       locale: reference.locale,
       sourcePath: reference.sourcePath,
+      sourceId: reference.sourceId,
     }))
     .sort(
       (a, b) =>
@@ -3971,18 +4571,236 @@ export async function assertSnapshotPageSoftDeleteAllowed(
         a.locale.localeCompare(b.locale) ||
         a.sourcePath.localeCompare(b.sourcePath)
     )
-  const postReferenceReadTruncated =
-    currentReferences.length > PAGE_SOFT_DELETE_REFERENCE_READ_LIMIT
-  if (postReferences.length > 0 || postReferenceReadTruncated) {
+  return {
+    references,
+    truncated,
+  }
+}
+
+export async function assertSnapshotPageSoftDeleteAllowed(
+  ctx: PublicationCtx,
+  pageId: Id<"pages">
+): Promise<void> {
+  const { references, truncated } = await readPublishedRelationReferences(
+    ctx,
+    pageId
+  )
+  if (references.length > 0 || truncated) {
     throw new ConvexError({
       code: "PAGE_SOFT_DELETE_PUBLISHED_POST_REFERENCE",
-      posts: postReferences.slice(0, PAGE_SOFT_DELETE_DETAIL_LIMIT),
+      posts: references
+        .slice(0, PAGE_SOFT_DELETE_DETAIL_LIMIT)
+        .map(({ pageId, locale, sourcePath }) => ({
+          pageId,
+          locale,
+          sourcePath,
+        })),
       truncated:
-        postReferences.length > PAGE_SOFT_DELETE_DETAIL_LIMIT ||
-        postReferenceReadTruncated,
+        references.length > PAGE_SOFT_DELETE_DETAIL_LIMIT || truncated,
     })
   }
 }
+
+/**
+ * Up to three published pages that still use this page through a relation,
+ * and how many more there are. The Archive question reads it every time to
+ * name them ("Still used by") and to ask "Archive anyway"; Archive itself is
+ * never refused by them. `locale` picks which title to show when a page uses
+ * it in several languages.
+ */
+export const listPublishedPageReferrers = query({
+  args: { pageId: v.id("pages"), locale: v.optional(v.string()) },
+  returns: v.object({
+    pages: v.array(v.object({ pageId: v.id("pages"), title: v.string() })),
+    more: v.number(),
+  }),
+  handler: async (ctx, { pageId, locale }) => {
+    await requireOperationAccess(ctx)
+    const { references } = await readPublishedRelationReferences(ctx, pageId)
+    const byPage = new Map<Id<"pages">, (typeof references)[number]>()
+    for (const reference of references) {
+      const kept = byPage.get(reference.pageId)
+      if (!kept || (reference.locale === locale && kept.locale !== locale))
+        byPage.set(reference.pageId, reference)
+    }
+    const referrers = [...byPage.values()]
+    const pages = await Promise.all(
+      referrers
+        .slice(0, PAGE_SOFT_DELETE_DETAIL_LIMIT)
+        .map(async (reference) => ({
+          pageId: reference.pageId,
+          title: (await readSnapshotDisplayTitle(ctx, reference.sourceId)).trim(),
+        }))
+    )
+    return { pages, more: referrers.length - pages.length }
+  },
+})
+
+/** The child's own public-language gate, without walking its ancestry. */
+async function readOwnPublicLanguage(
+  ctx: PublicationCtx,
+  page: Doc<"pages">,
+  state: Doc<"pageLocalePublicationStates">,
+  cache: ProjectionCache
+): Promise<SnapshotPayload | null> {
+  const settings = await (cache.settings ??= ctx.db.query("siteSettings").take(2)
+    .then((rows) => rows.length === 1 ? rows[0]! : null))
+  if (!state.hasCurrentSnapshot || !state.currentSnapshotId ||
+    !settings?.enabledLocales?.includes(state.locale) ||
+    isHiddenByTranslationSwitch(settings, { pageId: page._id, pageType: page.pageType }, state.locale))
+    return null
+  const frozen = await readFrozenSnapshotProjection(ctx, state.currentSnapshotId, page._id, state.locale)
+  return frozen?.payload.page.pageType === page.pageType ? frozen : null
+}
+
+/** A separate transaction per page keeps ancestry reads out of shared builders. */
+export const getPageAncestorAvailability = query({
+  args: { pageId: v.id("pages") },
+  returns: v.array(v.object({ locale: v.string(), ancestorNotPublic: v.boolean() })),
+  handler: async (ctx, { pageId }) => {
+    await requireOperationAccess(ctx)
+    const page = await ctx.db.get("pages", pageId)
+    if (!page || !isActiveContentType(page.pageType)) return []
+    const lifecycle = await ctx.db.query("pagePublicationPageStates")
+      .withIndex("by_pageId", (q) => q.eq("pageId", pageId)).take(2)
+    if (lifecycle.length !== 1 || lifecycle[0]!.lifecycleState !== "active") return []
+    const states = await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId", (q) => q.eq("pageId", pageId)).take(513)
+    if (states.length > 512) throw new ConvexError("PUBLICATION_LOCALE_LIMIT")
+    const cache: ProjectionCache = { current: new Map(), frozen: new Map(), pages: new Map() }
+    const result = []
+    for (const state of states) {
+      const frozen = await readOwnPublicLanguage(ctx, page, state, cache)
+      if (!frozen) continue
+      result.push({
+        locale: state.locale,
+        ancestorNotPublic: !(await frozenAncestryIsPublic(
+          ctx, frozen, state.locale, new Set([`${pageId}\0${state.locale}`]), { kind: "public" }, cache
+        )),
+      })
+    }
+    return result
+  },
+})
+
+const PAGE_DESCENDANT_REFERENCE_READ_LIMIT = 256
+
+/** Leave room for one cold depth-five row, including its frozen ancestors. */
+async function pageDescendantReadReserveReached(ctx: QueryCtx): Promise<boolean> {
+  const metrics = await ctx.meta.getTransactionMetrics()
+  return metrics.databaseQueries.remaining < 640 ||
+    metrics.documentsRead.remaining < 4_000 ||
+    metrics.bytesRead.remaining < 2 * 1024 * 1024
+}
+
+/**
+ * Published descendants hidden by archiving or trashing this page. Inspect at
+ * most 256 ancestry rows, stopping at a one-row read reserve when historical
+ * snapshots fan out. Either bound yields a truncated lower count.
+ * Frozen ancestry decides membership even when a draft has moved elsewhere.
+ */
+export const listPublishedPageDescendants = query({
+  args: { pageId: v.id("pages"), locale: v.optional(v.string()) },
+  returns: v.object({
+    pages: v.array(v.object({ pageId: v.id("pages"), title: v.string() })),
+    more: v.number(),
+    truncated: v.boolean(),
+  }),
+  handler: async (ctx, { pageId, locale }) => {
+    await requireOperationAccess(ctx)
+    const references = await ctx.db
+      .query("pagePublicationDocumentReferences")
+      .withIndex("by_targetId_and_sourceKind_and_referenceOrigin", (q) =>
+        q
+          .eq("targetId", pageId)
+          .eq("sourceKind", "current_public")
+          .eq("referenceOrigin", "ancestry")
+      )
+      .take(PAGE_DESCENDANT_REFERENCE_READ_LIMIT + 1)
+    const projectionCache: ProjectionCache = {
+      current: new Map(), frozen: new Map(), pages: new Map(),
+    }
+    const ancestryPublic = new Map<Id<"pagePublishedSnapshots">, Promise<SnapshotPayload | null>>()
+    const readActivePage = async (id: Id<"pages">) => {
+      let read = projectionCache.pages.get(id)
+      if (!read) {
+        read = Promise.all([
+          ctx.db.get("pages", id),
+          ctx.db.query("pagePublicationPageStates")
+            .withIndex("by_pageId", (q) => q.eq("pageId", id)).take(2),
+        ]).then(([page, states]) => [page, states.length === 1 ? states[0]! : null] as const)
+        projectionCache.pages.set(id, read)
+      }
+      const [page, state] = await read
+      return page && isActiveContentType(page.pageType) && state?.lifecycleState === "active" ? page : null
+    }
+    const byPage = new Map<Id<"pages">, {
+      pageId: Id<"pages">
+      locale: string
+      title: string
+      currentPath: string
+    }>()
+    const bounded = references
+      .slice(0, PAGE_DESCENDANT_REFERENCE_READ_LIMIT)
+      .filter((reference) => reference.sourceKind === "current_public")
+      .sort((a, b) => a.locale.localeCompare(b.locale))
+    let stopped = false
+    for (const reference of bounded) {
+      if (reference.referenceKind !== "ancestry" || reference.pageId === pageId)
+        continue
+      const kept = byPage.get(reference.pageId)
+      if (kept && (kept.locale === locale || reference.locale !== locale))
+        continue
+      if (await pageDescendantReadReserveReached(ctx)) {
+        stopped = true
+        break
+      }
+      const states = await ctx.db
+        .query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) =>
+          q.eq("pageId", reference.pageId).eq("locale", reference.locale)
+        )
+        .take(2)
+      if (states.length !== 1 || states[0]!.currentSnapshotId !== reference.sourceId)
+        continue
+      const page = await readActivePage(reference.pageId)
+      if (!page) continue
+      let available = ancestryPublic.get(reference.sourceId)
+      if (!available) {
+        available = (async () => {
+          const frozen = await readOwnPublicLanguage(ctx, page, states[0]!, projectionCache)
+          if (!frozen) return null
+          return await frozenAncestryIsPublic(
+            ctx, frozen, reference.locale,
+            new Set([`${reference.pageId}\0${reference.locale}`]),
+            { kind: "public" }, projectionCache
+          ) ? frozen : null
+        })()
+        ancestryPublic.set(reference.sourceId, available)
+      }
+      const frozen = await available
+      if (!frozen) continue
+      byPage.set(reference.pageId, {
+        pageId: reference.pageId,
+        locale: reference.locale,
+        title: titleFromPublicPage(frozen.publicPage, reference.locale).trim(),
+        currentPath: states[0]!.currentPath ?? "",
+      })
+    }
+    const depth = (path: string) => path.split("/").filter(Boolean).length
+    const descendants = [...byPage.values()].sort((a, b) =>
+      depth(a.currentPath) - depth(b.currentPath) ||
+      a.currentPath.localeCompare(b.currentPath) ||
+      String(a.pageId).localeCompare(String(b.pageId))
+    )
+    const pages = descendants.slice(0, PAGE_SOFT_DELETE_DETAIL_LIMIT).map(({ pageId, title }) => ({ pageId, title }))
+    return {
+      pages,
+      more: descendants.length - pages.length,
+      truncated: references.length > PAGE_DESCENDANT_REFERENCE_READ_LIMIT || stopped,
+    }
+  },
+})
 
 function assertNotHomePage(settingsRows: Doc<"siteSettings">[], pageId: Id<"pages">) {
   // Raw setting on purpose: resolveEffectiveHomePageId reads stale legacy status.
@@ -4195,6 +5013,7 @@ async function transitionLifecycle(
       plan.state._id,
       { draftGeneration: generation, updatedAt: now }
     )
+    await refreshLocaleStateSummary(ctx, plan.state._id)
   }
   if (operationKind === "restore" || operationKind === "restore_soft_deleted") {
     const page = await ctx.db.get("pages", pageId)
@@ -4236,6 +5055,7 @@ async function transitionLifecycle(
           updatedAt: now,
         }
       )
+      await refreshLocaleStateSummary(ctx, localeState._id)
     }
   }
   const patch: Record<string, unknown> = {
@@ -4884,6 +5704,269 @@ export type PreparedTargetInput = {
     }
 )
 
+
+type FrozenPublicationSelectionInput = {
+  arm: "draft" | "frozen"
+  page: Doc<"pages">
+  pageState: Doc<"pagePublicationPageStates">
+  localeState: Doc<"pageLocalePublicationStates">
+  locale: string
+  attribution: Doc<"pagePublishedSnapshots">["attribution"]
+  payload: LocalePublicationPayload
+  snapshotSource: Record<string, unknown>
+  sourceDraftGeneration: number
+  sourceSharedDraftGeneration: number
+  resolver: ReferenceTargetResolver
+  includePageLinks: boolean
+  linkTargetChecks?: "strict" | "skip_availability"
+  publishedAt: number
+  draftId?: Id<"pageLocaleDrafts">
+  preserveDraft?: boolean
+  addressOnly?: boolean
+}
+
+/** Shared immutable selection core, extracted from prepared publication. */
+async function selectFrozenPublication(
+  ctx: MutationCtx,
+  input: FrozenPublicationSelectionInput
+): Promise<PreparedTargetSelection> {
+  const { page, pageState, localeState, locale, attribution, payload, snapshotSource,
+    sourceDraftGeneration, sourceSharedDraftGeneration, resolver, includePageLinks,
+    publishedAt, draftId, preserveDraft, addressOnly, linkTargetChecks = "strict" } = input
+  const path = payload.route.kind === "routable" ? payload.route.canonicalPath : null
+  // Every selector writer retains the same authoritative address guard.
+  refusePageAddress(await checkPageAddress(ctx, {
+    pageId: page._id, pageType: page.pageType, locale, slug: payload.localized.slug,
+    parentId: payload.shared.system.parentId as Id<"pages"> | undefined,
+    path: path ?? undefined,
+  }), addressOnly ? "publish" : "transition")
+  assertRequiredBlockContent(locale, payload.localized.content)
+  if (input.arm === "draft") {
+    // The reference writer below validates relation and link targets against
+    // hidden selections and retains deferred refs for transition validation.
+    await assertLocalePublishAllowed(ctx, page, payload, "prepare")
+  }
+  const { payloadJson, payloadBytes } =
+    serializeLocalePublicationCandidate(payload)
+  const candidateDigestValue =
+    await digestLocalePublicationCandidate(payloadJson)
+  const candidateId = await occurrenceUsageWrites(ctx).insert(
+    "pageLocalePublicationCandidates",
+    {
+      pageId: page._id,
+      locale,
+      pageType: page.pageType,
+      sourceDraftGeneration,
+      sourceSharedDraftGeneration,
+      sourcePublicGeneration: localeState.publicGeneration,
+      sourceLifecycleGeneration: pageState.lifecycleGeneration,
+      attribution,
+      formatVersion: 1,
+      payloadJson,
+      payloadBytes,
+      digest: candidateDigestValue,
+      createdAt: publishedAt,
+    }
+  )
+  const persistedCandidate = await ctx.db.get("pageLocalePublicationCandidates", candidateId)
+  const frozenPayload = persistedCandidate
+    ? await reconstructLocalePublicationCandidate(persistedCandidate)
+    : null
+  if (
+    !persistedCandidate ||
+    persistedCandidate.digest !== candidateDigestValue ||
+    !frozenPayload
+  ) {
+    throw new ConvexError("PUBLISHED_SNAPSHOT_CANDIDATE_INTEGRITY_INVALID")
+  }
+  const routeAncestry =
+    payload.route.kind === "routable" ? payload.route.ancestry : []
+  await writeReferences(
+    ctx,
+    snapshotSource as unknown as Doc<"pages">,
+    page._id,
+    locale,
+    "candidate",
+    candidateId,
+    sourceDraftGeneration,
+    candidateDigestValue,
+    publishedAt,
+    routeAncestry,
+    true,
+    resolver,
+    includePageLinks,
+    linkTargetChecks
+  )
+  const releaseId = await ctx.db.insert("pageLocalePublicationReleases", {
+    pageId: page._id,
+    locale,
+    candidateId,
+    generation: localeState.releaseGeneration + 1,
+    expectedPublicGeneration: localeState.publicGeneration,
+    expectedLifecycleGeneration: pageState.lifecycleGeneration,
+    status: "published",
+    executeAt: publishedAt,
+    attribution,
+    createdAt: publishedAt,
+    updatedAt: publishedAt,
+  })
+  await runPublicationPolicy(ctx, INSTALLED_PUBLICATION_POLICY, {
+    pageId: page._id,
+    locale,
+    pageType: page.pageType,
+    candidateId,
+    candidateDigest: candidateDigestValue,
+    releaseId,
+    sourceDraftGeneration,
+    sourceSharedDraftGeneration,
+    sourcePublicGeneration: localeState.publicGeneration,
+    sourceLifecycleGeneration: pageState.lifecycleGeneration,
+    payload: frozenPayload,
+    attribution,
+    requestedAt: publishedAt,
+  })
+  const snapshotId = await occurrenceUsageWrites(ctx).insert(
+    "pagePublishedSnapshots",
+    {
+      pageId: page._id,
+      locale,
+      generation: localeState.publicGeneration + 1,
+      candidateId,
+      candidateDigest: candidateDigestValue,
+      sourceDraftGeneration,
+      sourceSharedDraftGeneration,
+      sourcePublicGeneration: localeState.publicGeneration,
+      sourceLifecycleGeneration: pageState.lifecycleGeneration,
+      releaseId,
+      publishedAt,
+      attribution,
+      ...(addressOnly ? { addressOnly: true } : {}),
+    }
+  )
+  await ctx.db.patch("pageLocalePublicationReleases", releaseId, {
+    publishedSnapshotId: snapshotId,
+    publishedAt,
+    updatedAt: publishedAt,
+  })
+  await clearCurrentReferences(ctx, page._id, locale)
+  await writeReferences(
+    ctx,
+    snapshotSource as unknown as Doc<"pages">,
+    page._id,
+    locale,
+    "current_public",
+    snapshotId,
+    localeState.publicGeneration + 1,
+    candidateDigestValue,
+    publishedAt,
+    routeAncestry,
+    true,
+    resolver,
+    includePageLinks,
+    linkTargetChecks
+  )
+  if (
+    localeState.currentPath &&
+    localeState.currentPath !== path &&
+    localeState.currentSnapshotId
+  ) {
+    if (
+      await historicalPathNeedsReservation(
+        ctx,
+        page._id,
+        locale,
+        localeState.currentPath
+      )
+    ) {
+      await ctx.db.insert("pageHistoricalLocaleRoutes", {
+        pageId: page._id,
+        locale,
+        fromPath: localeState.currentPath,
+        createdFromSnapshotId: localeState.currentSnapshotId,
+        createdAt: publishedAt,
+      })
+    }
+  }
+  await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", localeState._id, {
+    draftBaseSnapshotId: snapshotId,
+    publicGeneration: localeState.publicGeneration + 1,
+    releaseGeneration: localeState.releaseGeneration + 1,
+    currentReleaseId: undefined,
+    currentSnapshotId: snapshotId,
+    hasCurrentSnapshot: true,
+    ...currentSnapshotIndexFields(localeState, {
+      pageType: payload.page.pageType,
+      firstPublicAt: localeState.hasCurrentSnapshot
+        ? (page.publishedAt ?? localeState.currentPublishedAt ?? publishedAt)
+        : publishedAt,
+    }),
+    ...(path === null ? { currentPath: undefined } : { currentPath: path }),
+    currentPublishedAt: publishedAt,
+    updatedAt: publishedAt,
+  })
+  await insertRevalidationIntent(ctx, {
+    operationId: `publish:${snapshotId}`,
+    operationKind: localeState.hasCurrentSnapshot ? "republish" : "publish",
+    pageId: page._id,
+    locale,
+    ...(localeState.currentSnapshotId
+      ? { oldSnapshotId: localeState.currentSnapshotId }
+      : {}),
+    newSnapshotId: snapshotId,
+    oldPublicGeneration: localeState.publicGeneration,
+    newPublicGeneration: localeState.publicGeneration + 1,
+    ...(localeState.currentPath ? { oldPath: localeState.currentPath } : {}),
+    ...(path ? { newPath: path } : {}),
+    phase: "self",
+    status: "pending",
+    attempts: 0,
+    createdAt: publishedAt,
+    updatedAt: publishedAt,
+  })
+  if (draftId && !(preserveDraft)) {
+    await clearSourceReferences(ctx, "locale_draft", draftId)
+    await occurrenceUsageWrites(ctx).delete("pageLocaleDrafts", draftId)
+  }
+  const current = await readFrozenSnapshotProjection(ctx, snapshotId, page._id, locale)
+  if (!current) throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
+  await refreshLocaleStateSummary(ctx, localeState._id, { current })
+  await runPublicationContributions(ctx, INSTALLED_PUBLICATION_CONTRIBUTIONS, {
+    kind: "publish",
+    pageId: page._id,
+    locale,
+    snapshotId,
+    ...(localeState.currentSnapshotId
+      ? { previousSnapshotId: localeState.currentSnapshotId }
+      : {}),
+    publicGeneration: localeState.publicGeneration + 1,
+    path,
+    ...(localeState.currentPath
+      ? { previousPath: localeState.currentPath }
+      : {}),
+    payload: frozenPayload,
+    attribution,
+    occurredAt: publishedAt,
+  })
+  if (addressOnly) {
+    const authorityRows = await recordPublicChange(ctx, {
+      pageId: page._id, scopes: [{ locale, domains: BOTH_FRESHNESS_DOMAINS }],
+    })
+    if (path && path !== localeState.currentPath) {
+      await retireContinuityRowForClaim(ctx, authorityRows, { locale, path, retiredAt: publishedAt, retiredReason: "to_current" })
+    }
+    if (localeState.currentPath && localeState.currentPath !== path) {
+      await retireContinuityRowForClaim(ctx, authorityRows, { locale, path: localeState.currentPath, retiredAt: publishedAt, retiredReason: "to_historical" })
+    }
+  }
+  return {
+    snapshotId,
+    candidateId,
+    publicGeneration: localeState.publicGeneration + 1,
+    path,
+    publishedAt,
+  }
+}
+
 /**
  * F08 immediate publication for the hidden target locale. The `draft` arm
  * (replacement) captures the target Working Draft plus the current Shared
@@ -5077,7 +6160,7 @@ export async function publishPreparedTargetLocale(
     }
   )
   if (input.arm === "draft")
-    requireDraftPublishAddress(page, slug, settings.homePageId)
+    requireDraftPublishAddress(page, slug, settings.homePageId, locale)
   const resolver = hiddenTargetReferences(transition._id)
   const sharedSystem = isRecord(sharedRecord.system) ? sharedRecord.system : {}
   const sharedDescriptor = writeFieldMap(
@@ -5158,213 +6241,12 @@ export async function publishPreparedTargetLocale(
     path,
     ancestry
   )
-  if (input.arm === "draft") {
-    // The reference writer below validates relation and link targets against
-    // hidden selections and retains deferred refs for transition validation.
-    await assertLocalePublishAllowed(ctx, page, payload, "prepare")
-  }
-  const { payloadJson, payloadBytes } =
-    serializeLocalePublicationCandidate(payload)
-  const candidateDigestValue =
-    await digestLocalePublicationCandidate(payloadJson)
-  const candidateId = await occurrenceUsageWrites(ctx).insert(
-    "pageLocalePublicationCandidates",
-    {
-      pageId: input.pageId,
-      locale,
-      pageType: page.pageType,
-      sourceDraftGeneration,
-      sourceSharedDraftGeneration,
-      sourcePublicGeneration: localeState.publicGeneration,
-      sourceLifecycleGeneration: pageState.lifecycleGeneration,
-      attribution,
-      formatVersion: 1,
-      payloadJson,
-      payloadBytes,
-      digest: candidateDigestValue,
-      createdAt: publishedAt,
-    }
-  )
-  const persistedCandidate = await ctx.db.get("pageLocalePublicationCandidates", candidateId)
-  const frozenPayload = persistedCandidate
-    ? await reconstructLocalePublicationCandidate(persistedCandidate)
-    : null
-  if (
-    !persistedCandidate ||
-    persistedCandidate.digest !== candidateDigestValue ||
-    !frozenPayload
-  ) {
-    throw new ConvexError("PUBLISHED_SNAPSHOT_CANDIDATE_INTEGRITY_INVALID")
-  }
-  const routeAncestry =
-    payload.route.kind === "routable" ? payload.route.ancestry : []
-  await writeReferences(
-    ctx,
-    snapshotSource as unknown as Doc<"pages">,
-    input.pageId,
-    locale,
-    "candidate",
-    candidateId,
-    sourceDraftGeneration,
-    candidateDigestValue,
-    publishedAt,
-    routeAncestry,
-    true,
-    resolver,
-    input.arm === "draft"
-  )
-  const releaseId = await ctx.db.insert("pageLocalePublicationReleases", {
-    pageId: input.pageId,
-    locale,
-    candidateId,
-    generation: localeState.releaseGeneration + 1,
-    expectedPublicGeneration: localeState.publicGeneration,
-    expectedLifecycleGeneration: pageState.lifecycleGeneration,
-    status: "published",
-    executeAt: publishedAt,
-    attribution,
-    createdAt: publishedAt,
-    updatedAt: publishedAt,
+  return await selectFrozenPublication(ctx, {
+    arm: input.arm, page, pageState, localeState, locale, attribution, payload, snapshotSource,
+    sourceDraftGeneration, sourceSharedDraftGeneration, resolver,
+    includePageLinks: input.arm === "draft", publishedAt, draftId,
+    preserveDraft: input.arm === "draft" && input.preserveDraft,
   })
-  await runPublicationPolicy(ctx, INSTALLED_PUBLICATION_POLICY, {
-    pageId: input.pageId,
-    locale,
-    pageType: page.pageType,
-    candidateId,
-    candidateDigest: candidateDigestValue,
-    releaseId,
-    sourceDraftGeneration,
-    sourceSharedDraftGeneration,
-    sourcePublicGeneration: localeState.publicGeneration,
-    sourceLifecycleGeneration: pageState.lifecycleGeneration,
-    payload: frozenPayload,
-    attribution,
-    requestedAt: publishedAt,
-  })
-  const snapshotId = await occurrenceUsageWrites(ctx).insert(
-    "pagePublishedSnapshots",
-    {
-      pageId: input.pageId,
-      locale,
-      generation: localeState.publicGeneration + 1,
-      candidateId,
-      candidateDigest: candidateDigestValue,
-      sourceDraftGeneration,
-      sourceSharedDraftGeneration,
-      sourcePublicGeneration: localeState.publicGeneration,
-      sourceLifecycleGeneration: pageState.lifecycleGeneration,
-      releaseId,
-      publishedAt,
-      attribution,
-    }
-  )
-  await ctx.db.patch("pageLocalePublicationReleases", releaseId, {
-    publishedSnapshotId: snapshotId,
-    publishedAt,
-    updatedAt: publishedAt,
-  })
-  await clearCurrentReferences(ctx, input.pageId, locale)
-  await writeReferences(
-    ctx,
-    snapshotSource as unknown as Doc<"pages">,
-    input.pageId,
-    locale,
-    "current_public",
-    snapshotId,
-    localeState.publicGeneration + 1,
-    candidateDigestValue,
-    publishedAt,
-    routeAncestry,
-    true,
-    resolver,
-    input.arm === "draft"
-  )
-  if (
-    localeState.currentPath &&
-    localeState.currentPath !== path &&
-    localeState.currentSnapshotId
-  ) {
-    if (
-      await historicalPathNeedsReservation(
-        ctx,
-        input.pageId,
-        locale,
-        localeState.currentPath
-      )
-    ) {
-      await ctx.db.insert("pageHistoricalLocaleRoutes", {
-        pageId: input.pageId,
-        locale,
-        fromPath: localeState.currentPath,
-        createdFromSnapshotId: localeState.currentSnapshotId,
-        createdAt: publishedAt,
-      })
-    }
-  }
-  await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", localeState._id, {
-    draftBaseSnapshotId: snapshotId,
-    publicGeneration: localeState.publicGeneration + 1,
-    releaseGeneration: localeState.releaseGeneration + 1,
-    currentReleaseId: undefined,
-    currentSnapshotId: snapshotId,
-    hasCurrentSnapshot: true,
-    ...currentSnapshotIndexFields(localeState, {
-      pageType: payload.page.pageType,
-      firstPublicAt: localeState.hasCurrentSnapshot
-        ? (page.publishedAt ?? localeState.currentPublishedAt ?? publishedAt)
-        : publishedAt,
-    }),
-    ...(path === null ? { currentPath: undefined } : { currentPath: path }),
-    currentPublishedAt: publishedAt,
-    updatedAt: publishedAt,
-  })
-  await insertRevalidationIntent(ctx, {
-    operationId: `publish:${snapshotId}`,
-    operationKind: localeState.hasCurrentSnapshot ? "republish" : "publish",
-    pageId: input.pageId,
-    locale,
-    ...(localeState.currentSnapshotId
-      ? { oldSnapshotId: localeState.currentSnapshotId }
-      : {}),
-    newSnapshotId: snapshotId,
-    oldPublicGeneration: localeState.publicGeneration,
-    newPublicGeneration: localeState.publicGeneration + 1,
-    ...(localeState.currentPath ? { oldPath: localeState.currentPath } : {}),
-    ...(path ? { newPath: path } : {}),
-    phase: "self",
-    status: "pending",
-    attempts: 0,
-    createdAt: publishedAt,
-    updatedAt: publishedAt,
-  })
-  if (draftId && !(input.arm === "draft" && input.preserveDraft)) {
-    await clearSourceReferences(ctx, "locale_draft", draftId)
-    await occurrenceUsageWrites(ctx).delete("pageLocaleDrafts", draftId)
-  }
-  await runPublicationContributions(ctx, INSTALLED_PUBLICATION_CONTRIBUTIONS, {
-    kind: "publish",
-    pageId: input.pageId,
-    locale,
-    snapshotId,
-    ...(localeState.currentSnapshotId
-      ? { previousSnapshotId: localeState.currentSnapshotId }
-      : {}),
-    publicGeneration: localeState.publicGeneration + 1,
-    path,
-    ...(localeState.currentPath
-      ? { previousPath: localeState.currentPath }
-      : {}),
-    payload: frozenPayload,
-    attribution,
-    occurredAt: publishedAt,
-  })
-  return {
-    snapshotId,
-    candidateId,
-    publicGeneration: localeState.publicGeneration + 1,
-    path,
-    publishedAt,
-  }
 }
 
 /**
@@ -5437,6 +6319,7 @@ export async function withdrawPreparedTargetLocale(
     currentPublishedAt: undefined,
     updatedAt: now,
   })
+  await refreshLocaleStateSummary(ctx, state._id)
   await insertRevalidationIntent(ctx, {
     operationId: `withdraw:${input.expectedSnapshotId}`,
     operationKind: "withdraw",
@@ -5615,6 +6498,7 @@ export async function createTransitionTargetDraft(
     draftGeneration,
     updatedAt: now,
   })
+  await refreshLocaleStateSummary(ctx, state._id)
   return { draftGeneration }
 }
 
@@ -5695,6 +6579,7 @@ export async function deleteTransitionTargetDraft(
     draftGeneration: state.draftGeneration + 1,
     updatedAt: Date.now(),
   })
+  await refreshLocaleStateSummary(ctx, state._id)
 }
 
 // ─── Sitemap partitions (M05 C5a) ───────────────────────────────────────────
@@ -5780,6 +6665,7 @@ export async function deleteCancelledRetainedTargetDraft(
     draftGeneration,
     updatedAt: Date.now(),
   })
+  await refreshLocaleStateSummary(ctx, state._id)
   return draftGeneration
 }
 
@@ -6331,6 +7217,7 @@ export async function backfillCurrentSnapshotIndexRow(
       firstPublicAt: page.publishedAt ?? state.currentPublishedAt,
     })
   )
+  await refreshLocaleStateSummary(ctx, state._id)
   return "keyed"
 }
 

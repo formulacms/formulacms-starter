@@ -16,7 +16,7 @@ beforeAll(async () => {
   HTMLElement.prototype.scrollIntoView = vi.fn()
 })
 async function choices(
-  type: "hero-with-image" | "rich-text-body",
+  type: "hero" | "rich-text",
   archived = false
 ) {
   const entry = catalog.entries.find(
@@ -39,11 +39,11 @@ async function choices(
 
 test.each([undefined, "default", "centered"])(
   "one-presentation Hero hides the selector even with retained choice %s",
-  blockProfile(["hero-with-image"]),
+  blockProfile(["hero"]),
   (presentationIdV1) => {
     const onChange = vi.fn()
     const block = {
-      ...createSampleBlock("hero-with-image"),
+      ...createSampleBlock("hero"),
       ...(presentationIdV1 === undefined ? {} : { presentationIdV1 }),
     }
     const { container } = render(
@@ -60,11 +60,11 @@ test.each([undefined, "default", "centered"])(
 
 test(
   "no catalog means no choice controls",
-  blockProfile(["hero-with-image"]),
+  blockProfile(["hero"]),
   () => {
     const { container } = render(
       <BlockPresentationSelector
-        block={createSampleBlock("hero-with-image")}
+        block={createSampleBlock("hero")}
         onChange={vi.fn()}
       />
     )
@@ -72,7 +72,7 @@ test(
   }
 )
 
-for (const type of ["hero-with-image", "rich-text-body"] as const) {
+for (const type of ["hero", "rich-text"] as const) {
   test.each(["en", "fr"] as const)(
     `${type}: multiple catalog choices use the same selector in %s without a Hero confirmation`,
     blockProfile([type]),
@@ -108,17 +108,17 @@ for (const type of ["hero-with-image", "rich-text-body"] as const) {
 
 test(
   "a missing retained choice keeps its warning when other choices exist",
-  blockProfile(["hero-with-image"]),
+  blockProfile(["hero"]),
   async () => {
     const block = {
-      ...createSampleBlock("hero-with-image"),
+      ...createSampleBlock("hero"),
       presentationIdV1: "centered",
     }
     const onChange = vi.fn()
     render(
       <BlockPresentationSelector
         block={block}
-        catalog={await choices("hero-with-image")}
+        catalog={await choices("hero")}
         onChange={onChange}
       />
     )
@@ -132,14 +132,14 @@ test(
 
 test(
   "archived presentations cannot be assigned",
-  blockProfile(["hero-with-image"]),
+  blockProfile(["hero"]),
   async () => {
-    const block = createSampleBlock("hero-with-image")
+    const block = createSampleBlock("hero")
     const onChange = vi.fn()
     render(
       <BlockPresentationSelector
         block={block}
-        catalog={await choices("hero-with-image", true)}
+        catalog={await choices("hero", true)}
         onChange={onChange}
       />
     )

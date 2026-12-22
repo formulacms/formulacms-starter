@@ -62,6 +62,15 @@ export function rowStatus(page: LocaleSource, locale: string): RowStatus {
   return entry.state
 }
 
+export function rowUnavailable(
+  page: LocaleSource,
+  locale: string,
+  availability: readonly { locale: string; ancestorNotPublic: boolean }[] | undefined
+): boolean {
+  return localeEntry(page, locale)?.state === "published" &&
+    availability?.some((entry) => entry.locale === locale && entry.ancestorNotPublic) === true
+}
+
 /**
  * The language a one-language row opens and shows (F17): the filter language
  * when the page has it; otherwise a language the page has, the site default

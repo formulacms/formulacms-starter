@@ -297,7 +297,7 @@ export async function syncPageSearch(
       // the public search seam. When the descriptor marks localized `title`
       // as admin-only (testimonial — plan 029 C10 §Q9.b), fall back to a
       // public-safe display label and omit the admin-only title from the
-      // tokenized `text` blob. Block-body arms (page/post/author/landing-page)
+      // tokenized `text` blob. Block-body arms (page/post/author)
       // mark `title.public()`, so the public path is behavior-preserving there.
       //
       // The fallback is the descriptor's own `referenceCard`, called with

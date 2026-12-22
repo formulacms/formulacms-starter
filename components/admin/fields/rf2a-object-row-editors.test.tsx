@@ -49,7 +49,7 @@ describe("RF2a object-row editor identity", () => {
     const original = { authorIds: [{ itemId: "relation-row", pageId: "old" }] }
     render(
       <FieldsEditor
-        fields={{ authorIds: list(relation({ pageTypes: ["author"] })) }}
+        fields={{ authorIds: list(relation({ pageTypes: ["page"] })) }}
         value={original}
         onChange={onChange}
         basePath="shared"
@@ -71,7 +71,7 @@ describe("RF2a object-row editor identity", () => {
     const onChange = vi.fn()
     render(
       <FieldsEditor
-        fields={{ authorIds: list(relation({ pageTypes: ["author"] })) }}
+        fields={{ authorIds: list(relation({ pageTypes: ["page"] })) }}
         value={{ authorIds: [{ itemId: "relation-row", pageId: "old" }] }}
         onChange={onChange}
         basePath="shared"
@@ -120,7 +120,8 @@ describe("RF2a object-row editor identity", () => {
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Clear image" }))
-    expect(onChange).toHaveBeenCalledWith({ images: [{ itemId: "image-row" }] })
+    // A required image's Remove puts back the grey box (Q5), keeping the row identity.
+    expect(onChange).toHaveBeenCalledWith({ images: [{ ...image().default, itemId: "image-row" }] })
   })
 
   test("clearing an ID-less image row keeps later image rows mounted", () => {
@@ -149,7 +150,7 @@ describe("RF2a object-row editor identity", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({
       images: [
-        { itemId: expect.any(String) },
+        { ...image().default, itemId: expect.any(String) },
         { url: "/remaining.png" },
         { itemId: "identified-image", url: "/identified.png" },
       ],
@@ -157,7 +158,7 @@ describe("RF2a object-row editor identity", () => {
     const emitted = onChange.mock.lastCall?.[0]
     expect(emitted).toEqual({
       images: [
-        { itemId: expect.any(String) },
+        { ...image().default, itemId: expect.any(String) },
         { url: "/remaining.png" },
         { itemId: "identified-image", url: "/identified.png" },
       ],
@@ -176,7 +177,7 @@ describe("RF2a object-row editor identity", () => {
     const after = screen.getAllByTestId("mock-image")
     expect(after).toHaveLength(3)
     expect(after.map((node) => node.getAttribute("data-url"))).toEqual([
-      null,
+      image().default!.url,
       "/remaining.png",
       "/identified.png",
     ])

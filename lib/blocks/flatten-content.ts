@@ -96,6 +96,7 @@ export function flattenBlockContent(block: Block): TargetEntry[] {
     key: string
   }) => {
     const { def: d, value, path, key } = leaf
+    if (key === "id") return
     if (d.kind === "text") {
       const text = normalizeText(typeof value === "string" ? value : "")
       entries.push({ path, fieldLabel: fieldLabelFor(key), text, kind: "text" })

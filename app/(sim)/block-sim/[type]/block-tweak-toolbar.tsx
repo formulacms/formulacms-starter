@@ -1,6 +1,9 @@
 "use client"
 
-import { SIM_ACCENT } from "./sim-accent"
+
+import type { UseBlockTweak } from "./use-block-tweak"
+import { CORNER_AXES, type CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { useLocale, useTranslations } from "next-intl"
 
 /** Token spacing controls for the approved simulator inspector. */
 
@@ -23,8 +26,6 @@ import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { canAxisGoNegative } from "@/lib/blocks/visual-tweak/capabilities"
 import { cn } from "@/lib/utils"
-import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
-import { findExpectedSpacingUtility } from "@/lib/blocks/visual-tweak/spacing-operation"
 
 import {
   metricForAxis,
@@ -46,93 +47,98 @@ function shortLength(value: string): string {
   return String(Math.round(n * 10) / 10)
 }
 
-type SideMarker = "top" | "right" | "bottom" | "left" | "gap"
+type SideMarker = "top" | "right" | "bottom" | "left" | "gap-x" | "gap-y"
 
-/** Small SVG that shows which edge of a box a control affects — a dashed square
- *  with one solid edge for T/R/B/L, and two parallel bars for the gap control.
- *  Mirrors Figma's spacing inspector, but rendered inline so we don't ship a
- *  bespoke icon font. */
-function SideIcon({ side }: { side: SideMarker }) {
-  const ghost = {
-    stroke: "currentColor",
-    strokeOpacity: 0.35,
-    strokeWidth: 1,
-    strokeDasharray: "1.5 1.5",
-    fill: "none" as const,
-  }
-  const solid = {
-    stroke: "currentColor",
-    strokeWidth: 1.6,
-    strokeLinecap: "round" as const,
-    fill: "none" as const,
+type Marker = SideMarker | CornerAxis
+
+function SideIcon({ side, active }: { side: Marker; active: boolean }) {
+  if (side === "gap-x" || side === "gap-y") {
+    const Icon = side === "gap-x" ? ArrowLeftRight : ArrowUpDown
+    return <Icon aria-hidden className="size-3 text-muted-foreground" />
   }
 
-  if (side === "gap") {
-    return (
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 12 12"
-        aria-hidden
-        className="text-muted-foreground"
-      >
-        <line x1="3" y1="2" x2="3" y2="10" {...solid} />
-        <line x1="9" y1="2" x2="9" y2="10" {...solid} />
-      </svg>
-    )
-  }
-
-  const edges: Record<Exclude<SideMarker, "gap">, string> = {
-    top: "M1.5 2 L10.5 2",
-    right: "M10 1.5 L10 10.5",
-    bottom: "M1.5 10 L10.5 10",
-    left: "M2 1.5 L2 10.5",
-  }
-
+  const vertical = side === "left" || side === "right"
   return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 12 12"
-      aria-hidden
-      className="text-muted-foreground"
-    >
-      <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" {...ghost} />
-      <path d={edges[side]} {...solid} />
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden
+      className={cn("shrink-0", active ? "text-[#0069a8]" : "text-[#555] dark:text-muted-foreground")}>
+      <rect x="2" y="2" width="12" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <g fill="currentColor" className={active ? undefined : "text-foreground"}>
+        {side.startsWith("rounded-") ? (
+          <circle cx={side.endsWith("l") ? 2 : 14} cy={side.startsWith("rounded-t") ? 2 : 14} r="2.5" />
+        ) : (
+          <rect x={side === "right" ? 11.5 : 1} y={side === "bottom" ? 11.5 : 1}
+            width={vertical ? 3.5 : 14} height={vertical ? 14 : 3.5} rx="1" />
+        )}
+      </g>
     </svg>
   )
 }
 
-interface SideInputProps {
-  axis: ToolbarSpacingAxis
+/** Whether typed text is a value the field would commit as a change: a finite
+ *  number the axis accepts (as `commit` rounds it) that differs from the value
+ *  shown now. Used only to enable Save early; it never writes an edit. */
+function typedWouldChange(
+  text: string,
+  shown: string,
+  allowNegative: boolean
+): boolean {
+  const n = Math.round(Number.parseFloat(text))
+  if (!Number.isFinite(n) || (n < 0 && !allowNegative)) return false
+  return n !== Number.parseFloat(shown)
+}
+
+interface SideInputProps<A extends ToolbarSpacingAxis | CornerAxis> {
+  axis: A
   label: string
-  side: SideMarker
+  side: Marker
+  active?: boolean
+  onActive?: (active: boolean) => void
   value: string
   disabled: boolean
-  onStep: (axis: ToolbarSpacingAxis, direction: "up" | "down") => void
-  onSet: (axis: ToolbarSpacingAxis, remValue: number) => void
-  marker?: "set" | "inherited"
+  onStep: (axis: A, direction: "up" | "down") => void
+  onSet: (axis: A, remValue: number) => void
+  /** Reports whether the field holds a typed, valid, changing value that is not
+   *  committed yet (it commits on blur or Enter). */
+  onTypedPending?: (axis: A, pending: boolean) => void
 }
 
 /** One editable value cell: side-marker icon + numeric input. Enter/blur commits
- *  the typed value (snapped on-token in the hook), ArrowUp/ArrowDown walks the
- *  token scale without losing focus, Escape reverts. The input keeps its own
+ *  the typed pixel value, ArrowUp/ArrowDown walks the
+ *  numeric scale without losing focus, Escape reverts. The input keeps its own
  *  `draft` so partial typing survives external re-renders — but when the value
  *  changes and the input is NOT being typed into (unfocused, or the change came
  *  from an arrow-key step), the draft resyncs from the new value. */
-function SideInput({
+function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
   axis,
   label,
   side,
+  active = false,
+  onActive,
   value,
   disabled,
   onStep,
   onSet,
-  marker,
-}: SideInputProps) {
+  onTypedPending,
+}: SideInputProps<A>) {
+  const fr = useLocale() === "fr"
   const [draft, setDraft] = useState(value)
+  const [pending, setPending] = useState(false)
   const typingRef = useRef(false)
   const cancelBlurRef = useRef(false)
+  const reportRef = useRef(onTypedPending)
+
+  useEffect(() => {
+    reportRef.current = onTypedPending
+  })
+
+  // Tell the Save bar while a typed value waits to commit. The mouse-down on
+  // Save is what blurs the field and commits it; a Save that is disabled at that
+  // moment gets no click (B580). The cleanup also covers unmount.
+  useEffect(() => {
+    if (!pending) return
+    reportRef.current?.(axis, true)
+    return () => reportRef.current?.(axis, false)
+  }, [pending, axis])
 
   // Resync draft from the prop when the designer isn't mid-typing. Arrow-key
   // steps and external edits (linked mode, save/discard, selection change) all
@@ -148,9 +154,19 @@ function SideInput({
   const allowNegative = canAxisGoNegative(axis)
 
   function commit(el: HTMLInputElement) {
+    // The field shows a shortened value (51.25 shows 51.3), so leaving it
+    // untouched must never write that text back as an edit.
+    if (!typingRef.current) {
+      setDraft(value)
+      return
+    }
     typingRef.current = false
-    const n = Number.parseFloat(el.value)
+    setPending(false)
+    const typed = Number.parseFloat(el.value)
+    // Tailwind's numeric spacing has quarter steps, so whole px only.
+    const n = Math.round(typed)
     if (Number.isFinite(n) && (n >= 0 || allowNegative)) {
+      if (n !== typed) setDraft(String(n))
       onSet(axis, n / 16)
     } else {
       setDraft(value)
@@ -162,11 +178,13 @@ function SideInput({
       case "ArrowUp":
         event.preventDefault()
         typingRef.current = false
+        setPending(false)
         onStep(axis, "up")
         return
       case "ArrowDown":
         event.preventDefault()
         typingRef.current = false
+        setPending(false)
         onStep(axis, "down")
         return
       case "Enter":
@@ -177,6 +195,7 @@ function SideInput({
       case "Escape":
         cancelBlurRef.current = true
         typingRef.current = false
+        setPending(false)
         setDraft(value)
         event.currentTarget.blur()
         return
@@ -191,7 +210,7 @@ function SideInput({
         disabled && "opacity-60"
       )}
     >
-      <SideIcon side={side} />
+      <SideIcon side={side} active={active} />
       <input
         type="text"
         inputMode="decimal"
@@ -199,22 +218,24 @@ function SideInput({
         onChange={(event) => {
           typingRef.current = true
           setDraft(event.target.value)
+          setPending(typedWouldChange(event.target.value, value, allowNegative))
         }}
         onBlur={(event) => {
+          onActive?.(false)
           if (cancelBlurRef.current) {
             cancelBlurRef.current = false
             return
           }
           commit(event.currentTarget)
         }}
-        onFocus={(event) => event.currentTarget.select()}
+        onFocus={(event) => { onActive?.(true); event.currentTarget.select() }}
         onKeyDown={onKeyDown}
         disabled={disabled}
         aria-label={label}
-        className="w-full min-w-0 bg-transparent text-[11px] text-foreground tabular-nums outline-none disabled:cursor-not-allowed"
+        className="w-full min-w-0 bg-transparent text-[11px] tabular-nums text-foreground outline-none disabled:cursor-not-allowed"
       />
       <span aria-hidden className="text-[10px] text-muted-foreground">
-        px
+        {value === "auto" ? "" : "px"}
       </span>
       <span className="flex shrink-0 flex-col opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
         <Button
@@ -222,11 +243,12 @@ function SideInput({
           size="icon-xs"
           className="h-3 w-4 rounded-none"
           disabled={disabled}
-          aria-label={`Increase ${label}`}
-          title={`Increase ${label}`}
+          aria-label={fr ? `Augmenter ${label}` : `Increase ${label}`}
+          title={fr ? `Augmenter ${label}` : `Increase ${label}`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             typingRef.current = false
+            setPending(false)
             onStep(axis, "up")
           }}
         >
@@ -237,40 +259,29 @@ function SideInput({
           size="icon-xs"
           className="h-3 w-4 rounded-none"
           disabled={disabled}
-          aria-label={`Decrease ${label}`}
-          title={`Decrease ${label}`}
+          aria-label={fr ? `Réduire ${label}` : `Decrease ${label}`}
+          title={fr ? `Réduire ${label}` : `Decrease ${label}`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             typingRef.current = false
+            setPending(false)
             onStep(axis, "down")
           }}
         >
           <ChevronDown />
         </Button>
       </span>
-      {!disabled && marker && (
-        <span
-          role="img"
-          aria-label={
-            marker === "set" ? "Set for this size" : "Inherited from Default"
-          }
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            marker === "set" ? SIM_ACCENT.dot : "border border-muted-foreground"
-          )}
-        />
-      )}
     </div>
   )
 }
 
 export interface BlockTweakToolbarPropsExt extends BlockTweakToolbarProps {
   compact?: boolean
-  scope?: TweakScope
-  sourceClassTokens?: string[]
   linked: LinkedTones
   onLinkedChange: (next: LinkedTones) => void
   onSpacingSet: (axis: ToolbarSpacingAxis, remValue: number) => void
+  /** Optional: a spacing field reports a typed value waiting to commit. */
+  onTypedPending?: (axis: ToolbarSpacingAxis, pending: boolean) => void
 }
 
 const LINKS = [
@@ -289,68 +300,74 @@ export function BlockTweakToolbar({
   onLinkedChange,
   onSpacingStep,
   onSpacingSet,
-  scope = "all",
-  sourceClassTokens = [],
+  onTypedPending,
 }: BlockTweakToolbarPropsExt) {
+  const fr = useLocale() === "fr"
+  const [focused, setFocused] = useState<ToolbarSpacingAxis | null>(null)
   function input(
     axis: ToolbarSpacingAxis,
     label: string,
     side: SideMarker,
     disabled = false
   ) {
-    const marker =
-      values[axis] !== undefined ||
-      findExpectedSpacingUtility(sourceClassTokens, axis, scope)
-        ? "set"
-        : scope !== "all" &&
-            findExpectedSpacingUtility(sourceClassTokens, axis, "all")
-          ? "inherited"
-          : undefined
+    const mode = axis.startsWith("p") ? linked.padding : linked.margin
+    const sameTone = focused?.[0] === axis[0] && !axis.startsWith("gap")
+    const pair = mode === "x" ? "rl" : mode === "y" ? "tb" : ""
+    const active = focused === axis || (sameTone && (mode === "all" ||
+      (pair.includes(axis[1]) && pair.includes(focused[1]))))
+    const measured = metricForAxis(axis, metrics)
+    const measuredAuto = axis.startsWith("m") &&
+      (measured === "auto" || metrics.autoMargins?.some((marginSide) => marginSide === side))
     return (
       <SideInput
-        marker={marker}
         key={axis}
         axis={axis}
         label={label}
         side={side}
+        active={active}
+        onActive={(active) => setFocused(active ? axis : null)}
         value={
           capabilities.spacing && !disabled
-            ? (values[axis] ?? shortLength(metricForAxis(axis, metrics)))
+            ? (values[axis] ?? (measuredAuto ? "auto" : shortLength(measured)))
             : ""
         }
         disabled={busy || !capabilities.spacing || disabled}
         onStep={onSpacingStep}
         onSet={onSpacingSet}
+        onTypedPending={onTypedPending}
       />
     )
   }
   return (
     <div className="flex flex-col gap-4">
-      <div
-        className="flex flex-col gap-2"
-        title={
-          capabilities.gap ? "Gap between list items" : "Gap — select a list"
-        }
-      >
-        <span className="text-xs text-muted-foreground">Gap</span>
-        {input("gap", "Gap", "gap", !capabilities.gap)}
-      </div>
+      {Boolean(capabilities.gapAxes?.length) && (
+        <div className="flex flex-col gap-2">
+          <span className="text-xs text-muted-foreground">{fr ? "Écart" : "Gap"}</span>
+          <div className="grid grid-cols-2 gap-3">
+            {capabilities.gapAxes?.map(axis => input(axis,
+              axis === "gap-x" ? (fr ? "Écart horizontal" : "Gap horizontal") : (fr ? "Écart vertical" : "Gap vertical"), axis))}
+          </div>
+        </div>
+      )}
       {(["padding", "margin"] as const).map((tone) => {
         const prefix = tone === "padding" ? "p" : "m"
         const mode = linked[tone]
+        const toneLabel = fr ? (tone === "padding" ? "Marge intérieure" : "Marge extérieure") : (tone === "padding" ? "Padding" : "Margin")
+        const frenchSides = { top: "en haut", right: "à droite", bottom: "en bas", left: "à gauche" }
+        const frenchLinks = { all: "Tous les côtés liés", x: "Gauche et droite liés", y: "Haut et bas liés", none: "Non liés" }
         const sides = ["top", "right", "bottom", "left"] as const
         const suffix = { top: "t", right: "r", bottom: "b", left: "l" } as const
         return (
           <div key={tone} className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                {tone === "padding" ? "Padding" : "Margin"}
+              <span className="text-xs whitespace-nowrap text-muted-foreground">
+                {toneLabel}
               </span>
               <ToggleGroup
                 type="single"
                 size="sm"
                 value={mode}
-                aria-label={`${tone} linking`}
+                aria-label={fr ? `Liaison : ${toneLabel}` : `${tone} linking`}
                 onValueChange={(next) => {
                   if (next)
                     onLinkedChange({ ...linked, [tone]: next as SpacingLink })
@@ -360,8 +377,8 @@ export function BlockTweakToolbar({
                   <ToggleGroupItem
                     key={value}
                     value={value}
-                    aria-label={`${label} — ${tone}`}
-                    title={label}
+                    aria-label={`${fr ? frenchLinks[value] : label} — ${fr ? toneLabel : tone}`}
+                    title={fr ? frenchLinks[value] : label}
                     disabled={busy || !capabilities.spacing}
                   >
                     <Icon />
@@ -386,7 +403,7 @@ export function BlockTweakToolbar({
               {sides.map((side) =>
                 input(
                   `${prefix}${suffix[side]}` as ToolbarSpacingAxis,
-                  `${tone} ${side}`,
+                  fr ? `${toneLabel} ${frenchSides[side]}` : `${tone} ${side}`,
                   side
                 )
               )}
@@ -396,9 +413,42 @@ export function BlockTweakToolbar({
       })}
       {!capabilities.spacing && (
         <p className="text-xs text-muted-foreground">
-          {capabilities.spacingDisabledReason}
+          {fr ? "Cet élément ne peut pas être modifié de façon sûre." : capabilities.spacingDisabledReason}
         </p>
       )}
+    </div>
+  )
+}
+
+
+export function CornerToolbar({
+  linked, onLinkedChange, values, busy, onSpacingStep, onSpacingSet, onTypedPending,
+}: Pick<UseBlockTweak, "values" | "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
+  linked: boolean
+  onLinkedChange: (linked: boolean) => void
+}) {
+  const t = useTranslations("blocks.corners")
+  const [focused, setFocused] = useState<CornerAxis | null>(null)
+  return (
+    <div className="flex flex-col gap-2">
+      <ToggleGroup type="single" size="sm" className="self-end" aria-label={t("title")}
+        value={linked ? "all" : "none"} onValueChange={(mode) => { if (mode) onLinkedChange(mode === "all") }}>
+        {LINKS.map(({ value, icon: Icon }) => (value === "all" || value === "none") && (
+          <ToggleGroupItem key={value} value={value} disabled={busy} title={t(value)} aria-label={t(value)}>
+            <Icon />
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <div className="relative grid grid-cols-2 gap-x-3 gap-y-5">
+        {linked && <span aria-hidden className="pointer-events-none absolute inset-x-1/4 inset-y-3 rounded border border-primary/40" />}
+        {CORNER_AXES.map((axis) => (
+          <SideInput key={axis} axis={axis} side={axis} label={t(axis)}
+            active={focused !== null && (linked || focused === axis)}
+            onActive={(active) => setFocused(active ? axis : null)}
+            disabled={busy} value={values[axis] ?? "0"}
+            onStep={onSpacingStep} onSet={onSpacingSet} onTypedPending={onTypedPending} />
+        ))}
+      </div>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import {
   type RenderOptions,
 } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
+import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 
@@ -19,7 +20,7 @@ export function AdminI18nProvider({
   locale?: AdminLocale
 }) {
   return (
-    <NextIntlClientProvider locale={locale} messages={messages[locale]}>
+    <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="America/Toronto" formats={adminDateTimeFormats({ clock: "h23", dateStyle: "medium" })}>
       {children}
     </NextIntlClientProvider>
   )

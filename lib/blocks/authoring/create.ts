@@ -1,3 +1,7 @@
+import { assertSiteBlockWritable } from "../../site/paths"
+import { blockAssetPaths } from "../../site/asset-owner"
+import { isBlockNameError } from "./name-reservation"
+import { withBlockWrite } from "./write-lock"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { BlockSpec } from "./scaffold"
@@ -7,7 +11,7 @@ import {
   type PersistedBlock,
 } from "./persist"
 import { blockOriginalReferencePaths, blockReferencePaths } from "./reference"
-import { REFERENCE_CONTRACT_PATH } from "./reference-contract"
+import { referenceContractPath } from "./reference-contract"
 import { withFileRollback } from "../../factories/file-rollback"
 
 export type BlockCreationFinalizer = {
@@ -15,9 +19,15 @@ export type BlockCreationFinalizer = {
 }
 
 export type CreateBlockRecoverablyOptions = {
+  assertNameUnused?: () => Promise<void>
   root?: string
   rendererBody?: string
+  /** Already-built content of the block's own style file (default empty). */
+  styleSource?: string
   finalizers?: readonly BlockCreationFinalizer[]
+  /** Server-set only, never client input: the body is From code converter
+   *  output, so persistence keeps it in that converter's grammar. */
+  fromCode?: true
   /** Additional root-relative files a finalizer may move, replace, or delete.
    *  Pending original-reference uploads are the primary caller. */
   extraRollbackPaths?: readonly string[]
@@ -37,12 +47,12 @@ export async function findBlockCreationReferenceConflicts(
   type: string,
   root = process.cwd()
 ): Promise<string[]> {
-  const referencePaths = [
-    ...blockReferencePaths(type),
+  const assetPaths = [
+    ...blockAssetPaths(type),
     ...blockOriginalReferencePaths(type, root),
   ]
   const inspected = await Promise.all(
-    referencePaths.map(async (path) => ({
+    assetPaths.map(async (path) => ({
       path,
       exists: await existingPath(root, path),
     }))
@@ -63,31 +73,54 @@ export async function createBlockRecoverably(
   options: CreateBlockRecoverablyOptions = {}
 ): Promise<PersistedBlock> {
   const root = options.root ?? process.cwd()
-  const rollbackPaths = [
-    ...blockCreationPersistencePaths(spec),
-    ...blockReferencePaths(spec.type),
-    ...blockOriginalReferencePaths(spec.type, root),
-    // The tracked contract is written alongside the reference, so a failed
-    // creation must be able to take it back out too.
-    REFERENCE_CONTRACT_PATH,
-    ...(options.extraRollbackPaths ?? []),
-  ]
-  const referenceConflicts = await findBlockCreationReferenceConflicts(
-    spec.type,
-    root
-  )
-  if (referenceConflicts[0]) {
-    throw new Error(`Source reference already exists: ${referenceConflicts[0]}`)
-  }
+  assertSiteBlockWritable(spec.type, root, true)
+  return withBlockWrite(
+    root,
+    { block: spec.type, source: "createBlockRecoverably" },
+    async () => {
+      const rollbackPaths = [
+        ...blockCreationPersistencePaths(spec, root),
+        ...blockReferencePaths(spec.type),
+        ...blockOriginalReferencePaths(spec.type, root),
+        // The tracked contract is written alongside the reference, so a failed
+        // creation must be able to take it back out too.
+        referenceContractPath(root),
+        ...(options.extraRollbackPaths ?? []),
+      ]
+      const referenceConflicts = await findBlockCreationReferenceConflicts(
+        spec.type,
+        root
+      )
+      if (referenceConflicts[0]) {
+        throw new Error(
+          `Source reference already exists: ${referenceConflicts[0]}`
+        )
+      }
 
-  return withFileRollback(root, rollbackPaths, async () => {
-    const persisted = await persistBlockSpec(spec, {
-      root,
-      rendererBody: options.rendererBody,
-    })
-    for (const finalizer of options.finalizers ?? []) {
-      await finalizer.run()
+      let checked = false
+      const result = await withFileRollback(root, rollbackPaths, async () => {
+        const persisted = await persistBlockSpec(spec, {
+          root,
+          assertNameUnused: async () => {
+            await options.assertNameUnused?.()
+            checked = true
+          },
+          rendererBody: options.rendererBody,
+          styleSource: options.styleSource,
+          fromCode: options.fromCode,
+        }).catch((error: unknown) => {
+          // An initial refusal must not restore snapshots over intervening edits.
+          if (!checked && isBlockNameError(error)) return error
+          throw error
+        })
+        if (isBlockNameError(persisted)) return persisted
+        for (const finalizer of options.finalizers ?? []) {
+          await finalizer.run()
+        }
+        return persisted
+      })
+      if (isBlockNameError(result)) throw result
+      return result
     }
-    return persisted
-  })
+  )
 }

@@ -10,19 +10,12 @@ import {
   allocatePageAddress,
   readLiveAddressRows,
 } from "./lib/publishing/snapshots"
-import { futurePageAddress } from "./lib/contentTypes/routing"
+import { futurePageAddress, normalizePageSlugForSave } from "./lib/contentTypes/routing"
+import * as snapshotReads from "./lib/publishing/snapshots"
 import type { Id } from "./_generated/dataModel"
 
-vi.mock("./lib/contentTypes/starterSelection", () => ({
-  STARTER_CONTENT_TYPES: [
-    "page",
-    "landing-page",
-    "post",
-    "author",
-    "testimonial",
-    "job",
-  ],
-}))
+// The address cases for a type with a path prefix or with no address are in
+// pageAddress.types.test.ts.
 
 const modules = import.meta.glob("./**/*.ts")
 const identity = {
@@ -192,7 +185,7 @@ describe("snapshot-backed recovery address", () => {
           const check = await f.t.run((ctx) => checkPageAddress(ctx, {
             pageType: "page", locale, slug: "about",
           }))
-          expect(check).toMatchObject({ kind: "taken", holder: {
+          expect(check).toMatchObject({ kind: operation === "withdraw" ? "historical" : "taken", holder: {
             pageId: a, title: locale === "fr" ? "À propos" : "About",
           } })
         }
@@ -211,7 +204,7 @@ describe("snapshot-backed recovery address", () => {
         expect((await f.owner.query(api.cms.pages.getForEdit, { id: a }))?.hasStaging).toBe(true)
         expect(await f.t.run((ctx) => checkPageAddress(ctx, {
           pageType: "page", locale, slug: "about",
-        }))).toMatchObject({ kind: "taken", holder: { pageId: a } })
+        }))).toMatchObject({ kind: operation === "withdraw" ? "historical" : "taken", holder: { pageId: a } })
         const edited = await f.clocks(a)
         await f.owner.mutation(api.cms.publication.discardLocaleDraft, {
           pageId: a, locale, expectedLifecycleGeneration: edited.lifecycleGeneration,
@@ -348,15 +341,6 @@ describe("review round1 address identity regressions", () => {
       slug: "fiche",
       wanted: "/parent/fiche",
       nested: true,
-      home: false,
-    },
-    {
-      name: "content-type prefix",
-      locale: "en",
-      pageType: "author",
-      slug: "alice",
-      wanted: "/authors/alice",
-      nested: false,
       home: false,
     },
     {
@@ -1006,7 +990,8 @@ describe("unique page address: transactional policies", () => {
       })
     ).rejects.toThrow("UNAUTHENTICATED")
   })
-  test.each(["admin", "setup", "sign-in", "api", "authors", "jobs", "fr"])(
+  // A type prefix is reserved too: see pageAddress.types.test.ts.
+  test.each(["admin", "setup", "sign-in", "api", "fr"])(
     "reserved first segment %s numbers on create and refuses typed",
     async (slug) => {
       const f = await fixture(),
@@ -1063,12 +1048,12 @@ describe("unique page address: transactional policies", () => {
       )
     ).rejects.toThrow("PAGE_ADDRESS_LOOKUP_LIMIT")
   })
-  test("all routable types share one comparison; virtual-root types skip ancestry", async () => {
+  test("all routable types without a prefix share one comparison", async () => {
     const f = await fixture(),
       p = await f.create("parent")
     await f.publish(p)
     await f.t.run(async (ctx) => {
-      for (const type of ["page", "landing-page", "post"])
+      for (const type of ["page"])
         expect(
           await futurePageAddress(ctx, {
             pageType: type,
@@ -1077,31 +1062,6 @@ describe("unique page address: transactional policies", () => {
             parentId: p,
           })
         ).toBe("/parent/same")
-      expect(
-        await futurePageAddress(ctx, {
-          pageType: "author",
-          locale: "en",
-          slug: "alice",
-          parentId: p,
-        })
-      ).toBe("/authors/alice")
-      expect(
-        await futurePageAddress(ctx, {
-          pageType: "job",
-          locale: "en",
-          slug: "writer",
-          parentId: p,
-        })
-      ).toBe("/jobs/writer")
-      expect(
-        (
-          await checkPageAddress(ctx, {
-            pageType: "testimonial",
-            locale: "en",
-            slug: "parent",
-          })
-        ).path
-      ).toBeNull()
     })
   })
   test("stale availability never authorizes a Save after another writer claims it", async () => {
@@ -1169,10 +1129,7 @@ describe("unique page address: transactional policies", () => {
         expectedReleaseGeneration: l.releaseGeneration,
       }
     )
-    expect(result.addressNotices?.[0]).toMatchObject({
-      oldPath: "/contact",
-      newPath: "/services/contact",
-    })
+    expect(result.addressNotices).toBeUndefined()
     expect(
       (await f.owner.query(api.cms.pages.getForEdit, { id: a }))?.page.parentId
     ).toBe(parent)
@@ -1481,7 +1438,7 @@ describe("unique page address: transactional policies", () => {
     'plain JSON {"page":true} and Markdown **text**',
   ])(
     "round trip preserves every word and mark: %s",
-    blockProfile(["rich-text-body"]),
+    blockProfile(["rich-text"]),
     async (words) => {
       const f = await fixture(),
         a = await f.create("round-trip")
@@ -1501,7 +1458,7 @@ describe("unique page address: transactional policies", () => {
               blocks: [
                 {
                   id: "body-1",
-                  type: "rich-text-body",
+                  type: "rich-text",
                   enabled: true,
                   primary: {
                     body: JSON.stringify({
@@ -1566,7 +1523,7 @@ describe("unique page address: transactional policies", () => {
 type LiteralSplit = {
   slug: string
   parent?: string
-  type?: "page" | "post" | "author"
+  type?: "page"
 }
 type LiteralSplitCase = {
   name: string
@@ -1592,25 +1549,24 @@ const literalSplitCases: LiteralSplitCase[] = [
     ],
   },
   {
-    name: "content-type prefix",
-    locale: "en",
-    paths: ["/authors/x/y", "/authors/x/y"],
-    shapes: [
-      { slug: "x/y", type: "author" },
-      { slug: "x/y", type: "author" },
-    ],
-  },
-  {
     name: "French locale-relative",
     locale: "fr",
     paths: ["/section/fiche", "/section/fiche"],
     shapes: [{ slug: "section/fiche" }, { slug: "fiche", parent: "/section" }],
   },
   {
+    // B610: a page under the Home page is "/item", never "//item", so the
+    // literal "//item" now needs the leading slash in both identifiers.
     name: "leading slash",
     locale: "en",
     paths: ["//item", "//item"],
-    shapes: [{ slug: "/item" }, { slug: "item", parent: "/" }],
+    shapes: [{ slug: "/item" }, { slug: "/item", parent: "/" }],
+  },
+  {
+    name: "home parent and root",
+    locale: "en",
+    paths: ["/item", "/item"],
+    shapes: [{ slug: "item" }, { slug: "item", parent: "/" }],
   },
   {
     name: "trailing slash",
@@ -1623,15 +1579,6 @@ const literalSplitCases: LiteralSplitCase[] = [
     locale: "en",
     paths: ["/a//b/", "/a//b/"],
     shapes: [{ slug: "a//b/" }, { slug: "/b/", parent: "/a" }],
-  },
-  {
-    name: "author composite explicit path",
-    locale: "en",
-    paths: ["/authors/a/b", "/authors/a/b"],
-    shapes: [
-      { slug: "a/b", type: "author" },
-      { slug: "a/b", type: "author" },
-    ],
   },
   {
     name: "parent republish override",
@@ -1708,7 +1655,6 @@ async function literalSplitFixture(locale: "en" | "fr") {
       status: "draft",
       slug,
       title: "Split page",
-      ...(shape.type === "author" ? { name: "Split author" } : {}),
       parentId: await parent(shape.parent),
       content: { [locale]: { title: "Split page", blocks: [] } },
     })
@@ -1831,9 +1777,10 @@ describe("review round2 literal address split class", () => {
           expect(
             (await f.availability(candidate, "proposed/item")).entries[0]?.check
           ).toMatchObject({ kind: "taken", holder: { pageId: child } })
+          // Save cleans the newly typed value; the literal old route stays held.
           await expect(
             f.saveShape(candidate, { slug: "proposed/item" })
-          ).rejects.toThrow("PAGE_ADDRESS_TAKEN")
+          ).resolves.toHaveProperty("slug", "proposeditem")
           await f.publish(parentId!)
           expect((await f.localeState(child))?.currentPath).toBe(
             "/proposed/item"
@@ -1886,7 +1833,17 @@ describe("review round2 literal address split class", () => {
             : { kind: "free" }
         )
       })
-      if (collision) {
+      const savedSlug = normalizePageSlugForSave(second.slug, "typed", neutral)
+      const savedParent = await f.parent(second.parent)
+      const savedPath = await f.t.run((ctx) => futurePageAddress(ctx, {
+        pageId: candidate,
+        pageType: second.type ?? "page",
+        locale: input.locale,
+        slug: savedSlug,
+        parentId: savedParent,
+        homePageId: f.home,
+      }))
+      if (collision && savedPath === wantedPath) {
         await expect(f.saveShape(candidate, second)).rejects.toThrow(
           "PAGE_ADDRESS_TAKEN"
         )
@@ -1899,7 +1856,13 @@ describe("review round2 literal address split class", () => {
             .unique()
         )
         expect(draft?.slug).toBe(neutral)
-      } else await f.saveShape(candidate, second)
+      } else {
+        await f.saveShape(candidate, second)
+        const draft = await f.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+          .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", candidate).eq("locale", input.locale))
+          .unique())
+        expect(draft?.slug).toBe(savedSlug)
+      }
       await f.publish(holder, input.locale)
       expect((await f.localeState(holder))?.currentPath).toBe(
         input.paths[input.first]
@@ -2063,5 +2026,235 @@ describe("old reference rows must not block address change or withdraw", () => {
   test("withdraw still refuses above 512 current rows", async () => {
     const w = await withdrawParent(true)
     await expect(w.run()).rejects.toThrow("PAGE_ANCESTRY_REFERENCE_LIMIT")
+  })
+})
+
+describe("PR1 Save and History identity", () => {
+  async function bilingual() {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").unique())!
+      await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en", "fr"] })
+    })
+    const create = (slug: string, parentId?: Id<"pages">) => f.owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", slug, parentId, title: slug,
+      content: { en: { title: slug, blocks: [] }, fr: { title: slug, blocks: [] } },
+    })
+    const save = async (writer: "editor" | "locale", pageId: Id<"pages">, locale: string, slug: string, addressIntent?: "typed" | "generated", perLanguage?: { seo?: { noIndex: boolean }; cardExcerpt?: string }) => {
+      const p = await f.clocks(pageId), l = p.locales.find((row) => row.locale === locale)!
+      const draft = { pageType: "page" as const, localized: { title: "Changed content" }, blocks: [], ...perLanguage }
+      return writer === "locale" ? f.owner.mutation(api.cms.publication.saveLocaleDraft, {
+        pageId, locale, slug, addressIntent, draft,
+        expectedDraftGeneration: l.draftGeneration, expectedLifecycleGeneration: p.lifecycleGeneration,
+      }) : f.owner.mutation(api.cms.publication.saveEditorDraft, {
+        pageId, expectedLifecycleGeneration: p.lifecycleGeneration,
+        localized: { locale, slug, addressIntent, draft, expectedGeneration: l.draftGeneration },
+      })
+    }
+    const drafts = (pageId: Id<"pages">) => f.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId)).collect())
+    return { ...f, create, directSave: save, drafts }
+  }
+  const cases = (["editor", "locale"] as const).flatMap((writer) => ["en", "fr"].map((locale) => ({ writer, locale })))
+  test.each(cases)("$writer Save in $locale normalizes accents and trailing dashes, preserves typed non-Latin", async ({ writer, locale }) => {
+    const f = await bilingual(), id = await f.create("initial")
+    const peer = (await f.drafts(id)).find((d) => d.locale !== locale)
+    const result = await f.directSave(writer, id, locale, "À propos!", "typed")
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe("a-propos")
+    if (writer === "editor") expect(result).toHaveProperty("slug", "a-propos")
+    await f.directSave(writer, id, locale, "about-", "typed")
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe("about")
+    for (const [input, expected] of [[" Привет Мир ", "привет-мир"], [" مرحبا عالم ", "مرحبا-عالم"]]) {
+      await f.directSave(writer, id, locale, input, "typed")
+      expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe(expected)
+    }
+    expect((await f.drafts(id)).find((d) => d.locale !== locale)).toEqual(peer)
+  })
+  test.each(cases)("$writer Save in $locale checks the normalized collision before any write", async ({ writer, locale }) => {
+    const f = await bilingual()
+    await f.create("about-us")
+    const id = await f.create("initial")
+    const before = await f.owner.query(api.cms.pages.getForEdit, { id })
+    await expect(f.directSave(writer, id, locale, "About Us!", "typed")).rejects.toThrow("PAGE_ADDRESS_TAKEN")
+    expect(await f.owner.query(api.cms.pages.getForEdit, { id })).toEqual(before)
+  })
+  test.each(cases.flatMap((c) => (["never", "published", "withdrawn"] as const).map((phase) => ({ ...c, phase }))))(
+    "$writer generated Save in $locale obeys publication history ($phase)", async ({ writer, locale, phase }) => {
+      const f = await bilingual()
+      await f.create("about-us")
+      const id = await f.create("initial")
+      if (phase !== "never") {
+        const published = await f.publish(id, locale)
+        if (phase === "withdrawn") await f.owner.mutation(api.cms.publication.withdrawLocale, {
+          pageId: id, locale, expectedSnapshotId: published.snapshotId,
+          expectedPublicGeneration: 1, expectedLifecycleGeneration: 1,
+        })
+      }
+      const before = await f.owner.query(api.cms.pages.getForEdit, { id })
+      if (phase === "never") {
+        await f.directSave(writer, id, locale, "About Us!", "generated")
+        expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe("about-us-2")
+      } else {
+        await expect(f.directSave(writer, id, locale, "About Us!", "generated")).rejects.toThrow("PAGE_ADDRESS_TAKEN")
+        expect(await f.owner.query(api.cms.pages.getForEdit, { id })).toEqual(before)
+      }
+    }
+  )
+  test.each(cases)("$writer content Save in $locale preserves unchanged legacy draft and snapshot identifiers", async ({ writer, locale }) => {
+    const f = await bilingual(), id = await f.create("Legacy_À-")
+    const stored = "Legacy_À-"
+    // Creation itself has its own allocation policy. Model an existing legacy row.
+    await f.t.run(async (ctx) => {
+      const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", id).eq("locale", locale)).unique())!
+      await ctx.db.patch("pageLocaleDrafts", draft._id, { slug: stored })
+    })
+    await f.directSave(writer, id, locale, stored)
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe(stored)
+    await f.publish(id, locale)
+    expect((await f.drafts(id)).find((d) => d.locale === locale)).toBeUndefined()
+    await f.directSave(writer, id, locale, stored, "generated")
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe(stored)
+    const parent = await f.create("parent")
+    await f.publish(parent, locale)
+    await f.move(id, { parentId: parent })
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe(stored)
+  })
+  test.each((["en", "fr"] as const).flatMap((locale) =>
+    (["same", "different", "working-draft"] as const).map((base) => ({ locale, base }))
+  ))("History Restore in $locale reuses only a matching current base ($base)", async ({ locale, base }) => {
+    const f = await bilingual()
+    const oldParent = await f.create("old-parent"), currentParent = await f.create("current-parent")
+    for (const parent of [oldParent, currentParent])
+      for (const language of ["en", "fr"]) await f.publish(parent, language)
+    const id = await f.create("historical", oldParent)
+    const historical = await f.publish(id, locale)
+    let currentSnapshotId = historical.snapshotId
+    if (base === "different") {
+      await f.directSave("editor", id, locale, "current", "typed")
+      await f.move(id, { parentId: currentParent })
+      currentSnapshotId = (await f.publish(id, locale)).snapshotId
+    } else {
+      if (base === "working-draft")
+        await f.directSave("editor", id, locale, "working", "typed")
+      await f.move(id, { parentId: currentParent })
+    }
+    expect((await f.drafts(id)).some((draft) => draft.locale === locale)).toBe(base === "working-draft")
+    const p = await f.clocks(id), state = p.locales.find((row) => row.locale === locale)!
+    const read = vi.spyOn(snapshotReads, "readFrozenSnapshotProjection")
+    try {
+      await f.owner.mutation(api.cms.publication.restoreSnapshotAsDraft, {
+        pageId: id, locale, snapshotId: historical.snapshotId,
+        expectedDraftGeneration: state.draftGeneration, expectedSharedDraftGeneration: p.sharedDraftGeneration,
+        expectedLifecycleGeneration: p.lifecycleGeneration, expectedPublicGeneration: state.publicGeneration,
+        expectedReleaseGeneration: state.releaseGeneration,
+      })
+      const ids = read.mock.calls.filter(([, , pageId, language]) => pageId === id && language === locale)
+        .map(([, snapshotId]) => snapshotId)
+      // Restore reuses its verified historical/base projection for presentation,
+      // slug selection and a matching current-summary hint, without rereading it.
+      expect(ids.filter((snapshotId) => snapshotId === historical.snapshotId)).toHaveLength(1)
+      if (base === "different")
+        expect(ids.filter((snapshotId) => snapshotId === currentSnapshotId)).toHaveLength(1)
+    } finally {
+      read.mockRestore()
+    }
+    expect((await f.drafts(id)).find((draft) => draft.locale === locale)?.slug).toBe(
+      base === "different" ? "current" : base === "working-draft" ? "working" : "historical"
+    )
+    expect((await f.owner.query(api.cms.pages.getForEdit, { id }))?.page.parentId).toBe(currentParent)
+  })
+  test("History Restore ignores a deleted historical parent and keeps current EN/FR identifiers and parent or root", async () => {
+    const f = await bilingual()
+    const oldParent = await f.create("deleted-parent"), currentParent = await f.create("current-parent")
+    for (const parent of [oldParent, currentParent])
+      for (const locale of ["en", "fr"]) await f.publish(parent, locale)
+    const id = await f.create("historical", oldParent)
+    const historical = [
+      { locale: "en", snapshotId: (await f.publish(id, "en")).snapshotId },
+      { locale: "fr", snapshotId: (await f.publish(id, "fr")).snapshotId },
+    ]
+    const immutable = await f.t.run((ctx) => Promise.all(historical.map(async ({ snapshotId }) => {
+      const snapshot = (await ctx.db.get("pagePublishedSnapshots", snapshotId))!
+      return { snapshot, candidate: await ctx.db.get("pageLocalePublicationCandidates", snapshot.candidateId) }
+    })))
+    for (const { locale } of historical)
+      await f.directSave("editor", id, locale, `current-${locale}`, "typed")
+    await f.move(id, { parentId: currentParent })
+    for (const { locale } of historical) await f.publish(id, locale)
+    expect(await f.drafts(id)).toEqual([])
+    // Model a physically missing historical parent without invoking a cleanup writer.
+    await f.t.run((ctx) => ctx.db.delete("pages", oldParent))
+    expect(await f.t.run((ctx) => ctx.db.get("pages", oldParent))).toBeNull()
+    for (const atRoot of [false, true]) {
+      if (atRoot) await f.move(id, { clearParent: true })
+      for (const { locale, snapshotId } of historical) {
+        const p = await f.clocks(id), state = p.locales.find((row) => row.locale === locale)!
+        await f.owner.mutation(api.cms.publication.restoreSnapshotAsDraft, {
+          pageId: id, locale, snapshotId,
+          expectedDraftGeneration: state.draftGeneration, expectedSharedDraftGeneration: p.sharedDraftGeneration,
+          expectedLifecycleGeneration: p.lifecycleGeneration, expectedPublicGeneration: state.publicGeneration,
+          expectedReleaseGeneration: state.releaseGeneration,
+        })
+        const shared = await f.t.run((ctx) => ctx.db.query("pageSharedDrafts")
+          .withIndex("by_pageId", (q) => q.eq("pageId", id)).unique())
+        const drafts = await f.drafts(id)
+        expect(shared?.system.parentId).toBe(atRoot ? undefined : currentParent)
+        expect(drafts.find((draft) => draft.locale === locale)?.slug).toBe(`current-${locale}`)
+        expect(JSON.stringify({ shared, drafts })).not.toContain(oldParent)
+      }
+    }
+    expect(await f.t.run((ctx) => Promise.all(historical.map(async ({ snapshotId }) => {
+      const snapshot = (await ctx.db.get("pagePublishedSnapshots", snapshotId))!
+      return { snapshot, candidate: await ctx.db.get("pageLocalePublicationCandidates", snapshot.candidateId) }
+    })))).toEqual(immutable)
+    for (const { locale, snapshotId } of historical) {
+      const frozen = await f.t.run((ctx) => snapshotReads.readFrozenSnapshotProjection(ctx, snapshotId, id, locale))
+      expect(frozen?.payload.shared.system.parentId).toBe(oldParent)
+    }
+  })
+  test.each(["en", "fr"])("History Restore in %s keeps current identifier and parent even when the historical address is free", async (locale) => {
+    const f = await bilingual(), oldParent = await f.create("old-parent"), currentParent = await f.create("current-parent")
+    for (const id of [oldParent, currentParent]) for (const lang of ["en", "fr"]) await f.publish(id, lang)
+    const id = await f.create("historical", oldParent)
+    await f.owner.mutation(api.cms.publication.saveSharedDraft, {
+      pageId: id, expectedSharedDraftGeneration: 1, expectedLifecycleGeneration: 1,
+      template: "old-template", siblingOrder: 7, showOnHomepage: true, displayMode: "card", seo: { noIndex: true },
+    })
+    await f.directSave("locale", id, locale, "historical", "typed", {
+      seo: { noIndex: true }, cardExcerpt: "historical card",
+    })
+    const old = await f.publish(id, locale)
+    await f.owner.mutation(api.cms.publication.saveSharedDraft, {
+      pageId: id, expectedSharedDraftGeneration: (await f.clocks(id)).sharedDraftGeneration,
+      expectedLifecycleGeneration: 1, template: "new-template", siblingOrder: 12,
+      showOnHomepage: false, displayMode: "full",
+    })
+    await f.directSave("editor", id, locale, "current", "typed", { seo: { noIndex: false }, cardExcerpt: "new card" })
+    await f.move(id, { parentId: currentParent })
+    const restore = async () => {
+      const p = await f.clocks(id), l = p.locales.find((l) => l.locale === locale)!
+      return f.owner.mutation(api.cms.publication.restoreSnapshotAsDraft, {
+        pageId: id, locale, snapshotId: old.snapshotId,
+        expectedDraftGeneration: l.draftGeneration, expectedSharedDraftGeneration: p.sharedDraftGeneration,
+        expectedLifecycleGeneration: p.lifecycleGeneration, expectedPublicGeneration: l.publicGeneration, expectedReleaseGeneration: l.releaseGeneration,
+      })
+    }
+    const beforePeer = (await f.drafts(id)).find((d) => d.locale !== locale)
+    await restore()
+    const edit = (await f.owner.query(api.cms.pages.getForEdit, { id }))!
+    expect(edit.page.parentId).toBe(currentParent)
+    expect((await f.drafts(id)).find((d) => d.locale === locale)).toMatchObject({ slug: "current", content: { title: "Changed content", seo: { noIndex: true }, cardExcerpt: "historical card" } })
+    const shared = await f.t.run((ctx) => ctx.db.query("pageSharedDrafts").withIndex("by_pageId", (q) => q.eq("pageId", id)).unique())
+    expect(shared?.system).toMatchObject({ parentId: currentParent, template: "old-template", siblingOrder: 7, showOnHomepage: true, displayMode: "card" })
+    expect((await f.drafts(id)).find((d) => d.locale !== locale)).toEqual(beforePeer)
+    await f.move(id, { clearParent: true })
+    await restore()
+    expect((await f.owner.query(api.cms.pages.getForEdit, { id }))?.page.parentId).toBeUndefined()
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe("current")
+    await f.publish(id, locale)
+    expect((await f.drafts(id)).find((d) => d.locale === locale)).toBeUndefined()
+    await restore()
+    expect((await f.drafts(id)).find((d) => d.locale === locale)?.slug).toBe("current")
+    expect((await f.owner.query(api.cms.pages.getForEdit, { id }))?.page.parentId).toBeUndefined()
   })
 })

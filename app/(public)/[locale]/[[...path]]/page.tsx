@@ -21,7 +21,12 @@ import { getContentTypeRenderer } from "@/components/content-types"
 import { PageJsonLd } from "@/components/seo/json-ld"
 import { resolveSiteUrl } from "@/lib/seo/site-url"
 import { resolveOpenGraphImage } from "@/lib/seo/open-graph"
-import { cachedCmsRead, requiredCmsRead, CMS_TAGS } from "@/lib/cms/cache"
+import {
+  cachedCmsRead,
+  requiredCmsRead,
+  strictPushBuildReadError,
+  CMS_TAGS,
+} from "@/lib/cms/cache"
 import {
   PublicLanguageVersionUnavailableError,
   readFreshConfig,
@@ -30,8 +35,6 @@ import {
 import { fetchAuthMutation } from "@/lib/auth/server"
 import { PREVIEW_SESSION_COOKIE } from "@/lib/preview-session"
 import { hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
-import { postContentType } from "@/convex/lib/contentTypes/post"
-import { publicFieldsOf } from "@/convex/lib/contentTypes/exposure"
 import { selectPublicLocaleContent } from "@/lib/pages/public-locale-content"
 import { getPublicPreviewFallback } from "@/lib/i18n/public-messages"
 
@@ -46,7 +49,7 @@ const LOCALE_FALLBACK = {
   enabledLocales: ["en"],
   homePageId: null as Id<"pages"> | null,
   siteUrl: "",
-  timezone: "UTC",
+  timezone: null,
   languageVersion: 0,
 }
 
@@ -160,20 +163,6 @@ const loadSiteMetadata = cache((locale: string, languageVersion: number) =>
     [CMS_TAGS.settings]
   )
 )
-const loadByline = cache(
-  (authorPageId: Id<"pages">, locale: string, languageVersion: number) =>
-    cachedCmsRead(
-      () =>
-        fetchQuery(api.cms.pages.getPublicByline, {
-          authorPageId,
-          locale,
-          languageVersion,
-        }),
-      ["cms-byline", String(authorPageId), locale, String(languageVersion)],
-      null,
-      [CMS_TAGS.pages]
-    )
-)
 const loadStorageUrls = cache((storageIds: Id<"_storage">[]) =>
   storageIds.length === 0
     ? Promise.resolve({} as Record<string, string | null>)
@@ -210,11 +199,17 @@ function normalizeRoutePath(
 export async function generateStaticParams(): Promise<
   { locale: string; path: string[] }[]
 > {
+  let readKey = "cms.settings.getSiteConfig"
   try {
+    const loadConfig = () => {
+      readKey = "cms.settings.getSiteConfig"
+      return fetchQuery(api.cms.settings.getSiteConfig, {})
+    }
     return await withVersionPinnedConfig({
-      loadConfig: () => fetchQuery(api.cms.settings.getSiteConfig, {}),
-      loadFreshConfig: () => fetchQuery(api.cms.settings.getSiteConfig, {}),
+      loadConfig,
+      loadFreshConfig: loadConfig,
       run: async (config) => {
+        readKey = "cms.pages.getAllLocalizedPageUrls"
         const allLocalizedUrls = await fetchQuery(
           api.cms.pages.getAllLocalizedPageUrls,
           { languageVersion: config.languageVersion }
@@ -234,6 +229,9 @@ export async function generateStaticParams(): Promise<
     })
   } catch (error) {
     if (error instanceof PublicLanguageVersionUnavailableError) throw error
+    if (process.env.FORMULACMS_PUSH_BUILD === "strict") {
+      throw strictPushBuildReadError(readKey, error)
+    }
     return []
   }
 }
@@ -485,33 +483,6 @@ async function renderCmsPage(
     loadStorageUrls
   )
 
-  // Public bylines: only for posts with assigned authors. `getPublicByline`
-  // returns `null` for draft/archived/soft-deleted author pages, so drafts
-  // never leak through a published post (plan 028 §C1/C2 decision #4).
-  //
-  // Plan 029 C10 §Q6 task 14: `authorIds` is an ordered list — index 0 is
-  // the lead author by convention. Resolve every id in parallel (each hits
-  // the per-request `loadByline` cache) and drop unresolvable ones,
-  // preserving byline order.
-  //
-  // ADR-0038 exposure gate applied HERE (once) rather than per-consumer:
-  // `bylines` feeds both `PostRenderer` (visible HTML) and `PageJsonLd`
-  // (structured data) below, so gating it at the source keeps both
-  // surfaces fail-closed together instead of relying on each consumer to
-  // re-implement the same check.
-  const authorIdsIsPublic =
-    "authorIds" in publicFieldsOf(postContentType.sharedFields)
-  const authorPageIds =
-    page.pageType === "post" && authorIdsIsPublic
-      ? (page.authorIds ?? [])
-          .map((a) => a.pageId)
-          .filter((id): id is Id<"pages"> => id !== undefined)
-      : []
-  const resolvedBylines = await Promise.all(
-    authorPageIds.map((id) => loadByline(id, locale, config.languageVersion))
-  )
-  const bylines = resolvedBylines.filter((b) => b !== null)
-
   const ctx = await buildBlockRenderContext({
     blocks,
     renderLocale,
@@ -584,7 +555,6 @@ async function renderCmsPage(
           ogImage={jsonLdImage}
           breadcrumb={breadcrumb}
           customStructuredData={page.seo?.structuredData}
-          authors={bylines}
         />
       )}
       {isPreview && (
@@ -608,7 +578,6 @@ async function renderCmsPage(
         locale={locale}
         renderLocale={renderLocale}
         defaultLocale={config.defaultLocale}
-        bylines={bylines}
       />
     </>
   )

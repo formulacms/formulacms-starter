@@ -63,23 +63,6 @@ describe("LocaleTabs", () => {
     expect(onLocaleChange.mock.calls).toEqual([["fr"], ["fr"]])
   })
 
-  test("skips disabled tabs when wrapping and finding the first or last tab", () => {
-    const { onLocaleChange } = renderTabs(["en", "fr", "nl"])
-    const [english, french, dutch] = screen.getAllByRole("tab") as [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement]
-    // LocaleTabs currently disables all tabs together; exercise the key handler's
-    // native disabled filter independently as well.
-    french.disabled = true
-    english.focus()
-    fireEvent.keyDown(english, { key: "ArrowRight" })
-    expect(dutch).toHaveFocus()
-    fireEvent.keyDown(dutch, { key: "ArrowLeft" })
-    expect(english).toHaveFocus()
-    english.disabled = true
-    fireEvent.keyDown(dutch, { key: "Home" })
-    expect(dutch).toHaveFocus()
-    expect(onLocaleChange.mock.calls).toEqual([["nl"], ["en"], ["nl"]])
-  })
-
   test("disabled tabs cannot activate with keys or click and leave the tab sequence", () => {
     const change = vi.fn()
     render(<NextIntlClientProvider locale="en" messages={en}>

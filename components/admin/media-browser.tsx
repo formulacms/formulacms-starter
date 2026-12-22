@@ -1,14 +1,20 @@
 "use client"
 
-import { useRef, useState, type ClipboardEvent } from "react"
+import { useEffect, useRef, useState, type ClipboardEvent } from "react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import Image from "next/image"
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react"
+import {
+  useQuery,
+  useMutation,
+  usePaginatedQuery,
+  useConvex,
+} from "convex/react"
 import { api } from "@/convex/_generated/api"
-import type { Doc } from "@/convex/_generated/dataModel"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
 import { useMediaUpload } from "@/lib/media/use-media-upload"
-import { usePrompt } from "@/components/providers/confirm-provider"
+import { fileTypeLabel, iconWarnings } from "@/lib/media/icon-warnings"
+import { useConfirm, usePrompt } from "@/components/providers/confirm-provider"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/lib/toast"
 import {
@@ -36,14 +42,25 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function clipboardFiles(data: DataTransfer): File[] {
-  const files = Array.from(data.files).filter((file) =>
-    file.type.startsWith("image/")
+  const files = Array.from(data.files).filter(
+    (file) =>
+      file.type.startsWith("image/") ||
+      (file.type.toLowerCase().startsWith("image/") &&
+        fileTypeLabel(file.type) === "SVG")
   )
   if (files.length > 0) return files
 
   const pastedFiles: File[] = []
   for (const item of Array.from(data.items)) {
-    if (item.kind !== "file" || !item.type.startsWith("image/")) continue
+    if (
+      item.kind !== "file" ||
+      (!item.type.startsWith("image/") &&
+        !(
+          item.type.toLowerCase().startsWith("image/") &&
+          fileTypeLabel(item.type) === "SVG"
+        ))
+    )
+      continue
     const file = item.getAsFile()
     if (!file) continue
     pastedFiles.push(
@@ -80,6 +97,8 @@ function clipboardFilename(type: string, index: number): string {
 type MediaBrowserProps = {
   onItemClick: (media: Media) => void
   selectedId?: string
+  hideFolders?: boolean
+  onUploaded?: (media: Media) => void
 }
 
 const NO_MEDIA_SEARCH: AdminListSearchResult<Media> = {
@@ -127,6 +146,8 @@ export function MediaBrowser(props: MediaBrowserProps) {
 function MediaBrowserSurface({
   onItemClick,
   selectedId,
+  onUploaded,
+  hideFolders,
   folder,
   setFolder,
   search,
@@ -137,6 +158,18 @@ function MediaBrowserSurface({
 }) {
   const displayError = useCaughtError()
   const t = useTranslations("editor.mediaBrowser")
+  const tw = useTranslations("inventory.mediaLibrary")
+  const convex = useConvex()
+  const confirm = useConfirm()
+  const [kind, setKind] = useState<"image" | "icon" | undefined>()
+  const autoLoads = useRef(0)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
   const [isDragOver, setIsDragOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -145,7 +178,7 @@ function MediaBrowserSurface({
   const searchResults = search.results
   const paginated = usePaginatedQuery(
     api.cms.media.listPaginated,
-    isSearching ? "skip" : { folder },
+    isSearching ? "skip" : { folder, kind },
     { initialNumItems: 30 }
   )
   const createFolder = useMutation(api.cms.media.createFolder)
@@ -155,19 +188,78 @@ function MediaBrowserSurface({
   const isLoading = isSearching
     ? searchResults === undefined
     : paginated.status === "LoadingFirstPage"
-  const filtered = isSearching ? (searchResults ?? []) : paginated.results
+  const filtered = isSearching
+    ? (searchResults ?? []).filter((m) => !kind || (m.kind ?? "image") === kind)
+    : paginated.results
   const canLoadMore = !isSearching && paginated.status === "CanLoadMore"
   const isLoadingMore = !isSearching && paginated.status === "LoadingMore"
+
+  useEffect(() => {
+    autoLoads.current = 0
+  }, [kind, folder, isSearching])
+  useEffect(() => {
+    if (
+      !isSearching &&
+      kind &&
+      filtered.length < 30 &&
+      paginated.status === "CanLoadMore" &&
+      autoLoads.current < 10
+    ) {
+      autoLoads.current += 1
+      paginated.loadMore(30)
+    }
+  }, [isSearching, kind, filtered.length, paginated])
 
   async function handleFiles(files: FileList | File[] | null) {
     const fileList = files ? Array.from(files) : []
     if (fileList.length === 0) return
+    let ids: Id<"media">[]
     try {
-      const ids = await uploadMany(fileList, folder)
-      toast.success(t("uploaded", { count: ids.length }))
+      const accepted: File[] = []
+      for (const file of fileList) {
+        const svgText =
+          fileTypeLabel(file.type) === "SVG" ? await file.text() : undefined
+        const warning = iconWarnings({ mimeType: file.type, svgText })[0]
+        if (warning?.type === "code") {
+          const scripts = warning.scripts
+            ? tw("scripts", { count: warning.scripts })
+            : ""
+          const links = warning.links
+            ? tw("links", { count: warning.links })
+            : ""
+          const parts =
+            scripts && links ? tw("join", { scripts, links }) : scripts || links
+          if (
+            !(await confirm({
+              title: file.name,
+              description: tw("warnCode", { parts }),
+              confirmText: t("anyway"),
+              cancelText: t("another"),
+            }))
+          )
+            continue
+        }
+        accepted.push(file)
+      }
+      if (!accepted.length) return
+      ids = await uploadMany(accepted, folder)
     } catch (err) {
       toast.error(displayError(err, t("uploadFailed")))
+      return
     }
+    if (fileList.length === 1 && ids.length === 1 && onUploaded) {
+      let media: Media | null = null
+      try {
+        media = await convex.query(api.cms.media.getById, { id: ids[0] })
+      } catch {
+        // The upload already succeeded; fetching its details is optional.
+      }
+      if (media && active.current) {
+        onUploaded(media)
+        return
+      }
+    }
+    toast.success(t("uploaded", { count: ids.length }))
   }
 
   async function handleImportUrl(rawUrl: string) {
@@ -215,7 +307,11 @@ function MediaBrowserSurface({
         const items = await navigator.clipboard.read()
         const imageItems = items.flatMap((item) =>
           item.types.flatMap((type) =>
-            type.startsWith("image/") ? [{ item, type }] : []
+            type.startsWith("image/") ||
+            (type.toLowerCase().startsWith("image/") &&
+              fileTypeLabel(type) === "SVG")
+              ? [{ item, type }]
+              : []
           )
         )
         const files = await Promise.all(
@@ -238,9 +334,7 @@ function MediaBrowserSurface({
 
       toast.error(t("clipboardEmpty"))
     } catch (err) {
-      toast.error(
-        displayError(err, t("clipboardFailed"))
-      )
+      toast.error(displayError(err, t("clipboardFailed")))
     }
   }
 
@@ -256,9 +350,7 @@ function MediaBrowserSurface({
       await createFolder({ name, parentFolder: folder })
       toast.success(t("folderCreated"))
     } catch (err) {
-      toast.error(
-        displayError(err, t("folderFailed"))
-      )
+      toast.error(displayError(err, t("folderFailed")))
     }
   }
 
@@ -280,49 +372,71 @@ function MediaBrowserSurface({
       }}
     >
       {/* Folder sidebar */}
-      <aside className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r pr-3">
-        <button
-          type="button"
-          onClick={() => setFolder(undefined)}
-          className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
-            folder === undefined
-              ? "bg-accent text-accent-foreground"
-              : "text-muted-foreground hover:bg-accent/50"
-          }`}
-        >
-          <ImageIcon className="size-4 shrink-0" />
-          {t("allMedia")}
-        </button>
-        {folders.map((f) => (
+      {!hideFolders && (
+        <aside className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r pr-3">
           <button
-            key={f}
             type="button"
-            onClick={() => setFolder(f)}
-            className={`flex items-center gap-2 truncate rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
-              folder === f
+            onClick={() => setFolder(undefined)}
+            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+              folder === undefined
                 ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:bg-accent/50"
             }`}
-            title={f}
           >
-            <Folder className="size-4 shrink-0" />
-            <span className="truncate">{f}</span>
+            <ImageIcon className="size-4 shrink-0" />
+            {t("allMedia")}
           </button>
-        ))}
-        <button
-          type="button"
-          onClick={handleNewFolder}
-          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/50"
-        >
-          <FolderPlus className="size-4 shrink-0" />
-          {t("newFolder")}
-        </button>
-      </aside>
+          {folders.map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFolder(f)}
+              className={`flex items-center gap-2 truncate rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+                folder === f
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent/50"
+              }`}
+              title={f}
+            >
+              <Folder className="size-4 shrink-0" />
+              <span className="truncate">{f}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleNewFolder}
+            className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/50"
+          >
+            <FolderPlus className="size-4 shrink-0" />
+            {t("newFolder")}
+          </button>
+        </aside>
+      )}
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {search.control ?? <div className="flex-1" />}
+          <div role="group" className="inline-flex rounded-md border p-1">
+            {([undefined, "image", "icon"] as const).map((value) => (
+              <Button
+                key={value ?? "all"}
+                type="button"
+                size="sm"
+                variant={kind === value ? "secondary" : "ghost"}
+                aria-pressed={kind === value}
+                onClick={() => setKind(value)}
+              >
+                {t(
+                  value === "image"
+                    ? "images"
+                    : value === "icon"
+                      ? "icons"
+                      : "all"
+                )}
+              </Button>
+            ))}
+          </div>
           <input
             ref={fileInput}
             type="file"
@@ -368,15 +482,15 @@ function MediaBrowserSurface({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {isLoading ? (
-            <p className="p-4 text-sm text-muted-foreground">
-              {t("loading")}
-            </p>
+            <p className="p-4 text-sm text-muted-foreground">{t("loading")}</p>
           ) : filtered.length === 0 ? (
             <div className="rounded-lg border border-dashed p-10 text-center">
               <p className="text-sm text-muted-foreground">
                 {isSearching
                   ? t("noSearchMatches")
-                  : t("empty")}
+                  : kind === "icon"
+                    ? t("noIcons")
+                    : t("empty")}
               </p>
             </div>
           ) : (
@@ -396,29 +510,38 @@ function MediaBrowserSurface({
                       src={m.url}
                       alt=""
                       fill
-                      className="object-cover"
+                      className={
+                        m.kind === "icon"
+                          ? "bg-white object-contain p-4"
+                          : "object-cover"
+                      }
                       sizes="96px"
                     />
+                    {m.kind === "icon" && (
+                      <span className="absolute top-1 right-1 rounded bg-background px-1.5 py-0.5 text-xs">
+                        {t("iconBadge")}
+                      </span>
+                    )}
                     <span className="absolute inset-x-0 bottom-0 truncate bg-black/50 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">
                       {m.filename}
                     </span>
                   </button>
                 ))}
               </div>
-              {canLoadMore && (
-                <div className="flex justify-center py-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => paginated.loadMore(30)}
-                    disabled={isLoadingMore}
-                  >
-                    {isLoadingMore ? t("loading") : t("loadMore")}
-                  </Button>
-                </div>
-              )}
             </>
+          )}
+          {canLoadMore && (
+            <div className="flex justify-center py-4">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => paginated.loadMore(30)}
+                disabled={isLoadingMore}
+              >
+                {isLoadingMore ? t("loading") : t("loadMore")}
+              </Button>
+            </div>
           )}
         </div>
       </div>

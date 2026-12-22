@@ -27,7 +27,7 @@ describe("formulacms catalog MCP stdio boundary", () => {
 
     const { resources } = await client.listResources()
     expect(resources.map(({ uri }) => uri)).toContain("formulacms://catalog")
-    expect(resources).toHaveLength(4)
+    expect(resources).toHaveLength(2)
     expect(resources.every(({ uri }) => uri.startsWith("formulacms://"))).toBe(
       true
     )

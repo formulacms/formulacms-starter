@@ -90,12 +90,21 @@ export default async function AdminPreviewPage({
   })
   if (!preview) notFound()
 
-  const { page, hasStaging, stagingUpdatedAt } = preview
+  const { page, stagingUpdatedAt } = preview
 
   const requestedLocale =
     sp.locale && config.enabledLocales.includes(sp.locale)
       ? sp.locale
       : config.defaultLocale
+
+  // The badge speaks for the language on screen: its own unpublished text or a
+  // saved shared field that its live version lacks. Without the per-language
+  // lists the page-wide flag stays.
+  const hasStaging =
+    preview.draftLocales && preview.sharedPendingLocales
+      ? preview.draftLocales.includes(requestedLocale) ||
+        preview.sharedPendingLocales.includes(requestedLocale)
+      : preview.hasStaging
 
   if (!isRoutableContentType(page.pageType)) {
     return (
@@ -205,7 +214,6 @@ export default async function AdminPreviewPage({
         locale={requestedLocale}
         renderLocale={renderLocale}
         defaultLocale={config.defaultLocale}
-        bylines={[]}
       />
     </PreviewShell>
   )

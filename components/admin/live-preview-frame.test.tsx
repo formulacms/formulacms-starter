@@ -61,7 +61,7 @@ function setup(
   let handle: PreviewActiveEditHandle | null = null
   const props: PageLivePreviewProps = {
     pageId: "page-id",
-    pageType: "landing-page",
+    pageType: "page",
     languageVersion: 2,
     title: "Draft Page",
     blocks: [],
@@ -71,7 +71,6 @@ function setup(
     onSelectBlock: vi.fn(),
     onSelectField: vi.fn(),
     onInlineEditCommit: vi.fn(),
-    onOpenSavedPreview: vi.fn(),
     onSave: vi.fn(),
     onActiveEditConflict: vi.fn(),
     onActiveEditChange: vi.fn(),
@@ -182,8 +181,8 @@ describe("Page iframe consumer", () => {
       first.ordering!.inputRevision
     )
   })
-  it("NEW pushes preview input only when the input changed (fix 2, rank 3a)", blockProfile(["hero-agency"]), () => {
-    const blocks = [createSampleBlock("hero-agency")]
+  it("NEW pushes preview input only when the input changed (fix 2, rank 3a)", blockProfile(["hero"]), () => {
+    const blocks = [createSampleBlock("hero")]
     const view = setup({ draftRevision: 4, getDraftRevision: () => 4, blocks })
     const { bridge } = handshake(view)
     const pushes = () => vi.mocked(bridge.replaceInput).mock.calls.length
@@ -237,7 +236,7 @@ describe("Page iframe consumer", () => {
     )
     expect(pushes()).toBe(before + 2)
   })
-  it.each(["testimonial", "job"])(
+  it.each(["unregistered-type"])(
     "keeps a %s without a renderer form-accessible without a fake page viewport",
     (pageType) => {
       const view = setup({ pageType })
@@ -245,32 +244,41 @@ describe("Page iframe consumer", () => {
       expect(view.getByRole("status")).toHaveTextContent(
         "live preview is not available"
       )
-      fireEvent.click(view.getByRole("button", { name: "Saved" }))
-      expect(view.props.onOpenSavedPreview).toHaveBeenCalledOnce()
+      expect(view.queryByRole("button", { name: "Saved" })).toBeNull()
     }
   )
-  it.runIf(isActiveContentType("post"))("sends the unsaved author fields and Post author selection to the frame", () => {
+  // A2 owner order 2026-12-01: the toolbar has no "Saved" control; the
+  // header's Preview button opens the saved version.
+  it.each([["en", "Saved", "Preview zoom"], ["fr", "Enregistré", "Zoom de l’aperçu"]] as const)(
+    "the %s toolbar has no Saved control and its zoom still works",
+    (locale, saved, zoom) => {
+      const view = setup({}, locale)
+      expect(view.queryByRole("button", { name: saved })).toBeNull()
+      expect(view.container.textContent).not.toContain(saved)
+      const select = view.getByRole("combobox", { name: zoom }) as HTMLSelectElement
+      fireEvent.change(select, { target: { value: "75" } })
+      expect(select.value).toBe("75")
+    }
+  )
+  it("sends the unsaved descriptor field values to the frame", () => {
     const sharedFieldValues = { name: "Ada", socials: [] }
     const localizedFieldValues = { roleTitle: "Editor" }
-    const authorIds = ["author-1", "author-2"]
     const view = setup({
-      pageType: "post",
+      pageType: "page",
       sharedFieldValues,
       localizedFieldValues,
-      authorIds,
     })
     const { bridge } = handshake(view)
     expect(bridge.connect).toHaveBeenCalledWith(
       expect.objectContaining({
-        pageType: "post",
+        pageType: "page",
         sharedFields: sharedFieldValues,
         localizedFields: localizedFieldValues,
-        authorIds,
       }),
       expect.anything()
     )
   })
-  it.each(["page", "post", "author"].filter(isActiveContentType))("gives a %s the same live frame a Landing page gets, bound to its own type", (pageType) => {
+  it.each(["page"].filter(isActiveContentType))("gives a %s a live frame bound to its own type", (pageType) => {
     const view = setup({ pageType })
     expect(view.container.querySelector("iframe")).not.toBeNull()
     expect(view.queryByText(/live preview is not available/)).toBeNull()
@@ -399,7 +407,7 @@ describe("Page iframe consumer", () => {
         "Still loading the preview"
       )
       expect(view.handle()?.hasActiveSession()).toBe(false)
-      expect(view.getByRole("button", { name: "Saved" })).toBeEnabled()
+      expect(view.getByRole("combobox", { name: "Preview zoom" })).toBeEnabled()
     } finally {
       vi.useRealTimers()
     }
@@ -513,7 +521,7 @@ describe("Unit A NEW frame regressions", () => {
   it("NEW keeps a slow connected child and its pending buffer alive, then accepts late readiness", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero-agency")
+      const block = createSampleBlock("hero")
       const view = setup({ blocks: [block] })
       const { frame, bridge, callbacks } = handshake(view)
       const pending = recoveryCommit(block)
@@ -597,7 +605,7 @@ describe("Unit A NEW frame regressions", () => {
 })
 
 describe("OF-1 refused editor data", () => {
-  it("shows the unavailable notice with Retry at once when the frame refuses the editor's data, and Retry sends the current data again", blockProfile(["hero-agency"]), () => {
+  it("shows the unavailable notice with Retry at once when the frame refuses the editor's data, and Retry sends the current data again", blockProfile(["hero"]), () => {
     const view = setup()
     const refused = handshake(view, true, "frame-1", false)
     expect(refused.bridge.connect).toHaveBeenCalledOnce()
@@ -605,7 +613,7 @@ describe("OF-1 refused editor data", () => {
     expect(view.getByRole("status")).toHaveTextContent(
       "The page preview is unavailable"
     )
-    const blocks = [createSampleBlock("hero-agency")]
+    const blocks = [createSampleBlock("hero")]
     view.rerender(<LivePreviewFrame {...view.props} blocks={blocks} />)
     fireEvent.click(view.getByRole("button", { name: "Retry preview" }))
     fireEvent.load(refused.frame)
@@ -633,7 +641,7 @@ describe("Unit A amendment3 NEW late loading guards", () => {
   it("NEW A-R2 retains slow notice through a late current-child handshake and subsequent pending edits", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero-agency")
+      const block = createSampleBlock("hero")
       const view = setup({ blocks: [block] })
       act(() => vi.advanceTimersByTime(15_000))
       expect(view.getByRole("button", { name: "Retry preview" })).toBeEnabled()
@@ -666,7 +674,7 @@ describe("Unit A amendment3 NEW late loading guards", () => {
   it("NEW A-R2 preserves qualified pending text and Retry on repeated loading context after timeout", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero-agency")
+      const block = createSampleBlock("hero")
       const view = setup({ blocks: [block] })
       const { frame, bridge, callbacks } = handshake(view, false)
       const pending = recoveryCommit(block)
@@ -713,7 +721,7 @@ describe("Unit A amendment3 NEW reload loading guard", () => {
   it("NEW accepts a current unloading packet with null source and preserves the parent draft", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const draftBlock = createSampleBlock("hero-agency")
+      const draftBlock = createSampleBlock("hero")
       const view = setup({ blocks: [draftBlock] })
       const { frame, bridge } = handshake(view)
       const sessionId = new URL(frame.src).searchParams.get("session")!
@@ -857,7 +865,7 @@ describe("Unit A amendment3 NEW reload loading guard", () => {
 it.each(["retired-build", "test-build"])(
   "NEW B1-R1 ignores delayed %s ready from a retired generation after current child connects", blockProfile([]),
   (buildId) => {
-    const block = createSampleBlock("hero-agency")
+    const block = createSampleBlock("hero")
     const view = setup({ blocks: [block] })
     const { frame, child, bridge } = handshake(view)
     expect(frame.style.visibility).toBe("visible")
@@ -970,7 +978,7 @@ it("NEW keeps ready and retired messages bound to the current WindowProxy", () =
 })
 
 it("NEW shows the site-update notice and rejects a mismatched child build while retaining parent data", blockProfile([]), () => {
-  const block = createSampleBlock("hero-agency")
+  const block = createSampleBlock("hero")
   const view = setup({ blocks: [block] })
   const { frame, child, bridge } = handshake(view)
   // A genuine mismatch comes from the actual live replacement bridge.
@@ -1136,18 +1144,20 @@ it("reserves the toolbar row before, during and after editing without replacing 
     expectReservedRow()
     expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
       "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
-    expect(view.queryByRole("button", { name: "Heading" })).toBeNull()
+    // Titles show the style list for the H1 choice (2026-12-09).
+    expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
     expect(view.getAllByRole("toolbar")).toHaveLength(1)
     expectReservedRow()
     expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
       "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
-    expect(view.getByRole("button", { name: "Heading" })).toBeInTheDocument()
+    expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     expect(view.getByRole("button", { name: "Code block" })).toBeInTheDocument()
     act(() => callbacks().activeEditor?.(titleEditor, { contract: "title", headingFloor: 2 }))
-    expect(view.queryByRole("button", { name: "Heading" })).toBeNull()
+    // Titles show the style list for the H1 choice (2026-12-09).
+    expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
-    expect(view.getByRole("button", { name: "Heading" })).toBeInTheDocument()
+    expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     expect(view.container.querySelector("[data-preview-toolbar-row]")).toBe(row)
     expect(row).toHaveClass("h-10")
     const button = row.querySelector<HTMLButtonElement>("button")!

@@ -19,6 +19,8 @@ export type SimEdit = {
   revision: number
   path: string
   value: string
+  /** Session-start value used to repair refused empty history snapshots. */
+  restore?: string
   selection: SampleSelection
 }
 export type SimFrameInput = {
@@ -50,6 +52,8 @@ export type SimFrameCallbacks = {
 export type SimFrameBridge = {
   generation: string
   sessionId: string
+  /** Block type and content locale of the document currently in the frame. */
+  sampleIdentity?: string
   /** Highest accepted transport revision; not a DOM acknowledgement. */
   acceptedParentRevision: number
   lastReplaceRevision: number

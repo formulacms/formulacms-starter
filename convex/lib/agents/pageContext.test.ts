@@ -1,3 +1,9 @@
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal())
+})
+import { vi } from "vitest"
 import { describe, expect, test } from "vitest"
 import {
   buildContextSection,
@@ -11,9 +17,11 @@ import { buildPMDoc } from "../richtext/build"
 function rt(text: string): string {
   return JSON.stringify(buildPMDoc(text, "inline"))
 }
+// An owner's own hero-like block, which no shipped definition describes, so
+// its text comes from the generic walk (the shipped type is now `hero`).
 const heroBlock: Block = {
   id: "block-hero",
-  type: "hero",
+  type: "custom-hero",
   enabled: true,
   primary: {
     title: "Smile, you're home",
@@ -27,7 +35,7 @@ const heroBlock: Block = {
 
 const secondHeroBlock: Block = {
   id: "block-second-hero",
-  type: "hero",
+  type: "custom-hero",
   enabled: true,
   primary: {
     title: "Care that fits your day",
@@ -38,7 +46,7 @@ const secondHeroBlock: Block = {
 
 const emptyHero: Block = {
   id: "block-empty",
-  type: "hero",
+  type: "custom-hero",
   enabled: true,
   primary: { title: "" },
   items: [],
@@ -58,10 +66,10 @@ describe("flattenBlockText", () => {
     })
     const faq = {
       id: "faq",
-      type: "faq-simple",
+      type: "fixture-cards",
       enabled: true,
-      primary: { heading: "FAQ", eyebrow: "", body: "" },
-      items: [{ question: title, answer: "Answer" }],
+      primary: { heading: "FAQ" },
+      items: [{ title, body: "Answer" }],
     } as unknown as Block
     const result = flattenBlockText(faq)
     expect(result).toContain("Question text")
@@ -71,10 +79,9 @@ describe("flattenBlockText", () => {
   test("keeps ordinary numeric FAQ text as text", () => {
     const faq = {
       id: "faq-number",
-      type: "faq-simple",
+      type: "contact-form",
       enabled: true,
-      primary: { heading: "", eyebrow: "12345", body: "" },
-      items: [],
+      primary: { heading: "", submitLabel: "12345" },
     } as unknown as Block
     expect(flattenBlockText(faq)).toBe("12345")
   })
@@ -92,10 +99,9 @@ describe("flattenBlockText", () => {
     })
     const faq = {
       id: "faq-json-text",
-      type: "faq-simple",
+      type: "contact-form",
       enabled: true,
-      primary: { heading: "", eyebrow: literal, body: "" },
-      items: [],
+      primary: { heading: "", submitLabel: literal },
     } as unknown as Block
     expect(flattenBlockText(faq)).toBe(literal)
   })
@@ -115,7 +121,7 @@ describe("flattenBlockText", () => {
     const longText = "lorem ipsum ".repeat(80)
     const fat: Block = {
       id: "block-long",
-      type: "hero",
+      type: "custom-hero",
       enabled: true,
       primary: { title: "Long", subtitle: rt(longText) },
       items: [],
@@ -138,7 +144,7 @@ describe("buildSiblings", () => {
   test("drops empty blocks", () => {
     const siblings = buildSiblings([heroBlock, emptyHero])
     expect(siblings).toHaveLength(1)
-    expect(siblings?.[0]?.type).toBe("hero")
+    expect(siblings?.[0]?.type).toBe("custom-hero")
   })
 
   test("all-empty page → undefined (so optional validator omits it)", () => {

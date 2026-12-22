@@ -5,7 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
-import { useQuery, useMutation, usePaginatedQuery, useConvex } from "convex/react"
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import { toast } from "@/lib/toast"
 import { Button } from "@/components/ui/button"
@@ -20,7 +20,10 @@ import {
   type AdminListSearchPage,
   type AdminListSearchResult,
 } from "@/components/admin/contributions/list-search"
-import { pageMenuMembership } from "@/lib/admin/menu-membership"
+import {
+  usePageLifecycleDialogs,
+  type LifecycleConfirm,
+} from "@/lib/admin/page-lifecycle-dialogs"
 import { api } from "@/convex/_generated/api"
 import {
   adminContentTypeSingularMessageKey,
@@ -185,7 +188,6 @@ function PagesListSurface({
   search: AdminListSearchResult<AdminListSearchPage>
 }) {
   const displayError = useCaughtError()
-  const convex = useConvex()
   const adminLocale = useLocale()
   const tList = useTranslations("pages.list")
   const tPages = useTranslations("pages")
@@ -206,6 +208,7 @@ function PagesListSurface({
   const restoreSnapshotPage = useMutation(api.cms.publication.restorePage)
   const softDeleteSnapshotPage = useMutation(api.cms.publication.softDeletePage)
   const confirm = useConfirm()
+  const lifecycleDialogs = usePageLifecycleDialogs()
   const contentTypes = adminContentTypes()
   const locales = siteConfig?.enabledLocales ?? []
 
@@ -240,10 +243,10 @@ function PagesListSurface({
     { initialNumItems: 25 }
   )
 
-  async function handleArchive(page: SnapshotListPage) {
-    let inLiveMenu: boolean
+  async function handleArchive(page: SnapshotListPage, title: string) {
+    let question: LifecycleConfirm
     try {
-      inLiveMenu = await convex.query(pageMenuMembership, { pageId: page._id })
+      question = await lifecycleDialogs.archive(page._id, title)
     } catch (err) {
       toast.error(
         destructiveRefusalMessage(
@@ -254,14 +257,7 @@ function PagesListSurface({
       )
       return
     }
-    const ok = await confirm({
-      title: tList("archiveDialog.title"),
-      description: [
-        tList("archiveDialog.description"),
-        inLiveMenu ? tList("archiveDialog.menuLink") : "",
-      ].filter(Boolean).join("\n"),
-      confirmText: tList("actions.archive"),
-    })
+    const ok = await confirm(question)
     if (!ok) return
     try {
       await archiveSnapshotPage({
@@ -297,11 +293,14 @@ function PagesListSurface({
   }
 
   async function handleMoveToTrash(page: SnapshotListPage, title: string) {
-    const ok = await confirm({
-      title: tList("trashDialog.title", { title }),
-      confirmText: tList("trashDialog.confirm"),
-      destructive: true,
-    })
+    let question: LifecycleConfirm
+    try {
+      question = await lifecycleDialogs.trash(page._id, title)
+    } catch (err) {
+      toast.error(displayError(err, tList("toast.deleteFailed")))
+      return
+    }
+    const ok = await confirm(question)
     if (!ok) return
     try {
       await softDeleteSnapshotPage({
@@ -509,7 +508,7 @@ function PagesListSurface({
             languages={siteLocales}
             defaultLocale={defaultLocale ?? adminLocale}
             homePageId={siteConfig?.homePageId}
-            onArchive={(page) => void handleArchive(page)}
+            onArchive={(page, title) => void handleArchive(page, title)}
             onUnarchive={(page, title) => void handleUnarchive(page, title)}
             onTrash={(page, title) => void handleMoveToTrash(page, title)}
           />

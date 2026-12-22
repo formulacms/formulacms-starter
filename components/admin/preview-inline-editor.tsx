@@ -1,4 +1,5 @@
 "use client"
+import { contractSpec } from "@/convex/lib/richtext/contracts"
 import type {
   FieldContract,
   ResolvedFieldContract,
@@ -7,12 +8,13 @@ import type {
 import { useLayoutEffect, useRef, useState } from "react"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { CharacterCount } from "@tiptap/extensions/character-count"
-import { Editor, Extension, type JSONContent } from "@tiptap/core"
-import { extensionsForContract, toEditorContent } from "@/lib/rich-text/extensions"
+import { Editor, Extension, getSchema, type JSONContent } from "@tiptap/core"
+import { DOMSerializer, type Schema } from "@tiptap/pm/model"
+import { extensionsForContract, TITLE_CONTENT_RESEED_META, toEditorContent } from "@/lib/rich-text/extensions"
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { cn } from "@/lib/utils"
-import type { PreviewToolbarInfo } from "./rich-text-editor"
+import { PendingHistory, useRichTextHistoryPending, type PreviewToolbarInfo } from "./rich-text-editor"
 
 import {
   mergeRemovedLinks,
@@ -30,11 +32,46 @@ import {
   withInlineHeadingProjection,
   selectedHeadingLevel,
   predictInlineHeading,
+  paragraphStyleOptions,
   toggleInlineHeading,
   type HeadingResult,
 } from "./preview-inline-headings"
 
 const PREVIEW_EDITING_OUTLINE = "outline outline-1 outline-ring"
+/** An inline field's paragraphs each take the title's editing outline, in
+ * every field host (A2 owner order 2026-12-01: one box per paragraph). The
+ * editor element draws none: an inline editor split by block paragraphs would
+ * draw nothing visible, and the browser's focus ring would box the whole
+ * field (outline-hidden still shows it in forced colors mode). */
+const PREVIEW_PARAGRAPH_OUTLINES =
+  "outline-hidden [&>span]:outline [&>span]:outline-1 [&>span]:outline-ring"
+/** A Rich text body draws no editing box: "for richtext i'd rather no box at
+ * all this is not block editor!!" (A2 owner order 2026-12-01). The caret is
+ * the focus sign; outline-hidden hides the browser's focus ring. */
+function editingOutline(contract: FieldContract, paragraphs: boolean) {
+  if (contract === "full") return "outline-hidden"
+  return paragraphs ? PREVIEW_PARAGRAPH_OUTLINES : PREVIEW_EDITING_OUTLINE
+}
+/** A phrasing host is one inline box per line; as an inline block it takes
+ * ONE editing outline around the whole field and stays in its line. Only
+ * inside a field host that is not itself inline (a Hero description's <p>, a
+ * heading, a flex-item label): an inline host (the kit's default <span>) would
+ * measure one line high around an inline block, so its box would change when
+ * the editor opens (blocksim). There the outline stays one box per line. */
+const PREVIEW_PHRASING_HOST = "inline-block"
+/** An inline field's paragraphs, in its phrasing host: one block line each,
+ * one empty line apart, as the public page separates them (two breaks). */
+const INLINE_PARAGRAPH_GAP = "[&>span]:block [&>span+span]:mt-[1lh]"
+
+/**
+ * Copy writes standard HTML: the phrasing host shows paragraphs as spans, but
+ * the clipboard carries <p>, the only paragraph markup an editor reads back, so
+ * a paste into the form or the preview keeps them apart.
+ */
+function paragraphClipboard(schema: Schema) {
+  const display = DOMSerializer.fromSchema(schema)
+  return new DOMSerializer({ ...display.nodes, paragraph: () => ["p", 0] }, display.marks)
+}
 
 /** Capture diagnostics while parsing, before the editor's link-free title schema. */
 function prepareInlineValue(
@@ -51,7 +88,7 @@ function prepareInlineValue(
   const profile = contract === "title" ? "inline" : contract
   // Authoring must mount the same JSON as the form. Public rendering resolves
   // links and fills null attributes, which changes an undo's stored value.
-  const content = parsed ? JSON.parse(parsed.value) : toEditorContent(value, profile)
+  const content = parsed ? JSON.parse(parsed.value) : toEditorContent(value, profile, contract, resolvedContract)
   const document = normalizePreviewInlineDocument(
     typeof content === "string" ? richTextToDocument(content, profile) : content,
     contract,
@@ -84,6 +121,7 @@ export type PreviewInlineTextState = {
   marks: string[]
   headingResult?: HeadingResult
   subheadingResult?: HeadingResult
+  paragraphStyles?: { value: string; rank: number }[]
 }
 export type PreviewInlineController = {
   readonly historyOwnedExternally: true
@@ -126,8 +164,14 @@ export function PreviewInlineEditor({
   headingFloor = 2,
   plainText = false,
   maxLength,
+  isEmptyRequired,
 }: {
   value: string
+  /**
+   * Tests the live value against the block's required-field rule. On a
+   * settled blur, an empty required field returns to its preview slot.
+   */
+  isEmptyRequired?: (value: string) => boolean
   simulator?: PreviewInlineSimulator
   /**
    * A one-line plain text field (`text()`): no marks, no line break, paste
@@ -152,10 +196,14 @@ export function PreviewInlineEditor({
   onFocusToolbar?(): void
 }) {
   const host = useRef<HTMLElement | null>(null)
+  const isHistoryPending = useRichTextHistoryPending()
   const [sim] = useState(() => simulator)
   const block = contract === "basic" || contract === "full" || !!sim?.block
   const [plainLine] = useState(plainText)
   const plain = !!sim?.plain || plainLine
+  // An inline field (a Hero description) holds paragraphs, as in the form.
+  // The block simulator keeps its own one-paragraph projection.
+  const paragraphs = contract === "inline" && !block && !plain && !sim
   const floor = sim?.headingFloor ?? headingFloor
   const callbacks = useRef({
     onChange,
@@ -164,9 +212,10 @@ export function PreviewInlineEditor({
     onCompositionChange,
     onActiveEditorChange,
     onFocusToolbar,
+    isEmptyRequired,
   })
   useLayoutEffect(() => {
-    callbacks.current = { onChange, onCancel, onCommit, onCompositionChange, onActiveEditorChange, onFocusToolbar }
+    callbacks.current = { onChange, onCancel, onCommit, onCompositionChange, onActiveEditorChange, onFocusToolbar, isEmptyRequired }
   })
   const editorRef = useRef<Editor | null>(null)
   const [initialAttributes] = useState(() => ({
@@ -193,7 +242,7 @@ export function PreviewInlineEditor({
           } as JSONContent,
           removedLinks: [] as RemovedRichTextLink[],
         }
-      : block
+      : block || paragraphs
         ? {
             document: toEditorContent(
               value,
@@ -204,6 +253,14 @@ export function PreviewInlineEditor({
         : prepareInlineValue(value, contract, initialAttributes.resolvedContract)
   )
   const removedLinks = useRef(seed.removedLinks)
+  // Whether the phrasing host may be an inline block (see PREVIEW_PHRASING_HOST).
+  // Read from the field host before the mount effect below builds its class.
+  const oneBox = useRef(false)
+  useLayoutEffect(() => {
+    const parent = host.current?.parentElement
+    oneBox.current =
+      !block && !!parent && getComputedStyle(parent).display !== "inline"
+  }, [block])
   // Declared before the mount effect, so it runs (as a no-op) before the
   // editor exists and keeps the mount-time class until a later prop change.
   useLayoutEffect(() => {
@@ -220,12 +277,14 @@ export function PreviewInlineEditor({
           class: cn(
             className,
             contract === "basic" && BASIC_PARAGRAPH_GAP,
-            PREVIEW_EDITING_OUTLINE
+            paragraphs && INLINE_PARAGRAPH_GAP,
+            oneBox.current && PREVIEW_PHRASING_HOST,
+            editingOutline(contract, paragraphs)
           ),
         },
       },
     })
-  }, [className, label, fieldPath, contract, plainLine])
+  }, [className, label, fieldPath, contract, plainLine, paragraphs, block])
   // A layout effect: the editor's text is in the host before the browser
   // paints, so opening the field never shows an empty host.
   useLayoutEffect(() => {
@@ -237,7 +296,7 @@ export function PreviewInlineEditor({
       plain
         ? editor.getText({ blockSeparator: "\n" })
         : JSON.stringify(
-            block
+            block || paragraphs
               ? editor.getJSON()
               : normalizePreviewInlineDocument(
                   editor.getJSON(),
@@ -269,6 +328,7 @@ export function PreviewInlineEditor({
           : {}),
         ...(block
           ? {
+              paragraphStyles: paragraphStyleOptions(editor, floor, new Set([2, 3].filter((rank) => (initialAttributes.resolvedContract?.spec ?? contractSpec(contract ?? "full")).headingLevels.has(rank)))),
               headingResult: predictInlineHeading(editor, floor, "heading"),
               subheadingResult: predictInlineHeading(
                 editor,
@@ -335,7 +395,7 @@ export function PreviewInlineEditor({
         })] : []),
         ...(contract === "basic" ? [BasicTextPaste] : []),
         ...(oneLine ? [TitleInput] : []),
-        ...(sim ? [] : [UndoRedo]),
+        ...(sim ? [] : [UndoRedo, PendingHistory.configure({ isPending: isHistoryPending })]),
         ...(initialAttributes.maxLength
           ? [
               CharacterCount.configure({
@@ -355,10 +415,15 @@ export function PreviewInlineEditor({
           class: cn(
             initialAttributes.className,
             contract === "basic" && BASIC_PARAGRAPH_GAP,
-            PREVIEW_EDITING_OUTLINE
+            paragraphs && INLINE_PARAGRAPH_GAP,
+            oneBox.current && PREVIEW_PHRASING_HOST,
+            editingOutline(contract, paragraphs)
           ),
           "data-preview-inline-editor": "",
         },
+        ...(paragraphs
+          ? { clipboardSerializer: paragraphClipboard(getSchema(extensions)) }
+          : {}),
         handleKeyDown(view, event) {
           if (event.isComposing || view.composing) return false
           if (event.key === "Escape") {
@@ -366,8 +431,10 @@ export function PreviewInlineEditor({
             callbacks.current.onCancel()
             return true
           }
-          // A title's Enter belongs to the shared title input rule (TitleInput).
-          if (event.key === "Enter" && !block && !oneLine) {
+          // Enter starts a paragraph and Shift+Enter breaks the line (TipTap's
+          // defaults); a title's Enter belongs to TitleInput. Only the block
+          // simulator's one-paragraph projection turns Enter into a break.
+          if (event.key === "Enter" && sim && !block && !oneLine) {
             event.preventDefault()
             editor?.commands.setHardBreak()
             return true
@@ -388,7 +455,8 @@ export function PreviewInlineEditor({
         handlePaste(_view, event) {
           const clipboard = event.clipboardData
           if (!clipboard || !editor) return false
-          if (block) return false
+          // Paragraphs paste as in the form editor (ProseMirror's default).
+          if (block || paragraphs) return false
           // A plain line has no marks: the schema drops formatting and links.
           if (plainLine) return false
           if (isTitle) {
@@ -460,7 +528,29 @@ export function PreviewInlineEditor({
       onBlur({ event }) {
         // Crossing into the parent document has no relatedTarget. Keep the
         // latest buffer synchronously capturable by its Save handler.
-        if (event.relatedTarget === null) return
+        if (event.relatedTarget === null) {
+          // Simulator edits end when focus settles outside the canvas too,
+          // so the next edit starts from the latest nonempty sample. Page
+          // editors retain their existing required-empty slot behavior.
+          if (sim || callbacks.current.isEmptyRequired?.(documentValue()))
+            setTimeout(() => {
+              if (editor.isDestroyed || editor.isFocused) return
+              const frameDocument = editor.view.dom.ownerDocument
+              const parentDocument =
+                frameDocument.defaultView?.frameElement?.ownerDocument ??
+                frameDocument
+              if (
+                (!sim && !callbacks.current.isEmptyRequired?.(documentValue())) ||
+                !parentDocument.hasFocus() ||
+                parentDocument.activeElement?.closest(
+                  "[data-preview-inline-toolbar], [data-preview-save-control]"
+                )
+              )
+                return
+              callbacks.current.onCommit()
+            }, 0)
+          return
+        }
         if (
           event.relatedTarget instanceof Element &&
           event.relatedTarget.closest(
@@ -472,7 +562,7 @@ export function PreviewInlineEditor({
       },
     })
     editorRef.current = editor
-    const toolbarInfo = { contract, resolvedContract: initialAttributes.resolvedContract, headingFloor: floor }
+    const toolbarInfo = { contract, resolvedContract: initialAttributes.resolvedContract, headingFloor: floor, hideParagraphStyle: fieldPath === "page.heading" }
     if (!sim && !plain) callbacks.current.onActiveEditorChange?.(editor, toolbarInfo)
     const flush = () => {
       const { from, to } = editor.state.selection
@@ -514,7 +604,10 @@ export function PreviewInlineEditor({
                 contract,
                 initialAttributes.resolvedContract
               ).document
-        editor.commands.setContent(content, { emitUpdate: false })
+        editor.chain()
+          .setMeta(TITLE_CONTENT_RESEED_META, contract === "title")
+          .setContent(content, { emitUpdate: false })
+          .run()
         if (selection) {
           const max = editor.state.doc.content.size
           editor.commands.setTextSelection({
@@ -551,9 +644,12 @@ export function PreviewInlineEditor({
     })
     // Prefer the text offset read at click time: the frame can scroll
     // between the click and this mount, so the point may no longer be over
-    // the clicked word. Map once, without scrolling; later prop echoes
-    // must preserve the active selection.
-    applyPreviewClickToEditor(editor, initialAttributes.initialPoint)
+    // the clicked word. An inline field's paragraphs read the click's
+    // inline position instead (which paragraph, where in it). Map once,
+    // without scrolling; later prop echoes must preserve the active selection.
+    applyPreviewClickToEditor(editor, initialAttributes.initialPoint, {
+      paragraphs,
+    })
     return () => {
       if (!sim && !plain) callbacks.current.onActiveEditorChange?.(null, toolbarInfo)
       editorRef.current = null
@@ -566,11 +662,13 @@ export function PreviewInlineEditor({
     initialAttributes,
     onFlushHandleChange,
     contract,
+    fieldPath,
     sim,
     block,
     floor,
     plain,
     plainLine,
+    paragraphs,
   ])
 
   // No prop echo into Tiptap: its active text DOM, range and history stay owned
@@ -584,7 +682,8 @@ export function PreviewInlineEditor({
       className={cn(
         className,
         contract === "basic" && BASIC_PARAGRAPH_GAP,
-        PREVIEW_EDITING_OUTLINE
+        paragraphs && INLINE_PARAGRAPH_GAP,
+        editingOutline(contract, paragraphs)
       )}
     />
   )

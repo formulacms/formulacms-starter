@@ -194,7 +194,7 @@ async function publishVendor(
 }
 
 describe("Anthropic list", () => {
-  test("follows after_id across two pages and stores both", async () => {
+  test("B623: Anthropic model list sends lifecycle[] and follows after_id across two pages", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     const calls = stubFetch((url) => {
       if (url.includes("after_id=a2"))
@@ -212,7 +212,7 @@ describe("Anthropic list", () => {
     const first = new URL(calls[1]!.url)
     expect(first.origin + first.pathname).toBe(ANTHROPIC_URL)
     expect(first.searchParams.get("limit")).toBe("1000")
-    expect(first.searchParams.getAll("lifecycle")).toEqual([
+    expect(first.searchParams.getAll("lifecycle[]")).toEqual([
       "active",
       "deprecated",
       "retired",
@@ -949,6 +949,7 @@ describe("one shared catalog for Settings, saves and runs", () => {
     await t.run(async (ctx) => {
       await ctx.db.insert("siteSettings", {
         siteName: "Test site",
+        timezone: "America/Toronto",
         aiRuntime: { assistants: savedFixtureAssistants("openai") },
         siteUrl: "https://example.test",
         defaultLocale: "en",

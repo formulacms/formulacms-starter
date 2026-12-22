@@ -5,7 +5,7 @@ import { extractBlockOccurrenceIdentities } from "./occurrencePresentation"
 const block = (
   id: string,
   presentationIdV1?: string,
-  type = "hero-with-image"
+  type = "hero"
 ) => ({
   id,
   type,
@@ -41,7 +41,7 @@ describe("retained occurrence identity policy", () => {
     expect(a.occurrences[1].presentationId).toBe("retained-design")
     expect(
       extractBlockOccurrenceIdentities("one", {
-        en: { blocks: [block("a", "centered", "rich-text-body")] },
+        en: { blocks: [block("a", "centered", "rich-text")] },
       }).occurrences[0].key
     ).not.toBe(a.occurrences[0].key)
   })
@@ -51,7 +51,7 @@ describe("retained occurrence identity policy", () => {
       const result = extractBlockOccurrenceIdentities("page", {
         en: { blocks: [block("same"), { ...block("b"), id }] },
       })
-      expect(result.invalidTypes).toEqual(["hero-with-image"])
+      expect(result.invalidTypes).toEqual(["hero"])
       expect(result.occurrences).toEqual([])
     }
   )

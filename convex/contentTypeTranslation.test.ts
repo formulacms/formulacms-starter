@@ -7,7 +7,6 @@ import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
-import { isActiveContentType } from "./lib/contentTypes"
 
 // ADR-0037 amendment (2026-11-17), clauses 3, 4 and 7: the translation switch
 // per content type. Off hides a type's versions in every language but the one
@@ -15,14 +14,6 @@ import { isActiveContentType } from "./lib/contentTypes"
 // deleted and on again restores them without a republish.
 
 const modules = import.meta.glob("./**/*.ts")
-// A generated starter may not ship Post and Author; their cases skip there.
-const postAndAuthorActive =
-  isActiveContentType("post") && isActiveContentType("author")
-// `test.runIf` would lose to the block profile's own `skip: false` option.
-const withPostAndAuthor = (profile: ReturnType<typeof blockProfile>) => ({
-  ...profile,
-  skip: profile.skip || !postAndAuthorActive,
-})
 const OWNER = { subject: "ctt-owner", tokenIdentifier: "ctt-owner" }
 const FIXED_NOW = Date.UTC(2026, 10, 17, 12, 0, 0)
 
@@ -35,8 +26,6 @@ type Site = {
   aboutId: Id<"pages">
   teamId: Id<"pages">
   contactId: Id<"pages">
-  authorId?: Id<"pages">
-  postId?: Id<"pages">
 }
 
 beforeEach(() => {
@@ -112,7 +101,7 @@ async function publishTranslated(
     locale,
     slug,
     draft: {
-      pageType: "landing-page",
+      pageType: "page",
       localized: { title: `${slug} ${locale}` },
       blocks: [],
     } as never,
@@ -122,18 +111,6 @@ async function publishTranslated(
   await publish(site, pageId, locale)
 }
 
-const bodyBlock = (id: string, text: string) => ({
-  id,
-  type: "rich-text-body" as const,
-  enabled: true,
-  primary: {
-    body: JSON.stringify({
-      type: "doc",
-      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-    }),
-  },
-})
-
 const bothLanguages = (title: string) => ({
   en: { title, blocks: [] },
   fr: { title: `${title} fr`, blocks: [] },
@@ -142,9 +119,9 @@ const bothLanguages = (title: string) => ({
 /**
  * Snapshot authority, `en` default with `fr` enabled, multilingual authority
  * adopted. Published in both languages: the home page and `about` (both
- * landing pages; `about` is `/about` in English and `/a-propos` in French with
- * the old French address `/apropos-old` kept), `team` (a `page` under `about`),
- * `contact` (a `page`), an author and a post that credits her.
+ * pages; `about` is `/about` in English and `/a-propos` in French with
+ * the old French address `/apropos-old` kept), `team` (a `page` under `about`)
+ * and `contact` (a `page`).
  */
 async function mlSite(): Promise<Site> {
   const t = convexTest({
@@ -156,14 +133,14 @@ async function mlSite(): Promise<Site> {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homeId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "home",
     content: bothLanguages("home"),
   })
   const aboutId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "about",
     title: "about",
@@ -199,31 +176,7 @@ async function mlSite(): Promise<Site> {
     title: "contact",
     content: bothLanguages("contact"),
   })
-  const authorId = postAndAuthorActive
-    ? await owner.mutation(api.cms.pages.create, {
-        pageType: "author",
-        status: "draft",
-        slug: "ada",
-        title: "Ada",
-        name: "Ada",
-        content: bothLanguages("Ada"),
-      })
-    : undefined
-  const postId = authorId
-    ? await owner.mutation(api.cms.pages.create, {
-        pageType: "post",
-        status: "draft",
-        slug: "proof",
-        title: "Proof",
-        authorIds: [authorId],
-        content: {
-          en: { title: "Proof", blocks: [bodyBlock("pe", "English proof")] },
-          fr: { title: "Preuve", blocks: [bodyBlock("pf", "Preuve")] },
-        },
-      })
-    : undefined
-  for (const pageId of [teamId, contactId, authorId, postId]) {
-    if (!pageId) continue
+  for (const pageId of [teamId, contactId]) {
     for (const locale of ["en", "fr"]) await publish(base, pageId, locale)
   }
   await t.run(async (ctx) => {
@@ -243,7 +196,7 @@ async function mlSite(): Promise<Site> {
   void enabledLocales
   await owner.mutation(api.cms.multilingual.adoptMultilingualAuthority, tokens)
   await drain(t)
-  return { t, owner, homeId, aboutId, teamId, contactId, authorId, postId }
+  return { t, owner, homeId, aboutId, teamId, contactId }
 }
 
 async function languageVersion(t: T) {
@@ -350,7 +303,7 @@ async function addMenu(site: Site) {
   }
 }
 
-type SwitchedType = "landing-page" | "page" | "author"
+type SwitchedType = "page"
 const switchOff = (site: Pick<Site, "owner">, pageType: SwitchedType) =>
   site.owner.mutation(api.cms.contentTypes.setContentTypeTranslation, {
     pageType,
@@ -367,7 +320,7 @@ async function settingsRow(t: T) {
 }
 
 describe("translation switch: the public readers", () => {
-  test("an absent list means every type is translated", blockProfile(["rich-text-body"]), async () => {
+  test("an absent list means every type is translated", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     expect((await settingsRow(site.t)).untranslatedContentTypes).toBeUndefined()
     await expect(
@@ -380,7 +333,7 @@ describe("translation switch: the public readers", () => {
     expect(await publicPage(site.t, site.aboutId, "fr")).not.toBeNull()
   })
 
-  test("off hides the other languages from path lookup, alternates, page reads, sitemap, menu and cards", blockProfile(["rich-text-body"]), async () => {
+  test("off hides the other languages from path lookup, alternates, page reads, sitemap, menu and cards", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     await addMenu(site)
     const before = {
@@ -391,8 +344,8 @@ describe("translation switch: the public readers", () => {
     expect(before.menuFr).toEqual(["home", "about", "contact"])
     expect(before.sitemapFr.map((row) => row.url)).toContain("/fr/a-propos")
 
-    await expect(switchOff(site, "landing-page")).resolves.toEqual([
-      { pageType: "landing-page", locale: "en" },
+    await expect(switchOff(site, "page")).resolves.toEqual([
+      { pageType: "page", locale: "en" },
     ])
     await drain(site.t)
 
@@ -402,8 +355,6 @@ describe("translation switch: the public readers", () => {
     // The hidden page's child (another type) is gone in French too.
     expect(await resolvePath(site.t, "en", "/about/team")).toBe(site.teamId)
     expect(await resolvePath(site.t, "fr", "/a-propos/team")).toBeNull()
-    // The other type is untouched.
-    expect(await resolvePath(site.t, "fr", "/contact")).toBe(site.contactId)
 
     // Alternates: English lists only itself; no French version.
     expect(await alternates(site.t, site.aboutId)).toEqual([
@@ -415,27 +366,27 @@ describe("translation switch: the public readers", () => {
     // Sitemap rows and their alternates.
     const sitemapFr = await sitemapUrls(site.t, "fr")
     expect(sitemapFr.map((row) => row.url)).not.toContain("/fr/a-propos")
-    expect(sitemapFr.map((row) => row.url)).toContain("/fr/contact")
+    expect(sitemapFr.map((row) => row.url)).not.toContain("/fr/contact")
     const aboutEn = (await sitemapUrls(site.t, "en")).find(
       (row) => row.url === "/about"
     )
     expect(aboutEn?.alternates).toEqual(["/about"])
 
     // Menu: the hidden page's item is gone in French only.
-    expect(await menuIds(site.t, "fr")).toEqual(["home", "contact"])
+    expect(await menuIds(site.t, "fr")).toEqual(["home"])
     expect(await menuIds(site.t, "en")).toEqual(before.menuFr)
 
     // Relation cards.
     const frCards = await cards(site.t, [site.aboutId, site.contactId], "fr")
     expect(frCards[site.aboutId]).toBeNull()
-    expect(frCards[site.contactId]).not.toBeNull()
+    expect(frCards[site.contactId]).toBeNull()
     const enCards = await cards(site.t, [site.aboutId], "en")
     expect(enCards[site.aboutId]).not.toBeNull()
   })
 
-  test("the home page stays in every language", blockProfile(["rich-text-body"]), async () => {
+  test("the home page stays in every language", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     expect(await resolvePath(site.t, "fr", "/")).toBe(site.homeId)
     expect((await alternates(site.t, site.homeId)).map((a) => a.locale)).toEqual(
@@ -444,24 +395,7 @@ describe("translation switch: the public readers", () => {
     expect(await publicPage(site.t, site.homeId, "fr")).not.toBeNull()
   })
 
-  test("a credited author vanishes from the other languages' byline and cards", withPostAndAuthor(blockProfile(["rich-text-body"])), async () => {
-    const site = await mlSite()
-    const authorId = site.authorId!
-    const read = async (locale: string) =>
-      site.t.query(api.cms.pages.getPublicByline, {
-        authorPageId: authorId,
-        locale,
-        languageVersion: await languageVersion(site.t),
-      })
-    expect(await read("fr")).not.toBeNull()
-    await switchOff(site, "author")
-    await drain(site.t)
-    expect(await read("fr")).toBeNull()
-    expect(await read("en")).not.toBeNull()
-    expect((await cards(site.t, [authorId], "fr"))[authorId]).toBeNull()
-  })
-
-  test("an old address of a hidden version answers not found, never a redirect", blockProfile(["rich-text-body"]), async () => {
+  test("an old address of a hidden version answers not found, never a redirect", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     // Before: the old French address redirects to the current one.
     expect(await resolveHistorical(site.t, "fr", "/apropos-old")).toMatchObject({
@@ -469,7 +403,7 @@ describe("translation switch: the public readers", () => {
       locale: "fr",
       destinationPath: "/a-propos",
     })
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     for (const path of ["/apropos-old", "/a-propos"]) {
       expect(await resolveHistorical(site.t, "fr", path)).toEqual({
@@ -483,13 +417,13 @@ describe("translation switch: the public readers", () => {
     })
   })
 
-  test("on again restores every version without a republish", blockProfile(["rich-text-body"]), async () => {
+  test("on again restores every version without a republish", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     const before = await generations(site.t, site.aboutId, "fr")
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     expect(await resolvePath(site.t, "fr", "/a-propos")).toBeNull()
-    await expect(switchOn(site, "landing-page")).resolves.toEqual([])
+    await expect(switchOn(site, "page")).resolves.toEqual([])
     await drain(site.t)
     expect(await resolvePath(site.t, "fr", "/a-propos")).toBe(site.aboutId)
     expect((await alternates(site.t, site.aboutId)).map((a) => a.locale)).toEqual(
@@ -502,12 +436,12 @@ describe("translation switch: the public readers", () => {
 })
 
 describe("translation switch: entries that have no effect", () => {
-  test("an entry for a language that is not enabled hides nothing", blockProfile(["rich-text-body"]), async () => {
+  test("an entry for a language that is not enabled hides nothing", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     await site.t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").first())!
       await ctx.db.patch("siteSettings", settings._id, {
-        untranslatedContentTypes: [{ pageType: "landing-page", locale: "de" }],
+        untranslatedContentTypes: [{ pageType: "page", locale: "de" }],
       })
     })
     expect(await resolvePath(site.t, "fr", "/a-propos")).toBe(site.aboutId)
@@ -527,14 +461,14 @@ describe("translation switch: entries that have no effect", () => {
       {}
     )
     const homeId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "home",
       title: "home",
       content: { en: { title: "home", blocks: [] } },
     })
     const aboutId = await owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "about",
       title: "about",
@@ -548,7 +482,7 @@ describe("translation switch: entries that have no effect", () => {
         enabledLocales: ["en"],
         homePageId: homeId,
         // Left over from when French was a language of this site.
-        untranslatedContentTypes: [{ pageType: "landing-page", locale: "fr" }],
+        untranslatedContentTypes: [{ pageType: "page", locale: "fr" }],
         updatedAt: FIXED_NOW,
       })
     )
@@ -557,9 +491,9 @@ describe("translation switch: entries that have no effect", () => {
     expect(await resolvePath(t, "en", "/about")).toBe(aboutId)
   })
 
-  test("Make default keeps the public text and the hidden set; no redirect lands on a hidden page", blockProfile(["rich-text-body"]), async () => {
+  test("Make default keeps the public text and the hidden set; no redirect lands on a hidden page", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     const authority = (await site.t.run((ctx) =>
       ctx.db.query("siteLanguageAuthority").unique()
@@ -576,7 +510,7 @@ describe("translation switch: entries that have no effect", () => {
 
     // The entry still pins English; French is still hidden, English public.
     expect((await settingsRow(site.t)).untranslatedContentTypes).toEqual([
-      { pageType: "landing-page", locale: "en" },
+      { pageType: "page", locale: "en" },
     ])
     expect(await resolvePath(site.t, "en", "/about")).toBe(site.aboutId)
     expect(await resolvePath(site.t, "fr", "/a-propos")).toBeNull()
@@ -616,7 +550,7 @@ async function makeDefault(site: Pick<Site, "t" | "owner">, toLocale: string) {
 }
 
 describe("translation switch: default language changes", () => {
-  test("a hidden version's continuity address answers not found, never a redirect into the kept language", blockProfile(["rich-text-body"]), async () => {
+  test("a hidden version's continuity address answers not found, never a redirect into the kept language", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     // A stored M05 continuity set: French was the default before, `/a-propos`
     // was its unprefixed address of `about`.
@@ -678,7 +612,7 @@ describe("translation switch: default language changes", () => {
       disposition: "historical_redirect",
       locale: "en",
     })
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     expect(await resolveHistorical(site.t, "en", "/old-french-default")).toEqual({
       authority: "snapshot_active",
@@ -686,9 +620,9 @@ describe("translation switch: default language changes", () => {
     })
   })
 
-  test("after default changes back, nothing redirects into a hidden version", blockProfile(["rich-text-body"]), async () => {
+  test("after default changes back, nothing redirects into a hidden version", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     await makeDefault(site, "fr")
     await makeDefault(site, "en")
@@ -710,25 +644,23 @@ describe("translation switch: default language changes", () => {
 })
 
 describe("translation switch: the owner command", () => {
-  test("off pins the current default language and is idempotent", blockProfile(["rich-text-body"]), async () => {
+  test("off pins the current default language and is idempotent", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
-    await expect(switchOff(site, "landing-page")).resolves.toEqual([
-      { pageType: "landing-page", locale: "en" },
+    await expect(switchOff(site, "page")).resolves.toEqual([
+      { pageType: "page", locale: "en" },
     ])
     const first = await settingsRow(site.t)
-    await expect(switchOff(site, "landing-page")).resolves.toEqual([
-      { pageType: "landing-page", locale: "en" },
+    await expect(switchOff(site, "page")).resolves.toEqual([
+      { pageType: "page", locale: "en" },
     ])
     expect((await settingsRow(site.t)).updatedAt).toBe(first.updatedAt)
-    await expect(switchOn(site, "page")).resolves.toEqual([
-      { pageType: "landing-page", locale: "en" },
-    ])
+    await expect(switchOn(site, "page")).resolves.toEqual([])
     await expect(
       site.owner.query(api.cms.contentTypes.getUntranslatedContentTypes, {})
-    ).resolves.toEqual([{ pageType: "landing-page", locale: "en" }])
+    ).resolves.toEqual([])
   })
 
-  test("on with no entry changes nothing and needs no guard", blockProfile(["rich-text-body"]), async () => {
+  test("on with no entry changes nothing and needs no guard", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     await site.t.run(async (ctx) => {
       const row = (await ctx.db.query("cmsModuleState").first())!
@@ -738,7 +670,7 @@ describe("translation switch: the owner command", () => {
     expect((await settingsRow(site.t)).untranslatedContentTypes).toBeUndefined()
   })
 
-  test("off is refused while a language change runs", blockProfile(["rich-text-body"]), async () => {
+  test("off is refused while a language change runs", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     await site.t.run(async (ctx) => {
       const owner = (await ctx.db.query("cmsOwner").unique())!
@@ -782,7 +714,7 @@ describe("translation switch: the owner command", () => {
         activeDefaultMigrationId: id,
       })
     })
-    await expect(switchOff(site, "landing-page")).rejects.toThrow(
+    await expect(switchOff(site, "page")).rejects.toThrow(
       "LANGUAGE_OPERATION_OPEN"
     )
     expect((await settingsRow(site.t)).untranslatedContentTypes).toBeUndefined()
@@ -923,17 +855,17 @@ describe("translation switch: the owner command", () => {
   describe.each(["off", "on"] as const)("turning translation %s", (direction) => {
     test.each(blockers)(
       "is refused while %s, and the settings stay unchanged",
-      blockProfile(["rich-text-body"]),
+      blockProfile(["rich-text"]),
       async (_name, code, block) => {
         const site = await mlSite()
         // "on" needs a live entry to change; the entry is added before the blocker.
-        if (direction === "on") await switchOff(site, "landing-page")
+        if (direction === "on") await switchOff(site, "page")
         const before = await settingsRow(site.t)
         await block(site)
         const change =
           direction === "off"
-            ? switchOff(site, "landing-page")
-            : switchOn(site, "landing-page")
+            ? switchOff(site, "page")
+            : switchOn(site, "page")
         await expect(change).rejects.toThrow(code)
         const after = await settingsRow(site.t)
         expect(after.untranslatedContentTypes).toEqual(
@@ -944,11 +876,11 @@ describe("translation switch: the owner command", () => {
     )
   })
 
-  test("the command needs the owner", blockProfile(["rich-text-body"]), async () => {
+  test("the command needs the owner", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     await expect(
       site.t.mutation(api.cms.contentTypes.setContentTypeTranslation, {
-        pageType: "landing-page",
+        pageType: "page",
         translated: false,
       })
     ).rejects.toThrow()
@@ -956,10 +888,10 @@ describe("translation switch: the owner command", () => {
 })
 
 describe("translation switch: guards", () => {
-  test("publishing into a hidden language is refused; the kept language, withdraw and drafts are not", blockProfile(["rich-text-body"]), async () => {
+  test("publishing into a hidden language is refused; the kept language, withdraw and drafts are not", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     const soloId = await site.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "solo",
       title: "solo",
@@ -967,13 +899,13 @@ describe("translation switch: guards", () => {
     })
     for (const locale of ["en", "fr"]) await publish(site, soloId, locale)
     const draftId = await site.owner.mutation(api.cms.pages.create, {
-      pageType: "landing-page",
+      pageType: "page",
       status: "draft",
       slug: "later",
       title: "later",
       content: bothLanguages("later"),
     })
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     await expect(
       site.owner.mutation(
@@ -988,7 +920,7 @@ describe("translation switch: guards", () => {
       locale: "fr",
       slug: "plus-tard",
       draft: {
-        pageType: "landing-page",
+        pageType: "page",
         localized: { title: "plus tard" },
         blocks: [],
       } as never,
@@ -1016,280 +948,11 @@ describe("translation switch: guards", () => {
   })
 })
 
-describe.runIf(postAndAuthorActive)("translation switch: links to a one-language type", () => {
-  const newPost = (site: Site, slug: string, authorId: Id<"pages">) =>
-    site.owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug,
-      title: slug,
-      authorIds: [authorId],
-      content: {
-        en: { title: slug, blocks: [bodyBlock(`${slug}-e`, "English")] },
-        fr: { title: `${slug} fr`, blocks: [bodyBlock(`${slug}-f`, "Français")] },
-      },
-    })
-
-  test("a French post naming an author of a one-language type publishes and shows no byline", blockProfile(["rich-text-body"]), async () => {
-    const site = await mlSite()
-    const authorId = site.authorId!
-    await switchOff(site, "author")
-    await drain(site.t)
-    const postId = await newPost(site, "linked", authorId)
-    await publish(site, postId, "en")
-    await publish(site, postId, "fr")
-    // The row still records the link, so counts and deletion guards work.
-    const rows = await site.t.run((ctx) =>
-      ctx.db
-        .query("pagePublicationDocumentReferences")
-        .withIndex("by_targetId_and_sourceKind_and_locale", (q) =>
-          q
-            .eq("targetId", authorId)
-            .eq("sourceKind", "current_public")
-            .eq("locale", "fr")
-        )
-        .collect()
-    )
-    expect(rows.some((row) => row.pageId === postId)).toBe(true)
-    // Public readers leave the author out in French, not in English.
-    const read = async (locale: string) =>
-      site.t.query(api.cms.pages.getPublicByline, {
-        authorPageId: authorId,
-        locale,
-        languageVersion: await languageVersion(site.t),
-      })
-    expect(await read("fr")).toBeNull()
-    expect(await read("en")).not.toBeNull()
-    expect(
-      (await cards(site.t, [authorId], "fr"))[authorId]
-    ).toBeNull()
-    expect(await publicPage(site.t, postId, "fr")).not.toBeNull()
-    expect(
-      (await cards(site.t, [authorId], "en"))[authorId]
-    ).not.toBeNull()
-  })
-
-  test("a French post naming an author of a translated type with no French version still fails", blockProfile(["rich-text-body"]), async () => {
-    const site = await mlSite()
-    const soloAuthor = await site.owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug: "bob",
-      title: "Bob",
-      name: "Bob",
-      content: { en: { title: "Bob", blocks: [] } },
-    })
-    await publish(site, soloAuthor, "en")
-    const postId = await newPost(site, "needs-fr-author", soloAuthor)
-    await publish(site, postId, "en")
-    await expect(
-      site.owner.mutation(
-        api.cms.publication.publishLocale,
-        await publishArgs(site.t, postId, "fr")
-      )
-    ).rejects.toMatchObject({
-      data: {
-        code: "PAGE_PUBLISH_BLOCKED",
-        locale: "fr",
-        blockers: [{
-          code: "archived_relation_target",
-          params: { contentType: "post", localeSpecific: true },
-        }],
-      },
-    })
-  })
-})
-
 // Finding 3 (round 1): the public reader also hides a page whose ancestor's
-// type is switched off, so a link to such a page must not block publishing,
-// while a page that simply has no version in that language still does.
+// type is switched off. The cases for a relation to such a page are in
+// contentTypeTranslation.types.test.ts.
 describe("translation switch: links to a page hidden through an ancestor", () => {
-  // A post that credits `authorId` (a relation, checked by both the checklist
-  // and publishing).
-  const linker = (
-    site: Site,
-    slug: string,
-    refs: { authorId?: Id<"pages"> }
-  ) =>
-    site.owner.mutation(api.cms.pages.create, {
-      pageType: "post",
-      status: "draft",
-      slug,
-      title: slug,
-      ...(refs.authorId ? { authorIds: [refs.authorId] } : {}),
-      content: {
-        en: {
-          title: slug,
-          blocks: [
-            bodyBlock(`${slug}-eb`, "English"),
-          ],
-        },
-        fr: {
-          title: `${slug} fr`,
-          blocks: [
-            bodyBlock(`${slug}-fb`, "Français"),
-          ],
-        },
-      },
-    })
-  const childAuthor = async (
-    site: Site,
-    slug: string,
-    locales: string[],
-    parentId: Id<"pages"> = site.aboutId
-  ) => {
-    const id = await site.owner.mutation(api.cms.pages.create, {
-      pageType: "author",
-      status: "draft",
-      slug,
-      title: slug,
-      name: slug,
-      parentId,
-      content: Object.fromEntries(
-        locales.map((locale) => [locale, { title: `${slug} ${locale}`, blocks: [] }])
-      ),
-    })
-    for (const locale of locales) await publish(site, id, locale)
-    return id
-  }
-  const frChecklistCodes = async (site: Site, pageId: Id<"pages">) =>
-    (
-      await site.owner.query(api.cms.pages.getPrePublishChecklist, {
-        pageId,
-        locale: "fr",
-      })
-    ).blockers.map((item) => item.code)
-  const profile = blockProfile(["rich-text-body"])
-
-  test("publish and the checklist accept a credit to an author below a hidden parent", withPostAndAuthor(profile), async () => {
-    const site = await mlSite()
-    const authorId = await childAuthor(site, "kid", ["en", "fr"])
-    const postId = await linker(site, "by-kid", { authorId })
-    await publish(site, postId, "en")
-    // Control: before the switch, the credit resolves in French.
-    expect(await frChecklistCodes(site, postId)).not.toContain(
-      "archived_relation_target"
-    )
-    await switchOff(site, "landing-page")
-    await drain(site.t)
-    // The author's own type is still translated, but the reader hides it.
-    expect(await publicPage(site.t, authorId, "fr")).toBeNull()
-    expect(await frChecklistCodes(site, postId)).not.toContain(
-      "archived_relation_target"
-    )
-    await publish(site, postId, "fr")
-    expect(await publicPage(site.t, postId, "fr")).not.toBeNull()
-  })
-
-  test("the frozen ancestry decides, not the draft parent", withPostAndAuthor(profile), async () => {
-    const site = await mlSite()
-    const authorId = await childAuthor(site, "mover", ["en", "fr"])
-    await switchOff(site, "landing-page")
-    await drain(site.t)
-    // The draft parent is cleared but never republished: the hidden ancestor
-    // is still in French's frozen ancestry, so the credit is still accepted.
-    const now = await generations(site.t, authorId, "fr")
-    await site.owner.mutation(api.cms.publication.saveEditorDraft, {
-      pageId: authorId,
-      expectedLifecycleGeneration: now.page!.lifecycleGeneration,
-      shared: { expectedGeneration: now.shared!.generation, clearParent: true },
-    })
-    const postId = await linker(site, "by-mover", { authorId })
-    await publish(site, postId, "en")
-    expect(await frChecklistCodes(site, postId)).not.toContain(
-      "archived_relation_target"
-    )
-    await publish(site, postId, "fr")
-    expect(await publicPage(site.t, postId, "fr")).not.toBeNull()
-  })
-
-  test("control: an author with no French version still blocks, even with a hidden draft parent", withPostAndAuthor(profile), async () => {
-    const site = await mlSite()
-    const authorId = await childAuthor(site, "solo", ["en"])
-    await switchOff(site, "landing-page")
-    await drain(site.t)
-    const postId = await linker(site, "by-solo", { authorId })
-    await publish(site, postId, "en")
-    expect(await frChecklistCodes(site, postId)).toContain(
-      "archived_relation_target"
-    )
-    await expect(
-      site.owner.mutation(
-        api.cms.publication.publishLocale,
-        await publishArgs(site.t, postId, "fr")
-      )
-    ).rejects.toMatchObject({
-      data: {
-        code: "PAGE_PUBLISH_BLOCKED",
-        locale: "fr",
-        blockers: [{
-          code: "archived_relation_target",
-          params: { contentType: "post", localeSpecific: true },
-        }],
-      },
-    })
-  })
-
-  // Round 2: the author's frozen ancestry names only its parent P, but P was
-  // moved below a landing page and republished in French. The reader recurses
-  // through P's current publication, so the switch-hidden answer must come from
-  // the reader, not from a second walk of the frozen ancestry.
-  test("a credit to an author whose parent was moved below a hidden page is accepted", withPostAndAuthor(profile), async () => {
-    const site = await mlSite()
-    const parentId = site.contactId
-    const authorId = await childAuthor(site, "reparented", ["en", "fr"], parentId)
-    // Give the author's French version a new address first, so its old one is
-    // a historical address (published before the parent moves).
-    const beforeMove = (await generations(site.t, authorId, "fr")).state!
-    const oldPath = beforeMove.currentPath!
-    const authorNow = await generations(site.t, authorId, "fr")
-    await site.owner.mutation(api.cms.publication.saveLocaleDraft, {
-      pageId: authorId,
-      locale: "fr",
-      slug: "reparente",
-      draft: {
-        pageType: "author",
-        localized: { title: "reparented fr" },
-        blocks: [],
-      } as never,
-      expectedDraftGeneration: authorNow.state!.draftGeneration,
-      expectedLifecycleGeneration: authorNow.page!.lifecycleGeneration,
-    })
-    await publish(site, authorId, "fr")
-    expect(await resolveHistorical(site.t, "fr", oldPath)).toMatchObject({
-      disposition: "historical_redirect",
-    })
-    // Move P below the landing page and publish French P only. The author's
-    // snapshots are not republished: they still name P as the only ancestor.
-    const parentNow = await generations(site.t, parentId, "fr")
-    await site.owner.mutation(api.cms.publication.saveEditorDraft, {
-      pageId: parentId,
-      expectedLifecycleGeneration: parentNow.page!.lifecycleGeneration,
-      shared: {
-        expectedGeneration: parentNow.shared!.generation,
-        parentId: site.aboutId,
-      },
-    })
-    await publish(site, parentId, "fr")
-    const postId = await linker(site, "by-reparented", { authorId })
-    await publish(site, postId, "en")
-    expect(await publicPage(site.t, authorId, "fr")).not.toBeNull()
-    await switchOff(site, "landing-page")
-    await drain(site.t)
-    // The reader hides the author through P's current chain.
-    expect(await publicPage(site.t, authorId, "fr")).toBeNull()
-    expect(await publicPage(site.t, authorId, "en")).not.toBeNull()
-    expect(await frChecklistCodes(site, postId)).not.toContain(
-      "archived_relation_target"
-    )
-    await publish(site, postId, "fr")
-    expect(await publicPage(site.t, postId, "fr")).not.toBeNull()
-    // The old address of the hidden author answers not found.
-    expect(await resolveHistorical(site.t, "fr", oldPath)).toEqual({
-      authority: "snapshot_active",
-      disposition: "historical_unavailable",
-    })
-  })
+  const profile = blockProfile(["rich-text"])
 
   test("sweep: an old address of a page below a hidden parent keeps answering not found", profile, async () => {
     const site = await mlSite()
@@ -1313,7 +976,7 @@ describe("translation switch: links to a page hidden through an ancestor", () =>
     expect(await resolveHistorical(site.t, "fr", oldPath)).toMatchObject({
       disposition: "historical_redirect",
     })
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     expect(await resolveHistorical(site.t, "fr", oldPath)).toEqual({
       authority: "snapshot_active",
@@ -1380,7 +1043,7 @@ describe("translation switch: links to a page hidden through an ancestor", () =>
       disposition: "historical_redirect",
       locale: "en",
     })
-    await switchOff(site, "landing-page")
+    await switchOff(site, "page")
     await drain(site.t)
     expect(await resolveHistorical(site.t, "en", "/old-french-team")).toEqual({
       authority: "snapshot_active",
@@ -1390,41 +1053,22 @@ describe("translation switch: links to a page hidden through an ancestor", () =>
 })
 
 describe("translation switch: impact", () => {
-  test("counts what an off switch hides, with N+ when bounded", blockProfile(["rich-text-body"]), async () => {
+  test("counts what an off switch hides, with N+ when bounded", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
-    const impact = (pageType: "landing-page") =>
+    const impact = (pageType: "page") =>
       site.owner.query(api.cms.contentTypes.getContentTypeTranslationImpact, {
         pageType,
       })
-    // landing-page: `about` in French (home is exempt). One child page of
-    // another type (`team`) is published in French under it.
-    await expect(impact("landing-page")).resolves.toEqual({
+    // page: `about`, `team` and `contact` in French (home is exempt).
+    await expect(impact("page")).resolves.toEqual({
       keptLocale: "en",
-      hiddenVersions: { count: 1, capped: false },
+      hiddenVersions: { count: 3, capped: false },
       linkingPages: { count: 0, capped: false },
-      childPages: { count: 1, capped: false },
-    })
-  })
-
-  test("counts the pages that link to an author an off switch hides", withPostAndAuthor(blockProfile(["rich-text-body"])), async () => {
-    const site = await mlSite()
-    const impact = (pageType: "author") =>
-      site.owner.query(api.cms.contentTypes.getContentTypeTranslationImpact, {
-        pageType,
-      })
-    // author: Ada in French; the post credits her in French.
-    await expect(impact("author")).resolves.toEqual({
-      keptLocale: "en",
-      hiddenVersions: { count: 1, capped: false },
-      linkingPages: { count: 1, capped: false },
       childPages: { count: 0, capped: false },
     })
-    // Once off, the kept language is the pinned one.
-    await switchOff(site, "author")
-    await expect(impact("author")).resolves.toMatchObject({ keptLocale: "en" })
   })
 
-  test("a count above the usage cap is reported as capped", blockProfile(["rich-text-body"]), async () => {
+  test("a count above the usage cap is reported as capped", blockProfile(["rich-text"]), async () => {
     const site = await mlSite()
     // 30 more French versions of one type, cloned from `about`.
     await site.t.run(async (ctx) => {
@@ -1464,7 +1108,7 @@ describe("translation switch: impact", () => {
     })
     const impact = await site.owner.query(
       api.cms.contentTypes.getContentTypeTranslationImpact,
-      { pageType: "landing-page" }
+      { pageType: "page" }
     )
     expect(impact.hiddenVersions).toEqual({ count: 25, capped: true })
   })

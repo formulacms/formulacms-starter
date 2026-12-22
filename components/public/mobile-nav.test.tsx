@@ -1,6 +1,6 @@
 import { decideMenu } from "@/lib/admin/menu/public-visibility"
 import type { CanonicalResolvedNavItem as RawNavItem } from "@/convex/lib/menu"
-import { postCards } from "@/test-utils/menu-visibility"
+import { pageCards } from "@/test-utils/menu-visibility"
 import {
   fireEvent,
   render,
@@ -102,7 +102,7 @@ const resolvedMenu: CanonicalResolvedNavItem[] = [
             id: "recent",
             kind: "dynamicList",
             heading: "Publications récentes",
-            source: { pageType: "post", limit: 2 },
+            source: { pageType: "page", limit: 2 },
             seeAll: {
               label: "Toutes les publications",
               target: { type: "internal", url: "/fr/publications" },
@@ -126,7 +126,7 @@ function renderMobileNav() {
   return render(
     <MobileNav
       items={resolvedMenu}
-      cardsBySource={postCards({ pageId: "post-1", title: "Dernière publication", href: "/fr/derniere-publication" })}
+      cardsBySource={pageCards({ pageId: "post-1", title: "Dernière publication", href: "/fr/derniere-publication" })}
     />
   )
 }
@@ -162,7 +162,7 @@ describe("MobileNav canonical resolved menu tree", () => {
     expect(
       screen.getByRole("region", { name: "Services en fran\u00e7ais" })
     ).toBeVisible()
-    expect(screen.getByRole("link", { name: /^Conseil/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Conseil Advice for complex launches" })).toHaveAttribute(
       "href",
       "/fr/services/conseil"
     )
@@ -299,7 +299,7 @@ for (const withLink of [true, false]) {
       id: "empty",
       kind: "dynamicList" as const,
       heading: "Hidden heading",
-      source: { pageType: "post" as const, limit: 3 },
+      source: { pageType: "page" as const, limit: 3 },
       seeAll: {
         label: "Hidden all",
         target: { type: "internal" as const, url: "/posts" },
@@ -394,7 +394,9 @@ test.each([
   }
 )
 
-test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`])(
+test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`,
+  "/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com",
+  "https:evil.com/x", "https:/..//evil.com", "http:/x"])(
   "B77 renders an unsafe mobile menu href as plain text: %s", async (url) => {
     render(<MobileNav items={[
       { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
@@ -406,3 +408,18 @@ test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "
     expect(screen.queryByRole("link", { name: "Unsafe destination" })).toBeNull()
   }
 )
+
+test("D2 phone places System left and Media right with unchanged labels and addresses", () => {
+  const target = { type: "internal" as const, url: "/fr/contact" }
+  render(<MobileNav items={[
+    { id: "one", label: "Courriel", icon: "Mail", target },
+    { id: "two", label: "Contact", icon: { url: "/leaf.svg" }, iconPlacement: "right", target },
+  ]} />)
+  openSheet()
+  const mail = screen.getByRole("link", { name: "Courriel" })
+  expect(mail.querySelector("svg:first-child")?.nextElementSibling).toHaveTextContent("Courriel")
+  const contact = screen.getByRole("link", { name: "Contact" })
+  expect(contact).toHaveAttribute("href", target.url)
+  expect(contact.querySelector("svg")).toBeNull()
+  expect(contact.querySelector('img[alt=""]')?.parentElement?.previousElementSibling).toHaveTextContent("Contact")
+})

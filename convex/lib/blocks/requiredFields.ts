@@ -1,8 +1,9 @@
 import type { BlockDescriptorStructure, BlockStructure } from "./identity"
 import {
-  isEditorialTextPrimitive,
-  isPrimitiveValueEmpty,
   PLACEHOLDER_IMAGE_URL,
+  isEditorialTextPrimitive,
+  isPlaceholderImage,
+  isPrimitiveValueEmpty,
   type Primitive,
 } from "./primitives"
 import { walkDef, walkFieldMap } from "./walk"
@@ -15,6 +16,8 @@ export interface BlockFieldGap {
   blockType: string
   path: string
   kind: string
+  /** Exact empty members of a paired gap, for consumers such as AI repair. */
+  emptyPaths?: string[]
 }
 
 export interface BlockOutputField {
@@ -72,6 +75,29 @@ function pairLabels(nodes: Map<string, Primitive>): Set<string> {
   return labels
 }
 
+/** Storage optionality preserves legacy reads; editorial content is required. */
+function requiredAt(nodes: Map<string, Primitive>, path: string): boolean {
+  const def = nodes.get(path)
+  if (!def || def.kind === "group" || def.config.editorial === false) return false
+  if (["boolean", "number", "select"].includes(def.kind)) return false
+  return true
+}
+
+/**
+ * Whether a block field is required. Accepts `items[].label` or
+ * `items.0.label`. With the block, a field in a disabled row is not required.
+ */
+export function isRequiredField(
+  def: Definition,
+  path: string,
+  block?: unknown
+): boolean {
+  const nodes = definitionNodes(def)
+  const at = dotted(path)
+  if (block !== undefined && isInactive(at, block, nodes)) return false
+  return requiredAt(nodes, schemaPath(at))
+}
+
 const dotted = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
 const schemaPath = (path: string) => path.replace(/\.\d+(?=\.|$)/g, "[]")
 
@@ -99,7 +125,7 @@ function positions(path: string, values: unknown): string[] {
 function isInactive(
   path: string,
   values: unknown,
-  nodes: Map<string, Primitive>
+  _nodes: Map<string, Primitive>
 ): boolean {
   const parts = path.split(".")
   for (let i = 0; i < parts.length; i++) {
@@ -113,13 +139,8 @@ function isInactive(
       value.enabled === false
     )
       return true
-    const def = nodes.get(schemaPath(prefix))
-    if (
-      i < parts.length - 1 &&
-      def &&
-      isOptionalField(def) &&
-      isPrimitiveValueEmpty(def, value)
-    )
+    // An icon is a setting while its explicit toggle is off.
+    if (parts[i] === "icon" && readAt(values, [...parts.slice(0, i), "withIcon"].join(".")) === false)
       return true
   }
   return false
@@ -130,28 +151,23 @@ export function blockFieldGaps(
   def: Definition,
   block: BlockStructure
 ): BlockFieldGap[] {
+  if (block.enabled === false) return []
   const nodes = definitionNodes(def)
   const labels = pairLabels(nodes)
   const gaps: BlockFieldGap[] = []
   const add = (code: BlockFieldGap["code"], path: string, kind: string) => {
     gaps.push({ code, blockId: block.id, blockType: block.type, path, kind })
   }
-  // Leaves cannot enforce container minima. Count only active rows, including
-  // populated optional lists; optional absent/empty containers stay inactive.
+  // Storage-optional lists still require at least one active editorial row.
   for (const [schema, field] of nodes) {
-    if (
-      field.kind !== "list" ||
-      typeof field.config.min !== "number" ||
-      field.config.min <= 0
-    )
-      continue
+    if (field.kind !== "list") continue
+    const minimum = Math.max(1, typeof field.config.min === "number" ? field.config.min : 0)
     for (const path of positions(schema, block)) {
       const rows = readAt(block, path)
-      if (isOptionalField(field) && (!Array.isArray(rows) || rows.length === 0)) continue
       const activeRows = Array.isArray(rows)
         ? rows.filter((row) => !row || typeof row !== "object" || !("enabled" in row) || row.enabled !== false).length
         : 0
-      if (!isInactive(path, block, nodes) && activeRows < field.config.min) {
+      if (!isInactive(path, block, nodes) && activeRows < minimum) {
         add("required_empty", path, field.kind)
       }
     }
@@ -170,25 +186,23 @@ export function blockFieldGaps(
           labelDef,
           readAt(block, labelPath)
         )
-        // A neutral destination is schema-required for existing editor types.
-        // The sibling label's optionality controls whether the pair may be empty.
-        const optional = isOptionalField(labelDef)
-        if (
-          (destinationEmpty || labelEmpty) &&
-          !(optional && destinationEmpty && labelEmpty)
-        ) {
-          add("link_pair", path, leaf.def.kind)
+        // Both members are editorial content, including storage-optional pairs.
+        if (destinationEmpty || labelEmpty) {
+          gaps.push({ code: "link_pair", blockId: block.id, blockType: block.type, path, kind: leaf.def.kind,
+            emptyPaths: [...(destinationEmpty ? [path] : []), ...(labelEmpty ? [labelPath] : [])] })
         }
         return
       }
-      if (labels.has(schemaPath(path)) || isOptionalField(leaf.def)) return
+      if (labels.has(schemaPath(path)) || !requiredAt(nodes, schemaPath(path)))
+        return
       if (!isPrimitiveValueEmpty(leaf.def, leaf.value)) return
+      // Only the approved grey asset warns; a missing URL is a blocker.
       const placeholder =
         leaf.def.kind === "image" &&
-        leaf.value &&
+        leaf.value !== null &&
         typeof leaf.value === "object" &&
-        "url" in leaf.value &&
-        leaf.value.url === PLACEHOLDER_IMAGE_URL
+        "url" in leaf.value && leaf.value.url === PLACEHOLDER_IMAGE_URL &&
+        isPlaceholderImage(leaf.value)
       add(
         placeholder ? "placeholder_image" : "required_empty",
         path,
@@ -199,14 +213,14 @@ export function blockFieldGaps(
   return gaps
 }
 
-/** Built at call time: custom descriptors have the same writing boundary. */
+/** AI may propose unresolved destinations; acceptance checks all content. */
 export function blockOutputShape(def: Definition): BlockOutputField[] {
   const nodes = definitionNodes(def)
-  const labels = pairLabels(nodes)
+  const ownerLabels = pairLabels(nodes)
   return Array.from(nodes, ([path, field]) => ({
     path,
     kind: field.kind,
-    required: !isOptionalField(field),
-    writable: isEditorialTextPrimitive(field) && !labels.has(path),
+    required: requiredAt(nodes, path),
+    writable: isEditorialTextPrimitive(field) && field.config.ownerOnly !== true && !ownerLabels.has(path),
   }))
 }

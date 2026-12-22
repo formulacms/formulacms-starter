@@ -33,7 +33,7 @@ export async function fetchLocalApiModelCatalog(provider: ApiProvider, key: stri
       let after: string | undefined
       for (let page = 0; page < 3; page++) {
         const params = new URLSearchParams({ limit: "1000" })
-        for (const lifecycle of ["active", "deprecated", "retired"]) params.append("lifecycle", lifecycle)
+        for (const lifecycle of ["active", "deprecated", "retired"]) params.append("lifecycle[]", lifecycle)
         if (after) params.set("after_id", after)
         const body = await get(`/models?${params}`)
         rows.push(...parseAnthropicModels(body))

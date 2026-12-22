@@ -1,7 +1,10 @@
 "use client"
 
 import { isModuleConfigurationStale } from "../module-gate"
-import { useModuleGate, useModuleStateFailure } from "../admin-module-state-provider"
+import {
+  useModuleGate,
+  useModuleStateFailure,
+} from "../admin-module-state-provider"
 import {
   Component,
   Suspense,
@@ -13,11 +16,10 @@ import {
 import Link from "next/link"
 import { useMutation, useQuery } from "convex/react"
 import type { FunctionArgs, FunctionReturnType } from "convex/server"
-import { useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
 import { ChevronRight, CircleCheck, RefreshCw } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { MODULE_CATALOG } from "@/lib/modules/catalog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -29,6 +31,7 @@ import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { getLocaleDisplayName } from "@/lib/i18n/config"
+import { formatLocalDayAndTime } from "@/lib/i18n/local-date-format"
 import { cn } from "@/lib/utils"
 
 type AdminMessages = typeof import("../../../messages/admin/en.json")
@@ -73,7 +76,7 @@ function moduleMessageKey(
  */
 type ModuleSlots = Readonly<{
   /** In the module's review row while it is being turned off. */
-  offNote?: ComponentType
+  offNote?: ComponentType<OffNoteProps>
 }>
 type ModuleSlotMap = Readonly<Partial<Record<string, ModuleSlots>>>
 
@@ -86,11 +89,21 @@ function ResendOffNote() {
   return <p>{t("offNote")}</p>
 }
 const MODULE_SLOTS: ModuleSlotMap = {
-  smtp: { offNote: SmtpOffNote }, resend: { offNote: ResendOffNote },
+  smtp: { offNote: SmtpOffNote },
+  resend: { offNote: ResendOffNote },
+  form: { offNote: ReviewOffNote },
+  inbox: { offNote: ReviewOffNote },
+  email: { offNote: ReviewOffNote },
+  redirects: { offNote: ReviewOffNote },
+  ai: { offNote: ReviewOffNote },
 }
 
-const OPTIONAL_MODULES = MODULE_CATALOG.filter((descriptor) => !descriptor.required)
-const ALWAYS_ON_MODULES = MODULE_CATALOG.filter((descriptor) => descriptor.required)
+const OPTIONAL_MODULES = MODULE_CATALOG.filter(
+  (descriptor) => !descriptor.required
+)
+const ALWAYS_ON_MODULES = MODULE_CATALOG.filter(
+  (descriptor) => descriptor.required
+)
 
 /** Each Apply step stays on screen at least this long so it can be read. */
 const STEP_MIN_MS = 400
@@ -122,6 +135,130 @@ type ModuleTransitionRequest = FunctionArgs<
 >["changes"][number]
 type ModulePreview = FunctionReturnType<typeof api.cms.modules.preview>
 type ModuleBlocker = ModulePreview["blockers"][number]
+
+type OffNoteProps = {
+  change: ModulePreview["changes"][number]
+  review: ModulePreview
+  reviewTime: number | null
+  formEnabled: boolean
+}
+
+function ReviewOffNote({
+  change,
+  review,
+  reviewTime,
+  formEnabled,
+}: OffNoteProps) {
+  const t = useTranslations("settings.modules")
+  const tWriteJob = useTranslations("pages.aiWrite.job")
+  const tTranslateJob = useTranslations("pages.aiTranslate.job")
+  const format = useFormatter()
+  const redirect = review.consequences.find(
+    (item) => item.code === "REDIRECT_RULES_PRESENT"
+  )
+  const ai = review.consequences.find(
+    (item) => item.code === "AI_JOBS_AWAITING_REVIEW"
+  )
+  const liveJobs =
+    ai?.jobs.filter(
+      (job) => reviewTime !== null && job.expiresAt > reviewTime
+    ) ?? []
+  return (
+    <>
+      {!change.toEnabled && change.moduleId === "form" && (
+        <p>{t("formOffNote")}</p>
+      )}
+      {!change.toEnabled && change.moduleId === "inbox" && (
+        <p>{t("inboxOffNote")}</p>
+      )}
+      {!change.toEnabled && change.moduleId === "email" && (
+        <>
+          <p>{t("emailOffNote")}</p>
+          {formEnabled && <p>{t("emailFormHint")}</p>}
+        </>
+      )}
+      {!change.toEnabled && change.moduleId === "redirects" && (
+        <>
+          {(!redirect || redirect.rules.length === 0) && <p>{t("redirectOffNote")}</p>}
+          {redirect && redirect.rules.length > 0 && (
+            <>
+              <p>{t("redirectList")}</p>
+              <ul className="mt-1 list-disc pl-5">
+                {redirect.rules.map((rule) => (
+                  <li key={rule.ruleId}>
+                    {rule.locale === undefined
+                      ? rule.fromPath
+                      : t("redirectRuleLocale", {
+                          fromPath: rule.fromPath,
+                          locale: rule.locale,
+                        })}
+                  </li>
+                ))}
+              </ul>
+              {redirect.moreRules ? (
+                <p>{t("redirectMoreThan")}</p>
+              ) : (
+                redirect.ruleCount > redirect.rules.length && (
+                  <p>
+                    {t("moreItems", {
+                      count: redirect.ruleCount - redirect.rules.length,
+                    })}
+                  </p>
+                )
+              )}
+            </>
+          )}
+          <p>{t("redirectKept")}</p>
+        </>
+      )}
+      {!change.toEnabled && change.moduleId === "ai" && (
+        <>
+          <p>{t("aiOffNote")}</p>
+          {liveJobs.length > 0 && (
+            <>
+              <p>{t("aiList")}</p>
+              <ul className="mt-1 list-disc pl-5">
+                {liveJobs.map((job) => {
+                  const due = formatLocalDayAndTime(format, job.expiresAt)
+                  const card = `#ai-page-job-${job.jobId}`
+                  return (
+                    <li key={job.jobId}>
+                      <Link
+                        className="underline underline-offset-4"
+                        href={
+                          job.kind === "write"
+                            ? `/admin/pages/new${card}`
+                            : `/admin/pages/${job.pageId}?locale=${encodeURIComponent(job.targetLocale!)}${card}`
+                        }
+                      >
+                        {job.kind === "write"
+                          ? t("aiJobWriteLink", {
+                              title: job.title,
+                              action: tWriteJob("reviewSections"),
+                              ...due,
+                            })
+                          : t("aiJobTranslationLink", {
+                              title: job.title,
+                              language: getLocaleDisplayName(job.targetLocale!),
+                              action: tTranslateJob("reviewTranslation"),
+                              ...due,
+                            })}
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+          {!ai?.moreJobs && ai && ai.jobCount > ai.jobs.length && (
+            <p>{t("moreItems", { count: ai.jobCount - ai.jobs.length })}</p>
+          )}
+          {ai?.moreJobs && <p>{t("aiMoreThan")}</p>}
+        </>
+      )}
+    </>
+  )
+}
 
 function requireBlockerPayload(valid: boolean): asserts valid {
   if (!valid) throw new Error("Invalid module lifecycle blocker")
@@ -165,6 +302,7 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
   const [commitStale, setCommitStale] = useState(false)
   const [run, setRun] = useState<ApplyRun | null>(null)
   const [alwaysOnOpen, setAlwaysOnOpen] = useState(false)
+  const [reviewTime, setReviewTime] = useState<number | null>(null)
 
   const changes: ModuleTransitionRequest[] = MODULE_CATALOG.flatMap(
     (descriptor) =>
@@ -190,13 +328,14 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
   const reviewedById = new Map(
     (review?.readiness ?? []).map((state) => [state.moduleId, state])
   )
-  const isStale = commitStale ||
-    changes.length > 0 &&
-    pendingBaseVersion !== null &&
-    ((currentPreview !== undefined &&
-      currentPreview.configurationVersion !== pendingBaseVersion) ||
-      (pendingPreview !== undefined &&
-        pendingPreview.configurationVersion !== pendingBaseVersion))
+  const isStale =
+    commitStale ||
+    (changes.length > 0 &&
+      pendingBaseVersion !== null &&
+      ((currentPreview !== undefined &&
+        currentPreview.configurationVersion !== pendingBaseVersion) ||
+        (pendingPreview !== undefined &&
+          pendingPreview.configurationVersion !== pendingBaseVersion)))
 
   // Apply progress. Real work: 1 step once the reviewed preview is current, 2 once
   // the commit is saved, then one per changed module the live state shows.
@@ -267,6 +406,22 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
     return () => timers.forEach(clearTimeout)
   }, [run, reached, finalStep])
 
+  useEffect(() => {
+    if (reviewTime === null) return
+    const ai = pendingPreview?.consequences.find(
+      (item) => item.code === "AI_JOBS_AWAITING_REVIEW"
+    )
+    const expires = ai?.jobs
+      .map((job) => job.expiresAt)
+      .filter((at) => at > reviewTime)
+    if (!expires?.length) return
+    const timer = setTimeout(
+      () => setReviewTime(Date.now()),
+      Math.max(0, Math.min(...expires) - Date.now())
+    )
+    return () => clearTimeout(timer)
+  }, [pendingPreview, reviewTime])
+
   function labelFor(moduleId: string) {
     const descriptor = MODULE_CATALOG.find(
       (candidate) => candidate.id === moduleId
@@ -290,53 +445,9 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
           name: labelFor(blocker.moduleId),
           relatedName: labelFor(blocker.relatedModuleId),
         })
-      case "DEPENDANT_ENABLED":
-        requireBlockerPayload(typeof blocker.relatedModuleId === "string")
-        return t("dependantBlocker", {
-          name: labelFor(blocker.moduleId),
-          relatedName: labelFor(blocker.relatedModuleId),
-        })
       case "REQUIRED_MODULE":
         requireBlockerPayload(typeof blocker.relatedModuleId === "string")
         return t("requiredBlocker", { name: labelFor(blocker.moduleId) })
-      case "REDIRECT_RULES_PRESENT":
-        requireBlockerPayload(
-          blocker.moduleId === "redirects" &&
-            Number.isSafeInteger(blocker.ruleCount) &&
-            blocker.ruleCount >= 0 &&
-            typeof blocker.moreRules === "boolean" &&
-            Array.isArray(blocker.rules) &&
-            blocker.rules.every(
-              (rule) =>
-                rule !== null &&
-                typeof rule === "object" &&
-                typeof rule.ruleId === "string" &&
-                typeof rule.fromPath === "string" &&
-                (rule.locale === undefined || typeof rule.locale === "string")
-            )
-        )
-        return (
-          <>
-            {blocker.moreRules
-              ? t("redirectRulesBlockerMore", { count: blocker.rules.length })
-              : t("redirectRulesBlocker", { count: blocker.ruleCount })}
-            <ul
-              className="mt-1 list-disc space-y-0.5 pl-5"
-              data-testid="redirect-rules-blocker"
-            >
-              {blocker.rules.map((rule) => (
-                <li key={rule.ruleId}>
-                  {rule.locale === undefined
-                    ? rule.fromPath
-                    : t("redirectRuleLocale", {
-                        fromPath: rule.fromPath,
-                        locale: rule.locale,
-                      })}
-                </li>
-              ))}
-            </ul>
-          </>
-        )
       case "MULTILINGUAL_AUTHORITY_ACTIVE":
         requireBlockerPayload(
           blocker.moduleId === "multilingual" &&
@@ -353,7 +464,9 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                     href="/admin/settings/languages"
                     className="underline underline-offset-4"
                   >
-                    {t("manageLanguage", { language: getLocaleDisplayName(locale) })}
+                    {t("manageLanguage", {
+                      language: getLocaleDisplayName(locale),
+                    })}
                   </Link>
                 </li>
               ))}
@@ -397,7 +510,7 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
     }
   }
 
-  function toggle(moduleId: string) {
+  function toggle(moduleId: string, now: number) {
     const descriptor = MODULE_CATALOG.find(
       (candidate) => candidate.id === moduleId
     )
@@ -408,7 +521,17 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
 
     const next = { ...draftEnabled, [moduleId]: !current }
     const baselineEnabled = stateById.get(moduleId)?.enabled
-    if (baselineEnabled === next[moduleId]) delete next[moduleId]
+    const cascaded = review?.changes.some(
+      (change) => change.moduleId === moduleId && change.cascadeFromModuleId
+    )
+    if (baselineEnabled === next[moduleId] && !cascaded) delete next[moduleId]
+    // Explicit on-requests only matter while another switch-off is pending.
+    if (!Object.values(next).some((enabled) => !enabled)) {
+      for (const id of Object.keys(next)) {
+        if (next[id] === stateById.get(id)?.enabled) delete next[id]
+      }
+    }
+    setReviewTime(now)
     setDraftEnabled(next)
     setPendingBaseVersion(
       Object.keys(next).length === 0
@@ -425,37 +548,41 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
   }
 
   async function apply() {
-    if (
-      !pendingPreview ||
-      pendingBlockers.length > 0 ||
-      isStale ||
-      busy
-    )
-      return
+    if (!pendingPreview || pendingBlockers.length > 0 || isStale || busy) return
     // Snapshot the wording now: the draft resets once the commit is saved.
     const values = (change: ModuleTransitionRequest) => ({
       id: change.moduleId,
       name: labelFor(change.moduleId),
     })
-    const one = changes.length === 1 ? changes[0]! : null
+    const targets = pendingPreview.changes.map(({ moduleId, toEnabled }) => ({
+      moduleId,
+      enabled: toEnabled,
+    }))
+    const one = targets.length === 1 ? targets[0]! : null
     const now = Date.now()
     setRun({
       key: now,
       title: one
-        ? t(one.enabled ? "progress.turningOn" : "progress.turningOff", values(one))
-        : t("progress.applyingMany", { count: changes.length }),
+        ? t(
+            one.enabled ? "progress.turningOn" : "progress.turningOff",
+            values(one)
+          )
+        : t("progress.applyingMany", { count: targets.length }),
       steps: [
         t("progress.stepCheck"),
         t("progress.stepSave"),
-        ...changes.map((change) =>
-          t(change.enabled ? "progress.stepOn" : "progress.stepOff", values(change))
+        ...targets.map((change) =>
+          t(
+            change.enabled ? "progress.stepOn" : "progress.stepOff",
+            values(change)
+          )
         ),
       ],
-      targets: changes,
+      targets,
       phase: "saving",
       result: one
         ? t(one.enabled ? "progress.doneOn" : "progress.doneOff", values(one))
-        : t("progress.doneMany", { count: changes.length }),
+        : t("progress.doneMany", { count: targets.length }),
       shown: 0,
       shownAt: now,
       settleBy: 0,
@@ -466,7 +593,10 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
     try {
       const result = await commit({
         expectedConfigurationVersion: pendingPreview.configurationVersion,
-        changes: pendingPreview.changes.map(({ moduleId, toEnabled }) => ({ moduleId, enabled: toEnabled })),
+        changes: pendingPreview.changes.map(({ moduleId, toEnabled }) => ({
+          moduleId,
+          enabled: toEnabled,
+        })),
         multilingualCommandTokens: pendingPreview.multilingualCommandTokens,
       })
       setDraftEnabled({})
@@ -475,7 +605,11 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
         current?.key !== now
           ? current
           : result.committed
-            ? { ...current, phase: "settling", settleBy: Date.now() + SETTLE_MAX_MS }
+            ? {
+                ...current,
+                phase: "settling",
+                settleBy: Date.now() + SETTLE_MAX_MS,
+              }
             : { ...current, phase: "noop", result: "" }
       )
     } catch (error) {
@@ -644,8 +778,11 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                     <p className="text-sm text-muted-foreground">
                       {summaryFor(descriptor.id, descriptor.summary)}
                     </p>
-                    {(descriptor.id === "form" || descriptor.id === "inbox") && (
-                      <p className="text-sm text-muted-foreground">{t("preOneWarning")}</p>
+                    {(descriptor.id === "form" ||
+                      descriptor.id === "inbox") && (
+                      <p className="text-sm text-muted-foreground">
+                        {t("preOneWarning")}
+                      </p>
                     )}
                   </div>
                   <label className="flex shrink-0 items-center gap-2 text-sm">
@@ -658,14 +795,14 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                         gate?.state === "loading" ||
                         gate?.state === "error"
                       }
-                      onChange={() => toggle(descriptor.id)}
+                      onChange={() => toggle(descriptor.id, Date.now())}
                       className="size-4 accent-primary"
                     />
                     <span
                       className={
                         enabled
                           ? "font-semibold text-foreground"
-                          : "text-muted-foreground font-normal"
+                          : "font-normal text-muted-foreground"
                       }
                     >
                       {t("enabled")}
@@ -724,7 +861,28 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
                           {change.toEnabled ? t("enabled") : t("disabled")}
                         </span>
                       </div>
-                      {OffNote && <OffNote />}
+                      {change.cascadeFromModuleId && (
+                        <p>
+                          {t("cascadeNote", {
+                            name: labelFor(change.cascadeFromModuleId),
+                          })}
+                        </p>
+                      )}
+                      {OffNote &&
+                        !(
+                          change.cascadeFromModuleId === "email" &&
+                          (change.moduleId === "smtp" ||
+                            change.moduleId === "resend")
+                        ) && (
+                          <OffNote
+                            change={change}
+                            review={review}
+                            reviewTime={reviewTime}
+                            formEnabled={
+                              stateById.get("form")?.enabled ?? false
+                            }
+                          />
+                        )}
                     </li>
                   )
                 })}
@@ -753,7 +911,9 @@ function ModulesSettingsContent({ slots }: { slots: ModuleSlotMap }) {
             </div>
           </CardContent>
         </Card>
-      ) : blockers}
+      ) : (
+        blockers
+      )}
 
       <Card data-testid="always-on">
         <Collapsible open={alwaysOnOpen} onOpenChange={setAlwaysOnOpen}>
@@ -819,7 +979,9 @@ export function ModulesSettings({
   const t = useTranslations("settings.modules")
   return (
     <ModuleSettingsErrorBoundary message={t("error")}>
-      <Suspense fallback={<Skeleton className="h-20 w-full" />}><ModulesSettingsContent slots={slots} /></Suspense>
+      <Suspense fallback={<Skeleton className="h-20 w-full" />}>
+        <ModulesSettingsContent slots={slots} />
+      </Suspense>
     </ModuleSettingsErrorBoundary>
   )
 }

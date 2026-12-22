@@ -1063,7 +1063,7 @@ describe("language change workflow", () => {
 
   test.each((["en", "fr"] as const).flatMap((locale) =>
     (["publish", "slug", "unknown"] as const).map((kind) => ({ locale, kind }))
-  ))("$locale Prepare explains a $kind refusal with production copy", blockProfile(["hero-with-image"]), async ({ locale, kind }) => {
+  ))("$locale Prepare explains a $kind refusal with production copy", blockProfile(["hero"]), async ({ locale, kind }) => {
     const messages = locale === "fr" ? fr : en
     const item = publishBlockerParityCases.find((entry) => entry.locale === locale && entry.kind === "text")!.item
     const error = kind === "publish"

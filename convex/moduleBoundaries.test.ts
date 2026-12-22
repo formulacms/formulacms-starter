@@ -107,14 +107,14 @@ async function activeFixture() {
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "home",
     title: "Home",
     content: { en: { title: "Home", blocks: [] } },
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
-    pageType: "landing-page",
+    pageType: "page",
     status: "draft",
     slug: "boundary-page",
     title: "Boundary page",
@@ -219,7 +219,7 @@ describe("F08 real module boundaries", () => {
       })
     ).toMatchObject({
       _id: pageId,
-      pageType: "landing-page",
+      pageType: "page",
       content: { en: { title: "Boundary snapshot" } },
     })
     expect(
@@ -245,7 +245,7 @@ describe("F08 real module boundaries", () => {
     ).toEqual({
       [pageId]: {
         pageId,
-        pageType: "landing-page",
+        pageType: "page",
         title: "Boundary snapshot",
         href: "/boundary-page",
       },
@@ -302,18 +302,11 @@ describe("F08 real module boundaries", () => {
     expect(
       await t.query(api.cms.pages.listRecentPublicRelationCards, {
         languageVersion: 0,
-        pageType: "landing-page",
+        pageType: "page",
         limit: 3,
         locale: "en",
       })
-    ).toEqual([{ pageId, pageType: "landing-page", title: "Boundary snapshot", href: "/boundary-page" }])
-    expect(
-      await t.query(api.cms.pages.getPublicByline, {
-        languageVersion: 0,
-        authorPageId: pageId,
-        locale: "en",
-      })
-    ).toBeNull()
+    ).toEqual([{ pageId, pageType: "page", title: "Boundary snapshot", href: "/boundary-page" }])
 
     await expect(
       owner.mutation(moduleApi.cms.modules.commit, {
@@ -351,7 +344,7 @@ describe("F08 real module boundaries", () => {
             reason: "publish",
             status: "published",
             slug: "boundary-page",
-            pageType: "landing-page",
+            pageType: "page",
             metadata: { title: "Boundary", locales: ["en"], summary: [] },
           })
           throw new Error("HISTORY_SLOT_FAILED")

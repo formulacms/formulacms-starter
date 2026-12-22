@@ -29,12 +29,13 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), message: vi.fn(), success: vi.fn() },
 }))
 
-const testimonial: AdminContentType = {
-  type: "testimonial",
-  singular: "Testimonial",
-  plural: "Testimonials",
-  routable: false,
-  dictionaryKey: "testimonial",
+// The fields come from `descriptorOverride`; the type only names the panel.
+const formType: AdminContentType = {
+  type: "page",
+  singular: "Page",
+  plural: "Pages",
+  routable: true,
+  dictionaryKey: "page",
 }
 
 function deferred<T>() {
@@ -79,7 +80,7 @@ function Host({
   })
   return (
     <ContentTypeFieldsPanel
-      contentType={testimonial}
+      contentType={formType}
       sharedValues={shared}
       localizedValues={localized}
       onSharedChange={setShared}
@@ -269,7 +270,7 @@ function LocaleHost({
         Switch to French
       </button>
       <ContentTypeFieldsPanel
-        contentType={testimonial}
+        contentType={formType}
         sharedValues={{}}
         localizedValues={localized}
         onSharedChange={() => {}}

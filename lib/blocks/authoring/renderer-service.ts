@@ -1,17 +1,22 @@
+import { blockPaths, assertSiteBlockWritable } from "../../site/paths"
+import { blockModelSourcePaths } from "./model-source-revision"
+import {
+  withBlockWrite,
+  writeBlockFileAtomically,
+  restoreFileAtomically,
+} from "./write-lock"
 import { createHash } from "node:crypto"
 import {
   closeSync,
   constants,
   fstatSync,
-  ftruncateSync,
   lstatSync,
   openSync,
   readFileSync,
   realpathSync,
-  writeFileSync,
   type Stats,
 } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, relative } from "node:path"
 import {
   applyClassOperationBatch,
   hashTweakSource,
@@ -124,15 +129,7 @@ function sameIdentity(a: Stats, b: Stats): boolean {
 }
 
 function sourceFrame(type: string, root: string): SourceFrame {
-  const camel = type.replace(/-([a-z])/g, (_, char: string) =>
-    char.toUpperCase()
-  )
-  const paths = [
-    `convex/lib/blocks/${camel}.ts`,
-    `components/blocks/${type}.tsx`,
-    "lib/blocks/builder.ts",
-    "lib/blocks/blocks.manifest.json",
-  ].map((path) => join(root, path))
+  const paths = blockModelSourcePaths(type, root).map((path) => join(root, path))
   assertAuthoringPaths(root, paths)
   const rootIdentity = lstatSync(realpathSync(root))
   const snapshots = paths.map((path) => {
@@ -196,6 +193,7 @@ function prepare(request: ReviewedRendererRequest, root: string) {
     throw new Error(
       "A complete reviewed Type and source revision are required."
     )
+  assertSiteBlockWritable(type, root)
   const operations = parseRendererOperationsJson(operationsJson)
   let frame: SourceFrame
   try {
@@ -204,15 +202,16 @@ function prepare(request: ReviewedRendererRequest, root: string) {
     return null
   }
   if (frame.revision !== expectedSourceRevision) return null
-  const renderer = frame.snapshots[1]
+  const rendererPath = blockPaths(type, root).renderer
+  const renderer = frame.snapshots.find((snapshot) => snapshot.path === join(root, rendererPath))!
   const source = renderer.bytes.toString("utf8")
   if (!Buffer.from(source).equals(renderer.bytes)) return null
   const batch = applyClassOperationBatch({
     source,
-    file: `components/blocks/${type}.tsx`,
+    file: rendererPath,
     operations,
   })
-  return { type, frame, source, batch }
+  return { type, frame, source, batch, rendererPath }
 }
 
 const stale = { status: "refused", reason: "stale_source" } as const
@@ -228,7 +227,7 @@ function reviewResult(
     type: prepared.type,
     expectedSourceRevision: prepared.frame.revision,
     sourceHash: hashTweakSource(prepared.source),
-    rendererPath: `components/blocks/${prepared.type}.tsx`,
+    rendererPath: prepared.rendererPath,
     currentRendererSource: prepared.source,
     pendingRendererSource: prepared.batch.source,
     diffs: prepared.batch.diffs,
@@ -270,11 +269,11 @@ function writeExisting(root: string, snapshot: Snapshot, bytes: Buffer) {
   try {
     if (!sameIdentity(fstatSync(file), snapshot.identity))
       throw new Error("The physical renderer changed.")
-    writeFileSync(file, bytes)
-    ftruncateSync(file, bytes.length)
   } finally {
     closeSync(file)
   }
+  writeBlockFileAtomically(root, relative(root, snapshot.path), bytes)
+  return lstatSync(snapshot.path)
 }
 
 /** One guarded class-only write; descriptor, builder and manifest bytes are never regenerated. */
@@ -283,75 +282,101 @@ export async function updateReviewedBlockRenderer(
   adapters: RendererAdapters,
   root: string
 ) {
-  const prepared = prepare(request, root)
-  if (!prepared) return stale
-  if (!prepared.batch.ok)
-    return { status: "refused", reason: prepared.batch.code } as const
-  const usage = await adapters.revalidateCurrentState(prepared.type, root)
-  // No await occurs between this final complete source/physical check and write.
-  if (!frameIsCurrent(prepared.type, root, prepared.frame)) return stale
-  const renderer = prepared.frame.snapshots[1]
-  const candidate = Buffer.from(prepared.batch.source)
-  let gateStarted = false
-  let sourceRevision: string
-  try {
-    writeExisting(root, renderer, candidate)
-    gateStarted = true
-    await adapters.runRendererGate(prepared.type, root)
-    const checked = sourceFrame(prepared.type, root)
-    if (
-      checked.rootIdentity.dev !== prepared.frame.rootIdentity.dev ||
-      checked.rootIdentity.ino !== prepared.frame.rootIdentity.ino ||
-      checked.snapshots.some(
-        (snapshot, index) =>
-          !sameIdentity(
-            snapshot.identity,
-            prepared.frame.snapshots[index].identity
-          ) ||
-          !snapshot.bytes.equals(
-            index === 1 ? candidate : prepared.frame.snapshots[index].bytes
+  assertSiteBlockWritable(request.expectedType, root)
+  return withBlockWrite(
+    root,
+    { block: request.expectedType, source: "updateReviewedBlockRenderer" },
+    async () => {
+      const prepared = prepare(request, root)
+      if (!prepared) return stale
+      if (!prepared.batch.ok)
+        return { status: "refused", reason: prepared.batch.code } as const
+      const usage = await adapters.revalidateCurrentState(prepared.type, root)
+      // No await occurs between this final complete source/physical check and write.
+      if (!frameIsCurrent(prepared.type, root, prepared.frame)) return stale
+      const renderer = prepared.frame.snapshots.find((snapshot) => snapshot.path === join(root, prepared.rendererPath))!
+      const candidate = Buffer.from(prepared.batch.source)
+      let gateStarted = false
+      let writtenIdentity: Stats | undefined
+      let sourceRevision: string
+      try {
+        writtenIdentity = writeExisting(root, renderer, candidate)
+        gateStarted = true
+        await adapters.runRendererGate(prepared.type, root)
+        const checked = sourceFrame(prepared.type, root)
+        if (
+          checked.rootIdentity.dev !== prepared.frame.rootIdentity.dev ||
+          checked.rootIdentity.ino !== prepared.frame.rootIdentity.ino ||
+          checked.snapshots.some(
+            (snapshot, index) =>
+              !sameIdentity(
+                snapshot.identity,
+                snapshot.path === renderer.path
+                  ? writtenIdentity!
+                  : prepared.frame.snapshots[index].identity
+              ) ||
+              !snapshot.bytes.equals(
+                snapshot.path === renderer.path ? candidate : prepared.frame.snapshots[index].bytes
+              )
           )
-      )
-    )
-      throw new Error("Source changed during the renderer gate.")
-    sourceRevision = checked.revision
-  } catch (error) {
-    try {
-      const physicalRoot = lstatSync(realpathSync(root))
-      if (
-        physicalRoot.dev !== prepared.frame.rootIdentity.dev ||
-        physicalRoot.ino !== prepared.frame.rootIdentity.ino
-      )
-        throw new Error(
-          "The physical application root changed before rollback."
         )
-      assertAuthoringPaths(
-        root,
-        prepared.frame.snapshots.map(({ path }) => path)
-      )
-      if (gateStarted && !readFileSync(renderer.path).equals(candidate))
-        throw new Error(
-          "Renderer changed during the gate; rollback refused over current work."
-        )
-      writeExisting(root, renderer, renderer.bytes)
-    } catch (rollbackError) {
-      throw new AggregateError(
-        [error, rollbackError],
-        "Renderer update and rollback failed."
-      )
+          throw new Error("Source changed during the renderer gate.")
+        sourceRevision = checked.revision
+      } catch (error) {
+        try {
+          const physicalRoot = lstatSync(realpathSync(root))
+          if (
+            physicalRoot.dev !== prepared.frame.rootIdentity.dev ||
+            physicalRoot.ino !== prepared.frame.rootIdentity.ino
+          )
+            throw new Error(
+              "The physical application root changed before rollback."
+            )
+          assertAuthoringPaths(
+            root,
+            prepared.frame.snapshots.map(({ path }) => path)
+          )
+          if (gateStarted && !readFileSync(renderer.path).equals(candidate))
+            throw new Error(
+              "Renderer changed during the gate; rollback refused over current work."
+            )
+          const expectedIdentity = writtenIdentity ?? renderer.identity
+          const file = openSync(
+            renderer.path,
+            constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+          )
+          try {
+            if (!sameIdentity(fstatSync(file), expectedIdentity))
+              throw new Error("The physical renderer changed before rollback.")
+          } finally {
+            closeSync(file)
+          }
+          restoreFileAtomically(
+            root,
+            relative(root, renderer.path),
+            renderer.bytes
+          )
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            "Renderer update and rollback failed."
+          )
+        }
+        throw error
+      }
+      const report = reviewResult(prepared, usage)
+      if (report.status !== "reviewed")
+        throw new Error("The deterministic renderer report is unavailable.")
+      const { currentRendererSource, pendingRendererSource, ...details } =
+        report
+      return {
+        ...details,
+        status: "updated" as const,
+        previousRendererSource: currentRendererSource,
+        currentRendererSource: pendingRendererSource,
+        sourceHash: hashTweakSource(prepared.batch.source),
+        sourceRevision,
+      }
     }
-    throw error
-  }
-  const report = reviewResult(prepared, usage)
-  if (report.status !== "reviewed")
-    throw new Error("The deterministic renderer report is unavailable.")
-  const { currentRendererSource, pendingRendererSource, ...details } = report
-  return {
-    ...details,
-    status: "updated" as const,
-    previousRendererSource: currentRendererSource,
-    currentRendererSource: pendingRendererSource,
-    sourceHash: hashTweakSource(prepared.batch.source),
-    sourceRevision,
-  }
+  )
 }

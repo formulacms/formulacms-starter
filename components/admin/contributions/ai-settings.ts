@@ -12,8 +12,8 @@ export type AdminAiSettingsNavigationItem = Readonly<{
 
 export type AdminAiSettingsBrowserBinding = Readonly<{
   navigationItem: AdminAiSettingsNavigationItem
-  /** "Add block" on the Blocks list; it gates itself on the AI module state. */
-  BlocksAddEntry: ComponentType<{ ready: boolean }>
+  /** "Add block" on the Blocks list. */
+  BlocksAddEntry: ComponentType
 }>
 
 /** Installed AI settings participant; the host gates it on saved module state. */

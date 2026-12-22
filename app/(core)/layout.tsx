@@ -36,6 +36,7 @@ export default async function CoreLayout({
           sign-in (see globals.css); the public layout never sets it. */}
       <body suppressHydrationWarning data-admin-ui="">
         <HydrationExtensionAttributeCleanup />
+        {/* timeZone, formats and now inherit i18n/request.ts on the server. */}
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ConvexAuthNextjsServerProvider>
             <ConfirmProvider>

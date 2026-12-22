@@ -187,7 +187,7 @@ export function PageReadinessTrigger({
             : "size-3.5 text-emerald-600"
 
   async function handleAction(suggestion: PageReadinessSuggestion) {
-    if (suggestion.id === "focus-field" || suggestion.id === "focus-title") {
+    if (suggestion.id === "focus-field" || suggestion.id === "focus-title" || suggestion.id === "focus-address") {
       // An item whose address cannot be resolved leaves the report open.
       skipFocusReturn.current = true
       if (await onAction(suggestion) === false) {

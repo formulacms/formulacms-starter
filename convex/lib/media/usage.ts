@@ -112,11 +112,11 @@ function collectMenuImages(node: unknown, found: Set<string>): void {
     return
   }
   for (const [key, child] of Object.entries(node)) {
-    if (key === "image" && child && typeof child === "object") {
+    if ((key === "image" || key === "icon") && child && typeof child === "object") {
       const image = child as { storageId?: unknown; url?: unknown }
       if (typeof image.storageId === "string")
         found.add(`storage:${image.storageId}`)
-      if (typeof image.url === "string") found.add(`url:${image.url}`)
+      if (key === "image" && typeof image.url === "string") found.add(`url:${image.url}`)
     }
     collectMenuImages(child, found)
   }

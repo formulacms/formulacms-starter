@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog"
 
 /** Map a media doc to the `imageField` shape stored on blocks. */
-function toImageField(m: Media): ImageField {
+export function toImageField(m: Media): ImageField {
   return {
     url: m.url,
     storageId: m.storageId,

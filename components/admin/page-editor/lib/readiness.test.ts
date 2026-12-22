@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { PrePublishChecklist } from "./types"
+import type { PrePublishChecklist, PrePublishChecklistItem } from "./types"
 import { buildPageReadinessSuggestions } from "./readiness"
 
 function checklist(
@@ -161,4 +161,66 @@ it("routes a misplaced opener to content review", () => {
     label: "Review content",
     locale: "fr",
   })
+})
+
+describe("sample-link warning focus", () => {
+  const sampleLink: PrePublishChecklistItem = {
+    code: "sample_link", severity: "warning", message: "", locales: ["en"],
+    params: { blockType: "example-block", blockId: "hero-1", fieldName: "[0].link" },
+    field: "content.en.blocks.example-block.items[0].link",
+  }
+  const resolveTarget = (item: { params?: { blockId?: string } }) => ({
+    locale: "en", blockId: item.params?.blockId, fieldPath: "items.0.link", label: "Hero › Link",
+  })
+
+  it("offers Edit text on the warning's own field", () => {
+    expect(buildPageReadinessSuggestions(checklist({ warnings: [sampleLink] }), {
+      canGenerateMeta: false, resolveTarget,
+    })).toEqual([{
+      id: "focus-field", label: "Edit text", item: sampleLink, locale: "en",
+      target: { locale: "en", blockId: "hero-1", fieldPath: "items.0.link", label: "Hero › Link" },
+    }])
+  })
+
+  it("keeps one focus action, and a field blocker comes first", () => {
+    const blocker: PrePublishChecklistItem = { ...sampleLink, code: "missing_required_block_field", severity: "blocker", params: { ...sampleLink.params, blockId: "hero-2" } }
+    const suggestions = buildPageReadinessSuggestions(checklist({ blockers: [blocker], warnings: [sampleLink] }), {
+      canGenerateMeta: false, resolveTarget,
+    })
+    expect(suggestions.filter((item) => item.id === "focus-field")).toEqual([
+      expect.objectContaining({ label: "Go to field: Hero › Link", item: blocker }),
+    ])
+  })
+
+  it("offers Add URL identifier for an empty address and Go to field for a grey box", () => {
+    const address: PrePublishChecklistItem = {
+      code: "missing_address", severity: "blocker", message: "", field: "content.slug", locales: ["fr"],
+    }
+    const greyBox: PrePublishChecklistItem = {
+      code: "placeholder_image", severity: "warning", message: "", locales: ["fr"],
+      params: { variant: "image", blockType: "hero", blockId: "hero-1", fieldName: "image" },
+      field: "content.fr.blocks.hero.primary.image",
+    }
+    const resolveTarget = (item: PrePublishChecklistItem) => ({
+      locale: item.locales?.[0] ?? "en", blockId: item.params?.blockId, fieldPath: "primary.image", label: "Hero › Image",
+    })
+    const goToImage = {
+      id: "focus-field", label: "Go to field: Hero › Image", item: greyBox,
+      target: resolveTarget(greyBox), locale: "fr",
+    }
+    // As the Heading's action beside a sample-link warning: the address has its
+    // own action, and with no field blocker the grey box gets the field action.
+    expect(buildPageReadinessSuggestions(checklist({ blockers: [address], warnings: [greyBox] }), { canGenerateMeta: false, resolveTarget }))
+      .toEqual([{ id: "focus-address", label: "Add URL identifier", item: address, locale: "fr" }, goToImage])
+    expect(buildPageReadinessSuggestions(checklist({ canPublish: true, warnings: [greyBox] }), { canGenerateMeta: false, resolveTarget }))
+      .toEqual([goToImage])
+  })
+})
+
+
+it.each(["h1_missing", "h1_multiple"])("treats %s as a content warning without a field target", (code) => {
+  const warnings: PrePublishChecklistItem[] = [{ code, severity: "warning", message: "", locales: ["fr"] }]
+  expect(buildPageReadinessSuggestions(checklist({ canPublish: true, warnings }), { canGenerateMeta: false })).toEqual([
+    { id: "open-content", label: "Review content", locale: "fr" },
+  ])
 })

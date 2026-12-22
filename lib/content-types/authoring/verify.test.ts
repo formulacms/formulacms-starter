@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import type { ContentTypeManifestEntry } from "./manifest"
+import * as registration from "./registration"
 import { readContentTypeManifest } from "./registration"
 import {
   contentTypeFieldSimilarity,
@@ -8,6 +9,23 @@ import {
 } from "./verify"
 
 describe("verifyContentTypes", () => {
+  test("reaches manifest parity through the shared definition check exactly once", async () => {
+    const entries = await readContentTypeManifest(process.cwd())
+    const changed = entries.map((entry) => entry.type === "page"
+      ? { ...entry, sharedFieldKeys: [...entry.sharedFieldKeys, "venueNote"] }
+      : entry)
+    const read = vi.spyOn(registration, "readContentTypeManifest").mockResolvedValue(changed)
+    try {
+      const result = await verifyContentTypes({ root: process.cwd(), type: "page" })
+      const parity = result.errors.filter((error) => error.includes("shared validator fields do not match manifest."))
+      expect(parity).toHaveLength(1)
+      expect(parity[0]).toContain('Content type "page", field "venueNote"')
+      expect(result.verifiedTypes).toEqual(["page"])
+    } finally {
+      read.mockRestore()
+    }
+  })
+
   test("verifies every registered content type through the manifest", async () => {
     const result = await verifyContentTypes({
       root: process.cwd(),
@@ -27,11 +45,11 @@ describe("verifyContentTypes", () => {
     // descriptor pass and the report must narrow to what was asked for.
     const result = await verifyContentTypes({
       root: process.cwd(),
-      type: "post",
+      type: "page",
     })
 
     expect(result.errors).toEqual([])
-    expect(result.verifiedTypes).toEqual(["post"])
+    expect(result.verifiedTypes).toEqual(["page"])
   })
 
   test("reports an unknown type rather than silently verifying nothing", async () => {
@@ -107,27 +125,13 @@ describe("verifyContentTypes", () => {
     }
     const distinguished: ContentTypeManifestEntry = {
       ...bare,
-      type: "job",
-      module: "job",
-      exportName: "jobContentType",
+      type: "vacancy",
+      module: "vacancy",
+      exportName: "vacancyContentType",
       sharedFieldKeys: ["department", "jobStatus"],
     }
 
     expect(contentTypeFieldSimilarity(bare, distinguished)).toBe(0)
-  })
-
-  test("stays silent about field twins whose duplication is a recorded decision", async () => {
-    // page and landing-page are field-identical by ADR-0037. Now that the
-    // metric scores them 1, the allowlist is what keeps the check from crying
-    // wolf on every run — the warning has to stay rare to stay readable.
-    const result = await verifyContentTypes({
-      root: process.cwd(),
-      type: "all",
-    })
-
-    expect(
-      result.warnings.filter((warning) => warning.includes("similar by field identity"))
-    ).toEqual([])
   })
 
   test("blocks a routable pure-form type until its renderer is registered", () => {

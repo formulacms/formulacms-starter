@@ -1,7 +1,9 @@
 "use client"
 
+import { hasErrorCode } from "./pages-list-errors"
+
 import { usePhoneViewport } from "./use-phone-viewport"
-import { usePageAddressMessages } from "@/lib/admin/page-address-messages"
+import { displayPath, usePageAddressMessages } from "@/lib/admin/page-address-messages"
 import { duplicateOpeningLocale } from "./pages-list-locales"
 import { DuplicatePageMenuItem } from "./pages-list-snapshot-rows"
 
@@ -47,14 +49,16 @@ import { flushSync } from "react-dom"
 import { PREVIEW_CLICK_SETTLE_MS } from "./rich-text-caret"
 import {
   useMutation,
-  useQuery,
   useConvex,
   type ReactMutation,
 } from "convex/react"
+import { useResilientQuery } from "./use-resilient-query"
+import { PartErrorBoundary, PartLoadError } from "./part-load-error"
 import type { FunctionArgs } from "convex/server"
 import { api } from "@/convex/_generated/api"
 import { useRouter } from "next/navigation"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useLocale, useTranslations } from "next-intl"
+import { formatLocalDateTime, formatLocalTime } from "@/lib/i18n/local-date-format"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 import { toast } from "sonner"
@@ -82,7 +86,11 @@ import {
   ArchiveRestore,
   Loader2,
 } from "lucide-react"
-import { pageMenuMembership } from "@/lib/admin/menu-membership"
+import {
+  usePageLifecycleDialogs,
+  type LifecycleConfirm,
+  type UnpublishRequest,
+} from "@/lib/admin/page-lifecycle-dialogs"
 import { LocaleTabs } from "./locale-tabs"
 import {
   languageChangeEditorNotice,
@@ -102,8 +110,6 @@ import { useConfirm } from "@/components/providers/confirm-provider"
 import {
   HomeDisabledMenuItem,
   UnpublishDialog,
-  unpublishRequest,
-  type UnpublishRequest,
 } from "@/components/admin/pages-list-snapshot-rows"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -136,6 +142,7 @@ import {
   isRecoveryBaseCurrent,
   parseRecoveryBase,
   writeCapturedRecoveryDraft,
+  retainRecoveryDraft,
 } from "./page-editor/lib/recovery"
 import {
   useRegisterAdminCommands,
@@ -148,7 +155,10 @@ import { AmberNotice } from "@/components/admin/amber-notice"
 import { useTranslationOffMessage } from "@/components/admin/content-types/content-type-names"
 import { useHiddenByTranslationSwitch } from "@/components/admin/content-types/use-hidden-by-translation-switch"
 import { type Block } from "@/convex/lib/blocks"
-import { hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
+import {
+  hasBlockBody,
+  type BlockBodyDoc,
+} from "@/convex/lib/pages/blockBodyContent"
 import { getLocaleDisplayName, type Locale } from "@/lib/i18n/config"
 import {
   type ActivePanel,
@@ -163,6 +173,7 @@ import {
   type PrePublishChecklistItem,
   type TranslateMode,
   staleSaveMessage,
+  refreshedPublishMessage,
 } from "./page-editor/lib/types"
 import {
   PageReadinessTrigger,
@@ -173,6 +184,7 @@ import { SeoPanel } from "./page-editor/components/seo-panel"
 import { PageHeaderMeta } from "./page-editor/components/page-header-meta"
 import { SettingsPanel } from "./page-editor/components/settings-panel"
 import { BlocksPanel } from "./page-editor/components/blocks-panel"
+import { RichTextHistoryGuard } from "./rich-text-editor"
 import { SnapshotHistoryPanelSlot } from "./page-editor/components/snapshot-history-panel"
 import {
   usePageSave,
@@ -199,10 +211,14 @@ import {
   checklistItemKey,
   checklistItemsKey,
   publishBlockerMessage,
+  withCurrentBlockGaps,
+  withCurrentHeading,
   withCurrentOpenerPlacement,
+  withCurrentH1Warnings,
 } from "./page-editor/lib/checklist"
 import {
   adoptLocaleBase,
+  adoptPublicClocks,
   adoptRecoveryBase,
   bufferRecoveryBase,
   type Buffered,
@@ -260,14 +276,11 @@ import {
 /**
  * Permissive shape of a `content[locale]` bag as this editor reads it.
  *
- * The stored arm union widened when plan 029 C10 registered the pure-form
- * `testimonial` arm — its `content[locale]` is `{title, quote}` with no
- * `metaTitle` / `metaDescription` / `blocks`. This editor is the
- * block-body editor (plan 029 C10 task 13 will ship the testimonial
- * pure-form editor separately); reading through this shape lets absent
- * keys read as `undefined` without static-type refusal, and testimonial
- * pages that end up here render an empty block canvas until the
- * pure-form editor lands.
+ * The stored arm union includes pure-form arms (`blockBody: false`) whose
+ * `content[locale]` has no `metaTitle` / `metaDescription` / `blocks`. This
+ * editor is the block-body editor; reading through this shape lets absent
+ * keys read as `undefined` without static-type refusal, and a pure-form page
+ * that ends up here renders an empty block canvas.
  */
 type BlockBodyLocaleReadBag =
   | {
@@ -281,6 +294,14 @@ const asBlockBodyLocaleBag = (value: unknown): BlockBodyLocaleReadBag =>
   value as BlockBodyLocaleReadBag
 
 const headingContract = resolveFieldContract("title")
+
+/** The checklist items a field action may focus: blockers and sample-link warnings. */
+function focusableChecklistKey(checklist: PrePublishChecklist) {
+  return checklistItemsKey([
+    ...checklist.blockers,
+    ...checklist.warnings.filter((item) => item.code === "sample_link"),
+  ])
+}
 
 function currentTimestamp() {
   return Date.now()
@@ -348,6 +369,17 @@ async function tryAsync(
     await run()
   } catch (err) {
     onError(err)
+  }
+}
+
+async function tryOrElse<T>(
+  run: () => Promise<T>,
+  onError: (err: unknown) => T
+): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    return onError(err)
   }
 }
 
@@ -440,8 +472,8 @@ async function carryOverRecoveredCopyFields({
 }: {
   convex: ReturnType<typeof useConvex>
   newId: Id<"pages">
-  // `pageType` state narrowed by the caller (testimonial has no block body).
-  blockBodyPageType: Exclude<PageEditorProps["page"]["pageType"], "testimonial">
+  // `pageType` state narrowed by the caller to a block-body arm.
+  blockBodyPageType: BlockBodyDoc["pageType"]
   currentLocale: Locale
   title: string
   metaTitle: string
@@ -522,11 +554,32 @@ async function carryOverRecoveredCopyFields({
   }
 }
 
+type LocaleOutcome = {
+  draftGeneration: number
+  publicGeneration: number
+  hasDraft: boolean
+}
+
+// This session's own last Publish or Unpublish of one language: the public
+// generation it produced and the shared generation that it sent or saw.
+type OwnPublication = {
+  publicGeneration: number
+  sharedGeneration: number
+  live: boolean
+}
+
 type PageEditorProps = {
   page: Page
   // Supplied by the editor page's `pages.getForEdit` server read. Seeds the
   // "Unpublished changes" badge (via `hasStaging`).
   hasStaging: boolean
+  // The languages that have a working draft, from the same server read. When
+  // absent, `hasStaging` applies to every language.
+  draftLocales?: readonly string[]
+  // The languages that are live now and whose live version lacks a shared
+  // value (parent page, share image, shared custom field) that is saved, from
+  // the same server read. Absent: none.
+  sharedPendingLocales?: readonly string[]
   stagingUpdatedAt: number | undefined
   // The page's publishing state (generations per language). Every editor
   // runs on it; the route shows "not found" without it.
@@ -618,6 +671,8 @@ export function PageEditor(props: PageEditorProps) {
 function PageEditorSession({
   page,
   hasStaging: initialHasStaging,
+  draftLocales,
+  sharedPendingLocales,
   stagingUpdatedAt: initialStagingUpdatedAt,
   publication,
   aiWritingRouteData,
@@ -654,27 +709,32 @@ function PageEditorSession({
   const confirm = useConfirm()
   const displayError = useCaughtError()
   const adminLocale = useLocale()
+  const format = useFormatter()
   const t = useTranslations("editor.page")
   const ownsPageHeading =
     contentTypeDefs[page.pageType].capabilities.pageHeading
   const tPageSave = useTranslations("editor.pageSave")
-  const tAuthorMember = useTranslations("pages.authorMember")
   const tLanguageChange = useTranslations("editor.page.languageChange")
   const readinessCopy = usePrePublishReadinessCopy()
   const tReadiness = useTranslations("editor.readiness")
   const tPrePublish = useTranslations("editor.prePublish")
   const resolveChecklistTarget = useChecklistTarget()
 
-  const siteConfig = useQuery(api.cms.settings.getSiteConfig)
+  // B162: these reads never throw during render. A failure shows one local
+  // error in the notice area; the data stays as while loading.
+  const siteConfigQuery = useResilientQuery(api.cms.settings.getSiteConfig, {})
+  const siteConfig = siteConfigQuery.data
   // F09 row 39: set only during a content-language replacement.
-  const sourcePublicationNotice = useQuery(
+  const sourcePublicationNoticeQuery = useResilientQuery(
     api.cms.language.getSourcePublicationNotice,
     { pageId: page._id }
   )
-  const retainedTargetRemedy = useQuery(
+  const sourcePublicationNotice = sourcePublicationNoticeQuery.data
+  const retainedTargetRemedyQuery = useResilientQuery(
     api.cms.language.getRetainedTargetDraftRemedy,
     !targetDraftLocale ? { pageId: page._id } : "skip"
   )
+  const retainedTargetRemedy = retainedTargetRemedyQuery.data
   const workflow = useEditionPageWorkflow(page._id)
   const enabledLocales = siteConfig?.enabledLocales ?? ["en"]
   const defaultLocale = siteConfig?.defaultLocale ?? routeDefaultLocale ?? "en"
@@ -732,12 +792,7 @@ function PageEditorSession({
       (p) =>
         p._id !== page._id &&
         p.status !== "archived" &&
-        !isDescendant(p._id) &&
-        // Plan 028 C5 — author pages mount flat under `/authors/` (C3
-        // routing) and don't participate in the ancestry hierarchy, so
-        // they can't be picked as parents nor take one.
-        p.pageType !== "author" &&
-        page.pageType !== "author"
+        !isDescendant(p._id)
     )
   })()
 
@@ -919,6 +974,8 @@ function PageEditorSession({
   // through `advanceDraftRevision`).
   function setSlug(value: SetStateAction<typeof slug>) {
     noteDraftWrite()
+    // Only the two typing handlers mark their address as typed, after this.
+    setTypedSlug(null)
     setSlugState(value)
   }
   function setPageType(value: SetStateAction<typeof pageType>) {
@@ -928,14 +985,6 @@ function PageEditorSession({
   function setParentId(value: SetStateAction<typeof parentId>) {
     noteDraftWrite()
     setParentIdState(value)
-  }
-  function setAuthorIds(value: SetStateAction<typeof authorIds>) {
-    noteDraftWrite()
-    setAuthorIdsState(value)
-  }
-  function setTags(value: SetStateAction<typeof tags>) {
-    noteDraftWrite()
-    setTagsState(value)
   }
   function setMetaTitle(value: SetStateAction<typeof metaTitle>) {
     noteDraftWrite()
@@ -1011,9 +1060,6 @@ function PageEditorSession({
   const [title, setTitleState] = useState(
     () => retainedLocaleDraft?.title ?? getTitle(page, currentLocale)
   )
-  // Set when a Save was refused because the title is blank; it keeps the title
-  // marked until a real title is typed or the editor loads another draft.
-  const [titleSaveRefused, setTitleSaveRefused] = useState(false)
   const [transferPending, setTransferPending] = useState(false)
   const transferSequence = useRef(0)
   const transferPendingRef = useRef<TransferToken | null>(null)
@@ -1025,25 +1071,14 @@ function PageEditorSession({
       pending.sequence !== token.sequence
     ) return
     transferPendingRef.current = null
-    // Refusal focus can run in the next microtask, before batched DOM updates.
-    // Re-enable the title before the existing focus handoff in that path only.
-    if (token.isCurrent() && titleRefusedRef.current)
-      flushSync(() => setTransferPending(false))
-    else setTransferPending(false)
+    setTransferPending(false)
   }
   const titleRequiredId = useId()
   const saveReasonId = useId()
   const publishReasonId = useId()
-  // Whether the last refused Save was the blank-title refusal, read by the
-  // dialog/popover callers that run a Save first (Copy from,
-  // Translate from). `focusTitleOnCloseRef` asks the one that closes next to
-  // hand focus to the title instead of back to its trigger.
-  const titleRefusedRef = useRef(false)
-  const focusTitleOnCloseRef = useRef(false)
   function setTitle(value: string) {
     advanceDraftRevision()
     setTitleState(value)
-    if (value.trim() !== "") setTitleSaveRefused(false)
   }
   const [slug, setSlugState] = useState(
     () =>
@@ -1051,22 +1086,34 @@ function PageEditorSession({
       initialPageDraftHandoff?.slug ??
       initialSlugFor(currentLocale)
   )
+  /** The address the owner last typed, until its check catches up (B162). */
+  const [typedSlug, setTypedSlug] = useState<string | null>(null)
   const [slugLinked, setSlugLinked] = useState(
-    () =>
-      retainedLocaleDraft?.slugLinked ??
+    () => {
+      const retained = retainedPublicationBase?.locales.find(
+        (entry) => entry.locale === currentLocale
+      )
+      const current = publication.locales.find(
+        (entry) => entry.locale === currentLocale
+      )
+      const retainedGeneration = retained?.publicGeneration ?? 0
+      const currentGeneration = current?.publicGeneration ?? 0
+      let selected = current
+      if (retainedGeneration > currentGeneration) {
+        selected = retained
+      }
+      if (wasLocalePublished(selected)) return false
+      return retainedLocaleDraft?.slugLinked ??
       (initialPageDraftHandoff?.slug
         ? false
         : isSlugLinked(currentLocale, initialSlugFor(currentLocale)))
+    }
   )
   const [pageType, setPageTypeState] = useState(
     retainedSharedDraft?.values.pageType ?? page.pageType
   )
-  // Per-locale *persisted* slug, so the slug field can distinguish a saved
-  // localized override from one that's only auto-previewed from the title. The
-  // `page` prop isn't refetched after save, so we keep this in sync ourselves
-  // (mirroring the mutation's rule: a non-default slug equal to the base is
-  // stored as "no override"). Default locale lives under `defaultLocale`.
-  const [savedSlugByLocale, setSavedSlugByLocale] = useState<
+  // Track each language’s persisted identifier after Save.
+  const [, setSavedSlugByLocale] = useState<
     Record<string, string>
   >(() => {
     const map: Record<string, string> = {}
@@ -1080,21 +1127,6 @@ function PageEditorSession({
   // so we send `undefined` to clear it on save.
   const [parentId, setParentIdState] = useState<string>(
     retainedSharedDraft?.values.parentId ?? page.parentId ?? ""
-  )
-  // Byline references for post pages. Post-arm-only field (plan 028 C1);
-  // non-post pages start empty. Ordered — index 0 is the lead author by
-  // convention (plan 029 C10 §Q6, task 14).
-  const [authorIds, setAuthorIdsState] = useState<Id<"pages">[]>(
-    retainedSharedDraft?.values.authorIds ??
-      (page.pageType === "post"
-        ? (page.authorIds ?? [])
-            .map((a) => a.pageId)
-            .filter((id): id is Id<"pages"> => id !== undefined)
-        : [])
-  )
-  const [tags, setTagsState] = useState<string[]>(
-    retainedSharedDraft?.values.tags ??
-      (page.pageType === "post" ? (page.tags ?? []) : [])
   )
   const [metaTitle, setMetaTitleState] = useState(
     initialPageDraftHandoff?.metaTitle ?? localeContent?.metaTitle ?? ""
@@ -1252,7 +1284,6 @@ function PageEditorSession({
     switchingLocale = false
   ) {
     activeLocaleBufferRef.current = prepared
-    setTitleSaveRefused(false)
     setTitle(prepared.title)
     setSlug(prepared.slug)
     setSlugLinked(prepared.slugLinked)
@@ -1352,6 +1383,22 @@ function PageEditorSession({
       handledSeoFocusRequest.current = seoFocusRequest
     }
   }, [seoFocusRequest, activePanel])
+  // Go to field for an empty address: Settings › URL identifier, focused once
+  // the panel has mounted (as the SEO request above).
+  const [addressFocusRequest, setAddressFocusRequest] = useState(0)
+  const handledAddressFocusRequest = useRef(0)
+  useEffect(() => {
+    if (
+      activePanel !== "settings" ||
+      handledAddressFocusRequest.current === addressFocusRequest
+    )
+      return
+    const input = document.getElementById("page-slug")
+    if (input) {
+      input.focus()
+      handledAddressFocusRequest.current = addressFocusRequest
+    }
+  }, [addressFocusRequest, activePanel])
   const [blockPickerOpen, setBlockPickerOpen] = useState(false)
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null)
   const [focusedFirstControlTarget, setFocusedFirstControlTarget] =
@@ -1405,10 +1452,33 @@ function PageEditorSession({
   const visiblePrePublishChecklist = (() => {
     if (!prePublishChecklist || prePublishChecklistError) return undefined
 
-    const currentChecklist = withCurrentOpenerPlacement(
-      prePublishChecklist,
-      blocks,
-      currentLocale
+    // Opener order and block gaps follow the unsaved blocks of this language,
+    // and its Heading blocker follows the unsaved Heading. A language with no
+    // saved version gets no added Heading blocker: its tab names the missing
+    // language instead.
+    const currentChecklist = withCurrentHeading(
+      withCurrentBlockGaps(
+        withCurrentH1Warnings(
+          withCurrentOpenerPlacement(prePublishChecklist, blocks, currentLocale),
+          {
+            blocks,
+            locale: currentLocale,
+            pageHeading: typeof localizedFieldValues.heading === "string"
+              ? localizedFieldValues.heading
+              : JSON.stringify(buildPMDocForContract(title, { contract: "title" })),
+            pageType,
+          }
+        ),
+        blocks,
+        currentLocale
+      ),
+      {
+        locale: currentLocale,
+        defaultLocale,
+        heading: title,
+        addMissing:
+          ownsPageHeading && page.content?.[currentLocale] !== undefined,
+      }
     )
 
     // Plan 029 C9a — filter descriptor `missing_required_field` items whose
@@ -1458,14 +1528,9 @@ function PageEditorSession({
     }
 
     if (currentLocale !== defaultLocale) {
-      const blockers = currentChecklist.blockers.filter((item) => {
-        if (
-          item.code === "missing_heading" &&
-          item.locales?.includes(currentLocale)
-        )
-          return !title.trim()
-        return descriptorFieldContentPresent(item)
-      })
+      const blockers = currentChecklist.blockers.filter(
+        descriptorFieldContentPresent
+      )
       const warnings = currentChecklist.warnings.filter(
         descriptorFieldContentPresent
       )
@@ -1482,10 +1547,7 @@ function PageEditorSession({
       metaDescription.trim().length > 0 || !!page.seo?.metaDescription?.trim()
     const hasContentSections = blocks.length > 0
     const blockers = currentChecklist.blockers.filter((item) => {
-      if (
-        item.code === "missing_default_locale_title" ||
-        item.code === "missing_heading"
-      ) {
+      if (item.code === "missing_default_locale_title") {
         return item.locales?.[0] === currentLocale ? !titleIsPresent : true
       }
       if (!descriptorFieldContentPresent(item)) return false
@@ -1565,61 +1627,19 @@ function PageEditorSession({
         ]
       : []),
   ] as const
-  const activeEditors = useQuery(api.cms.pages.listActiveEditors, {
-    pageId: page._id,
-  })
-  const pageEditorLock = useQuery(api.cms.pages.getPageEditorLock, {
-    pageId: page._id,
-  })
+  const activeEditorsQuery = useResilientQuery(
+    api.cms.pages.listActiveEditors,
+    { pageId: page._id }
+  )
+  const activeEditors = activeEditorsQuery.data
+  const pageEditorLockQuery = useResilientQuery(
+    api.cms.pages.getPageEditorLock,
+    { pageId: page._id }
+  )
+  const pageEditorLock = pageEditorLockQuery.data
   const [addressWasTyped, setAddressWasTyped] = useState(
     () => retainedLocaleDraft?.addressWasTyped ?? false
   )
-  const addressMessages = usePageAddressMessages(defaultLocale)
-  const addressAvailability = useQuery(
-    api.cms.publication.addressAvailability,
-    {
-      pageId: page._id,
-      locale: currentLocale,
-      slug,
-      parentId: parentId ? (parentId as Id<"pages">) : null,
-      intent: slugLinked && !addressWasTyped ? "generated" : "typed",
-    }
-  )
-  const addressAllocation = addressAvailability?.entries.find(
-    (entry) => entry.locale === currentLocale
-  )?.allocation
-  const allocatedLinked = Boolean(
-    !addressWasTyped &&
-    addressAllocation &&
-    addressAllocation.wantedSlug === slugify(title) &&
-    addressAllocation.allocatedSlug === slug
-  )
-  const duplicatePage = useMutation(api.cms.publication.duplicatePage)
-  const [duplicating, setDuplicating] = useState(false)
-  const duplicatingRef = useRef(false)
-  const createPage = useMutation(api.cms.pages.create)
-  const presentationCatalog = useQuery(
-    api.cms.blocks.getPresentationCatalog,
-    {}
-  )
-  const saveEditorSnapshotDraft = useMutation(
-    api.cms.publication.saveEditorDraft
-  )
-  const saveTargetLocaleDraft = useMutation(api.cms.publication.saveLocaleDraft)
-  const saveTargetSharedDraft = useMutation(api.cms.publication.saveSharedDraft)
-  const publishSnapshotLocale = useMutation(api.cms.publication.publishLocale)
-  const discardSnapshotLocaleDraft = useMutation(
-    api.cms.publication.discardLocaleDraft
-  )
-  const withdrawSnapshotLocale = useMutation(api.cms.publication.withdrawLocale)
-  const archiveSnapshotPage = useMutation(api.cms.publication.archivePage)
-  const restoreSnapshotPage = useMutation(api.cms.publication.restorePage)
-  const softDeleteSnapshotPage = useMutation(api.cms.publication.softDeletePage)
-  const deleteRetainedTargetDraft = useMutation(
-    api.cms.language.deleteRetainedTargetDraft
-  )
-  const [deletingRetainedTargetDraft, setDeletingRetainedTargetDraft] =
-    useState(false)
   // One generation base per content buffer this tab holds, taken when each
   // buffer was loaded. `publication` is a server prop that a later
   // `router.refresh()` replaces without reloading any buffer, so it is read only
@@ -1643,6 +1663,69 @@ function PageEditorSession({
     base: SnapshotEditorPublication
     archived: boolean
   }>()
+  // This session's own last result per language. A language with no entry
+  // reads the server props directly; an entry gives way to newer server props
+  // (another tab, a refresh after a restore). Props with an older draft
+  // generation predate this session's Save, whatever their public generation.
+  const [localeOutcomes, setLocaleOutcomes] = useState<
+    Record<string, LocaleOutcome>
+  >({})
+  // A shared field (parent page, share image, shared custom fields) is saved
+  // once for every language. The server says which live versions lack the
+  // saved value (`sharedPendingLocales`). This session keeps two facts, only
+  // for the time until server data that includes them arrives: the shared
+  // generation that its last Save returned, and for each language its last
+  // Publish or Unpublish.
+  const [ownSharedGeneration, setOwnSharedGeneration] = useState<number>()
+  const [ownPublications, setOwnPublications] = useState<
+    Record<string, OwnPublication>
+  >({})
+  function rememberLocaleOutcome(locale: string, outcome: LocaleOutcome) {
+    setLocaleOutcomes((previous) => ({ ...previous, [locale]: outcome }))
+  }
+  function rememberOwnPublication(locale: string, own: OwnPublication) {
+    setOwnPublications((previous) => ({ ...previous, [locale]: own }))
+  }
+  function localeHasSharedPending(locale: string) {
+    const server = publication.locales.find((entry) => entry.locale === locale)
+    const own = ownPublications[locale]
+    const savedHere = ownSharedGeneration
+    // The props are older than this session's Publish of the language: only a
+    // shared Save made after that Publish is missing from the live version.
+    if (own && (server?.publicGeneration ?? 0) < own.publicGeneration)
+      return own.live && savedHere !== undefined && savedHere > own.sharedGeneration
+    // The props are older than this session's Save: every live language lacks it.
+    if (savedHere !== undefined && publication.sharedDraftGeneration < savedHere)
+      return (
+        (server?.state ?? (server?.currentSnapshotId ? "published" : "draft")) ===
+        "published"
+      )
+    return sharedPendingLocales?.includes(locale) ?? false
+  }
+  // The language's own unpublished text: the localized draft state only.
+  function localeHasOwnDraft(locale: string) {
+    const server = publication.locales.find((entry) => entry.locale === locale)
+    const own = localeOutcomes[locale]
+    const serverHasDraft = draftLocales
+      ? draftLocales.includes(locale)
+      : initialHasStaging
+    const ownIsCurrent =
+      own !== undefined &&
+      !(
+        server &&
+        (server.draftGeneration > own.draftGeneration ||
+          (server.draftGeneration === own.draftGeneration &&
+            server.publicGeneration > own.publicGeneration))
+      )
+    return ownIsCurrent ? own.hasDraft : serverHasDraft
+  }
+  // The badge and Publish: own text, or a saved shared field that the live
+  // version lacks.
+  function localeHasStaging(locale: string) {
+    return localeHasOwnDraft(locale) || localeHasSharedPending(locale)
+  }
+  const currentLocaleHasOwnDraft = localeHasOwnDraft(currentLocale)
+  const currentLocaleHasStaging = localeHasStaging(currentLocale)
   const ownLocale = publicationResult?.base.locales.find(
     (entry) => entry.locale === currentLocale
   )
@@ -1658,7 +1741,136 @@ function PageEditorSession({
     ownLocale.publicGeneration > (incomingLocale?.publicGeneration ?? -1)
       ? ownLocale
       : incomingLocale
-  const localeWasPublished = wasLocalePublished(displayedLocale)
+  function localeWasEverPublished(locale: string) {
+    const incoming = publication.locales.find((entry) => entry.locale === locale)
+    const own = publicationResult?.base.locales.find((entry) => entry.locale === locale)
+    const held = initialPublicationBase?.locales.find((entry) => entry.locale === locale)
+    return wasLocalePublished({ publicGeneration: Math.max(incoming?.publicGeneration ?? 0, own?.publicGeneration ?? 0, held?.publicGeneration ?? 0) })
+  }
+  const localeWasPublished = localeWasEverPublished(currentLocale)
+  const latestPublicGeneration = Math.max(
+    incomingLocale?.publicGeneration ?? 0,
+    ownLocale?.publicGeneration ?? 0,
+    initialPublicationBase?.locales.find((entry) => entry.locale === currentLocale)?.publicGeneration ?? 0
+  )
+  const latestLifecycleGeneration = Math.max(
+    publication.lifecycleGeneration,
+    publicationResult?.base.lifecycleGeneration ?? 0
+  )
+  const [verifiedLivePath, setVerifiedLivePath] = useState<{
+    locale: string
+    publicGeneration: number
+    lifecycleGeneration: number
+    path?: string
+  }>()
+  const livePathSequence = useRef(0)
+  const livePath = verifiedLivePath?.locale === currentLocale &&
+    verifiedLivePath.publicGeneration === latestPublicGeneration &&
+    verifiedLivePath.lifecycleGeneration === latestLifecycleGeneration
+    ? verifiedLivePath.path : undefined
+
+  function verifyLivePath(locale: Locale, publicGeneration: number, lifecycleGeneration: number) {
+    const sequence = ++livePathSequence.current
+    return Promise.resolve().then(() => convex.query(api.cms.pages.getForEdit, { id: page._id, liveLocale: locale })).then(
+      (result) => {
+        const row = result?.publication?.locales.find((entry) => entry.locale === locale)
+        if (
+          sequence !== livePathSequence.current ||
+          activeLocaleRef.current !== locale ||
+          result?.publication?.lifecycleGeneration !== lifecycleGeneration ||
+          row?.publicGeneration !== publicGeneration
+        ) return
+        setVerifiedLivePath({ locale, publicGeneration, lifecycleGeneration, path: row.livePath })
+      },
+      () => {
+        // A failed verification never turns an unchecked address into a live URL.
+        if (sequence === livePathSequence.current && activeLocaleRef.current === locale)
+          setVerifiedLivePath(undefined)
+      }
+    )
+  }
+
+  const runLiveCheck = useEffectEvent((locale: Locale, publicGeneration: number, lifecycleGeneration: number) => {
+    void verifyLivePath(locale, publicGeneration, lifecycleGeneration)
+  })
+  useEffect(() => {
+    runLiveCheck(currentLocale, latestPublicGeneration, latestLifecycleGeneration)
+    return () => { livePathSequence.current += 1 }
+  }, [currentLocale, latestPublicGeneration, latestLifecycleGeneration])
+
+  const addressMessages = usePageAddressMessages(defaultLocale)
+  // The address check waits 300 ms after the owner's last keystroke in the
+  // address or the Heading (B162). Any other change (language switch, draft
+  // adoption, restore, allocation) checks the address on screen at once, as
+  // before, so the allocation linkage reads the current address.
+  const [checkedSlug, setCheckedSlug] = useState(slug)
+  if (checkedSlug !== slug && typedSlug !== slug) setCheckedSlug(slug)
+  useEffect(() => {
+    if (checkedSlug === slug) return
+    const timer = window.setTimeout(() => {
+      setCheckedSlug(slug)
+      setTypedSlug(null)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [checkedSlug, slug])
+  const addressCheck = useResilientQuery(
+    api.cms.publication.addressAvailability,
+    {
+      pageId: page._id,
+      locale: currentLocale,
+      slug: checkedSlug,
+      parentId: parentId ? (parentId as Id<"pages">) : null,
+      intent: !localeWasPublished && slugLinked && !addressWasTyped ? "generated" : "typed",
+    }
+  )
+  // Only a result for the address on screen counts. A stale, missing or
+  // failed check is no result: Save and Publish then let the server decide.
+  const addressAvailability =
+    checkedSlug === slug && !addressCheck.error
+      ? addressCheck.data
+      : undefined
+  // The Heading-to-address link keeps the last success for this same check
+  // through a failure, as the cached `useQuery` did, so a failed check never
+  // turns a generated address into a typed one.
+  const addressAllocation = (
+    checkedSlug === slug ? addressCheck.data : undefined
+  )?.entries.find(
+    (entry) => entry.locale === currentLocale
+  )?.allocation
+  const allocatedLinked = Boolean(
+    !localeWasPublished &&
+    !addressWasTyped &&
+    addressAllocation &&
+    addressAllocation.wantedSlug === slugify(title) &&
+    addressAllocation.allocatedSlug === slug
+  )
+  const duplicatePage = useMutation(api.cms.publication.duplicatePage)
+  const [duplicating, setDuplicating] = useState(false)
+  const duplicatingRef = useRef(false)
+  const createPage = useMutation(api.cms.pages.create)
+  const presentationCatalogQuery = useResilientQuery(
+    api.cms.blocks.getPresentationCatalog,
+    {}
+  )
+  const presentationCatalog = presentationCatalogQuery.data
+  const saveEditorSnapshotDraft = useMutation(
+    api.cms.publication.saveEditorDraft
+  )
+  const saveTargetLocaleDraft = useMutation(api.cms.publication.saveLocaleDraft)
+  const saveTargetSharedDraft = useMutation(api.cms.publication.saveSharedDraft)
+  const publishSnapshotLocale = useMutation(api.cms.publication.publishLocale)
+  const discardSnapshotLocaleDraft = useMutation(
+    api.cms.publication.discardLocaleDraft
+  )
+  const withdrawSnapshotLocale = useMutation(api.cms.publication.withdrawLocale)
+  const archiveSnapshotPage = useMutation(api.cms.publication.archivePage)
+  const restoreSnapshotPage = useMutation(api.cms.publication.restorePage)
+  const softDeleteSnapshotPage = useMutation(api.cms.publication.softDeletePage)
+  const deleteRetainedTargetDraft = useMutation(
+    api.cms.language.deleteRetainedTargetDraft
+  )
+  const [deletingRetainedTargetDraft, setDeletingRetainedTargetDraft] =
+    useState(false)
   const displayedStatus = ownsLifecycle
     ? publicationResult.archived
       ? "archived"
@@ -1691,8 +1903,6 @@ function PageEditorSession({
   >({
     pageType,
     parentId,
-    authorIds,
-    tags,
     seoOgImage,
     sharedFieldValues,
     refusalBase: retainedSharedDraft?.refusalBase,
@@ -1702,8 +1912,6 @@ function PageEditorSession({
       ...sharedBufferRef.current,
       pageType,
       parentId,
-      authorIds,
-      tags,
       seoOgImage,
       sharedFieldValues,
     }
@@ -1785,7 +1993,7 @@ function PageEditorSession({
   // new-language version saves through the two commands that accept it. They
   // are separate transactions: if the shared half fails after the language
   // half saved, the owner sees the error and a retry resaves both.
-  const persistTargetDraft: SaveSnapshotEditorDraft = async (patch) => {
+  const persistTargetDraft: SaveSnapshotEditorDraft = async (patch, onLocalizedSaved) => {
     const publicationState = draftSaveBase(patch)
     if (patch.localized) {
       const localeState = localeBaseOf(publicationState, patch.localized.locale)
@@ -1811,6 +2019,12 @@ function PageEditorSession({
       ) {
         publicationState.locales.push(localeState)
       }
+      rememberLocaleOutcome(patch.localized.locale, {
+        draftGeneration: result.generation,
+        publicGeneration: localeState.publicGeneration,
+        hasDraft: true,
+      })
+      onLocalizedSaved?.()
     }
     if (patch.shared) {
       const result = await saveTargetSharedDraft({
@@ -1820,6 +2034,7 @@ function PageEditorSession({
         expectedLifecycleGeneration: publicationState.lifecycleGeneration,
       })
       publicationState.sharedDraftGeneration = result.generation
+      setOwnSharedGeneration(result.generation)
     }
     return { updatedAt: currentTimestamp() }
   }
@@ -1848,8 +2063,8 @@ function PageEditorSession({
     })
   }
 
-  const persistSnapshotEditorDraft: SaveSnapshotEditorDraft = async (patch) => {
-    if (targetDraftLocale) return persistTargetDraft(patch)
+  const persistSnapshotEditorDraft: SaveSnapshotEditorDraft = async (patch, onLocalizedSaved) => {
+    if (targetDraftLocale) return persistTargetDraft(patch, onLocalizedSaved)
     const publicationState = draftSaveBase(patch)
     const localeState = patch.localized
       ? localeBaseOf(publicationState, patch.localized.locale)
@@ -1898,6 +2113,11 @@ function PageEditorSession({
       ) {
         publicationState.locales.push(localeState)
       }
+      rememberLocaleOutcome(localeState.locale, {
+        draftGeneration: result.draftGeneration,
+        publicGeneration: localeState.publicGeneration,
+        hasDraft: true,
+      })
     }
     if (checklistSave && result.draftGeneration !== undefined) {
       const { locale, structureVersion, blocksKey } = checklistSave
@@ -1905,6 +2125,7 @@ function PageEditorSession({
     }
     if (result.sharedDraftGeneration !== undefined) {
       publicationState.sharedDraftGeneration = result.sharedDraftGeneration
+      setOwnSharedGeneration(result.sharedDraftGeneration)
     }
     return {
       updatedAt: result.updatedAt,
@@ -1915,20 +2136,51 @@ function PageEditorSession({
   const editorPublishPage: PublishPage = async () => {
     const publicationState = snapshotBase()
     const localeState = currentPublicationLocale()!
-    const result = await publishSnapshotLocale({
-      pageId: page._id,
-      locale: currentLocale,
-      expectedDraftGeneration: localeState.draftGeneration,
-      expectedSharedDraftGeneration: publicationState.sharedDraftGeneration,
-      expectedPublicGeneration: localeState.publicGeneration,
-      expectedLifecycleGeneration: publicationState.lifecycleGeneration,
-      expectedReleaseGeneration: localeState.releaseGeneration,
-    })
+    const publishedLocale = currentLocale
+    // The shared generation this Publish sends: its snapshot holds that state.
+    const sentSharedGeneration = publicationState.sharedDraftGeneration
+    let result: Awaited<ReturnType<typeof publishSnapshotLocale>>
+    try {
+      result = await publishSnapshotLocale({
+        pageId: page._id,
+        locale: currentLocale,
+        expectedDraftGeneration: localeState.draftGeneration,
+        expectedSharedDraftGeneration: publicationState.sharedDraftGeneration,
+        expectedPublicGeneration: localeState.publicGeneration,
+        expectedLifecycleGeneration: publicationState.lifecycleGeneration,
+        expectedReleaseGeneration: localeState.releaseGeneration,
+      })
+    } catch (err) {
+      if (!hasErrorCode(err, "PAGE_LOCALE_PUBLICATION_STALE")) throw err
+      let fresh
+      try {
+        fresh = await convex.query(api.cms.pages.getForEdit, { id: page._id })
+      } catch {
+        throw new Error(staleSaveMessage)
+      }
+      if (!adoptPublicClocks(publicationState, fresh?.publication, currentLocale)) {
+        throw new Error(staleSaveMessage)
+      }
+      rememberPublicationResult(publicationState, false)
+      throw new Error(refreshedPublishMessage)
+    }
     localeState.publicGeneration = result.publicGeneration
     localeState.releaseGeneration += 1
     localeState.currentSnapshotId = result.snapshotId
     localeState.state = "published"
     rememberPublicationResult(publicationState, false)
+    rememberLocaleOutcome(currentLocale, {
+      draftGeneration: localeState.draftGeneration,
+      publicGeneration: result.publicGeneration,
+      hasDraft: false,
+    })
+    rememberOwnPublication(publishedLocale, {
+      publicGeneration: result.publicGeneration,
+      sharedGeneration: sentSharedGeneration,
+      live: true,
+    })
+    setVerifiedLivePath(undefined)
+    await verifyLivePath(currentLocale, result.publicGeneration, publicationState.lifecycleGeneration)
     return { updatedAt: result.publishedAt }
   }
 
@@ -1942,6 +2194,11 @@ function PageEditorSession({
       expectedLifecycleGeneration: publicationState.lifecycleGeneration,
     })
     localeState.draftGeneration = result.generation
+    rememberLocaleOutcome(currentLocale, {
+      draftGeneration: result.generation,
+      publicGeneration: localeState.publicGeneration,
+      hasDraft: false,
+    })
     return null
   }
 
@@ -1976,6 +2233,13 @@ function PageEditorSession({
         localeState.publicGeneration += 1
         localeState.currentSnapshotId = undefined
         localeState.state = "draft"
+        rememberOwnPublication(currentLocale, {
+          publicGeneration: localeState.publicGeneration,
+          sharedGeneration: publicationState.sharedDraftGeneration,
+          live: false,
+        })
+        livePathSequence.current += 1
+        setVerifiedLivePath(undefined)
       }
       rememberPublicationResult(publicationState, false)
     } else if (args.status === "archived") {
@@ -1999,7 +2263,7 @@ function PageEditorSession({
     recoveryDraft,
     recoveryRefused,
     refuseForRecovery,
-    setRecoveryDraft,
+    resolveRecoveryDraft,
     clearRecoveryDraftState,
     discardRecoveryDraft,
     rememberUpdatedAt,
@@ -2041,8 +2305,6 @@ function PageEditorSession({
       addressWasTyped,
       pageType,
       parentId,
-      authorIds,
-      tags,
       metaTitle,
       metaDescription,
       blocks,
@@ -2058,7 +2320,8 @@ function PageEditorSession({
       localizedFieldValues,
       copiedLanguageValues,
     },
-    hasStaging: initialHasStaging,
+    hasStaging: currentLocaleHasStaging,
+    hasOwnDraft: currentLocaleHasOwnDraft,
     recoveryDraftForFlush(draft) {
       return {
         ...draft,
@@ -2130,23 +2393,15 @@ function PageEditorSession({
       }
     },
     refuseDraft(draft, { snapshot, addressCleared }) {
-      // Runs only for a localized write (title, content or address), so a
-      // clean page, or a shared-field-only edit, on a locale whose saved title
-      // is blank still saves, publishes and transfers. Every caller is a user
-      // action, so the toast and focus never fire from a background tick.
-      if (draft.title.trim() === "") {
-        toast.error(tPageSave("titleRequired"))
-        titleRefusedRef.current = true
-        setTitleSaveRefused(true)
-        queueMicrotask(() => document.getElementById("page-title")?.focus())
-        return true
-      }
+      // Runs only for a localized write (title, content or address). Save
+      // accepts an empty Heading (owner 2026-11-28, B293): only Publish needs
+      // it. Every caller is a user action, so the toast never fires from a
+      // background tick.
       // Legacy path: clearing a non-default locale's address is legitimate
       // (it deletes the override and reuses the default-locale address); the
       // snapshot server needs one, and so does a default-locale address that
       // was emptied (a blank one is otherwise ignored and the page keeps its
       // old address while the field shows nothing).
-      titleRefusedRef.current = false
       if ((snapshot || addressCleared) && draft.slug.trim() === "") {
         toast.error(tPageSave("slugRequired"))
         return true
@@ -2157,28 +2412,42 @@ function PageEditorSession({
     presentationCatalogRevision: presentationCatalog?.revision,
     saveSnapshotDraft: persistSnapshotEditorDraft,
     addressIntent: () =>
-      (slugLinked || allocatedLinked) && !addressWasTyped
+      !localeWasPublished && (slugLinked || allocatedLinked) && !addressWasTyped
         ? "generated"
         : "typed",
     onAddressAllocated: (allocated, wanted) => {
       if (slug === wanted) {
         setSlug(allocated)
-        setAddressWasTyped(false)
       }
     },
-    refuseAddress: () => {
+    refuseAddress: async (desired, isCurrent) => {
+      let checked = addressAvailability
+      if (desired !== slug) {
+        const queryParentId = parentId ? (parentId as Id<"pages">) : null
+        const queryIntent = !localeWasPublished && slugLinked && !addressWasTyped
+          ? "generated" : "typed"
+        try {
+          checked = await convex.query(api.cms.publication.addressAvailability, {
+            pageId: page._id, locale: currentLocale, slug: desired,
+            parentId: queryParentId,
+            intent: queryIntent,
+          })
+        } catch { checked = undefined }
+      }
+      // No current result (still waiting, missing or failed): the server
+      // checks the address again on save, and its refusal shows there.
       if (
-        !addressAvailability ||
-        (!addressAvailability.parentChanged &&
-          (slugLinked || allocatedLinked) &&
+        !checked ||
+        (!checked.parentChanged &&
+          !localeWasPublished && (slugLinked || allocatedLinked) &&
           !addressWasTyped)
       )
         return false
-      const refused = addressAvailability.entries.some(
+      const refused = checked.entries.some(
         (entry) => entry.changed && entry.check.kind !== "free"
       )
-      if (refused)
-        toast.error(addressMessages.refusal(addressAvailability.parentChanged))
+      if (refused && isCurrent())
+        toast.error(addressMessages.refusal(checked.parentChanged))
       return refused
     },
     publishPage: editorPublishPage,
@@ -2217,17 +2486,38 @@ function PageEditorSession({
     transferPendingRef.current = null
   }, [])
 
-  const owner = useQuery(api.cms.owner.getOwnerSession)
+  const ownerQuery = useResilientQuery(api.cms.owner.getOwnerSession, {})
+  const owner = ownerQuery.data
+  const moveFailureQuery = useResilientQuery(
+    api.cms.publication.getChildMoveFailure,
+    owner && !targetDraftLocale ? { pageId: page._id, locale: currentLocale } : "skip"
+  )
+  const retryChildMove = useMutation(api.cms.publication.retryPublishedDescendantMove)
+  const tMove = useTranslations("pageAddress")
+  const moveFailure = moveFailureQuery.data
+  const moveFailureTitle = moveFailure && "title" in moveFailure && typeof moveFailure.title === "string"
+    ? moveFailure.title : undefined
+  // One local error in the notice area for the reads behind the header. Its
+  // Try again retries every failed one.
+  const failedHeaderQueries = [
+    siteConfigQuery,
+    sourcePublicationNoticeQuery,
+    retainedTargetRemedyQuery,
+    activeEditorsQuery,
+    pageEditorLockQuery,
+    ownerQuery,
+    moveFailureQuery,
+  ].filter((query) => query.error !== undefined)
   const canGenerate = owner !== undefined && owner !== null
-  const titleMissing = titleSaveRefused && title.trim() === ""
-  // Open state is mirrored in refs so an async refusal can tell whether the
-  // popover/dialog is still open, and opening one clears any stale
-  // "focus the title on close" request.
+  // The Heading's "Required" line shows whenever the Heading is empty: Save
+  // accepts it, Publish needs it.
+  const titleMissing = title.trim() === ""
+  // Open state is mirrored in a ref so the More menu's close can tell whether
+  // the Copy popover is still open.
   const [copyOpen, setCopyOpenState] = useState(false)
   const copyOpenRef = useRef(false)
   function setCopyOpen(open: boolean) {
     copyOpenRef.current = open
-    if (open) focusTitleOnCloseRef.current = false
     setCopyOpenState(open)
   }
   // Below sm, Copy opens from the More menu and the desktop trigger is hidden,
@@ -2237,6 +2527,7 @@ function PageEditorSession({
   const [menuOpenedCopy, setMenuOpenedCopy] = useState(false)
   const moreTriggerRef = useRef<HTMLButtonElement>(null)
   const tList = useTranslations("pages.list")
+  const lifecycleDialogs = usePageLifecycleDialogs()
 
   async function handleDuplicate() {
     if (duplicatingRef.current) return
@@ -2284,15 +2575,25 @@ function PageEditorSession({
       void handleUnpublish()
       return
     }
-    // The address this language is published at.
-    const path = entry.path
-    setUnpublishAsk(
-      unpublishRequest(tList, {
+    const isCurrent = captureEditorScope()
+    lifecycleDialogs
+      .unpublish({
+        pageId: page._id,
         locale: currentLocale,
-        path,
-        defaultLocale,
+        // The address this language is published at.
+        path: entry.path,
+        languages: enabledLocales,
+        locales,
       })
-    )
+      .then(
+        (request) => {
+          if (isCurrent()) setUnpublishAsk(request)
+        },
+        (error: unknown) => {
+          if (isCurrent())
+            toast.error(displayError(error, tList("toast.unpublishFailed")))
+        }
+      )
   }
   const [showPushOut, setShowPushOut] = useState(false)
   // Push direction (translate the current locale INTO another): switch the
@@ -2352,7 +2653,7 @@ function PageEditorSession({
           title: nextTitle,
           slug: nextSlug,
           slugLinked:
-            draft?.slugLinked ?? (!nextSlug || slugify(nextTitle) === nextSlug),
+            !localeWasEverPublished(locale) && (draft?.slugLinked ?? (!nextSlug || slugify(nextTitle) === nextSlug)),
           addressWasTyped: draft?.addressWasTyped ?? false,
           metaTitle: draft?.metaTitle ?? c?.metaTitle ?? "",
           metaDescription: draft?.metaDescription ?? c?.metaDescription ?? "",
@@ -2380,7 +2681,7 @@ function PageEditorSession({
     // Capture before the old text document is torn down. Keep a pending
     // recovery choice intact; otherwise persist this locale's latest buffer.
     if (
-      !recoveryDraft &&
+      (!recoveryDraft || retainRecoveryDraft(page._id, currentLocale, recoveryDraft)) &&
       (hasUnsaved || JSON.stringify(capturedBlocks) !== JSON.stringify(blocks))
     ) {
       const recoveryContent = { ...currentDraft }
@@ -2391,8 +2692,6 @@ function PageEditorSession({
         ...recoveryContent,
         pageType,
         parentId,
-        authorIds,
-        tags,
         seoNoIndex,
         seoNoFollow,
         seoOgTitle,
@@ -2628,9 +2927,11 @@ function PageEditorSession({
         refusalBase:
           draft?.refusalBase ?? activeLocaleBufferRef.current.refusalBase,
         title: srcTitle,
-        slug: slugify(srcTitle),
-        slugLinked: true,
-        addressWasTyped: false,
+        // Q4: a source language with an empty Heading leaves this language's
+        // address as it is; it follows the Heading once one is typed.
+        slug: localeWasPublished ? slug : slugify(srcTitle) || slug,
+        slugLinked: !localeWasPublished,
+        addressWasTyped: localeWasPublished ? addressWasTyped : false,
         metaTitle: draft?.metaTitle ?? saved?.metaTitle ?? "",
         metaDescription: draft?.metaDescription ?? saved?.metaDescription ?? "",
         blocks: cloned,
@@ -2661,8 +2962,10 @@ function PageEditorSession({
     toast.success(t("copiedContent", { locale: source.toUpperCase() }))
   }
 
-  function confirmPrePublishReadiness(): Promise<boolean> {
-    return confirmCurrentPrePublishReadiness({
+  async function confirmPrePublishReadiness(): Promise<boolean> {
+    if (targetDraftLocale) return false
+    const isCurrent = captureEditorScope()
+    const ready = await confirmCurrentPrePublishReadiness({
       convex,
       pageId: page._id,
       locale: currentLocale,
@@ -2675,6 +2978,24 @@ function PageEditorSession({
       acknowledgeWarnings: setAcknowledgedPrePublishWarnings,
       itemMessage: readinessCopy.itemMessage,
       copy: readinessCopy.copy,
+    })
+    if (!ready || !isCurrent()) return false
+    return tryOrElse(async () => {
+      const preview = await convex.query(api.cms.publication.previewPublishedDescendantMoves, {
+        pageId: page._id, locale: currentLocale,
+      })
+      if (!isCurrent()) return false
+      if (preview.total === 0) return true
+      const description = [
+        tMove("moveIntro"),
+        ...preview.pages.slice(0, 10).map((entry) => entry.title),
+        ...(preview.total > 10 ? [tMove("moveMore", { count: preview.total - 10 })] : []),
+      ].join("\n")
+      const accepted = await confirm({ title: t("publish"), description, confirmText: t("publish") })
+      return accepted && isCurrent()
+    }, (error) => {
+      if (isCurrent()) toast.error(displayError(error, tPageSave("publishFailed")))
+      return false
     })
   }
 
@@ -2729,6 +3050,16 @@ function PageEditorSession({
         delete drafts.current[deletedLocale]
         if (publicationRef.current)
           dropLocaleBase(publicationRef.current, deletedLocale)
+        setLocaleOutcomes((previous) => {
+          const rest = { ...previous }
+          delete rest[deletedLocale]
+          return rest
+        })
+        setOwnPublications((previous) => {
+          const rest = { ...previous }
+          delete rest[deletedLocale]
+          return rest
+        })
       },
       isCurrent,
       setDeleting: setDeletingRetainedTargetDraft,
@@ -2738,6 +3069,7 @@ function PageEditorSession({
   }
 
   async function applyRecoveryDraft(draft: PageEditorRecoveryDraft) {
+    if (isSaveOrPublishPending()) return
     if (
       !enabledLocales.includes(draft.locale) ||
       !isCurrentSourceRecovery(draft, page.pageType, currentLocale)
@@ -2785,15 +3117,12 @@ function PageEditorSession({
     }
     activeLocaleRef.current = draft.locale
     setCurrentLocale(draft.locale)
-    setTitleSaveRefused(false)
     setTitle(draft.title)
     setSlug(draft.slug)
-    setSlugLinked(draft.slugLinked ?? false)
+    setSlugLinked(!localeWasEverPublished(draft.locale) && (draft.slugLinked ?? false))
     setAddressWasTyped(draft.addressWasTyped ?? false)
     setPageType(draft.pageType)
     setParentId(draft.parentId)
-    setAuthorIds(draft.authorIds ?? [])
-    setTags(draft.tags)
     setMetaTitle(draft.metaTitle)
     setMetaDescription(draft.metaDescription)
     commitPreparedBlocks(recovered)
@@ -2809,18 +3138,13 @@ function PageEditorSession({
     setSharedFieldValues(draft.sharedFieldValues ?? {})
     setLocalizedFieldValues(draft.localizedFieldValues ?? {})
     handlePreviewActiveEditChange(null)
-    setRecoveryDraft(null)
+    resolveRecoveryDraft(true)
     toast.success(t("recovery.restored"))
   }
 
   async function saveConflictDraftCopy(isCurrent: () => boolean) {
-    if (page.pageType === "author") {
-      toast.error(tAuthorMember("conflictCopyUnavailable"))
-      return
-    }
-    // Pure-form arms (`blockBody: false`) aren't editable in this canvas
-    // — plan 029 C10 task 13 ships a dedicated pure-form editor for
-    // testimonial. Save-conflict recovery from THIS editor is only
+    // Pure-form arms (`blockBody: false`) aren't editable in this canvas.
+    // Save-conflict recovery from THIS editor is only
     // meaningful for block-body arms, and the mutation's draft-input
     // union has no `blocks` field on the pure-form arm anyway. Bail with
     // a toast so the recovery flow surfaces the state to the editor.
@@ -2855,7 +3179,6 @@ function PageEditorSession({
           blocks,
         },
       },
-      ...(pageType === "post" ? { tags } : {}),
       seo,
     })
     // Plan 029 C8 + ADR-0041 §Migration step 2 — createPage's
@@ -2872,9 +3195,9 @@ function PageEditorSession({
       newId,
       // `pageType` state was seeded from `page.pageType`; we've already
       // guarded on `hasBlockBody(page)` above, so re-narrowing the state
-      // reflection here is safe and drops testimonial from the union so
-      // the `contentDraftInputValidator` arm resolves.
-      blockBodyPageType: pageType as Exclude<typeof pageType, "testimonial">,
+      // reflection here is safe and drops the pure-form arms from the union
+      // so the `contentDraftInputValidator` arm resolves.
+      blockBodyPageType: pageType as BlockBodyDoc["pageType"],
       currentLocale,
       title,
       metaTitle,
@@ -3113,7 +3436,6 @@ function PageEditorSession({
   ) {
     if (transferPendingRef.current) return false
     const isCurrent = token.isCurrent
-    titleRefusedRef.current = false
     if (!(await confirmReplacementIfNeeded(source, target)) || !isCurrent())
       return false
     if (transferPendingRef.current) return false
@@ -3134,31 +3456,12 @@ function PageEditorSession({
     )
   }
 
-  // Close-autofocus handler for the Copy-from popover:
-  // after a blank-title refusal, focus goes to the title, not the trigger.
-  function focusTitleOnCloseAutoFocus(event: Event) {
-    if (!focusTitleOnCloseRef.current) return
-    focusTitleOnCloseRef.current = false
-    event.preventDefault()
-    document.getElementById("page-title")?.focus()
-  }
-
   // Opened from the More menu, the popover's own trigger is hidden: focus goes
-  // back to More, unless the title refusal or the owner already moved it.
+  // back to More, unless the owner already moved it.
   function returnCopyFocus(event: Event) {
-    focusTitleOnCloseAutoFocus(event)
-    if (event.defaultPrevented || !menuOpenedCopy) return
+    if (!menuOpenedCopy) return
     event.preventDefault()
     if (document.activeElement === document.body) moreTriggerRef.current?.focus()
-  }
-
-  // After a blank-title refusal: if the dialog/popover is still open, let its
-  // close hand focus to the title; if it already closed (focus moved into a
-  // confirm first), nothing is left to intercept, so focus the title now and
-  // leave no request behind for the next unrelated close.
-  function returnToTitle(stillOpen: boolean) {
-    if (stillOpen) focusTitleOnCloseRef.current = true
-    else queueMicrotask(() => document.getElementById("page-title")?.focus())
   }
 
   function reopenTransfer(
@@ -3187,13 +3490,7 @@ function PageEditorSession({
     if (mode === "translate" && !translation) return false
     const isCurrent = captureEditorScope()
     if (!(await prepareParticipantTransfer(source, target, true, token))) {
-      if (!isCurrent()) return false
-      if (titleRefusedRef.current) {
-        // The refusal already told the owner what to fix and put the cursor in
-        // the title; reopening the popover would trap focus away from it.
-        returnToTitle(mode === "copy" && copyOpenRef.current)
-        closeTransfer(mode, translation)
-      } else reopenTransfer(mode, translation)
+      if (isCurrent()) reopenTransfer(mode, translation)
       return false
     }
     return isCurrent()
@@ -3334,10 +3631,15 @@ function PageEditorSession({
   }
   function updateHeadingText(val: string) {
     setTitle(val)
-    if (slugLinked || allocatedLinked) {
+    if (!localeWasPublished && (slugLinked || allocatedLinked)) {
       setAddressWasTyped(false)
       setSlugLinked(true)
-      setSlug(slugify(val))
+      // Q4: while the Heading is empty, a linked address keeps its last
+      // value (Save still needs one); it follows again once a Heading is typed.
+      const next = slugify(val)
+      if (!next) return
+      setSlug(next)
+      setTypedSlug(next)
     }
   }
 
@@ -3345,9 +3647,10 @@ function PageEditorSession({
     setAddressWasTyped(val.trim() !== "")
     const normalized = val.toLowerCase().replace(/\s+/g, "-")
     setSlug(normalized)
+    setTypedSlug(normalized)
     // Clearing the field re-links to the title (auto-generate resumes);
     // any other manual value diverges from it.
-    setSlugLinked(normalized === "" || slugify(title) === normalized)
+    setSlugLinked(!localeWasPublished && (normalized === "" || slugify(title) === normalized))
   }
 
   // Presence + lock heartbeat.
@@ -3437,6 +3740,7 @@ function PageEditorSession({
     switch (suggestion.id) {
       case "focus-field":
       case "focus-title":
+      case "focus-address":
         return goToChecklistItem(suggestion.item)
       case "add-content":
         switchToSuggestionLocale(defaultLocale)
@@ -3475,25 +3779,17 @@ function PageEditorSession({
   async function requestArchive() {
     if (isHome) return
     const isCurrent = captureEditorScope()
-    let inLiveMenu: boolean
+    const pageTitle = title.trim() || tList("untitled")
+    let question: LifecycleConfirm
     try {
-      inLiveMenu = await convex.query(pageMenuMembership, { pageId: page._id })
+      question = await lifecycleDialogs.archive(page._id, pageTitle)
     } catch (error) {
       if (isCurrent())
         toast.error(displayError(error, tList("toast.archiveFailed")))
       return
     }
     if (!isCurrent()) return
-    const ok = await confirm({
-      title: tList("archiveDialog.title"),
-      description: [
-        tList("archiveDialog.description"),
-        inLiveMenu ? tList("archiveDialog.menuLink") : "",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      confirmText: tList("actions.archive"),
-    })
+    const ok = await confirm(question)
     if (!ok || !isCurrent()) return
     await handleArchive()
   }
@@ -3501,11 +3797,16 @@ function PageEditorSession({
   async function handleDelete() {
     if (isHome) return
     const isCurrent = captureEditorScope()
-    const ok = await confirm({
-      title: t("trash.title", { title: title.trim() || tList("untitled") }),
-      confirmText: t("trash.action"),
-      destructive: true,
-    })
+    const pageTitle = title.trim() || tList("untitled")
+    let question: LifecycleConfirm
+    try {
+      question = await lifecycleDialogs.trash(page._id, pageTitle)
+    } catch (error) {
+      if (isCurrent()) toast.error(displayError(error, t("trash.failed")))
+      return
+    }
+    if (!isCurrent()) return
+    const ok = await confirm(question)
     if (!ok || !isCurrent()) return
     try {
       const publicationState = snapshotBase()
@@ -3717,19 +4018,6 @@ function PageEditorSession({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  // Slug persistence cue for the active locale. `slugLocalizes` = this
-  // non-default-locale slug differs from the base, so it produces a localized
-  // URL segment; `slugIsSaved` = the value in the field is the one persisted
-  // (vs. an auto-preview from the title that still needs a Save).
-  const effectiveBaseSlug = savedSlugByLocale[defaultLocale] ?? page.slug ?? ""
-  const slugLocalizes =
-    currentLocale !== defaultLocale && !!slug && slug !== effectiveBaseSlug
-  const slugIsSaved =
-    currentLocale === defaultLocale
-      ? savedSlugByLocale[defaultLocale] === slug
-      : slugLocalizes
-        ? savedSlugByLocale[currentLocale] === slug
-        : savedSlugByLocale[currentLocale] === undefined
   const effectiveSelectedBlockId =
     selectedBlockId &&
     blocks.some((block) => readBlock(block).id === selectedBlockId)
@@ -3830,12 +4118,16 @@ function PageEditorSession({
   ) {
     const accepted = acceptedChecklistSaves.current.get(locale)
     if (!accepted) return true
+    // The sample-link warning's "Edit text" focuses like a blocker's Go to field.
+    const candidates = item.code === "sample_link"
+      ? accepted.checklist?.warnings
+      : accepted.checklist?.blockers
     if (
-      !accepted.checklist ||
+      !candidates ||
       accepted.structureVersion !== (checklistStructureVersions.current.get(locale) ?? 0) ||
       publication.locales.find((entry) => entry.locale === locale)?.draftGeneration !== accepted.generation ||
       checklistBlocksKey(savedBlocks) !== accepted.blocksKey ||
-      !accepted.checklist.blockers.some((blocker) => checklistItemKey(blocker) === checklistItemKey(item))
+      !candidates.some((candidate) => checklistItemKey(candidate) === checklistItemKey(item))
     ) return false
 
     invalidatedChecklistLocales.current.delete(locale)
@@ -3851,6 +4143,14 @@ function PageEditorSession({
       if (!switchToChecklistLocale(item.locales?.[0] ?? defaultLocale)) return openReadinessReport()
       goToFieldRing.current = ringNextFocusedTarget((element) => element.closest("#page-title") !== null)
       queueMicrotask(() => document.getElementById("page-title")?.focus())
+      return true
+    }
+    if (item.code === "missing_address") {
+      // Settings › URL identifier of the language the item names.
+      if (!switchToChecklistLocale(item.locales?.[0] ?? currentLocale)) return openReadinessReport()
+      setActivePanel("settings")
+      goToFieldRing.current = ringNextFocusedTarget((element) => element.id === "page-slug")
+      setAddressFocusRequest((request) => request + 1)
       return true
     }
     if (!hasChecklistBlockField(item)) return openReadinessReport()
@@ -3881,7 +4181,7 @@ function PageEditorSession({
     if (!accepted?.checklist || !saved || !prePublishChecklistResult || prePublishChecklistResult instanceof Error ||
         publication.locales.find((entry) => entry.locale === currentLocale)?.draftGeneration !== accepted.generation ||
         checklistBlocksKey(saved) !== accepted.blocksKey ||
-        checklistItemsKey(prePublishChecklistResult.blockers) !== checklistItemsKey(accepted.checklist.blockers)) return
+        focusableChecklistKey(prePublishChecklistResult) !== focusableChecklistKey(accepted.checklist)) return
     if ((checklistStructureVersions.current.get(currentLocale) ?? 0) === accepted.structureVersion)
       invalidatedChecklistLocales.current.delete(currentLocale)
     acceptedChecklistSaves.current.delete(currentLocale)
@@ -3991,10 +4291,15 @@ function PageEditorSession({
   }
 
   function handleDiscardRecoveryDraft() {
-    activePreviewEditRef.current?.discardActiveEdit?.()
-    repeatedPreviewConflictRef.current = null
-    setRepeatedPreviewConflict(null)
-    handlePreviewActiveEditChange(null)
+    if (isSaveOrPublishPending()) return
+    // A browser-offer choice leaves current form input and inline work alone.
+    // The same handler also serves the existing inline-conflict Discard.
+    if (!recoveryDraft) {
+      activePreviewEditRef.current?.discardActiveEdit?.()
+      repeatedPreviewConflictRef.current = null
+      setRepeatedPreviewConflict(null)
+      handlePreviewActiveEditChange(null)
+    }
     discardRecoveryDraft()
   }
 
@@ -4058,6 +4363,7 @@ function PageEditorSession({
         : publishHeaderReason
 
     return (
+      <RichTextHistoryGuard disabled={isSaveOrPublishPending()} isPending={isSaveOrPublishPending}>
       <div className="flex h-screen flex-col max-md:-mx-2">
         <PageEditorContributionCommands commands={contributionCommands} />
         {/* Unsaved banner — suppressed while a save is in flight so it doesn't
@@ -4081,7 +4387,12 @@ function PageEditorSession({
               value={repeatedPreviewConflict.value}
               className="w-full rounded border bg-background p-2 text-foreground"
             />
-            <button type="button" onClick={handleDiscardRecoveryDraft}>
+            <button
+              type="button"
+              onClick={handleDiscardRecoveryDraft}
+              disabled={isSaveOrPublishPending()}
+              className="disabled:cursor-not-allowed disabled:opacity-50"
+            >
               {t("recovery.discard")}
             </button>
           </div>
@@ -4096,7 +4407,7 @@ function PageEditorSession({
               <AlertTriangle className="size-4 shrink-0" />
               <span className="font-medium">{t("recovery.browserDraft")}</span>
               <span className="truncate text-sky-700">
-                {new Date(recoveryDraft.savedAt).toLocaleString(adminLocale)}
+                {formatLocalDateTime(format, recoveryDraft.savedAt)}
                 {recoverySummary.length > 0
                   ? ` - ${recoverySummary.join(", ")}`
                   : ""}
@@ -4114,14 +4425,16 @@ function PageEditorSession({
               <button
                 type="button"
                 onClick={() => applyRecoveryDraft(recoveryDraft)}
-                className="rounded-md bg-sky-700 px-2.5 py-1 font-medium text-white hover:bg-sky-800"
+                disabled={isSaveOrPublishPending()}
+                className="rounded-md bg-sky-700 px-2.5 py-1 font-medium text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t("recovery.restore")}
               </button>
               <button
                 type="button"
                 onClick={handleDiscardRecoveryDraft}
-                className="rounded-md border border-sky-300 px-2.5 py-1 font-medium hover:bg-sky-100"
+                disabled={isSaveOrPublishPending()}
+                className="rounded-md border border-sky-300 px-2.5 py-1 font-medium hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t("recovery.discard")}
               </button>
@@ -4142,6 +4455,14 @@ function PageEditorSession({
               className="w-full rounded border p-2"
             />
           )}
+        {failedHeaderQueries.length > 0 && (
+          <div className="border-b px-4 py-2">
+            <PartLoadError
+              onRetry={() => failedHeaderQueries.forEach((query) => query.retry())}
+              showChangesSafe={hasUnsaved}
+            />
+          </div>
+        )}
         {retainedTargetRemedy && (
           <div className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950">
             <div className="min-w-0">
@@ -4236,7 +4557,7 @@ function PageEditorSession({
                     >
                       <CircleAlert className="size-3.5 shrink-0" />
                       <span className="min-w-0 truncate">
-                        {tPageSave("titleRequired")}
+                        {tPageSave(ownsPageHeading ? "titleRequired" : "plainTitleRequired")}
                       </span>
                     </span>
                   ) : null}
@@ -4301,7 +4622,7 @@ function PageEditorSession({
               {savedAt && !hasUnsaved && (
                 <span className="hidden text-xs text-muted-foreground xl:block">
                   {t("savedAt", {
-                    time: savedAt.toLocaleTimeString(adminLocale),
+                    time: formatLocalTime(format, savedAt),
                   })}
                 </span>
               )}
@@ -4348,9 +4669,7 @@ function PageEditorSession({
                     {pageEditorLock?.status === "locked" && (
                       <p className="text-xs text-muted-foreground">
                         {t("focus.lastActive", {
-                          time: new Date(
-                            pageEditorLock.lock.lastActiveAt
-                          ).toLocaleTimeString(adminLocale),
+                          time: formatLocalTime(format, pageEditorLock.lock.lastActiveAt),
                         })}
                       </p>
                     )}
@@ -4427,9 +4746,7 @@ function PageEditorSession({
                                 {label}
                               </span>
                               <span className="shrink-0 text-xs text-muted-foreground">
-                                {new Date(
-                                  editor.lastActiveAt
-                                ).toLocaleTimeString(adminLocale)}
+                                {formatLocalTime(format, editor.lastActiveAt)}
                               </span>
                             </div>
                           )
@@ -4591,10 +4908,10 @@ function PageEditorSession({
                           </DropdownMenuItem>
                         ) : (
                           <>
-                            {/* ADR-0041 §9 — Discard is only meaningful when a
-                              staging row exists; the handler uniformly reverts
-                              to the last saved state. */}
-                            {hasStaging && localeWasPublished && (
+                            {/* ADR-0041 §9 — Discard is only meaningful when the
+                              open language has its own unpublished text; it does
+                              not undo a saved shared field. */}
+                            {currentLocaleHasOwnDraft && localeWasPublished && (
                               <DropdownMenuItem
                                 disabled={isSaving || workflow.editingLocked}
                                 onSelect={() => handleDiscard()}
@@ -4603,15 +4920,14 @@ function PageEditorSession({
                                 {t("discard.menuAction")}
                               </DropdownMenuItem>
                             )}
-                            {hasStaging &&
+                            {currentLocaleHasOwnDraft &&
                               localeWasPublished &&
                               (displayedStatus === "published" ||
                                 displayedStatus === "draft") && (
                                 <DropdownMenuSeparator />
                               )}
                             {page.deletedAt === undefined &&
-                              (page.pageType === "page" ||
-                                page.pageType === "landing-page") && (
+                              contentTypeDefs[page.pageType]?.capabilities.duplicate && (
                                 <DuplicatePageMenuItem
                                   disabled={
                                     duplicating ||
@@ -4762,7 +5078,7 @@ function PageEditorSession({
                     >
                       <Upload className="size-4 sm:hidden" aria-hidden />
                       <span className="sr-only sm:not-sr-only">
-                        {t(localeWasPublished ? "publishChanges" : "publish")}
+                        {t("publish")}
                       </span>
                     </button>
                   ) : (
@@ -4797,7 +5113,7 @@ function PageEditorSession({
                     >
                       <Upload className="size-4 sm:hidden" aria-hidden />
                       <span className="sr-only sm:not-sr-only">
-                        {t(localeWasPublished ? "publishChanges" : "publish")}
+                        {t("publish")}
                       </span>
                     </button>
                   )}
@@ -4854,6 +5170,30 @@ function PageEditorSession({
           </div>
         )}
 
+        {moveFailure && (
+          <div className="px-4 pb-2">
+            <AmberNotice testId="child-move-failure">
+              {moveFailure.code === "PAGE_ADDRESS_TAKEN" && moveFailure.path && moveFailureTitle
+                ? tMove("moveFailedTaken", { count: moveFailure.count, path: displayPath(currentLocale, moveFailure.path, defaultLocale), title: moveFailureTitle })
+                : tMove("moveFailedGeneric", { count: moveFailure.count })}{" "}
+              {moveFailure.code === "PAGE_ADDRESS_TAKEN" && moveFailure.pageId && moveFailureTitle && (
+                <Button variant="link" onClick={() => router.push(`/admin/pages/${moveFailure.pageId}?locale=${encodeURIComponent(currentLocale)}`)}>
+                  {tMove("moveOpen", { title: moveFailureTitle })}
+                </Button>
+              )}
+              <Button variant="link" onClick={async () => {
+                const isCurrent = captureEditorScope()
+                try {
+                  await retryChildMove({ pageId: page._id, locale: currentLocale })
+                } catch (error) {
+                  if (isCurrent()) toast.error(displayError(error, tPageSave("publishFailed")))
+                }
+              }}>
+                {tMove("moveRetry")}
+              </Button>
+            </AmberNotice>
+          </div>
+        )}
         {!targetDraftLocale && (
           <EditionPageWorkflow
             pageId={page._id}
@@ -4946,8 +5286,15 @@ function PageEditorSession({
                         generate={fieldGenerate}
                       />
                     )}
+                    {presentationCatalogQuery.error && (
+                      <PartLoadError
+                        onRetry={presentationCatalogQuery.retry}
+                        showChangesSafe={hasUnsaved}
+                      />
+                    )}
                     {capabilities.blockBody && (
                       <BlocksPanel
+                        hasUnsaved={hasUnsaved}
                         pageId={page._id}
                         pageType={pageType}
                         languageVersion={siteConfig?.languageVersion}
@@ -4964,7 +5311,6 @@ function PageEditorSession({
                         blocks={blocks}
                         sharedFieldValues={sharedFieldValues}
                         localizedFieldValues={localizedFieldValues}
-                        authorIds={authorIds}
                         presentationCatalog={presentationCatalog}
                         otherLocales={otherLocales}
                         sourceBlocks={fieldSourceBlocks}
@@ -5000,7 +5346,6 @@ function PageEditorSession({
                           handlePreviewActiveEditConflict
                         }
                         onSave={saveFromShortcut}
-                        onOpenSavedPreview={openPreview}
                         archiveStateVerificationFailure={
                           archiveStateVerificationFailure
                         }
@@ -5042,46 +5387,50 @@ function PageEditorSession({
 
               {activePanel === "settings" && (
                 <div className="space-y-6">
-                  <SettingsPanel
-                    page={page}
-                    currentLocale={currentLocale}
-                    defaultLocale={defaultLocale}
-                    title={title}
-                    {...(ownsPageHeading
-                      ? {
-                          heading: headingValue,
-                          onHeadingChange: handleHeadingChange,
-                          fieldSourceHeading,
-                        }
-                      : {})}
-                    slug={slug}
-                    slugLinked={slugLinked || allocatedLinked}
-                    slugLocalizes={slugLocalizes}
-                    slugIsSaved={slugIsSaved}
-                    effectiveBaseSlug={effectiveBaseSlug}
-                    pageType={pageType}
-                    isHome={isHome}
-                    parentId={parentId}
-                    authorIds={authorIds}
-                    tags={tags}
-                    parentOptions={parentOptions}
-                    addressAvailability={addressAvailability}
-                    addressWasTyped={addressWasTyped}
-                    fieldSourceTitle={fieldSourceTitle}
-                    fieldTranslate={fieldTranslate}
-                    fieldGenerate={fieldGenerate}
-                    onTitleChange={handleTitleChange}
-                    onSlugChange={handleSlugChange}
-                    onParentIdChange={setParentId}
-                    onAuthorIdsChange={setAuthorIds}
-                    onTagsChange={setTags}
-                    {...(targetDraftLocale
-                      ? {}
-                      : {
-                          onArchive: () => void requestArchive(),
-                          onDelete: () => void handleDelete(),
-                        })}
-                  />
+                  <PartErrorBoundary showChangesSafe={hasUnsaved}>
+                    <SettingsPanel
+                      page={page}
+                      currentLocale={currentLocale}
+                      defaultLocale={defaultLocale}
+                      title={title}
+                      {...(ownsPageHeading
+                        ? {
+                            heading: headingValue,
+                            onHeadingChange: handleHeadingChange,
+                            fieldSourceHeading,
+                          }
+                        : {})}
+                      slug={slug}
+                      slugLinked={slugLinked || allocatedLinked}
+                      livePath={displayedStatus === "archived" ? undefined : livePath}
+                      pageType={pageType}
+                      isHome={isHome}
+                      parentId={parentId}
+                      parentOptions={parentOptions}
+                      addressAvailability={addressAvailability}
+                      addressCheckError={
+                        addressCheck.error && (
+                          <PartLoadError
+                            onRetry={addressCheck.retry}
+                            showChangesSafe={hasUnsaved}
+                          />
+                        )
+                      }
+                      addressWasTyped={addressWasTyped}
+                      fieldSourceTitle={fieldSourceTitle}
+                      fieldTranslate={fieldTranslate}
+                      fieldGenerate={fieldGenerate}
+                      onTitleChange={handleTitleChange}
+                      onSlugChange={handleSlugChange}
+                      onParentIdChange={setParentId}
+                      {...(targetDraftLocale
+                        ? {}
+                        : {
+                            onArchive: () => void requestArchive(),
+                            onDelete: () => void handleDelete(),
+                          })}
+                    />
+                  </PartErrorBoundary>
                 </div>
               )}
 
@@ -5113,6 +5462,7 @@ function PageEditorSession({
           </div>
         </div>
       </div>
+      </RichTextHistoryGuard>
     )
   }
 
@@ -5123,7 +5473,7 @@ function PageEditorSession({
         refusalBase: source.draft?.refusalBase,
         title: source.title,
         slug: source.draft?.slug ?? initialSlugFor(locale),
-        slugLinked: source.draft?.slugLinked ?? true,
+        slugLinked: !localeWasEverPublished(locale) && (source.draft?.slugLinked ?? true),
         addressWasTyped: source.draft?.addressWasTyped ?? false,
         metaTitle: source.metaTitle,
         metaDescription: source.metaDescription,
@@ -5152,7 +5502,13 @@ function PageEditorSession({
     locale: Locale,
     draft: LocaleDraft
   ): LocaleDraft {
+    const existing = locale === currentLocale ? { slug, addressWasTyped } : drafts.current[locale]
     const prepared = prepareIncomingDraft(draft, locale)
+    if (localeWasEverPublished(locale)) {
+      prepared.slug = existing?.slug ?? initialSlugFor(locale)
+      prepared.slugLinked = false
+      prepared.addressWasTyped = existing?.addressWasTyped ?? false
+    }
     if (prepared.structuralChange) invalidateChecklistStructure(locale)
     if (prepared.refusalBase === undefined)
       prepared.refusalBase = localeRefusal(locale)
@@ -5169,10 +5525,15 @@ function PageEditorSession({
   function applyActiveTranslationDraft(draft: LocaleDraft) {
     // The producer passes the exact successfully stored object; no second
     // adoption can fail after cache publication. Direct applies prepare first.
-    const prepared =
-      drafts.current[currentLocale] === draft
-        ? (draft as LocaleDraft & { structuralChange: boolean })
-        : prepareIncomingDraft(draft)
+    const alreadyStored = drafts.current[currentLocale] === draft
+    const prepared = alreadyStored
+      ? (draft as LocaleDraft & { structuralChange: boolean })
+      : prepareIncomingDraft(draft)
+    if (!alreadyStored && localeWasPublished) {
+      prepared.slug = slug
+      prepared.slugLinked = false
+      prepared.addressWasTyped = addressWasTyped
+    }
     if (prepared.refusalBase === undefined)
       prepared.refusalBase = localeRefusal(currentLocale)
     commitPreparedLocale(prepared)
@@ -5218,6 +5579,9 @@ function PageEditorSession({
     writing: AdminAiWritingPageEditorHostResult | null
   ) {
     const TranslationSlot = ADMIN_AI_TRANSLATION_BROWSER_BINDING
+    // Read before the block-body check: when every type has a block body
+    // (a starter with Page only), the other branch narrows `page` to never.
+    const storedCurrentContent = page.content?.[currentLocale]
     return TranslationSlot && aiTranslationRouteData !== undefined ? (
       <TranslationSlot
         routeData={aiTranslationRouteData}
@@ -5229,8 +5593,7 @@ function PageEditorSession({
         canTranslateCurrentLocale={
           hasBlockBody(page)
             ? blocks.length === 0
-            : !currentSummary.hasAny &&
-              page.content?.[currentLocale] === undefined
+            : !currentSummary.hasAny && storedCurrentContent === undefined
         }
         hasUnsavedTranslationTarget={hasUnsavedTranslationTarget}
         getActiveLocale={() => activeLocaleRef.current}

@@ -1,9 +1,10 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react"
+import { useEffect, useRef, useState, type MouseEvent } from "react"
 import { useMutation, useQuery } from "convex/react"
 import { useRouter } from "next/navigation"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
+import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import { RotateCcw, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -22,14 +23,11 @@ type Submission = Pick<Doc<"formSubmissions">,
 
 export type SendAgainGuard = Readonly<{ targetCount: number; releaseAt: number }>
 
-const subscribeNever = () => () => {}
-
-/** The server cannot know the viewer's time zone, so the browser writes the time after hydration. */
+/** The request zone makes the server and hydrated client show the same time. */
 export function LocalDateTime({ value }: { value: number }) {
-  const locale = useLocale()
-  const browser = useSyncExternalStore(subscribeNever, () => true, () => false)
+  const format = useFormatter()
   return <time dateTime={new Date(value).toISOString()}>
-    {browser ? new Date(value).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) : null}
+    {formatLocalDateTime(format, value)}
   </time>
 }
 

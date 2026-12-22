@@ -1,102 +1,57 @@
-"use client";
+"use client"
 
-import { useState } from "react";
-import { Search } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { MENU_ICON_DEFINITIONS } from "@/components/menu-icon-definitions";
-import { cn } from "@/lib/utils";
-import { useTranslations } from "next-intl";
+import { useQuery } from "convex/react"
+import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
+import { api } from "@/convex/_generated/api"
+import type { LocaleNavItem } from "@/convex/lib/menu"
+import { IconWidget } from "@/components/admin/fields/field-editor"
+import { Button } from "@/components/ui/button"
+import { useTranslations } from "next-intl"
 
-interface IconPickerProps {
-  value?: string;
-  onChange: (value: string | undefined) => void;
+const aliases = new Map(Object.entries({
+  Music: "EighthNotes", HelpCircle: "CircleQuestionMark", AlertCircle: "CircleExclamationPoint",
+  CheckCircle: "CircleCheck", Home: "House", Unlock: "LockOpen",
+}))
+
+type Row = Pick<LocaleNavItem, "id" | "icon" | "iconPlacement">
+export function useMenuIcon(icon: Row["icon"]) {
+  const storageId = typeof icon === "object" && icon.storageId
+  const match = useQuery(api.cms.media.iconFileByStorageId, storageId ? { storageId } : "skip")
+  const file = match && match.kind !== "icon" ? null : match
+  const urls = useQuery(api.cms.media.getStorageUrls, storageId && file ? { storageIds: [storageId] } : "skip")
+  const media = useQuery(api.cms.media.getById, file ? { id: file._id } : "skip")
+  const url = storageId && urls?.[storageId]
+  if (typeof icon === "string") return icon
+  if (storageId && (file === null || url === null)) return null
+  return url && file ? { storageId, url, iconColour: media?.iconColour } : undefined
 }
 
-export function IconPicker({ value, onChange }: IconPickerProps) {
-  const t = useTranslations("menus.iconPicker");
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const selectedIcon = value
-    ? MENU_ICON_DEFINITIONS.find((icon) => icon.name === value)
-    : undefined;
-  const q = search.trim().toLowerCase();
-  const filteredIcons = q
-    ? MENU_ICON_DEFINITIONS.filter((icon) =>
-        icon.name.toLowerCase().includes(q)
-      )
-    : MENU_ICON_DEFINITIONS;
-
+export function IconPicker<T extends Row>({ item, onChange }: { item: T; onChange: (row: T) => void }) {
+  const t = useTranslations("editor.buttons")
+  const field = useTranslations("editor.iconField")
+  const { icon, iconPlacement = "left", ...rest } = item
+  const live = useMenuIcon(icon)
+  const remove = () => onChange(rest as T)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          aria-expanded={open}
-          className="w-full justify-start gap-2"
-        >
-          {selectedIcon ? (
-            <>
-              <selectedIcon.component className="size-4" />
-              <span>{value}</span>
-            </>
-          ) : (
-            <span className="text-muted-foreground">{t("select")}</span>
-          )}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent aria-label={t("select")} className="w-[300px] p-0" align="start">
-        <div className="flex items-center gap-2 border-b px-3">
-          <Search className="size-3.5 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            aria-label={t("searchLabel")}
-            className="h-9 flex-1 bg-transparent text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring placeholder:text-muted-foreground"
-          />
+    <div className="space-y-2">
+      <IconWidget label={t("icon")} fieldPath={item.id + ".icon"} optional
+        value={typeof live === "string" ? aliases.get(live) ?? live : live}
+        onChange={(value) => {
+          const next = isUploadedIconValue(value) ? { storageId: value.storageId } : value
+          if (next) onChange({ ...item, icon: next, iconPlacement })
+          else remove()
+        }} />
+      {live === null && <Button type="button" variant="ghost" onClick={remove}>{field("remove")}</Button>}
+      {live && <div>
+        <div className="text-sm font-medium">{t("position")}</div>
+        <div role="group" aria-label={t("position")} className="inline-flex rounded-md border p-1">
+          {(["left", "right"] as const).map((side) => (
+            <Button key={side} type="button" size="sm" aria-pressed={iconPlacement === side}
+              variant={iconPlacement === side ? "secondary" : "ghost"}
+              onClick={() => onChange({ ...item, iconPlacement: side })}>{t(side)}</Button>
+          ))}
         </div>
-        <div className="max-h-[280px] overflow-y-auto p-1">
-          <button
-            type="button"
-            onClick={() => {
-              onChange(undefined);
-              setOpen(false);
-            }}
-            className="w-full rounded-sm px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent"
-          >
-            {t("none")}
-          </button>
-          <div className="grid grid-cols-6 gap-1 p-2">
-            {filteredIcons.map((iconDef) => {
-              const Icon = iconDef.component;
-              return (
-                <button
-                  key={iconDef.name}
-                  type="button"
-                  onClick={() => {
-                    onChange(iconDef.name);
-                    setOpen(false);
-                  }}
-                  className={cn(
-                    "flex items-center justify-center rounded p-2 hover:bg-accent",
-                    value === iconDef.name && "bg-accent"
-                  )}
-                  title={iconDef.name}
-                  aria-label={iconDef.name}
-                >
-                  <Icon className="size-4" />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
+      </div>}
+    </div>
+  )
 }

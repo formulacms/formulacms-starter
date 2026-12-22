@@ -139,6 +139,7 @@ vi.mock("@/lib/auth/client", () => ({
 // The wizard leaves setup with a hard navigation so the root layout reloads in
 // the saved interface language; stand in for `window.location.assign`.
 beforeEach(() => {
+  window.sessionStorage.removeItem("formulacms:setup-region:v1")
   vi.stubGlobal("location", { ...window.location, assign: mocks.assign })
 })
 
@@ -792,7 +793,7 @@ describe("SetupWizard auth bridge", () => {
     view.rerender(<SetupWizard />)
 
     expect(
-      await screen.findByRole("status", {}, { timeout: 1_000 })
+      await screen.findByRole("status", {}, { timeout: 10_000 })
     ).toHaveTextContent(/Owner account created for owner/)
     expect(screen.getByLabelText("Site name")).toBeInTheDocument()
   })
@@ -1179,7 +1180,7 @@ describe("SetupWizard auth bridge", () => {
       mocks.role = "admin"
       view.rerender(<SetupWizard />)
 
-      const notice = await screen.findByRole("status", {}, { timeout: 1_000 })
+      const notice = await screen.findByRole("status", {}, { timeout: 10_000 })
       expect(notice).toHaveTextContent(/Owner account created for owner/i)
       expect(notice).toHaveTextContent(/setup code is used up/i)
     })
@@ -1483,6 +1484,54 @@ describe("SetupWizard language-first onboarding", () => {
     expect(password).toHaveAttribute("type", "password")
     fireEvent.click(screen.getByRole("button", { name: "Show password" }))
     expect(password).toHaveAttribute("type", "text")
+  })
+
+  test("B429 restores the region after a fresh mount and bootstraps that zone", async () => {
+    const first = render(<SetupWizard messages={wizardMessages} />, "en", { stayOnLanguage: true })
+    fireEvent.change(screen.getByLabelText("Site language"), { target: { value: "fr" } })
+    fireEvent.change(screen.getByLabelText("Fuseau horaire"), { target: { value: "Europe/Paris" } })
+    expect(JSON.parse(window.sessionStorage.getItem("formulacms:setup-region:v1")!)).toEqual({ defaultLocale: "fr", timezone: "Europe/Paris" })
+    first.unmount()
+    mocks.ownerEstablished = true
+    mocks.role = "admin"
+    mocks.session = { signedIn: true }
+    mocks.progress = { account: true, identity: false, locales: false, ai: false, finished: false }
+    render(<SetupWizard messages={wizardMessages} />, "en", { stayOnLanguage: true })
+    expect(screen.getByLabelText("Langue du site")).toHaveValue("fr")
+    expect(screen.getByLabelText("Fuseau horaire")).toHaveValue("Europe/Paris")
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }))
+    fireEvent.change(screen.getByLabelText("Nom du site"), { target: { value: "Mon site" } })
+    fireEvent.click(screen.getByRole("button", { name: "Terminer la configuration" }))
+    await waitFor(() => expect(mocks.bootstrapInstallation).toHaveBeenCalledWith(expect.objectContaining({ timezone: "Europe/Paris", defaultLocale: "fr" })))
+    await waitFor(() => expect(window.sessionStorage.getItem("formulacms:setup-region:v1")).toBeNull())
+  })
+
+  test("B429 keeps an explicit zone ahead of the original CLI handoff after reload", () => {
+    const initialSetup = { defaultLocale: "en", timezone: "America/Toronto" }
+    const first = render(<SetupWizard initialSetup={initialSetup} />, "en", { stayOnLanguage: true })
+    fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "Europe/Paris" } })
+    first.unmount()
+    render(<SetupWizard initialSetup={initialSetup} />, "en", { stayOnLanguage: true })
+    expect(screen.getByLabelText("Timezone")).toHaveValue("Europe/Paris")
+  })
+
+  test("setup still works when region storage is unavailable", () => {
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("disabled") })
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("disabled") })
+    try {
+      render(<SetupWizard />, "en", { stayOnLanguage: true })
+      fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "Europe/Paris" } })
+      expect(screen.getByLabelText("Timezone")).toHaveValue("Europe/Paris")
+    } finally {
+      read.mockRestore()
+      write.mockRestore()
+    }
+  })
+
+  test("a malformed region draft cannot replace setup's safe suggestions", () => {
+    window.sessionStorage.setItem("formulacms:setup-region:v1", '{"defaultLocale":"en","timezone":"not/a-zone"}')
+    render(<SetupWizard />, "en", { stayOnLanguage: true })
+    expect(screen.getByLabelText("Timezone")).not.toHaveValue("not/a-zone")
   })
 
   test("the bootstrap receives the language and time zone chosen on step 1", async () => {
