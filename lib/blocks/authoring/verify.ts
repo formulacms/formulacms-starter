@@ -73,8 +73,8 @@ import {
 } from "./verify-coverage"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
 import { readManifestSync } from "./registration"
-import { blockTypeToSpec, primitiveToAdmissionSpec } from "./despec"
-import { admitBlockSpec, assertOpenerTitleContract, sampleFieldGaps } from "./factory-policy"
+import { blockTypeToSpec } from "./despec"
+import { admitBlockSpec, sampleFieldGaps } from "./factory-policy"
 import { COVERAGE_MIGRATION_PENDING } from "./field-coverage"
 export { lintRendererSourceText } from "./renderer-source-lint"
 
@@ -232,25 +232,6 @@ export function lintRendererSource(
       // Preserve the optional-source behavior for injected roots and registered
       // external renderers. Present declared sources are always inspected.
       continue
-    }
-    if (descriptor && "opensPage" in descriptor && descriptor.opensPage) {
-      if (fields?.primary) {
-        try {
-          const item = fields.items?.config.item as Primitive | undefined
-          assertOpenerTitleContract(
-            true,
-            primitiveToAdmissionSpec(fields.primary),
-            item && primitiveToAdmissionSpec(item),
-            rendererSource
-          )
-        } catch (error) {
-          result.failures.push(message(error))
-        }
-      }
-      if (!/<PageHeading\b[^>]*\bctx=\{ctx\}/.test(source))
-        result.failures.push(
-          `${rendererSource}: an opener must render <PageHeading ctx={ctx} />`
-        )
     }
     const overlay = rendererSource.startsWith("scripts/starter/overlay/")
     const lint = lintRendererSourceTextWithHeadingResolver(

@@ -29,7 +29,8 @@ describe("B178 public markup parity", () => {
       const { block, kind, publicDigest } = createPreviewEntryFixture(type)
       readBlock(block).id = "public-parity"
       const html = renderToStaticMarkup(<DefaultBlockBodyContent
-        content={{ title: "Page", heading: "Page", blocks: [block] } as BlockBodyRendererProps["content"]}
+        page={{ pageType: "page" }}
+        content={{ title: "Page", blocks: [block] } as BlockBodyRendererProps["content"]}
         blocks={[block]}
         ctx={{ locale: "en", defaultLocale: "en", pagePaths: {} }}
       />).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "fixture-id")
@@ -44,9 +45,9 @@ describe("B178 public markup parity", () => {
         expect(Object.keys(block.primary).sort()).toEqual(["heading", "submitLabel", "thankYouMessage"])
         expect(block).not.toHaveProperty("items")
         expect(doc.querySelectorAll("a, p, article, aside")).toHaveLength(0)
-        expect(doc.querySelectorAll("h1,h2,h3,h4,h5,h6")).toHaveLength(1)
+        expect(doc.querySelectorAll("h1,h2,h3,h4,h5,h6")).toHaveLength(0)
         expect(doc.querySelector("[data-public-contact-form]")?.textContent).toBe("Send")
-        expect(doc.body.textContent).toBe("PageSend")
+        expect(doc.body.textContent).toBe("Send")
       } else expect(doc.querySelectorAll("a[href]").length).toBeGreaterThan(0)
       expect(createHash("sha256").update(html).digest("hex"),
         `${type}: public HTML differs from the example baseline in test-utils/preview-entry.testFixtures.ts`).toBe(publicDigest)
@@ -57,7 +58,8 @@ describe("B178 public markup parity", () => {
       const { DefaultBlockBodyContent } = await import("./_shared/default-block-body")
       const { block } = createPreviewEntryFixture(type)
       const html = renderToStaticMarkup(<DefaultBlockBodyContent
-        content={{ title: "Page", heading: "Page", blocks: [block] } as BlockBodyRendererProps["content"]}
+        page={{ pageType: "page" }}
+        content={{ title: "Page", blocks: [block] } as BlockBodyRendererProps["content"]}
         blocks={[block]}
         ctx={{ locale: "en", defaultLocale: "en", pagePaths: {},
           previewRichText: ({ rendered }) => rendered,

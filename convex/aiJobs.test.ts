@@ -1,4 +1,5 @@
-import { asFixtureCards, fixtureCardsType, fixtureCardsDef } from "@/test-utils/fixture-blocks"
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
+import { ALL_FIXTURE_BLOCK_DEFS, asFixtureCards, asFixtureHero, asFixtureOffer, fixtureAsBlock, fixtureCardsType, fixtureCardsDef, fixtureFormType, fixtureHeroType, fixtureOfferType, fixtureProseType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
   const fixtures = await import("@/test-utils/fixture-blocks")
@@ -10,7 +11,7 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  return withFixtureBlocks(await importOriginal(), { definitions: fixtures.ALL_FIXTURE_BLOCK_DEFS, hero: true })
 })
 // @vitest-environment node
 /// <reference types="vite/client" />
@@ -47,10 +48,7 @@ import workpoolTest from "@convex-dev/workpool/test"
 import rateLimiterTest from "@convex-dev/rate-limiter/test"
 import type { WorkId } from "@convex-dev/workpool"
 import { installedBlockDefs, installedBlockValidator, type Primitive, type InstalledBlock } from "./lib/blocks"
-import { blockProfile, installedBlockType } from "../test-utils/block-profile"
 import { validate as validateValue } from "convex-helpers/validators"
-import heroGapFixture from "./lib/blocks/__fixtures__/page-creator-hero.json"
-import heroCompleteFixture from "./lib/blocks/__fixtures__/pre-change-hero-sample.json"
 import { contentTypeDefs } from "./lib/contentTypes"
 import { writeBlockFields } from "./lib/richtext/write"
 import { readPageHeading } from "./lib/contentTypes/pageHeading"
@@ -234,12 +232,12 @@ const writeInput = (count = 2) => ({
     metaDescription: "About the service",
   },
   rows: Array.from({ length: count }, (_, index) => ({
-    blockType: "contact-form",
+    blockType: fixtureFormType,
     purpose: `Section ${index + 1}`,
   })),
 })
 type App = ReturnType<typeof convexTest>
-/** The contact form's module and its requirements (the default fixture block). */
+/** The Forms module and its requirements (the default fixture block needs it). */
 const FORM_MODULES = ["email", "inbox", "form"]
 async function setup(
   opts: { legacy?: boolean; multilingual?: boolean; timezone?: string; form?: boolean } = {}
@@ -468,7 +466,7 @@ async function setCap(t: App, cap: number) {
     })
   })
 }
-const CONTACT_REQUIRED_COPY = "\n[primary.thankYouMessage]Thank you[/primary.thankYouMessage]"
+const FORM_REQUIRED_COPY = "\n[primary.note]Thank you[/primary.note]"
 beforeEach(() => {
   fake.beforeAdmission.mockReset()
   vi.stubEnv("OPENAI_API_KEY", "jobs-fake-key")
@@ -480,7 +478,7 @@ beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "")
   vi.stubEnv("ANTHROPIC_API_KEY", "")
   fake.generate.mockReset()
-  fake.text = "[primary.heading]A generated title[/primary.heading]" + CONTACT_REQUIRED_COPY
+  fake.text = "[primary.heading]A generated title[/primary.heading]" + FORM_REQUIRED_COPY
   fake.generate.mockImplementation(async (request) => ({
     text: fake.text,
     finishReason: "stop",
@@ -500,10 +498,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The contact form is optional: admit its sample through the installed validator so a starter without it still type-checks. */
-function installedContactFormSample(): InstalledBlock {
-  const sample: unknown = createSampleBlock(installedBlockType("contact-form"))
-  if (!validateValue(installedBlockValidator, sample)) throw new Error("The contact form sample is not an installed block")
+/** A sample that the installed validator admits. */
+function formSample(): InstalledBlock {
+  const sample: unknown = createSampleBlock(fixtureFormType)
+  if (!validateValue(installedBlockValidator, sample)) throw new Error("The form sample is not an installed block")
   return sample
 }
 
@@ -524,9 +522,9 @@ describe("AI1 U1b registered job path and spending", () => {
       (await units(t, id)).every((row) => row.state === "saved" && row.output)
     ).toBe(true)
     expect((await status(t)).reservedMicros).toBe(0)
-    // R1-9: successful AI jobs leave the Send label for the owner.
+    // R1-9: successful AI jobs leave the button label for the owner.
     for (const output of await unitOutputs(t, id)) {
-      expect(output).toHaveProperty("primary.submitLabel", "")
+      expect(output).toHaveProperty("primary.actionLabel", "")
     }
     expect(fake.generate).toHaveBeenCalledTimes(2)
     const progress = await owner.query(api.cms.aiJobs.pageJobProgress, {})
@@ -586,7 +584,7 @@ describe("AI1 U1b registered job path and spending", () => {
       1
     )
   })
-  test("duplicate workers claim once; stale-token and unsettled-output saves refuse", blockProfile(["contact-form"]), async () => {
+  test("duplicate workers claim once; stale-token and unsettled-output saves refuse", async () => {
     const { t, owner } = await setup()
     const id = await start(owner, 1)
     const c = (await claim(t, id))!
@@ -604,7 +602,7 @@ describe("AI1 U1b registered job path and spending", () => {
       })
     ).toBe(false)
     await admit(t, id)
-    const sample = installedContactFormSample()
+    const sample = formSample()
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -641,14 +639,14 @@ describe("AI1 U1b registered job path and spending", () => {
     expect((await job(t, id))!.state).toBe("done")
     expect(await status(t)).toEqual(before)
   })
-  test("Cancel during last unit allows its saved output and ends done", blockProfile(["contact-form"]), async () => {
+  test("Cancel during last unit allows its saved output and ends done", async () => {
     const { t, owner } = await setup()
     const id = await start(owner, 1)
     const c = (await claim(t, id))!
     await admit(t, id)
     await settle(t, "manual-attempt")
     await owner.mutation(api.cms.aiJobs.cancelPageJob, { jobId: id })
-    const sample = installedContactFormSample()
+    const sample = formSample()
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -666,7 +664,7 @@ describe("AI1 U1b registered job path and spending", () => {
 describe("AI1 U1b recovery and counterexamples", () => {
   test.each(["write", "translation"] as const)(
     "Resume waits for open attempts before replacing failed %s work",
-    blockProfile(["contact-form"]),
+   
     async (kind) => {
       const { t, owner } = await setup({ multilingual: kind === "translation" })
       await setCap(t, 10_000_000)
@@ -730,7 +728,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
       const newCharge = (await settle(t, newKey))!.chargedMicros
       const output =
         kind === "write"
-          ? installedContactFormSample()
+          ? formSample()
           : "Texte traduit"
       expect(
         await t.mutation(internal.cms.aiJobs.saveUnit, {
@@ -999,9 +997,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
     await settle(t, "manual-attempt")
     const expiresAt = (await job(t, id))!.expiresAt
     vi.setSystemTime(expiresAt)
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero"
-    )
+    const sample = (await import("./lib/blocks/sample")).createSampleBlock(fixtureHeroType)
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -1066,9 +1062,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
         unitId: c.unit._id,
       })
     ).toBeNull()
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero"
-    )
+    const sample = (await import("./lib/blocks/sample")).createSampleBlock(fixtureHeroType)
     expect(
       await t.mutation(internal.cms.aiJobs.saveUnit, {
         jobId: id,
@@ -1223,9 +1217,7 @@ describe("AI1 U1b boundaries and six-unit window", () => {
   test("translation keeps six work items in the window and releases one slot per completion", async () => {
     const { t, owner } = await setup({ multilingual: true })
     const pageId = await source(t, owner)
-    const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-      "hero"
-    )
+    const sample = asFixtureHero(createSampleBlock(fixtureHeroType))
     const description = JSON.stringify({
       type: "doc",
       content: Array.from({ length: 10 }, (_, index) => ({
@@ -1244,7 +1236,7 @@ describe("AI1 U1b boundaries and six-unit window", () => {
       await ctx.db.patch("pageLocaleDrafts", draft._id, {
         content: {
           ...draft.content,
-          blocks: [{ ...sample, primary: { ...sample.primary, description } }],
+          blocks: [fixtureAsBlock({ ...sample, primary: { ...sample.primary, description } })],
         },
       })
     })
@@ -1284,10 +1276,7 @@ describe("AI1 U1b boundaries and six-unit window", () => {
   // Batch 3t: Start is the server authority for the hand editor's active list.
   test("Start refuses an archived block type with its recovery, before any page, job or paid run", async () => {
     const { t, owner } = await setup()
-    await t.run(async (ctx) => {
-      const settings = (await ctx.db.query("siteSettings").first())!
-      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: [writeInput(1).rows[0]!.blockType] })
-    })
+    archiveBlockTypes(writeInput(1).rows[0]!.blockType)
     const refusal = await start(owner, 1).catch((error: unknown) => error)
     expect(refusal).toBeInstanceOf(ConvexError)
     expect((refusal as ConvexError<string>).data).toBe("BLOCK_TYPE_ARCHIVED")
@@ -1299,22 +1288,22 @@ describe("AI1 U1b boundaries and six-unit window", () => {
   test("Start refuses an active block type the Page creator cannot complete, before any page, job or paid run", async () => {
     const { t, owner } = await setup()
     const { group, relation, richText } = await import("./lib/blocks/primitives")
-    const previous = installedBlockDefs["rich-text"]
-    Reflect.set(installedBlockDefs, "rich-text", {
+    const previous = installedBlockDefs[fixtureProseType]
+    Reflect.set(installedBlockDefs, fixtureProseType, {
       ...previous,
       primary: group({ body: richText({ contract: "inline" }), page: relation({ pageTypes: ["page"] }) }),
     })
     try {
-      const input = { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] }
+      const input = { ...writeInput(1), rows: [{ blockType: fixtureProseType, purpose: "Body" }] }
       await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input })).rejects.toThrow("AI_JOB_INPUT_INVALID")
     } finally {
-      Reflect.set(installedBlockDefs, "rich-text", previous)
+      Reflect.set(installedBlockDefs, fixtureProseType, previous)
     }
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
     expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
     expect(fake.generate).not.toHaveBeenCalled()
     // The same row is admitted once the definition is completable again.
-    await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] } })).resolves.toBeDefined()
+    await expect(owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: fixtureProseType, purpose: "Body" }] } })).resolves.toBeDefined()
   })
   test("a retryable provider error buys one attempt only; Resume is the owner's explicit retry", async () => {
     const { t, owner } = await setup()
@@ -1511,6 +1500,47 @@ test("S2b jobs freeze tuple and instructions before later assistant edits", asyn
   expect(request.tuple).toEqual(frozen.tuple)
   expect(request.instructions).toContain("Owner instructions (the rules above always win):\nFrozen voice.")
   expect(request.instructions).not.toContain("Later voice.")
+})
+
+const setAbout = (t: App, aboutSite: string) =>
+  t.run(async (ctx) => {
+    const settings = (await ctx.db.query("siteSettings").first())!
+    await ctx.db.patch("siteSettings", settings._id, { aboutSite })
+  })
+
+test("ADR-0015 B3: a canceled job keeps the site facts of its Start for Resume, the worker sends them, and Dismiss deletes them", async () => {
+  const { t, owner } = await setup()
+  await setAbout(t, "Ten lessons cost 340 €.")
+  const id = await start(owner, 2)
+  await cancelQueued(t, owner, id)
+  expect(await job(t, id)).toMatchObject({ state: "canceled", siteFacts: "Site name: Jobs\nAbout the site:\nTen lessons cost 340 €." })
+  await setAbout(t, "Ten lessons cost 500 €.")
+  await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
+  await run(t, id)
+  const request = fake.generate.mock.calls[0]![0]
+  expect(request.input.prompt).toMatch(/^<site>\nSite name: Jobs\nAbout the site:\nTen lessons cost 340 €\.\n<\/site>\n\n/)
+  expect(request.instructions).toContain("<site> in the request says for which site you write.")
+  expect(JSON.stringify(request)).not.toContain("500 €")
+  expect(request.instructions).not.toContain("340 €")
+  await cancelQueued(t, owner, id)
+  expect((await job(t, id))!.siteFacts).toBeDefined()
+  await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
+  expect((await job(t, id))!.siteFacts).toBeUndefined()
+})
+
+test("ADR-0015 B3: a finished job and an expired job keep no site facts", async () => {
+  const { t, owner } = await setup()
+  const done = await start(owner, 1)
+  expect((await job(t, done))!.siteFacts).toBe("Site name: Jobs")
+  await finish(t, done)
+  expect((await job(t, done))!.siteFacts).toBeUndefined()
+  await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: done })
+  const { t: other, owner: otherOwner } = await setup()
+  const late = await start(otherOwner, 1)
+  vi.setSystemTime((await job(other, late))!.expiresAt)
+  await other.mutation(internal.cms.aiJobs.expireJob, { jobId: late })
+  expect(await job(other, late)).toMatchObject({ state: "expired" })
+  expect((await job(other, late))!.siteFacts).toBeUndefined()
 })
 
 test("S2b claim rethrows invalid module state without canceling the job", async () => {
@@ -1773,7 +1803,7 @@ async function ownerSave(
       addressIntent: "typed",
       draft: {
         pageType: "page",
-        localized: { ...fields, ...(edit.title !== undefined ? { title: edit.title, heading: JSON.stringify(buildPMDocForContract(edit.title, { contract: "title" })) } : {}) },
+        localized: { ...fields, ...(edit.title !== undefined ? { title: edit.title } : {}) },
         blocks: edit.blocks ?? current,
       } as never,
       expectedGeneration:
@@ -2042,12 +2072,9 @@ describe("Write page with AI: the review view shows only readable text", () => {
       hasNonText(def.primary) ||
       ("items" in def && def.items !== undefined && hasNonText(def.items))
   )
-  test("the guard covers every installed block type that has a list or a non-text field", () => {
-    expect(types.map(([type]) => type).sort()).toEqual(
-      Object.keys(installedBlockDefs)
-        .filter((type) => !["rich-text", "contact-form"].includes(type))
-        .sort()
-    )
+  test("the guard covers every test block that has a list or a non-text field, and no text-only one", () => {
+    expect(types.map(([type]) => type).filter((type) => type in ALL_FIXTURE_BLOCK_DEFS).sort())
+      .toEqual(["fixture-buttons", "fixture-cards", "fixture-hero", "fixture-offer"])
   })
   test.each(types.map(([type]) => type))(
     "%s: every text value is shown and no id, variant, image path or link target",
@@ -2087,7 +2114,7 @@ describe("Write page with AI: the review view shows only readable text", () => {
       expect(all).not.toContain("/block-placeholders/")
     }
   )
-  test("hero: the buttons show their labels, not ids, variants, link kinds or image paths", async () => {
+  test("a section with buttons: they show their labels, not ids, variants, link kinds or image paths", async () => {
     const { t, owner, id } = await doneWrite(1)
     const row = (await units(t, id))[0]!
     const button = (label: string, uuid: string, variant: string) => ({
@@ -2101,14 +2128,14 @@ describe("Write page with AI: the review view shows only readable text", () => {
     })
     await t.run((ctx) =>
       ctx.db.patch("aiJobUnits", row._id, {
-        blockType: "hero",
+        blockType: fixtureHeroType,
         output: {
           id: "hero-1",
-          type: "hero",
+          type: fixtureHeroType,
           enabled: true,
           primary: {
+            heading: "",
             eyebrow: "MONTRÉAL",
-            eyebrowLink: { type: "none" },
             description: pmDoc("Web design and development."),
             image: { url: "/block-placeholders/placeholder.png", width: 1, height: 1, alt: "" },
           },
@@ -2137,7 +2164,7 @@ describe("Write page with AI: pageJobResult", () => {
     await t.run(async (ctx) => {
       const output = rows[0]!.output as { primary: Record<string, unknown> }
       await ctx.db.patch("aiJobUnits", rows[0]!._id, {
-        output: { ...output, primary: { ...output.primary, thankYouMessage: long } },
+        output: { ...output, primary: { ...output.primary, note: long } },
       } as never)
     })
     const result = await owner.query(api.cms.aiJobs.pageJobResult, {
@@ -2152,7 +2179,7 @@ describe("Write page with AI: pageJobResult", () => {
     })
     expect(result.sections.map((s) => s.index)).toEqual([0, 1])
     expect(result.sections[0]).toMatchObject({
-      blockType: "contact-form",
+      blockType: fixtureFormType,
       purpose: "Section 1",
     })
     const eyebrow = result.sections[0]!.fields.find((f) => f.text === long)
@@ -2350,17 +2377,25 @@ describe("Write page with AI: acceptPageJob", () => {
   })
   test("an archived block type refuses through the save; nothing is written and the job stays reviewable", async () => {
     const { t, owner, id, j } = await doneWrite(1)
-    await t.run(async (ctx) => {
-      const settings = (await ctx.db.query("siteSettings").first())!
-      await ctx.db.patch("siteSettings", settings._id, {
-        archivedBlockTypes: ["contact-form"],
-      })
-    })
+    archiveBlockTypes(fixtureFormType)
     const before = await pageRows(t, j.pageId)
     await expect(
       owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })
     ).rejects.toThrow("Archived Block Type")
     expect(await pageRows(t, j.pageId)).toEqual(before)
+    expect((await job(t, id))!.reviewedAt).toBeUndefined()
+  })
+  test("an archived block written for an empty French version is refused although the English version holds it", async () => {
+    const { t, owner } = await setup({ multilingual: true })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), locale: "fr" } })
+    await finish(t, id)
+    const { pageId } = (await job(t, id))!
+    await ownerSave(t, owner, pageId, { title: "English", blocks: [createSampleBlock(fixtureFormType)] })
+    archiveBlockTypes(fixtureFormType)
+    await expect(
+      owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })
+    ).rejects.toThrow("Archived Block Type")
+    expect(await draftBlocks(t, pageId, "fr")).toEqual([])
     expect((await job(t, id))!.reviewedAt).toBeUndefined()
   })
   test("another language's draft and state are unchanged; load, accept, load round trip validates", async () => {
@@ -2418,7 +2453,7 @@ function ownerWrittenSection(output: { id: string }) {
     id: "owner-written-section",
     primary: {
       ...block.primary,
-      submitLabel: "Send",
+      actionLabel: "Send",
       heading: JSON.stringify(buildPMDocForContract("Owner section", {
         contract: "title", heading: { role: "blockTitle" },
       })),
@@ -2711,6 +2746,7 @@ describe("Write page with AI: dismissPageJob", () => {
       "assistantInstructions",
       "userPromptTemplate",
       "brandVoice",
+      "siteFacts",
     ] as const)
       expect(after[field]).toBeUndefined()
     for (const unit of await units(t, id)) {
@@ -2960,11 +2996,9 @@ const startTranslation = (owner: Owner, pageId: Id<"pages">, target = "fr") =>
   owner.mutation(api.cms.aiJobs.startPageJob, {
     input: translationInput(pageId, "en", target),
   })
-/** Puts a hero section with `paragraphs` rich-text paragraphs on the English draft. */
+/** Puts a section with `paragraphs` rich-text paragraphs on the English draft. */
 async function giveSource(t: App, pageId: Id<"pages">, paragraphs = 1) {
-  const sample = (await import("./lib/blocks/sample")).createSampleBlock(
-    "hero"
-  )
+  const sample = asFixtureHero(createSampleBlock(fixtureHeroType))
   const description = JSON.stringify({
     type: "doc",
     content: Array.from({ length: paragraphs }, (_, index) => ({
@@ -2983,7 +3017,7 @@ async function giveSource(t: App, pageId: Id<"pages">, paragraphs = 1) {
     await ctx.db.patch("pageLocaleDrafts", draft._id, {
       content: {
         ...draft.content,
-        blocks: [{ ...sample, primary: { ...sample.primary, description } }],
+        blocks: [fixtureAsBlock({ ...sample, primary: { ...sample.primary, description } })],
       },
     })
   })
@@ -3319,7 +3353,7 @@ describe("Translate page with AI: pageJobResult", () => {
     expect(result.sections).toHaveLength(1)
     expect(result.sections![0]).toMatchObject({
       index: 0,
-      blockType: "hero",
+      blockType: fixtureHeroType,
     })
     const text = result.sections![0]!.fields.map((f) => f.text).join("\n")
     expect(text).toContain("Traduit")
@@ -3400,7 +3434,6 @@ describe("Translate page with AI: acceptPageJob", () => {
       slug: "traduit",
       content: { title: "Traduit", metaTitle: "Traduit" },
     })
-    expect(readPageHeading(fr.draft!.content)).toBe("Traduit")
     const frBlocks = await draftBlocks(t, pageId, "fr")
     expect(frBlocks).toHaveLength(1)
     // The section has its own id in the new language.
@@ -3429,61 +3462,6 @@ describe("Translate page with AI: acceptPageJob", () => {
     await expect(
       owner.query(api.cms.aiJobs.pageJobResult, { jobId: id })
     ).resolves.toEqual({ jobId: id, kind: "translation", pageId, title: j.title, locale: j.locale, pageAvailable: true, closed: true, sections: [] })
-  })
-  test("Accept translates a bold and strikethrough Heading and derives its French title", async () => {
-    fake.text = "Notre histoire"
-    const { t, owner } = await setup({ multilingual: true })
-    const base = buildPMDocForContract("Our story", { contract: "title" })
-    const doc = {
-      ...base,
-      content: [{
-        ...base.content[0],
-        content: [{ type: "text", text: "Our story", marks: [{ type: "bold" }, { type: "strike" }] }],
-      }],
-    }
-    const heading = JSON.stringify(doc)
-    const translatedHeading = JSON.stringify({
-      ...doc,
-      content: [{
-        ...doc.content[0],
-        content: [{ type: "text", text: "Notre histoire", marks: [{ type: "bold" }, { type: "strike" }] }],
-      }],
-    })
-    const pageId = await owner.mutation(api.cms.pages.create, {
-      pageType: "page",
-      status: "draft",
-      title: "Our story",
-      slug: "our-story",
-      content: { en: { title: "Our story", heading, blocks: [] } },
-    })
-    const before = await pageRows(t, pageId, "en")
-    const id = await startTranslation(owner, pageId)
-    const pinned = (await job(t, id))!.sourcePage!
-    expect(pinned.heading).toBe(heading)
-    // The canonical Heading is translated once, rather than again as title or a generic leaf.
-    expect((await units(t, id)).map((row) => row.input)).toEqual(["Our story"])
-    await finish(t, id)
-    expect((await job(t, id))!.suggestion!.draft!.localized).toMatchObject({
-      title: "Notre histoire",
-      heading: translatedHeading,
-    })
-    await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
-    const fr = await pageRows(t, pageId, "fr")
-    expect(fr.draft!.content).toMatchObject({
-      heading: translatedHeading,
-      title: "Notre histoire",
-    })
-    expect(readPageHeading(fr.draft!.content)).toBe("Notre histoire")
-    expect((await pageRows(t, pageId, "en")).draft).toEqual(before.draft)
-    // The registered immediate localizer uses the same rich-text contract as the job.
-    const immediate = await owner.action(api.agents.localizer.localizePage, {
-      title: "Our story",
-      heading,
-      blocks: [],
-      sourceLocale: "en",
-      targetLocale: "fr",
-    })
-    expect(immediate).toMatchObject({ title: "Notre histoire", heading: translatedHeading })
   })
   test.each([
     { choice: undefined },
@@ -3537,7 +3515,7 @@ describe("Translate page with AI: acceptPageJob", () => {
       const settings = (await ctx.db.query("siteSettings").first())!
       await ctx.db.patch("siteSettings", settings._id, {
         archivedBlockPresentationsV1: [
-          { type: "hero", presentationId: "default" },
+          { type: fixtureHeroType, presentationId: "default" },
         ],
       })
     })
@@ -3566,6 +3544,24 @@ describe("Translate page with AI: acceptPageJob", () => {
     expect(await pageRows(t, pageId, "en")).toEqual(before)
     expect((await pageRows(t, pageId, "fr")).draft).toBeNull()
     expect((await job(t, id))!.suggestion).toBeDefined()
+  })
+  test("a translation with an archived block is accepted, also after the block left the English page, and publishes", async () => {
+    const { t, owner, pageId, id } = await doneTranslation()
+    archiveBlockTypes(fixtureHeroType)
+    await ownerSave(t, owner, pageId, { blocks: [] })
+    await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [] })
+    expect(await draftBlocks(t, pageId, "fr")).toEqual([expect.objectContaining({ type: fixtureHeroType })])
+    await publishJobPage(t, owner, pageId)
+    const { life, shared, states } = await pageRows(t, pageId, "fr")
+    const fr = states.find((state) => state.locale === "fr")!
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId, locale: "fr",
+      expectedDraftGeneration: fr.draftGeneration,
+      expectedSharedDraftGeneration: shared.generation,
+      expectedPublicGeneration: fr.publicGeneration,
+      expectedLifecycleGeneration: life.lifecycleGeneration,
+      expectedReleaseGeneration: fr.releaseGeneration,
+    })
   })
   test("a list of section choices is refused: the whole page is saved or nothing", async () => {
     const { t, owner, pageId, id } = await doneTranslation()
@@ -3877,7 +3873,6 @@ describe("Translate page with AI: identifiers are not translated, claims stay ch
   test("an icon is still editorial text, so the Write page writer fills and validates it", async () => {
     const { isEditorialTextPrimitive, isTranslatableTextPrimitive } =
       await import("./lib/blocks/primitives")
-    const { readBlockDefinition } = await import("./lib/blocks")
     const items = fixtureCardsDef.items
     const item = items.config.item as { config: { fields: Record<string, Primitive> } }
     const value = item.config.fields.icon!
@@ -4733,7 +4728,6 @@ describe("Page creator P2 API job contract", () => {
     expect(page!.page.pageType).toBe(pageType)
     expect(page!.page.status).toBe("draft")
     expect((page!.page.content!.en as { title: string }).title).toBe("A service")
-    expect(readPageHeading(page!.page.content!.en as object)).toContain("A service")
     expect(j.systemPrompt).toMatch(/^You are the Page creator/)
     expect(j.outputContract).toBe("page-creator")
   })
@@ -4818,21 +4812,56 @@ describe("Page creator P2 API job contract", () => {
     fake.text = "[primary.heading] [/primary.heading]"
     const id = await start(owner, 1)
     await run(t, id)
-    expect((await units(t, id))[0]!.repair?.gaps).toContainEqual({ code: "required_empty", field: "primary.heading" })
-    fake.text = "[primary.heading]A complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
+    const gaps = (await units(t, id))[0]!.repair?.gaps
+    expect(gaps).toContainEqual({ code: "required_empty", field: "primary.note" })
+    expect(gaps).not.toContainEqual({ code: "required_empty", field: "primary.heading" })
+    fake.text = "[primary.heading]A complete heading[/primary.heading]" + FORM_REQUIRED_COPY
     await run(t, id)
     expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
     expect((await job(t, id))!.state).toBe("done")
   })
 
-  test.each([0, 1])("Owner 2026-11-28: Accept saves incomplete old drafts, Publish checks only chosen unit %i", blockProfile(["contact-form"]), async (index) => {
+  test.each([
+    ["Latest news", 2, { attempt: 1, gaps: [] }],
+    ["[primary.heading][/primary.heading]", 1, undefined],
+  ] as const)("a heading-only section that AI answers with %j takes %i call(s)", async (answer, calls, repair) => {
+    const { t, owner } = await setup()
+    fake.text = answer
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "fixture-heading", purpose: "News" }] } })
+    await run(t, id)
+    if (calls === 2) {
+      expect((await units(t, id))[0]).toMatchObject({ state: "waiting", repair: { attempt: 1, gaps: [{ code: "parse_gap", field: "primary.heading" }] } })
+      fake.text = "[primary.heading]Latest news[/primary.heading]"
+      await run(t, id)
+    }
+    const [unit] = await units(t, id)
+    expect(unit!.state).toBe("saved")
+    expect(unit!.repair).toEqual(repair)
+    expect(JSON.stringify(unit!.output).includes("Latest news")).toBe(calls === 2)
+    expect(fake.generate).toHaveBeenCalledTimes(calls)
+    expect((await job(t, id))!.state).toBe("done")
+  })
+
+  test("owner 2026-12-23: an answer whose only gap is an empty heading is saved without a second call or a repair note", async () => {
+    const { t, owner } = await setup()
+    fake.text = "[primary.heading] [/primary.heading]" + FORM_REQUIRED_COPY
+    const id = await start(owner, 1)
+    await run(t, id)
+    const [unit] = await units(t, id)
+    expect(unit!.state).toBe("saved")
+    expect(unit!.repair).toBeUndefined()
+    expect(fake.generate).toHaveBeenCalledTimes(1)
+    expect((await job(t, id))!.state).toBe("done")
+  })
+
+  test.each([0, 1])("Owner 2026-11-28: Accept saves incomplete old drafts, Publish checks only chosen unit %i", async (index) => {
     const { t, owner } = await setup()
     const id = await start(owner, 2)
     await finish(t, id)
     const j = (await job(t, id))!
     const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
     const all = await units(t, id)
-    const empty = (await import("./lib/blocks")).createDefaultBlock(installedBlockType("contact-form"))
+    const empty = (await import("./lib/blocks")).createDefaultBlock(fixtureFormType)
     await t.run(async (ctx) => {
       await ctx.db.patch("aiJobUnits", all[0]!._id, { output: empty, repair: undefined })
       await ctx.db.patch("aiJobUnits", all[1]!._id, { repair: undefined })
@@ -4846,12 +4875,12 @@ describe("Page creator P2 API job contract", () => {
     const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, { pageId: j.pageId })
     const missing = checklist.blockers.filter(item => item.params?.blockId === empty.id)
     expect(missing.map(item => item.field).sort()).toEqual(index === 0
-      ? ["heading", "submitLabel", "thankYouMessage"].map(field => `content.en.blocks.${empty.type}.primary.${field}`)
+      ? ["actionLabel", "note"].map(field => `content.en.blocks.${empty.type}.primary.${field}`)
       : [])
     for (const item of missing) expect(item).toMatchObject({ code: "missing_required_block_field", locales: ["en"] })
   })
 
-  test("A2 walk J7: Start refuses a block whose module is off before any job; Accept refuses it after the module went off", blockProfile(["contact-form"]), async () => {
+  test("A2 walk J7: Start refuses a block whose module is off before any job; Accept refuses it after the module went off", async () => {
     const { t, owner } = await setup({ form: false })
     const rows = () => t.run(async (ctx) => [
       (await ctx.db.query("aiJobs").collect()).length,
@@ -4873,12 +4902,12 @@ describe("Page creator P2 API job contract", () => {
   test("a placeholder image alone passes Accept in French", async () => {
     const { t, owner } = await setup()
     fake.text = "[primary.description]Une description complète.[/primary.description]"
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), locale: "fr", rows: [{ blockType: "hero", purpose: "Présentation" }] } })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), locale: "fr", rows: [{ blockType: fixtureHeroType, purpose: "Présentation" }] } })
     await finish(t, id)
     await t.run(async ctx => {
       const unit = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", q => q.eq("jobId", id)).unique())!
-      const complete = createSampleBlock("hero"); complete.primary.image = { url: "/block-placeholders/placeholder.png" }
-      await ctx.db.patch("aiJobUnits", unit._id, { output: complete, repair: undefined })
+      const complete = asFixtureHero(createSampleBlock(fixtureHeroType)); complete.primary.image = { url: "/block-placeholders/placeholder.png" }
+      await ctx.db.patch("aiJobUnits", unit._id, { output: fixtureAsBlock(complete) as InstalledBlock, repair: undefined })
     })
     expect(await owner.mutation(api.cms.aiJobs.acceptPageJob, { jobId: id, chosen: [0] })).toMatchObject({ saved: 1 })
     const page = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
@@ -4907,7 +4936,7 @@ test("P2 completion class guard: repair enqueue failure stops durably without th
     expect((await job(t, id))!.state).toBe("failed")
     await owner.mutation(api.cms.aiJobs.resumePageJob, { jobId: id })
     expect((await units(t, id))[0]!.repair?.attempt).toBe(1)
-    fake.text = "[primary.heading]Complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
+    fake.text = "[primary.heading]Complete heading[/primary.heading]" + FORM_REQUIRED_COPY
     await run(t, id)
     expect((await job(t, id))!.state).toBe("done")
     expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
@@ -4982,7 +5011,7 @@ describe("output contract compatibility through API Resume", () => {
       await ctx.db.patch("aiJobs", id, { outputContract: undefined })
       await ctx.db.patch("aiJobUnits", first!._id, {
         state: "saved",
-        output: createSampleBlock("hero"),
+        output: createSampleBlock(fixtureHeroType),
       })
     })
     const { pageJobPool } = await import("./lib/ai/pageJobLifecycle")
@@ -5004,7 +5033,7 @@ describe("output contract compatibility through API Resume", () => {
 
   test("marked Resume retains prompt/parser/profile/pricing/repair contract", async () => {
     const { t, owner } = await setup()
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero", purpose: "Open" }] } })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: fixtureHeroType, purpose: "Open" }] } })
     expect((await job(t, id))!.outputContract).toBe("page-creator")
     const initialEstimate = (await job(t, id))!.estimateMicros
     await cancelQueued(t, owner, id)
@@ -5020,15 +5049,13 @@ describe("output contract compatibility through API Resume", () => {
   })
 
   test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("mark=$marked persisted old label-only CTA $action", async ({ marked, action }) => {
-    const { assembleBlock } = await import("./lib/agents/contentWriterContract")
-    const oldOutput = createSampleBlock("hero")
-    if (oldOutput.type !== "hero") throw new Error("Wrong fixture type")
+    const oldOutput = asFixtureHero(createSampleBlock(fixtureHeroType))
     const { t, owner } = await setup()
-    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: "hero", purpose: "Open" }] } })
+    const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(1), rows: [{ blockType: fixtureHeroType, purpose: "Open" }] } })
     await t.run(async (ctx) => {
       const unit = (await ctx.db.query("aiJobUnits").withIndex("by_jobId_and_index", (q) => q.eq("jobId", id)).unique())!
       await ctx.db.patch("aiJobs", id, { outputContract: marked ? "page-creator" : undefined, state: "done" })
-      const output = { ...structuredClone(oldOutput), items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] }
+      const output = fixtureAsBlock({ ...structuredClone(oldOutput), items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] }) as InstalledBlock
       await ctx.db.patch("aiJobUnits", unit._id, { state: "saved", output, workId: undefined })
     })
     const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
@@ -5088,7 +5115,7 @@ describe("R3 queued repair completion class guard", () => {
       expect((await units(t, id))[0]!.repair?.attempt).toBe(1)
       await callback(t, queued) // stale success cannot clear resumed work
       expect((await units(t, id))[0]!.workId).toBeTruthy()
-      fake.text = "[primary.heading]Complete heading[/primary.heading]" + CONTACT_REQUIRED_COPY
+      fake.text = "[primary.heading]Complete heading[/primary.heading]" + FORM_REQUIRED_COPY
       await run(t, id)
       expect((await units(t, id))[0]!.repair).toEqual({ attempt: 1, gaps: [] })
       expect((await job(t, id))!.state).toBe("done")
@@ -5149,10 +5176,10 @@ describe("R3 API overflow admission class guard", () => {
 })
 
 
-test("A2 walk J7: one-shot generatePageBlock refuses a block whose module is off before any model call", blockProfile(["contact-form"]), async () => {
+test("A2 walk J7: one-shot generatePageBlock refuses a block whose module is off before any model call", async () => {
   const { owner } = await setup({ form: false })
   fake.generate.mockClear()
-  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: "contact-form", pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("AI_JOB_BLOCK_MODULE_OFF")
+  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: fixtureFormType, pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("AI_JOB_BLOCK_MODULE_OFF")
   expect(fake.generate).not.toHaveBeenCalled()
 })
 
@@ -5162,7 +5189,7 @@ test.each(["missing", "overflow"])("R3 one-shot API %s refuses unusable output",
     `[items[].label]${JSON.stringify(Array(7).fill("Feature"))}[/items[].label]`,
     `[items[].value]${JSON.stringify(Array(7).fill("Details"))}[/items[].value]`,
   ].join("\n")
-  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: "contact-form", pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("INVALID_OUTPUT")
+  await expect(owner.action(api.agents.contentWriter.generatePageBlock, { blockType: fixtureFormType, pageBrief: "Service", purpose: "Details", locale: "en" })).rejects.toThrow("INVALID_OUTPUT")
   expect(fake.generate).toHaveBeenCalledTimes(1)
 })
 
@@ -5209,9 +5236,9 @@ test("P5 translation review sections retain their text-only shape", async () => 
   expect(await job(t, id)).toEqual(j)
 })
 
-test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stored repair preservation %s", blockProfile([heroGapFixture.type, heroCompleteFixture.type]), async (locale) => {
+test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stored repair preservation %s", async (locale) => {
   const { t, owner } = await setup()
-  const type = heroGapFixture.type
+  const type = fixtureOfferType
   const id = await owner.mutation(api.cms.aiJobs.startPageJob, { input: { ...writeInput(3), locale, rows: [0, 1, 2].map((index) => ({ blockType: type, purpose: `Section ${index}` })) } })
   await finish(t, id)
   const j = (await job(t, id))!
@@ -5221,9 +5248,14 @@ test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stor
   const { blockFieldGaps } = await import("./lib/blocks/requiredFields")
   const { buildPrePublishChecklistWithReferences } = await import("./lib/publishing/checklist")
   const { validate } = await import("convex-helpers/validators")
-  // JSON fixtures cross the generated union only after runtime validation below.
-  const complete = { ...structuredClone(heroCompleteFixture), id: (all[0].output as { id: string }).id } as unknown as InstalledBlock
-  const empty = { ...structuredClone(heroGapFixture), id: (all[2].output as { id: string }).id, primary: { ...heroGapFixture.primary, description: EMPTY_PM_DOC } } as unknown as InstalledBlock
+  // Test sections cross the generated union only after runtime validation below.
+  const sample = asFixtureOffer(createSampleBlock(type))
+  const section = (id: string, link: typeof sample.primary.link, primary: Partial<typeof sample.primary>) => fixtureAsBlock({
+    ...sample, id, primary: { ...sample.primary, linkLabel: "Meet the product", link, ...primary },
+    items: ["Demo", "Sign up"].map((label) => ({ id: label, label, link, variant: "primary" as const, withIcon: false, enabled: true })),
+  }) as InstalledBlock
+  const complete = section((all[0].output as { id: string }).id, { type: "external", url: "https://example.com/careers" }, { image: { url: "/block-samples/offer.webp", width: 1500, height: 1201, alt: "A studio" } })
+  const empty = section((all[2].output as { id: string }).id, { type: "none" }, { text: EMPTY_PM_DOC, image: { url: "/block-placeholders/placeholder.png", width: 1200, height: 800, alt: "" } })
   expect(validate(registry.installedBlockValidator, complete, { throw: true })).toBe(true)
   expect(validate(registry.installedBlockValidator, empty, { throw: true })).toBe(true)
   const definition = registry.readBlockDefinition(type)!
@@ -5245,20 +5277,20 @@ test.each(["en", "fr"] as const)("Fix4 Accept/checklist exact addresses and stor
   expect(refusal.gaps).toHaveLength(1)
   for (const gap of refusal.gaps) expect(gap).toMatchObject({ blockIndex: 1, blockId: empty.id, blockType: type, locale })
   const common = blockFieldGaps(definition, empty).filter(gap => gap.code !== "placeholder_image").map(gap => `content.${locale}.blocks.${type}.${gap.path.replace(/\.(\d+)/g, "[$1]")}`).sort()
-  expect(common).toEqual(["primary.description", "primary.eyebrowLink", "items[0].link", "items[1].link"].map((path) => `content.${locale}.blocks.${type}.${path}`).sort())
+  expect(common).toEqual(["primary.text", "primary.link", "items[0].link", "items[1].link"].map((path) => `content.${locale}.blocks.${type}.${path}`).sort())
   expect(refusal.gaps.filter(({ code }) => code === "list_overflow")).toEqual([{
     locale, blockIndex: 1, blockType: type, blockId: empty.id, code: "list_overflow", path: "items", field: `content.${locale}.blocks.${type}.items`,
   }])
   const stored = await t.run((ctx) => ctx.db.get("pages", j.pageId))
   if (!stored) throw new Error("Missing test page")
-  const page = { ...stored, content: { [locale]: { ...stored.content?.[locale], blocks: [empty] } } } as unknown as Doc<"pages">
+  const page = { ...stored, content: { [locale]: { title: "Page", blocks: [empty] } } } as unknown as Doc<"pages">
   const checklist = await t.run((ctx) => buildPrePublishChecklistWithReferences(ctx, page, { defaultLocale: locale, enabledLocales: [locale] }))
   const required = checklist.blockers.filter(({ code }) => code === "missing_required_block_field")
   expect(required.filter(({ params }) => params?.variant !== "image").map(({ field }) => field).sort()).toEqual(common)
   // The grey placeholder image is a Publish warning, not a blocker (required-fields unit).
   expect(required.filter(({ params }) => params?.variant === "image")).toEqual([])
   expect(checklist.warnings.filter(({ code }) => code === "placeholder_image").map(({ field }) => field)).toEqual([`content.${locale}.blocks.${type}.primary.image`])
-  expect(blockFieldGaps(definition, empty).map(({ path }) => path).sort()).toEqual(["primary.eyebrowLink", "primary.description", "primary.image", "items.0.link", "items.1.link"].sort())
+  expect(blockFieldGaps(definition, empty).map(({ path }) => path).sort()).toEqual(["primary.link", "primary.text", "primary.image", "items.0.link", "items.1.link"].sort())
   expect(await units(t, id)).toEqual(beforeUnits)
   expect((await units(t, id))[2].repair).toEqual(repair)
   expect(await job(t, id)).toEqual(beforeJob)
@@ -5343,7 +5375,7 @@ describe("Switching AI off ends active AI work in the same commit", () => {
       jobId: id,
       unitId: c.unit._id,
       claimToken: c.claimToken,
-      output: installedContactFormSample(),
+      output: formSample(),
     })
   /** The last unit is claimed and its attempt is settled: only the save is left. */
   async function lastUnitClaimed() {
@@ -5358,7 +5390,7 @@ describe("Switching AI off ends active AI work in the same commit", () => {
 
   test.each(["off", "off then on"] as const)(
     "AI %s: the late save of the last unit is refused and the job ends canceled",
-    blockProfile(["contact-form"]),
+   
     async (how) => {
       const { t, owner, id, c } = await lastUnitClaimed()
       if (how === "off") await toggleAi(owner, false)
@@ -5412,7 +5444,7 @@ describe("Switching AI off ends active AI work in the same commit", () => {
     expect((await units(t, id))[0]!.costMicros).toBeGreaterThan(0)
   })
 
-  test("the last save commits just before the switch-off: the result stays for review", blockProfile(["contact-form"]), async () => {
+  test("the last save commits just before the switch-off: the result stays for review", async () => {
     const { t, owner, id, c } = await lastUnitClaimed()
     expect(await lateSave(t, id, c)).toBe(true)
     await toggleAi(owner, false)
@@ -5612,10 +5644,10 @@ test.each(["acceptPageJob", "locale copy"])("%s retains legacy button icons in a
     await ctx.db.insert("media", { storageId, url, kind: "image", filename: "old.png", mimeType: "image/png", size: 9, uploadedAt: 1 })
     const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", pageId).eq("locale", "en")).unique())!
     if (draft.pageType !== "page") throw new Error("Expected page")
-    const block = draft.content.blocks![0] as ReturnType<typeof createSampleBlock<"hero">>
+    const block = asFixtureHero(draft.content.blocks![0])
     const icons = [{ storageId, url }, { url: "https://example.com/old.svg" }]
     block.items = icons.map((icon, i) => ({ label: `Old ${i}`, link: { type: "external", url: "https://example.com/old" }, withIcon: true, icon, enabled: true }))
-    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [block] } })
+    await ctx.db.patch("pageLocaleDrafts", draft._id, { content: { ...draft.content, blocks: [fixtureAsBlock(block)] } })
     return icons
   })
   expect((await pageRows(t, pageId, "fr")).draft).toBeNull()
@@ -5631,7 +5663,7 @@ test.each(["acceptPageJob", "locale copy"])("%s retains legacy button icons in a
       { id: crypto.randomUUID() }))
     await expect(ownerSave(t, owner, pageId, { locale: "fr", blocks: cloned })).resolves.toBeDefined()
   }
-  const saved = (await draftBlocks(t, pageId, "fr"))[0] as ReturnType<typeof createSampleBlock<"hero">>
+  const saved = asFixtureHero((await draftBlocks(t, pageId, "fr"))[0])
   expect(saved.id).not.toBe(original[0]!.id)
   expect(saved.items.map(row => JSON.stringify(row.icon))).toEqual(icons.map(icon => JSON.stringify(icon)))
 })

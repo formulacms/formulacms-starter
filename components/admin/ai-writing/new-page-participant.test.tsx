@@ -577,7 +577,7 @@ test.each(["en", "fr"] as const)("silver walk %s: the New page title reaches the
   fireEvent.click(screen.getByRole("button", { name: words.button }))
   fireEvent.change(screen.getByLabelText(words.wizard.brief), { target: { value: "Bakery page" } })
   fireEvent.click(screen.getByRole("button", { name: words.wizard.plan }))
-  expect(await screen.findByLabelText(words.wizard.pageTitle)).toHaveValue(title)
+  expect(await screen.findByLabelText((language === "fr" ? fr : en).pages.newForm.nameLabel)).toHaveValue(title)
 })
 // Both the migrated wrapper and deferred Sonner consumers share this test double.
 vi.mock("@/lib/toast", async () => ({

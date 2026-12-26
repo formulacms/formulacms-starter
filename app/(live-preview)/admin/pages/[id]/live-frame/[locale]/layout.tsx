@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import type { ReactNode } from "react"
 import { fontClassName } from "@/lib/fonts"
 import { getLocaleDirection } from "@/lib/i18n/config"
+import { fixedSiteMode } from "@/lib/site-mode"
 import { ConvexAuthNextjsServerProvider } from "@/lib/auth/convexAuth"
 import "../../../../../../globals.css"
 // Each block's own style file (layer `site-blocks`), after globals.css so the
@@ -20,11 +21,13 @@ export default async function LiveFrameLayout({
   params: Promise<{ locale: string }>
 }) {
   const { locale } = await params
+  const mode = fixedSiteMode()
   return (
     <html
       lang={locale}
       dir={getLocaleDirection(locale)}
-      className={`${fontClassName} motion-safe:scroll-smooth`}
+      className={`${fontClassName} motion-safe:scroll-smooth${mode ? ` ${mode}` : ""}`}
+      style={mode ? { colorScheme: mode } : undefined}
     >
       <body>
         <ConvexAuthNextjsServerProvider>{children}</ConvexAuthNextjsServerProvider>

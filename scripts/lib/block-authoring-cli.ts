@@ -60,15 +60,16 @@ const REFUSALS = {
     "Provide a protected regular operations file containing a finite deterministic class-operation array.",
   operation:
     "The model operation was refused or failed. Inspect current source before retrying.",
-  cleanup:
-    "Archive cleanup requires a locally deleted Type and a confirmed current backend result.",
   coherence:
     "The current backend contract state does not match this local catalog.",
 } as const
 
 export class BlockAuthoringCliRefusal extends Error {
-  constructor(readonly code: keyof typeof REFUSALS) {
-    super(REFUSALS[code])
+  constructor(
+    readonly code: keyof typeof REFUSALS,
+    message: string = REFUSALS[code]
+  ) {
+    super(message)
   }
 }
 
@@ -93,7 +94,6 @@ export type BlockAuthoringOptions = {
     | "review-model"
     | "update-model"
     | "delete"
-    | "retry-cleanup"
     | "archive"
     | "reactivate"
     | "review-create"
@@ -146,7 +146,6 @@ export function parseBlockAuthoringArgs(
     command !== "review-model" &&
     command !== "update-model" &&
     command !== "delete" &&
-    command !== "retry-cleanup" &&
     command !== "archive" &&
     command !== "reactivate" &&
     command !== "review-create" &&
@@ -590,18 +589,6 @@ export type BlockAuthoringReadTransport = {
     token: string,
     type: string
   ): Promise<unknown>
-  cleanupArchive?(
-    backendUrl: string,
-    token: string,
-    type: string
-  ): Promise<unknown>
-  setArchived?(
-    backendUrl: string,
-    token: string,
-    type: string,
-    archived: boolean,
-    expectedState: { contracts: string; archived: boolean }
-  ): Promise<unknown>
 }
 
 export function createBlockAuthoringReadTransport(): BlockAuthoringReadTransport {
@@ -619,15 +606,6 @@ export function createBlockAuthoringReadTransport(): BlockAuthoringReadTransport
     return client
   }
   return {
-    setArchived: (backendUrl, token, type, archived, expectedState) =>
-      clientFor(backendUrl, token).mutation(
-        api.cms.blockLibrary.setBlockArchived,
-        {
-          type,
-          archived,
-          expectedState,
-        }
-      ),
     refresh: (backendUrl, refreshToken) =>
       clientFor(backendUrl).mutation(api.auth.refreshSession, { refreshToken }),
     signIn: (backendUrl, username, password) =>
@@ -652,11 +630,6 @@ export function createBlockAuthoringReadTransport(): BlockAuthoringReadTransport
     retirementAllowed: (backendUrl, token, type) =>
       clientFor(backendUrl, token).query(
         api.cms.blockLibrary.assertBlockTypeRetirementAllowed,
-        { type }
-      ),
-    cleanupArchive: (backendUrl, token, type) =>
-      clientFor(backendUrl, token).mutation(
-        api.cms.blockLibrary.cleanupDeletedBlockTypeArchive,
         { type }
       ),
   }
@@ -719,7 +692,7 @@ async function localTypes(
     >(root, loader, "lib/blocks/authoring/paths.ts")
     const listSource = readListSource(root)
     assertAuthoringPaths(root, [join(root, listSource.blocks)])
-    const [{ readManifest }, { readBlockModelSourceRevision }] =
+    const [{ readManifest }, { readBlockModelSourceRevision, revisionSource }] =
       await Promise.all([
         appModule<typeof import("../../lib/blocks/authoring/registration")>(
           root,
@@ -778,7 +751,7 @@ async function localTypes(
       )
       const shared = await Promise.all(
         sharedPaths.map(async (path) =>
-          (await boundedRegularFile(join(root, path))).toString("hex")
+          revisionSource(path, await boundedRegularFile(join(root, path)))
         )
       )
       assertAuthoringPaths(root, revisionPaths)
@@ -805,14 +778,9 @@ async function localTypes(
         loader,
         "lib/blocks/authoring/despec.ts"
       ),
-      Promise.all([
-        appModule<{ default: unknown }>(root, loader, listSource.blocks),
-        listSource.blocks === SITE_BLOCK_MANIFEST
-          ? appModule<{ default: unknown }>(root, loader, LIBRARY_BLOCK_MANIFEST)
-          : Promise.resolve(undefined),
-      ]).then(([selected, modules]) => ({ default: resolveBlockManifest(listSource,
-        listSource.blocks === SITE_BLOCK_MANIFEST ? listEntries(selected.default, "blocks") : selected.default,
-        modules?.default) })),
+      appModule<{ default: unknown }>(root, loader, listSource.blocks)
+        .then((selected) => ({ default: resolveBlockManifest(listSource,
+          listSource.blocks === SITE_BLOCK_MANIFEST ? listEntries(selected.default, "blocks") : selected.default) })),
       appModule<typeof import("../../convex/lib/blocks/authoringState")>(
         root,
         loader,
@@ -1001,7 +969,7 @@ async function modelCommand(
       const { diffBlockSpecs } = await appModule<
         typeof import("../../lib/blocks/authoring/spec-diff")
       >(root, loader, "lib/blocks/authoring/spec-diff.ts")
-      const spec = parseBlockSpecJson(specJson!)
+      const spec = parseBlockSpecJson(specJson!, { stored: current.spec })
       if (spec.type !== type || !current.spec) refuse("spec")
       normalizedSpecJson = JSON.stringify(spec, null, 2)
       changes = diffBlockSpecs(current.spec, spec)
@@ -1075,16 +1043,17 @@ async function modelCommand(
                   )
                 )
               },
-              cleanupArchive: async (target) => {
-                if (!transport.cleanupArchive) refuse("backend")
-                return transport.cleanupArchive(
-                  options.backendUrl,
-                  await token(),
-                  target
-                )
-              },
               runDeletionGate: (selectedRoot) =>
                 gate.runTypecheckGate(undefined, selectedRoot),
+              backendAddress: options.backendUrl,
+              readBackendTypes: async () => {
+                const answer = await transport.state(
+                  options.backendUrl,
+                  await token()
+                )
+                return (answer as { installedTypes?: unknown } | null)
+                  ?.installedTypes
+              },
             },
             root
           )
@@ -1101,12 +1070,7 @@ async function modelCommand(
             pageCount: result.pageCount,
             deletedPageCount: result.deletedPageCount,
           }
-        : "status" in result && result.status === "cleanup_pending"
-          ? {
-              ...result,
-              nextAction: `Recompile or push the changed source to the same ordinary local backend, then run retry-cleanup ${type} with the same explicit --app-root, --app-url and --backend-url options.`,
-            }
-          : result
+        : result
     return {
       command: options.command,
       expectedType: type,
@@ -1160,8 +1124,10 @@ async function modelCommand(
         expectedType: type,
         result: { status: "refused" as const, reason: "stale_source" as const },
       }
+    if (error instanceof service.BlockArchiveNotTakenError)
+      throw new BlockAuthoringCliRefusal("operation", error.message)
     if (error instanceof BlockAuthoringCliRefusal) throw error
-    return refuse("operation")
+    throw asBlockWriteRefusal(error) ?? new BlockAuthoringCliRefusal("operation")
   }
 }
 
@@ -1291,72 +1257,6 @@ async function rendererCommand(
   }
 }
 
-async function assertCleanupTargetAbsent(
-  root: string,
-  loader: NamespacedUnregister,
-  type: string,
-  registeredTypes: readonly string[]
-) {
-  if (registeredTypes.includes(type)) refuse("cleanup")
-  try {
-    const { assertAuthoringPaths } = await appModule<
-      typeof import("../../lib/blocks/authoring/paths")
-    >(root, loader, "lib/blocks/authoring/paths.ts")
-    const { blockPaths } = await appModule<typeof import("../../lib/site/paths")>(root, loader, "lib/site/paths.ts")
-    const modules = blockPaths(type, root)
-    const paths = [modules.descriptor, modules.renderer].map((path) => join(root, path))
-    assertAuthoringPaths(root, paths)
-    for (const path of paths) {
-      try {
-        await lstat(path)
-        refuse("cleanup")
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      }
-    }
-    assertAuthoringPaths(root, paths)
-  } catch (error) {
-    if (error instanceof BlockAuthoringCliRefusal) throw error
-    return refuse("source")
-  }
-}
-
-async function retryCleanup(
-  options: BlockAuthoringOptions,
-  archivedTypes: readonly string[],
-  token: SessionToken,
-  transport: BlockAuthoringReadTransport
-) {
-  const type = options.type!
-  const result = {
-    command: "retry-cleanup" as const,
-    expectedType: type,
-    backendCatalogCoherence: "exact-contract-state" as const,
-  }
-  if (!archivedTypes.includes(type))
-    return { ...result, result: { status: "already_clean" as const } }
-  if (!transport.cleanupArchive) refuse("cleanup")
-  let next: unknown
-  const accessToken = await token()
-  try {
-    next = await transport.cleanupArchive(options.backendUrl, accessToken, type)
-  } catch {
-    return refuse("cleanup")
-  }
-  if (
-    !Array.isArray(next) ||
-    next.length > 10_000 ||
-    next.includes(type) ||
-    next.some(
-      (value) =>
-        typeof value !== "string" ||
-        !fullMatch(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, value)
-    )
-  )
-    refuse("cleanup")
-  return { ...result, result: { status: "cleaned" as const } }
-}
-
 export async function runBlockAuthoringCommand(
   args: readonly string[],
   entrypointPath: string,
@@ -1378,7 +1278,12 @@ export async function runBlockAuthoringCommand(
   if (
     options.command === "list" ||
     options.command === "detail" ||
-    options.command.startsWith("review-")
+    options.command.startsWith("review-") ||
+    // These take the lock themselves: their last question to the backend comes
+    // after the lock has put the files back.
+    options.command === "archive" ||
+    options.command === "reactivate" ||
+    options.command === "delete"
   ) {
     assertBlockWritesReady(root)
     return run()
@@ -1419,19 +1324,10 @@ async function lockedCommand(
   })
   try {
     const catalogType =
-      options.command === "retry-cleanup" ||
-      options.command === "review-create" ||
-      options.command === "create"
+      options.command === "review-create" || options.command === "create"
         ? undefined
         : options.type
     const local = await localTypes(root, catalogType, loader)
-    if (options.command === "retry-cleanup")
-      await assertCleanupTargetAbsent(
-        root,
-        loader,
-        options.type!,
-        local.registeredTypes
-      )
     let owner: unknown
     const ownerToken = await token()
     try {
@@ -1506,64 +1402,53 @@ async function lockedCommand(
       )
     if (options.command === "review-create" || options.command === "create")
       return await creationCommand(options, token, transport, root, loader, current, specJson!)
-    if (options.command === "retry-cleanup") {
-      await assertCleanupTargetAbsent(
-        root,
-        loader,
-        options.type!,
-        current.registeredTypes
-      )
-      return await retryCleanup(options, archived as string[], token, transport)
-    }
     if (options.command === "archive" || options.command === "reactivate") {
       const header = {
         command: options.command,
         expectedType: options.type!,
         preconditionBackendCatalogCoherence: "exact-contract-state" as const,
       }
-      if (current.blocks[0]?.sourceRevision !== options.expectedRevision)
-        return {
-          ...header,
-          result: {
-            status: "refused" as const,
-            reason: "stale_source" as const,
-          },
-        }
-      if (!transport.setArchived) refuse("backend")
+      const persist = await appModule<
+        typeof import("../../lib/blocks/authoring/persist")
+      >(root, loader, "lib/blocks/authoring/persist.ts")
       const desired = options.command === "archive"
-      let next: unknown
-      const accessToken = await token()
       try {
-        next = await transport.setArchived(
-          options.backendUrl,
-          accessToken,
+        const archivedTypes = await persist.setBlockArchived(
           options.type!,
           desired,
           {
-            contracts: current.contractState.contracts,
-            archived: archived.includes(options.type!),
-          }
+            address: options.backendUrl,
+            read: async () => {
+              const answer = await transport.state(
+                options.backendUrl,
+                await token()
+              )
+              return (answer as { archivedTypes?: unknown } | null)?.archivedTypes
+            },
+          },
+          root,
+          options.expectedRevision
         )
-      } catch {
-        return refuse("backend")
-      }
-      if (
-        !Array.isArray(next) ||
-        next.length > 10_000 ||
-        next.some(
-          (value) =>
-            typeof value !== "string" ||
-            !fullMatch(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, value)
-        ) ||
-        next.includes(options.type!) !== desired
-      )
-        refuse("backend")
-      return {
-        ...header,
-        result: {
-          status: desired ? ("archived" as const) : ("reactivated" as const),
-          archivedTypes: [...new Set(next as string[])].sort(),
-        },
+        return {
+          ...header,
+          result: {
+            status: desired ? ("archived" as const) : ("reactivated" as const),
+            archivedTypes,
+          },
+        }
+      } catch (error) {
+        if (error instanceof persist.BlockArchiveNotTakenError) {
+          if (error.reason === "stale")
+            return {
+              ...header,
+              result: {
+                status: "refused" as const,
+                reason: "stale_source" as const,
+              },
+            }
+          throw new BlockAuthoringCliRefusal("operation", error.message)
+        }
+        throw asBlockWriteRefusal(error) ?? new BlockAuthoringCliRefusal("operation")
       }
     }
     if (options.command !== "list" && options.command !== "detail")

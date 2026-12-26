@@ -18,7 +18,7 @@ const writerInventory: Record<string, Entry> = {
   [helper]: { families: ["draft save"], mode: "summary" },
   [`${publication}:initializeSuccessorPageLocale`]: { families: ["create", "language add/remove", "bootstrap"] },
   [`${publication}:saveLocaleDraft`]: { families: ["draft save"] },
-  [`${publication}:saveEditorDraft`]: { families: ["draft save", "AI draft write"] },
+  [`${publication}:writeEditorDraft`]: { families: ["draft save", "AI draft write"] },
   [`${publication}:selectFrozenPublication`]: { families: ["publish", "transition"] },
   [`${publication}:writeChildMoveState`]: { families: ["publish"] },
   [`${publication}:publishLocaleInTransaction`]: { families: ["publish", "bootstrap"] },

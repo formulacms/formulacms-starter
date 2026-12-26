@@ -12,6 +12,7 @@ import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import { readFileSync } from "node:fs"
 import { AdminShell } from "./admin-shell"
+import { useLeaveGuard, useRegisterLeaveGuard } from "./leave-guard"
 
 const mocks = vi.hoisted(() => ({
   effective: undefined as unknown,
@@ -53,6 +54,7 @@ vi.mock("./sidebar", () => ({
     <aside data-variant={variant}>
       Admin navigation
       {headerAction}
+      <SignOut />
       <a
         href="#content"
         onClick={(event) => {
@@ -85,6 +87,11 @@ const owner = {
   authId: "owner-auth-1",
   email: "owner@example.com",
   role: "admin" as const,
+}
+
+function SignOut() {
+  const guard = useLeaveGuard()
+  return <button onClick={() => void guard.confirmLeave()}>Sign out</button>
 }
 
 function renderShell(locale: "en" | "fr" = "en") {
@@ -153,6 +160,36 @@ describe("AdminShell owner boundary", () => {
       expect(mocks.replace).toHaveBeenCalledWith("/sign-in")
       expect(mocks.refresh).toHaveBeenCalled()
     })
+  })
+
+  test("B902: both sidebars reach the leave question of the editor on the page", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const confirmLeave = vi.fn().mockResolvedValue(false)
+    function Editor() {
+      useRegisterLeaveGuard(true, confirmLeave)
+      return null
+    }
+    renderWithTestingLibrary(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <AdminShell>
+          <Editor />
+        </AdminShell>
+      </NextIntlClientProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }))
+    expect(confirmLeave).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }))
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Sign out",
+      })
+    )
+    expect(confirmLeave).toHaveBeenCalledTimes(2)
+    vi.unstubAllGlobals()
   })
 
   test("renders the shell toggle in French", () => {

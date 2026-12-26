@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useMutation } from "convex/react"
 import { ConvexError } from "convex/values"
 import { useTranslations } from "next-intl"
@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { getLocaleDisplayName } from "@/lib/i18n/config"
+import { ABOUT_SITE_MAX } from "@/lib/site-facts"
 import { readSiteDescription } from "@/lib/i18n/site-description"
 import { siteAddressError } from "@/lib/site-address"
 import Image from "next/image"
@@ -57,7 +58,7 @@ function MissingTip({
   )
 }
 
-type Draft = {
+type Fields = {
   siteName: string
   siteUrl: string
   /** Site description per enabled language (M05 A5); "" means none. */
@@ -70,17 +71,48 @@ type Draft = {
   socialX: string
   socialLinkedin: string
   brandVoice: string
+  aboutSite: string
 }
 
 const BRAND_VOICE_MAX = 400
 
-function isSiteUrlRefusal(error: unknown): boolean {
+/** Only the fields that the owner changed, and only the languages whose description changed. */
+type Draft = Partial<Fields>
+
+function withChanges<T extends Draft>(base: T, changes: Draft): T {
+  return {
+    ...base,
+    ...changes,
+    siteDescriptions: { ...base.siteDescriptions, ...changes.siteDescriptions },
+  }
+}
+
+const differing = (texts: Record<string, string>, from: Record<string, string>) =>
+  Object.fromEntries(Object.entries(texts).filter(([key, text]) => text !== from[key]))
+
+/**
+ * What of `draft` still differs from `saved`. The comparison is exact, also
+ * for the Site name, which the server stores without outer spaces: a space
+ * typed during a save can be the start of the next word.
+ */
+function unsaved({ siteDescriptions = {}, ...fields }: Draft, { siteDescriptions: savedDescriptions, ...saved }: Fields): Draft {
+  const descriptions = differing(siteDescriptions, savedDescriptions)
+  return {
+    ...differing(fields, saved),
+    ...(Object.keys(descriptions).length > 0 && { siteDescriptions: descriptions }),
+  }
+}
+
+function isRefusal(
+  error: unknown,
+  code: "SITE_NAME_REQUIRED" | "SITE_URL_INVALID"
+): boolean {
   if (!(error instanceof ConvexError)) return false
   const data: unknown = error.data
   return (
     typeof data === "object" &&
     data !== null &&
-    (data as Record<string, unknown>).code === "SITE_URL_INVALID"
+    (data as Record<string, unknown>).code === code
   )
 }
 
@@ -109,16 +141,28 @@ export function GeneralSettings() {
   const updateSettings = useMutation(api.cms.settings.updateSettings)
   const setBrandingImage = useMutation(api.cms.settings.setBrandingImage)
   // Same rule as Write page with AI. A hidden field keeps its stored value:
-  // the draft below still carries settings.brandVoice into every save.
+  // a save sends only what was changed here.
   const aiGate = useModuleGate("ai")
   const aiOn = aiGate.state === "on" || aiGate.state === "needs_setup"
 
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Draft>({})
   const [saving, setSaving] = useState(false)
   const [descriptionTab, setDescriptionTab] = useState<string | null>(null)
-  // Shown under Site address after a local or server refusal.
+  // Shown under Site name and Site address after a local or server refusal.
+  const [siteNameError, setSiteNameError] = useState<string | null>(null)
+  const siteNameRef = useRef<HTMLInputElement>(null)
+  const siteNameErrorId = useId()
+  const aboutHelpId = useId()
   const [siteUrlError, setSiteUrlError] = useState<string | null>(null)
   const siteUrlRef = useRef<HTMLInputElement>(null)
+  // A link to #aboutSite puts the cursor in this field.
+  const aboutShown = aiOn && Boolean(settings)
+  useEffect(() => {
+    const about = aboutShown && window.location.hash === "#aboutSite" && document.getElementById("aboutSite")
+    if (!about) return
+    about.scrollIntoView({ block: "center" })
+    about.focus()
+  }, [aboutShown])
 
   if (settings === undefined || settings === null) {
     return (
@@ -148,7 +192,7 @@ export function GeneralSettings() {
       ? descriptionTab
       : settings.defaultLocale
 
-  const value: Draft = draft ?? {
+  const stored: Fields = {
     siteName: settings.siteName ?? "",
     siteUrl: settings.siteUrl ?? "",
     siteDescriptions: Object.fromEntries(
@@ -162,15 +206,30 @@ export function GeneralSettings() {
     socialX: settings.socialX ?? "",
     socialLinkedin: settings.socialLinkedin ?? "",
     brandVoice: settings.brandVoice ?? "",
+    aboutSite: settings.aboutSite ?? "",
   }
 
-  const dirty = draft !== null
+  const value = withChanges(stored, draft)
+  const dirty = Object.keys(draft).length > 0
+
+  function change(changes: Draft) {
+    setDraft((current) => {
+      const next = withChanges(current, changes)
+      // While a save runs, the old text typed again is a change to what is being saved.
+      return saving ? next : unsaved(next, stored)
+    })
+  }
 
   function field<K extends Exclude<keyof Draft, "siteDescriptions">>(
     key: K,
     next: string
   ) {
-    setDraft({ ...value, [key]: next })
+    change({ [key]: next })
+  }
+
+  function changeSiteName(next: string) {
+    field("siteName", next)
+    setSiteNameError(next.trim() ? null : tErrors("siteNameRequired"))
   }
 
   function changeSiteUrl(next: string) {
@@ -179,13 +238,15 @@ export function GeneralSettings() {
   }
 
   function setDescription(code: string, next: string) {
-    setDraft({
-      ...value,
-      siteDescriptions: { ...value.siteDescriptions, [code]: next },
-    })
+    change({ siteDescriptions: { [code]: next } })
   }
 
   async function save() {
+    if (!value.siteName.trim()) {
+      setSiteNameError(tErrors("siteNameRequired"))
+      siteNameRef.current?.focus()
+      return
+    }
     if (siteAddressError(value.siteUrl)) {
       setSiteUrlError(tErrors("siteUrlInvalid"))
       siteUrlRef.current?.focus()
@@ -195,11 +256,18 @@ export function GeneralSettings() {
     // No `finally`: catch swallows the error; an unconditional cleanup after
     // the try/catch is equivalent and React-Compiler-friendly.
     try {
-      await updateSettings(value)
-      setDraft(null)
+      // Only the changes: another tab may have saved the other fields since.
+      await updateSettings(draft)
+      // Keep edits typed while the save was running; a change typed and
+      // undone leaves nothing to save, so the stored values show again.
+      setDraft((current) => unsaved(current, value))
       toast.success(t("toast.saved"))
     } catch (err) {
-      if (isSiteUrlRefusal(err)) {
+      setDraft((current) => unsaved(current, stored))
+      if (isRefusal(err, "SITE_NAME_REQUIRED")) {
+        setSiteNameError(displayError(err, tCommon("failedSave")))
+        siteNameRef.current?.focus()
+      } else if (isRefusal(err, "SITE_URL_INVALID")) {
         setSiteUrlError(displayError(err, tCommon("failedSave")))
         siteUrlRef.current?.focus()
       } else toast.error(displayError(err, tCommon("failedSave")))
@@ -287,10 +355,18 @@ export function GeneralSettings() {
             </div>
             <Input
               id="siteName"
+              ref={siteNameRef}
               value={value.siteName}
-              onChange={(e) => field("siteName", e.target.value)}
+              onChange={(e) => changeSiteName(e.target.value)}
               placeholder={t("identity.siteNamePlaceholder")}
+              aria-invalid={!!siteNameError || undefined}
+              aria-describedby={siteNameError ? siteNameErrorId : undefined}
             />
+            {siteNameError && (
+              <p id={siteNameErrorId} className="text-xs text-destructive" role="alert">
+                {siteNameError}
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             {multi ? (
@@ -507,13 +583,28 @@ export function GeneralSettings() {
         </div>
       </section>
 
-      {/* Brand voice: the writing assistant follows it, so it shows while AI is on. */}
+      {/* About your site and Brand voice: only AI reads them, so they show while AI is on. */}
       {aiOn && (
         <section className="divide-y rounded-lg border bg-card">
           <div className="p-4">
-            <h2 className="text-sm font-medium">{t("brandVoice.heading")}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t("brandVoice.description")}
+            <h2 className="text-sm font-medium">{t("aboutSite.heading")}</h2>
+          </div>
+          <div className="space-y-2 p-4">
+            <Label htmlFor="aboutSite">{t("aboutSite.label")}</Label>
+            <Textarea
+              id="aboutSite"
+              rows={5}
+              className="min-h-35 md:min-h-30"
+              value={value.aboutSite}
+              maxLength={ABOUT_SITE_MAX}
+              onChange={(e) => field("aboutSite", e.target.value)}
+              aria-describedby={aboutHelpId}
+            />
+            <p id={aboutHelpId} className="text-xs text-muted-foreground">
+              {t("aboutSite.description")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {value.aboutSite.length}/{ABOUT_SITE_MAX}
             </p>
           </div>
           <div className="space-y-2 p-4">
@@ -526,6 +617,9 @@ export function GeneralSettings() {
               onChange={(e) => field("brandVoice", e.target.value)}
               placeholder={t("brandVoice.placeholder")}
             />
+            <p className="text-xs text-muted-foreground">
+              {t("brandVoice.description")}
+            </p>
             <p className="text-xs text-muted-foreground">
               {value.brandVoice.length}/{BRAND_VOICE_MAX}
             </p>

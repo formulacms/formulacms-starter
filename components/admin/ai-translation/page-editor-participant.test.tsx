@@ -651,7 +651,7 @@ describe("review list", () => {
     expect(list).toHaveTextContent("Translation into French")
     const rows = screen.getAllByTestId("review-row")
     expect(rows.map((row) => row.firstChild?.textContent)).toEqual([
-      "Title",
+      "Page name",
       "Meta description",
       "Role title",
       "Block 1",
@@ -837,7 +837,7 @@ describe("French interface", () => {
       "L'anglais a été modifié après le début de la traduction. Cette traduction suit le texte précédent."
     )
     const rows = screen.getAllByTestId("review-row")
-    expect(rows[0]!.firstChild?.textContent).toBe("Titre")
+    expect(rows[0]!.firstChild?.textContent).toBe("Nom de la page")
     expect(rows[1]!.firstChild?.textContent).toBe("Méta-description")
     expect(
       screen.getByRole("button", { name: "Relire la traduction" })

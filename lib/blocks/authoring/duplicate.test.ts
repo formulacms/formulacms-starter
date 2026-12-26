@@ -3,12 +3,16 @@ import { createTranslator } from "next-intl"
 import { getFunctionName } from "convex/server"
 import en from "@/messages/admin/en.json"
 import { duplicateBlockAction } from "@/app/(core)/admin/(authenticated)/blocks/actions"
-import { afterEach, expect, test, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest"
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { tmpdir } from "node:os"
+import { blockProfile } from "@/test-utils/block-profile"
 import { dirname, join } from "node:path"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import { blockPaths } from "../../site/paths"
+import { adaptPaste } from "./code/adapt-paste"
 import { emitBlockForCreate } from "./code/emit"
 import { parseBlockHtml } from "./code/parse-html"
 import { loadCurrentBlockDefinition } from "./despec"
@@ -29,8 +33,9 @@ async function fixture() {
     "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx",
-    "components/blocks/block-styles.css", "convex/lib/blocks/richText.ts",
-    "components/blocks/rich-text.tsx", "components/blocks/rich-text.custom.css",
+    "components/blocks/block-styles.css",
+    // The site owner can delete Rich text.
+    ...["convex/lib/blocks/richText.ts", "components/blocks/rich-text.tsx", "components/blocks/rich-text.custom.css"].filter((path) => existsSync(path)),
   ]) {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await cp(path, join(root, path), { recursive: true })
@@ -47,12 +52,36 @@ async function custom() {
   })), { root, styleSource: '[data-block="photo-card"] { --caption: "photo-card"; }\n.dark [data-block="photo-card"] { --bg: #111; }',
     rendererBody: '<section className="p-8"><Text fields={fields} fieldPath="primary.caption" ctx={ctx} /><KitImage fields={fields} fieldPath="primary.photo" ctx={ctx} /></section>' })
 }
-async function catalog() {
-  const real = await readBlockPresentationCatalog()
-  const extra = { ...real.entries[0]!, type: "photo-card" as const, rendererSource: blockPaths("photo-card", root).renderer }
-  return { ...real, installedTypes: [...real.installedTypes, extra.type],
-    contractDigests: { ...real.contractDigests, [extra.type]: extra.contractSha256 },
-    entries: [...real.entries, { ...extra, type: extra.type as typeof real.entries[number]["type"] }] }
+/** A text block of the site owner from before titles were required: an optional title over a long text. */
+async function legacyText() {
+  await fixture()
+  await persistBlockSpec(parseBlockSpecJson(JSON.stringify({
+    type: "photo-card", label: "Portrait", description: "photo-card", icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: {
+      heading: { kind: "richText", config: { contract: "title", heading: { role: "blockTitle" } } },
+      body: { kind: "richText", config: { profile: "full" } },
+    } },
+  })), { root, rendererBody: '<section><header className="mb-stack"><RichText fields={fields} fieldPath="primary.heading" ctx={ctx} /></header><RichText fields={fields} fieldPath="primary.body" ctx={ctx} /></section>' })
+  const paths = blockPaths("photo-card", root)
+  const descriptor = await read(paths.descriptor)
+  const optional = descriptor.replace('heading: { role: "blockTitle" } }),', 'heading: { role: "blockTitle" } }).optional(),')
+  expect(optional).not.toBe(descriptor)
+  await write(paths.descriptor, optional)
+  const renderer = await read(paths.renderer)
+  const guarded = 'import { isOutlineFieldVisible } from "@/lib/blocks/page-outline"\n' + renderer
+    .replace("  const content = (", "  const hasHeading = isOutlineFieldVisible(block.primary.heading)\n  const content = (")
+    .replace(/<header[\s\S]*<\/header>/, (header) => `{hasHeading && (${header})}`)
+  expect(guarded).toContain("{hasHeading && (<header")
+  expect(guarded).toContain("const hasHeading")
+  await write(paths.renderer, guarded)
+}
+async function catalog(library = readBlockPresentationCatalog()) {
+  const real = await library
+  const base = real.entries[0]!
+  const types = ["notes", "photo-card"] as unknown as typeof base.type[]
+  return { ...real, installedTypes: [...real.installedTypes, ...types],
+    contractDigests: { ...real.contractDigests, ...Object.fromEntries(types.map((type) => [type, base.contractSha256])) },
+    entries: [...real.entries, ...types.map((type) => ({ ...base, type, rendererSource: blockPaths(type, root).renderer }))] }
 }
 async function copy(type: string, label: string, options: Partial<Parameters<typeof duplicateBlock>[3]> = {}) {
   return duplicateBlock(type, (await duplicateRevision(type, root))!, label, { root, catalog, unused: async () => true, ...options })
@@ -72,6 +101,23 @@ test("Duplicate rewrites both selectors of a created block with dark twins", asy
   expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
   expect(await read(blockPaths("new-portrait", root).style)).toBe(
     asPasted.replaceAll('[data-block="photo-card"]', '[data-block="new-portrait"]'))
+})
+
+test("Duplicate takes a code name of 61 letters, also when the name with its spaces is longer, and refuses 62 (B1045)", async () => {
+  await custom()
+  const words = "harbour ".repeat(7)
+  expect(await copy("photo-card", words + "twelveletter")).toEqual({ type: "harbour-".repeat(7) + "twelveletter" })
+  expect(await copy("photo-card", words + "twelveletters")).toEqual({ reason: "invalid" })
+  expect(await copy("photo-card", "b".repeat(62))).toEqual({ reason: "invalid" })
+})
+
+test("Duplicate rewrites the whole CSS file of an AI block", async () => {
+  await custom()
+  const { styleSource } = adaptPaste({ type: "photo-card", body: "<section></section>" })
+  expect(styleSource).toContain('[data-block="photo-card"] .prose {')
+  await write(blockPaths("photo-card", root).style, styleSource)
+  expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
+  expect(await read(blockPaths("new-portrait", root).style)).toBe(adaptPaste({ type: "new-portrait", body: "<section></section>" }).styleSource)
 })
 
 // C2 case 5: Duplicate runs creation admission; a From code paired link keeps its proof.
@@ -105,7 +151,7 @@ test("custom text and image keep their actual renderer, values and scoped style 
   await renameBlockMetadata("new-portrait", "New picture", root)
   expect((await readManifest(root)).slice(-2).map(e => e.label)).toEqual(["Portrait", "New picture"])
 })
-test("registered Rich text keeps localized content, title role and body contract without legacy exemptions", async () => {
+test("registered Rich text keeps localized content, title role and body contract without legacy exemptions", blockProfile(["rich-text"]), async () => {
   await fixture()
   const before = await read(blockPaths("rich-text", root).descriptor)
   expect(await copy("rich-text", "Article prose")).toEqual({ type: "article-prose" })
@@ -121,43 +167,39 @@ test("registered Rich text keeps localized content, title role and body contract
   expect((await readManifest(root)).at(-1)?.admission.exempt).toEqual([])
 })
 
-test.each(["rich-text", "photo-card"])("%s copies a legacy optional title over a full body as required", async source => {
-  if (source === "photo-card") {
-    await custom()
-    const paths = blockPaths(source, root)
-    const model = blockPaths("rich-text", root)
-    for (const key of ["descriptor", "renderer"] as const) {
-      await write(paths[key], (await read(model[key]))
-        .replaceAll("rich-text", source)
-        .replaceAll("richTextDef", "photoCardDef")
-        .replaceAll("richTextBlock", "photoCardBlock")
-        .replaceAll("RichTextBlock", "PhotoCardBlock")
-        .replaceAll("RichTextSection", "PhotoCard")
-        .replaceAll("/blocks/richText", "/blocks/photoCard"))
+for (const source of ["rich-text", "photo-card"]) {
+  const needs = blockProfile(source === "rich-text" ? ["rich-text"] : [])
+  const place = () => source === "rich-text" ? fixture() : legacyText()
+
+  test(`${source} copies a legacy optional title over a full body as required`, needs, async () => {
+    await place()
+    expect(await read(blockPaths(source, root).descriptor)).toContain(".optional()")
+    // A copy of the copy is a text block like the first one.
+    for (const [from, name, type] of [[source, "Notes", "notes"], ["notes", "More notes", "more-notes"]] as const) {
+      expect(await copy(from, name)).toEqual({ type })
+      const paths = blockPaths(type, root)
+      expect(await read(paths.descriptor)).not.toContain(".optional()")
+      expect(await read(paths.renderer)).not.toContain("hasHeading && (")
+      expect((await definition(type)).preview).toEqual((await definition(source)).preview)
     }
-  } else await fixture()
-  expect(await copy(source, "Notes")).toEqual({ type: "notes" })
-  const notes = blockPaths("notes", root)
-  expect(await read(notes.descriptor)).not.toContain(".optional()")
-  expect(await read(notes.renderer)).not.toContain("hasHeading && (")
-  expect((await definition("notes")).preview).toEqual((await definition(source)).preview)
-})
+  })
 
-test("review4 F1: customized Rich text with a basic body copies with a required heading", async () => {
-  await fixture()
-  const source = blockPaths("rich-text", root).descriptor
-  await write(source, (await read(source))
-    .replace('profile: "full"', 'profile: "basic"')
-    .replace('  markdownImport: { bodyField: "primary.body" },\n', ""))
+  test(`review4 F1: customized ${source} with a basic body copies with a required heading`, needs, async () => {
+    await place()
+    const path = blockPaths(source, root).descriptor
+    await write(path, (await read(path))
+      .replace('profile: "full"', 'profile: "basic"')
+      .replace('  markdownImport: { bodyField: "primary.body" },\n', ""))
 
-  expect(await copy("rich-text", "Notes")).toEqual({ type: "notes" })
-  const notes = blockPaths("notes", root)
-  const descriptor = await read(notes.descriptor)
-  expect(descriptor).toContain('profile: "basic"')
-  expect(descriptor).not.toContain(".optional()")
-  expect(await read(notes.renderer)).not.toContain("hasHeading && (")
-  expect((await definition("notes")).markdownImport).toBeUndefined()
-})
+    expect(await copy(source, "Notes")).toEqual({ type: "notes" })
+    const notes = blockPaths("notes", root)
+    const descriptor = await read(notes.descriptor)
+    expect(descriptor).toContain('profile: "basic"')
+    expect(descriptor).not.toContain(".optional()")
+    expect(await read(notes.renderer)).not.toContain("hasHeading && (")
+    expect((await definition("notes")).markdownImport).toBeUndefined()
+  })
+}
 
 async function files() {
   const entries = await readdir(root, { recursive: true, withFileTypes: true })
@@ -168,14 +210,14 @@ async function files() {
 }
 test.each(["Create default", "Installed", "Reserved", "Local"])(
   "refuses a registration collision for %s before persistence", async name => {
-    await fixture()
+    await custom()
     const index = "convex/lib/blocks/index.ts"
     const registry = "components/blocks/block-registry.tsx"
     await write(index, await read(index) + '\nexport { other as reservedDef } from "./other"\n')
     await write(registry, await read(registry) + '\nimport { Other as LocalRenderer } from "./other"\n')
     const before = await files()
     const afterStage = vi.fn()
-    expect(await copy("rich-text", name, { afterStage })).toEqual({ reason: "taken" })
+    expect(await copy("photo-card", name, { afterStage })).toEqual({ reason: "taken" })
     expect(afterStage).not.toHaveBeenCalled()
     expect(await files()).toEqual(before)
   }
@@ -197,7 +239,7 @@ test.each([
   ["sample image", ["public/block-samples/gallery.webp"]],
 ] satisfies [string, string[] | null][])(
   "preserves the orphan %s and refuses the copy", async (_kind, paths) => {
-    await fixture()
+    await custom()
     const assets = paths ?? [blockOriginalReferencePaths("gallery", root)[0]!]
     for (const path of assets) {
       await mkdir(dirname(join(root, path)), { recursive: true })
@@ -205,7 +247,7 @@ test.each([
     }
     const before = await files()
     const afterStage = vi.fn()
-    expect(await copy("rich-text", "Gallery", { afterStage })).toEqual({ reason: "taken" })
+    expect(await copy("photo-card", "Gallery", { afterStage })).toEqual({ reason: "taken" })
     expect(afterStage).not.toHaveBeenCalled()
     expect(await files()).toEqual(before)
   }
@@ -232,7 +274,7 @@ test("duplicates a block with a numeric name segment and preserves its code name
 test("rejects unsupported catalog choices, unavailable names, retained history and unsafe paths before writes", async () => {
   await custom()
   const before = await files()
-  for (const name of ["", "   ", "1st", "a".repeat(81), "a/b", "constructor", "  PORTRAIT ", "Photo Card", "rich-text"]) {
+  for (const name of ["", "   ", "1st", "a".repeat(81), "a/b", "constructor", "  PORTRAIT ", "Photo Card", (await readManifest(root))[0]!.type]) {
     expect(await copy("photo-card", name), name).toHaveProperty("reason")
   }
   expect(await copy("photo-card", "Retired", { unused: async () => false })).toEqual({ reason: "taken" })
@@ -344,6 +386,7 @@ test("unsupported CSS, renderer dependencies, optional fields and unknown instal
   const checks = [
     [paths.style, "body { color: red }"],
     [paths.style, '[data-block="photo-card"]:not(:where(.dark *)) p { color: red }'],
+    [paths.style, '[data-block="photo-card"] .prose p { color: red }'],
     [paths.renderer, 'import "./other"\n' + await read(paths.renderer)],
     [paths.descriptor, descriptor.replace(/caption: text\((.*?)\)/, "caption: text($1).optional()")],
     [".formulacms/place.json", "{}"],
@@ -361,6 +404,10 @@ test("unsupported CSS, renderer dependencies, optional fields and unknown instal
 
 test("child selection writes only independent site-owned files and preserves the library", async () => {
   await fixture()
+  await persistBlockSpec(parseBlockSpecJson(JSON.stringify({
+    type: "wall-note", label: "Wall note", description: "A library block", icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: { caption: { kind: "text" } } },
+  })), root)
   const library = await read("lib/blocks/blocks.manifest.json")
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "child" }))
   await mkdir(join(root, "site"))
@@ -370,7 +417,7 @@ test("child selection writes only independent site-owned files and preserves the
     type: "photo-card", label: "Portrait", description: "Site photo", icon: "Layers", group: "misc",
     primary: { kind: "group", fields: { caption: { kind: "text" }, photo: { kind: "image" } } },
   })), root)
-  expect(await copy("photo-card", "Rich text")).toEqual({ reason: "taken" })
+  expect(await copy("photo-card", "Wall note")).toEqual({ reason: "taken" })
   expect(await copy("photo-card", "Site photo")).toEqual({ type: "site-photo" })
   const copied = blockPaths("site-photo", root)
   expect(copied.descriptor).toBe("site/blocks/site-photo/descriptor.ts")
@@ -380,11 +427,12 @@ test("child selection writes only independent site-owned files and preserves the
 })
 
 const usage = vi.hoisted(() => vi.fn())
+let library: ReturnType<typeof readBlockPresentationCatalog>
 vi.mock("@/lib/auth/server", () => ({
   requireAuth: async () => {},
   fetchAuthQuery: (query: never, args: { type: string }) =>
     getFunctionName(query) === "cms/blocks:getPresentationCatalog"
-      ? readBlockPresentationCatalog() : usage(args.type),
+      ? catalog(library) : usage(args.type),
 }))
 vi.mock("@/lib/owner-server", () => ({ requireInstallationOwner: async () => {} }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
@@ -392,9 +440,18 @@ vi.mock("next-intl/server", () => ({
   getTranslations: async (namespace: never) => createTranslator({ locale: "en", messages: en, namespace }),
 }))
 
+describe("the action on the site owner's block", () => {
+  // The running site knows the block of `custom()`.
+  const registered = REGISTERED_BLOCK_TYPES as unknown as string[]
+  beforeAll(async () => {
+    library = Promise.resolve(await readBlockPresentationCatalog())
+    registered.push("photo-card")
+  })
+  afterAll(() => { registered.splice(registered.indexOf("photo-card"), 1) })
+
 test.each(["deleted", "archived", "incomplete", "malformed", "offline", "missing", "cleanup", "local", "free"])(
   "Duplicate action shows the correct result for %s", async scenario => {
-    await fixture()
+    await custom()
     const before = await files()
     const free = { complete: true, archived: false, hasHistory: false, usageCount: 0 }
     usage.mockReset().mockResolvedValue({ ...free, hasHistory: true })
@@ -405,11 +462,11 @@ test.each(["deleted", "archived", "incomplete", "malformed", "offline", "missing
     if (scenario === "missing") usage.mockResolvedValue(undefined)
     if (scenario === "cleanup") usage.mockResolvedValueOnce(free)
     if (scenario === "free") usage.mockResolvedValue(free)
-    const revision = (await duplicateRevision("rich-text", root))!
+    const revision = (await duplicateRevision("photo-card", root))!
     const cwd = process.cwd()
     try {
       process.chdir(root)
-      const result = await duplicateBlockAction("rich-text", revision, scenario === "local" ? "Rich text" : "My copy")
+      const result = await duplicateBlockAction("photo-card", revision, scenario === "local" ? "Portrait" : "My copy")
       if (scenario === "free") {
         expect(result).toEqual({ type: "my-copy" })
         expect(usage).toHaveBeenCalledTimes(2)
@@ -418,7 +475,7 @@ test.each(["deleted", "archived", "incomplete", "malformed", "offline", "missing
       }
       if (!("reason" in result)) throw new Error("Expected refusal")
       const t = createTranslator({ locale: "en", messages: en, namespace: "blocks.catalog.duplicate" })
-      const message = t(result.reason, { type: "rich-text", field: result.field ?? "" })
+      const message = t(result.reason, { type: "photo-card", field: result.field ?? "" })
       if (scenario === "local") {
         expect(usage).not.toHaveBeenCalled()
         expect(message).toBe(en.blocks.catalog.duplicate.taken)
@@ -434,3 +491,4 @@ test.each(["deleted", "archived", "incomplete", "malformed", "offline", "missing
     }
   }, 20000
 )
+})

@@ -78,16 +78,14 @@ describe("RF4d verify-block accessibility consumer", () => {
         )
       }
       expect(result.stderr).toContain("semantic checks only")
-      expect(result.stdout).toContain(`BLOCK_HEADING_WARNINGS:${JSON.stringify({ type, warnings: [] })}`)
     }
   )
 
   test("refuses duplicate IDs through the block verifier", blockProfile(["hero"]), () => {
-    const mutation = 'createElement(Fragment, null, rendered, createElement("h4", null, "Skipped"), createElement("div", { id: "duplicate" }), createElement("div", { id: "duplicate" }))'
+    const mutation = 'createElement(Fragment, null, rendered, createElement("div", { id: "duplicate" }), createElement("div", { id: "duplicate" }))'
     const result = runCli("hero", mutation)
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain("no-dup-id")
-    expect(result.stdout).not.toContain("BLOCK_HEADING_WARNINGS:")
   })
 
   test("accepts responsive image preload links and refuses links without a target", blockProfile(["hero"]), () => {
@@ -159,18 +157,10 @@ describe("RF4d verify-block accessibility consumer", () => {
     expect(result.stderr).toContain("accessibility(fr)")
     expect(result.stderr).toContain(diagnostic)
   })
-  // B512 case 3: real CLI fixtures; warnings deduplicate across locales.
-  test.each([
-    ["missing", 'createElement("p", null, "No headings")', ["count"]],
-    ["duplicate", 'createElement(Fragment, null, rendered, createElement("h1", null, "Extra"))', ["count"]],
-    ["skip", 'createElement(Fragment, null, rendered, createElement("h4", null, "Skipped"))', ["order"]],
-    ["both", 'createElement(Fragment, null, rendered, createElement("h1", null, "Extra"), createElement("h4", null, "Skipped"))', ["count", "order"]],
-  ])("B512 heading %s succeeds", blockProfile(["hero"]), (_label, mutation, flags) => {
-    const result = runCli("hero", mutation, _label !== "missing")
+  // The site owner chooses the levels: a second H1 or a skipped level is no finding.
+  test("accepts any heading levels", blockProfile(["hero"]), () => {
+    const result = runCli("hero", 'createElement(Fragment, null, rendered, createElement("h1", null, "Extra"), createElement("h4", null, "Skipped"))', true)
     expect(result.status, result.stderr).toBe(0)
-    const lines = result.stdout.split("\n").filter((line) => line.startsWith("BLOCK_HEADING_WARNINGS:"))
-    expect(lines).toHaveLength(1)
-    expect(JSON.parse(lines[0].slice("BLOCK_HEADING_WARNINGS:".length))).toEqual({ type: "hero", warnings: flags })
+    expect(result.stdout + result.stderr).not.toMatch(/heading/i)
   })
-
 })

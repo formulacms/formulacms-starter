@@ -18,10 +18,6 @@ const excludedTypes = process.argv.flatMap((arg, index, args) =>
   arg === "--exclude" && args[index + 1] ? [args[index + 1]] : []
 )
 
-if (excludedTypes.length === 0) {
-  throw new Error("Pass at least one Block Type with --exclude <type>.")
-}
-
 async function copyWorkspaceFile(relativePath, destinationRoot) {
   const source = join(root, relativePath)
   const destination = join(destinationRoot, relativePath)
@@ -58,6 +54,8 @@ async function main() {
 
     const manifestPath = join(scratch, "lib", "blocks", "blocks.manifest.json")
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+    // Without --exclude <type>, the first block of the site is left out.
+    if (excludedTypes.length === 0) excludedTypes.push(manifest[0].type)
     const registered = new Set(manifest.map((entry) => entry.type))
     for (const type of excludedTypes) {
       if (!registered.has(type)) {

@@ -1,8 +1,10 @@
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { catalogSchema } from "./schema"
 
 /**
  * A deliberately small catalog of real reference blocks already shipped by
  * formulacms. Paid Plus source and unshipped roadmap assets do not belong here.
+ * A block that the site owner deleted leaves the catalog too.
  */
 export const catalogAssets = catalogSchema.parse([
   {
@@ -31,4 +33,4 @@ export const catalogAssets = catalogSchema.parse([
     },
     updatedAt: "2026-07-23T00:00:00.000Z",
   },
-])
+]).filter((asset) => asset.kind !== "block" || readBlockDefinition(asset.slug))

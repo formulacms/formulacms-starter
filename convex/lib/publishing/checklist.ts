@@ -1,19 +1,20 @@
-import { blockDefs, readBlockDefinition } from "@/convex/lib/blocks"
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
-import { countPageH1 } from "@/lib/blocks/count-page-h1"
+import { countPageHeadings } from "@/lib/blocks/count-page-h1"
 import { ConvexError, v, type Infer } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { contentTypeDefs, type ContentType } from "../contentTypes"
 import { isRoutableContentType } from "../contentTypes/routing"
 import { collectPublicationPageLinks } from "../documentReferences"
-import { readPageHeading } from "../contentTypes/pageHeading"
+import { pageNameKind, readPageHeading, storedPageHeading } from "../contentTypes/pageHeading"
 import { hasBlockBody } from "../pages/blockBodyContent"
 import { type Block } from "../blocks"
 import { walkFieldMap, walkValue } from "../blocks/walk"
 import { visitPageLeaves } from "../mediaReferences"
 import { visitProseMirrorNodes } from "@/lib/blocks/links"
 import { richTextImageSources } from "../media/richTextImages"
+import { readBlockModuleAvailability } from "../modules/state"
 import {
   isPrimitiveValueEmpty,
   isPlaceholderImage,
@@ -46,7 +47,6 @@ export const prePublishChecklistCodeValidator = v.union(
   v.literal("missing_heading"),
   v.literal("h1_missing"),
   v.literal("h1_multiple"),
-  v.literal("opener_not_first"),
   v.literal("missing_seo_description"),
   v.literal("missing_enabled_locale_translation"),
   v.literal("missing_required_block_field"),
@@ -61,8 +61,12 @@ export const prePublishChecklistCodeValidator = v.union(
   v.literal("archived_relation_target"),
   // A link to a reserved example domain (RFC 2606): a warning only.
   v.literal("sample_link"),
+  // A link in a text has no address yet: a warning only.
+  v.literal("missing_link_address"),
   // The grey placeholder image is still in place: a warning only.
-  v.literal("placeholder_image")
+  v.literal("placeholder_image"),
+  // An icon that shows a placeholder is not chosen yet: a warning only.
+  v.literal("placeholder_icon")
 )
 
 export const prePublishChecklistParamsValidator = v.object({
@@ -116,7 +120,6 @@ export type PrePublishChecklistItem = {
     | "missing_heading"
     | "h1_missing"
     | "h1_multiple"
-    | "opener_not_first"
     | "missing_seo_description"
     | "missing_enabled_locale_translation"
     | "missing_required_block_field"
@@ -126,7 +129,9 @@ export type PrePublishChecklistItem = {
     | "broken_internal_link"
     | "archived_relation_target"
     | "sample_link"
+    | "missing_link_address"
     | "placeholder_image"
+    | "placeholder_icon"
   severity: "blocker" | "warning"
   message: string
   params?: PrePublishChecklistParams
@@ -363,25 +368,27 @@ function exampleLinkHost(url: unknown): string | undefined {
     : undefined
 }
 
-/** The first example-domain host among a rich-text document's link marks. */
-function richTextExampleLinkHost(value: unknown): string | undefined {
+/** The destination of each link mark of a rich-text document. */
+function richTextLinks(value: unknown): Array<{ href?: unknown; pageId?: unknown }> {
   let document = value
   if (typeof value === "string") {
     try {
       document = JSON.parse(value)
     } catch {
-      return
+      return []
     }
   }
-  let found: string | undefined
+  const links: Array<{ href?: unknown; pageId?: unknown }> = []
   visitProseMirrorNodes(document, (node) => {
-    if (found || !Array.isArray(node.marks)) return
-    for (const mark of node.marks as Array<{ type?: unknown; attrs?: { href?: unknown } }>) {
-      if (mark?.type === "link") found ??= exampleLinkHost(mark.attrs?.href)
+    if (!Array.isArray(node.marks)) return
+    for (const mark of node.marks as Array<{ type?: unknown; attrs?: { href?: unknown; pageId?: unknown } }>) {
+      if (mark?.type === "link") links.push(mark.attrs ?? {})
     }
   })
-  return found
+  return links
 }
+
+const isFilled = (value: unknown) => typeof value === "string" && value.trim() !== ""
 
 function formatBlockField(locale: string, block: Block, path: string): string {
   return fieldPath(locale, readBlock(block), path)
@@ -395,15 +402,18 @@ function blockFieldName(locale: string, block: Block, path: string): string {
   return field.slice(formatBlockField(locale, block, root).length).replace(/^\./, "") || root
 }
 
-/** A required image still showing the grey placeholder: a warning, never a blocker. */
-function placeholderBlockImage(block: Block, locale: string, path: string): PrePublishChecklistItem {
+/** A required image or icon still showing its placeholder: a warning, never a blocker. */
+function placeholderBlockField(
+  block: Block, locale: string, path: string, code: "placeholder_image" | "placeholder_icon" = "placeholder_image"
+): PrePublishChecklistItem {
   const { type: blockType, id: blockId } = readBlock(block)
   const fieldName = blockFieldName(locale, block, path)
+  const image = code === "placeholder_image"
   return {
-    code: "placeholder_image",
+    code,
     severity: "warning",
-    message: `${locale.toUpperCase()} ${blockType} still shows the grey placeholder image in ${fieldName}.`,
-    params: { variant: "image", blockType, blockId, fieldName },
+    message: `${locale.toUpperCase()} ${blockType} ${image ? "still shows the grey placeholder image" : "has a missing icon"} in ${fieldName}.`,
+    params: { ...(image ? { variant: "image" as const } : {}), blockType, blockId, fieldName },
     field: formatBlockField(locale, block, path),
     locales: [locale],
   }
@@ -427,8 +437,8 @@ function inspectBlockForChecklist(
   // Completeness (blockFieldGaps) and emitted addresses (fieldPath) each have
   // one shared owner. Compact relative field names keep the checklist params.
   for (const gap of blockFieldGaps(def, readBlock(block))) {
-    if (gap.code === "placeholder_image") {
-      warnings.push(placeholderBlockImage(block, locale, gap.path))
+    if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") {
+      warnings.push(placeholderBlockField(block, locale, gap.path, gap.code))
       continue
     }
     if (gap.kind === "image") {
@@ -467,6 +477,7 @@ function inspectBlockForChecklist(
       locales: [locale],
     })
   }
+  let missesLinkAddress = false
   const inspectValue = (
     root: Primitive | undefined,
     value: unknown,
@@ -516,6 +527,22 @@ function inspectBlockForChecklist(
         if (relation.pageId) addReference(relation.pageId)
       }
 
+      const textLinks = def.kind === "richText" ? richTextLinks(value) : []
+      // One warning per block and language, on the first text that has such a link.
+      if (!missesLinkAddress && textLinks.some((link) => !isFilled(link.href) && !isFilled(link.pageId))) {
+        missesLinkAddress = true
+        const { type: blockType, id: blockId } = readBlock(block)
+        const fieldName = blockFieldName(locale, block, at)
+        warnings.push({
+          code: "missing_link_address",
+          severity: "warning",
+          message: `${locale.toUpperCase()} ${blockType} has a link without an address in ${fieldName}.`,
+          params: { blockType, blockId, fieldName },
+          field,
+          locales: [locale],
+        })
+      }
+
       // One warning per field: the item key is code, locale, block and field.
       // External and Media links both render their `url` (lib/blocks/links.ts);
       // a Media link keeps the External address when the owner switches type.
@@ -524,9 +551,7 @@ function inspectBlockForChecklist(
           ? URL_LINK_TYPES.has((value as { type?: string }).type ?? "")
             ? exampleLinkHost((value as { url?: unknown }).url)
             : undefined
-          : def.kind === "richText"
-            ? richTextExampleLinkHost(value)
-            : undefined
+          : textLinks.map((link) => exampleLinkHost(link.href)).find(Boolean)
       if (sampleHost) {
         const { type: blockType, id: blockId } = readBlock(block)
         const fieldName = blockFieldName(locale, block, at)
@@ -652,7 +677,8 @@ export async function languageChecklistShape(
 
 export function buildPrePublishChecklist(
   page: Doc<"pages">,
-  cfg: ChecklistLocaleConfig
+  cfg: ChecklistLocaleConfig,
+  availability?: Readonly<Record<string, boolean>>
 ): PrePublishChecklist {
   const blockers: PrePublishChecklistItem[] = []
   const warnings: PrePublishChecklistItem[] = []
@@ -678,7 +704,11 @@ export function buildPrePublishChecklist(
     blockers.push({
       code: "missing_default_locale_title",
       severity: "blocker",
-      message: `Add a title for the default locale (${cfg.defaultLocale.toUpperCase()}) before publishing.`,
+      message:
+        pageNameKind(contentTypeDefs[page.pageType]) === "name"
+          ? "Give it a name before publishing."
+          : "Give it a title before publishing.",
+      params: { contentType: page.pageType },
       field: "content.title",
       locales: [cfg.defaultLocale],
     })
@@ -713,36 +743,24 @@ export function buildPrePublishChecklist(
         (block) => readBlock(block).enabled !== false
       )
       if (visible.length > 0) {
-        const count = countPageH1({
+        const count = countPageHeadings({
           blocks: localized?.blocks ?? [],
-          pageHeading: localized?.heading,
+          pageHeading: storedPageHeading(localized ?? {}),
           pageType: page.pageType,
+          availability,
         })
-        if (count === 0 || (count !== null && count > 1))
+        if (count && count.headings > 0 && count.h1 !== 1)
           warnings.push({
-            code: count === 0 ? "h1_missing" : "h1_multiple",
+            code: count.h1 === 0 ? "h1_missing" : "h1_multiple",
             severity: "warning",
-            message: count === 0
+            message: count.h1 === 0
               ? `${locale.toUpperCase()} has no H1. Choose H1 for one heading in the text toolbar.`
-              : `${locale.toUpperCase()} has ${count} H1 headings. Keep H1 on one heading.`,
-            ...(count > 1 ? { params: { count } } : {}),
+              : `${locale.toUpperCase()} has ${count.h1} H1 headings. Keep H1 on one heading.`,
+            ...(count.h1 > 1 ? { params: { count: count.h1 } } : {}),
             field: "content.blocks",
             locales: [locale],
           })
       }
-      if (
-        visible.some((block, index) => {
-          const def = blockDefs[readBlock(block).type as keyof typeof blockDefs]
-          return def && "opensPage" in def && def.opensPage && index !== 0
-        })
-      )
-        warnings.push({
-          code: "opener_not_first",
-          severity: "warning",
-          message: `The opening block is out of order for ${locale.toUpperCase()}.`,
-          field: "content.blocks",
-          locales: [locale],
-        })
     }
     const blockBodyContent = page.content?.[cfg.defaultLocale]
     // "Meaningful" = at least one enabled block. A canvas full of disabled
@@ -827,13 +845,28 @@ export function buildPrePublishChecklist(
  */
 export type PrePublishIntent = "edit" | "readiness" | "publish" | "prepare"
 
+/** Damaged module state never stops publishing (M01b P7): every block's
+ * headings then count. Any other error still goes up. */
+async function readAvailabilityForHeadings(ctx: QueryCtx | MutationCtx) {
+  try {
+    return await readBlockModuleAvailability(ctx)
+  } catch (error) {
+    if (error instanceof ConvexError && error.data === "CMS_MODULE_STATE_INVALID") return undefined
+    throw error
+  }
+}
+
 export async function buildPrePublishChecklistWithReferences(
   ctx: QueryCtx | MutationCtx,
   page: Doc<"pages">,
   cfg: ChecklistLocaleConfig,
   intent: PrePublishIntent = "edit"
 ): Promise<PrePublishChecklist> {
-  const checklist = buildPrePublishChecklist(page, cfg)
+  const checklist = buildPrePublishChecklist(
+    page,
+    cfg,
+    await readAvailabilityForHeadings(ctx)
+  )
   const referencedPageLocales = new Map<Id<"pages">, Set<string>>()
   const descriptorRelations: DescriptorRelationSpec[] = []
   const descriptor = contentTypeDefs[page.pageType as ContentType]
@@ -928,7 +961,7 @@ export async function buildPrePublishChecklistWithReferences(
     if (leaf.def.kind !== "richText" || (locale && !cfg.enabledLocales.includes(locale))) return
     if (!richTextImageSources(leaf.value).some((url) => isPlaceholderImage({ url }))) return
     if (entry.area === "block") {
-      checklist.warnings.push(placeholderBlockImage(entry.block, entry.locale, entry.fieldPath))
+      checklist.warnings.push(placeholderBlockField(entry.block, entry.locale, entry.fieldPath))
       return
     }
     const fieldName = leaf.path

@@ -17,13 +17,13 @@ const paragraph = { type: "doc", content: [{ type: "paragraph", content: [text] 
 const value = JSON.stringify(heading)
 
 describe("RES1 comparison contract resolver", () => {
-  test("distinguishes chosen H1 titles while retaining automatic title equivalence", () => {
-    const field = richText({ contract: "title" })
+  test.each([[undefined, 2], [4, 4]] as const)("compares the title level; a title without one has start level %s", (level, start) => {
+    const field = richText({ contract: "title", heading: { role: "blockTitle", level } })
     const address = { blockType: "rich-text", fieldPath: "primary.heading" }
     const compare = (doc: unknown) => toDescriptorComparisonForm(field, JSON.stringify(doc), address)
-    const h1 = { ...heading, content: [{ ...heading.content[0], attrs: { level: 1 } }] }
-    expect(compare(h1) === compare(heading)).toBe(false)
-    expect(compare(paragraph)).toEqual(compare(heading))
+    const at = (level: number) => ({ ...heading, content: [{ ...heading.content[0], attrs: { level } }] })
+    expect(new Set([1, 2, 3, 4, 5, 6].map((level) => compare(at(level)))).size).toBe(6)
+    expect(compare(paragraph)).toEqual(compare(at(start)))
   })
 
   test.each(configs)("resolves $name through nested descriptor consumers", ({ config, contract }) => {
@@ -34,7 +34,7 @@ describe("RES1 comparison contract resolver", () => {
     const before = structuredClone(input)
     const descriptor = group({ rows })
     const projected = toDescriptorComparisonForm(descriptor, input, { blockType: "res1-probe", fieldPath: "primary" }) as typeof input
-    expect(JSON.parse(projected.rows[0]!.copy)).toEqual(["title", "inline"].includes(contract) ? paragraph : heading)
+    expect(JSON.parse(projected.rows[0]!.copy)).toEqual(contract === "inline" ? paragraph : heading)
     expect(projected.rows[0]!.itemId).toBe("stable-row")
     expect(projected.extra).toBe("retained")
     const changed = structuredClone(input)

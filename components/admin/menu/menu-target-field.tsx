@@ -57,7 +57,10 @@ export function MenuTargetField({
   const [localType, setLocalType] = useState<TargetType>(value?.type ?? "none")
   const activeType = panelSelected
     ? "panel"
-    : (validation.intents[key] ?? localType)
+    : // Save can turn a typed address of this site into a page link (B901).
+      value?.type === "internal"
+      ? "internal"
+      : (validation.intents[key] ?? localType)
   const code = activeType === "panel" ? undefined : targetError(value, activeType, validation.siteUrl)
   const showError = code && (code === "url" || validation.attempt > 0)
   const errorId = `${fieldId}-error`

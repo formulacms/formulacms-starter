@@ -1,3 +1,4 @@
+import { bannerType } from "@/test-utils/screen-blocks"
 import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -10,7 +11,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import { applyPageHeadingCommit, capturePageHeading } from "./preview-inline-session"
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
@@ -63,10 +65,11 @@ const itemTitle = (text: string) =>
     ],
   })
 const block = {
-  id: "hero",
-  type: "hero",
+  id: bannerType,
+  type: bannerType,
   enabled: true,
   primary: {
+    heading: '{"type":"doc","content":[{"type":"heading","attrs":{"level":1}}]}',
     eyebrow: "Agency",
     eyebrowLink: { type: "none" },
     description: pm("First"),
@@ -109,7 +112,7 @@ function registerSyntheticFrameBlock<
   const matches = members.flatMap((member, index) => {
     if (member.kind !== "object") return []
     const type = member.fields.type
-    return type?.kind === "literal" && type.value === "hero"
+    return type?.kind === "literal" && type.value === bannerType
       ? [index]
       : []
   })
@@ -252,7 +255,7 @@ function setup(editorBuildId = input.buildId) {
   const first = make("child-1")
   expect(controller.connect(first.bridge)).toBe(true)
   const binding = {
-    ...capturePageField(input.blocks, "en", "hero", "primary.description", 0)!,
+    ...capturePageField(input.blocks, "en", bannerType, "primary.description", 0)!,
     frameBinding: {
       sessionId: input.sessionId,
       pageId: input.pageId,
@@ -278,7 +281,7 @@ function setup(editorBuildId = input.buildId) {
 describe("B1 serializable frame admission", () => {
   it("NEW forwards only finite field-selection activation results from the current child", blockProfile([]), () => {
     const view = setup()
-    const field = { blockId: "hero", fieldPath: "primary.description" }
+    const field = { blockId: bannerType, fieldPath: "primary.description" }
     view.first.callbacks().selectField(field, {
       status: "refused",
       reason: "capture",
@@ -357,14 +360,14 @@ describe("B1 serializable frame admission", () => {
   it("forwards first-control fallback only from the current frame", blockProfile([]), () => {
     const view = setup()
     const selectFallback = requireBlockFallback(view.first.callbacks())
-    selectFallback("hero")
+    selectFallback(bannerType)
     expect(view.calls.selectBlockFallback).toHaveBeenCalledExactlyOnceWith(
-      "hero"
+      bannerType
     )
     view.controller.retire()
     selectFallback("stale-hero")
     expect(view.calls.selectBlockFallback).toHaveBeenCalledExactlyOnceWith(
-      "hero"
+      bannerType
     )
   })
 
@@ -501,8 +504,8 @@ describe("B1 serializable frame admission", () => {
 
 it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfile([]), () => {
   expect.assertions(8 + blockValidator.members.length)
-  const original = blockDefs["hero"]
-  const installedOriginal = installedBlockDefinition("hero")
+  const original = blockDefs[bannerType]
+  const installedOriginal = installedBlockDefinition(bannerType)
   const details = list(
     group({
       title: richText({ profile: "inline" }),
@@ -516,17 +519,17 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     items,
     validator: v.object({
       id: v.string(),
-      type: v.literal("hero"),
+      type: v.literal(bannerType),
       enabled: v.boolean(),
       primary: original.primary.validator,
       items: items.validator,
     }),
   }
   const validatorSnapshot = registerSyntheticFrameBlock(def.validator)
-  Reflect.set(blockDefs, "hero", def)
-  Reflect.set(installedBlockDefs, "hero", def)
+  Reflect.set(blockDefs, bannerType, def)
+  Reflect.set(installedBlockDefs, bannerType, def)
   try {
-    const block = createSampleBlock("hero")
+    const block = createSampleBlock(bannerType)
     Reflect.set(block, "items", [
       {
         label: "parent",
@@ -600,7 +603,7 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     }
     childCallbacks.change({ ...binding, frameBinding })
     const parentBlock = parent.blocks[0]
-    if (!parentBlock || parentBlock.type !== "hero") {
+    if (!parentBlock || parentBlock.type !== bannerType) {
       throw new Error("Expected the hero parent block")
     }
     const changed = structuredClone(parentBlock)
@@ -618,7 +621,7 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     expect(callbacks.commit).not.toHaveBeenCalled()
     expect(callbacks.conflict).toHaveBeenCalledOnce()
     const refusedBlock = parent.blocks[0]
-    if (!refusedBlock || refusedBlock.type !== "hero") {
+    if (!refusedBlock || refusedBlock.type !== bannerType) {
       throw new Error("Expected the refused hero parent block")
     }
     expect(JSON.stringify(refusedBlock.items)).toContain(
@@ -626,8 +629,8 @@ it("NEW P3 real frame commit refuses a changed root-items ancestor", blockProfil
     )
   } finally {
     restoreSyntheticFrameBlock(validatorSnapshot)
-    Reflect.set(blockDefs, "hero", original)
-    Reflect.set(installedBlockDefs, "hero", installedOriginal)
+    Reflect.set(blockDefs, bannerType, original)
+    Reflect.set(installedBlockDefs, bannerType, installedOriginal)
     expectSyntheticFrameBlockRestored(validatorSnapshot)
   }
 })
@@ -636,8 +639,8 @@ function withPrimaryRepeatedField(
   depth: 1 | 2,
   run: (block: Block, fieldPath: string) => void
 ) {
-  const original = blockDefs["hero"]
-  const installedOriginal = installedBlockDefinition("hero")
+  const original = blockDefs[bannerType]
+  const installedOriginal = installedBlockDefinition(bannerType)
   const details = list(
     group({
       copy: richText({ profile: "inline" }),
@@ -661,17 +664,17 @@ function withPrimaryRepeatedField(
     primary,
     validator: v.object({
       id: v.string(),
-      type: v.literal("hero"),
+      type: v.literal(bannerType),
       enabled: v.boolean(),
       primary: primary.validator,
       items: original.items.validator,
     }),
   }
   const validatorSnapshot = registerSyntheticFrameBlock(def.validator)
-  Reflect.set(blockDefs, "hero", def)
-  Reflect.set(installedBlockDefs, "hero", def)
+  Reflect.set(blockDefs, bannerType, def)
+  Reflect.set(installedBlockDefs, bannerType, def)
   try {
-    const block = createSampleBlock("hero")
+    const block = createSampleBlock(bannerType)
     const fieldPath =
       depth === 1 ? "primary.cards.0.title" : "primary.cards.0.details.0.copy"
     if (depth === 1) {
@@ -697,8 +700,8 @@ function withPrimaryRepeatedField(
     run(block, fieldPath)
   } finally {
     restoreSyntheticFrameBlock(validatorSnapshot)
-    Reflect.set(blockDefs, "hero", original)
-    Reflect.set(installedBlockDefs, "hero", installedOriginal)
+    Reflect.set(blockDefs, bannerType, original)
+    Reflect.set(installedBlockDefs, bannerType, installedOriginal)
     expectSyntheticFrameBlockRestored(validatorSnapshot)
   }
 }
@@ -1188,7 +1191,7 @@ it("toolbar callbacks stay optional and ignore a retired frame generation", bloc
   const activeEditor = vi.fn()
   const focusToolbar = vi.fn()
   view.controller.replaceCallbacks({ ...view.calls, activeEditor, focusToolbar })
-  const info = { contract: "basic" as const, headingFloor: 3 }
+  const info = { contract: "basic" as const }
   view.first.callbacks().activeEditor?.(null, info)
   view.first.callbacks().focusToolbar?.()
   expect(activeEditor).toHaveBeenCalledWith(null, info)

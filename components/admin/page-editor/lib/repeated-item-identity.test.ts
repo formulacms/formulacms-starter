@@ -1,3 +1,4 @@
+import { bannerType } from "@/test-utils/screen-blocks"
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 const itemTitle = (text: string) =>
@@ -40,7 +41,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import {
   captureBlockOccurrence,
@@ -443,8 +445,8 @@ describe("shared repeated item identity", () => {
   })
 
   it("matches a masked complete nested items target after its own leaf edit", blockProfile([]), () => {
-    const original = blockDefs["hero"]
-    const installedOriginal = installedBlockDefinition("hero")
+    const original = blockDefs[bannerType]
+    const installedOriginal = installedBlockDefinition(bannerType)
     const details = list(
       group({
         copy: richText({ profile: "inline" }),
@@ -458,16 +460,16 @@ describe("shared repeated item identity", () => {
       items,
       validator: v.object({
         id: v.string(),
-        type: v.literal("hero"),
+        type: v.literal(bannerType),
         enabled: v.boolean(),
         primary: original.primary.validator,
         items: items.validator,
       }),
     }
-    Reflect.set(blockDefs, "hero", def)
-    Reflect.set(installedBlockDefs, "hero", def)
+    Reflect.set(blockDefs, bannerType, def)
+    Reflect.set(installedBlockDefs, bannerType, def)
     try {
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(bannerType)
       Reflect.set(block, "items", [
         {
           label: "parent",
@@ -501,15 +503,15 @@ describe("shared repeated item identity", () => {
         })
       ).toBe(true)
     } finally {
-      Reflect.set(blockDefs, "hero", original)
-      Reflect.set(installedBlockDefs, "hero", installedOriginal)
+      Reflect.set(blockDefs, bannerType, original)
+      Reflect.set(installedBlockDefs, bannerType, installedOriginal)
     }
   })
 
   it("matches full-row leaves by row and masked leaves by exact field path", blockProfile([]), () => {
     expect.assertions(4)
-    const original = blockDefs["hero"]
-    const installedOriginal = installedBlockDefinition("hero")
+    const original = blockDefs[bannerType]
+    const installedOriginal = installedBlockDefinition(bannerType)
     const details = list(
       group({
         copy: richText({ profile: "inline" }),
@@ -523,16 +525,16 @@ describe("shared repeated item identity", () => {
       items,
       validator: v.object({
         id: v.string(),
-        type: v.literal("hero"),
+        type: v.literal(bannerType),
         enabled: v.boolean(),
         primary: original.primary.validator,
         items: items.validator,
       }),
     }
-    Reflect.set(blockDefs, "hero", def)
-    Reflect.set(installedBlockDefs, "hero", def)
+    Reflect.set(blockDefs, bannerType, def)
+    Reflect.set(installedBlockDefs, bannerType, def)
     try {
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(bannerType)
       Reflect.set(block, "items", [
         {
           label: "parent",
@@ -577,13 +579,13 @@ describe("shared repeated item identity", () => {
         })
       ).toBe(true)
     } finally {
-      Reflect.set(blockDefs, "hero", original)
-      Reflect.set(installedBlockDefs, "hero", installedOriginal)
+      Reflect.set(blockDefs, bannerType, original)
+      Reflect.set(installedBlockDefs, bannerType, installedOriginal)
     }
   })
 
   it("resolves nested primary-list identities across mixed object row kinds", blockProfile([]), () => {
-    const original = blockDefs["hero"]
+    const original = blockDefs[bannerType]
     const details = list(group({ copy: richText({ profile: "inline" }) }), {
       max: 2,
     })
@@ -597,10 +599,10 @@ describe("shared repeated item identity", () => {
     const assets = list(image(), { max: 2 })
     const primary = group({ ...original.primary.config.fields, cards, assets })
     const block = {
-      ...createSampleBlock("hero"),
+      ...createSampleBlock(bannerType),
       id: "nested",
       primary: {
-        ...createSampleBlock("hero").primary,
+        ...createSampleBlock(bannerType).primary,
         cards: [
           {
             title: pm("parent"),
@@ -612,17 +614,17 @@ describe("shared repeated item identity", () => {
       },
       items: [
         {
-          ...createSampleBlock("hero").items[0],
+          ...createSampleBlock(bannerType).items[0],
           itemId: undefined,
         },
       ],
     } as unknown as Block
-    Reflect.set(blockDefs, "hero", {
+    Reflect.set(blockDefs, bannerType, {
       ...original,
       primary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("hero"),
+        type: v.literal(bannerType),
         enabled: v.boolean(),
         primary: primary.validator,
         items: original.items.validator,
@@ -658,7 +660,7 @@ describe("shared repeated item identity", () => {
         cards,
         assets: linkAssets,
       })
-      Reflect.set(blockDefs, "hero", {
+      Reflect.set(blockDefs, bannerType, {
         ...original,
         primary: linkPrimary,
       })
@@ -678,7 +680,7 @@ describe("shared repeated item identity", () => {
         cards,
         assets: relationAssets,
       })
-      Reflect.set(blockDefs, "hero", {
+      Reflect.set(blockDefs, bannerType, {
         ...original,
         primary: relationPrimary,
       })
@@ -702,12 +704,12 @@ describe("shared repeated item identity", () => {
         ).cards[1]!.details[0]!.copy
       ).toBe(pm("third"))
     } finally {
-      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(blockDefs, bannerType, original)
     }
   })
 
   it("masks the edited leaf in every ancestor while retaining sibling identity", blockProfile([]), () => {
-    const original = blockDefs["hero"]
+    const original = blockDefs[bannerType]
     const rows = list(group({ copy: richText({ profile: "inline" }) }), {
       max: 2,
     })
@@ -720,12 +722,12 @@ describe("shared repeated item identity", () => {
     )
     const primary = group({ ...original.primary.config.fields, cards })
     const descriptorDefault = original.primary.default
-    Reflect.set(blockDefs, "hero", { ...original, primary })
+    Reflect.set(blockDefs, bannerType, { ...original, primary })
     const block = {
-      ...createSampleBlock("hero"),
+      ...createSampleBlock(bannerType),
       id: "ancestor-mask",
       primary: {
-        ...createSampleBlock("hero").primary,
+        ...createSampleBlock(bannerType).primary,
         cards: [
           { title: pm("card"), details: [{ copy: pm("leaf") }] },
           { title: pm("sibling"), details: [{ copy: pm("other") }] },
@@ -792,7 +794,7 @@ describe("shared repeated item identity", () => {
       expect(JSON.stringify(block)).toBe(before)
       expect(original.primary.default).toEqual(descriptorDefault)
     } finally {
-      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(blockDefs, bannerType, original)
     }
   })
 
@@ -888,17 +890,17 @@ describe("shared repeated item identity", () => {
   })
 
   it("invalidates nested parent and child structure while retaining the source values", blockProfile([]), () => {
-    const original = blockDefs["hero"]
+    const original = blockDefs[bannerType]
     const rows = list(group({ title: richText({ profile: "inline" }) }), {
       max: 2,
     })
     const cards = list(group({ rows }), { max: 2 })
     const primary = group({ ...original.primary.config.fields, cards })
     const block = {
-      ...createSampleBlock("hero"),
+      ...createSampleBlock(bannerType),
       id: "structure",
       primary: {
-        ...createSampleBlock("hero").primary,
+        ...createSampleBlock(bannerType).primary,
         cards: [
           { rows: [{ title: pm("same") }, { title: pm("same") }] },
           { rows: [{ title: pm("other") }] },
@@ -906,7 +908,7 @@ describe("shared repeated item identity", () => {
       },
     } as unknown as Block
     const descriptorDefault = structuredClone(original.primary.default)
-    Reflect.set(blockDefs, "hero", { ...original, primary })
+    Reflect.set(blockDefs, bannerType, { ...original, primary })
     const before = JSON.stringify(block)
     try {
       const path = "primary.cards.0.rows.0.title"
@@ -982,12 +984,12 @@ describe("shared repeated item identity", () => {
       expect(JSON.stringify(block)).toBe(before)
       expect(original.primary.default).toEqual(descriptorDefault)
     } finally {
-      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(blockDefs, bannerType, original)
     }
   })
 
   it("binds preview commits to the nested path and advances two consecutive commits", blockProfile([]), () => {
-    const original = blockDefs["hero"]
+    const original = blockDefs[bannerType]
     const primary = group({
       ...original.primary.config.fields,
       cards: list(
@@ -1001,22 +1003,22 @@ describe("shared repeated item identity", () => {
     })
     const item = { title: pm("same") }
     const block = {
-      ...createSampleBlock("hero"),
+      ...createSampleBlock(bannerType),
       id: "sequence",
       primary: {
-        ...createSampleBlock("hero").primary,
+        ...createSampleBlock(bannerType).primary,
         cards: [
           { rows: [item, { ...item }] },
           { rows: [{ title: pm("other card") }] },
         ],
       },
     } as unknown as Block
-    Reflect.set(blockDefs, "hero", {
+    Reflect.set(blockDefs, bannerType, {
       ...original,
       primary,
       validator: v.object({
         id: v.string(),
-        type: v.literal("hero"),
+        type: v.literal(bannerType),
         enabled: v.boolean(),
         primary: primary.validator,
         items: original.items.validator,
@@ -1160,7 +1162,7 @@ describe("shared repeated item identity", () => {
       )
       expect(JSON.stringify(changedSibling)).toBe(siblingBefore)
     } finally {
-      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(blockDefs, bannerType, original)
     }
   })
 

@@ -35,6 +35,24 @@ describe("sampleFieldGaps", () => {
   })
 })
 
+test("a new block's sample with one empty card title is refused, though a page with it publishes", () => {
+  const heading = (words: string) => JSON.stringify({
+    type: "doc", content: [{ type: "heading", attrs: { level: 3 }, ...(words ? { content: [{ type: "text", text: words }] } : {}) }],
+  })
+  const spec = (second: string) => parse(
+    { heading: blockTitle, cards: { kind: "list", config: { min: 1 }, item: { kind: "group", fields: {
+      title: { kind: "richText", config: { contract: "title", heading: { role: "itemTitle", parent: "primary.heading" } } }, note: { kind: "text" },
+    } } } },
+    { preview: { primary: { heading: heading("Services"), cards: [
+      { title: heading("Repairs"), note: "Same day" }, { title: heading(second), note: "On site" },
+    ] } } }
+  )
+  expect(() => assertNewBlockPolicy(spec("Visits"))).not.toThrow()
+  expect(() => assertNewBlockPolicy(spec(""))).toThrow("Invalid BlockSpec: preview.primary.cards.1.title needs content")
+  const saved = spec("")
+  expect(blockFieldGaps({ primary: specToPrimitive(saved.primary) }, block(saved.preview!.primary as Record<string, unknown>))).toEqual([])
+})
+
 const roots: string[] = []
 
 async function assertNoAdmissionWrite(spec: Parameters<typeof persistBlockSpec>[0], causeCode: string) {
@@ -68,6 +86,10 @@ const blockTitle = {
     heading: { role: "blockTitle" },
   },
 }
+const titleUnder = (parent: string) => ({
+  kind: "richText",
+  config: { contract: "title", heading: { role: "itemTitle", parent } },
+})
 
 afterEach(async () => {
   await Promise.all(
@@ -116,7 +138,7 @@ describe("new Block Type factory policy", () => {
     expect(() => assertNewBlockPolicy(spec)).not.toThrow()
   })
 
-  test("requires title roles and resolves heading floors through list paths", () => {
+  test("requires title roles and a heading parent that is a title of the block", () => {
     const accepted = parse({
       cards: {
         kind: "list",
@@ -130,13 +152,7 @@ describe("new Block Type factory policy", () => {
                 heading: { role: "itemTitle" },
               },
             },
-            body: {
-              kind: "richText",
-              config: {
-                profile: "basic",
-                headingFloor: { parent: "primary.cards[3].title" },
-              },
-            },
+            subtitle: titleUnder("primary.cards[3].title"),
           },
         },
         config: { max: 4 },
@@ -149,23 +165,9 @@ describe("new Block Type factory policy", () => {
     })
     expect(() => assertNewBlockPolicy(missingRole)).toThrow(/heading\.role/)
 
-    const missingFloor = parse({
-      title: blockTitle,
-      body: { kind: "richText", config: { profile: "full" } },
-    })
-    expect(() => assertNewBlockPolicy(missingFloor)).toThrow(
-      /must declare headingFloor.parent/
-    )
-
     const unknownParent = parse({
       title: blockTitle,
-      body: {
-        kind: "richText",
-        config: {
-          profile: "basic",
-          headingFloor: { parent: "primary.missing" },
-        },
-      },
+      subtitle: titleUnder("primary.missing"),
     })
     expect(() => assertNewBlockPolicy(unknownParent)).toThrow(
       /must resolve to a title field/
@@ -205,7 +207,6 @@ test("factory policy refuses conflicting contract/profile through the sole resol
     config: {
       contract: "basic",
       profile: "inline",
-      headingFloor: { parent: "primary.title" },
     },
   }
   expect(() =>
@@ -215,35 +216,13 @@ test("factory policy refuses conflicting contract/profile through the sole resol
     title: blockTitle,
     body: {
       kind: "richText",
-      config: { contract: "basic", headingFloor: { parent: "primary.title" } },
+      config: { contract: "basic" },
     },
   })
   const parsedBody = spec.primary.fields.body
   if (parsedBody.kind !== "richText") throw new Error("Expected rich text body")
   parsedBody.config.profile = "inline"
   expect(() => assertNewBlockPolicy(spec)).toThrow(/conflicts/)
-})
-
-test("openers reject their own title and reserve page.heading for body floors", () => {
-  const opener = {
-    ...parse({
-      description: {
-        kind: "richText",
-        config: { contract: "basic", headingFloor: { parent: "page.heading" } },
-      },
-    }),
-    opensPage: true,
-  }
-  expect(() => assertNewBlockPolicy(opener)).not.toThrow()
-  expect(() => assertNewBlockPolicy({ ...opener, opensPage: false })).toThrow(
-    /reserved for openers/
-  )
-  expect(() =>
-    assertNewBlockPolicy({
-      ...opener,
-      primary: { kind: "group", fields: { title: blockTitle } },
-    } as typeof opener)
-  ).toThrow(/cannot own a title/)
 })
 
 test("every stable rule id identifies its violation and retains only a prior violation", async () => {
@@ -255,7 +234,7 @@ test("every stable rule id identifies its violation and retains only a prior vio
     ["top-level-items", { ...base, items: { item: { kind: "ref", ref: "button" } } }],
     ["heading-as", withFields({ title: { kind: "text", config: { as: "h2" } } })],
     ["title-contract", withFields({ title: { kind: "richText", config: { contract: "title" } } })],
-    ["heading-floor-parent", withFields({ body: { kind: "richText", config: { contract: "basic" } } })],
+    ["heading-floor-parent", withFields({ title: titleUnder("primary.absent") })],
   ] as const
   for (const [rule, spec] of cases) {
     try {
@@ -287,33 +266,20 @@ test('admission inspects a forbidden as in exempt legacy items', () => {
     .toThrow(/items\[\]\.label\.as is not supported/)
 })
 
-test('an opener cannot hide a block title in exempt legacy items', () => {
-  const base = parse({ quote: { kind: 'text' } })
-  const spec = { ...base, opensPage: true, items: { item: { kind: 'group', fields: { title: blockTitle } } } } as typeof base
-  expect(() => assertNewBlockPolicy(spec, ['top-level-items']))
-    .toThrow(/opener cannot own a title field/i)
-})
-
-test('shared rule helpers preserve parser and renderer diagnostics', async () => {
-  const { assertOpenerTitleContract } = await import('./factory-policy')
+test('shared rule helpers preserve parser diagnostics', () => {
   try {
     parse({ heading: { kind: 'richText', config: { profile: 'inline', as: 'h2' } } })
     throw new Error('expected parser refusal')
   } catch (error) {
     expect((error as Error).message).toBe('Invalid BlockSpec: primary.fields.heading.config.as is not supported; use a rich-text heading contract')
   }
-  const primary = { kind: 'group', fields: { title: { kind: 'text' } } } as const
-  expect(() => assertOpenerTitleContract(true, primary, undefined, 'components/blocks/example.tsx'))
-    .toThrow('components/blocks/example.tsx: an opener cannot own a title field')
 })
 
 // B512 case 1: distinct causes remain machine-readable, including parser errors.
 test.each([
   ["title-role", { title: { kind: "richText", config: { contract: "title" } } }, {}],
-  ["opener-title", { title: blockTitle }, { opensPage: true }],
-  ["parent-missing", { body: { kind: "richText", config: { contract: "basic" } } }, {}],
-  ["parent-invalid", { body: { kind: "richText", config: { contract: "basic", headingFloor: { parent: "primary.absent" } } } }, {}],
-  ["parent-page", { title: { ...blockTitle, config: { ...blockTitle.config, heading: { role: "blockTitle", parent: "page.heading" } } } }, {}],
+  ["parent-invalid", { title: titleUnder("primary.absent") }, {}],
+  ["parent-invalid", { title: { ...blockTitle, config: { ...blockTitle.config, heading: { role: "blockTitle", parent: "page.heading" } } } }, {}],
   ["outline-cycle", { a: { ...blockTitle, config: { contract: "title", heading: { role: "blockTitle", parent: "primary.b" } } }, b: { ...blockTitle, config: { contract: "title", heading: { role: "blockTitle", parent: "primary.a" } } } }, {}],
 ])("B512 cause %s", async (causeCode, fields, extra) => {
   const spec = parse(fields, extra)
@@ -338,21 +304,18 @@ test("B512 finite outline causes and both heading-tag placements", async () => {
     ["outline-parent", { fields: { a: { parent: "absent" } } }],
     ["outline-item", { repeatedPaths: ["primary.cards"], fields: { a: { parent: "primary.cards.title" }, "primary.cards.title": {} } }],
     ["outline-cycle", { fields: { a: { parent: "b" }, b: { parent: "a" } } }],
-    ["outline-overflow", { fields: Object.fromEntries(Array.from({ length: 7 }, (_, i) => [String(i), i < 6 ? { parent: String(i + 1) } : {}])) }],
   ] as const
   for (const [cause, fields] of outlines) {
-    const descriptor: import("@/lib/blocks/outline-descriptor").BlockOutlineDescriptor = { opensPage: false, fields: fields.fields, ...("repeatedPaths" in fields ? { repeatedPaths: [...fields.repeatedPaths] } : {}) }
+    const descriptor: import("@/lib/blocks/outline-descriptor").BlockOutlineDescriptor = { fields: fields.fields, ...("repeatedPaths" in fields ? { repeatedPaths: [...fields.repeatedPaths] } : {}) }
     expect(validateOutlineIssues(descriptor)[0]).toMatchObject({ cause })
     expect(validateOutlineDescriptor(descriptor)).toEqual(validateOutlineIssues(descriptor).map((issue) => issue.message))
   }
-  // Exercise the admission throw site, including a repeated-item sibling and depth.
+  // Exercise the admission throw site, including a repeated-item sibling.
   const itemTitle = { kind: "richText", config: { contract: "title", heading: { role: "itemTitle" } } }
   const cards = { kind: "list", item: { kind: "group", fields: { title: itemTitle } }, config: { max: 2 } }
-  const titles = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`title${i}`, { kind: "richText", config: { contract: "title", heading: { role: "blockTitle", ...(i < 6 ? { parent: `primary.title${i + 1}` } : {}) } } }]))
   const cases = [
     ["outline-item", parse({ cards, title: { ...blockTitle, config: { contract: "title", heading: { role: "blockTitle", parent: "primary.cards.title" } } } })],
-    ["outline-parent", parse({ cards, body: { kind: "richText", config: { contract: "basic", headingFloor: { parent: "primary.cards[0].title" } } } })],
-    ["outline-overflow", parse(titles)],
+    ["outline-parent", parse({ cards, title: titleUnder("primary.cards[0].title") })],
   ] as const
   for (const [causeCode, spec] of cases) {
     expect(() => assertNewBlockPolicy(spec)).toThrowError(expect.objectContaining({ causeCode }))

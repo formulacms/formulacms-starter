@@ -6,10 +6,13 @@ import {
   type FieldTranslate,
 } from "../../fields/field-editor"
 import type { Block } from "@/convex/lib/blocks"
+import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import type { Locale } from "@/lib/i18n/config"
 import { hasAnyContent } from "../lib/content"
 
 type SeoPanelProps = {
+  pageType: ContentType
   currentLocale: Locale
   title: string
   blocks: Block[]
@@ -38,6 +41,7 @@ type SeoPanelProps = {
 }
 
 export function SeoPanel({
+  pageType,
   currentLocale,
   title,
   blocks,
@@ -109,7 +113,15 @@ export function SeoPanel({
             value={metaTitle}
             onChange={(e) => onMetaTitleChange(e.target.value)}
             maxLength={70}
-            placeholder={metaTitle.trim() ? undefined : t("metaTitlePlaceholder")}
+            placeholder={
+              metaTitle.trim()
+                ? undefined
+                : t(
+                    pageNameKind(contentTypeDefs[pageType]) === "name"
+                      ? "metaTitlePlaceholderName"
+                      : "metaTitlePlaceholder"
+                  )
+            }
             className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
           />
           <p className="mt-1 text-xs text-muted-foreground">

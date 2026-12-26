@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+import { emitScopedSpacingUtility } from "@/lib/blocks/visual-tweak/spacing-operation"
 import {
   initialTweakState,
   reducer,
@@ -162,4 +163,48 @@ test("a destination conflict keeps both distinct intents and blocks the unresolv
   const rows = Object.values(state.edits.desktop).map((axes) => axes.pt!)
   expect(rows.map((row) => row.suffix).sort()).toEqual(["12", "8"])
   expect(rows.filter((row) => row.disabledReason)).toHaveLength(1)
+})
+
+test.each(["load", "targets"] as const)("a removal that nothing proves goes, and the rest of the draft can be saved (%s first)", (first) => {
+  const [stood, added] = [emitScopedSpacingUtility("pt", "4", "desktop"), emitScopedSpacingUtility("mb", "4", "desktop")]
+  const target = { ...current, sourceClassTokens: [stood, added] }
+  const remove = (expected: string): AxisEdit => ({ suffix: "", valueRem: 0, remove: true, expected, target })
+  const edits: ScopedEdits = { mobile: {}, tablet: {}, desktop: {
+    [target.loc]: { pt: remove(stood), mb: remove(added), pl: { suffix: "8", valueRem: 2, target } },
+  } }
+  // The receipts on disk show that a Save added one class; the other stood there before.
+  const targets = [{ ...target, originalSourceClassTokens: [stood] }]
+  const load = { kind: "load" as const, edits }
+  const source = { kind: "targets" as const, targets }
+  const state = (first === "load" ? [load, source] : [source, load]).reduce(reducer, initialTweakState)
+  const rows = state.edits.desktop[target.loc]
+  expect(Object.keys(rows).sort()).toEqual(["mb", "pl"])
+  expect(rows.mb).toMatchObject({ remove: true, expected: added })
+  expect([rows.mb?.disabledReason, rows.pl?.disabledReason]).toEqual([undefined, undefined])
+})
+
+test.each(["load", "targets"] as const)("a removal waits while another tab has changed the block, and works when the source is back (%s first)", (first) => {
+  const added = emitScopedSpacingUtility("mb", "4", "desktop")
+  const target = { ...current, sourceClassTokens: [added] }
+  const edits: ScopedEdits = { mobile: {}, tablet: {}, desktop: {
+    [target.loc]: { mb: { suffix: "", valueRem: 0, remove: true, expected: added, target } },
+  } }
+  const load = (edits: ScopedEdits) => ({ kind: "load" as const, edits })
+  const other = { kind: "targets" as const, targets: [{ ...target, sourceHash: "other tab", originalSourceClassTokens: [] }] }
+  const back = { kind: "targets" as const, targets: [{ ...target, originalSourceClassTokens: [] }] }
+  const only = (state: typeof initialTweakState) => {
+    const rows = Object.values(state.edits.desktop)
+    expect(rows).toHaveLength(1)
+    return rows[0].mb
+  }
+
+  const waiting = (first === "load" ? [load(edits), other] : [other, load(edits)]).reduce(reducer, initialTweakState)
+  expect(only(waiting)).toMatchObject({ remove: true, disabledReason: expect.stringContaining("cannot be matched") })
+  // The draft as the browser keeps it, read once more while the block still differs.
+  const again = [other, load(waiting.edits)].reduce(reducer, initialTweakState)
+  for (const state of [waiting, again]) {
+    const row = only(reducer(state, back))
+    expect(row).toMatchObject({ remove: true, expected: added })
+    expect(row?.disabledReason).toBeUndefined()
+  }
 })

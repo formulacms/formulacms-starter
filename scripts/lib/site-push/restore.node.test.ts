@@ -10,6 +10,7 @@ import { readMarker, writeMarker } from "./marker"
 import { PushStore, RESTORE_PENDING } from "./store"
 import { type CommandOptions, type CommandRunner } from "./process"
 import { pushSite } from "./push"
+import { backupOf, livePage } from "./block-uses.fixture"
 import { type BackupTables } from "./zip"
 import { checkPages, PageCheckError } from "./checks"
 
@@ -30,6 +31,8 @@ const originalSchema = "export default defineSchema({}, { strictTableNameTypes: 
 const empty: BackupTables = new Map([["pages", new Map()]])
 const readZip = vi.fn(async (): Promise<BackupTables> => empty)
 let snapshots: string[]
+// The blocks of each commit. Only the commit of the chosen push is ever read.
+let blockLists: Record<string, string[]>
 
 const runner: CommandRunner = async (command, args, options) => {
   let current: string | undefined
@@ -42,6 +45,7 @@ const runner: CommandRunner = async (command, args, options) => {
   if (command === "git") {
     if (args[0] === "status") return { code: 0, stdout: dirty ? " M fixture" : "" }
     if (args[0] === "rev-parse") return { code: 0, stdout: liveSha }
+    if (args[0] === "show") return { code: 0, stdout: JSON.stringify(blockLists[args[1].split(":")[0]].map((type) => ({ type }))) }
     if (args[0] === "worktree" && args[1] === "add") {
       const path = args[3]
       await mkdir(join(path, "convex"), { recursive: true })
@@ -76,6 +80,7 @@ beforeEach(async () => {
   }
   calls = []; lines = []; fail = []; dirty = false; target = backend.url; answer = "r"; schema = originalSchema
   signals = new EventEmitter(); interruptAt = undefined; snapshots = []
+  blockLists = { [chosenSha]: ["hero"], [liveSha]: ["rich-text"] }
   readZip.mockClear(); readZip.mockImplementation(async () => empty)
   pageChecks = vi.fn(async () => {})
 })
@@ -214,6 +219,27 @@ describe("restore command and ten-step sequence", () => {
     expect(signals.listenerCount("SIGINT")).toBe(0)
     expect(lines.join("\n")).not.toContain("synthetic fixture")
     expect(lines.join("\n")).not.toContain("PRIVATE")
+  })
+
+  test("a backup that fits the code of its own push is restored, although today's code lacks the block", async () => {
+    readZip.mockImplementationOnce(async () => backupOf(livePage("home", "en", "Home", ["hero"])))
+    expect((await restore()).outcome).toBe("restored")
+    expect(calls.filter((c) => c.args[0] === "show").map((c) => c.args[1])).toEqual([`${chosenSha}:lib/blocks/blocks.manifest.json`])
+  })
+
+  test("a backup that does not fit its own code stops before a new backup", async () => {
+    readZip.mockImplementationOnce(async () => backupOf(livePage("home", "en", "Home", ["big-banner"])))
+    await restore().catch((error: unknown) => reportRestoreFailure(error, (line) => lines.push(line)))
+    expect(lines).toEqual(["Restore stopped. 1 page in this backup uses a block that its code does not have: Big Banner. Choose another backup."])
+    expect(calls.some((c) => c.args.includes("export") || c.args[0] === "deploy:backend")).toBe(false)
+    expect(await store.readRecords()).toHaveLength(2)
+  })
+
+  test("the undo is not checked: the present site comes back, also with a block that its code lacks", async () => {
+    readZip.mockImplementation(async () => backupOf(livePage("home", "en", "Home", ["hero"])))
+    pageChecks.mockRejectedValueOnce(new PageCheckError("home:en", "restored site needs setup", "non-public"))
+    expect((await restore()).outcome).toBe("undone")
+    expect(calls.filter((c) => c.args[0] === "show")).toHaveLength(1)
   })
 
   test("without a number or pending marker, selects the latest successful push", async () => {

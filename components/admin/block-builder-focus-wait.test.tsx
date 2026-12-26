@@ -1,3 +1,8 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, fireEvent, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -87,15 +92,15 @@ async function renderFocusedRichTextField(generate?: FieldGenerate, isStillCurre
     await import("@/convex/lib/blocks/primitives")
   const { createSampleBlock } = await import("@/lib/blocks/sample")
   const { BlockBuilder } = await import("@/components/admin/block-builder")
-  const def = blockDefs["hero"]
-  Reflect.set(blockDefs, "hero", {
+  const def = blockDefs[bannerType]
+  Reflect.set(blockDefs, bannerType, {
     ...def,
     primary: group({
       ...def.primary.config.fields,
       features: list(group({ title: richText({ profile: "inline" }) })),
     }),
   })
-  const block: Block = { ...createSampleBlock("hero"), id: "wait" }
+  const block: Block = { ...createSampleBlock(bannerType), id: "wait" }
   Reflect.set(block.primary, "features", [{ title: "{}" }])
   const view = render(
     <BlockBuilder

@@ -1,7 +1,15 @@
+import type { ReactNode } from "react"
 import type { ReactFormState } from "react-dom/client"
 import { renderToReadableStream } from "react-dom/server"
 import { expect, test, vi } from "vitest"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
+import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
+import type { Block, BlockType } from "@/convex/lib/blocks"
+import type { BlockRenderContext } from "@/lib/blocks/links"
+import { createSampleBlock } from "@/lib/blocks/sample"
+import { blockProfile } from "@/test-utils/block-profile"
+import { FIXTURE_CONTACT_TYPE, fixtureContactRenderer } from "@/test-utils/fixture-blocks"
+import type { ContactBlock } from "./contact-block"
 import { CONTACT_EDITABLE_DEFAULTS } from "./contact"
 const getContactFormCopy = (locale: "en" | "fr") => ({ ...getPublicMessages(locale).contactForm, ...CONTACT_EDITABLE_DEFAULTS[locale] })
 
@@ -19,6 +27,18 @@ const serverReference = vi.hoisted(() => {
   return reference()
 })
 vi.mock("@/app/(public)/[locale]/_actions/contact", () => ({ submitContactAction: serverReference }))
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { FIXTURE_CONTACT_TYPE, fixtureContactDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: { [FIXTURE_CONTACT_TYPE]: fixtureContactDef } })
+})
+
+// Every block that shows the form: one of the test's own, and the shipped one while the site has it.
+const FORM_TYPES = [FIXTURE_CONTACT_TYPE, "contact-form"]
+type FormBlock = Block & ContactBlock
+const drawForm = (type: string) => Reflect.get(BLOCK_COMPONENTS, type) as (block: FormBlock, ctx: BlockRenderContext) => ReactNode
+const formSample = (type: string, options?: { locale?: string }) =>
+  createSampleBlock(type as BlockType, options) as unknown as FormBlock
+Reflect.set(BLOCK_COMPONENTS, FIXTURE_CONTACT_TYPE, await fixtureContactRenderer())
 
 // Every served copy uses a stable locale-prefixed address, including the
 // default language. Canonical GET addresses may change; these form keys do not.
@@ -190,102 +210,122 @@ test.each(["en", "fr"] as const)("Form-off receiver does not consume a different
   expect(html.replace(/<!--.*?-->/g, "")).toBe("")
 })
 
-test.each([
-  ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
-] as const)("B693 form off keeps postback result: old-tab refusal (%s, default %s)", async (locale, defaultLocale) => {
-  const { BlockList } = await import("@/components/blocks/block-list")
-  const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
-  const { createSampleBlock } = await import("@/lib/blocks/sample")
-  const block = createSampleBlock("contact-form")
-  // The sample authors English copy; clear this slot to exercise locale defaults.
-  const publicPath = `/${locale}/contact`
-  const text = getContactFormCopy(locale).unavailableError
-  const element = <BlockList blocks={[block]} outline={resolvePageOutline({ blocks: [block], locale, mode: "section" })} ctx={{ locale, defaultLocale, publicPath,
-    publicLinksOnly: true, moduleAvailability: { form: false }, pagePaths: {} }} />
-  const render = async (formState?: ReactFormState) => new Response(await renderToReadableStream(element, { formState })).text()
-  const idle = await render()
-  expect(idle).toBe("")
-  expect(idle).not.toContain(text)
-  expect(idle).not.toMatch(/<(?:form|input|textarea|button)\b/)
-  const refused = await render(postback({ status: "error", kind: "unavailable" }, `p${publicPath}#${block.id}`))
-  expect(refused).toContain(text.replaceAll("'", "&#x27;"))
-  expect(refused.match(/role="status"/g)).toHaveLength(1)
-  expect(refused).not.toMatch(/<(?:form|input|textarea|button)\b/)
-})
-
-test.each([
-  ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
-] as const)("B693 form off keeps postback result: in-flight success and occurrence isolation (%s, default %s)", async (locale, defaultLocale) => {
-  const { BlockList } = await import("@/components/blocks/block-list")
-  const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
-  const { createSampleBlock } = await import("@/lib/blocks/sample")
-  const blocks = ["first", "sender"].map((id) => ({ ...createSampleBlock("contact-form", { locale }), id }))
-  blocks[0].primary.thankYouMessage = "Other occurrence thanks"
-  const publicPath = `/${locale}/contact`
-  const render = async (state?: ReactFormState) => new Response(await renderToReadableStream(
-    <BlockList blocks={blocks} outline={resolvePageOutline({ blocks, locale, mode: "section" })}
-      ctx={{ locale, defaultLocale, publicPath, publicLinksOnly: true, moduleAvailability: { form: false }, pagePaths: {} }} />,
-    { formState: state })).text()
-  const success = await render(postback({ status: "success" }, `p${publicPath}#sender`))
-  expect(success).toContain(CONTACT_EDITABLE_DEFAULTS[locale].thankYouMessage.replaceAll("'", "&#x27;"))
-  expect(success.match(/role="status"/g)).toHaveLength(1)
-  expect(success).toContain("data-contact-success")
-  expect(success).not.toContain("Other occurrence thanks")
-  expect(success).not.toMatch(/<(?:form|input|textarea|button|section|h[1-6])\b/)
-  expect(success).not.toContain("data-block")
-  blocks[1].primary.thankYouMessage = "Authored sender thanks"
-  expect(await render(postback({ status: "success" }, `p${publicPath}#sender`))).toContain("Authored sender thanks")
-  const refused = await render(postback({ status: "error", kind: "unavailable" }, `p${publicPath}#sender`))
-  expect(refused.match(/role="status"/g)).toHaveLength(1)
-  expect(refused).toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
-  expect(await render()).toBe("")
-  expect((await render(postback({ status: "success" }, "p/another-page#sender"))).replace(/<!--.*?-->/g, "")).toBe("")
-  blocks[1].enabled = false
-  expect((await render(postback({ status: "success" }, `p${publicPath}#sender`))).replace(/<!--.*?-->/g, "")).toBe("")
-})
-
-// Use the actual block renderer on both the served page and the POST response.
-// Persisted occurrence ids survive route/default-language changes and reordering.
-test.each(["en", "fr"] as const)("two %s blocks isolate no-JavaScript success, refusal and Form-off results", async (locale) => {
-  const { ContactForm } = await import("@/components/blocks/contact-form")
-  const { createSampleBlock } = await import("@/lib/blocks/sample")
-  const blocks = ["block-a", "block-b"].map((id) => {
-    const block = { ...createSampleBlock("contact-form"), id }
-      return block
+for (const type of FORM_TYPES) {
+  test.each([
+    ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
+  ] as const)(`B693 form off keeps postback result: old-tab refusal (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
+    const { BlockList } = await import("@/components/blocks/block-list")
+    const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
+    const block = formSample(type)
+    // The sample authors English copy; clear this slot to exercise locale defaults.
+    const publicPath = `/${locale}/contact`
+    const text = getContactFormCopy(locale).unavailableError
+    const element = <BlockList blocks={[block]} outline={resolvePageOutline({ blocks: [block], locale, mode: "section" })} ctx={{ locale, defaultLocale, publicPath,
+      publicLinksOnly: true, moduleAvailability: { form: false }, pagePaths: {} }} />
+    const render = async (formState?: ReactFormState) => new Response(await renderToReadableStream(element, { formState })).text()
+    const idle = await render()
+    expect(idle).toBe("")
+    expect(idle).not.toContain(text)
+    expect(idle).not.toMatch(/<(?:form|input|textarea|button)\b/)
+    const refused = await render(postback({ status: "error", kind: "unavailable" }, `p${publicPath}#${block.id}`))
+    expect(refused).toContain(text.replaceAll("'", "&#x27;"))
+    expect(refused.match(/role="status"/g)).toHaveLength(1)
+    expect(refused).not.toMatch(/<(?:form|input|textarea|button)\b/)
   })
-  const publicPath = `/${locale}/contact`
-  const refusal = { status: "error", kind: "validation", fields: ["email"],
-    values: { name: "Ada", email: "a@b", message: "Please call me back." } }
-  const key = `p${publicPath}#block-b`
-  for (const defaultLocale of ["en", "fr"]) {
-    for (const outcome of ["idle", "success", "refusal", "off"] as const) {
-      const ctx = { locale, defaultLocale, publicPath, publicLinksOnly: true,
-        moduleAvailability: { form: outcome !== "off" }, pagePaths: {} }
-      const state = outcome === "success" ? { status: "success" }
-        : outcome === "off" ? { status: "error", kind: "unavailable" } : refusal
-      const html = await new Response(await renderToReadableStream(<>
-        {blocks.map((block) => <div key={block.id} data-occurrence={block.id}><ContactForm block={block} ctx={ctx} /></div>)}
-      </>, outcome === "idle" ? {} : { formState: postback(state, key) })).text()
-      const [a, b] = html.split('data-occurrence="block-b"')
-      expect(a).not.toContain('aria-invalid="true"')
-      expect(a).not.toContain("data-contact-success")
-      expect(a).not.toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
-      if (outcome === "off") {
-        expect(html).not.toMatch(/<form\b/)
-        expect(b).toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
-      } else {
-        expect(a).toMatch(/<form\b/)
-        expect(a).toContain(`name="sourcePath" value="${publicPath}"`)
-        if (outcome === "success") {
-          expect(b).not.toMatch(/<form\b/)
-          expect(b).toContain("data-contact-success")
+
+  test.each([
+    ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
+  ] as const)(`B693 form off keeps postback result: in-flight success and occurrence isolation (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
+    const { BlockList } = await import("@/components/blocks/block-list")
+    const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
+    const blocks = ["first", "sender"].map((id) => ({ ...formSample(type, { locale }), id }))
+    // An empty text shows the text of the page language.
+    blocks[1].primary.thankYouMessage = ""
+    blocks[0].primary.thankYouMessage = "Other occurrence thanks"
+    const publicPath = `/${locale}/contact`
+    const render = async (state?: ReactFormState) => new Response(await renderToReadableStream(
+      <BlockList blocks={blocks} outline={resolvePageOutline({ blocks, locale, mode: "section" })}
+        ctx={{ locale, defaultLocale, publicPath, publicLinksOnly: true, moduleAvailability: { form: false }, pagePaths: {} }} />,
+      { formState: state })).text()
+    const success = await render(postback({ status: "success" }, `p${publicPath}#sender`))
+    expect(success).toContain(CONTACT_EDITABLE_DEFAULTS[locale].thankYouMessage.replaceAll("'", "&#x27;"))
+    expect(success.match(/role="status"/g)).toHaveLength(1)
+    expect(success).toContain("data-contact-success")
+    expect(success).not.toContain("Other occurrence thanks")
+    expect(success).not.toMatch(/<(?:form|input|textarea|button|section|h[1-6])\b/)
+    expect(success).not.toContain("data-block")
+    blocks[1].primary.thankYouMessage = "Authored sender thanks"
+    expect(await render(postback({ status: "success" }, `p${publicPath}#sender`))).toContain("Authored sender thanks")
+    const refused = await render(postback({ status: "error", kind: "unavailable" }, `p${publicPath}#sender`))
+    expect(refused.match(/role="status"/g)).toHaveLength(1)
+    expect(refused).toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
+    expect(await render()).toBe("")
+    expect((await render(postback({ status: "success" }, "p/another-page#sender"))).replace(/<!--.*?-->/g, "")).toBe("")
+    blocks[1].enabled = false
+    expect((await render(postback({ status: "success" }, `p${publicPath}#sender`))).replace(/<!--.*?-->/g, "")).toBe("")
+  })
+
+  test(`B693 form off: an edited copy of the block prints nothing of its own content, and the result still shows (${type})`, blockProfile([type]), async () => {
+    const { BlockList } = await import("@/components/blocks/block-list")
+    const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
+    const block = formSample(type)
+    const original = drawForm(type)
+    Reflect.set(BLOCK_COMPONENTS, type, () => <p>Edited copy</p>)
+    try {
+      const render = async (form: boolean, formState?: ReactFormState) => new Response(await renderToReadableStream(
+        <BlockList blocks={[block]} outline={resolvePageOutline({ blocks: [block], locale: "en", mode: "section" })}
+          ctx={{ locale: "en", defaultLocale: "en", publicPath: "/en/contact", publicLinksOnly: true, moduleAvailability: { form }, pagePaths: {} }} />,
+        { formState })).text()
+      expect(await render(true)).toContain("Edited copy")
+      expect(await render(false)).toBe("")
+      const success = await render(false, postback({ status: "success" }, `p/en/contact#${block.id}`))
+      expect(success).not.toContain("Edited copy")
+      expect(success).toContain(block.primary.thankYouMessage)
+    } finally {
+      Reflect.set(BLOCK_COMPONENTS, type, original)
+    }
+  })
+
+  // Use the actual block renderer on both the served page and the POST response.
+  // Persisted occurrence ids survive route/default-language changes and reordering.
+  test.each(["en", "fr"] as const)(`two %s blocks isolate no-JavaScript success, refusal and Form-off results (${type})`, blockProfile([type]), async (locale) => {
+    const { ContactFormResult } = await import("./contact-presentation")
+    const blocks = ["block-a", "block-b"].map((id) => ({ ...formSample(type), id }))
+    const publicPath = `/${locale}/contact`
+    const refusal = { status: "error", kind: "validation", fields: ["email"],
+      values: { name: "Ada", email: "a@b", message: "Please call me back." } }
+    const key = `p${publicPath}#block-b`
+    for (const defaultLocale of ["en", "fr"]) {
+      for (const outcome of ["idle", "success", "refusal", "off"] as const) {
+        const ctx = { locale, defaultLocale, publicPath, publicLinksOnly: true,
+          moduleAvailability: { form: outcome !== "off" }, pagePaths: {} }
+        const state = outcome === "success" ? { status: "success" }
+          : outcome === "off" ? { status: "error", kind: "unavailable" } : refusal
+        const shown = (block: FormBlock) => outcome === "off" ? <ContactFormResult block={block} ctx={ctx} /> : drawForm(type)(block, ctx)
+        const html = await new Response(await renderToReadableStream(<>
+          {blocks.map((block) => <div key={block.id} data-occurrence={block.id}>{shown(block)}</div>)}
+        </>, outcome === "idle" ? {} : { formState: postback(state, key) })).text()
+        const [a, b] = html.split('data-occurrence="block-b"')
+        expect(a).not.toContain('aria-invalid="true"')
+        expect(a).not.toContain("data-contact-success")
+        expect(a).not.toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
+        if (outcome === "off") {
+          expect(html).not.toMatch(/<form\b/)
+          expect(b).toContain(getContactFormCopy(locale).unavailableError.replaceAll("'", "&#x27;"))
         } else {
-          expect(b).toContain(`action="${publicPath}#block-b"`)
-          expect(b).toContain(`name="sourcePath" value="${publicPath}"`)
-          expect(b.includes('aria-invalid="true"')).toBe(outcome === "refusal")
+          expect(a).toMatch(/<form\b/)
+          expect(a).toContain(`name="sourcePath" value="${publicPath}"`)
+          if (outcome === "success") {
+            expect(b).not.toMatch(/<form\b/)
+            expect(b).toContain("data-contact-success")
+          } else {
+            expect(b).toContain(`action="${publicPath}#block-b"`)
+            expect(b).toContain(`name="sourcePath" value="${publicPath}"`)
+            expect(b.includes('aria-invalid="true"')).toBe(outcome === "refusal")
+          }
+          if (outcome === "idle") expect(a).toContain(`name="$ACTION_KEY" value="p${publicPath}#block-a"`)
         }
-        if (outcome === "idle") expect(a).toContain(`name="$ACTION_KEY" value="p${publicPath}#block-a"`)
       }
     }
-  }
-})
+  })
+}

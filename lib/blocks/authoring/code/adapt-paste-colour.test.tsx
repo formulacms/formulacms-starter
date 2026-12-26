@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
+import tailwind from "@tailwindcss/postcss"
+import { renderToStaticMarkup } from "react-dom/server"
+import { beforeAll, describe, expect, it } from "vitest"
+import { bindBlockFields, RichText } from "@/components/block-kit"
+import { group, richText } from "@/convex/lib/blocks/primitives"
+import { adaptPaste } from "./adapt-paste"
+
+// jsdom applies no cascade layers. So this test finds the winning rule itself, by layer, weight and order,
+// in the site's compiled stylesheet, and follows `var()`, `currentColor` and inheritance. It is not a browser.
+const postcss = createRequire(createRequire(resolve("package.json")).resolve("@tailwindcss/postcss"))("postcss")
+type Node = { type: string; name?: string; params?: string; parent?: Node }
+type Rule = { layer: number; selector: string; prop: string; value: string }
+const layers = readFileSync("app/globals.css", "utf8").split("\n")[0]!.replace(/^@layer |;$/g, "").split(", ")
+
+async function compile(css: string): Promise<Rule[]> {
+  const { root } = await postcss([tailwind({ base: process.cwd(), optimize: { minify: false } })]).process(
+    `${readFileSync("app/globals.css", "utf8")}\n@source inline("text-gray-900 text-white bg-black bg-white text-sm text-lg");\n@layer site-blocks {\n${css}}`, { from: resolve("app/globals.css") })
+  const rules: Rule[] = []
+  root.walkDecls(/^(?:color|font-size|line-height|background-color|border-.*color|--.+)$/, (decl: { prop: string; value: string; parent: Node & { selectors?: string[] } }) => {
+    let layer = layers.length
+    for (let host: Node | undefined = decl.parent.parent; host; host = host.parent) {
+      if (host.name === "media") return
+      if (host.name === "layer") layer = layers.indexOf(host.params!)
+    }
+    for (const selector of decl.parent.selectors ?? []) rules.push({ layer, selector, prop: decl.prop, value: decl.value })
+  })
+  return rules
+}
+
+/** Ids, then classes, attributes and states, then tags. `:where()` weighs nothing. */
+function weight(selector: string) {
+  let bare = selector
+  for (let was = ""; was !== bare;) [was, bare] = [bare, bare.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "")]
+  const count = (pattern: RegExp) => bare.match(pattern)?.length ?? 0
+  return count(/#[\w-]+/g) * 1e4 + count(/\.(?:\\.|[\w-])+|\[[^\]]*\]|(?<!:):(?!is\b|not\b)[\w-]+/g) * 100 + count(/(?:^|[\s>+~(])[a-z][\w-]*|::[\w-]+/g)
+}
+
+function cascade(rules: Rule[]) {
+  /** `part`: a pseudo-element, such as `::marker`. */
+  const won = (element: Element, prop: string, part = "") => rules.map((rule, order) => ({ ...rule, order })).filter(({ selector, prop: name }) =>
+    name === prop && (part ? selector.endsWith(part) : !selector.includes("::")) && element.matches(part ? selector.slice(0, -part.length) : selector))
+    .sort((a, b) => a.layer - b.layer || weight(a.selector) - weight(b.selector) || a.order - b.order).at(-1)?.value
+  const variable = (element: Element | null, name: string): string | undefined => element ? won(element, name) ?? variable(element.parentElement, name) : undefined
+  const settle = (element: Element, value: string): string => {
+    const [, name] = /^var\((--[\w-]+)\)$/.exec(value) ?? []
+    return name ? settle(element, variable(element, name)!) : value
+  }
+  const color = (element: Element, part = ""): string => {
+    const value = settle(element, won(element, "color", part) ?? "inherit")
+    if (!/^(?:currentcolor|inherit)$/i.test(value)) return value
+    return part ? color(element) : element.parentElement ? color(element.parentElement) : "canvastext"
+  }
+  /** The size or the line height as written, that of the closest tag that sets one. */
+  const written = (element: Element, prop: string): string => {
+    const value = won(element, prop) ?? "inherit"
+    return value === "inherit" ? written(element.parentElement!, prop) : value
+  }
+  return { color, written, background: (element: Element) => settle(element, won(element, "background-color") ?? "transparent") }
+}
+
+const words = (text: string, bold = false) => ({ type: "text", text, ...(bold && { marks: [{ type: "bold" }] }) })
+const line = (...content: object[]) => ({ type: "paragraph", content })
+const list = { type: "bulletList", content: [{ type: "listItem", content: [line(words("Lunch"))] }] }
+const basic = [line(words("By "), words("fast", true), words(" boat")), list]
+const full = [{ type: "heading", attrs: { level: 3 }, content: [words("Trips")] }, ...basic, { type: "codeBlock", content: [words("book()")] }]
+const descriptor = { primary: group({ basic: richText({ profile: "basic" }), full: richText({ profile: "full" }) }) }
+const fields = bindBlockFields(descriptor, { primary: {
+  basic: JSON.stringify({ type: "doc", content: basic }), full: JSON.stringify({ type: "doc", content: full }) } })
+
+function draw(profile: "basic" | "full", around: string, dark: boolean) {
+  document.documentElement.className = dark ? "dark" : ""
+  document.body.innerHTML = `<div data-public-ui><div data-block="trips"><section class="contain-paint"><div id="around" class="${around}">${
+    renderToStaticMarkup(<RichText fields={fields} fieldPath={`primary.${profile}`} className="mt-4" />)}</div></section></div></div>`
+  return document.getElementById("around")!
+}
+
+let withFile: Rule[]
+let without: Rule[]
+beforeAll(async () => {
+  const { styleSource } = adaptPaste({ type: "trips", body: "<section></section>" })
+  ;[withFile, without] = [await compile(styleSource), await compile("")]
+}, 60_000)
+
+it.each(["text-sm", "text-lg"])("a long text has the size and the line height of %s around it (modals 5)", size => {
+  const host = draw("full", size, false)
+  const lines = [...host.querySelectorAll("p")]
+  const [now, before] = [cascade(withFile), cascade(without)]
+  expect(now.written(host, "font-size")).toBe(`var(--${size})`)
+  for (const prop of ["font-size", "line-height"]) {
+    expect(lines.map(line => now.written(line, prop))).toEqual(lines.map(() => now.written(host, prop)))
+    expect(before.written(lines[0]!, prop)).not.toBe(now.written(host, prop))
+  }
+  // A heading that the site owner types stays larger than the text.
+  expect(now.written(host.querySelector("h3")!, "font-size")).toMatch(/em$/)
+})
+
+describe("a long text has the colour of the pasted HTML around it", () => {
+  const gray = "oklch(21% .034 264.665)"
+  describe.each([["dark text", "text-gray-900", gray, gray], ["light text", "text-white bg-black", "#fff", "#fff"],
+    ["no colour", "", "oklch(14.5% 0 0)", "oklch(98.5% 0 0)"]])("%s", (_name, around, light, dark) => {
+    it.each([["basic", false], ["basic", true], ["full", false], ["full", true]] as const)("%s, dark site: %s", (profile, isDark) => {
+      const host = draw(profile, around, isDark)
+      const { color } = cascade(withFile)
+      expect(color(host)).toBe(isDark ? dark : light)
+      const parts = [...host.querySelectorAll("p, h1, h2, h3, h4, strong, li")]
+      expect(new Set(parts.map(({ tagName }) => tagName.replace(/\d/, "")))).toEqual(new Set(["P", "STRONG", "LI", ...(profile === "full" ? ["H"] : [])]))
+      expect(new Set(parts.map(part => color(part)))).toEqual(new Set([color(host)]))
+      expect(color(host.querySelector("li")!, "::marker")).toBe(color(host))
+      // Without the rule, the text style of FormulaCMS decides: the same HTML has other colours.
+      const own = cascade(without)
+      for (const part of parts.filter(({ tagName }) => tagName === "P")) expect(own.color(part)).not.toBe(color(host))
+      expect(own.color(host.querySelector("li")!, "::marker")).not.toBe(color(host))
+    })
+  })
+
+  // The starter does not ship lib/design-system/color.ts. All the colours here are neutral, so one number is enough.
+  /** The light of a neutral colour, from 0 to 1. */
+  function light(value: string) {
+    const [, percent] = /^oklch\((\S+)% 0 (?:0|none)\)$/.exec(value) ?? []
+    if (percent) return (Number(percent) / 100) ** 3
+    if (value === "#fff" || value === "#000") return value === "#fff" ? 1 : 0
+    throw new Error(`not a neutral colour: ${value}`)
+  }
+  /** Black that covers `under` in part, as a browser mixes it: in the written values, not in the light. */
+  function onTop(value: string, under: string) {
+    const digits = /^#(?:000(.)|000000(..))$/.exec(value)
+    if (!digits) return light(value)
+    const [was, alpha] = [light(under), Number.parseInt(digits[2] ?? digits[1]!.repeat(2), 16) / 255]
+    const written = (was <= 0.0031308 ? was * 12.92 : 1.055 * was ** (1 / 2.4) - 0.055) * (1 - alpha)
+    return written <= 0.04045 ? written / 12.92 : ((written + 0.055) / 1.055) ** 2.4
+  }
+  const contrast = (letters: string, background: number) => {
+    const [dark, bright] = [light(letters), background].sort((a, b) => a - b)
+    return (bright! + 0.05) / (dark! + 0.05)
+  }
+  // The page itself: --background in app/globals.css.
+  const page = { light: "oklch(100% 0 0)", dark: "oklch(14.5% 0 0)" }
+  it.each([["a white card", "bg-white text-gray-900", "#fff"], ["a dark card", "bg-black text-white", "#000"], ["no card", "", undefined]] as const)(
+    "a code sample keeps its letters and can be read on %s, in light and dark", (_name, around, card) => {
+      for (const site of ["light", "dark"] as const) {
+        const host = draw("full", around, site === "dark")
+        const pre = host.querySelector("pre")!
+        const [now, before] = [cascade(withFile), cascade(without)]
+        const letters = now.color(pre.querySelector("code")!)
+        expect([now.color(pre), letters]).toEqual([before.color(pre), before.color(pre.querySelector("code")!)])
+        expect(contrast(letters, onTop(now.background(pre), card ?? page[site]))).toBeGreaterThanOrEqual(4.5)
+        // Neutral-200 on neutral-800, then neutral-300 on black that covers four fifths.
+        expect([letters, now.background(pre)]).toEqual(site === "light" ? ["oklch(92.2% 0 none)", "oklch(26.9% 0 none)"] : ["oklch(87% 0 none)", "#000c"])
+        expect(now.background(host)).toBe(card ?? "transparent")
+      }
+    })
+
+  it("half black, the background of the text style itself, cannot be read on a white card", () => {
+    const pre = draw("full", "bg-white text-gray-900", true).querySelector("pre")!
+    const { color, background } = cascade(without)
+    expect(contrast(color(pre), onTop(background(pre), "#fff"))).toBeCloseTo(2.74, 1)
+  })
+})

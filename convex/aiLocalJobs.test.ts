@@ -1,7 +1,8 @@
 
+import { asFixtureOffer, fixtureAsBlock, fixtureFormType, fixtureOfferType, fixtureProseType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
-  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal())
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
 })
 // @vitest-environment node
 /// <reference types="vite/client" />
@@ -67,12 +68,12 @@ const writeInput = (count = 2) => ({
   locale: "en" as const,
   meta: { title: "A service", slug: "service" },
   rows: Array.from({ length: count }, (_, index) => ({
-    blockType: "hero",
+    blockType: fixtureOfferType,
     purpose: `Section ${index + 1}`,
   })),
 })
 // Owner-only button labels are never emitted by the local AI runner.
-const GOOD_TEXT = "[primary.eyebrow]\nNews\n[/primary.eyebrow]\n[primary.description]\nA clear description\n[/primary.description]"
+const GOOD_TEXT = "[primary.text]\nA clear description\n[/primary.text]"
 
 type App = ReturnType<typeof convexTest>
 type Owner = ReturnType<App["withIdentity"]>
@@ -94,7 +95,7 @@ async function setup(
       configurationVersion: 1,
       enabledModules: [
         "ai",
-        // The contact form's module and its requirements.
+        // The Forms module and its requirements.
         ...(opts.form ? ["email", "inbox", "form"] : []),
         ...(opts.multilingual ? ["multilingual"] : []),
       ].map((moduleId) => ({ moduleId, configVersion: 1 })),
@@ -335,7 +336,7 @@ describe("the local tool marker", () => {
     const set = (assistant: "writing" | "pageCreator" | "translation", on: boolean) =>
       owner.mutation(api.cms.aiSettings.setAssistantLocalTool, { assistant, on })
     const field = {
-      blockType: "hero",
+      blockType: fixtureOfferType,
       fieldLabel: "Title",
       locale: "en",
       brief: "Describe our service",
@@ -437,13 +438,30 @@ describe("the runner", () => {
     expect(await rows(t, "aiAuditLog")).toEqual([])
   })
 
+  test("a write job sends the site facts of its Start, a translation has none", async () => {
+    const { t, owner } = await setup({ multilingual: true })
+    const { id, secret } = await startLocal(owner, { count: 1 })
+    await t.run(async (ctx) => {
+      const settings = (await ctx.db.query("siteSettings").first())!
+      await ctx.db.patch("siteSettings", settings._id, { siteName: "Renamed" })
+    })
+    const c = await claimed(t, id, secret)
+    expect(c.prompt).toMatch(/^<site>\nSite name: Jobs\n<\/site>\n\n/)
+    expect(c.instructions).toContain("<site> in the request says for which site you write.")
+    await save(t, id, secret, c)
+    await owner.mutation(api.cms.aiJobs.dismissPageJob, { jobId: id })
+    const translation = await startLocalTranslation(t, owner)
+    expect((await job(t, translation.id))!.siteFacts).toBeUndefined()
+    expect((await claimed(t, translation.id, translation.secret)).prompt).not.toContain("<site>")
+  })
+
   test("a write job claims one unit at a time with the finished prompt", async () => {
     const { t, owner } = await setup()
     const { id, secret } = await startLocal(owner, { count: 2 })
     const first = await claimed(t, id, secret)
     expect(first).toMatchObject({
       jobKind: "write",
-      blockType: "hero",
+      blockType: fixtureOfferType,
       localRoute: ROUTE,
     })
     expect(first.prompt).toContain("Explain the service")
@@ -466,7 +484,7 @@ describe("the runner", () => {
     expect(j.state).toBe("done")
     expect(j.brief).toBeUndefined()
     const outputs = (await units(t, id)).map((u) => u.output as { type: string })
-    expect(outputs.map((o) => o.type)).toEqual(["hero", "hero"])
+    expect(outputs.map((o) => o.type)).toEqual([fixtureOfferType, fixtureOfferType])
     expect(JSON.stringify(outputs[0])).toContain("A clear description")
     // The job card and result work for an owner with no API key.
     const progress = await owner.query(api.cms.aiJobs.pageJobProgress, {})
@@ -1176,7 +1194,7 @@ test("frozen local Resume route read is owner/kind guarded and leaves the lease 
 })
 
 describe("Page creator P2 local repair", () => {
-  test.each(["", "[primary.description] [/primary.description]"])("repairs %j through localSaveUnit once, then saves the remaining gaps", async (text) => {
+  test.each(["", "[primary.text] [/primary.text]"])("repairs %j through localSaveUnit once, then saves the remaining gaps", async (text) => {
     const { t, owner } = await setup()
     const { id, secret } = await startLocal(owner, { count: 1 })
     const first = await claimed(t, id, secret)
@@ -1189,7 +1207,7 @@ describe("Page creator P2 local repair", () => {
     expect(await save(t, id, secret, first, GOOD_TEXT)).toEqual({ kind: "refused" })
     const second = await claimed(t, id, secret)
     expect(second.claimToken).not.toBe(first.claimToken)
-    expect(second.prompt).toContain("primary.description")
+    expect(second.prompt).toContain("primary.text")
     await save(t, id, secret, second, text)
     expect((await units(t, id))[0]).toMatchObject({ state: "saved", repair: { attempt: 1 } })
     expect((await units(t, id))[0]!.repair!.gaps.length).toBeGreaterThan(0)
@@ -1213,13 +1231,13 @@ describe("Page creator P2 local repair", () => {
     const { t, owner } = await setup()
     const { installedBlockDefs } = await import("./lib/blocks")
     const { group, link, richText } = await import("./lib/blocks/primitives")
-    const previous = installedBlockDefs["rich-text"]
-    Reflect.set(installedBlockDefs, "rich-text", { ...previous, primary: group({ body: richText({ contract: "inline" }), destination: link() }) })
+    const previous = installedBlockDefs[fixtureProseType]
+    Reflect.set(installedBlockDefs, fixtureProseType, { ...previous, primary: group({ body: richText({ contract: "inline" }), destination: link() }) })
     const r = await runner()
     try {
-      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), rows: [{ blockType: "rich-text", purpose: "Body" }] }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toThrow("AI_JOB_INPUT_INVALID")
+      await expect(owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, { input: { ...writeInput(1), rows: [{ blockType: fixtureProseType, purpose: "Body" }] }, localRoute: ROUTE, runnerSecretHash: r.hash })).rejects.toThrow("AI_JOB_INPUT_INVALID")
     } finally {
-      Reflect.set(installedBlockDefs, "rich-text", previous)
+      Reflect.set(installedBlockDefs, fixtureProseType, previous)
     }
     expect(await t.run((ctx) => ctx.db.query("aiJobs").collect())).toEqual([])
     expect(await t.run((ctx) => ctx.db.query("pages").collect())).toEqual([])
@@ -1324,7 +1342,7 @@ describe("output contract compatibility through local Resume", () => {
     expect((await job(t, id))!.outputContract).toBe("page-creator")
     const c = await claimed(t, id, next.secret)
     expect(c.profile).toBe("page-creation")
-    expect(c.prompt).toContain("[primary.description]")
+    expect(c.prompt).toContain("[primary.text]")
     expect(await claim(t, id, secret)).toEqual({ kind: "refused" })
     const result = await save(t, id, next.secret, c, "[description]Old output[/description]\n[buttons]\n- Read more\n[/buttons]")
     expect(result).toEqual({ kind: "saved" })
@@ -1334,8 +1352,7 @@ describe("output contract compatibility through local Resume", () => {
   test.each([false, true].flatMap((marked) => ["accept", "dismiss"].map((action) => ({ marked, action }))))("2026-11-28: marked draft with incomplete CTA $action, mark=$marked", async ({ marked, action }) => {
     const { assemblePageCreatorBlock } = await import("./lib/agents/contentWriterContract")
     // Seed legacy output without using today's stricter complete-output assembler.
-    const oldOutput = assemblePageCreatorBlock("hero", "[primary.description]Old copy[/primary.description]").block
-    if (oldOutput.type !== "hero") throw new Error("Wrong fixture type")
+    const oldOutput = asFixtureOffer(assemblePageCreatorBlock(fixtureOfferType, "[primary.text]Old copy[/primary.text]").block)
     const { t, owner } = await setup()
     const { id } = await startLocal(owner, { count: 1 })
     // Seed a pre-upgrade saved row: the current parser already refuses old tags.
@@ -1344,7 +1361,7 @@ describe("output contract compatibility through local Resume", () => {
       await ctx.db.patch("aiJobs", id, { outputContract: marked ? "page-creator" : undefined, state: "done" })
       await ctx.db.patch("aiJobUnits", row._id, {
         state: "saved",
-        output: { ...oldOutput, items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] },
+        output: fixtureAsBlock({ ...oldOutput, items: [{ label: "Read more", link: { type: "none" as const }, withIcon: false, enabled: true }] }),
       })
     })
     const before = await owner.query(api.cms.pages.getForEdit, { id: (await job(t, id))!.pageId })
@@ -1648,7 +1665,7 @@ describe("switching AI off in the module commit ends local jobs at once", () => 
     expect((await units(t, second)).every((unit) => unit.state === "waiting" && unit.claimToken === undefined)).toBe(true)
   })
 
-  test.each(["en", "fr"] as const)("owner-only labels stay blank through Hero/Contact Form job resume and completion in %s", async (locale) => {
+  test.each(["en", "fr"] as const)("owner-only labels stay blank through the resume of a job with a Forms section and completion in %s", async (locale) => {
     const { fullSentinelOutput } = await import("./lib/agents/contentWriterContract")
     const { installedBlockValidator } = await import("./lib/blocks")
     const { validate } = await import("convex-helpers/validators")
@@ -1656,32 +1673,32 @@ describe("switching AI off in the module commit ends local jobs at once", () => 
     const initial = await runner()
     const id = await owner.mutation(api.cms.aiLocalJobs.startLocalPageJob, {
       input: { ...writeInput(), locale, rows: [
-        { blockType: "hero", purpose: "Introduction" },
-        { blockType: "contact-form", purpose: "Contact" },
+        { blockType: fixtureOfferType, purpose: "Introduction" },
+        { blockType: fixtureFormType, purpose: "Contact" },
       ] },
       localRoute: CODEX_ROUTE, runnerSecretHash: initial.hash,
     })
-    const hero = await claimed(t, id, initial.secret)
-    expect(hero.blockType).toBe("hero")
-    expect(hero.instructions).not.toMatch(/\[(?:items\[\]\.label|primary\.eyebrowLinkLabel)\]/)
+    const offer = await claimed(t, id, initial.secret)
+    expect(offer.blockType).toBe(fixtureOfferType)
+    expect(offer.instructions).not.toMatch(/\[(?:items\[\]\.label|primary\.linkLabel)\]/)
     expect(await claim(t, id, initial.secret)).toEqual({ kind: "wait" })
-    expect(await save(t, id, initial.secret, hero, fullSentinelOutput("hero"))).toEqual({ kind: "saved" })
-    const savedHero = (await units(t, id))[0]!.output
+    expect(await save(t, id, initial.secret, offer, fullSentinelOutput(fixtureOfferType))).toEqual({ kind: "saved" })
+    const savedOffer = (await units(t, id))[0]!.output
     await claimed(t, id, initial.secret)
     await quickOffOn(owner)
     expect((await job(t, id))!.state).toBe("canceled")
     const again = await runner()
     await owner.mutation(api.cms.aiLocalJobs.resumeLocalPageJob, { jobId: id, kind: "write", runnerSecretHash: again.hash })
-    expect((await units(t, id))[0]).toMatchObject({ state: "saved", reused: true, output: savedHero })
+    expect((await units(t, id))[0]).toMatchObject({ state: "saved", reused: true, output: savedOffer })
     const contact = await claimed(t, id, again.secret)
-    expect(contact.blockType).toBe("contact-form")
-    expect(contact.instructions).not.toContain("[primary.submitLabel]")
-    expect(await save(t, id, again.secret, contact, fullSentinelOutput("contact-form"))).toEqual({ kind: "saved" })
+    expect(contact.blockType).toBe(fixtureFormType)
+    expect(contact.instructions).not.toContain("[primary.actionLabel]")
+    expect(await save(t, id, again.secret, contact, fullSentinelOutput(fixtureFormType))).toEqual({ kind: "saved" })
     expect((await job(t, id))!.state).toBe("done")
     const outputs = (await units(t, id)).map(unit => unit.output)
     for (const output of outputs) expect(validate(installedBlockValidator, output)).toBe(true)
-    expect(outputs[0]).toMatchObject({ type: "hero", items: [], primary: { eyebrowLinkLabel: "" } })
-    expect(outputs[1]).toMatchObject({ type: "contact-form", primary: { submitLabel: "" } })
+    expect(outputs[0]).toMatchObject({ type: fixtureOfferType, items: [], primary: { linkLabel: "" } })
+    expect(outputs[1]).toMatchObject({ type: fixtureFormType, primary: { actionLabel: "" } })
     expect(await rows(t, "aiSpendingAttempts")).toEqual([])
     expect(fake.generate).not.toHaveBeenCalled()
   })
@@ -1706,15 +1723,15 @@ describe("switching AI off in the module commit ends local jobs at once", () => 
 describe("a block type edited deeper than the writer's list levels", () => {
   const deepen = async <T>(run: () => Promise<T>): Promise<T> => {
     const blocks = await import("@/convex/lib/blocks")
-    const previous = [blocks.installedBlockDefs.hero, blocks.blockDefs.hero] as const
+    const previous = [blocks.installedBlockDefs[fixtureOfferType], blocks.blockDefs[fixtureOfferType]] as const
     const { group, list, text } = blocks
     const deep = group({ title: text(), sections: list(group({ title: text(), groups: list(group({ title: text(),
       links: list(group({ label: text() }), { min: 1, max: 8 }) }), { min: 1, max: 4 }) }), { min: 1, max: 4 }) })
-    Reflect.set(blocks.installedBlockDefs, "hero", { ...previous[0], primary: deep })
-    Reflect.set(blocks.blockDefs, "hero", { ...previous[1], primary: deep })
+    Reflect.set(blocks.installedBlockDefs, fixtureOfferType, { ...previous[0], primary: deep })
+    Reflect.set(blocks.blockDefs, fixtureOfferType, { ...previous[1], primary: deep })
     try { return await run() } finally {
-      Reflect.set(blocks.installedBlockDefs, "hero", previous[0])
-      Reflect.set(blocks.blockDefs, "hero", previous[1])
+      Reflect.set(blocks.installedBlockDefs, fixtureOfferType, previous[0])
+      Reflect.set(blocks.blockDefs, fixtureOfferType, previous[1])
     }
   }
 

@@ -1,18 +1,23 @@
-import type { HeadingWarning } from "./admission-feedback"
 import { blockPaths, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
-import { MODULE_BLOCK_TYPES, readListSource } from "../../site/list-source"
+import { readListSource } from "../../site/list-source"
 import { readPlace } from "../../place"
 import {
   withBlockWrite,
   recordBlockFile,
   writeBlockFileAtomically,
   assertBlockWritesReady,
+  BlockArchiveNotTakenError,
+  withConfirmedBlockWrite,
 } from "./write-lock"
-import { resolveFieldContract } from "../../../convex/lib/richtext/contracts"
+export { BlockArchiveNotTakenError }
+import { readBlockModelSourceRevision } from "./model-source-revision"
+import { isHeadingLevel, resolveFieldContract } from "../../../convex/lib/richtext/contracts"
 import type { RichTextContractConfig } from "../../../convex/lib/richtext/contracts"
 import { visitProseMirrorNodes } from "../links"
 import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { validateStrict } from "../../../convex/lib/richtext/strict"
+import { atTitleLevel, storedTitleLevel } from "../../../convex/lib/richtext/shape"
+import { localizedSamplePath } from "@/convex/lib/blocks/sample"
 import { readFile, stat, unlink } from "node:fs/promises"
 import { validate } from "convex-helpers/validators"
 import * as LucideIcons from "lucide-react"
@@ -37,9 +42,10 @@ import {
   type CanonicalizedClass,
 } from "./canonicalize"
 import { blockTypeToCurrentAdmissionSpec, blockTypeToCurrentSpecs } from "./despec"
-import { fromCodeCannotAdapt, fromCodeRendererFailure } from "./renderer-expression-rule"
+import { aiRendererResult, fromCodeCannotAdapt, fromCodeRendererFailure } from "./renderer-expression-rule"
 import { isPageType, type PageType } from "@/convex/lib/pages/types"
 import {
+  archivedBlockTypes,
   BLOCK_STYLES_PATH,
   manifestToRegistrations,
   readManifest,
@@ -56,6 +62,7 @@ import {
 } from "@/lib/blocks/thumbnails"
 import {
   blockReleaseFilePaths,
+  CODE_NAME_LIMIT,
   fromCamel,
   rendererComponentName,
   toCamel,
@@ -83,6 +90,7 @@ import {
   BlockAdmissionError,
   assertFieldHasNoAs,
   existingAdmissionExemptions,
+  readAt,
 } from "./factory-policy"
 import {
   normalizeRequiredFieldGuards,
@@ -99,7 +107,6 @@ import { isButtonDefinition } from "./field-coverage"
 type JsonRecord = Record<string, unknown>
 
 export type PersistedBlock = {
-  headingWarnings?: HeadingWarning[]
   type: string
   label: string
   files: string[]
@@ -147,6 +154,8 @@ export type BlockPersistencePreview = {
   type: string
   label: string
   rendererBody: string | null
+  /** The body as Save writes it: tidied, and with the guards that Save removes gone. */
+  savedBody?: string
   files: BlockPersistencePreviewFile[]
   conflicts: string[]
   unrenderedFields: string[]
@@ -326,36 +335,42 @@ function assertRendererBodyIsSafe(
   }
 }
 
+/** Which rules the body of a pasted section must keep up to the write: those of the converter, or those for
+ * the code of an AI answer. Server-set only, never client input. */
+export type BodyRules = "converter" | "ai"
+
 // From code output is refused with the converter's own sentence; the
 // technical reason stays in the error cause.
 function assertFromCodeRendererBody(
   body: string | undefined,
-  spec: BlockSpec
+  spec: BlockSpec,
+  rules: BodyRules
 ): asserts body is string {
   const failure =
     body === undefined
       ? "the body is missing"
-      : fromCodeRendererFailure(body, spec.primary.fields)
+      : rules === "ai"
+        ? aiRendererResult(body, spec.primary.fields).refused.map(({ code, what }) => `${code}: ${what}`).join("; ")
+        : fromCodeRendererFailure(body, spec.primary.fields)
   if (failure) throw new Error(fromCodeCannotAdapt, { cause: failure })
+}
+
+/** The body as it stands in the renderer file, without the indent of the scaffold. */
+function bodyInRenderer(rendererSource: string): string | undefined {
+  const open = "\n  const content = (\n"
+  const close = "\n  )\n  return ctx.previewKitBlock ? ctx.previewKitBlock(content) : content\n}\n"
+  const from = rendererSource.indexOf(open)
+  const to = rendererSource.lastIndexOf(close)
+  if (from < 0 || to < from + open.length || rendererSource.indexOf(open, from + 1) >= 0) return
+  const lines = rendererSource.slice(from + open.length, to).split("\n")
+  if (lines.some((line) => line && !line.startsWith("    "))) return
+  return lines.map((line) => line.slice(4)).join("\n")
 }
 
 // Scaffolding wraps the checked body and indents it; field coverage may
 // rewrite guards. Neither may change a From code body before the write.
 function assertFromCodeBodyKept(rendererSource: string, body: string): void {
-  const open = "\n  const content = (\n"
-  const close = "\n  )\n  return ctx.previewKitBlock ? ctx.previewKitBlock(content) : content\n}\n"
-  const from = rendererSource.indexOf(open)
-  const to = rendererSource.lastIndexOf(close)
-  const kept =
-    from >= 0 &&
-    to >= from + open.length &&
-    rendererSource.indexOf(open, from + 1) < 0 &&
-    rendererSource
-      .slice(from + open.length, to)
-      .split("\n")
-      .map((line) => (!line || line.startsWith("    ") ? line.slice(4) : "\0"))
-      .join("\n") === body
-  if (!kept) {
+  if (bodyInRenderer(rendererSource) !== body) {
     throw new Error(fromCodeCannotAdapt, {
       cause: "the From code body changed after its check",
     })
@@ -563,6 +578,44 @@ function relationPageTypes(
   return pageTypes as [PageType, ...PageType[]]
 }
 
+/** The opt-in to a placeholder is the choice of our code, never of a model: a
+ * new icon has it, and an icon that is in the `stored` block keeps what it has
+ * there. The icon of a button list has none, because Buttons draws nothing
+ * for an empty icon. */
+function withIconOptIns<F extends FieldSpec>(field: F, stored?: FieldSpec, inButton?: boolean): F
+function withIconOptIns(field: FieldSpec, stored?: FieldSpec, inButton = false): FieldSpec {
+  if (field.kind === "icon") {
+    const shows = !inButton && (stored?.kind !== "icon" || stored.config?.showsPlaceholder)
+    return { kind: "icon", ...(field.optional && { optional: true }), ...(shows && { config: { showsPlaceholder: true } }) }
+  }
+  if (field.kind === "group") {
+    const before = stored?.kind === "group" ? stored.fields : {}
+    return { ...field, fields: Object.fromEntries(Object.entries(field.fields)
+      .map(([name, child]) => [name, withIconOptIns(child, before[name], inButton)])) }
+  }
+  if (field.kind !== "list") return field
+  return { ...field, item: withIconOptIns(field.item, stored?.kind === "list" ? stored.item : undefined,
+    isButtonDefinition(specToPrimitive(field))) }
+}
+
+type BlockFields = Pick<BlockSpec, "primary" | "items">
+function withBlockIconOptIns<S extends BlockFields>(spec: S, stored?: BlockFields): S {
+  const rows = (from?: BlockFields) => from?.items && { kind: "list" as const, item: from.items.item }
+  const items = rows(spec)
+  return { ...spec, primary: withIconOptIns(spec.primary, stored?.primary),
+    ...(spec.items && items ? { items: { ...spec.items, item: withIconOptIns(items, rows(stored)).item } } : {}) }
+}
+
+/** The comparison with the paste tells which links had no name, never a model or an update.
+ * A mark follows the place of a sample row, not the row: it concerns example content only, and publishing refuses an empty name. */
+function withStoredUnnamedLinks(spec: BlockSpec, stored?: BlockSpec): BlockSpec {
+  if (!spec.coverage) return spec
+  return { ...spec, coverage: spec.coverage.map(({ path, status, reason }) => {
+    const unnamed = stored?.coverage?.find((row) => row.path === path)?.unnamed
+    return { path, status, reason, ...(unnamed && { unnamed }) }
+  }) }
+}
+
 function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
   if (!isRecord(rawInput)) fail(`${path} must be an object`)
   assertFieldHasNoAs(rawInput, path, "parser")
@@ -627,6 +680,9 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           !["blockTitle", "itemTitle"].includes(String(raw.config.heading.role))
         )
           throw new BlockAdmissionError("title-contract", `Invalid BlockSpec: ${path}.config.heading.role is invalid`, "title-role")
+        const { level } = raw.config.heading
+        if (level !== undefined && !isHeadingLevel(level))
+          throw new BlockAdmissionError("title-contract", `Invalid BlockSpec: ${path}.config.heading.level must be a whole number from 1 to 6`, "title-level")
         if (
           raw.config.heading.parent !== undefined &&
           typeof raw.config.heading.parent !== "string"
@@ -637,23 +693,19 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           ...(typeof raw.config.heading.parent === "string"
             ? { parent: raw.config.heading.parent }
             : {}),
+          ...(level !== undefined ? { level } : {}),
         }
-      }
-      if (raw.config.headingFloor !== undefined) {
-        if (
-          !isRecord(raw.config.headingFloor) ||
-          typeof raw.config.headingFloor.parent !== "string"
-        )
-          throw new BlockAdmissionError("heading-floor-parent", `Invalid BlockSpec: ${path}.config.headingFloor.parent is required`, "parent-missing")
-        config.headingFloor = { parent: raw.config.headingFloor.parent }
       }
       config.placeholder = optString(raw.config, "placeholder")
       resolveFieldContract(config)
       return { kind, ...optionalFlag(raw), config }
     }
     case "image":
-    case "icon":
       return { kind, ...optionalFlag(raw) }
+    case "icon": {
+      const shows = isRecord(raw.config) && optBoolean(raw.config, "showsPlaceholder") === true
+      return { kind, ...optionalFlag(raw), ...(shows ? { config: { showsPlaceholder: true } } : {}) }
+    }
     case "link": {
       const config = isRecord(raw.config)
         ? { pairsWith: optString(raw.config, "pairsWith") }
@@ -983,10 +1035,15 @@ function settleProposedDoc(field: Extract<FieldSpec, { kind: "richText" }>, valu
     return value // Leave malformed JSON to strict validation.
   }
   if (!isRecord(doc) || doc.type !== "doc") return value
+  const { contract, headingDefaultLevel } = resolveFieldContract(field.config)
   let removedImage = false
   visitProseMirrorNodes(doc, (node) => {
+    // A sample title is new: it starts at the level of its own field.
+    if (contract === "title" && node.type === "heading") node.attrs = { level: headingDefaultLevel }
     if (Array.isArray(node.marks)) {
-      const marks = node.marks.filter(mark => !isRecord(mark) || mark.type !== "link")
+      // A link in a text stays, without an address: the page editor sets it. A title holds no link.
+      const marks = node.marks.flatMap(mark => !isRecord(mark) || mark.type !== "link" ? [mark]
+        : contract === "title" ? [] : [{ type: "link", attrs: { href: "" } }])
       if (marks.length) node.marks = marks
       else delete node.marks
     }
@@ -1001,6 +1058,64 @@ function settleProposedDoc(field: Extract<FieldSpec, { kind: "richText" }>, valu
   return removedImage && isRichTextEmpty(clean)
     ? synthesizedPreviewValue(field, "copy", 0) as string
     : clean
+}
+
+/** The localized sample with each of its rich-text values settled in place. */
+function settleLocalizedSample(
+  spec: BlockSpec,
+  settle: (field: Extract<FieldSpec, { kind: "richText" }>, value: string, language: string, key: string) => string
+) {
+  for (const [language, copy] of Object.entries(spec.localizedSample ?? {})) {
+    for (const [key, value] of Object.entries(copy)) {
+      const [root, ...path] = localizedSamplePath(key).filter((part) => !/^\d+$/.test(part))
+      const field = fieldSpecAtAccess(spec, { root: root === "items" ? "item" : "primary", path })
+      if (field?.kind === "richText") copy[key] = settle(field, value, language, key)
+    }
+  }
+  return spec.localizedSample
+}
+
+/** An update never sets the level of a sample title, whatever the answer says:
+ * a title that the stored sample has keeps its level, in each language, and a
+ * new one starts at the level of its field. */
+function withStoredTitleLevels(
+  spec: BlockSpec,
+  stored: Pick<BlockSpec, "preview" | "localizedSample">
+): BlockSpec {
+  const settleTitle = (field: Extract<FieldSpec, { kind: "richText" }>, value: string, before: unknown) => {
+    const { contract, headingDefaultLevel } = resolveFieldContract(field.config)
+    return contract === "title"
+      ? atTitleLevel(value, storedTitleLevel(before, headingDefaultLevel))
+      : value
+  }
+  const settle = (field: FieldSpec, value: unknown, before: unknown): unknown => {
+    if (field.kind === "richText" && typeof value === "string")
+      return settleTitle(field, value, before)
+    if (field.kind === "list" && Array.isArray(value))
+      return value.map((row, index) => settle(field.item, row, Array.isArray(before) ? before[index] : undefined))
+    if (field.kind === "group" && isRecord(value))
+      return Object.fromEntries(Object.entries(value).map(([name, child]) => {
+        const childField = field.fields[name]
+        return [name, childField ? settle(childField, child, isRecord(before) ? before[name] : undefined) : child]
+      }))
+    return value
+  }
+  const sample = resolveBlockSpecPreview(spec)
+  const localizedSample = structuredClone(spec.localizedSample)
+  // `heading` and `primary.heading` name one field: both sides use its path.
+  const pathOf = (key: string) => localizedSamplePath(key).join(".")
+  const storedCopy = (language: string) => Object.fromEntries(
+    Object.entries(stored.localizedSample?.[language] ?? {}).map(([key, value]) => [pathOf(key), value]))
+  settleLocalizedSample({ ...spec, localizedSample }, (field, value, language, key) =>
+    settleTitle(field, value, storedCopy(language)[pathOf(key)] ?? readAt(stored.preview, pathOf(key))))
+  return {
+    ...spec,
+    preview: {
+      primary: settle(spec.primary, sample.primary, stored.preview?.primary),
+      ...(spec.items && { items: settle({ kind: "list", item: spec.items.item }, sample.items, stored.preview?.items) }),
+    },
+    ...(localizedSample && { localizedSample }),
+  }
 }
 
 // The model supplies sample copy and styling. Only the page editor can
@@ -1084,16 +1199,16 @@ export function assertNewPairedLinkCoverage(
   }
 }
 
-function validateBlockSpec(raw: unknown, proposal = false, creation = proposal): BlockSpec {
+function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, stored?: BlockSpec): BlockSpec {
   if (!isRecord(raw)) fail("root must be an object")
   if (raw.renamedFrom !== undefined) fail("renamedFrom is reserved; field renames are not supported")
 
   const type = reqString(raw, "type")
   if (!KEBAB.test(type)) fail("type must be kebab-case")
+  if (creation && toCamel(type).length > CODE_NAME_LIMIT)
+    failBlock(`code name must be ${CODE_NAME_LIMIT} characters or less`)
   const label = reqString(raw, "label")
   const description = reqString(raw, "description")
-  if (raw.opensPage !== undefined && typeof raw.opensPage !== "boolean")
-    fail("opensPage must be a boolean")
 
   const icon = reqString(raw, "icon")
   if (!ICON.test(icon)) fail("icon must be a lucide-react PascalCase export")
@@ -1112,7 +1227,7 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal):
     )
   }
 
-  const primary = validateFieldSpec(raw.primary, "primary")
+  let primary = validateFieldSpec(raw.primary, "primary")
   if (primary.kind !== "group") fail("primary must be a group field")
 
   let items: BlockSpec["items"]
@@ -1124,6 +1239,8 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal):
       max: optNumber(raw.items, "max"),
     }
   }
+
+  if (creation || stored) ({ primary, items } = withBlockIconOptIns({ primary, items }, stored))
 
   if (proposal && isRecord(raw.preview)) {
     if (hasOwn(raw.preview, "primary"))
@@ -1154,9 +1271,6 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal):
     description,
     icon,
     group,
-    ...(raw.opensPage !== undefined
-      ? { opensPage: raw.opensPage as boolean }
-      : {}),
     primary,
     items,
     preview:
@@ -1177,19 +1291,10 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal):
   }
   // A new block's own rows are judged before dead rows are pruned.
   if (creation) assertNewPairedLinkCoverage(declared)
-  const parsed = withLiveFacts(declared)
+  const parsed = withLiveFacts(withStoredUnnamedLinks(declared, stored))
   // Localized copy overrides the preview when the page editor inserts a sample.
-  if (proposal && parsed.localizedSample) {
-    for (const copy of Object.values(parsed.localizedSample)) {
-      for (const [key, value] of Object.entries(copy)) {
-        const path = key.replace(/\[\d+\]/g, "").split(".")
-        const root = /[.[]/.test(key) ? path.shift() : "primary"
-        const field = fieldSpecAtAccess(parsed, { root: root === "items" ? "item" : "primary", path })
-        if (field?.kind === "richText") copy[key] = settleProposedDoc(field, value)
-      }
-    }
-    raw.localizedSample = parsed.localizedSample
-  }
+  if (proposal && parsed.localizedSample)
+    raw.localizedSample = settleLocalizedSample(parsed, (field, value) => settleProposedDoc(field, value))
   // Settle icons (S7) and plain-text rich text before strict preview checks.
   const spec = settleBlockSpecPreview(parsed)
   assertBlockSpecPreview(spec)
@@ -1213,13 +1318,14 @@ function inferBlockGroup({
 }
 
 /** `newBlock` marks the creation parse of a new Block Type; ordinary
- * updates leave it out and are not judged again. */
+ * updates leave it out and are not judged again. An update hands over the
+ * `stored` block, which tells what each of its icons does while it is empty. */
 export function parseBlockSpecJson(
   specJson: string,
-  { newBlock = false }: { newBlock?: boolean } = {}
+  { newBlock = false, stored }: { newBlock?: boolean; stored?: BlockSpec } = {}
 ): BlockSpec {
   try {
-    return validateBlockSpec(JSON.parse(specJson), false, newBlock)
+    return validateBlockSpec(JSON.parse(specJson), false, newBlock, stored)
   } catch (error) {
     if (error instanceof SyntaxError) {
       fail("JSON could not be parsed")
@@ -1593,7 +1699,7 @@ function specToManifestEntry(
  *  is no longer 24rem and the rewrite must stand down rather than resize the
  *  design behind the author's back. A globals.css we cannot read is treated the
  *  same way: decline, don't guess. */
-async function siteSpacingRemStep(root: string): Promise<number | null> {
+export async function siteSpacingRemStep(root: string): Promise<number | null> {
   try {
     return spacingRemStepFromCss(
       await readFile(rootFile(root, "app/globals.css"), "utf8")
@@ -1603,18 +1709,13 @@ async function siteSpacingRemStep(root: string): Promise<number | null> {
   }
 }
 
-/** The empty style file a new block gets, or null for a module block (it has none). */
-function newBlockStylePath(type: string, root: string): string | null {
-  return MODULE_BLOCK_TYPES.includes(type) ? null : blockPaths(type, root).style
-}
-
 export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot()): string[] {
   const scaffold = scaffoldBlock(spec, { root })
-  const stylePath = newBlockStylePath(spec.type, root)
+  const { style: stylePath } = blockPaths(spec.type, root)
   return [
     scaffold.descriptorPath,
     scaffold.rendererPath,
-    ...(stylePath ? [stylePath] : []),
+    stylePath,
     readListSource(root).blocks,
     INDEX_PATH,
     BLOCK_STYLES_PATH,
@@ -1626,17 +1727,26 @@ export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoo
   ]
 }
 
-export async function previewBlockSpecPersistence(
+type CreationCopy = { descriptorSource: string; rendererSource: string; check: () => Promise<void> }
+
+/** Everything Save does to a new block before it looks at the disk: each check, in this order, and each
+ * change of the text. Save and its dry run share it, and the dry run is what a held AI answer goes through,
+ * so the block that is shown is the block that is saved. */
+async function checkNewBlock(
   inputSpec: BlockSpec,
-  options: { rendererBody?: string; root?: string; styleSource?: string } = {}
-): Promise<BlockPersistencePreview> {
+  root: string,
+  options: { rendererBody?: string; bodyRules?: BodyRules },
+  copy?: CreationCopy
+) {
   assertNewPairedLinkCoverage(inputSpec)
   const spec = settleBlockSpecPreview(inputSpec)
   admitBlockSpec(spec)
-  const root = options.root ?? projectRoot()
   assertBlockSpecHasValidDefaults(spec)
   assertBlockSpecPreview(spec)
   assertEditorialContent(spec)
+  // Canonicalize BEFORE the safety assert and the gate: a bracket value with an
+  // exact standard-utility equivalent is a legal intent in an illegal dialect,
+  // and rejecting it would discard an otherwise-good generation over spelling.
   const canonical =
     options.rendererBody === undefined
       ? undefined
@@ -1644,6 +1754,7 @@ export async function previewBlockSpecPersistence(
           spacingRemStep: await siteSpacingRemStep(root),
         })
   const rendererBody = canonical?.body
+  if (options.bodyRules) assertFromCodeRendererBody(rendererBody, spec, options.bodyRules)
   if (rendererBody !== undefined) {
     assertRendererBodyIsSafe(rendererBody, spec, true)
   }
@@ -1651,15 +1762,32 @@ export async function previewBlockSpecPersistence(
     customRendererBody: rendererBody,
     root,
   })
+  if (copy) {
+    scaffold.descriptorSource = copy.descriptorSource
+    scaffold.rendererSource = copy.rendererSource
+  }
   scaffold.rendererSource = assertGeneratedFieldCoverage(
     spec, scaffold.rendererSource
   )
+  // An AI answer was already tidied before it was shown: its body must be written as it came in.
+  if (options.bodyRules)
+    assertFromCodeBodyKept(scaffold.rendererSource, options.bodyRules === "ai" ? options.rendererBody! : rendererBody!)
+  return { spec, scaffold, rendererBody, canonicalized: [...(canonical?.changes ?? [])] }
+}
+
+export async function previewBlockSpecPersistence(
+  inputSpec: BlockSpec,
+  options: { rendererBody?: string; root?: string; styleSource?: string } = {}
+): Promise<BlockPersistencePreview> {
+  const root = options.root ?? projectRoot()
+  const { spec, scaffold, rendererBody, canonicalized } =
+    await checkNewBlock(inputSpec, root, { rendererBody: options.rendererBody })
   const descriptorExists = await fileExists(
     rootFile(root, scaffold.descriptorPath)
   )
   const rendererExists = await fileExists(rootFile(root, scaffold.rendererPath))
-  const stylePath = newBlockStylePath(spec.type, root)
-  const styleExists = stylePath ? await fileExists(rootFile(root, stylePath)) : false
+  const { style: stylePath } = blockPaths(spec.type, root)
+  const styleExists = await fileExists(rootFile(root, stylePath))
   const entries = await readManifest(root)
   const manifestConflict = entries.some((entry) => entry.type === spec.type)
   const conflicts = [
@@ -1682,7 +1810,7 @@ export async function previewBlockSpecPersistence(
     : await syncRegistration(manifestToRegistrations(next), {
         root,
         dryRun: true,
-        assumeStyleFiles: stylePath ? [stylePath] : [],
+        assumeStyleFiles: [stylePath],
       })
   const cleanup = await cleanupRetiredBlockReferences(root, {
     dryRun: true,
@@ -1700,6 +1828,7 @@ export async function previewBlockSpecPersistence(
     type: spec.type,
     label: spec.label,
     rendererBody: rendererBody ?? null,
+    savedBody: rendererBody === undefined ? undefined : bodyInRenderer(scaffold.rendererSource),
     files: [
       {
         path: scaffold.descriptorPath,
@@ -1732,7 +1861,7 @@ export async function previewBlockSpecPersistence(
     ],
     conflicts,
     unrenderedFields,
-    canonicalized: [...(canonical?.changes ?? [])],
+    canonicalized,
   }
 }
 
@@ -1746,9 +1875,7 @@ export async function persistBlockSpec(
         /** Already-built content of the block's own style file (default empty). */
         styleSource?: string
         root?: string
-        /** Server-set only, never client input: the body is From code converter
-         *  output, so it must keep that converter's grammar up to the write. */
-        fromCode?: true
+        bodyRules?: BodyRules
         afterStage?: (stage: BlockPersistenceStage) => void | Promise<void>
       } = {}
 ): Promise<PersistedBlock> {
@@ -1760,51 +1887,21 @@ export async function persistBlockSpec(
 export async function persistCreation(
   inputSpec: BlockSpec,
   rootOrOptions: NonNullable<Parameters<typeof persistBlockSpec>[1]>,
-  copy?: { descriptorSource: string; rendererSource: string; check: () => Promise<void> }
+  copy?: CreationCopy
 ): Promise<PersistedBlock> {
   const options =
     typeof rootOrOptions === "string" ? { root: rootOrOptions } : rootOrOptions
   const root = options.root ?? projectRoot()
-  assertNewPairedLinkCoverage(inputSpec)
-  const spec = settleBlockSpecPreview(inputSpec)
-  assertSiteBlockWritable(spec.type, root, true)
+  assertSiteBlockWritable(inputSpec.type, root, true)
   return withBlockWrite(
     root,
-    { block: spec.type, source: "persistBlockSpec" },
+    { block: inputSpec.type, source: "persistBlockSpec" },
     async () => {
-      admitBlockSpec(spec)
-      assertBlockSpecHasValidDefaults(spec)
-      assertBlockSpecPreview(spec)
-      assertEditorialContent(spec)
-      // Canonicalize BEFORE the safety assert and the gate: a bracket value with an
-      // exact standard-utility equivalent is a legal intent in an illegal dialect,
-      // and rejecting it would discard an otherwise-good generation over spelling.
-      const canonical =
-        options.rendererBody === undefined
-          ? undefined
-          : canonicalizeRendererBody(options.rendererBody, {
-              spacingRemStep: await siteSpacingRemStep(root),
-            })
-      const rendererBody = canonical?.body
-      if (options.fromCode) assertFromCodeRendererBody(rendererBody, spec)
-      if (rendererBody !== undefined) {
-        assertRendererBodyIsSafe(rendererBody, spec, true)
-      }
-      const scaffold = scaffoldBlock(spec, {
-        customRendererBody: rendererBody,
-        root,
-      })
-      if (copy) {
-        scaffold.descriptorSource = copy.descriptorSource
-        scaffold.rendererSource = copy.rendererSource
-      }
-      scaffold.rendererSource = assertGeneratedFieldCoverage(
-        spec, scaffold.rendererSource
-      )
-      if (options.fromCode) assertFromCodeBodyKept(scaffold.rendererSource, rendererBody!)
+      const { spec, scaffold, canonicalized } =
+        await checkNewBlock(inputSpec, root, options, copy)
       const descriptorTarget = rootFile(root, scaffold.descriptorPath)
       const rendererTarget = rootFile(root, scaffold.rendererPath)
-      const stylePath = newBlockStylePath(spec.type, root)
+      const { style: stylePath } = blockPaths(spec.type, root)
 
       if (await fileExists(descriptorTarget)) {
         throw new Error(`Descriptor already exists: ${scaffold.descriptorPath}`)
@@ -1812,7 +1909,7 @@ export async function persistCreation(
       if (await fileExists(rendererTarget)) {
         throw new Error(`Renderer already exists: ${scaffold.rendererPath}`)
       }
-      if (stylePath && (await fileExists(rootFile(root, stylePath)))) {
+      if (await fileExists(rootFile(root, stylePath))) {
         throw new Error(`Style file already exists: ${stylePath}`)
       }
 
@@ -1847,10 +1944,8 @@ export async function persistCreation(
         // Empty unless the caller passes built content (the design's values):
         // the owner writes the rules. It exists before the sync below so the
         // generated index lists it in the same write.
-        if (stylePath) {
-          await writeNewSource(root, stylePath, options.styleSource ?? "")
-          await options.afterStage?.("style")
-        }
+        await writeNewSource(root, stylePath, options.styleSource ?? "")
+        await options.afterStage?.("style")
         await writeManifest(root, next)
         await options.afterStage?.("manifest")
         const synced = await syncRegistration(manifestToRegistrations(next), {
@@ -1888,13 +1983,13 @@ export async function persistCreation(
           files: [
             scaffold.descriptorPath,
             scaffold.rendererPath,
-            ...(stylePath ? [stylePath] : []),
+            stylePath,
             readListSource(root).blocks,
             ...synced.files,
             ...cleanup.files,
           ],
           unrenderedFields,
-          canonicalized: [...(canonical?.changes ?? [])],
+          canonicalized,
         }
       })
     }
@@ -1945,23 +2040,70 @@ export async function renameBlockMetadata(
   )
 }
 
+/** Archive or restore: the mark, the generated list, then the backend's own list.
+ * `readArchivedTypes` asks the backend. */
+export async function setBlockArchived(
+  type: string,
+  archived: boolean,
+  backend: { address: string | undefined; read: () => Promise<unknown> },
+  root = projectRoot(),
+  expectedRevision?: string
+): Promise<string[]> {
+  let earlier: string[] = []
+  const same = (answer: unknown, types: string[]) =>
+    JSON.stringify(answer) === JSON.stringify(types)
+  return withConfirmedBlockWrite(
+    root,
+    { block: type, source: "setBlockArchived" },
+    backend,
+    async (confirm) => {
+      const entries = await readManifest(root)
+      if (!entries.some((entry) => entry.type === type))
+        throw new Error(`Unknown Block Type "${type}".`)
+      if (
+        expectedRevision !== undefined &&
+        (await readBlockModelSourceRevision(type, root)) !== expectedRevision
+      )
+        throw new BlockArchiveNotTakenError("stale")
+      const next = entries.map((entry) =>
+        entry.type === type ? { ...entry, archived } : entry
+      )
+      const types = archivedBlockTypes(next)
+      earlier = archivedBlockTypes(entries)
+      await writeManifest(root, next)
+      await syncRegistration(manifestToRegistrations(next), {
+        root,
+        only: ["index"],
+      })
+      await confirm(
+        (answer) => same(answer, types),
+        async () => same(archivedBlockTypes(await readManifest(root)), types)
+      )
+      return types
+    },
+    (answer) => same(answer, earlier)
+  )
+}
+
 export async function updateBlockType(
   inputSpec: BlockSpec,
   opts: { usageCount: number },
   root = projectRoot()
 ): Promise<UpdatedBlock> {
-  const spec = settleBlockSpecPreview(inputSpec)
-  assertSiteBlockWritable(spec.type, root)
+  assertSiteBlockWritable(inputSpec.type, root)
   return withBlockWrite(
     root,
-    { block: spec.type, source: "updateBlockType" },
+    { block: inputSpec.type, source: "updateBlockType" },
     async () => {
-      const blockType = validateBlockType(spec.type)
+      const blockType = validateBlockType(inputSpec.type)
       const entries = await readManifest(root)
       const entry = entries.find((item) => item.type === blockType)
       if (!entry) failBlock(`block "${blockType}" is not registered`)
-      const { spec: previousSpec, admissionSpec: previousAdmissionSpec } =
+      const { spec: previousSpec, admissionSpec: previousAdmissionSpec, preview } =
         await blockTypeToCurrentSpecs(root, entry)
+      const spec = withStoredTitleLevels(
+        withStoredUnnamedLinks(withBlockIconOptIns(inputSpec, previousSpec), previousSpec),
+        { preview, localizedSample: previousSpec.localizedSample })
       assertSafeBlockUpdate(previousSpec, spec, opts.usageCount)
       admitBlockSpec(spec, existingAdmissionExemptions(previousAdmissionSpec, entry.admission.exempt))
       assertBlockSpecHasValidDefaults(spec)

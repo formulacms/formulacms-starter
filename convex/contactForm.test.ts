@@ -10,6 +10,11 @@ import schema from "./schema"
 import { rateLimiter } from "./lib/rateLimits"
 import { CONTACT_UNVERIFIED_ADDRESS, signContactIpHash } from "./lib/contactIpProof"
 
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
+
 const modules = import.meta.glob("./**/*.ts")
 const contact = { form: "contact" as const, name: "Ada", email: "ADA@example.test", message: "Please send me more details." }
 const owner = { subject: "contact-owner", tokenIdentifier: "contact-owner" }
@@ -46,7 +51,7 @@ beforeEach(() => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllEnvs() })
 
 describe("contact acceptance and personal data", () => {
-  test.each([true, false])("public block module projection uses the effective Form guard (%s)", async (enabled) => {
+  test.each([true, false])("the guard of a block that needs Forms follows the module (%s)", async (enabled) => {
     const t = await fixture(enabled)
     expect(await t.query(api.cms.modules.publicBlockAvailability, {})).toEqual({ form: enabled })
   })

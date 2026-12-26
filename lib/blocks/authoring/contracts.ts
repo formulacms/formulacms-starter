@@ -1,6 +1,3 @@
-/** Admission, generation and reverse authoring share the same opener metadata. */
-export type PageOpenerSpec = Pick<import("./scaffold").BlockSpec, "opensPage">
-
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
 import { SYSTEM_ICON_NAMES } from "@/convex/lib/blocks/iconNames"
 import {
@@ -240,6 +237,7 @@ ${PRIMARY_LIST_AUTHORING_POLICY}
 The optional "preview" object contains complete stored field values for the
 simulator under "primary", including any named primary-list arrays.
 A richText value in "preview" is the stored form: a JSON string of a doc. Title example: ${JSON.stringify(JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Six ways to work with us" }] }] }))}
+The level of a title is the start level of its field: its heading.level, else 2 for a blockTitle and 3 for an itemTitle.
 For inline, basic, or full: ${JSON.stringify(JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Pick one engagement or combine them." }] }] }))}
 Supply a value only when it is a faithful, deterministic fixture for the
 declared field contract. Values are checked against the generated validators and
@@ -267,14 +265,8 @@ snapshot when it is readable. The sample renderer uses placeholders as preview
 copy, so this makes the first sample render resemble the snapshot without
 requiring high-fidelity design code.
 
-A page opener declares top-level "opensPage": true, has no primary.title or
-blockTitle field, and renders the stored page Heading with kit <PageHeading ctx={ctx} />.
-An opener body uses headingFloor: { parent: "page.heading" }. Only the first visible
-opener receives the Heading; later openers render no title. Never author an h1 field.
-
 Every field intended as a heading must be richText with contract "title" and an
-explicit heading role ("blockTitle" or "itemTitle"). Basic/full body fields
-that may contain headings declare headingFloor.parent pointing to a title field.
+explicit heading role ("blockTitle" or "itemTitle").
 Plain text fields must never be interpolated inside semantic headings.
 
 Every primitive has a schema-valid default. Required image fields are allowed:
@@ -323,18 +315,13 @@ Primitive spelling is exact:
 export const OUTPUT_CONTRACT = outputContract(false)
 export const NEW_BLOCK_OUTPUT_CONTRACT = outputContract(true)
 
-// ─── Additional output contracts for the from-text / tweak / refine flows ────
+// ─── Additional output contracts for the tweak / refine flows ────
 //
 // The primary OUTPUT_CONTRACT above targets the "create from a snapshot" path.
-// These three variants are appended to the same author/renderer system prompts
+// These variants are appended to the same author/renderer system prompts
 // for the specialized dev-lane flows and were extracted from the retired
 // runtime Convex actions so both the CLI and the dev-only Next server actions
 // consume identical instructions.
-
-export const TEXT_OUTPUT_CONTRACT = OUTPUT_CONTRACT.replaceAll(
-  "snapshot",
-  "brief"
-).replaceAll("Snapshot", "Text brief")
 
 export const TWEAK_OUTPUT_CONTRACT = `
 
@@ -458,6 +445,8 @@ Rules:
  *  each caller so the CLI and the in-admin dev actions cannot drift. */
 export const BLOCK_INPUT_CAPS = {
   brief: 2_000,
+  /** The words for a new block. A prompt of a block library has about 9,000 characters. */
+  described: 20_000,
   specJson: 100_000,
   rendererSource: 200_000,
   previousAttempt: 200_000,
@@ -469,8 +458,6 @@ export const BLOCK_INPUT_CAPS = {
 } as const
 
 const CREATE_BLOCK_SOURCE_LINES = {
-  description:
-    "No design image or source markup is attached. The description below is the only source for this block; where these instructions mention a snapshot, use the description instead.",
   snapshot: "A snapshot of the design is attached as an image.",
   markupWithImage:
     "The design's source markup is included below, and a screenshot of the same design is attached as a visual cross-check.",
@@ -481,7 +468,7 @@ const CREATE_BLOCK_SOURCE_LINES = {
 /** Build the Create-block request text from the user's own input. The admin
  *  screen sends only what the user typed; the server adds every rule. */
 export function buildCreateBlockBrief(input: {
-  source: "description" | "snapshot" | "markup"
+  source: "snapshot" | "markup"
   hasImage: boolean
   userText: string
   suggestedName?: string
@@ -491,15 +478,12 @@ export function buildCreateBlockBrief(input: {
       ? input.hasImage
         ? CREATE_BLOCK_SOURCE_LINES.markupWithImage
         : CREATE_BLOCK_SOURCE_LINES.markupOnly
-      : CREATE_BLOCK_SOURCE_LINES[input.source]
+      : CREATE_BLOCK_SOURCE_LINES.snapshot
   const name = input.suggestedName?.replace(/\s+/g, " ").trim()
   const text = input.userText.trim()
-  const userLines =
-    input.source === "description"
-      ? ["Description:", text]
-      : text
-        ? ["Note from the user:", text]
-        : ["Note from the user: none"]
+  const userLines = text
+    ? ["Note from the user:", text]
+    : ["Note from the user: none"]
   return [sourceLine, `Suggested name: ${name || "none"}`, ...userLines].join(
     "\n"
   )

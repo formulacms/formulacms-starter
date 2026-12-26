@@ -180,7 +180,7 @@ describe("NewPageForm", () => {
         </NextIntlClientProvider>
       )
 
-      fireEvent.change(screen.getByLabelText("Heading"), {
+      fireEvent.change(screen.getByLabelText("Page name"), {
         target: { value: "Ordinary page" },
       })
       expect(screen.getByRole("button", { name: "Create page" })).toBeEnabled()
@@ -200,17 +200,17 @@ describe("NewPageForm", () => {
     }
   )
 
-  // The page editor's word for the page Heading (approved plan 2026-11-30, audit #13).
+  // The page editor's word for the page name (owner 2026-12-23).
   test.each([
-    ["en", "Heading", "Give the new page a heading."],
-    ["fr", "Titre principal", "Donnez un titre principal au nouveau contenu."],
+    ["en", "Page name", "Give the new page a name."],
+    ["fr", "Nom de la page", "Donnez un nom à la nouvelle page."],
   ] as const)(
-    "names the field Heading and asks for one when it is empty (%s)",
+    "names the field Page name and asks for one when it is empty (%s)",
     blockProfile([]),
     async (locale, label, required) => {
       renderForm(locale)
-      const heading = screen.getByLabelText(label)
-      fireEvent.submit(heading.closest("form")!)
+      const name = screen.getByLabelText(label)
+      fireEvent.submit(name.closest("form")!)
       expect(await screen.findByText(required)).toBeInTheDocument()
       expect(mocks.createPage).not.toHaveBeenCalled()
     }
@@ -237,7 +237,7 @@ describe("NewPageForm", () => {
       ).toBeNull()
       expect(mocks.importCallbacks).toHaveLength(0)
       fireEvent.change(
-        screen.getByLabelText(locale === "fr" ? "Titre principal" : "Heading"),
+        screen.getByLabelText(locale === "fr" ? "Nom de la page" : "Page name"),
         { target: { value: "Ordinary page" } }
       )
       const create = screen.getByRole("button", {
@@ -316,7 +316,7 @@ describe("NewPageForm", () => {
       await act(async () => mocks.importCallbacks.at(-1)!(imported))
       expect(mocks.createPage).toHaveBeenCalledOnce()
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
-        content: { en: { title: imported.title, heading: imported.heading, blocks: [expect.objectContaining({
+        content: { en: { title: imported.title, blocks: [expect.objectContaining({
           type: "rich-text", primary: { heading: emptyHeading(), body: imported.body },
         })] } },
       }))
@@ -338,7 +338,7 @@ describe("NewPageForm", () => {
       renderForm(adminLocale)
       const messages = adminLocale === "fr" ? fr : en
       fireEvent.change(screen.getByLabelText(messages.pages.newForm.languageLabel), { target: { value: contentLocale } })
-      fireEvent.change(screen.getByLabelText(adminLocale === "fr" ? "Titre principal" : "Heading"), { target: { value: "Chosen language" } })
+      fireEvent.change(screen.getByLabelText(adminLocale === "fr" ? "Nom de la page" : "Page name"), { target: { value: "Chosen language" } })
       fireEvent.click(screen.getByRole("button", { name: adminLocale === "fr" ? "Créer : page" : "Create page" }))
       await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(`/admin/pages/page-1?locale=${contentLocale}`))
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
@@ -412,7 +412,7 @@ describe("NewPageForm", () => {
 
   test("double-clicking ordinary Create page creates only once", async () => {
     renderForm()
-    fireEvent.change(screen.getByLabelText("Heading"), { target: { value: "Ordinary page" } })
+    fireEvent.change(screen.getByLabelText("Page name"), { target: { value: "Ordinary page" } })
     const create = screen.getByRole("button", { name: "Create page" })
     await act(async () => {
       fireEvent.click(create)
@@ -432,7 +432,7 @@ describe("NewPageForm", () => {
       await act(async () => mocks.importCallbacks.at(-1)!({ title: "English import", heading: JSON.stringify(buildPMDocForContract("English import", { contract: "title" })), body: '{"type":"doc","content":[]}' }))
       expect(mocks.createPage).toHaveBeenCalledWith(expect.objectContaining({
         defaultLocale: "en",
-        content: { en: { title: "English import", heading: JSON.stringify(buildPMDocForContract("English import", { contract: "title" })), blocks: [expect.objectContaining({
+        content: { en: { title: "English import", blocks: [expect.objectContaining({
           type: "rich-text", primary: { heading: emptyHeading(), body: '{"type":"doc","content":[]}' },
         })] } },
       }))
@@ -540,7 +540,7 @@ describe("NewPageForm", () => {
       renderForm()
 
       expect(screen.getByLabelText("Content type")).toHaveValue("page")
-      fireEvent.change(screen.getByLabelText("Heading"), {
+      fireEvent.change(screen.getByLabelText("Page name"), {
         target: { value: "Owned page" },
       })
       fireEvent.click(screen.getByRole("button", { name: "Create page" }))
@@ -601,7 +601,7 @@ describe("NewPageForm", () => {
       expect(
         screen.getByRole("heading", { name: "Nouveau contenu : page" })
       ).toBeInTheDocument()
-      expect(screen.getByLabelText("Titre principal")).toHaveAttribute(
+      expect(screen.getByLabelText("Nom de la page")).toHaveAttribute(
         "placeholder",
         "Ma nouvelle page"
       )

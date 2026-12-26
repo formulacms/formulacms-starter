@@ -1,4 +1,3 @@
-import { blockProfile } from "@/test-utils/block-profile"
 import { act, createElement } from "react"
 import { hydrateRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup, renderToString } from "react-dom/server"
@@ -11,7 +10,7 @@ import { describe, expect, it, vi } from "vitest"
 // list items to the descriptor corpus; no shipped block has that shape.
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal())
+  return withFixtureBlocks(await importOriginal(), { hero: true })
 })
 
 import {
@@ -30,7 +29,7 @@ import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { toFieldShape } from "@/convex/lib/richtext/shape"
 import { RichTextContent } from "@/components/blocks/rich-text-content"
 import { createSampleBlock } from "@/lib/blocks/sample"
-import { FIXTURE_CARDS_TYPE } from "@/test-utils/fixture-blocks"
+import { FIXTURE_CARDS_TYPE, FIXTURE_HERO_TYPE } from "@/test-utils/fixture-blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { richTextToDocument } from "./render"
 import { extensionsForProfile } from "./extensions"
@@ -1297,13 +1296,13 @@ function semanticSnapshot(markup: string): SemanticSnapshot {
 }
 
 describe("static renderer compatibility adapter", () => {
-  it("retains descriptor-owned supporting body cases in the renderer corpus", blockProfile([]), () => {
+  it("retains descriptor-owned supporting body cases in the renderer corpus", () => {
     const cases = descriptorContentCases()
     for (const [type, path, profile] of [
       [FIXTURE_CARDS_TYPE, "intro", "basic"],
       [FIXTURE_CARDS_TYPE, "[0].body", "basic"],
-      // The Hero description is one inline paragraph field.
-      ["hero", "description", "inline"],
+      // One inline paragraph field.
+      [FIXTURE_HERO_TYPE, "description", "inline"],
     ]) {
       const sample = cases.find(
         (entry) =>
@@ -1904,16 +1903,17 @@ function registeredDefaultBlock(type: Block["type"]): Block {
   } as Block
 }
 
-it("public unresolved internal links stay plain and formatted in the renderer and oracle", () => {
+it("public unresolved internal links and links without an address stay plain and formatted in the renderer and oracle", () => {
   const value = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
     { type: "text", text: "Services", marks: [{ type: "bold" }, { type: "link", attrs: { pageId: "target", href: "/en/services" } }] },
+    { type: "text", text: "Shop the sale", marks: [{ type: "link", attrs: { href: "" } }] },
     { type: "text", text: "External", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
   ] }] })
   const ctx: BlockRenderContext = { locale: "fr", defaultLocale: "en", pagePaths: {}, publicLinksOnly: true }
   const actual = renderToStaticMarkup(createElement(RichTextContent, { value, profile: "basic", ctx }))
   const oracle = renderToStaticMarkup(createElement(LegacyRichTextWalkerOracle, { value, profile: "basic", ctx }))
   for (const html of [actual, oracle]) {
-    expect(html).toContain("<strong>Services</strong>")
+    expect(html).toContain("<strong>Services</strong>Shop the sale<a")
     expect(html).not.toContain("/en/services")
     expect(html).toContain('href="https://example.com"')
   }

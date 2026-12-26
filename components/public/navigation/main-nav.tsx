@@ -302,7 +302,7 @@ export function MainNav({
       aria-label={messages.mainNavigation}
       className="max-w-none justify-start"
     >
-      <NavigationMenuList className="justify-start">
+      <NavigationMenuList className="justify-start noscript:flex-wrap">
         {items.map((item) =>
           item.panel ? (
             <NavigationMenuItem key={item.id}>

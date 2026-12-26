@@ -23,7 +23,9 @@ interrupted, the same command without a number resumes it instead.
    with `vercel pull --yes --environment=production`. If that pull fails, nothing
    is backed up or pushed.
 2. Confirms which backend will receive the push and saves a full data backup,
-   including uploaded files and component data such as sign-in accounts.
+   including uploaded files and component data such as sign-in accounts. Then it
+   compares the blocks in that backup with the blocks in your code. See
+   [Deleted and archived blocks](#deleted-and-archived-blocks).
 3. Calls `pnpm deploy:backend` with Convex's `--cmd` build step. **The pages build
    first; the backend is pushed only after that build succeeds.** The build runs
    `vercel build --prod --yes` and checks that its backend matches the backup's target.
@@ -44,6 +46,46 @@ paths missing at build time can render when first requested.
 If the backend was pushed but publishing the pages failed, **fix and push again,
 or re-push the previous commit shown in the message**. A data restore also undoes
 content changes and visitor messages; use it only when that is what you intend.
+
+## Deleted and archived blocks
+
+A push stops when a page still uses a block that your code no longer has. The
+backend and the pages stay as they are. The message names the block and the
+pages, and after a page it can name the place. Clear each use on the live site,
+then push again:
+
+- **No place named.** Remove the block from the page and publish the page. An
+  unpublished page also keeps its last public version, so publish it and then
+  unpublish it again. For a page that was never public, saving the draft is
+  enough.
+- **`language is off`.** Switch that language on in Settings, Languages. Remove
+  the block from the page in that language and publish it. Then switch the
+  language off again.
+- **`in Trash`.** Restore the page, remove the block and publish the page. Or
+  delete the page permanently, and push again after it is erased.
+- **`being erased`.** Wait. FormulaCMS erases the page within a day.
+- **`open AI suggestion`.** The block stands in an AI job for the page, not on
+  the page, so an edit of the page does not clear it. This holds for every job
+  that nobody has accepted or dismissed: one that still runs, was canceled or
+  has failed, and one with a finished result. Cancel a job that still runs. Then
+  dismiss the job. For a finished result, Dismiss is in its review. The card of
+  a Page creator job is on the screen for a new page. The card of a translation
+  is in the editor of the page. You see the cards only while AI is on, and those
+  of translations only while Multilingual is on too. Without a card, wait:
+  FormulaCMS deletes this work of AI seven days after the job started.
+
+The push also stops when it cannot read a published version of a page. The
+check reads the backup, not the live site at the moment of the deploy. If
+somebody publishes a page with the deleted block between the two, the public
+page leaves out that block.
+
+Archive and Restore of a block change `site/blocks.manifest.json` in your code
+(`lib/blocks/blocks.manifest.json` in a site without that file). Commit the
+changed files and push. The live site then no longer offers an archived
+block for a page, and the pages that hold the block keep it.
+
+`pnpm site:restore` stops in the same way when a page in the chosen backup uses
+a block that the code of that record does not have. Choose another backup.
 
 ## Where records and backups live
 

@@ -334,7 +334,7 @@ describe("static renderer adjacent-link grouping", () => {
               content: [
                 {
                   type: "text",
-                  text: "heading clamp",
+                  text: "heading level",
                   marks: [{ type: "code" }],
                 },
               ],
@@ -343,7 +343,7 @@ describe("static renderer adjacent-link grouping", () => {
         },
         "basic"
       )
-    ).toBe("<div><p>a<strong>b</strong></p><h3>heading clamp</h3></div>")
+    ).toBe("<div><p>a<strong>b</strong></p><h4>heading level</h4></div>")
     expect(
       markup(
         {

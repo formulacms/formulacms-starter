@@ -17,10 +17,9 @@ import { render } from "@/test-utils/admin-i18n"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import type { FieldGenerate } from "./fields/field-editor"
-import { RichTextEditor, Toolbar, previewToolbarRules } from "./rich-text-editor"
+import { RichTextEditor, Toolbar, previewToolbarRules, selectedHeadingLevel } from "./rich-text-editor"
 import { Toaster } from "@/components/ui/sonner"
 import { PreviewInlineEditor } from "./preview-inline-editor"
-import { selectedHeadingLevel } from "./preview-inline-headings"
 import { Editor as TiptapEditor } from "@tiptap/core"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { extensionsForContract, TITLE_CONTENT_RESEED_META } from "@/lib/rich-text/extensions"
@@ -170,7 +169,7 @@ function edit(editor: Editor, step: (editor: Editor) => void) {
 const typeText = (editor: Editor, text: string) =>
   editor.view.dispatch(editor.state.tr.insertText(text))
 const docJson = (editor: Editor) => JSON.stringify(editor.getJSON())
-const textOf = (editor: Editor) => editor.state.doc.textContent
+const textOf = (editor: Editor) => editor.getText()
 
 const fields: Array<[string, RichTextContractConfig]> = [
   ["basic", { contract: "basic" }],
@@ -329,7 +328,7 @@ test.each(fields)(
 )
 
 // --- Title fields: Enter, paste and toolbar follow the title contract ------
-// Owner 2026-11-03 (prototype 4089ddeb) and 2026-11-04 (trailing break).
+// ADR-0055 amendment (owner 2026-12-25): a title may take several lines.
 
 function clipboardOf(data: Record<string, string>) {
   return {
@@ -386,7 +385,7 @@ test.each(["en", "fr"] as const)(
     expect(surface).toHaveAttribute("aria-describedby", "publish-reason")
     expect(surface).toHaveClass("min-h-11", "text-xl", "font-semibold", "[&_p]:my-0")
     expect(surface).not.toHaveClass("min-h-[8rem]")
-    expect(surface).toHaveAttribute("aria-multiline", "false")
+    expect(surface).toHaveAttribute("aria-multiline", "true")
     expect(screen.getByRole("button", { name: /^(Bold|Gras)/ })).toBeVisible()
   }
 )
@@ -401,7 +400,7 @@ test.each(["title", undefined] as const)(
   }
 )
 
-test("title field: Enter, Shift+Enter and Mod+Enter insert nothing", async () => {
+test("title field: Enter and Mod+Enter insert nothing, Shift+Enter breaks the line", async () => {
   const { surface, editor, emitted } = await mountTitle("title")
   act(() => {
     editor.commands.insertContent("ab")
@@ -409,15 +408,16 @@ test("title field: Enter, Shift+Enter and Mod+Enter insert nothing", async () =>
   })
   const typed = emitted.length
   const before = docJson(editor)
-  for (const init of [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }])
+  for (const init of [{}, { ctrlKey: true }, { metaKey: true }])
     fireEvent.keyDown(surface, { key: "Enter", ...init })
   expect(docJson(editor)).toBe(before)
-  expect(breaksIn(docJson(editor))).toBe(0)
-  expect(headingsIn(docJson(editor))).toBe(1)
   expect(emitted).toHaveLength(typed)
+  fireEvent.keyDown(surface, { key: "Enter", shiftKey: true })
+  expect(textOf(editor)).toBe("a\nb")
+  expect(headingsIn(docJson(editor))).toBe(1)
 })
 
-test.each([1, 2, 3] as const)("title level %s survives clearing and retyping", async (level) => {
+test.each([1, 2, 3, 4] as const)("title level %s survives clearing and retyping", async (level) => {
   for (const action of ["Backspace", "Delete", "cut", "empty Backspace"] as const) {
     const initial = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level }, content: [{ type: "text", text: "Original" }] }] })
     const config = { contract: "title" as const, heading: { role: level === 3 ? "itemTitle" as const : "blockTitle" as const } }
@@ -491,7 +491,7 @@ describe.each(["form", "preview"] as const)("%s title replacement level", (surfa
   let emitted: ReturnType<typeof normalizePreviewInlineDocument> | undefined
   afterEach(() => editor?.destroy())
 
-  function mountTitle(level: 1 | 2 | 3) {
+  function mountTitle(level: 1 | 2 | 3 | 4) {
     emitted = undefined
     const extensions = extensionsForContract("title").map((extension) =>
       surface === "preview" && extension.name === "heading"
@@ -511,7 +511,7 @@ describe.each(["form", "preview"] as const)("%s title replacement level", (surfa
   }
 
   // A DOM read may rebuild the emptied span as a default-level heading.
-  test.each([2, 3, 1] as const)("an empty whole-document rebuild keeps level %i", (level) => {
+  test.each([2, 3, 1, 4] as const)("an empty whole-document rebuild keeps level %i", (level) => {
     const target = mountTitle(level)
     target.view.dispatch(target.state.tr.replaceWith(
       0, target.state.doc.content.size, target.schema.nodes.heading.create()
@@ -591,7 +591,7 @@ test.each([
   expect(breaksIn(docJson(editor))).toBe(0)
 })
 
-test("title field: pasted paragraphs join with single spaces and links become plain words", async () => {
+test("title field: pasted paragraphs become lines and links become plain words", async () => {
   const { surface, editor } = await mountTitle("title")
   fireEvent.paste(surface, {
     clipboardData: clipboardOf({
@@ -601,21 +601,19 @@ test("title field: pasted paragraphs join with single spaces and links become pl
     }),
   })
   const json = docJson(editor)
-  expect(breaksIn(json)).toBe(0)
   expect(headingsIn(json)).toBe(1)
   expect(json).not.toContain('"link"')
   expect(json).toContain('"bold"')
-  expect(editor.state.doc.textContent).toBe("Un lien Deux Trois")
+  expect(textOf(editor)).toBe("Un lien\nDeux\nTrois")
 })
 
-test("title field: pasted plain lines join with single spaces, and HTML-looking text stays text", async () => {
+test("title field: pasted plain lines stay lines, and HTML-looking text stays text", async () => {
   const { surface, editor } = await mountTitle("title")
   fireEvent.paste(surface, {
     clipboardData: clipboardOf({ "text/plain": "a\r\n\r\n<b>b</b>\nc" }),
   })
   const json = docJson(editor)
-  expect(breaksIn(json)).toBe(0)
-  expect(editor.state.doc.textContent).toBe("a <b>b</b> c")
+  expect(textOf(editor)).toBe("a\n<b>b</b>\nc")
   expect(json).not.toContain('"bold"')
 })
 
@@ -678,26 +676,25 @@ test("title field: the parent's canonical echo of a multi-paragraph value is not
   // The lagging parent hands back the canonical form of the first emission.
   await deliver(emitted[0])
   expect(docJson(editor)).toBe(live)
-  expect(textOf(editor)).toBe("Hello Wor")
+  expect(textOf(editor)).toBe("Hello\nWor")
   expect(emitted).toHaveLength(2)
 })
 
 // Review round 1 (P1): a title paste keeps every word, whatever the clipboard shape.
 test.each([
-  ["Line one<div>Line two</div><div>Line three</div>", "Line one Line two Line three"],
-  ["Loose text<p>A</p><p>B</p>", "Loose text A B"],
-  ["<ul><li>Parent<ul><li>A</li><li>B</li></ul></li></ul>", "Parent A B"],
-  ["<div>Intro words <div>Box one</div><div>Box two</div></div>", "Intro words Box one Box two"],
-])("title field: paste %s keeps every word joined with single spaces", async (html, text) => {
+  ["Line one<div>Line two</div><div>Line three</div>", "Line one\nLine two\nLine three"],
+  ["Loose text<p>A</p><p>B</p>", "Loose text\nA\nB"],
+  ["<ul><li>Parent<ul><li>A</li><li>B</li></ul></li></ul>", "Parent\nA\nB"],
+  ["<div>Intro words <div>Box one</div><div>Box two</div></div>", "Intro words\nBox one\nBox two"],
+])("title field: paste %s keeps every word and every line", async (html, text) => {
   const { surface, editor } = await mountTitle("title")
   fireEvent.paste(surface, { clipboardData: clipboardOf({ "text/html": html }) })
   const json = docJson(editor)
-  expect(breaksIn(json)).toBe(0)
   expect(headingsIn(json)).toBe(1)
-  expect(editor.state.doc.textContent).toBe(text)
+  expect(textOf(editor)).toBe(text)
 })
 
-test("title field: a paste in the middle of the title keeps the text around it on the same line", async () => {
+test("title field: a paste in the middle of the title keeps the text around it and its two lines", async () => {
   const { surface, editor } = await mountTitle("title")
   act(() => {
     editor.commands.insertContent("ab")
@@ -706,9 +703,8 @@ test("title field: a paste in the middle of the title keeps the text around it o
   fireEvent.paste(surface, {
     clipboardData: clipboardOf({ "text/html": "<p>X</p><p>Y</p>" }),
   })
-  expect(editor.state.doc.textContent).toBe("aX Yb")
+  expect(textOf(editor)).toBe("aX\nYb")
   expect(headingsIn(docJson(editor))).toBe(1)
-  expect(breaksIn(docJson(editor))).toBe(0)
 })
 
 test.each([
@@ -1191,15 +1187,15 @@ test("preview buttons intersect field rules and mounted schema", () => {
   const editor = new TiptapEditor({ extensions: extensionsForContract("inline") })
   try {
     const resolvedContract = resolveFieldContract("full")
-    const rules = previewToolbarRules(editor, { contract: "full", resolvedContract, headingFloor: 2 })
+    const rules = previewToolbarRules(editor, { contract: "full", resolvedContract })
     expect(rules.marks.has("bold")).toBe(true)
     expect(rules.marks.has("code")).toBe(false)
     expect(rules.marks.has("link")).toBe(false)
     expect(rules.nodes.has("heading")).toBe(false)
-    const narrowed = previewToolbarRules(editor, { contract: "inline", headingFloor: 2,
+    const narrowed = previewToolbarRules(editor, { contract: "inline",
       resolvedContract: { ...resolvedContract, spec: { ...resolvedContract.spec, marks: new Set(["italic"]) } } })
     expect([...narrowed.marks]).toEqual(["italic"])
-    expect(previewToolbarRules(editor, { contract: "title", headingFloor: 2 }).nodes.has("heading")).toBe(false)
+    expect(previewToolbarRules(editor, { contract: "title" }).nodes.has("heading")).toBe(false)
   } finally { editor.destroy() }
 })
 
@@ -1257,21 +1253,42 @@ test("title style-list changes can be undone and redone", async () => {
   expect(editor.getAttributes("heading").level).toBe(1)
 })
 
-test.each(["form", "preview"] as const)("%s title offers H1 and its automatic level", async (mode) => {
-  const editor = new TiptapEditor({ extensions: extensionsForContract("title"), content: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Title" }] }] } })
-  const changes: string[] = []
-  editor.on("update", () => changes.push(JSON.stringify(editor.getJSON())))
-  const view = render(<Toolbar editor={editor} profile="inline" contract="title" {...(mode === "preview" ? { preview: { contract: "title", headingFloor: 2 } } : {})} />)
-  try {
-    const trigger = view.getByRole("combobox", { name: "Paragraph style" })
-    openParagraphStyles(trigger)
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["H1", "H2"])
-    await chooseParagraphStyle(trigger, "H1")
-    expect(editor.getAttributes("heading").level).toBe(1)
-    expect(toFieldShape(resolveFieldContract("title"), changes.at(-1)!).value).toBe(changes.at(-1))
-    await chooseParagraphStyle(trigger, "H2")
-    expect(editor.getAttributes("heading").level).toBe(2)
-  } finally { view.unmount(); editor.destroy() }
+describe.each(["title", "basic", "full"] as const)("the level menus of a %s field", (contract) => {
+  const levels = [1, 2, 3, 4, 5, 6] as const
+  const saved = (editor: Editor) =>
+    JSON.parse(toFieldShape(resolveFieldContract(contract), JSON.stringify(editor.getJSON())).value).content[0].attrs.level
+  const headingDoc = (level: number, text: string) =>
+    JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level }, content: [{ type: "text", text }] }] })
+
+  test.each(["form", "preview"] as const)("%s toolbar offers H1 to H6 and saves the level it shows", async (mode) => {
+    const editor = new TiptapEditor({ extensions: extensionsForContract(contract), content: JSON.parse(headingDoc(2, "Title")) })
+    const view = render(<Toolbar editor={editor} profile={contract === "title" ? "inline" : contract} contract={contract} {...(mode === "preview" ? { preview: { contract } } : {})} />)
+    try {
+      const trigger = view.getByRole("combobox", { name: "Paragraph style" })
+      openParagraphStyles(trigger)
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+        ...(contract === "title" ? [] : ["Paragraph"]), ...levels.map((level) => `H${level}`),
+      ])
+      for (const level of levels) {
+        await chooseParagraphStyle(trigger, `H${level}`)
+        expect(saved(editor)).toBe(level)
+        expect(trigger).toHaveTextContent(`H${level}`)
+      }
+    } finally { view.unmount(); editor.destroy() }
+  })
+
+  if (contract !== "title")
+    test.each(levels)("slash menu gives H%s to a paragraph and keeps it on a second choice", async (level) => {
+      for (const value of [slashDoc, headingDoc(level, "/")]) {
+        const view = render(<ConfirmProvider><RichTextEditor value={value} profile={contract} contract={contract} onChange={() => {}} /></ConfirmProvider>)
+        const editor = (await screen.findByRole("textbox") as HTMLElement & { editor: Editor }).editor
+        await act(async () => { editor.commands.focus("end") })
+        const menu = await screen.findByRole("menu")
+        await act(async () => { fireEvent.click(within(menu).getByText(`Heading ${level}`)) })
+        expect(saved(editor)).toBe(level)
+        view.unmount()
+      }
+    })
 })
 
 test.each([["blockTitle", 2], ["itemTitle", 3]] as const)(
@@ -1309,11 +1326,10 @@ test.each([1, 2] as const)("form title level %s inherits paragraph typography", 
   const value = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level }, content: [{ type: "text", text: "Title" }] }] })
   render(<ConfirmProvider><RichTextEditor value={value} profile="inline" contract="title" onChange={() => {}} /></ConfirmProvider>)
   const surface = await screen.findByRole("textbox")
-  for (const heading of ["h1", "h2", "h3"]) {
-    for (const property of ["font-size", "font-weight", "line-height"])
-      expect(surface.classList).toContain(`[&_${heading}]:[${property}:inherit]`)
-    expect(surface.classList).toContain(`[&_${heading}]:my-0`)
-  }
+  const headings = "[&_:is(h1,h2,h3,h4,h5,h6)]"
+  for (const property of ["font-size", "font-weight", "line-height"])
+    expect(surface.classList).toContain(`${headings}:[${property}:inherit]`)
+  expect(surface.classList).toContain(`${headings}:my-0`)
 })
 
 test("page name hides the paragraph style list in form and preview", async () => {
@@ -1332,76 +1348,19 @@ test("page name hides the paragraph style list in form and preview", async () =>
   preview.unmount()
 })
 
-test.each(["form", "preview"] as const)("%s item title returns to its default H3", async (mode) => {
-  const editor = new TiptapEditor({ extensions: extensionsForContract("title"), content: { type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] }] } })
-  const resolvedContract = resolveFieldContract({ contract: "title", heading: { role: "itemTitle" } })
-  const view = render(<Toolbar editor={editor} profile="inline" contract="title" titleDefaultLevel={3} {...(mode === "preview" ? { preview: { contract: "title", headingFloor: 2, resolvedContract } } : {})} />)
-  try {
-    const trigger = view.getByRole("combobox", { name: "Paragraph style" })
-    await chooseParagraphStyle(trigger, "H3")
-    expect(editor.getAttributes("heading").level).toBe(3)
-    const written = JSON.stringify(editor.getJSON())
-    expect(toFieldShape(resolvedContract, written).value).toBe(written)
-  } finally { view.unmount(); editor.destroy() }
-})
-
-test.each(["basic", "full"] as const)("%s body offers H1 in the form and preview", (contract) => {
-  const editor = new TiptapEditor({ extensions: extensionsForContract(contract), content: "<p>Text</p>" })
-  const view = render(<Toolbar editor={editor} profile={contract} />)
-  try {
-    openParagraphStyles(view.getByRole("combobox", { name: "Paragraph style" }))
-    expect(screen.getByRole("option", { name: "H1" })).toBeInTheDocument()
-    fireEvent.keyDown(document, { key: "Escape" })
-    view.rerender(<Toolbar editor={editor} preview={{ contract, headingFloor: 2 }} />)
-    openParagraphStyles(view.getByRole("combobox", { name: "Paragraph style" }))
-    expect(screen.getByRole("option", { name: "H1" })).toBeInTheDocument()
-  } finally { view.unmount(); editor.destroy() }
-})
-
-test.each([
-  ["a body without headings", "<p>Target</p>", "H2"],
-  ["a mixed-rank body", "<h2>Root</h2><h4>Deep</h4><p>Target</p>", "H3"],
-] as const)("preview Paragraph style levels predict the result in %s", async (_name, content, subheading) => {
-  const element = document.createElement("div")
-  document.body.append(element)
-  const editor = new TiptapEditor({ element, extensions: extensionsForContract("full"), content })
-  try {
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
-    const view = render(<Toolbar editor={editor} preview={{ contract: "full", headingFloor: 2 }} />)
-    const trigger = view.getByRole("combobox", { name: "Paragraph style" })
-    expect(trigger).toHaveTextContent("Paragraph")
-    openParagraphStyles(trigger)
-    expect(view.getByRole("option", { name: "H2" })).toBeInTheDocument()
-    expect(view.getByRole("option", { name: subheading })).toBeInTheDocument()
-    await chooseParagraphStyle(trigger, subheading)
-    expect(`H${selectedHeadingLevel(editor.state, 2)}`).toBe(subheading)
-    expect(trigger).toHaveTextContent(subheading)
-    await chooseParagraphStyle(trigger, "H2")
-    expect(selectedHeadingLevel(editor.state, 2)).toBe(2)
-    expect(trigger).toHaveTextContent("H2")
-    await chooseParagraphStyle(trigger, "Paragraph")
-    expect(selectedHeadingLevel(editor.state, 2)).toBeNull()
-    expect(trigger).toHaveTextContent("Paragraph")
-    view.unmount()
-  } finally { editor.destroy(); element.remove() }
-})
-
-test("preview Paragraph style shows the effective level and Escape returns the unchanged selection", async () => {
+test("preview Paragraph style shows the saved level and Escape returns the unchanged selection", async () => {
   const element = document.createElement("div")
   document.body.append(element)
   const editor = new TiptapEditor({ element, extensions: [...extensionsForContract("basic"), UndoRedo], content: "<p>Selected words</p>" })
   try {
     editor.commands.setTextSelection({ from: 1, to: 9 })
-    const view = render(<Toolbar editor={editor} preview={{ contract: "basic", headingFloor: 4 }} />)
+    const view = render(<Toolbar editor={editor} preview={{ contract: "basic" }} />)
     const toolbar = view.getByRole("toolbar", { name: "Text formatting" })
     expect(toolbar).toHaveAttribute("lang", "en")
     const trigger = view.getByRole("combobox", { name: "Paragraph style" })
     openParagraphStyles(trigger)
-    expect(view.queryByRole("option", { name: "H2" })).toBeNull()
-    expect(view.getAllByRole("option").map((option) => option.textContent)).toEqual(["Paragraph", "H1", "H4"])
     await chooseParagraphStyle(trigger, "H4")
-    expect(editor.getAttributes("heading").level).toBe(2)
-    expect(selectedHeadingLevel(editor.state, 4)).toBe(4)
+    expect(selectedHeadingLevel(editor.state)).toBe(4)
     await chooseParagraphStyle(trigger, "Paragraph")
     expect(editor.isActive("paragraph")).toBe(true)
     const focus = vi.spyOn(editor.view, "focus")
@@ -1431,7 +1390,7 @@ test("preview toolbar buttons outline focus independently of focus-visible; form
     "focus:outline-solid",
   ]
   const view = render(
-    <Toolbar editor={editor} profile="inline" contract="title" preview={{ contract: "title", headingFloor: 2 }} />
+    <Toolbar editor={editor} profile="inline" contract="title" preview={{ contract: "title" }} />
   )
   try {
     expect(view.getByRole("button", { name: "Undo" })).toHaveClass(...focusClasses)
@@ -1453,7 +1412,7 @@ test.each(["title", "inline", "basic", "full"] as const)(
       content: "<p>Sample text</p>",
     })
     editor.commands.setTextSelection(1)
-    const view = render(<Toolbar editor={editor} preview={{ contract, headingFloor: 2 }} />)
+    const view = render(<Toolbar editor={editor} preview={{ contract }} />)
     try {
       expect(view.getByRole("button", { name: /^Bold/ })).toBeInTheDocument()
       expect(view.getByRole("button", { name: /^Strikethrough/ })).toBeInTheDocument()
@@ -1467,7 +1426,7 @@ test.each(["title", "inline", "basic", "full"] as const)(
         expect(view.queryByRole("button", { name })).toBeNull()
       if (contract === "full") {
         const resolvedContract = resolveFieldContract("full")
-        view.rerender(<Toolbar editor={editor} preview={{ contract, headingFloor: 2,
+        view.rerender(<Toolbar editor={editor} preview={{ contract,
           resolvedContract: { ...resolvedContract, spec: { ...resolvedContract.spec,
             nodes: new Set(["doc", "paragraph", "text"]), marks: new Set(["italic"]),
           } },
@@ -1563,7 +1522,6 @@ test.each([
 })
 
 test.each([
-  ["a title", { contract: "title" as const, value: JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Hello world" }] }] }) }],
   ["a button label", { contract: "inline" as const, plainText: true, value: "Hello world" }],
 ] as const)("preview: %s stays one line on Enter and Shift+Enter", (_name, props) => {
   const preview = render(<PreviewInlineEditor
@@ -1838,4 +1796,94 @@ describe.each([
       preview.unmount()
     })
   })
+})
+
+// Step 14.1b (owner 2026-12-23): only a choice in a menu changes the level of a title.
+const h4Title = (text = "Our service", level = 4) =>
+  JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level }, content: [{ type: "text", text }] }] })
+
+test.each(["form", "preview"] as const)("%s: typing inside the words of a link without an address keeps the link", async (mode) => {
+  const sentence = (words: string, attrs: object) => ({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: "Spring sale. " },
+    { type: "text", text: words, marks: [{ type: "link", attrs }] },
+  ] }] })
+  const value = JSON.stringify(sentence("Shop the sale", { href: "" }))
+  const changes: string[] = []
+  const onChange = (next: string) => { changes.push(next) }
+  render(<ConfirmProvider>{mode === "form"
+    ? <RichTextEditor value={value} profile="inline" onChange={onChange} />
+    : <PreviewInlineEditor value={value} contract="inline" fieldPath="primary.note" label="Note" onChange={onChange} onCancel={() => {}} onCommit={() => {}} onCompositionChange={() => {}} />
+  }</ConfirmProvider>)
+  const { editor } = await screen.findByRole("textbox") as HTMLElement & { editor: Editor }
+  edit(editor, (e) => { e.commands.setTextSelection("Spring sale. Shop".length + 1); typeText(e, " all") })
+  expect(JSON.parse(changes.at(-1)!)).toEqual(sentence("Shop all the sale", expect.objectContaining({ href: "" })))
+})
+
+async function mountSavedTitle(mode: "form" | "preview", value: string) {
+  const changes: string[] = []
+  const onChange = (next: string) => { changes.push(next) }
+  render(<ConfirmProvider>{mode === "form"
+    ? <RichTextEditor value={value} profile="inline" contract="title" onChange={onChange} />
+    : <PreviewInlineEditor value={value} contract="title" resolvedContract={resolveFieldContract({ contract: "title" })} fieldPath="primary.heading" label="Title" onChange={onChange} onCancel={() => {}} onCommit={() => {}} onCompositionChange={() => {}} />
+  }</ConfirmProvider>)
+  const surface = await screen.findByRole("textbox")
+  return { surface, changes, editor: (surface as HTMLElement & { editor: Editor }).editor }
+}
+
+test.each(["form", "preview"] as const)("%s: a saved H4 title keeps H4 while typing, over a full replacement, a paste and undo", async (mode) => {
+  const { surface, changes, editor } = await mountSavedTitle(mode, h4Title())
+  const whole = () => editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 })
+  edit(editor, (e) => e.commands.insertContentAt(e.state.doc.content.size - 1, " today"))
+  expect(changes.at(-1)).toBe(h4Title("Our service today"))
+  edit(editor, (e) => { whole(); typeText(e, "New words") })
+  expect(changes.at(-1)).toBe(h4Title("New words"))
+  for (const [type, data] of [["text/html", "<h2>Pasted</h2>"], ["text/html", "<h1>Pasted</h1>"], ["text/plain", "Pasted"]] as const) {
+    edit(editor, () => { whole() })
+    fireEvent.paste(surface, { clipboardData: clipboardOf({ [type]: data }) })
+    expect(changes.at(-1)).toBe(h4Title("Pasted"))
+    act(() => { editor.commands.undo() })
+    expect(changes.at(-1)).toBe(h4Title("New words"))
+  }
+})
+
+test("opening the style list of an H4 title changes nothing", async () => {
+  const { surface, changes, editor } = await mountSavedTitle("form", h4Title())
+  act(() => surface.focus())
+  openParagraphStyles(screen.getByRole("combobox", { name: "Paragraph style" }))
+  expect(screen.getByRole("option", { name: "H4" })).toHaveAttribute("aria-selected", "true")
+  expect(changes).toEqual([])
+  expect(editor.getAttributes("heading").level).toBe(4)
+})
+
+// Walk of step 14.1c (2026-12-24): after a choice the list button had the focus,
+// so "how" typed at once chose H5 and the word was lost.
+for (const field of ["title", "text"] as const)
+  test.each([
+    ["another level", "H5", 5],
+    ["the same level again", "H4", 4],
+    ["Escape", null, 4],
+  ] as const)(`form, a heading in a ${field}: letters typed after %s stand at the cursor`, async (_name, option, level) => {
+    const changes: string[] = []
+    render(<ConfirmProvider><RichTextEditor value={h4Title("Get in touch")} onChange={(next) => { changes.push(next) }}
+      {...(field === "title" ? { profile: "inline", contract: "title" } as const : { profile: "full" } as const)} /></ConfirmProvider>)
+    const surface = await screen.findByRole("textbox")
+    act(() => {
+      surface.focus()
+      ;(surface as HTMLElement & { editor: Editor }).editor.commands.setTextSelection(4)
+    })
+    // In a browser a frame can come before the closing event of the list.
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => { frame(0); return 0 })
+    const trigger = screen.getByRole("combobox", { name: "Paragraph style" })
+    openParagraphStyles(trigger)
+    if (option) await chooseParagraphStyle(trigger, option)
+    else fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await waitFor(() => expect(document.activeElement).toBe(surface))
+    edit((document.activeElement as HTMLElement & { editor: Editor }).editor, (e) => typeText(e, "how"))
+    expect(changes.at(-1)).toBe(h4Title("Gethow in touch", level))
+  })
+
+test.each([1, 4] as const)("a new title with start level %i opens at it", async (level) => {
+  const { editor } = await mount("", { contract: "title", heading: { role: "blockTitle", level } })
+  expect(editor.getAttributes("heading").level).toBe(level)
+  expect(screen.getByRole("combobox", { name: "Paragraph style" })).toHaveTextContent(`H${level}`)
 })

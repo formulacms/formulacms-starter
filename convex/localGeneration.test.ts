@@ -117,6 +117,7 @@ describe("local generation preflight", () => {
         defaultLocale: "en",
         enabledLocales: ["en"],
         brandVoice: "Warm, direct, and specific.",
+        aboutSite: "Ten lessons cost 340 €.",
         aiProvider: "legacy-provider",
         aiDefaultModel: "production-only-model",
         aiRuntime: {
@@ -149,6 +150,7 @@ describe("local generation preflight", () => {
       phase: "content-generation",
       userPromptTemplate: "Saved brief: {brief}",
       brandVoice: "Warm, direct, and specific.",
+      siteFacts: "Site name: Test site\nAbout the site:\nTen lessons cost 340 €.",
       // Nothing saved: the same empty instructions the Convex jobs send.
       assistantInstructions: null,
     })
@@ -272,6 +274,8 @@ describe("local generation preflight", () => {
         phase,
         userPromptTemplate,
         brandVoice,
+        // The same tasks that follow the brand voice: never translation or Help.
+        siteFacts: brandVoice && "Site name: Test site",
       })
       expect(result).not.toHaveProperty("audit")
       // Only the page planner reads the archived blocks (batch 3t).

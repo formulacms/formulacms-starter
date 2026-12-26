@@ -868,5 +868,50 @@ test("after a reordering Save, a stale sample-link warning opens the report inst
   expect(mocks.focusTargets).toHaveLength(0)
 })
 
+test.each(["current", "stale"] as const)("after a Save that puts linked cards in another order, a %s warning on a link without an address never leads to another card", blockProfile([]), async (list) => {
+  const sample = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
+  const card = (words: string, href: string) => ({ ...sample.items[0], body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: words, marks: [{ type: "link", attrs: { href } }] },
+  ] }] }) })
+  const [filled, empty] = [card("Read the rules", "/rules"), card("Shop the sale", "")]
+  const warningAt = (index: number): PrePublishChecklistItem => ({
+    code: "missing_link_address", severity: "warning", message: "raw", locales: ["en"],
+    params: { blockType: "fixture-cards", blockId: sample.id, fieldName: `[${index}].body` },
+    field: `content.en.blocks.fixture-cards.items[${index}].body`,
+  })
+  const fresh: PrePublishChecklist = { canPublish: true, blockers: [], warnings: [warningAt(0)] }
+  // The list on the screen is still the one of before Save, or its warnings are new and an old blocker stays.
+  mocks.checklist = list === "stale" ? { ...fresh, warnings: [warningAt(1)] }
+    : { ...fresh, canPublish: false, blockers: [blocking("en", "missing_heading")] }
+  let acceptedBlocks: Block[] | undefined
+  mocks.save.mockImplementation(async ({ localized }) => {
+    acceptedBlocks = localized.draft.blocks
+    return { updatedAt: 101, draftGeneration: 3 }
+  })
+  mocks.convex.query.mockImplementation(async (ref) => {
+    const name = getFunctionName(ref as never)
+    if (name === "cms/pages:getPrePublishChecklist") return fresh
+    if (name === "cms/pages:getForEdit") return {
+      page: { content: { en: { blocks: acceptedBlocks } } },
+      publication: { locales: [{ locale: "en", draftGeneration: 3 }] },
+    }
+    return []
+  })
+  const { header, refreshSaved } = mount({ locale: "en", requestedLocale: "en", entries: blockerEntries("en"), blocks: [fixtureAsBlock({ ...sample, items: [filled, empty] })] })
+  act(() => mocks.editBlocks?.([fixtureAsBlock({ ...sample, items: [empty, filled] })]))
+  fireEvent.click(header.getByRole("button", { name: "Save" }))
+  await waitFor(() => expect(mocks.convex.query).toHaveBeenCalledWith(expect.anything(), { id: "page-1" }))
+  refreshSaved(acceptedBlocks!)
+  fireEvent.click(header.getByRole("button", { name: /Page readiness/ }))
+  const dialog = await screen.findByRole("dialog", { name: "Page readiness" })
+  fireEvent.click(within(dialog).getByRole("button", { name: "Edit text" }))
+  if (list === "stale") {
+    await waitFor(() => expect(dialog).toBeVisible())
+    return expect(mocks.focusTargets).toHaveLength(0)
+  }
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "items.0.body" })).toHaveFocus())
+  expect(mocks.focusTargets.at(-1)).toMatchObject({ blockId: sample.id, fieldPath: "items.0.body" })
+})
+
 import { BLOCK_METADATA as fixtureMetadata } from "@/lib/blocks/builder"
 Reflect.set(fixtureMetadata, "fixture-cards", { ...fixtureMetadata["contact-form"], label: "Cards", description: "Test-only cards." })

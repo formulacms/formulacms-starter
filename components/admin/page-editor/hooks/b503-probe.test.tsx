@@ -1,3 +1,6 @@
+import { articleType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 // Regression seam: mocked server acceptance and same-tab session recovery.
 // Helpers narrowed from use-page-save.test.tsx:80-225 and recovery cases:1161-1254.
 import { useLayoutEffect, useState, type ReactNode } from "react"
@@ -79,8 +82,8 @@ const getBase = () => base
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 type Identity = "A" | "B" | "C" | "D" | "none" | "other"
 function makeDraft(identity: "A" | "B" | "C" | "D"): PageSaveDraft {
-  const block = createInstalledDefaultBlock("rich-text")
-  if (block.type !== "rich-text") throw new Error("Expected rich-text fixture")
+  const block = createInstalledDefaultBlock(articleType)
+  if (block.type !== articleType) throw new Error("Expected rich-text fixture")
   return {
     title: "Probe", slug: "b503-probe", pageType: "page", parentId: "",
     metaTitle: "", metaDescription: "", seoNoIndex: false, seoNoFollow: false,
@@ -701,7 +704,7 @@ function PendingHistoryProbe({ writer, observe, publisher, initialDraft = A }: {
   })
   useLayoutEffect(() => observe(state))
   const block = draft.blocks[0]
-  if (block.type !== "rich-text") throw new Error("Expected rich-text fixture")
+  if (block.type !== articleType) throw new Error("Expected rich-text fixture")
   return (
     <RichTextHistoryGuard disabled={state.isSaving} isPending={state.isSaveOrPublishPending}>
       <RichTextEditor
@@ -710,7 +713,7 @@ function PendingHistoryProbe({ writer, observe, publisher, initialDraft = A }: {
         contract="full"
         onChange={(body) => setDraft(previous => ({
           ...previous,
-          blocks: previous.blocks.map(item => item.type === "rich-text"
+          blocks: previous.blocks.map(item => item.type === articleType
             ? { ...item, primary: { ...item.primary, body } } : item),
         }))}
       />
@@ -759,7 +762,7 @@ it.each([
   })
   else fireEvent.input(description, { target: { value: "SEO Ax" }, inputType: "insertText", data: "x" })
   const submitted = field === "body Backspace"
-    ? { ...initialDraft, blocks: initialDraft.blocks.map(block => block.type === "rich-text"
+    ? { ...initialDraft, blocks: initialDraft.blocks.map(block => block.type === articleType
       ? { ...block, primary: { ...block.primary, body: JSON.stringify(body.editor.getJSON()) } } : block) }
     : { ...initialDraft, metaDescription: "SEO Ax" }
   // Exercise cleanup of an existing working C as well as retention of B.

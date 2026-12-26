@@ -118,20 +118,6 @@ export function buildPMDocForContract(
 }
 
 /** Build the canonical document shape for one configured rich-text field. */
-/** One pass, linear: split on newline runs, trim only the whitespace that
- * touches a newline, drop empty pieces, join with one space. */
-function joinTitleText(text: string): string {
-  const pieces = text.split(/[\r\n]+/)
-  if (pieces.length === 1) return text
-  const last = pieces.length - 1
-  return pieces
-    .map((piece, at) =>
-      at === 0 ? piece.trimEnd() : at === last ? piece.trimStart() : piece.trim()
-    )
-    .filter(Boolean)
-    .join(" ")
-}
-
 export function buildFieldDoc(
   text: string,
   config: FieldContract | RichTextContractConfig,
@@ -153,15 +139,14 @@ export function buildFieldDoc(
     return buildPMDoc(text, contract.contract, options)
   }
   const inline: PMInlineNode[] = []
-  // A title is one line: a newline run inside the text becomes one space and
-  // one at either end is dropped. Typed spaces stay: a controlled input
-  // round-trips this on every key, so "What is " must keep its last space.
-  const line = joinTitleText(text)
+  // `toFieldShape` makes each newline a line break of the title. Typed spaces
+  // stay: a controlled input round-trips this on every key, so "What is " must
+  // keep its last space.
   inline.push(
     ...(options.emphasis
-      ? parseEmphasis(line)
-      : line
-        ? [{ type: "text" as const, text: line }]
+      ? parseEmphasis(text)
+      : text
+        ? [{ type: "text" as const, text }]
         : [])
   )
   const paragraph: { type: "paragraph"; content?: PMInlineNode[] } = {
@@ -221,11 +206,10 @@ function markdownBlocks(tokens: Token[], spec: ProfileSpec): MarkdownBlock[] {
       const heading = token as Tokens.Heading
       const inline = markdownInline(heading.text)
       if (!inline.length) continue
-      const level = nearestLevel(heading.depth, spec)
       out.push(
-        level === undefined
-          ? { type: "paragraph", content: inline }
-          : { type: "heading", attrs: { level }, content: inline }
+        spec.nodes.has("heading")
+          ? { type: "heading", attrs: { level: heading.depth }, content: inline }
+          : { type: "paragraph", content: inline }
       )
     } else if (token.type === "list") {
       out.push(...markdownList(token as Tokens.List, spec))
@@ -278,20 +262,6 @@ function plainBlockText(token: Token): string {
   return token.type === "paragraph" || token.type === "text"
     ? (generic.text ?? generic.raw ?? "")
     : (generic.raw ?? generic.text ?? "")
-}
-
-/** The allowed AI heading level nearest to `depth`, excluding owner-chosen H1. */
-function nearestLevel(depth: number, spec: ProfileSpec): number | undefined {
-  if (!spec.nodes.has("heading")) return undefined
-  let best: number | undefined
-  for (const level of spec.headingLevels)
-    if (
-      level !== 1 &&
-      (best === undefined ||
-        Math.abs(level - depth) < Math.abs(best - depth))
-    )
-      best = level
-  return best
 }
 
 function markdownInline(source: string): PMTextNode[] {

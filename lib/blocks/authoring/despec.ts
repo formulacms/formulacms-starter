@@ -103,7 +103,6 @@ export function blockDefinitionToSpec(
     description: meta.description,
     icon: meta.icon,
     group: meta.group,
-    ...(def.opensPage !== undefined ? { opensPage: def.opensPage } : {}),
     primary: groupSpecFor(type, def.primary, forAdmission),
     ...(items ? { items } : {}),
     aiHint: {
@@ -159,10 +158,11 @@ export async function blockTypeToCurrentAdmissionSpec(root: string, entry: Block
 export async function blockTypeToCurrentSpecs(
   root: string,
   entry: BlockManifestEntry
-): Promise<{ spec: BlockSpec; admissionSpec: BlockSpec }> {
+): Promise<{ spec: BlockSpec; admissionSpec: BlockSpec; preview: BlockSpec["preview"] }> {
   const definition = await loadCurrentBlockDefinition(root, entry)
   return {
     spec: blockDefinitionToSpec(entry.type, definition, entry),
     admissionSpec: blockDefinitionToSpec(entry.type, definition, entry, true),
+    preview: definition.preview,
   }
 }

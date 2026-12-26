@@ -130,6 +130,27 @@ export function isR1LiteralSource(path: string): boolean {
 }
 
 /**
+ * Renderers that came with the site and that Delete took away with their
+ * block: the block is in the site's starter selection, no longer in its block
+ * list. This source repository has no selection, so here every file must exist.
+ */
+export function deletedBlockFiles(root: string): ReadonlySet<string> {
+  const selection = join(root, "starter.selection.json")
+  if (!existsSync(selection)) return new Set()
+  const listed = new Set(
+    readJson<{ type: string }[]>(
+      join(root, "lib/blocks/blocks.manifest.json")
+    ).map(({ type }) => type)
+  )
+  return new Set(
+    readJson<{ blocks: string[] }>(selection)
+      .blocks.filter((type) => !listed.has(type))
+      .map((type) => `components/blocks/${type}.tsx`)
+      .filter((path) => !existsSync(join(root, path)))
+  )
+}
+
+/**
  * Resolve the reviewed runtime inventory. The source-only projection test
  * keeps this list equal to the canonical release selector. Overlay bytes are
  * read from their source twin in the engine and from the projected target in
@@ -153,7 +174,8 @@ export function discoverR1ShippedFiles(
         throw new Error(`R1 inventory contains a non-shipped path: ${target}`)
     }
   }
-  return config.shippedFiles.map((shippedPath) => {
+  const deleted = deletedBlockFiles(root)
+  return config.shippedFiles.filter((path) => !deleted.has(path)).map((shippedPath) => {
     if (!isR1LiteralSource(shippedPath)) {
       throw new Error(
         `R1 inventory contains an out-of-scope path: ${shippedPath}`

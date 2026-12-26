@@ -295,7 +295,7 @@ describe("normalizeRenderDocument", () => {
 
     expect(
       levels("basic", [4, "4", "2", "missing", "garbage", 0, 2.5])
-    ).toEqual([3, 3, 2, 2, 2, 2, 2])
+    ).toEqual([4, 4, 2, 2, 2, 2, 2])
     expect(levels("full", [7, "missing", "garbage"])).toEqual([6, 2, 2])
     expect(levels("title", ["missing", "6"])).toEqual([2, 6])
     expect(
@@ -581,7 +581,7 @@ describe("normalizeRenderDocument", () => {
     expect(normalizeRenderDocument(reloaded, "basic")).toEqual(once)
     expect(once.content?.[0]).toMatchObject({
       type: "heading",
-      attrs: { level: 3 },
+      attrs: { level: 6 },
     })
     expect(JSON.stringify(stored)).toBe(before)
     expect(stored.fr.content[0]?.content[0]?.text).toBe("FR draft")

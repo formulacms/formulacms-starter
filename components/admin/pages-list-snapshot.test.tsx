@@ -1,3 +1,7 @@
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import {
   act,
   fireEvent,
@@ -806,7 +810,7 @@ describe("Pages list row Publish", () => {
       getFunctionName(reference as never) === "cms/pages:getPrePublishChecklist"
         ? {
             canPublish: false,
-            blockers: [{ code: "missing_default_locale_title" }],
+            blockers: [{ code: "missing_default_locale_title", params: { contentType: "page" } }],
             warnings: [],
           }
         : null
@@ -814,7 +818,7 @@ describe("Pages list row Publish", () => {
     await chooseFrenchPublish()
     await waitFor(() => expect(toastError).toHaveBeenCalled())
     expect(toastError.mock.calls[0]![0]).toBe(
-      'Can’t publish "À propos": Add a title for the default locale (the selected language) before publishing.'
+      'Can’t publish "À propos": Give it a name before publishing.'
     )
     expect(publish).not.toHaveBeenCalled()
     const action = toastError.mock.calls[0]![1].action
@@ -920,7 +924,7 @@ describe("Pages list row Publish", () => {
 
   describe("server refusal field parity", () => {
     installPublishRelationFixture()
-    it.each(publishBlockerParityCases)("$locale $kind equals readiness through the Content list", blockProfile(["hero", "rich-text"]), async ({ locale, item, replacementWording }) => {
+    it.each(publishBlockerParityCases)("$locale $kind equals readiness through the Content list", blockProfile([]), async ({ locale, item, replacementWording }) => {
       mutations["cms/publication:publishLocale"] = vi.fn().mockRejectedValue(
         new ConvexError({ code: "PAGE_PUBLISH_BLOCKED", locale, blockers: [{ code: item.code, params: item.params, field: item.field }] })
       )
@@ -981,7 +985,7 @@ describe("Pages list row Publish", () => {
     expect(toastSuccess).not.toHaveBeenCalled()
   })
 
-  it("confirms alt text and opener warnings and publishes", async () => {
+  it("confirms alt text and H1 warnings and publishes", async () => {
     const publish = (mutations["cms/publication:publishLocale"] = vi.fn()
       .mockResolvedValue({ snapshotId: "s", publicGeneration: 6, publishedAt: 1 }))
     convexQuery.mockImplementation(async (reference: unknown) =>
@@ -991,7 +995,7 @@ describe("Pages list row Publish", () => {
             blockers: [],
             warnings: [
               { code: "missing_image_alt_text", severity: "warning", params: { blockType: "section" }, locales: ["fr"] },
-              { code: "opener_not_first", severity: "warning", locales: ["fr"] },
+              { code: "h1_missing", severity: "warning", locales: ["fr"] },
             ],
           }
         : null
@@ -1002,7 +1006,7 @@ describe("Pages list row Publish", () => {
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
       description: [
         "FR content block image is missing alt text.",
-        en.editor.prePublish.items.openerNotFirst,
+        en.editor.prePublish.items.h1Missing.replace("{locale}", "FR"),
       ].join("\n"),
     }))
   })

@@ -1,5 +1,4 @@
 /// <reference types="vite/client" />
-import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
@@ -21,11 +20,15 @@ import type {
  * present modules. The API proxy and generated declarations are not an
  * inventory; exported registrations in loaded function modules are.
  */
-// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
+// Generic presentation coverage uses a test catalog and test blocks, not a shipped one.
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
-  return testPresentationReaders(actual, "hero")
+  return testPresentationReaders(actual, "fixture-hero")
 })
 
 vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
@@ -33,7 +36,7 @@ vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
   return {
     ...actual,
     hasOwnedBlockPresentationRenderer: (type: string, id: string) =>
-      (type === "hero" && id === "centered") ||
+      (type === "fixture-hero" && id === "centered") ||
       actual.hasOwnedBlockPresentationRenderer(type, id),
   }
 })
@@ -188,14 +191,7 @@ describe("public Convex authorization matrix", () => {
   })
 
   for (const row of executableRows) {
-    // These rows assert the owned Hero presentation/installed authoring contract.
-    const needsHero = [
-      "cms/blocks:getPresentationCatalog",
-      "cms/blocks:setPresentationArchived",
-      "cms/blocks:getBlockAuthoringState",
-    ].includes(row.name)
-    const profile = blockProfile(needsHero ? ["hero"] : [])
-    test(row.name, profile, async () => {
+    test(row.name, async () => {
       await row.run(testModules)
     })
   }

@@ -113,7 +113,7 @@ function describeKind(kind: string | null): string {
  * then the process environment, then `.env`. Every value present must be a
  * development kind, so a stray `prod:` anywhere refuses the step.
  */
-function resolveDeployment({ processEnv, envLocalText, envText }: EnvFiles) {
+export function resolveDeployment({ processEnv, envLocalText, envText }: EnvFiles) {
   const candidates = [
     parseEnvText(envLocalText ?? "").get("CONVEX_DEPLOYMENT"),
     processEnv.CONVEX_DEPLOYMENT,
@@ -300,7 +300,8 @@ const RUN_TIMEOUT_MS = 60_000
  */
 export function createConvexRunner(
   projectRoot: string,
-  baseEnv: NodeJS.ProcessEnv = process.env
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  limit: { timeout: number; killSignal?: NodeJS.Signals } = { timeout: RUN_TIMEOUT_MS }
 ): ConvexRunner {
   const packageRoot = join(projectRoot, "node_modules", "convex")
   const { bin } = JSON.parse(
@@ -319,7 +320,7 @@ export function createConvexRunner(
         cwd: projectRoot,
         env,
         stdio: ["pipe", "pipe", "pipe"],
-        timeout: RUN_TIMEOUT_MS,
+        ...limit,
       })
       let stdout = ""
       let stderr = ""
@@ -334,7 +335,7 @@ export function createConvexRunner(
     })
 }
 
-function childError(result: ConvexRunResult): string {
+export function childError(result: ConvexRunResult): string {
   const lines = result.stderr
     .split(/\r?\n/)
     .map((line) => line.trim())

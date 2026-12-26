@@ -1,5 +1,5 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { blockProfile } from "@/test-utils/block-profile"
+import { asFixtureForm, fixtureAsBlock, fixtureFormType } from "@/test-utils/fixture-blocks"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as shapeModule from "./shape"
 import { buildFieldDoc } from "./build"
@@ -7,6 +7,11 @@ import { resolveFieldContract } from "./contracts"
 import { validateStrict } from "./strict"
 import { writeBlockFields } from "./write"
 
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 type JsonRecord = Record<string, unknown>
 
@@ -57,14 +62,14 @@ function expectGeneratedInputHasOnlyPlainTitleNodes(value: string): void {
 describe("generated title conversion proof", () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it("passes generated text through the real shape converter without link reports", blockProfile([]), () => {
+  it("passes generated text through the real shape converter without link reports", () => {
     const generatedText =
       '[guide](https://example.test) <a href="https://example.test">HTML</a> {"url":"https://example.test"} **bold** *italic*\nsecond line'
-    const hero = createSampleBlock("contact-form")
+    const section = asFixtureForm(createSampleBlock(fixtureFormType))
     const fixture = {
-      ...hero,
+      ...section,
       primary: {
-        ...hero.primary,
+        ...section.primary,
         heading: "",
       },
       items: [],
@@ -104,13 +109,12 @@ describe("generated title conversion proof", () => {
       expect(converterInputs[0]?.contract).toBe("title")
       expectGeneratedInputHasOnlyPlainTitleNodes(converterInputs[0]!.value)
       const converterInput = JSON.parse(converterInputs[0]!.value) as JsonRecord
-      // A title is one line: the generated newline arrives as a space.
       expect(decodedText(converterInput)).toBe(
-        generatedText.replaceAll("*", "").replaceAll("\n", " ")
+        generatedText.replaceAll("*", "")
       )
       expectGeneratedInputHasOnlyPlainTitleNodes(converterInputs[1]!.value)
       expect(decodedText(JSON.parse(converterInputs[1]!.value))).toBe(
-        "A bold item title second line"
+        "A bold item title\nsecond line"
       )
       expect(converterResults[0]?.removedLinks).toEqual([])
       expect(converterResults[1]?.removedLinks).toEqual([])
@@ -131,11 +135,8 @@ describe("generated title conversion proof", () => {
 
       const canonicalBytes = JSON.stringify(generatedTitle)
       fixture.primary.heading = canonicalBytes
-      const written = writeBlockFields(fixture, "en")
-      const writtenValue = written.value
-      expect(writtenValue.type).toBe("contact-form")
-      if (writtenValue.type !== "contact-form")
-        throw new Error("Expected the written section fixture")
+      const written = writeBlockFields(fixtureAsBlock(fixture), "en")
+      const writtenValue = asFixtureForm(written.value)
       expect(writtenValue.primary.heading).toBe(canonicalBytes)
       expect(written.reports).toEqual([])
       expect(converterSpy).toHaveBeenCalledTimes(3)

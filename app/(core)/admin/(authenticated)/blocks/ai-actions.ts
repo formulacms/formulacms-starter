@@ -5,7 +5,7 @@
 // The retired Convex actions (create/text/tweak/renderer-proposal, see
 // `convex/agents/blockAuthor.ts` for the retirement notice) shipped these on
 // the runtime BYOK lane. ADR-0032's 2026-07-14 amendment moved block
-// authoring back to the developer's machine: this file drives the local API
+// authoring back to the developer's machine: `ai-creator-run.ts` drives the local API
 // engine (`scripts/lib/ai-api-engine.ts`) with the Block
 // creator's saved settings (Convex `cms/aiSettings:blockCreator`, owner-only,
 // AI module on) and the API key from the local environment, or the local
@@ -15,30 +15,21 @@
 // deployed admin — `assertLocalDevelopment` guards every entry point and
 // `/admin/blocks/create` already returns `notFound()` in production.
 //
-// The four actions here mirror the retired Convex creation/model actions so
+// The actions here mirror the retired Convex creation/model actions so
 // the create and model-tweak components can use the build lane without changing
 // their surrounding retry / persist orchestration. Interactive whole-renderer
 // refinement was removed from block-sim by Plan 032 Phase 0.
 
 import type { AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
 import { admissionRefusal } from "@/lib/blocks/authoring/write-action"
-import { createLocalAccounting } from "@/lib/ai/local-accounting"
-import { localProviderKeyPresenceNow } from "@/lib/local-api-keys-file"
-import { isApiTupleOffered, prependAssistantInstructions } from "@/lib/ai/task-profiles"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { api } from "@/convex/_generated/api"
 import { renderTemplate } from "@/convex/lib/agents/registry"
 import { buildMarkupSectionForLang } from "@/convex/lib/agents/markup"
-import type { BlockCreatorProfile } from "@/convex/agents/localGeneration"
-import { moduleFailureState } from "@/components/admin/module-gate"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
-import { fetchAuthQuery } from "@/lib/auth/server"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import { designWidthInstruction } from "@/lib/blocks/authoring/design-width"
-import { resolveBlockCreatorSelection } from "@/lib/blocks/authoring/creator-selection"
-import { assistantProviderName, assistantRecovery, setupRecovery, type AssistantRecovery } from "@/lib/assistant-readiness"
 import {
   extractAuthorResult,
   formatPresentationTriageContext,
@@ -58,8 +49,8 @@ import {
   NEW_BLOCK_OUTPUT_CONTRACT,
   OUTPUT_CONTRACT,
   BLOCK_INPUT_CAPS,
-  TEXT_OUTPUT_CONTRACT,
 } from "@/lib/blocks/authoring/contracts"
+import { prepareBlockCreatorRun } from "./ai-creator-run"
 import type { MarkupLang } from "@/convex/lib/agents/markup"
 import { MAX_MARKUP_CHARS } from "@/convex/lib/agents/markup"
 import {
@@ -70,15 +61,6 @@ import {
   resolveBlockVerificationScenario,
   type BlockVerificationScenario,
 } from "@/lib/blocks/verification"
-
-// Deferred local API engine (provider adapters and key reads). Same rule as
-// `translateFieldDev` in the sibling settings/ai/actions.ts: it stays in a
-// lazy chunk behind the local-dev gate. `turbopackIgnore` MUST NOT be added — the "@/"
-// alias would then reach raw Node unresolved at call time.
-async function loadEngineRuntime() {
-  assertLocalDevelopment("Block authoring in the admin")
-  return import("@/scripts/lib/ai-api-engine")
-}
 
 function logProposalRefusal(reason: string, raw: string): void {
   const shortenDataUris = (value: string) =>
@@ -129,109 +111,6 @@ async function extractAndCheckProposal(
     return { ...authored, specJson: checked }
   }
   return authored
-}
-
-// The Block creator's saved settings (Convex, owner-only, AI module on).
-async function readBlockCreatorSettings() {
-  try {
-    return await fetchAuthQuery(api.cms.aiSettings.blockCreator, { runtime: true })
-  } catch (error) {
-    if (moduleFailureState(error) === "off") {
-      throw new Error("AI is not enabled. You can enable it here.")
-    }
-    throw error
-  }
-}
-
-type BlockCreatorRun = (step: {
-  systemPrompt: string
-  prompt: string
-  images: import("@/scripts/lib/ai-api-engine").EngineImage[]
-}) => Promise<{ text: string; modelId: string }>
-
-const STEP_PHASES = {
-  "vision-spec": "block-spec",
-  "renderer-jsx": "renderer-jsx",
-} as const
-
-// Which engine runs a Block creator step. A local tool chosen in Settings ›
-// AI runs it, with the saved model and effort, for a browser on this
-// computer only: from another device the route check refuses, and the step
-// never switches to an API service. Otherwise the Block creator runs with its
-// saved provider, model and effort. It fails closed when the AI module is
-// off, when nothing is saved, when the saved provider has no local key, or
-// when Settings › AI no longer offers the saved model (for example after the
-// provider's connection was refused); it never switches to another provider
-// on its own. The saved Instructions apply to both.
-// A setup refusal crosses the Server Action boundary as its message only (a
-// structured error loses its data there), so it leaves as the exact recovery
-// text in the owner's admin language.
-async function setupRefusal(recovery: AssistantRecovery): Promise<Error> {
-  const { getTranslations } = await import("next-intl/server")
-  const t = await getTranslations("settings.aiScreen")
-  return new Error(t(`recovery.${recovery.action}`, { provider: t(`names.${assistantProviderName(recovery.provider)}`) }))
-}
-
-async function prepareBlockCreatorRun(
-  profile: BlockCreatorProfile
-): Promise<BlockCreatorRun> {
-  assertLocalDevelopment("Block authoring in the admin")
-  const phase = STEP_PHASES[profile]
-  const { resolveLocalAiRoute } = await import("../pages/local-ai-routing")
-  const route = await resolveLocalAiRoute(profile).catch(async (error: unknown) => {
-    const recovery = setupRecovery(error)
-    throw recovery ? await setupRefusal(recovery) : error
-  })
-  const saved = await readBlockCreatorSettings()
-  const request = (step: Parameters<BlockCreatorRun>[0]) => ({
-    instructions: prependAssistantInstructions(
-      saved.instructions,
-      step.systemPrompt
-    ),
-    prompt: step.prompt,
-    images: step.images,
-    profile,
-    phase,
-  })
-  if (route.engine === "claude" || route.engine === "codex") {
-    const { resolveLocalBlockCreatorReadiness } = await import(
-      "@/lib/ai/local-block-creator-readiness.server"
-    )
-    const readiness = await resolveLocalBlockCreatorReadiness({
-      engine: route.engine, model: route.model, effort: route.effort,
-    })
-    if (!readiness.ready) throw await setupRefusal(readiness.recovery)
-    const { runBlockCreatorStepOnLocalTool } = await import("./ai-local-tool")
-    return (step) => runBlockCreatorStepOnLocalTool(readiness.choice, request(step))
-  }
-
-  if (saved.provider && !saved.tuple) throw await setupRefusal(assistantRecovery({ provider: saved.provider, word: "ready", modelRequired: true }))
-  const selection = resolveBlockCreatorSelection(
-    saved.tuple,
-    localProviderKeyPresenceNow()
-  )
-  if (!selection.keyPresent || selection.provider === null) {
-    throw new Error("The selected AI provider is not configured.")
-  }
-  const { provider, model, effort } = selection
-  // Same rule as Settings › AI: the saved model must still be offered. A
-  // refused connection offers no models for its provider.
-  const offered = saved.choices[provider]
-  if (!saved.tuple || !isApiTupleOffered(saved.tuple, offered)) {
-    throw await setupRefusal(assistantRecovery({ provider, word: offered.length ? "ready" : "other", modelRequired: true }))
-  }
-  const { generateWithLocalApi } = await loadEngineRuntime()
-  const { catalogFromEntries } = await import("@/lib/ai/model-catalog")
-  const catalog = catalogFromEntries(saved.catalog)
-  const accounting = createLocalAccounting()
-  return async (step) => {
-    const result = await generateWithLocalApi(
-      { provider, model, effort, catalog, ...request(step) },
-      accounting
-    )
-    // The requested model, as the retired Convex action reported it.
-    return { text: result.text, modelId: result.selected.model }
-  }
 }
 
 interface ImageInput {
@@ -412,64 +291,6 @@ export async function createBlockProposalDev(
     }
   } finally {
     await staged.cleanup()
-  }
-}
-
-export interface CreateTextBlockProposalArgs {
-  /** The user's own description of the block. */
-  readonly brief: string
-  readonly suggestedName?: string
-  readonly verificationScenario?: BlockVerificationScenario
-}
-
-export async function createTextBlockProposalDev(
-  args: CreateTextBlockProposalArgs
-): Promise<BlockProposalResult | AdmissionRefusal> {
-  assertLocalDevelopment("Block authoring in the admin")
-  await requireInstallationOwner(
-    "Only the installation owner can author blocks."
-  )
-
-  const brief = args.brief.trim()
-  if (!brief) throw new Error("Brief is required.")
-  if (args.verificationScenario !== undefined) {
-    const scenario = resolveBlockVerificationScenario(args.verificationScenario)
-    if (!scenario) throw new Error("Invalid or disabled verification scenario.")
-    return getBlockVerificationProposal(scenario)
-  }
-  assertCreateInputWithinCaps(brief, args.suggestedName)
-
-  const run = await prepareBlockCreatorRun("vision-spec")
-
-  const prompt =
-    renderTemplate(BLOCK_CREATE_AUTHOR_AGENT.userPromptTemplate, {
-      brief: buildCreateBlockBrief({
-        source: "description",
-        hasImage: false,
-        userText: brief,
-        suggestedName: args.suggestedName,
-      }),
-    }) +
-    TEXT_OUTPUT_CONTRACT +
-    "\n\n" +
-    formatPresentationTriageContext(await readBlockPresentationCatalog())
-
-  const result = await run({
-    systemPrompt: BLOCK_CREATE_AUTHOR_AGENT.systemPrompt,
-    prompt,
-    images: [],
-  })
-  const authored = await extractAndCheckProposal(
-    result.text,
-    await readBlockPresentationCatalog()
-  )
-  if (authored && "status" in authored) return authored
-  return {
-    proposal: result.text.trim(),
-    specJson: authored?.kind === "single-block" ? authored.specJson : null,
-    decomposition:
-      authored?.kind === "decomposition" ? authored.sections : null,
-    modelId: result.modelId,
   }
 }
 

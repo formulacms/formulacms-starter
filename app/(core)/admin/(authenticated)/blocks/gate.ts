@@ -1,1 +1,1 @@
-export { runTypecheckGate, runBlockGate } from "@/lib/blocks/authoring/gate"
+export { BlockDeletionGateError, runBlockGate, runDeletionGate } from "@/lib/blocks/authoring/gate"

@@ -9,10 +9,13 @@ import { localizeCanonicalNav } from "@/convex/lib/menu/canonical"
 import type { NavItem } from "@/convex/lib/menu"
 import { NextIntlClientProvider } from "next-intl"
 import en from "@/messages/admin/en.json"
+import { LeaveGuardProvider, useLeaveGuard } from "@/components/admin/leave-guard"
 import { MenuEditor } from "./menu-editor"
 import MenusPage from "@/app/(core)/admin/(authenticated)/menus/page"
 import { toast } from "@/lib/toast"
 
+const site = vi.hoisted(() => ({ modes: "both" }))
+vi.mock("@/config/site-modes", () => ({ get SITE_MODES() { return site.modes } }))
 const mocks = vi.hoisted(() => ({
   nav: [] as NavItem[],
   file: { _id: "file", kind: "icon", filename: "leaf.png" },
@@ -831,6 +834,47 @@ test("leave and locale confirms cancel without changing the draft; confirmed lea
   )
 })
 
+test("B902: an edited menu lends its leave question to the admin links; a clean, saved or closed one does not", async () => {
+  // Stands where a side-menu link stands: outside the editor.
+  function AdminLink() {
+    const guard = useLeaveGuard()
+    return <button type="button" onClick={() => guard.hasUnsavedChanges() && void guard.confirmLeave()}>Media</button>
+  }
+  const page = (editor: React.ReactNode) => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <LeaveGuardProvider><AdminLink />{editor}</LeaveGuardProvider>
+    </NextIntlClientProvider>
+  )
+  const view = render(page(<MenuEditor slug="primary" />))
+  const leave = () => fireEvent.click(screen.getByRole("button", { name: "Media" }))
+  const edit = (from: string, to: string) =>
+    fireEvent.change(screen.getByDisplayValue(from), { target: { value: to } })
+
+  leave()
+  expect(mocks.confirm).not.toHaveBeenCalled()
+
+  mocks.confirm.mockResolvedValue(false)
+  edit("First", "Draft")
+  leave()
+  expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith({ title: en.menus.editor.leaveConfirm })
+  expect(screen.getByDisplayValue("Draft")).toBeTruthy()
+
+  mocks.save.mockImplementationOnce(async ({ nav }) => {
+    mocks.nav = nav
+    mocks.updatedAt = 2
+    return { id: "menu-id", updatedAt: 2 }
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(toast.success).toHaveBeenCalled())
+  leave()
+  expect(mocks.confirm).toHaveBeenCalledTimes(1)
+
+  edit("Draft", "Draft again")
+  view.rerender(page(null))
+  leave()
+  expect(mocks.confirm).toHaveBeenCalledTimes(1)
+})
+
 test("copy overwrite confirm cancels without changing any localized text", async () => {
   renderEditor()
   fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
@@ -1252,6 +1296,40 @@ test.each(["https://store.example.com", "http://localhost:3300"])(
   }
 )
 
+test("B901: a typed address of a page of this site shows as that page right after Save", async () => {
+  const siteUrl = "https://store.example.com"
+  const pageId = "news-page" as import("@/convex/_generated/dataModel").Id<"pages">
+  const link = en.menus.link
+  mocks.configuredSiteUrl = siteUrl
+  mocks.nav = [{ id: "news", label: { en: "News" } }]
+  const baseQuery = mocks.useQuery.getMockImplementation()!
+  mocks.useQuery.mockImplementation((reference, args) =>
+    args !== "skip" && getFunctionName(reference) === "cms/pages:getLinkablePageSelection"
+      ? { status: "available", page: {
+          _id: pageId, pageType: "page", status: "published", slug: "news",
+          localizedTitles: { en: "Latest news" }, localePublicationStates: { en: "published" },
+        } }
+      : baseQuery(reference, args)
+  )
+  // The server stores the address of a published page as a link to that page.
+  mocks.save.mockImplementationOnce(async ({ nav }: FunctionArgs<typeof api.cms.menus.saveCanonical>) => {
+    expect(nav[0]!.target).toMatchObject({ type: "external", url: `${siteUrl}/news` })
+    mocks.nav = [{ id: "news", label: { en: "News" }, target: { type: "internal", pageId } }]
+    mocks.updatedAt = 2
+    return { id: "menu-id", updatedAt: 2 }
+  })
+  renderEditor()
+  fireEvent.click(screen.getByRole("button", { name: en.menus.navigationItem.expand }))
+  fireEvent.mouseDown(screen.getByRole("tab", { name: link.url }))
+  fireEvent.change(screen.getByRole("textbox", { name: link.externalUrl }), { target: { value: `${siteUrl}/news` } })
+  fireEvent.click(screen.getByRole("button", { name: en.menus.editor.save }))
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: link.page })).toHaveAttribute("aria-selected", "true")
+  )
+  expect(screen.getByRole("button", { name: /select page \(en\)/i })).toHaveTextContent("Latest news")
+  expect(screen.queryByRole("alert")).toBeNull()
+})
+
 for (const adminLocale of ["en", "fr"] as const) {
   for (const contentLocale of ["en", "fr"] as const) {
     for (const method of ["paste", "type"] as const) {
@@ -1578,6 +1656,18 @@ test.each(["Music", "HelpCircle", "AlertCircle", "CheckCircle", "Home", "Unlock"
   fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
   await waitFor(() => expect(mocks.save).toHaveBeenCalled())
   expect(mocks.save.mock.calls[0][0].nav[0]).toMatchObject({ icon, iconPlacement: "right" })
+})
+
+test.each(["light", "dark"])("a site that shows %s only has one header preview", (modes) => {
+  site.modes = modes
+  try {
+    const { container } = openContact()
+    const headers = container.querySelectorAll("header")
+    expect(headers).toHaveLength(1)
+    expect(headers[0].classList.contains("dark")).toBe(modes === "dark")
+  } finally {
+    site.modes = "both"
+  }
 })
 
 test("D2 translated preview follows the label without shared controls", async () => {

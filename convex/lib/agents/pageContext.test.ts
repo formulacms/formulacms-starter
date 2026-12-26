@@ -1,7 +1,7 @@
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
-  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal())
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
 })
 import { vi } from "vitest"
 import { describe, expect, test } from "vitest"
@@ -79,9 +79,9 @@ describe("flattenBlockText", () => {
   test("keeps ordinary numeric FAQ text as text", () => {
     const faq = {
       id: "faq-number",
-      type: "contact-form",
+      type: "fixture-form",
       enabled: true,
-      primary: { heading: "", submitLabel: "12345" },
+      primary: { heading: "", actionLabel: "12345" },
     } as unknown as Block
     expect(flattenBlockText(faq)).toBe("12345")
   })
@@ -99,9 +99,9 @@ describe("flattenBlockText", () => {
     })
     const faq = {
       id: "faq-json-text",
-      type: "contact-form",
+      type: "fixture-form",
       enabled: true,
-      primary: { heading: "", submitLabel: literal },
+      primary: { heading: "", actionLabel: literal },
     } as unknown as Block
     expect(flattenBlockText(faq)).toBe(literal)
   })

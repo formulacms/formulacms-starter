@@ -6,6 +6,7 @@ import {
   readFieldText,
   transitionForField,
 } from "@/convex/lib/richtext/transitions"
+import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { humanize } from "@/lib/humanize"
 export { humanize } from "@/lib/humanize"
 
@@ -58,25 +59,6 @@ function fieldLabelFor(key: string): string {
   return humanize(key)
 }
 
-/** Extract plain text from a stored rich-text value (PM-JSON, or legacy HTML). */
-function richTextToPlain(value: unknown): string {
-  if (typeof value !== "string" || !value) return ""
-  try {
-    const doc = JSON.parse(value) as unknown
-    const parts: string[] = []
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== "object") return
-      const n = node as { text?: unknown; content?: unknown }
-      if (typeof n.text === "string") parts.push(n.text)
-      if (Array.isArray(n.content)) n.content.forEach(walk)
-    }
-    walk(doc)
-    return parts.join("")
-  } catch {
-    return value.replace(/<[^>]*>/g, " ")
-  }
-}
-
 /**
  * Flatten a sample/real block to its visible, targetable leaves. Walks the
  * descriptor alongside the value so list rows carry real indices. Skips
@@ -105,7 +87,9 @@ export function flattenBlockContent(block: Block): TargetEntry[] {
       const text = normalizeText(
         typeof value === "string" && transitionForField(address)
           ? readFieldText(address, value)
-          : richTextToPlain(value)
+          : typeof value === "string"
+            ? richTextToPlainText(value)
+            : ""
       )
       entries.push({
         path,

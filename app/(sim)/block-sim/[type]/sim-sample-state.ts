@@ -44,8 +44,7 @@ export const canonicalSamplePath = (path: string) =>
 // shipped examples: the simulator's click editing is part of the block factory.
 const INSTALLED: ReadonlySet<string> = new Set(INSTALLED_BLOCK_TYPES)
 
-/** The block editor only passes the block. Descriptor tooling can also check its heading sample. */
-export function sampleFields(block: Block, pageHeading?: string): SampleField[] {
+export function sampleFields(block: Block): SampleField[] {
   if (!INSTALLED.has(block.type)) return []
   const def = readBlockDefinition(block.type) as {
     primary: Primitive
@@ -79,8 +78,6 @@ export function sampleFields(block: Block, pageHeading?: string): SampleField[] 
   walkValue(def.primary, block.primary, visit, "primary")
   if (def.items)
     walkValue(def.items, (block as { items?: unknown }).items, visit, "items")
-  if (pageHeading !== undefined)
-    result.push({ path: "page.heading", contract: "title", value: pageHeading })
   return result
 }
 

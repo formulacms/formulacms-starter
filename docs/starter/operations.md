@@ -80,10 +80,14 @@ Release 0.5.4 also supports fresh installs only: the v0.5.3 to v0.5.4 hop is
 `unsupported`, and the checker refuses it
 with exit 1. Start a new site and a new Convex deployment from v0.5.4; do not
 merge or pull it into a 0.5.3 site or reuse that site’s backend.
+Release 0.5.5 also supports fresh installs only: the v0.5.4 to v0.5.5 hop is
+`unsupported`, and the checker refuses it
+with exit 1. Start a new site and a new Convex deployment from v0.5.5; do not
+merge or pull it into a 0.5.4 site or reuse that site’s backend.
 From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3 and 0.5.4) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4 and 0.5.5) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for exact tagged source-to-target paths. Validate a
 named hop before merging it:
@@ -359,7 +363,7 @@ Required public-request proof pairing:
 
 | Variable                  | Where                   | Purpose                                                                    |
 | ------------------------- | ----------------------- | -------------------------------------------------------------------------- |
-| `CONTACT_IP_PROOF_SECRET` | Next env and Convex env | Proves trusted client keys for contact messages and local AI audit events. |
+| `CONTACT_IP_PROOF_SECRET` | Next env and Convex env | Proves trusted client keys for contact messages, local AI audit events and the last checks of a block delete. |
 
 Without an exact pairing, contact messages still arrive, but every sender
 uses only the site-wide rate limit (`convex/lib/contactIpProof.ts`,
@@ -761,10 +765,10 @@ node --import tsx scripts/check-release-transition.ts \
   --target-tag <target-tag>
 ```
 
-`engine.manifest.json` separately says schema version 6 is the fresh-install
-baseline and supports no upgrade from schema version 5 (releases 0.3.0 and
-0.3.1) or schema version 4 (release 0.2.0), while schema version 3 or older is
-unsupported.
+`engine.manifest.json` separately says schema version 7 is the fresh-install
+baseline and supports no upgrade from schema version 6 (release 0.4.0), schema
+version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), while
+schema version 3 or older is unsupported.
 
 1. Create an upgrade branch from the fork's main branch:
 

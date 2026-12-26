@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, test } from "vitest"
 import { api } from "./_generated/api"
@@ -40,7 +41,7 @@ describe("app-local Block authoring state", () => {
     ).toBeNull()
   })
 
-  test("reports current contract/profile and retained archive metadata without writing", blockProfile(["hero"]), async () => {
+  test("reports current contract/profile and the archive list without writing", blockProfile(["hero"]), async () => {
     const t = fixture()
     const settingsId = await t.run((ctx) =>
       ctx.db.insert("siteSettings", {
@@ -48,10 +49,10 @@ describe("app-local Block authoring state", () => {
         siteUrl: "",
         defaultLocale: "en",
         enabledLocales: ["en"],
-        archivedBlockTypes: ["hero", "retained-unknown-type"],
         updatedAt: 42,
       })
     )
+    archiveBlockTypes("hero")
     const before = await t.run((ctx) => ctx.db.get("siteSettings", settingsId))
     const state = await t
       .withIdentity(OWNER)
@@ -62,16 +63,14 @@ describe("app-local Block authoring state", () => {
     expect(state.version).toBe("block-contract-state-v1")
     expect(state.registeredTypes).toContain("hero")
     expect(state.installedTypes).toContain("hero")
-    expect(state.archivedTypes).toEqual([
-      "hero",
-      "retained-unknown-type",
-    ])
+    expect(state.archivedTypes).toEqual(["hero"])
+    expect(await t.withIdentity(OWNER).query(api.cms.blocks.getArchivedBlockTypes, {})).toEqual(["hero"])
     const contracts = JSON.parse(state.contracts)
     expect(
       contracts["hero"].primary.config.fields.description.config.contract
     ).toBe("inline")
     expect(contracts["hero"].primary.config.fields).not.toHaveProperty("title")
-    expect(contracts["hero"].opensPage).toBe(true)
+    expect(contracts["hero"]).not.toHaveProperty("opensPage")
     expect(contracts["hero"].items.config.max).toBe(2)
     expect(contracts["hero"].validator.fields.type.value).toBe(
       "hero"

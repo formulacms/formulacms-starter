@@ -1,3 +1,4 @@
+import { bannerType } from "@/test-utils/screen-blocks"
 import { asFixtureCards, fixtureCardsDef, fixtureAsBlock, type FixtureCardsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -10,25 +11,27 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import { vi } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
 import { expect, test } from "vitest"
 import {
   blockDefs,
-  type HeroBlock,
   type Block,
 } from "@/convex/lib/blocks"
 import { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives"
 import { mergeBlockText, blockHasContent } from "./block-editor-text"
 
-function hero(id: string, buttonId: string, label: string): HeroBlock {
+type BannerBlock = Extract<Block, { type: typeof bannerType }>
+function hero(id: string, buttonId: string, label: string): BannerBlock {
   return {
     id,
-    type: "hero",
+    type: bannerType,
     enabled: true,
     primary: {
+      heading: "",
       eyebrow: "",
       eyebrowLinkLabel: "",
       eyebrowLink: { type: "none" },
@@ -56,7 +59,7 @@ test("whole-block copy replaces button copy without replacing its identity", blo
     source,
     blockDefs[target.type].primary,
     "copy"
-  ) as HeroBlock
+  ) as BannerBlock
 
   expect(changed.items[0]).toEqual(
     expect.objectContaining({ id: "target-button", label: "Source label" })
@@ -73,7 +76,7 @@ test.each(["translate", "write"] as const)(
       source,
       blockDefs[target.type].primary,
       mode
-    ) as HeroBlock
+    ) as BannerBlock
 
     expect(changed.items[0]).toEqual(
       expect.objectContaining({ id: "target-button", label: "Source label" })
@@ -98,7 +101,7 @@ test("whole-block merge keeps a source-only button and its producer identity", b
     source,
     blockDefs[target.type].primary,
     "write"
-  ) as HeroBlock
+  ) as BannerBlock
 
   expect(changed.items[1]).toEqual(
     expect.objectContaining({
@@ -112,17 +115,6 @@ test("button identity alone does not count as editor-authored copy", blockProfil
   const target = hero("target-block", "target-button", "")
 
   expect(blockHasContent(target, blockDefs[target.type].primary)).toBe(false)
-})
-
-test("hero delegates its title to the page Heading", blockProfile([]), () => {
-  const fields = (
-    blockDefs["hero"].primary.config as {
-      fields: Record<string, { kind: string; config: Record<string, unknown> }>
-    }
-  ).fields
-
-  expect(fields).not.toHaveProperty("title")
-  expect(blockDefs["hero"].opensPage).toBe(true)
 })
 
 test("block text merge projects a registered item title and preserves itemId", blockProfile([]), () => {

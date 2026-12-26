@@ -18,13 +18,14 @@
 
 import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
-import { BlockTweakToolbar, CornerToolbar } from "./block-tweak-toolbar"
+import { BlockTweakToolbar, CornerToolbar, TextToolbar } from "./block-tweak-toolbar"
+import { ColourPanel } from "./colour-panel"
 import { useBlockTweak } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
 import {
   UNLINKED,
   type LinkedTones,
-  type ToolbarSpacingAxis,
+  type PreviewAxis,
 } from "./block-tweak-toolbar-types"
 import type { TargetInfo } from "./block-preview"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
@@ -42,7 +43,7 @@ export function BlockTweakInspector({
 }: {
   target: TargetInfo
   onPreview: (
-    axis: ToolbarSpacingAxis,
+    axis: PreviewAxis,
     valueRem: number,
     loc: string,
     scope: TweakScope
@@ -93,6 +94,8 @@ export function BlockTweakInspector({
           key={`${target.loc}|${store.scope}`}
           values={tweak.values}
           busy={tweak.busy || !tweak.capabilities.spacing}
+          siteCorner={tweak.siteCorner}
+          onSiteCorner={tweak.onSiteCorner}
           linked={cornersLinked}
           onLinkedChange={setCornersLinked}
           onSpacingStep={tweak.onSpacingStep}
@@ -100,13 +103,23 @@ export function BlockTweakInspector({
           onTypedPending={tweak.onTypedPending}
         />
       </SimInspectorSection>
-      {(target.role || store.activeText) && (
+      {(target.ownText || store.activeText || (TYPOGRAPHY_CONTROLS_ENABLED && target.role)) && (
         <SimInspectorSection
           name="typography"
           label={fr ? "Texte" : "Text"}
           className="border-t pt-2"
         >
           <div className="flex flex-col gap-3">
+            {target.ownText && tweak.text && (
+              <TextToolbar
+                key={`${target.loc}|${store.scope}`}
+                text={tweak.text}
+                busy={tweak.busy || !tweak.capabilities.spacing}
+                onSpacingStep={tweak.onSpacingStep}
+                onSpacingSet={tweak.onSpacingSet}
+                onTypedPending={tweak.onTypedPending}
+              />
+            )}
             {TYPOGRAPHY_CONTROLS_ENABLED && (
               <SimTypographyControls
                 target={target}
@@ -118,6 +131,7 @@ export function BlockTweakInspector({
           </div>
         </SimInspectorSection>
       )}
+      <ColourPanel target={target} />
     </div>
   )
 }

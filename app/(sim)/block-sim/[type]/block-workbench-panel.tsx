@@ -1,6 +1,6 @@
 import { blockPaths } from "@/lib/site/paths"
 import { getCachedSiteConfig } from "@/lib/i18n/site-config"
-import { readSimulatorTypography } from "./read-typography"
+import { readSimulatorTypography, readSiteColours } from "./read-typography"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createSampleBlock } from "@/lib/blocks/sample"
@@ -29,10 +29,11 @@ export async function BlockWorkbenchPanel({
   type: BlockType
   label: string
 }) {
-  const [sourceImages, snapshots, typographyTokens, screenSizes] = await Promise.all([
+  const [sourceImages, snapshots, typographyTokens, siteColours, screenSizes] = await Promise.all([
     getSourceReferences(type),
     getCapturedSnapshots(type),
     readSimulatorTypography(),
+    readSiteColours(),
     readSpacingScreenSizes(process.cwd()),
   ])
   const revision = duplicateAction
@@ -51,6 +52,7 @@ export async function BlockWorkbenchPanel({
       defaultLocale={site.defaultLocale}
       initialSourceUrls={sourceImages}
       typographyTokens={typographyTokens}
+      siteColours={siteColours}
       previewWidths={spacingPreviewWidths(screenSizes)}
       initialSnapshot={snapshots}
       outline={flattenBlockContent(createSampleBlock(type))}

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import * as SheetPrimitive from "@radix-ui/react-dialog"
+import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { usePublicPortalContainer } from "./public-surface"
@@ -43,6 +43,9 @@ function SheetOverlay({
         "fixed inset-0 z-50 bg-black/10 duration-100 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 supports-backdrop-filter:backdrop-blur-xs motion-reduce:animate-none",
         className
       )}
+      // iOS Safari sends no reliable click for a tap on a plain element
+      // (radix-ui/primitives 4207). Remove with radix-ui 1.8.2 or later.
+      onClick={() => {}}
       {...props}
     />
   )

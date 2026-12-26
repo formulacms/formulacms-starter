@@ -48,6 +48,7 @@ import { LinkPagePicker } from "./link-page-picker"
 import { MediaPicker } from "../media-picker"
 import { SystemIconPickerDialog } from "./system-icon-picker-dialog"
 import { ButtonsEditor } from "./buttons-editor"
+import { MoveArrows, useMoveArrowFocus } from "./move-arrows"
 import { isButtonDefinition } from "@/lib/blocks/authoring/field-coverage"
 import type { ButtonField } from "@/convex/lib/blocks"
 import { BlockImage, BlockIcon } from "@/components/blocks/render-helpers"
@@ -658,7 +659,7 @@ function TextWidget({
       typeof next === "string" &&
         def.kind === "richText" &&
         transitionForField(address)
-        ? JSON.stringify(buildFieldDoc(next, def.config, "itemTitle"))
+        ? JSON.stringify(buildFieldDoc(next, def.config))
         : next
     )
   }
@@ -783,7 +784,6 @@ function RichTextWidget({
       {(controlId) => (<>
       <RichTextEditor
         id={controlId}
-        fieldPath={fieldPath}
         value={currentValue}
         onChange={onChange}
         profile={profile}
@@ -836,8 +836,8 @@ export function hasSelectedIcon(value: unknown): boolean {
 
 /**
  * An `icon()` field: the picked system icon with its name, a button that opens
- * the one shared picker dialog, and (only when the block marks the icon
- * optional) "Remove". A stored name that is not in the list (a hand-edited
+ * the one shared picker dialog, and (only when the icon is optional, or shows
+ * a placeholder while empty) "Remove". A stored name that is not in the list (a hand-edited
  * value) shows as empty; the stored value stays until the owner picks again.
  */
 export function IconWidget({
@@ -907,7 +907,7 @@ export function IconWidget({
         >
           {hasIcon ? t("change") : t("choose")}
         </Button>
-        {hasIcon && optional && (
+        {hasIcon && (optional || def?.config.showsPlaceholder === true) && (
           <Button
             type="button"
             variant="ghost"
@@ -1853,12 +1853,14 @@ export function ListItemsEditor({
   const itemDefault =
     itemDef.default === undefined ? {} : structuredClone(itemDef.default)
   const canAdd = cfg.max === undefined || items.length < cfg.max
-  const { dragHandlers } = useDragReorder((from, to) => {
+  function moveRow(from: number, to: number) {
     if (from === to) return
     const next = markStructuralListOperation(moveItem(items, from, to))
     setIdentity({ items: next, keys: moveItem(keys, from, to) })
     onChange(next)
-  })
+  }
+  const { dragHandlers } = useDragReorder(moveRow)
+  const { listRef, moveByArrow } = useMoveArrowFocus(items, moveRow)
 
   function addItem() {
     if (!canAdd) return
@@ -1925,33 +1927,42 @@ export function ListItemsEditor({
         <p className="text-xs text-muted-foreground">{t("list.empty")}</p>
       )}
 
-      <div className="space-y-2">
+      <div ref={listRef} className="space-y-2">
         {items.map((item, index) => (
           <div
             key={keys[index]}
             {...dragHandlers(index)}
-            className="space-y-3 rounded-md border bg-card p-3"
+            className="scroll-mb-8 space-y-3 rounded-md border bg-card p-3"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                 <GripVertical className="size-4 cursor-grab" />
                 {label} {index + 1}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = markStructuralListOperation(items.filter((_, i) => i !== index))
-                  setIdentity({ items: next, keys: keys.filter((_, i) => i !== index) })
-                  onChange(next)
-                }}
-                title={t("list.remove", {
-                  label: label.toLowerCase(),
-                  index: index + 1,
-                })}
-                className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
-              >
-                <Trash2 className="size-4" />
-              </button>
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <MoveArrows
+                  index={index}
+                  count={items.length}
+                  upLabel={t("list.moveUp", { label, index: index + 1 })}
+                  downLabel={t("list.moveDown", { label, index: index + 1 })}
+                  onMove={moveByArrow}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = markStructuralListOperation(items.filter((_, i) => i !== index))
+                    setIdentity({ items: next, keys: keys.filter((_, i) => i !== index) })
+                    onChange(next)
+                  }}
+                  title={t("list.remove", {
+                    label: label.toLowerCase(),
+                    index: index + 1,
+                  })}
+                  className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
             </div>
 
             {itemDef.kind === "group" ? (

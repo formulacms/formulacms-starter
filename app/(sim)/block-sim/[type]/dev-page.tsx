@@ -14,7 +14,6 @@ import {
 import {
   INSTALLED_BLOCK_TYPES,
   blockDefs,
-  readBlockDefinition,
   type Block,
 } from "@/convex/lib/blocks"
 import { createCoverageFixtures } from "@/lib/blocks/authoring/coverage-fixtures"
@@ -62,16 +61,10 @@ export async function BlockSimDevPage({
     relationCards: createSampleRelationCards([block]),
   }
 
-  const definition = blockDefs[type as BlockType]
   const outline = resolvePageOutline({
     blocks: [block],
-    pageHeading: (
-      blockDefs[type as BlockType] as {
-        preview?: { pageHeading?: Record<string, string> }
-      }
-    ).preview?.pageHeading?.[ctx.locale],
     locale: ctx.locale,
-    mode: bare !== "thumb" && "opensPage" in definition && definition.opensPage ? "page" : "section",
+    mode: "section",
   })
   if (bare === "thumb") {
     const presentationCatalog = await readBlockPresentationCatalog()
@@ -81,11 +74,6 @@ export async function BlockSimDevPage({
         className="flex min-h-screen flex-col items-center justify-center bg-background"
       >
         <div className="mx-auto w-full max-w-[960px]">
-          {!outline.openerBlockId && (
-            <h1 className="sr-only">
-              {readBlockDefinition(type)?.labels?.[locale].label ?? type}
-            </h1>
-          )}
           <BlockList
             blocks={[block]}
             ctx={{ ...ctx, presentationCatalog }}
@@ -118,6 +106,7 @@ export async function BlockSimDevPage({
           `}</style>
         )}
         {/* Belt to the target layer's suspenders: block link/button navigation
+            (and the opening or closing of a `details` part)
             at capture phase from the moment the document parses — BEFORE React
             hydrates and attaches the picker's own click handler. Without this,
             a click landing in the post-reload/pre-hydration window would follow
@@ -128,7 +117,7 @@ export async function BlockSimDevPage({
           dangerouslySetInnerHTML={{
             __html:
               "document.addEventListener('click',function(e){var t=e.target;" +
-              "if(document.documentElement.dataset.simMode!=='preview'&&t&&t.closest&&t.closest('a,button'))e.preventDefault()},true)",
+              "if(document.documentElement.dataset.simMode!=='preview'&&t&&t.closest&&t.closest('a,button,summary'))e.preventDefault()},true)",
           }}
         />
         {/* Anchor for the target layer's whole-block (`""`) path. `BlockList`
@@ -139,11 +128,6 @@ export async function BlockSimDevPage({
             layer could only derive the root as the leaves' lowest common
             ancestor, which lands on the inner content div and leaves the
             renderer root unselectable. */}
-        {!outline.openerBlockId && (
-          <h1 className="sr-only">
-            {readBlockDefinition(type)?.labels?.[locale].label ?? type}
-          </h1>
-        )}
         <SimSampleFrame
           seed={block}
           context={ctx}

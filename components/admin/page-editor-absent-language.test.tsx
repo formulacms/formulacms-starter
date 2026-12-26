@@ -3,7 +3,12 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import type { Id } from "@/convex/_generated/dataModel"
+import { ConvexError } from "convex/values"
+import { blockProfile } from "@/test-utils/block-profile"
+import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { buildPrePublishChecklistWithReferences } from "@/convex/lib/publishing/checklist"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
+import type { QueryCtx } from "@/convex/_generated/server"
 import type { Page, PrePublishChecklist } from "./page-editor/lib/types"
 import type {
   AdminAiTranslationHostResult,
@@ -16,6 +21,7 @@ import type {
 const mocks = vi.hoisted(() => ({
   convex: { query: vi.fn<(ref: unknown) => Promise<unknown>>(async () => []) },
   translateReady: false,
+  moduleState: undefined as unknown,
   checklist: { canPublish: true, blockers: [], warnings: [] } as PrePublishChecklist,
 }))
 
@@ -35,7 +41,9 @@ vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-exp
     return undefined
   },
   useQueries: (queries: Record<string, unknown>) =>
-    Object.keys(queries).length ? { checklist: mocks.checklist } : {},
+    "effective" in queries
+      ? { effective: mocks.moduleState }
+      : Object.keys(queries).length ? { checklist: mocks.checklist } : {},
 }))
 
 vi.mock("next/navigation", () => ({
@@ -90,6 +98,7 @@ vi.mock("./contributions/ai-translation", () => ({
     }),
 }))
 
+import { AdminModuleStateProvider } from "./admin-module-state-provider"
 import { PageEditor } from "./page-editor"
 
 afterEach(() => {
@@ -99,6 +108,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.translateReady = false
+  mocks.moduleState = undefined
   mocks.checklist = { canPublish: true, blockers: [], warnings: [] }
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -109,6 +119,7 @@ function mount(options: {
   admin: "en" | "fr"
   tab: "en" | "fr"
   pageType?: "page"
+  content?: Page["content"]
 }) {
   const page = {
     _id: "page-1" as Id<"pages">,
@@ -119,11 +130,11 @@ function mount(options: {
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    content: { fr: { title: "À propos", blocks: [] } },
+    content: options.content ?? { fr: { title: "À propos", blocks: [] } },
     createdBy: "owner-1",
   } as Page
   const view = render(
-    <PageEditor
+    <AdminModuleStateProvider><PageEditor
       page={page}
       hasStaging={false}
       stagingUpdatedAt={undefined}
@@ -138,7 +149,7 @@ function mount(options: {
           { locale: "fr", state: "draft", draftGeneration: 2, publicGeneration: 0, releaseGeneration: 0 },
         ],
       }}
-    />,
+    /></AdminModuleStateProvider>,
     { locale: options.admin }
   )
   return { view, header: within(view.container.querySelector("header")!) }
@@ -210,4 +221,34 @@ test("the French tab of the same page has no untranslated blocker", async () => 
   expect(await header.findByRole("button", { name: "Page readiness: Ready" })).toBeInTheDocument()
   expect(screen.queryByText(/This page has no/)).not.toBeInTheDocument()
   expect(screen.queryByText(/Add FR content|Add EN content/)).not.toBeInTheDocument()
+})
+
+// M01b P7: damaged module state never stops publishing, so the server counts
+// every heading; the editor must show the same H1 warning.
+test("damaged module state: the editor and the server give the same H1 warning", blockProfile(["rich-text", "contact-form"]), async () => {
+  const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] }] })
+  const blocks = (["rich-text", "contact-form"] as const).map((type) => {
+    const block = createSampleBlock(type)
+    return { ...block, primary: { ...block.primary, heading } }
+  })
+  const content = { fr: { title: "À propos", blocks } } as Page["content"]
+  const damaged = { key: "owner", configurationVersion: -1, enabledModules: [] }
+  const ctx = { db: {
+    get: async () => null,
+    normalizeId: (_table: string, id: string) => id,
+    query: (table: string) => ({ withIndex: () => ({ take: async () => (table === "cmsModuleState" ? [damaged] : []) }) }),
+  } } as unknown as QueryCtx
+  const server = await buildPrePublishChecklistWithReferences(
+    ctx,
+    { _id: "page-1", pageType: "page", status: "draft", slug: "a-propos", content } as unknown as Doc<"pages">,
+    { defaultLocale: "fr", enabledLocales: ["fr"] }
+  )
+  const h1 = server.warnings.filter(({ code }) => code.startsWith("h1_"))
+  expect(h1).toEqual([expect.objectContaining({ code: "h1_multiple", params: { count: 2 }, locales: ["fr"] })])
+
+  mocks.checklist = { canPublish: true, blockers: [], warnings: h1 }
+  mocks.moduleState = new ConvexError("CMS_MODULE_STATE_INVALID")
+  const { header } = mount({ admin: "en", tab: "fr", content })
+  fireEvent.click(await header.findByRole("button", { name: "Page readiness: 1 warning" }))
+  expect(within(screen.getByRole("dialog")).getByText(/has 2 H1 headings/)).toBeInTheDocument()
 })

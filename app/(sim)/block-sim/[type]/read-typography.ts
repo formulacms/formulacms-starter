@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { siteColours } from "@/lib/blocks/authoring/style-values"
 import { buildDesignSystemInventory } from "@/lib/design-system/inventory"
 import { TYPOGRAPHY_ROLES } from "@/lib/blocks/visual-tweak/capabilities"
 import {
@@ -13,6 +14,11 @@ export async function readSimulatorTypography(): Promise<TypographyTokenValues> 
   return simulatorTypographyFromSource(
     await readFile(join(process.cwd(), "app/globals.css"), "utf8")
   )
+}
+
+/** The site's colours, from the same file. */
+export async function readSiteColours() {
+  return siteColours(await readFile(join(process.cwd(), "app/globals.css"), "utf8"))
 }
 
 /** Inventory owns declaration identity/context; this read path never writes. */

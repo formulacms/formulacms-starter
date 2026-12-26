@@ -12,8 +12,11 @@ import {
   runLanguageTransitionStep,
 } from "./cms/language"
 import { digestCarryDecisionCorpus } from "./lib/language/carryDecisionDigest"
+import { createSampleBlock } from "./lib/blocks/sample"
 import { readCurrentSnapshotProjection } from "./lib/publishing/snapshots"
 import schema from "./schema"
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
+import { blockProfile } from "@/test-utils/block-profile"
 
 // F09a proof: rows 1, 2, 4, 5, 6, 8, 9, 12, 28, 31, 34, 36, 37 and the F09a
 // parts of 7, 10 and 11 of the F09 single-language contract proof map.
@@ -3255,7 +3258,7 @@ describe("F09a preparation", () => {
       sourceSlug: "about",
       targetRouteConflict: false,
     })
-    expect(aboutReport!.contentKeys).toEqual(["blocks", "heading", "seo", "title"])
+    expect(aboutReport!.contentKeys).toEqual(["blocks", "seo", "title"])
     expect(aboutReport!.seoJson).toContain("About us")
     expect(report.page.map((entry) => entry.pageId).sort()).toEqual(
       [homeId, about].sort()
@@ -3812,6 +3815,32 @@ describe("F09a freshness and coverage", () => {
         .unique()
     )
     expect(draft).not.toBeNull()
+  })
+
+  test("a site with an archived block on a public Page and on a draft-only Page changes its language to the end", blockProfile(["hero"]), async () => {
+    const t = app()
+    const owner = t.withIdentity(OWNER)
+    await bootstrap(t, owner)
+    const withHero = (slug: string) =>
+      owner.mutation(api.cms.pages.create, {
+        pageType: "page", status: "draft", slug, title: slug,
+        content: { en: { title: slug, blocks: [createSampleBlock("hero")] } },
+      })
+    const publicPage = await withHero("about")
+    await publish(t, owner, publicPage)
+    // The Hero is still public, but no longer in the working draft.
+    await saveDraft(t, owner, publicPage, "en", "about", "about")
+    const draftOnly = await withHero("later")
+    archiveBlockTypes("hero")
+    const id = await startTransition(t, owner, "correct_label", "fr")
+    await drain(t)
+    expect((await confirmAndValidate(t, owner, id)).phase).toBe("ready")
+    await activate(t, owner, id)
+    await drain(t)
+    const fr = await publicProjection(t, publicPage, "fr")
+    expect(fr!.payload.localized.content.blocks).toEqual([expect.objectContaining({ type: "hero" })])
+    await publish(t, owner, draftOnly, "fr")
+    expect((await publicProjection(t, draftOnly, "fr"))!.payload.localized.content.blocks).toHaveLength(1)
   })
 
   test("a draft-only Page published during a correction review gets a public selection in the new language", async () => {

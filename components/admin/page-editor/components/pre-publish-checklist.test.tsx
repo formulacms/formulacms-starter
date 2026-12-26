@@ -74,6 +74,7 @@ it("translates a known server code instead of displaying its English message", (
             severity: "blocker",
             message: "SERVER ENGLISH",
             locales: ["en"],
+            params: { contentType: "page", localeSpecific: false },
           },
         ],
       })}
@@ -83,7 +84,7 @@ it("translates a known server code instead of displaying its English message", (
   )
   expect(
     screen.getByText(
-      "Ajoutez un titre dans la langue par défaut (EN) avant de publier.",
+      "Ajoutez un nom dans la langue par défaut (EN) avant de publier.",
       { exact: true }
     )
   ).toBeInTheDocument()

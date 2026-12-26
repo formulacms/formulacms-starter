@@ -1,9 +1,12 @@
 import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { readManifestSync } from "../../../lib/blocks/authoring/registration"
 import { readPlace } from "../../../lib/place"
+import { assertBlocksInstalled, codeBlocks } from "./block-uses"
 import { checkedCommand, runCommand, type CommandRunner } from "./process"
 import { PushStore, readKeepBackups, type PushRecord, type StepResult } from "./store"
 import { assertPushIdentity, backendUrl, convexSelector, readBackendIdentity, selectPushTarget } from "./target"
+import { readBackup } from "./zip"
 
 export type PushOptions = {
   root: string
@@ -11,6 +14,7 @@ export type PushOptions = {
   runner?: CommandRunner
   home?: string
   print?: (line: string) => void
+  readZip?: typeof readBackup
 }
 
 export function hasEarlierPush(records: readonly PushRecord[]): boolean {
@@ -118,6 +122,9 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     backedUp = true
     steps.backup = "passed"
     print(`Backup saved: ${backupPath} (${size} bytes). It holds visitor messages and password hashes. Keep it private.`)
+    // Before old backups are removed: a refused push must not cost the last
+    // backup that can be restored.
+    assertBlocksInstalled("push", await (options.readZip ?? readBackup)(backupPath), codeBlocks(readManifestSync(root)))
     await store.retainBackups(keep, [backupPath])
     await store.assertNoRestore()
     await assertClean()

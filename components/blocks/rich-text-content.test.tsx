@@ -1,3 +1,8 @@
+import { articleType, bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
 import { readFileSync } from "node:fs"
 import { StrictMode, cloneElement, isValidElement } from "react"
@@ -9,18 +14,20 @@ import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { BlockList } from "./block-list"
 import { createSampleBlock } from "@/lib/blocks/sample"
-import { Hero } from "./hero"
-import { RichTextSection } from "./rich-text"
+import { BLOCK_COMPONENTS } from "./block-registry"
 import { RichTextContent } from "./rich-text-content"
 import { BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { parseFieldPath } from "@/components/block-kit/field-path"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
+const Banner = ({ block, ctx }: { block: Block; ctx: BlockRenderContext }) => BLOCK_COMPONENTS[bannerType](block as never, ctx)
+const Article = ({ block, ctx }: { block: Block; ctx: BlockRenderContext }) => BLOCK_COMPONENTS[articleType](block as never, ctx)
+
 const ctx: BlockRenderContext = {
   locale: "en",
   defaultLocale: "en",
   pagePaths: {},
-  outline: { base: 2, pageHeading: "Page Heading", fields: {}, block: {} },
+  outline: { fields: {}, block: {} },
 }
 
 // A block may choose its own marked-word style. Both preview hooks must
@@ -91,39 +98,32 @@ it.each(["full", "basic"] as const)("%s rich text keeps an empty paragraph one l
 })
 
 describe("rich-text optional admin interception", () => {
-  it("keeps public hero/body markup free of editing scaffolding", blockProfile([]), () => {
+  it("keeps public title/body markup free of editing scaffolding", blockProfile([]), () => {
     const html = renderToStaticMarkup(
       <>
-        <Hero block={createSampleBlock("hero")} ctx={ctx} />
-        <RichTextSection block={createSampleBlock("rich-text")} ctx={ctx} />
+        <Banner block={createSampleBlock(bannerType)} ctx={ctx} />
+        <Article block={createSampleBlock(articleType)} ctx={ctx} />
       </>
     )
     expect(html).not.toMatch(/data-preview|contenteditable|ProseMirror/)
-    expect(html).toContain("<h2")
+    expect(html).toContain("<h1")
     expect(html).toContain("font-public-heading")
   })
 
-  it("passes explicit descriptor paths and preserves public markup except for page.heading preview attributes", blockProfile([]), () => {
+  it("passes explicit descriptor paths and preserves public markup", blockProfile([]), () => {
     const intercept = vi.fn(
       (
         field: Parameters<NonNullable<BlockRenderContext["previewRichText"]>>[0]
       ) => field.rendered
     )
-    const block = createSampleBlock("hero")
+    const block = createSampleBlock(bannerType)
     const intercepted = renderToStaticMarkup(
-      <Hero block={block} ctx={{ ...ctx, previewRichText: intercept }} />
+      <Banner block={block} ctx={{ ...ctx, previewRichText: intercept }} />
     )
-    const normal = renderToStaticMarkup(<Hero block={block} ctx={ctx} />)
-    // PageHeading owns its preview hit target even when interception returns
-    // the node unchanged; the public render must still carry no preview data.
-    const expected = normal.replace(
-      /(<h2\b[^>]*)(>)/,
-      '$1 data-preview-field="page.heading" data-preview-inline-contract="title"$2'
-    )
-    expect(expected).not.toBe(normal)
-    expect(intercepted).toBe(expected)
+    const normal = renderToStaticMarkup(<Banner block={block} ctx={ctx} />)
+    expect(intercepted).toBe(normal)
     expect(intercept.mock.calls.map(([field]) => field.fieldPath)).toEqual([
-      "page.heading",
+      "primary.heading",
       "primary.description",
     ])
     expect(
@@ -133,7 +133,7 @@ describe("rich-text optional admin interception", () => {
         field.profile,
       ])
     ).toEqual([
-      ["page.heading", "title", "inline"],
+      ["primary.heading", "title", "inline"],
       ["primary.description", "inline", "inline"],
     ])
   })
@@ -152,10 +152,10 @@ describe("rich-text optional admin interception", () => {
 })
 
 for (const profileRow of [
-  ["hero", "primary.description", "hero"],
+  [bannerType, "primary.description"],
 ] as const) {
   it.each([profileRow])("%s %s takes the field typography on its inline paragraph host", blockProfile([]),
-    (type, path, overlay) => {
+    (type, path) => {
       const fields: Parameters<
         NonNullable<BlockRenderContext["previewRichText"]>
       >[0][] = []
@@ -173,7 +173,7 @@ for (const profileRow of [
         },
       }
       const html = renderToStaticMarkup(
-        <Hero block={createSampleBlock(type)} ctx={context} />
+        <Banner block={createSampleBlock(type)} ctx={context} />
       )
       const field = fields.find(
         (field) => field.fieldPath === parseFieldPath(path).join(".")
@@ -221,8 +221,8 @@ describe("body heading outline in the client preview", () => {
   it.each([
     ["with a section heading", "About our bakery today", ["H2", "H2", "H1"]],
     ["without a section heading", "", ["H2", "H1"]],
-  ] as const)("%s, the preview matches the public page", blockProfile(["rich-text"]), (_case, title, tags) => {
-    const sample = createSampleBlock("rich-text")
+  ] as const)("%s, the preview matches the public page", blockProfile([]), (_case, title, tags) => {
+    const sample = createSampleBlock(articleType)
     const block = {
       ...sample,
       id: "rich-text-1",

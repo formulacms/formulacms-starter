@@ -2,19 +2,17 @@ import { v, type Infer } from "convex/values"
 import { group, richText } from "./primitives"
 import { buildPMDocForContract } from "../richtext/build"
 
+const headingField = {
+  contract: "title",
+  heading: { role: "blockTitle" },
+} as const
 const primary = group({
-  heading: richText({
-    contract: "title",
-    heading: { role: "blockTitle" },
-  }).optional(),
-  body: richText({
-    profile: "full",
-    headingFloor: { parent: "primary.heading" },
-  }),
+  heading: richText(headingField).optional(),
+  body: richText({ profile: "full" }),
 })
 
 const titleDoc = (text: string) =>
-  JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+  JSON.stringify(buildPMDocForContract(text, headingField))
 const bodyDoc = (text: string) =>
   JSON.stringify(buildPMDocForContract(text, { contract: "full" }))
 
@@ -28,7 +26,7 @@ const previewPrimary: Infer<typeof primary.validator> = {
 /**
  * Rich text block — a section heading over a full-profile
  * rich-text body. Used as the default landing block for imported documents
- * (.md, .docx); legacy imports may leave the heading empty and need explicit repair before Publish.
+ * (.md, .docx); an import may leave the heading empty, and Publish accepts that.
  * Escape-hatch hand-authored: this is a foundational reference block — a plain
  * prose container with no eyebrow or CTA fields.
  */

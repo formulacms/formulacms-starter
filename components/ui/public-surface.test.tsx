@@ -171,6 +171,19 @@ describe("public overlay container seam", () => {
       expect(content.closest("[data-public-ui]")).toBeNull()
     }
   )
+  test("a tap beside the sheet can close it on iOS Safari: the overlay has its own onclick (radix-ui/primitives 4207)", async () => {
+    render(
+      <Sheet defaultOpen>
+        <SheetContent aria-describedby={undefined}>
+          <SheetTitle>Sheet</SheetTitle>
+        </SheetContent>
+      </Sheet>
+    )
+    await screen.findByRole("dialog", { name: "Sheet" })
+    expect(
+      document.querySelector<HTMLElement>("[data-slot=sheet-overlay]")?.onclick
+    ).toBeInstanceOf(Function)
+  })
   test("shared dialog footers keep their base layout without sticky overrides", async () => {
     for (const alert of [false, true]) {
       const Root = alert ? AlertDialog : Dialog

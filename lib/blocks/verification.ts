@@ -3,6 +3,7 @@ export const BLOCK_VERIFICATION_SCENARIOS = [
   "decomposition",
   "renderer-failure",
   "archive-read-failure",
+  "frozen-answer",
 ] as const
 
 export type BlockVerificationScenario =

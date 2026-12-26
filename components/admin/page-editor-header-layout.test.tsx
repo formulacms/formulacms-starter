@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs"
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { createTranslator } from "next-intl"
@@ -225,11 +223,11 @@ test.each(scenarios)(
     expect(header).toHaveClass("-mx-4", "sm:mx-0")
     expect(view.container.querySelector(".overflow-y-auto")).toHaveClass("max-md:px-0", "md:p-6")
     const controls = within(header)
-    const input = controls.getByRole("textbox", { name: copy.pageTitle })
+    const input = controls.getByRole("textbox", { name: copy.pageName })
     const save = controls.getByRole("button", { name: copy.save })
     const titleRow = input.closest(".col-span-3")!.parentElement!
     const toolbar = save.closest(".col-start-3")!.parentElement!
-    // An empty Heading is a blocker before any Save; the layout is the same.
+    // A missing name is a blocker before any Save; the layout is the same.
     const readinessShort = title
       ? messages.editor.readiness.readyShort
       : createTranslator({ locale, messages, namespace: "editor.readiness" })("blockerCount", { count: 1 })
@@ -273,8 +271,6 @@ test.each(scenarios)(
       "title",
       readiness.getAttribute("aria-label")
     )
-    expect(input).toHaveAttribute("aria-multiline", "false")
-
     // Controls retain names even when their desktop labels become icons.
     for (const button of controls.getAllByRole("button")) {
       expect(button).toHaveAccessibleName()
@@ -289,15 +285,10 @@ test.each(scenarios)(
       expect(tabs).toHaveClass("shrink-0", "max-w-full")
       expect(tabs.parentElement).toHaveClass("flex-wrap", "min-w-0")
     }
-    expect(input).toHaveTextContent(title)
-    expect(input).not.toHaveAttribute("aria-disabled", "true")
-    fireEvent.focus(input)
-    const host = await controls.findByRole("textbox", { name: copy.pageTitle }) as HTMLElement & { editor: import("@tiptap/core").Editor }
-    act(() => {
-      host.editor.commands.selectAll()
-      host.editor.commands.insertContent("Edited title")
-    })
-    expect(host).toHaveTextContent("Edited title")
+    expect(input).toHaveValue(title)
+    expect(input).toBeEnabled()
+    fireEvent.change(input, { target: { value: "Edited title" } })
+    expect(input).toHaveValue("Edited title")
 
     // Status details still activate the existing readiness popover.
     fireEvent.click(readiness)
@@ -311,60 +302,6 @@ test.each(scenarios)(
 const saveCases = (["en", "fr"] as const).flatMap((locale) =>
   ["unchanged", "saving", "locked", "enabled"].map((state) => ({ locale, state }))
 )
-test.each(["en", "fr"] as const)("%s fallback: a page Heading preview target without an activated result focuses the Heading", async (locale) => {
-  mocks.enabledLocales = [locale]
-  mocks.previewSelectField = null
-  const view = render(<PageEditor
-    page={{
-      _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
-      localizedSlugs: {}, pageType: "page", status: "draft",
-      createdAt: 100, updatedAt: 100,
-      content: { [locale]: { title: "About", heading: headingDoc("About"), blocks: [] } },
-      createdBy: "owner-1",
-    } as Page}
-    requestedLocale={locale}
-    hasStaging={false}
-    stagingUpdatedAt={undefined}
-    publication={{
-      authority: "snapshot_active", lifecycleGeneration: 3, sharedDraftGeneration: 4,
-      locales: [{ locale, state: "draft", draftGeneration: 2,
-        publicGeneration: 1, releaseGeneration: 1 }],
-    }}
-  />, { locale })
-  const copy = (locale === "fr" ? fr : en).editor.page
-  const host = await within(view.container.querySelector("header")!).findByRole("textbox", { name: copy.pageTitle }) as HTMLElement & { editor: import("@tiptap/core").Editor }
-  expect(mocks.previewSelectField).not.toBeNull()
-  act(() => mocks.previewSelectField!({ blockId: "page", fieldPath: "page.heading", textOffset: 4 }))
-  expect(host).toHaveFocus()
-  expect(host.editor.state.selection.from).toBe(4)
-})
-
-test.each(["en", "fr"] as const)("%s page Heading preview target with an activated result leaves the Heading unfocused", async (locale) => {
-  mocks.enabledLocales = [locale]
-  mocks.previewSelectField = null
-  const view = render(<PageEditor
-    page={{
-      _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
-      localizedSlugs: {}, pageType: "page", status: "draft",
-      createdAt: 100, updatedAt: 100,
-      content: { [locale]: { title: "About", heading: headingDoc("About"), blocks: [] } },
-      createdBy: "owner-1",
-    } as Page}
-    requestedLocale={locale}
-    hasStaging={false}
-    stagingUpdatedAt={undefined}
-    publication={{
-      authority: "snapshot_active", lifecycleGeneration: 3, sharedDraftGeneration: 4,
-      locales: [{ locale, state: "draft", draftGeneration: 2,
-        publicGeneration: 1, releaseGeneration: 1 }],
-    }}
-  />, { locale })
-  const copy = (locale === "fr" ? fr : en).editor.page
-  const host = await within(view.container.querySelector("header")!).findByRole("textbox", { name: copy.pageTitle }) as HTMLElement & { editor: import("@tiptap/core").Editor }
-  expect(mocks.previewSelectField).not.toBeNull()
-  act(() => mocks.previewSelectField!({ blockId: "page", fieldPath: "page.heading", textOffset: 4 }, { status: "activated" }))
-  expect(host).not.toHaveFocus()
-})
 
 test.each(saveCases)("Save shows a reason only when locked: $locale $state", ({ locale, state }) => {
   mocks.enabledLocales = ["en"]
@@ -380,7 +317,7 @@ test.each(saveCases)("Save shows a reason only when locked: $locale $state", ({ 
         _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
         localizedSlugs: {}, pageType: "page", status: "draft",
         createdAt: 100, updatedAt: 100,
-        content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
+        content: { en: { title: "About", blocks: [] } },
         createdBy: "owner-1",
       } as Page}
       hasStaging={false}
@@ -457,8 +394,8 @@ describe("phone-width editor panel navigation", () => {
       createdAt: 100,
       updatedAt: 100,
       content: {
-        en: { title, heading: headingDoc(title), blocks: [] },
-        fr: { title, heading: headingDoc(title), blocks: [] },
+        en: { title, blocks: [] },
+        fr: { title, blocks: [] },
       },
       createdBy: "owner-1",
     } as Page
@@ -530,9 +467,44 @@ describe("phone-width editor panel navigation", () => {
     viewport(width)
     const scroller = mountPanels().container.querySelector("[data-preview-scroller]")
     // The bar sticks below the scroller's own top padding (p-4, md:p-6).
-    expect(scroller).toHaveClass("overflow-y-auto", "p-4", "md:p-6",
+    // B980: `relative` keeps the hidden labels of the open form in here.
+    expect(scroller).toHaveClass("relative", "overflow-y-auto", "p-4", "md:p-6",
       "scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)]",
       "md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]")
+  })
+
+  // B980: any room to scroll in the document lets a click in the preview move
+  // the editor's top buttons out of view. jsdom has no layout, so this compares
+  // the editor's height and margin with the paddings of the shell's <main>.
+  test("the editor and the paddings of <main> together are exactly as high as the window", () => {
+    viewport(1440)
+    const root = mountPanels().container
+      .querySelector("[data-preview-scroller]")!
+      .closest(".flex-col.max-md\\:-mx-2")!
+    const main = /data-admin-main=""\s+className=\{cn\([^"]*"([^"]+)"/.exec(
+      readFileSync("components/admin/admin-shell.tsx", "utf8")
+    )![1]!
+    // The last class of the widest matching breakpoint wins; 1 step = 0.25rem.
+    const at = (classes: string, width: "" | "md:" | "lg:", pattern: RegExp) => {
+      const prefixes = width === "lg:" ? ["lg:", "md:", ""] : width === "md:" ? ["md:", ""] : [""]
+      for (const prefix of prefixes) {
+        const values = classes.split(/\s+/)
+          .filter((name) => name.startsWith(prefix))
+          .flatMap((name) => pattern.exec(name.slice(prefix.length))?.[1] ?? [])
+        if (values.length > 0) return Number(values.at(-1))
+      }
+      return undefined
+    }
+    for (const width of ["", "md:", "lg:"] as const) {
+      const top = at(main, width, /^(?:p|py|pt)-(\d+)$/)!
+      const bottom = at(main, width, /^(?:p|py|pb)-(\d+)$/)!
+      expect(at(root.className, width, /^h-\[calc\(100vh-([\d.]+)rem\)\]$/), `${width} height`).toBe(top / 4)
+      expect(at(root.className, width, /^-mb-(\d+)$/), `${width} margin`).toBe(bottom)
+    }
+    // The space for the Help button would be room to scroll as well.
+    expect(readFileSync("app/globals.css", "utf8")).toContain(
+      "main[data-admin-main]:not(:has([data-preview-scroller])) {"
+    )
   })
 
   test.each([768, 1280])(

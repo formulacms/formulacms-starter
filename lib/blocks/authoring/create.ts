@@ -8,6 +8,7 @@ import type { BlockSpec } from "./scaffold"
 import {
   persistBlockSpec,
   blockCreationPersistencePaths,
+  type BodyRules,
   type PersistedBlock,
 } from "./persist"
 import { blockOriginalReferencePaths, blockReferencePaths } from "./reference"
@@ -25,9 +26,7 @@ export type CreateBlockRecoverablyOptions = {
   /** Already-built content of the block's own style file (default empty). */
   styleSource?: string
   finalizers?: readonly BlockCreationFinalizer[]
-  /** Server-set only, never client input: the body is From code converter
-   *  output, so persistence keeps it in that converter's grammar. */
-  fromCode?: true
+  bodyRules?: BodyRules
   /** Additional root-relative files a finalizer may move, replace, or delete.
    *  Pending original-reference uploads are the primary caller. */
   extraRollbackPaths?: readonly string[]
@@ -107,7 +106,7 @@ export async function createBlockRecoverably(
           },
           rendererBody: options.rendererBody,
           styleSource: options.styleSource,
-          fromCode: options.fromCode,
+          bodyRules: options.bodyRules,
         }).catch((error: unknown) => {
           // An initial refusal must not restore snapshots over intervening edits.
           if (!checked && isBlockNameError(error)) return error

@@ -13,6 +13,13 @@ export function spacingBatchEditId(edit: SpacingBatchEdit): string {
   return JSON.stringify([edit.target, edit.scope, edit.group])
 }
 
+/** These three messages name spacing. A batch with a text size or a colour gets the
+ *  message that fits every kind of change. */
+export function saveErrorCode(code: string | undefined, edits: readonly SpacingBatchEdit[]) {
+  const namesSpacing = ["unsafe-spacing", "operation-conflict", "overlapping-spans"].includes(code ?? "")
+  return namesSpacing && edits.some((edit) => /^(?:typography|colour):/.test(edit.group)) ? "merge-conflict" : code
+}
+
 export function appearanceError(intent: "save" | "undo", code: string | undefined, locale: string): string {
   const fr = locale === "fr"
   switch (code) {

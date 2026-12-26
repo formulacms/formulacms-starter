@@ -16,7 +16,7 @@ import { ConvexError } from "convex/values"
 import type { QueryCtx, MutationCtx } from "../../_generated/server"
 import { requireOperationAccess } from "../access/policy"
 import type { OwnerPrincipal } from "../access/owner"
-import { type Primitive, type Block } from "."
+import { ARCHIVED_BLOCK_TYPES, type Primitive, type Block } from "."
 import { assertBlockProfileContent } from "./profile"
 import { readEffectiveBlockPresentationCatalog } from "./presentations"
 import {
@@ -229,6 +229,17 @@ export async function requireBlockMutationsPermitted(
   await assertBlockMutationIntegrity(ctx, actions, options)
 }
 
+/** How many blocks of each archived Type a content map (per locale) holds. */
+export function archivedBlockCounts(content: unknown): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const localized of Object.values((content ?? {}) as NonNullable<ContentMap>))
+    for (const block of localized?.blocks ?? []) {
+      const { type } = readBlock(block)
+      if (ARCHIVED_BLOCK_TYPES.includes(type)) counts[type] = (counts[type] ?? 0) + 1
+    }
+  return counts
+}
+
 /**
  * The record-integrity half of `requireBlockMutationsPermitted`, without the
  * access check. Only direct domain functions whose registered caller already
@@ -245,15 +256,15 @@ export async function assertBlockMutationIntegrity(
     options.content,
   ])
 
-  if (actions.add.size > 0) {
-    const settings = await ctx.db.query("siteSettings").first()
-    const archived = new Set(settings?.archivedBlockTypes ?? [])
-    for (const type of actions.add) {
-      if (archived.has(type)) {
-        throw new ConvexError(
-          `Archived Block Type "${type}" cannot be added to a Page.`
-        )
-      }
+  const held = archivedBlockCounts(options.content)
+  for (const type of actions.add) {
+    if (
+      ARCHIVED_BLOCK_TYPES.includes(type) &&
+      (held[type] ?? Infinity) > (options.allowedArchivedBlocks?.[type] ?? 0)
+    ) {
+      throw new ConvexError(
+        `Archived Block Type "${type}" cannot be added to a Page.`
+      )
     }
   }
   if (

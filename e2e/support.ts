@@ -116,7 +116,7 @@ export async function clientFor(page: Page): Promise<ConvexHttpClient> {
 }
 
 /** A block the preview click-timing spec seeds, and the field paths it clicks. */
-export type ClickSeed = { type: string; field: string; below?: string }
+export type ClickSeed = { type: string; field: string }
 
 const twoWords = (text: string | undefined) => /\S+\s+\S/.test(text ?? "")
 
@@ -124,23 +124,31 @@ const twoWords = (text: string | undefined) => /\S+\s+\S/.test(text ?? "")
  * The blocks the preview click-timing spec seeds, picked from the installed
  * block registry by capability, so the spec names no block type and fits any
  * starter. Only blocks the picker offers with "Add example" count (installed,
- * no module needed). `opener`: the first block that opens the page (as the
- * first block it shows the page Heading in the preview) with a one-line plain
- * text field of at least two words in its example; `below` is its first rich
- * text field. `body`: the first other block with a rich text field that
+ * no module needed). `titled`: the first block with a title field and a
+ * one-line plain text field of at least two words in its example; `below` is
+ * its first other rich text field. `body`: the first other block with a rich text field that
  * holds several paragraphs (contract `basic` or `full`); the spec writes the
  * two paragraphs it clicks, since an example may have only one.
  * Undefined when no installed block has the capability.
  */
-export function clickTimingSeeds(): { opener?: ClickSeed; body?: ClickSeed } {
-  const seeds: { opener?: ClickSeed; body?: ClickSeed } = {}
+export function clickTimingSeeds() {
+  const seeds: {
+    titled?: ClickSeed & { title: string; below?: string }
+    body?: ClickSeed
+  } = {}
   for (const type of INSTALLED_BLOCK_TYPES) {
     const definition = readInstalledBlockDefinition(type)
     if (definition.requiresModule) continue
     const fields = Object.entries(definition.primary.config.fields as Record<string, Primitive>)
     const example = createSampleBlock(type).primary as Record<string, unknown>
     const value = (key: string) => (typeof example[key] === "string" ? (example[key] as string) : "")
-    if (definition.opensPage && !seeds.opener) {
+    const title = fields.find(
+      ([key, field]) =>
+        field.kind === "richText" &&
+        field.config.contract === "title" &&
+        value(key) !== ""
+    )
+    if (title && !seeds.titled) {
       const line = fields.find(
         ([key, field]) =>
           isEditorialTextPrimitive(field) &&
@@ -148,15 +156,19 @@ export function clickTimingSeeds(): { opener?: ClickSeed; body?: ClickSeed } {
           field.config.multiline !== true &&
           twoWords(value(key))
       )
-      const below = fields.find(([, field]) => field.kind === "richText")
+      const below = fields.find(
+        ([, field]) =>
+          field.kind === "richText" && field.config.contract !== "title"
+      )
       if (line)
-        seeds.opener = {
+        seeds.titled = {
           type,
+          title: `primary.${title[0]}`,
           field: `primary.${line[0]}`,
           ...(below ? { below: `primary.${below[0]}` } : {}),
         }
     }
-    if (!definition.opensPage && !seeds.body) {
+    if (type !== seeds.titled?.type && !seeds.body) {
       const body = fields.find(
         ([, field]) =>
           field.kind === "richText" &&

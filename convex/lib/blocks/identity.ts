@@ -186,12 +186,11 @@ export type BlockDescriptorStructure = {
   requiresModule?: string
   /** The block stays on the page when its module is off; its renderer omits the module-owned part. */
   renderWithoutModule?: boolean
-  opensPage?: boolean
   primary: Primitive
   items?: Primitive
   validator: GenericValidator
   aiHint: AIHint
-  preview?: { primary?: unknown; items?: unknown; pageHeading?: Record<string, string> }
+  preview?: { primary?: unknown; items?: unknown }
   /**
    * Sample copy per base language ("fr"), used when a block is added in that
    * language. Keys are field paths (`primary.eyebrow`, `items[0].label`,
@@ -217,6 +216,9 @@ export type BlockCoverageException = {
   readonly path: string
   readonly status: "structural" | "unsupported"
   readonly reason: string
+  /** Links of the sample that show only an icon and had no name in the pasted section
+   * (`primary.people[0].link1`). Their label may be empty in the sample, with an empty address. */
+  readonly unnamed?: readonly string[]
 }
 
 /** Unknown/loading/failed module state cannot enable a module-owned block. */
@@ -244,6 +246,10 @@ type BlockRead<T> = [Exclude<T, null | undefined>] extends [never]
 export function readBlock<T extends BlockStructure | null | undefined>(
   value: T
 ): BlockRead<T>
+/** `"items" in block` proves only a bare key when no installed block has a list. */
+export function readBlock<T extends Omit<BlockStructure, "items"> & Record<"items", unknown>>(
+  value: T
+): T & { items: unknown[] }
 export function readBlock(value: BlockStructure | null | undefined) {
   return value
 }

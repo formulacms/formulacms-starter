@@ -352,6 +352,21 @@ describe("blockOutputShape", () => {
 })
 
 
+// Empty icons (0.5.5, step 4.1), case 5 and the limits of the warning.
+test("an empty icon that shows a placeholder is a warning by the rules of the picture beside it", () => {
+  const icon = primitives.icon({ showsPlaceholder: true })
+  const def = { primary: group({}), items: list(group({ icon, photo: image() })) }
+  const codes = (row: Record<string, unknown>) =>
+    blockFieldGaps(def, block({}, [{ enabled: true, ...row }, { enabled: true, icon: "Mail", photo: { url: "/real.png" } }])).map((gap) => [gap.path, gap.code])
+  const photo = { url: PLACEHOLDER_IMAGE_URL }
+  const pictureWarning = ["items.0.photo", "placeholder_image"]
+  expect(codes({ icon: "", photo })).toEqual([["items.0.icon", "placeholder_icon"], pictureWarning])
+  expect(codes({ icon: "Mail", photo })).toEqual([pictureWarning])
+  expect(codes({ icon: "", photo, enabled: false })).toEqual([])
+  // No stored value is not the owner's empty icon.
+  expect(codes({ photo })).toEqual([["items.0.icon", "required_empty"], pictureWarning])
+})
+
 const primitiveCases = [
   { name: "text", def: text(), empty: " ", filled: "Copy", content: true },
   { name: "richText", def: richText({ contract: "basic" }), empty: EMPTY_PM_DOC, filled: '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Copy"}]}]}', content: true },
@@ -372,7 +387,7 @@ const primitiveCases = [
 
 describe("all exported primitive kinds have an explicit emptiness decision", () => {
   test("factory inventory includes every leaf and both containers", () => {
-    const helpers = ["isUploadedIconValue", "isPrimitiveValueEmpty", "isPlaceholderImage", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
+    const helpers = ["isUploadedIconValue", "isPrimitiveValueEmpty", "isPlaceholderImage", "isIconPlaceholder", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
     const factories = Object.entries(primitives).filter(([name, value]) => typeof value === "function" && !helpers.includes(name)).map(([name]) => name).sort()
     expect(factories).toEqual([...primitiveCases.map((row) => row.name), "group", "list"].sort())
   })
@@ -476,11 +491,37 @@ describe("isRequiredField", () => {
     expect(isRequiredField(hero, "primary.missing")).toBe(false)
   })
 
-  test("Rich text: Body and section title are required", blockProfile(["rich-text"]), () => {
-    expect(isRequiredField(blockDefs["rich-text"], "primary.body")).toBe(true)
-    expect(isRequiredField(blockDefs["rich-text"], "primary.heading")).toBe(
-      true
-    )
+  // Owner 2026-12-23: an empty heading never stops publishing.
+  test("Rich text: Body is required, the section title only for a check that asks for titles", blockProfile(["rich-text"]), () => {
+    const def = blockDefs["rich-text"]
+    expect(isRequiredField(def, "primary.body")).toBe(true)
+    expect(isRequiredField(def, "primary.heading")).toBe(false)
+    expect(isRequiredField(def, "primary.heading", undefined, { titles: true })).toBe(true)
+  })
+
+  test("an accordion question may stay empty; its answer, the button label and the list itself may not", () => {
+    const def = {
+      primary: group({ heading: richText({ contract: "title" }), action: button }),
+      items: list(group({
+        question: richText({ contract: "title", heading: { role: "itemTitle" } }),
+        answer: richText({ contract: "basic" }),
+        enabled: boolean({ default: true }),
+      })),
+    }
+    const action = { ...button.default, label: "", link: { type: "external", url: "/contact" } }
+    const accordion = block({ action }, [{ answer: EMPTY_PM_DOC }, { enabled: false }])
+    const stops = [
+      { code: "link_pair", path: "primary.action.link", kind: "link" },
+      { code: "required_empty", path: "items.0.answer", kind: "richText" },
+    ]
+    expect(codes(blockFieldGaps(def, accordion))).toEqual(stops)
+    expect(codes(blockFieldGaps(def, block({ action }, [])))).toEqual([
+      { code: "required_empty", path: "items", kind: "list" }, stops[0],
+    ])
+    // The check for the sample of a new block; a disabled row stays out of it.
+    expect(blockFieldGaps(def, accordion, { titles: true }).map(({ path }) => path)).toEqual([
+      "primary.heading", "primary.action.link", "items.0.question", "items.0.answer",
+    ])
   })
 
   test("lists count their min, groups are never required on their own", () => {
@@ -516,7 +557,7 @@ describe("isRequiredField", () => {
     expect(isRequiredField(def, "primary.rows.1.label", rows)).toBe(true)
   })
 
-  test("blockOutputShape and blockFieldGaps follow the same rule for every registered block", () => {
+  test("blockOutputShape follows the same rule for every registered block, titles included", () => {
     for (const type of REGISTERED_BLOCK_TYPES) {
       const def = blockDefs[type]
       for (const field of blockOutputShape(def))
@@ -526,7 +567,7 @@ describe("isRequiredField", () => {
         ).toEqual({
           type,
           path: field.path,
-          required: isRequiredField(def, field.path),
+          required: isRequiredField(def, field.path, undefined, { titles: true }),
         })
     }
   })

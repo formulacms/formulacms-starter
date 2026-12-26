@@ -1,3 +1,7 @@
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { getFunctionName } from "convex/server"
@@ -1063,7 +1067,7 @@ describe("language change workflow", () => {
 
   test.each((["en", "fr"] as const).flatMap((locale) =>
     (["publish", "slug", "unknown"] as const).map((kind) => ({ locale, kind }))
-  ))("$locale Prepare explains a $kind refusal with production copy", blockProfile(["hero"]), async ({ locale, kind }) => {
+  ))("$locale Prepare explains a $kind refusal with production copy", blockProfile([]), async ({ locale, kind }) => {
     const messages = locale === "fr" ? fr : en
     const item = publishBlockerParityCases.find((entry) => entry.locale === locale && entry.kind === "text")!.item
     const error = kind === "publish"

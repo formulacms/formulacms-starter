@@ -108,6 +108,7 @@ export async function expire(ctx: MutationCtx, job: Job): Promise<void> {
     assistantInstructions: undefined,
     userPromptTemplate: undefined,
     brandVoice: undefined,
+    siteFacts: undefined,
     stopReason: undefined,
     // The runner credential ends with the job.
     runner: undefined,

@@ -104,6 +104,8 @@ export type TargetInfo = {
    *  `title`, …), or null — drives whether the toolbar's token-edit controls
    *  are available. */
   role?: string | null
+  /** The element carries words of its own, so a font size on it shows. */
+  ownText?: boolean
 }
 
 function readHeadingLevel(value: unknown): TargetInfo["headingLevel"] {
@@ -183,9 +185,9 @@ export function BlockPreview({
     if (fallback === "Block") return adminBlockMetadata(type, adminLocale)?.label ?? type
     if (!fallback || fallback === "Container") return adminLocale === "fr" ? "Conteneur" : "Container"
 
-    if (path === "page.heading") return adminLocale === "fr" ? "Titre de la page" : "Page heading"
     if (path === "items") return adminLocale === "fr" ? "Boutons" : "Buttons"
-    return adminBlockFieldLabel({ blockType: type, path }, adminLocale) ?? fallback
+    return adminBlockFieldLabel({ blockType: type, path }, adminLocale) ??
+      (fallback === "Buttons" && adminLocale === "fr" ? "Boutons" : fallback)
   }
   const [internalView, setInternalView] = useState<BlockPreviewView>("desktop")
   const iframeRef = useRef<HTMLIFrameElement>(null)

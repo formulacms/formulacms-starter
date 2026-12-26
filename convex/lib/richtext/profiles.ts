@@ -41,7 +41,7 @@ function spec(
 /**
  * The three v0.1 profiles (ADR-0009; H1 choice amendment, 2026-12-08).
  *  - inline → inline marks only; the paragraph container is structural (subtitles, captions)
- *  - basic  → + H1/H2/H3, bullet/ordered lists (descriptions, CTA body)
+ *  - basic  → + H1–H6, bullet/ordered lists (descriptions, CTA body)
  *  - full   → + H1–H6, blockquote, code block, image, hr, tables (post bodies)
  *
  * Semantic-mark set shared across every profile (ADR-0009 amendment 2026-06-05):
@@ -75,7 +75,7 @@ export const PROFILE_SPECS: Record<RichTextProfile, ProfileSpec> = {
       "listItem",
     ],
     SEMANTIC_MARKS,
-    [1, 2, 3]
+    [1, 2, 3, 4, 5, 6]
   ),
   full: spec(
     [
@@ -124,6 +124,9 @@ const LEGACY_HTML_TAGS: Record<RichTextProfile, ReadonlySet<string>> = {
     "h1",
     "h2",
     "h3",
+    "h4",
+    "h5",
+    "h6",
     "i",
     "li",
     "mark",

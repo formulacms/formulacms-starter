@@ -3,8 +3,6 @@ import { fireEvent, screen } from "@testing-library/react"
 import { validate } from "convex-helpers/validators"
 import { describe, expect, test, vi } from "vitest"
 import * as registry from "@/convex/lib/blocks"
-import { heroDef } from "@/convex/lib/blocks"
-import { richTextDef } from "@/convex/lib/blocks"
 import { BlockList, type BlockRendererRegistry } from "@/components/blocks/block-list"
 import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
 import { BlockPickerPicture } from "@/components/admin/block-builder"
@@ -19,12 +17,13 @@ import {
 } from "@/app/(sim)/block-sim/[type]/sim-sample-state"
 import { readBlockMetadata } from "@/lib/blocks/builder"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { LayoutGrid } from "lucide-react"
+import { blockProfile } from "@/test-utils/block-profile"
 import { thumbnailUrl } from "@/lib/blocks/thumbnails"
 import { render } from "@/test-utils/admin-i18n"
-import { RENAMED_COPY_THUMBNAILS } from "@/test-utils/renamed-copy-registry"
+import { RENAMED_COPY_SOURCES, RENAMED_COPY_THUMBNAILS } from "@/test-utils/renamed-copy-registry"
 import {
   deriveOutlineDescriptor,
-  fieldHeadingLevel,
   resolvePageOutline,
 } from "./page-outline"
 
@@ -35,7 +34,10 @@ const copies = await vi.hoisted(async () => {
 })
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withRenamedCopies } = await import("@/test-utils/renamed-copy-registry")
-  return withRenamedCopies(await importOriginal(), copies)
+  const { fixtureProseDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  // A text block that the site owner made, which takes imported Markdown too.
+  const prose = { ...fixtureProseDef, markdownImport: { bodyField: "primary.body" } }
+  return withRenamedCopies(withFixtureBlocks(await importOriginal(), { definitions: { [prose.type]: prose } }), copies)
 })
 vi.mock("@/lib/blocks/builder", async (importOriginal) => {
   const { withRenamedCopyMetadata } = await import("@/test-utils/renamed-copy-registry")
@@ -75,46 +77,45 @@ function renderList(blocks: registry.Block[]) {
 describe("S1 page outline", () => {
   // The derivation sits in the part page-outline.node.test.ts keeps identical
   // in the starter copy, so this proves both files.
-  test("a copy derives the same outline as the shipped block", () => {
-    const derive = deriveOutlineDescriptor
-    expect(derive(copies["hero-copy"])).toEqual(derive(heroDef))
-    expect(derive(copies["rich-text-copy"])).toEqual(derive(richTextDef))
-    // A plain body is emitted with its profile.
-    expect(derive(copies["rich-text-copy"])).toEqual({
-      opensPage: false,
+  for (const [type, source] of Object.entries(RENAMED_COPY_SOURCES))
+    test(`${type} derives the same outline as the shipped block`, blockProfile([source]), () => {
+      expect(deriveOutlineDescriptor(copies[type as keyof typeof copies])).toEqual(
+        deriveOutlineDescriptor(registry.readBlockDefinition(source))
+      )
+    })
+  test("a plain body is emitted with its profile", blockProfile(["rich-text"]), () => {
+    expect(deriveOutlineDescriptor(copies["rich-text-copy"])).toEqual({
       blockTitle: "primary.heading",
       fields: {
-        "primary.heading": {},
-        "primary.body": { parent: "primary.heading", kind: "body", profile: "full" },
+        "primary.heading": { level: 2 },
+        "primary.body": { kind: "body", profile: "full" },
       },
     })
   })
 
-  test("the title is h2 and body headings sit one level below it", () => {
-    const hero = sample("hero-copy", "hero")
+  const headings = (blocks: registry.Block[]) =>
+    [...renderList(blocks).root.querySelectorAll("h1,h2,h3,h4")].map(
+      (heading) => `${heading.tagName} ${heading.textContent?.trim()}`
+    )
+  test("the title of the Hero copy has its saved level", blockProfile(["hero"]), () => {
+    expect(headings([sample("hero-copy", "hero")])).toEqual(["H1 Your morning starts here"])
+  })
+  test("the title and the body headings of the Rich text copy have their saved levels", blockProfile(["rich-text"]), () => {
     const titled = sample("rich-text-copy", "titled")
     Reflect.set(titled.primary, "body", headingDoc("Under the title"))
     const body = sample("rich-text-copy", "body")
     Reflect.deleteProperty(body.primary, "heading")
     Reflect.set(body.primary, "body", headingDoc("Plain body"))
-    const { outline, root } = renderList([hero, titled, body])
-    expect(fieldHeadingLevel(outline.fieldsByBlockId.titled, "primary.body")).toBe(3)
-    expect(fieldHeadingLevel(outline.fieldsByBlockId.body, "primary.body")).toBe(2)
-    expect(
-      [...root.querySelectorAll("h1,h2,h3,h4")].map(
-        (heading) => `${heading.tagName} ${heading.textContent?.trim()}`
-      )
-    ).toEqual([
-      "H2 Your morning starts here",
+    expect(headings([titled, body])).toEqual([
       "H2 A clear place to start",
-      "H3 Under the title",
+      "H2 Under the title",
       "H2 Plain body",
     ])
   })
 })
 
 describe("S2 region names", () => {
-  test("two same-title copies get distinct region names", () => {
+  test("each copy names its region with its own title", blockProfile(["hero"]), () => {
     const { root } = renderList([
       sample("hero-copy", "first"),
       sample("hero-copy", "second"),
@@ -122,18 +123,18 @@ describe("S2 region names", () => {
     ])
     expect(
       [...root.querySelectorAll("section")].map((region) =>
-        region.getAttribute("aria-label")
+        region.getAttribute("aria-labelledby")
       )
     ).toEqual([
-      "Your morning starts here 1",
-      "Your morning starts here 2",
-      "Your morning starts here 3",
+      "first-heading",
+      "second-heading",
+      "shipped-heading",
     ])
   })
 })
 
 describe("S4 simulator locale samples", () => {
-  test("renamed copies take each locale from their own definition", () => {
+  test("renamed copies take each locale from their own definition", blockProfile(["hero"]), () => {
     const shipped = copies["hero-copy"].localizedSample
     Reflect.set(copies["hero-copy"], "localizedSample", { fr: { eyebrow: "Nous recrutons !" } })
     try {
@@ -148,6 +149,8 @@ describe("S4 simulator locale samples", () => {
     } finally {
       Reflect.set(copies["hero-copy"], "localizedSample", shipped)
     }
+  })
+  test("a renamed Rich text takes its French text from its own definition", blockProfile(["rich-text"]), () => {
     const fields = sampleFields(sample("rich-text-copy", "sim"))
     const french = buildSamplePresets("rich-text-copy", fields, "fr").default
     expect(Object.keys(french)).toEqual(["primary.heading", "primary.body"])
@@ -160,27 +163,23 @@ describe("S5 Markdown import", () => {
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Imported" }] }],
   })
-  test("with only the owner's Rich text copy installed, the import targets it and writes the body", () => {
-    expect(markdownImportTarget(["hero-copy", "rich-text-copy"], [])).toBe(
-      "rich-text-copy"
-    )
-    const block = markdownImportBlock("rich-text-copy", body)
-    expect(block).toMatchObject({
-      type: "rich-text-copy",
-      enabled: true,
-      primary: { body },
+  for (const [type, needs] of [["rich-text-copy", ["rich-text"]], ["fixture-prose", []]] as const) {
+    test(`with only the owner's ${type} installed, the import targets it and writes the body`, blockProfile(needs), () => {
+      expect(markdownImportTarget(["hero-copy", type], [])).toBe(type)
+      const block = markdownImportBlock(type, body)
+      expect(block).toMatchObject({ type, enabled: true, primary: { body } })
+      expect(validate(registry.installedBlockValidator, block)).toBe(true)
     })
-    expect(validate(registry.installedBlockValidator, block)).toBe(true)
-  })
-  test("an archived copy or an unknown archive state gives no target", () => {
-    expect(markdownImportTarget(["rich-text-copy"], ["rich-text-copy"])).toBeUndefined()
-    expect(markdownImportTarget(["rich-text-copy"], undefined)).toBeUndefined()
-    expect(markdownImportTarget(["hero-copy"], [])).toBeUndefined()
-  })
+    test(`an archived ${type} or an unknown archive state gives no target`, blockProfile(needs), () => {
+      expect(markdownImportTarget([type], [type])).toBeUndefined()
+      expect(markdownImportTarget([type], undefined)).toBeUndefined()
+      expect(markdownImportTarget(["hero-copy"], [])).toBeUndefined()
+    })
+  }
 })
 
 describe("S7 picker picture", () => {
-  const icon = readBlockMetadata("hero-copy")!.icon
+  const icon = readBlockMetadata("hero-copy")?.icon ?? LayoutGrid
   test("the copy's picture comes from the thumbnail path", () => {
     const { container } = render(
       <div className="relative">

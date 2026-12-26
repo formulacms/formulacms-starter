@@ -2,6 +2,7 @@ import type { BlockDescriptorStructure, BlockStructure } from "./identity"
 import {
   PLACEHOLDER_IMAGE_URL,
   isEditorialTextPrimitive,
+  isIconPlaceholder,
   isPlaceholderImage,
   isPrimitiveValueEmpty,
   type Primitive,
@@ -11,7 +12,7 @@ import { walkDef, walkFieldMap } from "./walk"
 type Definition = Pick<BlockDescriptorStructure, "primary" | "items">
 
 export interface BlockFieldGap {
-  code: "required_empty" | "placeholder_image" | "link_pair"
+  code: "required_empty" | "placeholder_image" | "placeholder_icon" | "link_pair"
   blockId: string
   blockType: string
   path: string
@@ -24,6 +25,7 @@ export interface BlockOutputField {
   /** Definition paths use [] for list rows, e.g. items[].label. */
   path: string
   kind: string
+  /** Content a writer fills. A title counts here, though Publish accepts it empty. */
   required: boolean
   writable: boolean
 }
@@ -75,10 +77,24 @@ function pairLabels(nodes: Map<string, Primitive>): Set<string> {
   return labels
 }
 
-/** Storage optionality preserves legacy reads; editorial content is required. */
-function requiredAt(nodes: Map<string, Primitive>, path: string): boolean {
+/** `titles: true` also counts title fields, for a check that wants them filled. */
+export interface RequiredOptions {
+  titles?: boolean
+}
+
+/**
+ * Storage optionality preserves legacy reads; editorial content is required.
+ * A title is the exception: an empty heading never stops publishing (owner,
+ * 2026-12-23), so only a caller that asks for titles by name counts them.
+ */
+function requiredAt(
+  nodes: Map<string, Primitive>,
+  path: string,
+  { titles = false }: RequiredOptions = {}
+): boolean {
   const def = nodes.get(path)
   if (!def || def.kind === "group" || def.config.editorial === false) return false
+  if (!titles && def.kind === "richText" && def.config.contract === "title") return false
   if (["boolean", "number", "select"].includes(def.kind)) return false
   return true
 }
@@ -90,12 +106,13 @@ function requiredAt(nodes: Map<string, Primitive>, path: string): boolean {
 export function isRequiredField(
   def: Definition,
   path: string,
-  block?: unknown
+  block?: unknown,
+  options?: RequiredOptions
 ): boolean {
   const nodes = definitionNodes(def)
   const at = dotted(path)
   if (block !== undefined && isInactive(at, block, nodes)) return false
-  return requiredAt(nodes, schemaPath(at))
+  return requiredAt(nodes, schemaPath(at), options)
 }
 
 const dotted = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
@@ -149,7 +166,8 @@ function isInactive(
 /** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept. */
 export function blockFieldGaps(
   def: Definition,
-  block: BlockStructure
+  block: BlockStructure,
+  options?: RequiredOptions
 ): BlockFieldGap[] {
   if (block.enabled === false) return []
   const nodes = definitionNodes(def)
@@ -193,7 +211,7 @@ export function blockFieldGaps(
         }
         return
       }
-      if (labels.has(schemaPath(path)) || !requiredAt(nodes, schemaPath(path)))
+      if (labels.has(schemaPath(path)) || !requiredAt(nodes, schemaPath(path), options))
         return
       if (!isPrimitiveValueEmpty(leaf.def, leaf.value)) return
       // Only the approved grey asset warns; a missing URL is a blocker.
@@ -204,7 +222,8 @@ export function blockFieldGaps(
         "url" in leaf.value && leaf.value.url === PLACEHOLDER_IMAGE_URL &&
         isPlaceholderImage(leaf.value)
       add(
-        placeholder ? "placeholder_image" : "required_empty",
+        placeholder ? "placeholder_image"
+          : isIconPlaceholder(leaf.def, leaf.value) ? "placeholder_icon" : "required_empty",
         path,
         leaf.def.kind
       )
@@ -220,7 +239,7 @@ export function blockOutputShape(def: Definition): BlockOutputField[] {
   return Array.from(nodes, ([path, field]) => ({
     path,
     kind: field.kind,
-    required: requiredAt(nodes, path),
+    required: requiredAt(nodes, path, { titles: true }),
     writable: isEditorialTextPrimitive(field) && field.config.ownerOnly !== true && !ownerLabels.has(path),
   }))
 }

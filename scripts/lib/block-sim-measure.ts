@@ -89,6 +89,19 @@ export const measureFieldWords = (host: Element): FieldWord[] => {
   return words
 }
 
+/** Whether a visitor sees the element: it has a box, and neither CSS visibility nor opacity hides it. */
+export const elementShows = (host: Element): boolean => {
+  const box = host.getBoundingClientRect()
+  return (
+    box.width > 0 &&
+    box.height > 0 &&
+    host.checkVisibility({
+      visibilityProperty: true,
+      opacityProperty: true,
+    })
+  )
+}
+
 export type BlockElement = FieldBox & {
   key: string
   tag: string
@@ -236,13 +249,14 @@ export async function blockIsStill(
 }
 
 /** Page scripts have no tsx helpers; evaluate them as a string. */
-export const installFieldBox = `window.__fcgChromeSelector = ${JSON.stringify(EDITOR_CHROME_SELECTOR)}; window.__fcgFieldBox = ${measureFieldBox.toString()}; window.__fcgFieldWords = ${measureFieldWords.toString()}; window.__fcgBlock = ${measureBlock.toString()}`
+export const installFieldBox = `window.__fcgChromeSelector = ${JSON.stringify(EDITOR_CHROME_SELECTOR)}; window.__fcgFieldBox = ${measureFieldBox.toString()}; window.__fcgFieldWords = ${measureFieldWords.toString()}; window.__fcgBlock = ${measureBlock.toString()}; window.__fcgShows = ${elementShows.toString()}`
 
 export type FieldBoxWindow = {
   __fcgChromeSelector: string
   __fcgBlock: typeof measureBlock
   __fcgFieldBox: typeof measureFieldBox
   __fcgFieldWords: typeof measureFieldWords
+  __fcgShows: typeof elementShows
 }
 
 export function fieldWordFailures(

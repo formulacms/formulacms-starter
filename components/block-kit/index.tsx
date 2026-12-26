@@ -39,7 +39,7 @@ import {
 } from "@/lib/blocks/page-outline"
 import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
-import { HeadingSlot } from "./heading-slot"
+import { HeadingSlot, TITLE_STYLE } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
 export { Accordion, type AccordionRow } from "./accordion"
 
@@ -51,7 +51,6 @@ type StampProps = {
 
 export type BlockDescriptor = {
   type?: string
-  opensPage?: boolean
   primary: Primitive<
     GenericValidator,
     "group",
@@ -307,6 +306,7 @@ function kitFieldOutline<D extends BlockDescriptor>(
       const contract = resolveFieldContract(config as RichTextContractConfig)
       if (contract.contract === "title")
         declared[path] = {
+          level: contract.headingDefaultLevel,
           parent: contract.parent,
           ...(fields.descriptor.type &&
           transitionForField({
@@ -316,21 +316,16 @@ function kitFieldOutline<D extends BlockDescriptor>(
             ? { kind: "text" as const }
             : {}),
         }
-      else if (contract.headingFloorParent)
-        declared[path] = { parent: contract.headingFloorParent, kind: "body" }
     }
   }
   walk(fields.descriptor.primary, "primary")
   if (fields.descriptor.items) walk(fields.descriptor.items, "items")
   if (!ctx?.outline && !Object.keys(declared).length) return undefined
   const errors = validateOutlineDescriptor({
-    opensPage: fields.descriptor.opensPage === true,
     fields: { ...ctx?.outline?.fields, ...declared },
   })
   if (errors.length) throw new Error(errors.join("; "))
   return {
-    base: ctx?.outline?.base ?? 2,
-    pageHeading: ctx?.outline?.pageHeading,
     block: fields.block,
     fields: { ...ctx?.outline?.fields, ...declared },
   }
@@ -372,6 +367,11 @@ export function bindBlockFields<D extends BlockDescriptor, S>(
   }
 }
 
+/** The page editor and the page preview mark empty places. The Block editor
+ * (`previewLinklessButtons`) draws a block as its sample gives it. */
+const marksEmptyPlaces = (ctx: BlockRenderContext | undefined) =>
+  Boolean(ctx?.isPreview || (ctx?.previewKitBlock && !ctx.previewLinklessButtons))
+
 /**
  * An empty required text, rich-text or icon field keeps its host in the editor
  * preview (the kit's preview context, with the editor's interception), so the
@@ -384,7 +384,7 @@ function keepsEmptyRequiredHost<D extends BlockDescriptor>(
   intercepted: boolean,
   ctx: BlockRenderContext | undefined
 ): boolean {
-  if (!intercepted || !(ctx?.isPreview || ctx?.previewKitBlock)) return false
+  if (!intercepted || !marksEmptyPlaces(ctx)) return false
   const { kind, config } = field.descriptor
   if (kind !== "text" && kind !== "richText" && kind !== "icon") return false
   if (
@@ -394,6 +394,14 @@ function keepsEmptyRequiredHost<D extends BlockDescriptor>(
     return false
   // Legacy renderers can omit a storage-optional host in an empty look.
   // Publish still requires its value, independently of the host.
+  return isRequiredHere(fields, field)
+}
+
+/** A field that is not optional, outside a hidden row. */
+function isRequiredHere<D extends BlockDescriptor>(
+  fields: BoundBlockFields<D, unknown>,
+  field: ResolvedField
+): boolean {
   return !isOptionalField(field.descriptor) && isRequiredField(
     fields.descriptor as unknown as Parameters<typeof isRequiredField>[0],
     field.fieldPath,
@@ -445,22 +453,22 @@ export const PAGE_HEADING_HOST_OCCURRENCE = {
   primary: {},
 } as unknown as Block
 
-/** Page-owned title, projected only into the opening occurrence (or a section sample). */
+/** The Heading of a content type, printed by its page renderer; never inside a block. */
 export function PageHeading({
   ctx,
-  outline = ctx.outline,
+  outline,
   className,
   id,
   ...stampProps
 }: {
   ctx: BlockRenderContext
-  outline?: Pick<BlockFieldOutline, "base" | "pageHeading">
+  outline: { base: number; pageHeading?: string }
   className?: string
   id?: string
 } & StampProps): ReactElement | null {
-  const value = outline?.pageHeading
+  const value = outline.pageHeading
   if (!value || !isOutlineFieldVisible(value)) return null
-  // Outside any block (no opener), the admin preview still edits it in place
+  // Outside any block, the admin preview still edits it in place
   // through the same occurrence interception the blocks use.
   if (ctx.previewBlock && !ctx.previewRichText)
     return ctx.previewBlock(PAGE_HEADING_HOST_OCCURRENCE, (inner) => (
@@ -469,7 +477,7 @@ export function PageHeading({
   const resolved = resolveFieldContract({ contract: "title" })
   const rendered = HeadingSlot({
     ...stampProps,
-    level: outline!.base,
+    level: outline.base,
     className,
     id,
     ...(ctx.previewBlock || ctx.previewRichText
@@ -546,7 +554,7 @@ export function RichText<D extends BlockDescriptor>({
     resolved.contract === "title"
       ? host === "inline"
         ? "span"
-        : `h${outline ? fieldHeadingLevel(outline, field.fieldPath) : resolved.headingDefaultLevel}`
+        : `h${fieldHeadingLevel(outline, field.fieldPath, resolved.headingDefaultLevel)}`
       : headingLevel
         ? `h${headingLevel}`
         : (as ?? (profile === "inline" ? "span" : "div"))
@@ -583,7 +591,7 @@ export function RichText<D extends BlockDescriptor>({
   )
   const rendered = createElement(
     semanticHost,
-    { className, id, ...stampProps },
+    { className, id, ...stampProps, ...(resolved.contract === "title" && TITLE_STYLE) },
     inner
   )
   if (ctx?.previewRichText) {
@@ -592,10 +600,6 @@ export function RichText<D extends BlockDescriptor>({
       value: field.value as string,
       profile,
       contract: resolved.contract,
-      headingFloor:
-        profile !== "inline" && outline
-          ? fieldHeadingLevel(outline, field.fieldPath)
-          : undefined,
       className: className ?? "",
       rendered,
       ...(emptyRequired ? { emptyRequired } : {}),
@@ -638,6 +642,7 @@ export function Buttons<D extends BlockDescriptor>({
   fieldPath,
   ctx,
   className,
+  buttonClassName,
   onBrand,
   ...stampProps
 }: {
@@ -645,12 +650,19 @@ export function Buttons<D extends BlockDescriptor>({
   fieldPath: NoInfer<ButtonListPath<D>>
   ctx: BlockRenderContext
   className?: string
+  /** Classes on every button, written by the block editor. */
+  buttonClassName?: string
   onBrand?: boolean
 } & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
   if (!field || fields.isEmpty(path)) return null
-  const rendered = BlockButtons({ items: field.value as ButtonField[], ctx, className, onBrand, fieldPath: field.fieldPath })
+  const loc = stampProps["data-tweak-loc"]
+  const rendered = BlockButtons({
+    items: field.value as ButtonField[], ctx, className, buttonClassName, onBrand, fieldPath: field.fieldPath,
+    // The loc of the buttons in tweak-loc-core.cjs.
+    buttonStamp: loc ? { "data-tweak-loc": `${loc}:button`, "data-tweak-source": stampProps["data-tweak-source"] } : undefined,
+  })
   return isValidElement<StampProps>(rendered) ? cloneElement(rendered, stampProps) : null
 }
 
@@ -749,14 +761,10 @@ export function KitImage<D extends BlockDescriptor>({
   // owner sees an image to replace instead of a blank area.
   const placeholder =
     fields.isEmpty(path) &&
-    ((Boolean(ctx?.isPreview || ctx?.previewKitBlock) &&
+    ((marksEmptyPlaces(ctx) &&
       typeof field.value === "object" &&
       field.value !== null) ||
-      (!isOptionalField(field.descriptor) && isRequiredField(
-        fields.descriptor as unknown as Parameters<typeof isRequiredField>[0],
-        field.fieldPath,
-        fields.block
-      )))
+      isRequiredHere(fields, field))
   if (fields.isEmpty(path) && !placeholder) return null
   const rendered = BlockImage({
     ...(placeholder
@@ -767,7 +775,7 @@ export function KitImage<D extends BlockDescriptor>({
   return isValidElement<StampProps>(rendered) ? cloneElement(rendered, stampProps) : null
 }
 
-export type IconPlace = "left" | "right" | "tile"
+export type IconPlace = "left" | "right" | "tile" | "pasted"
 
 const ICON_HOST_CLASS: Record<IconPlace, string> = {
   // Inside the text line: the icon follows the text size (1em square).
@@ -775,6 +783,9 @@ const ICON_HOST_CLASS: Record<IconPlace, string> = {
   right: "inline-grid size-[1em] shrink-0 place-items-center align-middle",
   // Alone, above the heading: a 48 px brand square, 12 px corners.
   tile: "grid size-12 shrink-0 place-items-center rounded-xl bg-brand text-brand-foreground",
+  // An icon of a pasted section: `className` carries its own size and colour.
+  // With `inline`, app/globals.css draws it as an inline block, so it has its size.
+  pasted: "block",
 }
 
 /**
@@ -785,11 +796,17 @@ const ICON_HOST_CLASS: Record<IconPlace, string> = {
  * design, written in its code: `left` or `right` puts the icon in the text
  * line (1em square, before or after the heading text, the renderer decides the
  * order), `tile` draws it alone in a 48 px brand-colour square above the
- * heading. `className` goes on the host and is merged last, so a colour or
- * size from the block's style file replaces the default. An empty value or a
- * name outside the system list draws nothing on the public page; in the editor
- * preview a required icon in that state keeps its empty host so the owner can
- * still click it. Server-renderable.
+ * heading, `pasted` draws it at the size that the block gives. `className` goes
+ * on the host and is merged last, so a colour or size from the block's style
+ * file replaces the default. An empty value or a name outside the system list
+ * draws nothing on the public page; in the editor preview a required icon in
+ * that state keeps its empty host so the owner can still click it.
+ * Server-renderable.
+ *
+ * An empty icon whose field has `showsPlaceholder` keeps its place by the rules
+ * of `KitImage`: the same host, filled with the grey of the empty picture, so
+ * nothing moves when the owner chooses an icon. `placeholderClassName` gives it
+ * the corners of its container, and `bg-neutral-200` where that grey is too weak.
  */
 export function KitIcon<D extends BlockDescriptor>({
   fields,
@@ -797,6 +814,7 @@ export function KitIcon<D extends BlockDescriptor>({
   ctx,
   place,
   className,
+  placeholderClassName,
   ...stampProps
 }: {
   fields: BoundBlockFields<D, unknown>
@@ -804,6 +822,7 @@ export function KitIcon<D extends BlockDescriptor>({
   ctx?: BlockRenderContext
   place: IconPlace
   className?: string
+  placeholderClassName?: string
 } & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
@@ -816,13 +835,19 @@ export function KitIcon<D extends BlockDescriptor>({
   const emptyRequired =
     unusable &&
     keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewField), ctx)
-  if (unusable && !emptyRequired) return null
-  const icon = emptyRequired
-    ? null
-    : BlockIcon({
-        name: field.value,
-        className: cn("object-contain", place === "tile" ? "size-6" : "size-full"),
-      })
+  const placeholder =
+    field.descriptor.config.showsPlaceholder === true &&
+    fields.isEmpty(path) &&
+    ((marksEmptyPlaces(ctx) && typeof field.value === "string") ||
+      isRequiredHere(fields, field))
+  if (unusable && !emptyRequired && !placeholder) return null
+  const size = place === "tile" ? "size-6" : "size-full"
+  // #a3a3a3 is the grey of PLACEHOLDER_IMAGE_URL; 6 px corners fit the tile's 12 px.
+  const icon = placeholder
+    ? <span aria-hidden data-icon-placeholder="" className={cn("block bg-[#a3a3a3]", size, place === "tile" && "rounded-md", placeholderClassName)} />
+    : emptyRequired
+      ? null
+      : BlockIcon({ name: field.value, className: cn("object-contain", size) })
   if (!emptyRequired && !icon) return null
   const rendered = createElement(
     "span",

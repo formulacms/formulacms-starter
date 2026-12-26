@@ -7,8 +7,6 @@ const mock = vi.hoisted(() => ({
   block: "heading",
   headingLevel: 2 as number | null,
   command: vi.fn(),
-  headingResult: undefined as string | undefined,
-  subheadingResult: undefined as string | undefined,
 }))
 vi.mock("./visual-tweak-store", () => ({
   useVisualTweak: () => ({
@@ -17,9 +15,6 @@ vi.mock("./visual-tweak-store", () => ({
       field: { path: "primary.title", contract: mock.contract },
       block: mock.block,
       headingLevel: mock.headingLevel,
-      headingResult: mock.headingResult,
-      subheadingResult: mock.subheadingResult,
-      paragraphStyles: [mock.headingResult, mock.subheadingResult].flatMap((value, index) => value?.startsWith("H") ? [{ value, rank: index + 2 }] : []),
       marks: [],
     },
     formatSample: mock.command,
@@ -44,8 +39,6 @@ beforeEach(() => {
   mock.contract = "title"
   mock.block = "heading"
   mock.headingLevel = 2
-  mock.headingResult = undefined
-  mock.subheadingResult = undefined
   mock.command.mockClear()
 })
 test("titles expose semantic marks without the removed heading badge, without body or link controls", () => {
@@ -119,16 +112,16 @@ test("plain labels have no toolbar; basic bodies offer the real paragraph style 
   expect(screen.getByRole("button", { name: "Emphasis" })).toBeVisible()
 })
 
-test("paragraph style closed value is the real heading level and unavailable outcomes are omitted", () => {
+test("paragraph style shows the heading level and offers H1 to H6", () => {
   mock.contract = "basic"; mock.block = "heading"; mock.headingLevel = 4
-  mock.headingResult = "H4"; mock.subheadingResult = "P"
-  const { rerender } = render(<Typography />)
-  expect(screen.getByRole("combobox", { name: "Paragraph style" })).toHaveTextContent("H4")
-  expect(screen.queryByLabelText("Current text block H4")).toBeNull()
-  mock.headingLevel = null; mock.headingResult = "empty"; mock.subheadingResult = "unavailable"
-  rerender(<Typography />)
-  expect(screen.getByRole("combobox", { name: "Paragraph style" })).toHaveTextContent("Paragraph")
-  expect(screen.queryByRole("radio", { name: /Heading|Subheading/ })).toBeNull()
+  render(<Typography />)
+  const trigger = screen.getByRole("combobox", { name: "Paragraph style" })
+  expect(trigger).toHaveTextContent("H4")
+  HTMLElement.prototype.scrollIntoView ??= vi.fn()
+  fireEvent.keyDown(trigger, { key: "ArrowDown" })
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Paragraph", "H1", "H2", "H3", "H4", "H5", "H6"])
+  fireEvent.click(screen.getByRole("option", { name: "H6" }))
+  expect(mock.command).toHaveBeenCalledWith("H6")
 })
 
 test("formatting disclosures preserve independent choices across field contracts", () => {

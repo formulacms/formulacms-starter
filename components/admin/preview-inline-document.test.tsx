@@ -121,8 +121,8 @@ describe("preview inline clipboard document boundary", () => {
                   type: "link",
                   attrs: {
                     href: "https://example.invalid/order3-native-paste",
-                    target: "_blank",
-                    rel: "noopener noreferrer",
+                    target: null,
+                    rel: null,
                     class: null,
                     title: null,
                     pageId: null,

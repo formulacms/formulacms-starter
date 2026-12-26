@@ -60,6 +60,8 @@ import {
   vi,
 } from "vitest"
 import type { Editor } from "@tiptap/core"
+import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
+import { withScreenRenderers } from "@/test-utils/screen-blocks"
 import {
   blockDefs,
   REGISTERED_BLOCK_TYPES,
@@ -78,6 +80,10 @@ import type { BlockRenderContext } from "@/lib/blocks/links"
 import { render } from "@/test-utils/admin-i18n"
 import { PageLivePreviewCanvas } from "./page-live-preview-canvas"
 import type { PreviewFieldSelection } from "./visual-editing-types"
+
+// Beside the site's blocks: test blocks with every kind of text field.
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 
 // The in-place editor's code loads on demand. A test holds that load to see
 // the field while the editor is on its way.
@@ -171,6 +177,7 @@ function mountCanvas(
 ) {
   const onSelectField = vi.fn()
   const props: React.ComponentProps<Canvas> = {
+    pageType: "page",
     title: "Preview",
     blocks,
     locale: "en",
@@ -213,7 +220,8 @@ const rangeRects = ["getClientRects", "getBoundingClientRect"] as const
 const rangeDescriptors = rangeRects.map((key) =>
   Object.getOwnPropertyDescriptor(Range.prototype, key)
 )
-beforeAll(() => {
+beforeAll(async () => {
+  await withScreenRenderers({ BLOCK_COMPONENTS })
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,
     value: vi.fn(),
@@ -407,14 +415,16 @@ it("selects uploaded required, optional and list icons and keeps system and empt
       cards: list(group({ glyph: icon() })),
       system: icon(),
       missing: icon(),
+      grey: icon({ showsPlaceholder: true }),
+      greyOptional: icon({ showsPlaceholder: true }).optional(),
     }),
   }
   const upload = { storageId: "storage-1", url: "/flower.png", width: 48, height: 24 }
   const block = {
     id: "icons", type, enabled: true,
-    primary: { badge: upload, mark: upload, cards: [{ glyph: upload }], system: "Mail", missing: "" },
+    primary: { badge: upload, mark: upload, cards: [{ glyph: upload }], system: "Mail", missing: "", grey: "", greyOptional: "" },
   }
-  const paths = ["primary.badge", "primary.mark", "primary.cards[0].glyph", "primary.system", "primary.missing"] as const
+  const paths = ["primary.badge", "primary.mark", "primary.cards[0].glyph", "primary.system", "primary.missing", "primary.grey", "primary.greyOptional"] as const
   const { KitIcon, bindBlockFields } = modules.kit
   const registry = {}
   Reflect.set(registry, type, (entry: Block, ctx: BlockRenderContext) => (
@@ -449,7 +459,20 @@ it("selects uploaded required, optional and list icons and keeps system and empt
     expect(system.querySelector("svg")).toBeVisible()
     fireEvent.click(system)
     expect(lastSelection(onSelectField)?.[0]).toMatchObject({ blockId: block.id, fieldPath: "primary.system" })
-    expect(hostOf(view.container, "primary.missing")).toHaveAttribute("data-preview-required")
+    const missing = hostOf(view.container, "primary.missing")!
+    expect(missing).toHaveAttribute("data-preview-required")
+    expect(missing).toHaveTextContent(/Required/)
+    // Step 4.1: the placeholder replaces the visible "Required" text only.
+    const grey = hostOf(view.container, "primary.grey")!
+    expect(grey).toHaveAttribute("data-preview-required")
+    expect(grey.querySelector("[data-icon-placeholder]")).not.toBeNull()
+    expect(Array.from(grey.querySelectorAll("*"), (node) => node.className).join(" ")).not.toContain("text-muted-foreground")
+    expect(grey.className).not.toContain("outline-ring")
+    expect(grey.querySelector(".sr-only")).toHaveTextContent(/required/i)
+    for (const path of ["primary.grey", "primary.greyOptional"]) {
+      fireEvent.click(hostOf(view.container, path)!.querySelector("[data-icon-placeholder]")!)
+      expect(lastSelection(onSelectField)?.[0]).toMatchObject({ blockId: block.id, fieldPath: path })
+    }
   } finally {
     Reflect.deleteProperty(modules.blockDefs, type)
   }
@@ -585,14 +608,16 @@ async function freshModules() {
     await editorLoad.wait
     return importOriginal()
   })
-  const [canvas, blocks, i18n, list, outline, kit] = await Promise.all([
+  // First and alone: parallel imports could make two copies of the mocked list.
+  const blocks = await import("@/convex/lib/blocks")
+  const [canvas, i18n, list, outline, kit] = await Promise.all([
     import("./page-live-preview-canvas"),
-    import("@/convex/lib/blocks"),
     import("@/test-utils/admin-i18n"),
     import("@/components/blocks/block-list"),
     import("@/lib/blocks/page-outline"),
     import("@/components/block-kit"),
   ])
+  await (await import("@/test-utils/screen-blocks")).withScreenRenderers(await import("@/components/blocks/block-registry"))
   return {
     Canvas: canvas.PageLivePreviewCanvas,
     blockDefs: blocks.blockDefs,

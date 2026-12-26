@@ -471,7 +471,7 @@ describe("AdminCommandPaletteProvider Content Type creation", () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        "Essayez le titre d’une page, une section de l’administration ou le nom d’une action."
+        "Essayez le nom d’une page, une section de l’administration ou le nom d’une action."
       )
     ).toBeInTheDocument()
   })

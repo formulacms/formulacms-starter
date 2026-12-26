@@ -1,7 +1,6 @@
 import { v } from "convex/values"
 import { text } from "../blocks/primitives"
 import type { ContentTypeDescriptor } from "./types"
-import { pageHeadingFields } from "./perLanguageFields"
 
 /**
  * Generic page — the parent-hierarchy-participating, blockBody-driven default.
@@ -12,7 +11,6 @@ import { pageHeadingFields } from "./perLanguageFields"
 
 const sharedFields = {} as const
 const localizedFields = {
-  ...pageHeadingFields,
   title: text({ placeholder: "Untitled page" }).public(),
   metaTitle: text().optional().public(),
   metaDescription: text({ multiline: true }).optional().public(),
@@ -25,7 +23,6 @@ export const pageContentType: ContentTypeDescriptor<typeof sharedFields, typeof 
   localizedFields,
   sharedValidator: v.object({}),
   localizedValidator: v.object({
-    heading: localizedFields.heading.validator,
     title: localizedFields.title.validator,
     metaTitle: localizedFields.metaTitle.validator,
     metaDescription: localizedFields.metaDescription.validator,
@@ -33,7 +30,7 @@ export const pageContentType: ContentTypeDescriptor<typeof sharedFields, typeof 
   routing: { pathPrefix: "" },
   capabilities: {
     aiPageCreation: true,
-    pageHeading: true,
+    pageHeading: false,
     blockBody: true,
     revisions: true,
     scheduling: true,

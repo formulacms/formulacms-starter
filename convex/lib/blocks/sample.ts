@@ -134,7 +134,7 @@ function sampleValue(def: Primitive, key: string, seed: number): unknown {
     case "datetime":
       return "2026-01-15T14:30:00.000Z"
     case "icon":
-      return SAMPLE_ICON_NAME
+      return def.config.showsPlaceholder === true ? "" : SAMPLE_ICON_NAME
     case "geopoint":
       return { lat: 45.5017, lng: -73.5673 }
     case "embed":
@@ -273,7 +273,7 @@ export function createSampleBlock<T extends BlockType = BlockType>(
 }
 
 /** A flat key names a `primary` field; any other key is a field path. */
-function localizedSamplePath(key: string): string[] {
+export function localizedSamplePath(key: string): string[] {
   const path = /[.[]/.test(key) ? key : `primary.${key}`
   return path.replace(/\[(\d+)\]/g, ".$1").split(".")
 }

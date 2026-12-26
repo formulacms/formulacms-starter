@@ -15,7 +15,8 @@ import {
 import type { Id } from "@/convex/_generated/dataModel"
 import type { InstalledBlockType } from "@/convex/lib/blocks"
 import { slugify } from "@/convex/lib/contentTypes/routing"
-import type { ContentType } from "@/convex/lib/contentTypes"
+import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { adminContentTypeLabel, adminContentTypeSingularMessageKey } from "@/lib/admin/content-types"
 import {
   Dialog,
@@ -349,6 +350,7 @@ function WizardBody({
       )}
       {stage === "outline" && (
         <OutlineStep
+          pageType={pageType}
           meta={meta}
           editMeta={editMeta}
           rows={rows}
@@ -583,6 +585,7 @@ function BriefStep({
 }
 
 function OutlineStep({
+  pageType,
   meta,
   editMeta,
   rows,
@@ -596,6 +599,7 @@ function OutlineStep({
   onBack,
   onSubmit,
 }: {
+  pageType: ContentType
   meta: Meta
   editMeta: (field: keyof Meta, value: string) => void
   rows: OutlineRow[]
@@ -610,6 +614,7 @@ function OutlineStep({
   onSubmit: () => void
 }) {
   const t = useTranslations("pages.aiWrite.wizard")
+  const tNew = useTranslations("pages.newForm")
   const tSettings = useTranslations("editor.settings")
   const adminLocale = useLocale()
   return (
@@ -621,7 +626,7 @@ function OutlineStep({
               htmlFor="wizard-page-title"
               className="mb-1 block text-xs font-medium text-muted-foreground"
             >
-              {t("pageTitle")}
+              {tNew(`${pageNameKind(contentTypeDefs[pageType])}Label`)}
             </label>
             <input
               id="wizard-page-title"

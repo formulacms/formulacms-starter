@@ -176,6 +176,9 @@ test.each(["mother", "child"])(
   "%s recovery restores our bytes, removes creations and keeps later edits; terminal names separate counts",
   async (place) => {
     const root = await fixture(place)
+    // A recovery that keeps a file also syncs the lists of the site.
+    for (const path of ["lib/blocks/blocks.manifest.json", "lib/blocks/builder.ts", "convex/lib/blocks/index.ts", "components/blocks/block-registry.tsx"])
+      await write(root, path, await readFile(join(sourceRoot, path), "utf8"))
     await write(root, "old.ts", "before")
     await write(root, "kept.ts", "before")
     const code = `import {withBlockWrite,recordBlockFile} from ${JSON.stringify(join(sourceRoot, "lib/blocks/authoring/write-lock.ts"))}; import {writeFileSync} from 'node:fs';import {join} from 'node:path'; const root=${JSON.stringify(root)};await withBlockWrite(root,{block:'quote-card',source:'recovery-proof'},async()=>{for(const file of ['old.ts','created.ts','kept.ts']){recordBlockFile(root,file,'ours');writeFileSync(join(root,file),'ours')}console.log('READY');await new Promise(resolve=>process.stdin.once('data',resolve))});`
@@ -286,6 +289,14 @@ test("caught failure preserves intervening edits and keeps pending until explici
     })
   ).rejects.toThrow("gate failed")
   expect(pendingBlockChange(root)).not.toBeNull()
+  // A recovery that cannot finish its lists stays open and never takes its own output for ours.
+  await expect(recoverBlockChange(root, async () => {
+    writeBlockFileAtomically(root, "old.ts", "later owner edit, with the list")
+    throw new Error("the lists were refused")
+  })).rejects.toThrow("the lists were refused")
+  expect(pendingBlockChange(root)).not.toBeNull()
+  expect(await readFile(join(root, "old.ts"), "utf8")).toBe("later owner edit, with the list")
+  await writeFile(join(root, "old.ts"), "later owner edit")
   expect((await recoverBlockChange(root))?.kept).toEqual(["old.ts"])
   expect(await readFile(join(root, "old.ts"), "utf8")).toBe("later owner edit")
 })

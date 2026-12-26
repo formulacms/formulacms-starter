@@ -1,8 +1,14 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { blockProfile } from "@/test-utils/block-profile"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
-import type { HeroBlock } from "@/convex/lib/blocks/hero"
+import type { Block } from "@/convex/lib/blocks"
+import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
   readBlockPresentationCatalog,
   type BlockPresentationCatalog,
@@ -11,7 +17,7 @@ import {
   createSampleRelationCards,
   createSampleBlock,
 } from "@/lib/blocks/sample"
-import { Hero } from "@/components/blocks/hero"
+import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
 import { BlockSimDevPage } from "@/app/(sim)/block-sim/[type]/dev-page"
 
 const site = vi.hoisted(() => ({ defaults: {} }))
@@ -43,16 +49,29 @@ vi.mock("@/convex/lib/blocks/presentations", async (importOriginal) => {
 const simRendered = vi.hoisted(() => ({ blocks: [] as unknown[] }))
 vi.mock("@/components/blocks/block-sim-registry", () => ({
   BLOCK_SIM_COMPONENTS: {
-    "hero": (block: unknown) => {
+    "screen-banner": (block: unknown) => {
       simRendered.blocks.push(block)
       return <section data-workbench-legacy="" />
     },
   },
 }))
+// The page reads the renderer's source for its click targets.
+vi.mock("@/lib/site/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/site/paths")>()
+  return {
+    ...actual,
+    blockPaths: (type: string, root?: string) => ({
+      ...actual.blockPaths(type, root),
+      ...(type === "screen-banner" ? { renderer: "test-utils/screen-blocks.tsx" } : {}),
+    }),
+  }
+})
 vi.mock("@/app/(sim)/block-sim/[type]/sim-size-reporter", () => ({ SimSizeReporter: () => null }))
 vi.mock("@/lib/blocks/visual-tweak/spacing-theme", () => ({ readSpacingScreenSizes: async () => ({ sm: 40, md: 48, lg: 64 }) }))
 vi.mock("@/app/(sim)/block-sim/[type]/block-target-layer", () => ({ BlockTargetLayer: () => null }))
 vi.mock("@/app/(sim)/block-sim/[type]/block-workbench-panel", () => ({ BlockWorkbenchPanel: () => null }))
+
+const Banner = ({ block, ctx }: { block: Block; ctx: BlockRenderContext }) => BLOCK_COMPONENTS[bannerType](block as never, ctx)
 
 let catalog: BlockPresentationCatalog
 beforeAll(async () => {
@@ -66,13 +85,13 @@ beforeEach(() => {
 
 function configure(id = "default", stale = false) {
   Object.assign(site.defaults, {
-    "hero": {
+    [bannerType]: {
       id,
       typeContractSha256: stale
         ? "sha256:stale-contract"
-        : catalog.contractDigests["hero"],
+        : catalog.contractDigests[bannerType],
       presentationContractSha256: catalog.entries.find(
-        (entry) => entry.type === "hero" && entry.id === "default"
+        (entry) => entry.type === bannerType && entry.id === "default"
       )!.contractSha256,
     },
   })
@@ -81,7 +100,7 @@ function configure(id = "default", stale = false) {
 async function renderRoute(bare: string) {
   return renderToStaticMarkup(
     await BlockSimDevPage({
-      params: Promise.resolve({ type: "hero" }),
+      params: Promise.resolve({ type: bannerType }),
       searchParams: Promise.resolve({ bare }),
     })
   )
@@ -94,7 +113,7 @@ function renderedSection(markup: string) {
 }
 
 function expectedSection() {
-  const block = createSampleBlock("hero") as HeroBlock
+  const block = createSampleBlock(bannerType)
   const ctx = {
     locale: "en",
     defaultLocale: "en",
@@ -105,45 +124,45 @@ function expectedSection() {
   }
   return renderedSection(
     renderToStaticMarkup(
-      <Hero block={block} ctx={ctx} />
+      <Banner block={block} ctx={ctx} />
     )
   )
 }
 
 describe("new: simulator thumbnail presentation resolution", () => {
-  test("configured Default renders the owned Default presentation", blockProfile(["hero"]), async () => {
+  test("configured Default renders the owned Default presentation", blockProfile([]), async () => {
     configure()
     const section = renderedSection(await renderRoute("thumb"))
     expect(section).toBe(expectedSection())
     expect(readBlockPresentationCatalog).toHaveBeenCalledOnce()
   })
 
-  test("empty configuration preserves the exact legacy sample render", blockProfile(["hero"]), async () => {
+  test("empty configuration preserves the exact legacy sample render", blockProfile([]), async () => {
     expect(renderedSection(await renderRoute("thumb"))).toBe(expectedSection())
   })
 
-  test("unavailable configured presentation falls back to legacy", blockProfile(["hero"]), async () => {
+  test("unavailable configured presentation falls back to legacy", blockProfile([]), async () => {
     configure("missing-design")
     expect(renderedSection(await renderRoute("thumb"))).toBe(expectedSection())
   })
 
-  test("stale configured contract falls back to legacy", blockProfile(["hero"]), async () => {
+  test("stale configured contract falls back to legacy", blockProfile([]), async () => {
     configure("default", true)
     expect(renderedSection(await renderRoute("thumb"))).toBe(expectedSection())
   })
 
-  test("an unavailable Type is omitted from the public thumbnail", blockProfile(["hero"]), async () => {
+  test("an unavailable Type is omitted from the public thumbnail", blockProfile([]), async () => {
     configure()
     vi.mocked(readBlockPresentationCatalog).mockResolvedValueOnce({
       ...catalog,
       installedTypes: catalog.installedTypes.filter(
-        (type) => type !== "hero"
+        (type) => type !== bannerType
       ),
     })
     expect(renderedSection(await renderRoute("thumb"))).toBeUndefined()
   })
 
-  test("ordinary bare workbench keeps its own legacy dispatch", blockProfile(["hero"]), async () => {
+  test("ordinary bare workbench keeps its own legacy dispatch", blockProfile([]), async () => {
     configure()
     const section = renderedSection(await renderRoute("1"))
     expect(section).toBe('<section data-workbench-legacy=""></section>')
@@ -156,20 +175,20 @@ describe("empty looks on the block preview page", () => {
     simRendered.blocks.length = 0
     renderToStaticMarkup(
       await BlockSimDevPage({
-        params: Promise.resolve({ type: "hero" }),
+        params: Promise.resolve({ type: bannerType }),
         searchParams: Promise.resolve({ bare: "1", look }),
       })
     )
-    return (simRendered.blocks.at(-1) as HeroBlock).primary
+    return (simRendered.blocks.at(-1) as ReturnType<typeof createSampleBlock<typeof bannerType>>).primary
   }
-  test("Optional parts empty seeds the block without its optional parts", blockProfile(["hero"]), async () => {
+  test("Optional parts empty seeds the block without its optional parts", blockProfile([]), async () => {
     const primary = await renderLook("sparse")
     expect(primary.eyebrow).toBeUndefined()
-    expect(primary.description).toBe(createSampleBlock("hero").primary.description)
+    expect(primary.description).toBe(createSampleBlock(bannerType).primary.description)
   })
-  test("As the assistant writes it keeps the written text", blockProfile(["hero"]), async () => {
+  test("As the assistant writes it keeps the written text", blockProfile([]), async () => {
     expect((await renderLook("assistant")).eyebrow).toBe(
-      (createSampleBlock("hero") as HeroBlock).primary.eyebrow
+      createSampleBlock(bannerType).primary.eyebrow
     )
   })
   test("an unknown look is not found", async () => {

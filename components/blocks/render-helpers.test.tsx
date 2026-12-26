@@ -357,6 +357,15 @@ describe("BlockButtons identity", () => {
     { ...button("b"), label: "Join" },
   ]
 
+  it("puts the saved classes of the buttons on every button and not on the group", () => {
+    const saved = "lg:[&&&]:text-[24px]"
+    const { getAllByRole, container } = render(
+      <BlockButtons items={[button("a", "a"), button("b", "b")]} ctx={ctx} className="mt-8" buttonClassName={saved} />
+    )
+    for (const link of getAllByRole("link")) expect(link).toHaveClass(saved, "public-cta-focus")
+    expect(container.firstElementChild).not.toHaveClass(saved)
+  })
+
   it("keeps both unlinked labels editable in inert block editor anchors", () => {
     const { container } = render(
       <BlockButtons items={linkless} fieldPath="primary.buttons" ctx={{

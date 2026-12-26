@@ -1,16 +1,3 @@
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import { blockProfile } from "@/test-utils/block-profile"
 import { createHash } from "node:crypto"
 import type { AdminAiTranslationHostProps } from "./contributions/ai-translation"
@@ -244,7 +231,7 @@ function page(): Page {
     status: "draft",
     createdAt: 100,
     updatedAt: 100,
-    content: { en: { title: "About", heading: headingDoc("About"), blocks: [] } },
+    content: { en: { title: "About", blocks: [] } },
     createdBy: "owner-1",
   } as Page
 }

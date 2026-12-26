@@ -1,4 +1,3 @@
-import { HEADING_WARNING_RESULT, type HeadingWarning } from "./admission-feedback"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { existsSync, readFileSync } from "node:fs"
@@ -6,6 +5,7 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  filesUsingDeletedBlock,
   summarizeGateOutput,
   summarizeBlockGateOutput,
 } from "@/lib/blocks/authoring/gate-errors"
@@ -54,10 +54,8 @@ function commandOutput(error: unknown): string {
   return output || message(error)
 }
 
-export async function runTypecheckGate(
-  type?: string,
-  root = process.cwd()
-): Promise<void> {
+/** The whole output of a type check that failed, or null when it passed. */
+async function typecheckErrors(root: string): Promise<string | null> {
   try {
     const tsc = typecheckBinary(root)
     const gateConfig = join(root, "tsconfig.gate.json")
@@ -76,8 +74,18 @@ export async function runTypecheckGate(
         maxBuffer: TYPECHECK_MAX_BUFFER,
       }
     )
+    return null
   } catch (error) {
-    const output = commandOutput(error)
+    return commandOutput(error)
+  }
+}
+
+export async function runTypecheckGate(
+  type?: string,
+  root = process.cwd()
+): Promise<void> {
+  const output = await typecheckErrors(root)
+  if (output !== null)
     throw new Error(
       `Generated block failed typecheck and was rolled back:\n${
         type
@@ -85,18 +93,31 @@ export async function runTypecheckGate(
           : summarizeGateOutput(output)
       }`
     )
+}
+
+/** The site does not type-check without the block. `files` still use it; an
+ * empty list means that the error is about something else. */
+export class BlockDeletionGateError extends Error {
+  constructor(readonly files: string[], output: string) {
+    super(`The site failed typecheck without the block:\n${summarizeGateOutput(output)}`)
+    this.name = "BlockDeletionGateError"
   }
+}
+
+export async function runDeletionGate(type: string, root = process.cwd()): Promise<void> {
+  const output = await typecheckErrors(root)
+  if (output !== null)
+    throw new BlockDeletionGateError(filesUsingDeletedBlock(output, type, root), output)
 }
 
 export async function runBlockGate(
   type: string,
-  root = process.cwd(),
-  captureHeadingWarnings?: (warnings: HeadingWarning[]) => void
+  root = process.cwd()
 ): Promise<void> {
   await runTypecheckGate(type, root)
   try {
     const require = createRequire(join(root, "package.json"))
-    const { stdout } = await execFileAsync(
+    await execFileAsync(
       process.execPath,
       [
         "--import",
@@ -110,18 +131,6 @@ export async function runBlockGate(
         maxBuffer: TYPECHECK_MAX_BUFFER,
       }
     )
-    for (const line of stdout.split("\n")) {
-      if (!line.startsWith(HEADING_WARNING_RESULT)) continue
-      try {
-        const result = JSON.parse(line.slice(HEADING_WARNING_RESULT.length))
-        if (result.type === type && Array.isArray(result.warnings) &&
-            result.warnings.every((flag: unknown) => flag === "count" || flag === "order")) {
-          captureHeadingWarnings?.([...new Set<HeadingWarning>(result.warnings)])
-          return
-        }
-      } catch { /* Other CLI output never becomes owner-facing advice. */ }
-    }
-    captureHeadingWarnings?.([])
   } catch (error) {
     throw new Error(
       `Generated block failed verification and was rolled back:\n${summarizeGateOutput(

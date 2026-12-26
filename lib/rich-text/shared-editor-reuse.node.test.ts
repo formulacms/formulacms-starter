@@ -28,7 +28,6 @@ const files = execFileSync("git", ["ls-files", "-z", "--", "*.ts", "*.tsx"], {
 const allowed = new Set([
   "components/admin/rich-text-editor.tsx", // Shared form editor and toolbar.
   "components/admin/preview-inline-editor.tsx", // Shared preview editor.
-  "components/admin/preview-inline-headings.ts", // Heading extension/plugins.
   "components/admin/rich-text-caret.ts", // Caret helper; TipTap type imports only.
   // Resolve lib/rich-text/** into individual tracked paths, not a loose match.
   ...files.filter((file) => file.startsWith("lib/rich-text/")),

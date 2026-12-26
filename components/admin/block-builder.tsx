@@ -44,8 +44,8 @@ import {
   WandSparkles,
 } from "lucide-react"
 import type { Block } from "@/convex/lib/blocks"
-import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
 import { activeBlockTypes, readBlockDefinition } from "@/convex/lib/blocks"
+import { needsForms } from "@/lib/forms/contact-block"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import {
   repairBlockIds,
@@ -106,6 +106,75 @@ function isFieldInView(field: HTMLElement) {
   return box.top >= top && box.bottom <= bottom
 }
 
+const ENABLED_CONTROL =
+  ":not([type='hidden']):not([aria-hidden='true']):not(:disabled):not([disabled]):not([aria-disabled='true'])"
+const TEXT_CONTROL = ["input", "textarea", "select", "[contenteditable='true']"]
+  .map((selector) => selector + ENABLED_CONTROL)
+  .join(", ")
+
+/** Where the words of a block's form start: field by field, a control that
+ * the field names itself first. A list button (the tag of a title) is only
+ * for a form with nothing else. */
+function firstFormControl(row: HTMLElement): HTMLElement | "loading" | null {
+  for (const field of row.querySelectorAll<HTMLElement>("[data-block-field-path]")) {
+    // The fields inside this one come next, in their own order.
+    if (field.querySelector("[data-block-field-path]")) continue
+    const control =
+      field.querySelector<HTMLElement>(`[data-field-focus]${ENABLED_CONTROL}`) ??
+      (field.matches(TEXT_CONTROL)
+        ? field
+        : field.querySelector<HTMLElement>(TEXT_CONTROL))
+    if (control) return control
+    if (field.querySelector("[data-block-field-loading]")) return "loading"
+  }
+  return (
+    row.querySelector<HTMLElement>(TEXT_CONTROL) ??
+    row.querySelector<HTMLElement>(`[role='combobox']${ENABLED_CONTROL}`)
+  )
+}
+
+/** Lazily loaded editors (rich text) mount their editable surface only after
+ * their code arrives, which can take longer than any fixed delay. Wait for it
+ * to appear instead, but give up after a cap or as soon as the user interacts,
+ * so focus never jumps away from what they chose. */
+function focusWhenReady(row: HTMLElement, focus: (late: boolean) => boolean) {
+  let observer: MutationObserver | null = null
+  let giveUp: number | undefined
+  function stopWaiting() {
+    observer?.disconnect()
+    observer = null
+    window.clearTimeout(giveUp)
+    document.removeEventListener("pointerdown", stopWaiting, true)
+    document.removeEventListener("keydown", stopWaiting, true)
+    document.removeEventListener("focusin", stopWaiting, true)
+    document.removeEventListener("wheel", stopWaiting, true)
+  }
+  const frame = requestAnimationFrame(() => {
+    if (focus(false)) return
+    observer = new MutationObserver(() => {
+      if (focus(true)) stopWaiting()
+    })
+    observer.observe(row, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["contenteditable"],
+    })
+    giveUp = window.setTimeout(stopWaiting, FOCUS_WAIT_LIMIT_MS)
+    document.addEventListener("pointerdown", stopWaiting, true)
+    document.addEventListener("keydown", stopWaiting, true)
+    document.addEventListener("focusin", stopWaiting, true)
+    document.addEventListener("wheel", stopWaiting, {
+      capture: true,
+      passive: true,
+    })
+  })
+  return () => {
+    cancelAnimationFrame(frame)
+    stopWaiting()
+  }
+}
+
 /**
  * Brings a field focused from a preview click into view once the click
  * sequence is over. A further click on the preview starts the wait over; the
@@ -153,7 +222,6 @@ function nthOfTypeInSource(
 }
 
 type BlockBuilderLatest = {
-  pageHeading?: boolean
   insertBlock?: (block: Block) => boolean
   blocks: Block[]
   currentLocale: string
@@ -299,7 +367,6 @@ function subscribeToConnectivity(notify: () => void) {
 export function BlockBuilder({
   title,
   pageId,
-  pageType,
   contentEpoch,
   otherLocales,
   blocks,
@@ -320,7 +387,6 @@ export function BlockBuilder({
 }: {
   title?: string
   pageId?: string
-  pageType?: string
   contentEpoch?: number
   otherLocales?: readonly string[]
   blocks: Block[]
@@ -374,18 +440,9 @@ export function BlockBuilder({
   if (registeredTypes !== lastInstalled) setLastInstalled(registeredTypes)
   const moduleAvailability = useBlockModuleAvailability()
   const formModuleOff = useModuleGate("form").state === "off"
-  const pageHeading =
-    !pageType ||
-    (Object.hasOwn(contentTypeDefs, pageType) &&
-      contentTypeDefs[pageType as ContentType].capabilities.pageHeading)
-  const [refusal, setRefusal] = useState<{
-    control: string
-    messageKey: "openerDuplicate" | "openerUnsupported" | "openerPinned"
-  } | null>(null)
   const localTypes = activeBlockTypes(archivedTypes ?? []).filter(
     (type) =>
       isBlockModuleAvailable(readBlockDefinition(type), moduleAvailability) &&
-      (pageHeading || !readBlockDefinition(type)?.opensPage) &&
       PICKER_BLOCK_ORIGINS.includes(readBlockMetadata(type)?.origin ?? "system")
   )
   const availableTypes = registeredTypes
@@ -393,58 +450,15 @@ export function BlockBuilder({
     : localTypes
   const registrationPending =
     registrationQuery.status === "success" && availableTypes.length < localTypes.length
-  function insertionRefusal(type: Block["type"], currentBlocks: Block[]) {
-    if (!readBlockDefinition(type)?.opensPage) return undefined
-    if (!pageHeading) return { messageKey: "openerUnsupported" } as const
-    if (
-      currentBlocks.some(
-        (entry) => readBlockDefinition(readBlock(entry).type)?.opensPage
-      )
-    ) return { messageKey: "openerDuplicate" } as const
-    return undefined
-  }
-  function insertBlock(block: Block, action: "sample" | "starter") {
+  function insertBlock(block: Block) {
     const state = latest.current
     if (!state) return false
     if (registeredTypes && !registeredTypes.includes(readBlock(block).type)) {
       if (registrationPending) toast.error(t("registrationPending"))
       return false
     }
-    const opener = readBlockDefinition(readBlock(block).type)?.opensPage
-    const refused = insertionRefusal(readBlock(block).type, state.blocks)
-    if (refused) {
-      setRefusal({
-        control: `add:${readBlock(block).type}:${action}`,
-        messageKey: refused.messageKey,
-      })
-      return false
-    }
-    setRefusal(null)
-    const repaired = repairBlockIds(state.blocks)
-    state.onChange(opener ? [block, ...repaired] : [...repaired, block])
+    state.onChange([...repairBlockIds(state.blocks), block])
     return true
-  }
-  function reorder(
-    from: number,
-    to: number,
-    action: "moveUp" | "moveDown" | "drag",
-    source = blocks
-  ) {
-    const next = moveItem(repairBlockIds(source), from, to)
-    if (
-      next.some(
-        (entry, index) =>
-          index !== 0 && readBlockDefinition(readBlock(entry).type)?.opensPage
-      )
-    ) {
-      setRefusal({
-        control: `row:${readBlock(source[from]).id}:${action}`,
-        messageKey: "openerPinned",
-      })
-      return
-    }
-    setRefusal(null)
-    onChange(next)
   }
   const emptyWithNoTypes =
     blocks.length === 0 &&
@@ -520,8 +534,7 @@ export function BlockBuilder({
       archivedTypes,
       selectedBlockId,
       onSelectedBlockIdChange,
-      pageHeading,
-      insertBlock: (block) => insertBlock(block, "starter"),
+      insertBlock,
     }
     return () => {
       latest.current = null
@@ -539,7 +552,7 @@ export function BlockBuilder({
       toast.error(t("changedDuringEdit"))
       return
     }
-    reorder(from, to, "drag", state.blocks)
+    onChange(moveItem(repairBlockIds(state.blocks), from, to))
   })
 
   useEffect(() => {
@@ -582,10 +595,7 @@ export function BlockBuilder({
       stopReveal = revealAfterPreviewClicks(field)
     }
     function focusField(preferEditableOnly = false) {
-      if (target.isStillCurrent?.() === false) {
-        stopWaiting()
-        return true
-      }
+      if (target.isStillCurrent?.() === false) return true
       const field = Array.from(
         rowNode.querySelectorAll<HTMLElement>("[data-block-field-path]")
       ).find((node) => node.dataset.blockFieldPath === target.fieldPath)
@@ -637,43 +647,8 @@ export function BlockBuilder({
       return Boolean(focusable) && document.activeElement === focusable
     }
 
-    // Lazily loaded editors (rich text) mount their editable surface only
-    // after their code arrives, which can take longer than any fixed delay.
-    // Wait for it to appear instead, but give up after a cap or as soon as
-    // the user interacts, so focus never jumps away from what they chose.
-    let observer: MutationObserver | null = null
-    let giveUp: number | undefined
-    function stopWaiting() {
-      observer?.disconnect()
-      observer = null
-      window.clearTimeout(giveUp)
-      document.removeEventListener("pointerdown", stopWaiting, true)
-      document.removeEventListener("keydown", stopWaiting, true)
-      document.removeEventListener("focusin", stopWaiting, true)
-      document.removeEventListener("wheel", stopWaiting, true)
-    }
-    const frame = requestAnimationFrame(() => {
-      if (focusField()) return
-      observer = new MutationObserver(() => {
-        if (focusField(true)) stopWaiting()
-      })
-      observer.observe(rowNode, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["contenteditable"],
-      })
-      giveUp = window.setTimeout(stopWaiting, FOCUS_WAIT_LIMIT_MS)
-      document.addEventListener("pointerdown", stopWaiting, true)
-      document.addEventListener("keydown", stopWaiting, true)
-      document.addEventListener("focusin", stopWaiting, true)
-      document.addEventListener("wheel", stopWaiting, {
-        capture: true,
-        passive: true,
-      })
-    })
+    const stopWaiting = focusWhenReady(rowNode, focusField)
     return () => {
-      cancelAnimationFrame(frame)
       stopWaiting()
       stopReveal()
     }
@@ -685,18 +660,18 @@ export function BlockBuilder({
     if (!row) return
     const rowNode = row
     let stopReveal = () => {}
-    const frame = requestAnimationFrame(() => {
-      const control = rowNode.querySelector<HTMLElement>(
-        "input:not([type='hidden']):not(:disabled):not([disabled]):not([aria-disabled='true']), textarea:not(:disabled):not([disabled]):not([aria-disabled='true']), select:not(:disabled):not([disabled]):not([aria-disabled='true']), [contenteditable='true']:not([disabled]):not([aria-disabled='true']), [role='combobox']:not(:disabled):not([disabled]):not([aria-disabled='true'])"
-      )
+    const stopWaiting = focusWhenReady(rowNode, () => {
+      const control = firstFormControl(rowNode)
+      if (control === "loading") return false
       // A click on the block in the preview: focus at once, scroll only
       // after the click sequence, so nothing moves under the pointer.
       const focused = control ?? rowNode
       focused.focus({ preventScroll: true })
       stopReveal = revealAfterPreviewClicks(focused)
+      return true
     })
     return () => {
-      cancelAnimationFrame(frame)
+      stopWaiting()
       stopReveal()
     }
   }, [focusedFirstControlTarget])
@@ -713,7 +688,7 @@ export function BlockBuilder({
     // empty checkerboard — handoff Track 1. Editors override from there.
     // The tab language picks the descriptor's localized sample copy.
     const block = createSampleBlock(type, { locale: currentLocale })
-    if (!insertBlock(block, "sample")) return
+    if (!insertBlock(block)) return
     setExpanded(readBlock(block).id)
     selectBlock(readBlock(block).id)
     onPickerOpenChange(false)
@@ -721,14 +696,6 @@ export function BlockBuilder({
 
   async function addStarterBlock(type: BlockType) {
     if (!generate || starterType) return
-    const refused = insertionRefusal(type, blocks)
-    if (refused) {
-      setRefusal({
-        control: `add:${type}:starter`,
-        messageKey: refused.messageKey,
-      })
-      return
-    }
     const meta = readBlockMetadata(type)
     const metaLabel = meta?.label ?? type
     setStarterType(type)
@@ -915,11 +882,6 @@ export function BlockBuilder({
               }}
               className={`flex flex-wrap items-center gap-2 p-3 ${disabled ? "opacity-60" : ""}`}
             >
-              {refusal?.control === `row:${readBlock(block).id}:drag` && (
-                <span role="status" className="text-xs text-destructive">
-                  {t(refusal.messageKey)}
-                </span>
-              )}
               <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground" />
               <button
                 type="button"
@@ -958,7 +920,7 @@ export function BlockBuilder({
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => reorder(i, i - 1, "moveUp")}
+                  onClick={() => onChange(moveItem(repairBlockIds(blocks), i, i - 1))}
                   disabled={i === 0}
                   data-block-reorder=""
                   aria-label={t("moveUp", { label: sectionName })}
@@ -966,17 +928,9 @@ export function BlockBuilder({
                 >
                   <ArrowUp className="size-4" />
                 </button>
-                {refusal?.control === `row:${readBlock(block).id}:moveUp` && (
-                  <span
-                    role="status"
-                    className="max-w-48 text-xs text-destructive"
-                  >
-                    {t(refusal.messageKey)}
-                  </span>
-                )}
                 <button
                   type="button"
-                  onClick={() => reorder(i, i + 1, "moveDown")}
+                  onClick={() => onChange(moveItem(repairBlockIds(blocks), i, i + 1))}
                   disabled={i === renderBlocks.length - 1}
                   data-block-reorder=""
                   aria-label={t("moveDown", { label: sectionName })}
@@ -984,14 +938,6 @@ export function BlockBuilder({
                 >
                   <ArrowDown className="size-4" />
                 </button>
-                {refusal?.control === `row:${readBlock(block).id}:moveDown` && (
-                  <span
-                    role="status"
-                    className="max-w-48 text-xs text-destructive"
-                  >
-                    {t(refusal.messageKey)}
-                  </span>
-                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -1023,7 +969,7 @@ export function BlockBuilder({
                 </button>
               </div>
             </div>
-            {readBlock(block).type === "contact-form" && formModuleOff && (
+            {formModuleOff && needsForms(readBlockDefinition(readBlock(block).type)) && (
               <p className="px-4 pb-3 text-xs text-muted-foreground">
                 {t("formModuleOff")}
               </p>
@@ -1120,8 +1066,6 @@ export function BlockBuilder({
                       const meta = adminBlockMetadata(type, adminLocale)
                       const Icon = meta?.icon ?? AlertTriangle
                       const label = meta?.label ?? type
-                      const disabledReason = insertionRefusal(type, blocks)
-                      const disabledReasonId = `${sectionRegionsId}-add-${type}-reason`
                       return (
                         <div
                           key={type}
@@ -1150,36 +1094,20 @@ export function BlockBuilder({
                             <button
                               type="button"
                               aria-label={`${t("sample")} — ${label}`}
-                              aria-disabled={disabledReason ? true : undefined}
-                              aria-describedby={disabledReason ? disabledReasonId : undefined}
-                              onClick={() => {
-                                if (!disabledReason) addBlock(type)
-                              }}
+                              onClick={() => addBlock(type)}
                               disabled={starterType !== null}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <Plus aria-hidden className="size-3.5" />
                               {t("sample")}
                             </button>
-                            {!disabledReason && refusal?.control === `add:${type}:sample` && (
-                              <span
-                                role="status"
-                                className="text-xs text-destructive"
-                              >
-                                {t(refusal.messageKey)}
-                              </span>
-                            )}
                             {generate && generate.writesBlock?.(type) !== false && (
                               <button
                                 type="button"
                                 aria-label={`${t("starter")} — ${label}`}
-                                aria-disabled={disabledReason ? true : undefined}
-                                aria-describedby={disabledReason ? disabledReasonId : undefined}
-                                onClick={() => {
-                                  if (!disabledReason) void addStarterBlock(type)
-                                }}
+                                onClick={() => void addStarterBlock(type)}
                                 disabled={starterType !== null}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {starterType === type ? (
                                   <Loader2
@@ -1195,22 +1123,6 @@ export function BlockBuilder({
                                 {t("starter")}
                               </button>
                             )}
-                            {!disabledReason && refusal?.control === `add:${type}:starter` && (
-                              <span
-                                role="status"
-                                className="text-xs text-destructive"
-                              >
-                                {t(refusal.messageKey)}
-                              </span>
-                            )}
-                            {disabledReason ? (
-                              <span
-                                id={disabledReasonId}
-                                className="col-span-full text-xs text-muted-foreground"
-                              >
-                                {t(disabledReason.messageKey)}
-                              </span>
-                            ) : null}
                           </div>
                         </div>
                       )

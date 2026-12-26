@@ -1,6 +1,6 @@
 import { readInstalledBlockDefinition } from "@/convex/lib/blocks"
-import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { asFixtureForm, fixtureFormDef, fixtureFormType, fixtureProseType } from "@/test-utils/fixture-blocks"
+import { describe, expect, test, vi } from "vitest"
 import { createSampleBlock } from "../blocks/sample"
 import { installedBlockDefs, blockDefs } from "../blocks"
 import { group, list, richText } from "../blocks/primitives"
@@ -16,6 +16,11 @@ import { validateBlocksRichText } from "../blocks/validate"
 import { validate } from "convex-helpers/validators"
 import { v } from "convex/values"
 import { walkValue } from "../blocks/walk"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 // Snapshot an optional descriptor without requiring it to be installed.
 const installedBlockDefinition = (type: string) => readInstalledBlockDefinition(type)
@@ -76,14 +81,14 @@ describe("field document callers", () => {
     }
   })
 
-  test("the installed section sample heading is strict for its descriptor role", blockProfile([]), () => {
-    const sample = createSampleBlock("contact-form")
-    const titleField = blockDefs["contact-form"].primary.config.fields.heading
+  test("the installed section sample heading is strict for its descriptor role", () => {
+    const sample = asFixtureForm(createSampleBlock(fixtureFormType))
+    const titleField = fixtureFormDef.primary.config.fields.heading
     expect(validateStrict(resolveFieldContract(titleField.config), sample.primary.heading)).toEqual({ ok: true })
   })
 
-  test("synthesizes no-preview nested rich text and accepts its canonical write", blockProfile([]), () => {
-    const type = "rich-text" as const
+  test("synthesizes no-preview nested rich text and accepts its canonical write", () => {
+    const type = fixtureProseType
     const markers = {
       blockTitle: "sample-block-title-marker",
       itemTitle: "sample-item-title-marker",

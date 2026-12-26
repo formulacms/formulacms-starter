@@ -178,7 +178,7 @@ const heading = '{"type":"doc","content":[{"type":"paragraph","content":[{"type"
 const custom = (primary: unknown = {}, items?: unknown[]): Block => ({ id: "p5-block", type: "p5-required-block", enabled: true, primary, ...(items ? { items } : {}) }) as unknown as Block
 const pageFor = (blocks: Block[], locale = "en") => ({
   _id: "pages:p5", pageType: "page", status: "draft", slug: "p5",
-  content: { [locale]: { title: "Page", heading, blocks } },
+  content: { [locale]: { title: "Page", blocks } },
 }) as unknown as Doc<"pages">
 const normalized = (items: PrePublishChecklistItem[]) => items.map((item) => ({
   ...item, ...(item.params ? { params: Object.fromEntries(Object.entries(item.params).sort()) } : {}),
@@ -207,7 +207,11 @@ const placeholderImageIsAWarning = (item: PrePublishChecklistItem): PrePublishCh
 const legacyExpected = (item: PrePublishChecklistItem) =>
   placeholderImageIsAWarning(b281AltTextWarning(legacyAddress(item)))
 // The checklist normalizes reference ids before reading them (#245).
-const fakeDb = <T,>(get: T) => ({ get, normalizeId: (_table: string, id: string) => id })
+const fakeDb = <T,>(get: T) => ({
+  get, normalizeId: (_table: string, id: string) => id,
+  // No module row: the optional modules are off.
+  query: () => ({ withIndex: () => ({ take: async () => [] }) }),
+})
 
 async function compare(block: Block, locale = "en") {
   const before = JSON.stringify(block)

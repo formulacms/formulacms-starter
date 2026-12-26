@@ -1,6 +1,6 @@
 {
   "name": "formulacms-starter",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "type": "module",
   "private": true,
   "repository": {
@@ -42,7 +42,7 @@
     "blocks:recover": "node --import tsx scripts/recover-block-change.ts",
     "blocks:sync": "node --import tsx scripts/sync-block-registration.ts",
     "blocks:author": "node --import tsx scripts/author-blocks.ts",
-    "check:blocks:narrowed-profile": "node scripts/check-narrowed-block-profile.mjs --exclude contact-form",
+    "check:blocks:narrowed-profile": "node scripts/check-narrowed-block-profile.mjs",
     "check:release-identity": "tsx scripts/check-release-identity.ts",
     "check:release-provenance": "tsx scripts/check-release-provenance.ts",
     "check:token-boundary": "node --import tsx scripts/check-token-boundary.ts",

@@ -213,7 +213,7 @@ for (const locale of ["en", "fr"] as const) {
       await owner.goto("/admin/pages/new?type=page")
       await expect(owner.locator("html")).toHaveAttribute("lang", locale)
       const type = messages.sidebar.contentType["page"].singular.toLowerCase()
-      await owner.getByLabel(messages.pages.newForm.headingLabel).fill(`Editor keys ${locale} ${Date.now()}`)
+      await owner.getByLabel(messages.pages.newForm.nameLabel).fill(`Editor keys ${locale} ${Date.now()}`)
       await owner.getByRole("button", { name: t("pages.newForm.create", { type }), exact: true }).click()
       await expect(owner).toHaveURL(CREATED_PAGE_URL)
       await owner.getByRole("button", { name: messages.editor.blockBuilder.sample }).first().click()

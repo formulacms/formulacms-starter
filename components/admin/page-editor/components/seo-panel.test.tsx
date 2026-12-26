@@ -7,6 +7,7 @@ function renderPanel(metaGenerationAvailable: boolean, locale: "en" | "fr" = "en
   render(
     <SeoPanel
       currentLocale="en"
+      pageType="page"
       title="Family dentistry"
       blocks={[]}
       metaTitle=""
@@ -77,8 +78,8 @@ test.each([
   }
 )
 
-test.each([["en", "Title", "Uses the heading"], ["fr", "Titre de l’onglet", "Utilise le titre principal"]] as const)(
-  "labels the optional Title and previews Heading in %s", (locale, label, placeholder) => {
+test.each([["en", "Title", "Uses the page name"], ["fr", "Titre de l’onglet", "Utilise le nom de la page"]] as const)(
+  "labels the optional Title and previews the page name in %s", (locale, label, placeholder) => {
     renderPanel(false, locale)
     expect(screen.getByRole("textbox", {name:label})).toHaveAttribute("placeholder", placeholder)
     expect(screen.getAllByPlaceholderText("Family dentistry")).toHaveLength(1)

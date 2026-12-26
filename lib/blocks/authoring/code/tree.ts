@@ -7,7 +7,9 @@ export type TreeNode =
   | { kind: "element"; tag: string; attrs: Attribute[]; children: TreeNode[];
       range: Span; implied: boolean; sourceSize?: { width: string; height: string }
       /** A button that acts on the page (toggle, menu, submit). It never becomes a link. */
-      inert?: true }
+      inert?: true
+      /** A button with a click of its own, or one that a script of the paste reaches. A block has no script. */
+      clicks?: true }
 
 // Keep only the intrinsic size encoded by the placeholder service. The
 // address itself is still dropped and warned about, and is never fetched.
@@ -94,4 +96,34 @@ export function parseWithoutComments(source: string, mode: "initial" | undefined
     sheet.contentRange = toOriginalSpan(sheet.contentRange)
   }
   return tree
+}
+
+export const display = /^(?:(?:inline-)?(?:block|flex|grid|table)|inline|flow-root|list-item|contents|hidden|table-(?:caption|cell|column|row|header|footer).*)$/
+/** A class for a part of the tag, or for a tag inside it. */
+const elsewhere = /(?:^|:)(?:\*|\[&[^\]]*[_>+~]|(?:before|after|backdrop|placeholder|file|marker|selection|first-letter|first-line):)/
+
+/** Hides a tag also beside another display class. */
+const stayHidden = /^(?:!hidden|hidden!)$/
+
+/** The classes of a part that the page keeps closed, with `hidden`. Another display, such as `lg:flex`, would open it: then it is `hidden!`. */
+export function closedClasses(list = ""): string {
+  const classes = list.split(/\s+/).filter(Boolean)
+  const opens = classes.some(token => { const name = token.replaceAll("!", "").slice(token.lastIndexOf(":") + 1); return name !== "hidden" && !elsewhere.test(token) && display.test(name) })
+  return (classes.some(token => stayHidden.test(token)) || (!opens && classes.includes("hidden")) ? classes
+    : [...classes.filter(token => token !== "hidden"), opens ? "hidden!" : "hidden"]).join(" ")
+}
+
+/** Whether this class hides the tag at some width or in some state, or shows a tag there that another of these classes hides. */
+export function setsSight(name: string, classes: readonly string[]): boolean {
+  const bare = (token: string) => token.replaceAll("!", "").slice(token.replaceAll("!", "").lastIndexOf(":") + 1)
+  const hides = (token: string) => /^(?:hidden|invisible|sr-only)$/.test(bare(token))
+  return hides(name) || (classes.some(hides) && (display.test(bare(name)) || /^(?:visible|not-sr-only)$/.test(bare(name))))
+}
+
+/** Whether the classes of a tag hide its words from the eye at every width of the screen and in every state. */
+export function hidesWords(classes: readonly string[]): boolean {
+  const own = classes.filter(token => !elsewhere.test(token)).map(token => token.replaceAll("!", "").replace(/\[(?:display|visibility):([\w-]+)\]$/, "$1"))
+  const names = own.map(token => token.slice(token.lastIndexOf(":") + 1))
+  return classes.some(token => stayHidden.test(token)) || (own.includes("sr-only") && !names.includes("not-sr-only")) || (own.includes("invisible") && !names.includes("visible")) ||
+    (own.includes("hidden") && !names.some(name => name !== "hidden" && display.test(name)))
 }

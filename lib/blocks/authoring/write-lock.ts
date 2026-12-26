@@ -1,3 +1,4 @@
+import { LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../site/list-source"
 import { missingSiteBlockDirectories, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash, randomUUID } from "node:crypto"
@@ -20,6 +21,7 @@ import {
 } from "node:fs"
 import { hostname } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
+import { ConvexError } from "convex/values"
 import { BlockWriteRefusal, readPlace } from "../../place"
 import { rootFile } from "./paths"
 import { temporaryPathFor } from "../../factories/atomic-write"
@@ -60,6 +62,8 @@ type Context = {
   state: StatePaths
   record: BlockChangeRecord
   open: boolean
+  /** The record on disk stays as it is: it is the record of the change that is recovered. */
+  recovering?: true
 }
 
 /** Resolve once before acquiring; the in-use lease keeps legacy state in place. */
@@ -409,7 +413,7 @@ export function recordBlockFile(
       ...(prior === null ? {} : { mode: statSync(target).mode & 0o777 }),
     })
   }
-  writeRecord(root, active.state, active.record)
+  if (!active.recovering) writeRecord(root, active.state, active.record)
 }
 
 /** Journal complete bytes before atomically replacing the destination. */
@@ -531,7 +535,12 @@ function restore(root: string, record: BlockChangeRecord): BlockRecoveryResult {
   }
   // Validate every physical destination before restoring any of them.
   for (const file of record.files) rootFile(root, file.path)
-  for (const file of [...record.files].reverse()) {
+  // A file comes back before a file that can name it, because the dev server compiles in
+  // between: first the missing files, then the changed ones, last the removals.
+  const files = [...record.files].reverse()
+  const turn = (file: RecordFile) =>
+    file.prior === "absent" ? 2 : existsSync(rootFile(root, file.path)) ? 1 : 0
+  for (const file of [...files].sort((a, b) => turn(a) - turn(b))) {
     const target = rootFile(root, file.path)
     const escaped = basename(target).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     const pattern = new RegExp(
@@ -566,6 +575,7 @@ function restore(root: string, record: BlockChangeRecord): BlockRecoveryResult {
   }
   for (const directory of [...(record.createdDirectories ?? [])].reverse())
     removeEmptySiteBlockDirectory(root, directory)
+  result.kept = files.map((file) => file.path).filter((path) => result.kept.includes(path))
   return result
 }
 
@@ -574,7 +584,10 @@ function restore(root: string, record: BlockChangeRecord): BlockRecoveryResult {
 export async function withBlockWrite<T>(
   root: string,
   label: { block: string; source: string },
-  operation: () => Promise<T>
+  operation: () => Promise<T>,
+  /** Runs after changed files went back, before the lock is free. `kept`: a file
+   * that somebody else changed did not go back. */
+  afterRestore?: (error: unknown, kept: boolean) => Promise<void>
 ): Promise<T> {
   readPlace(root)
   if (ownContext(root)) return operation()
@@ -604,16 +617,20 @@ export async function withBlockWrite<T>(
           removeRecord(root, state)
           return result
         } catch (error) {
+          let reason = error
           try {
-            const recovery = restore(root, record)
-            if (recovery.kept.length === 0) removeRecord(root, state)
+            const kept = restore(root, record).kept.length > 0
+            if (record.files.length)
+              await afterRestore?.(error, kept).catch((other: unknown) => { reason = other })
+            // Last: a stop before this line leaves the record, which names the change.
+            if (!kept) removeRecord(root, state)
           } catch (recoveryError) {
             throw new AggregateError(
-              [error, recoveryError],
-              error instanceof Error ? error.message : String(error)
+              [reason, recoveryError],
+              reason instanceof Error ? reason.message : String(reason)
             )
           }
-          throw error
+          throw reason
         } finally {
           active.open = false
         }
@@ -627,9 +644,111 @@ export async function withBlockWrite<T>(
   }
 }
 
-/** Recovery resolves the same selected folder and holds its legacy lease too. */
+const BACKEND_WAIT_MS = 15_000
+const BACKEND_BACK_MS = 10_000
+const BACKEND_POLL_MS = 500
+const BACKEND_REQUEST_MS = 10_000
+
+const ARCHIVE_NOT_TAKEN = {
+  stale: "The block changed after it was read, so nothing was changed.",
+  earlier: "Convex did not take the change, so the files are as before.",
+  unknown: "The files are as before, but Convex did not confirm them and may still have the change. Restart FormulaCMS, then check the blocks.",
+  kept: "The change did not finish. Another program changed a block file meanwhile, so that file was kept as it is now. Check it, then run pnpm blocks:recover.",
+}
+
+export class BlockArchiveNotTakenError extends Error {
+  constructor(readonly reason: keyof typeof ARCHIVE_NOT_TAKEN) {
+    super(ARCHIVE_NOT_TAKEN[reason])
+  }
+}
+
+/** A block write that is done only when the backend has it. `operation` writes the
+ * files, then calls `confirm`: `taken` reads the answer of the backend, `current`
+ * says whether the files are still as written. The running Convex dev process brings
+ * the change; when it does not, FormulaCMS brings it once itself. Not confirmed, or
+ * any error after a file changed: the files go back and the backend is asked with
+ * `asBefore`, because it can have the change already. The lock stays until then.
+ * `backend.address` is where `read` asks: only that backend gets the push.
+ * Call it outside `withBlockWrite`, which has only one lock for all its writes. */
+export async function withConfirmedBlockWrite<T>(
+  root: string,
+  label: { block: string; source: string },
+  backend: { address: string | undefined; read: () => Promise<unknown> },
+  operation: (
+    confirm: (
+      taken: (answer: unknown) => boolean,
+      current: () => Promise<boolean>
+    ) => Promise<void>
+  ) => Promise<T>,
+  asBefore: (answer: unknown) => boolean
+): Promise<T> {
+  let signedOut = false
+  const backendHas = async (has: (answer: unknown) => boolean, timeLeft: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const answer = await Promise.race([
+        backend.read(),
+        new Promise((done) => { timer = setTimeout(done, Math.min(timeLeft, BACKEND_REQUEST_MS)) }),
+      ])
+      return has(answer)
+    } catch (error) {
+      signedOut ||= error instanceof ConvexError && error.data === "UNAUTHENTICATED"
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  /** One question, asked again until the answer is yes or the time is over. */
+  const ask = async (has: (answer: unknown) => boolean, limit: number) => {
+    const deadline = Date.now() + limit
+    for (let left = limit; left > 0; left = deadline - Date.now()) {
+      if (await backendHas(has, left)) return true
+      // The login of a request does not come back: more questions change nothing.
+      if (signedOut) break
+      await new Promise((done) => setTimeout(done, BACKEND_POLL_MS))
+    }
+    return false
+  }
+  // Loaded only when it is needed: most block writes never push.
+  const push = async () =>
+    (await import("./convex-push")).pushToDevelopmentBackend(root, backend.address)
+  return withBlockWrite(
+    root,
+    label,
+    () =>
+      operation(async (taken, current) => {
+        let has = await ask(taken, BACKEND_WAIT_MS)
+        if (!has && !signedOut) {
+          await push()
+          has = await ask(taken, BACKEND_WAIT_MS)
+        }
+        // An editor or a git command does not take the lock.
+        if (!has || !(await current())) throw new BlockArchiveNotTakenError("earlier")
+      }),
+    async (error, kept) => {
+      if (kept) {
+        // The files are not a whole set, so they are not pushed.
+        if (error instanceof BlockArchiveNotTakenError) throw new BlockArchiveNotTakenError("kept")
+        return
+      }
+      if (await ask(asBefore, BACKEND_BACK_MS)) return
+      await push()
+      if (await ask(asBefore, BACKEND_BACK_MS)) return
+      // This comes first, also after a code error: the block list can be wrong now.
+      if (!(error instanceof BlockArchiveNotTakenError))
+        (await import("./convex-push")).sayInTerminal(root, "The block change stopped", error)
+      throw new BlockArchiveNotTakenError("unknown")
+    }
+  )
+}
+
+/** Recovery resolves the same selected folder and holds its legacy lease too.
+ * `afterKept` completes a site with a kept file; the record goes only after it.
+ * A kept block list can miss the block that came back, so nothing is rebuilt from it.
+ * The earlier content of each kept file goes to `kept/` in the local state folder first. */
 export async function recoverBlockChange(
-  root = process.cwd()
+  root = process.cwd(),
+  afterKept?: () => Promise<unknown>
 ): Promise<BlockRecoveryResult | null> {
   readPlace(root)
   const releaseUse = markLocalStateInUse(root)
@@ -638,7 +757,21 @@ export async function recoverBlockChange(
     const lock = acquire(root, state, "blocks:recover")
     try {
       if (!pendingAt(root, state)) return null
-      const result = restore(root, readRecord(root, state))
+      const pending = readRecord(root, state)
+      const result = restore(root, pending)
+      const copies = join(relative(root, state.directory), "kept", new Date(pending.startedAt).toISOString().replace(/[:.]/g, "-"))
+      for (const { path, prior } of pending.files) {
+        if (prior === "absent" || !result.kept.includes(path)) continue
+        const copy = rootFile(root, join(copies, path))
+        if (!existsSync(copy)) durableWrite(copy, Buffer.from(prior.base64, "base64"))
+      }
+      const listKept = result.kept.some((path) => path === LIBRARY_BLOCK_MANIFEST || path === SITE_BLOCK_MANIFEST)
+      if (result.kept.length && !listKept && afterKept) {
+        const { block, startedAt } = result
+        const record: BlockChangeRecord = { format: 1, block, startedAt, source: "blocks:recover", files: [] }
+        const active: Context = { root: realpathSync(root), state, record, open: true, recovering: true }
+        await context.run(active, afterKept).finally(() => { active.open = false })
+      }
       removeRecord(root, state)
       return result
     } finally {

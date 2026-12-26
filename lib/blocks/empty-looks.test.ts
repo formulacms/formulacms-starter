@@ -3,6 +3,7 @@ import { validate } from "convex-helpers/validators"
 import { blockValidator, REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { isPlaceholderImage } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { blockProfile } from "@/test-utils/block-profile"
 import { EMPTY_LOOKS, emptyLookBlock, isEmptyLook } from "./empty-looks"
 
@@ -33,6 +34,11 @@ describe("empty looks", () => {
     expect(fields.description).toBe(sample.description)
     expect(fields.eyebrow).toBe(sample.eyebrow)
     expect(isPlaceholderImage(fields.image as never)).toBe(true)
+  })
+
+  it("a Contact Form with optional parts empty has an empty heading, as a visitor may meet it", blockProfile(["contact-form"]), () => {
+    expect(isRichTextEmpty(primary(emptyLookBlock("contact-form", "sparse")).heading)).toBe(true)
+    expect(isRichTextEmpty(primary(emptyLookBlock("contact-form", "assistant")).heading)).toBe(false)
   })
 
   it.each(

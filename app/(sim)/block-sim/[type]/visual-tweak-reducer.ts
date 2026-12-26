@@ -9,12 +9,15 @@ import type {
   ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
-import type { CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
-export type ToolbarSpacingAxis = SideAxis | CornerAxis
+import { SITE_CORNER, type ColourAxis, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | TextAxis | ColourAxis
 import {
   emitScopedSpacingUtility,
   operationGroup,
   findExpectedSpacingUtility,
+  isColour,
+  isCorner,
+  isText,
   scopedSpacingSuffix,
 } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { SPACING_SCOPES } from "@/lib/blocks/visual-tweak/responsive-spacing"
@@ -38,6 +41,7 @@ export type PendingTweakTarget = {
   sourceHash: string
   sourceClassTokens: string[]
   originalSourceClassTokens?: string[]
+  conditionalClassTokens?: string[]
   editable: boolean
   templateWide: boolean
   label: string
@@ -45,7 +49,9 @@ export type PendingTweakTarget = {
 }
 
 /** One accumulated axis edit: the on-token suffix to persist + its rem for the
- *  optimistic inline preview / display. */
+ *  optimistic inline preview / display. For the two text axes `valueRem` is the
+ *  number itself: px for a font size, a ratio without a unit for a line height.
+ *  For a colour the suffix is its name, and `valueRem` is 0. */
 export interface AxisEdit {
   suffix: string
   valueRem: number
@@ -61,6 +67,8 @@ export interface AxisEdit {
   target: PendingTweakTarget
   remove?: boolean
   expected?: string
+  /** `expected` is proven: the exact class that a pick read in the source, or that a Save wrote there. */
+  paired?: true
   disabledReason?: string
   admissionKey?: string
 }
@@ -118,8 +126,9 @@ import {
 
 /** `notNumber`: a baseline without a class whose value is not a known number:
  *  an "auto" margin, or a value nobody measured (a restored draft). A typed
- *  number is never "the same as" it. */
-type AppearanceValue = { suffix: string | null; valueRem: number; notNumber?: true }
+ *  number is never "the same as" it.
+ *  `removes`: the exact class of the source that a pick takes away. */
+type AppearanceValue = { suffix: string | null; valueRem: number; notNumber?: true; removes?: string }
 export type AppearanceValues = Record<
   Viewport,
   Record<string, Partial<Record<ToolbarSpacingAxis, AppearanceValue>>>
@@ -158,6 +167,7 @@ export interface State extends HistoryEntry {
   targetSnapshot: PendingTweakTarget[]
   admissionReasons: Record<string, string>
 }
+export type EditRow = { path: string; axis: ToolbarSpacingAxis; edit: AxisEdit }
 export type Action =
   | ({ kind: "typography" } & TypographyStep)
   | {
@@ -174,6 +184,8 @@ export type Action =
       axes: readonly ToolbarSpacingAxis[]
       edit: AxisEdit
     }
+  /** Several tags in one step. */
+  | { kind: "setMany"; scope: Viewport; rows: readonly EditRow[] }
   | { kind: "load"; edits: ScopedEdits }
   | { kind: "undo" }
   | { kind: "redo" }
@@ -298,6 +310,26 @@ function overlay(
   }
   return next
 }
+/** The class that a Save added: it is in the source now, and the server's receipts on disk show
+ *  that it was not there before the first Save. A reload keeps this proof; the state does not. */
+function addedBySave(target: PendingTweakTarget, axis: ToolbarSpacingAxis, scope: Viewport): string | null {
+  const before = target.originalSourceClassTokens
+  return before && findExpectedSpacingUtility(before, axis, scope) === null
+    ? findExpectedSpacingUtility(target.sourceClassTokens, axis, scope) : null
+}
+/** A draft that was just read can hold a removal that nothing proves. It goes, and the rest can still be saved.
+ *  A row that waits for its source (`admissionKey`) stays until that source is back or the owner discards it. */
+function dropUnproven(state: State): State {
+  // After an edit it is no longer just read; with a source on its way it only waits.
+  if (state.past.length || state.future.length || state.refreshHash) return state
+  let appearance = state.appearance
+  for (const { scope, axis, edit } of spacingEdits(state.edits)) {
+    const key = edit.admissionKey ?? edit.target.sourcePath ?? edit.target.loc
+    const saved = state.savedAppearance[scope][key]?.[axis]
+    if (edit.remove && edit.disabledReason && !edit.admissionKey && saved) appearance = put(appearance, scope, key, axis, saved)
+  }
+  return appearance === state.appearance ? state : finish({ ...state, appearance })
+}
 function pending(state: State): ScopedEdits {
   const edits = emptyScopedEdits()
   for (const scope of scopes)
@@ -326,7 +358,10 @@ function pending(state: State): ScopedEdits {
           saved?.suffix === null || saved?.suffix === undefined
             ? null
             : emitScopedSpacingUtility(axis, saved.suffix, scope)
-        const proof = state.removalEvidence[scope][loc]?.[axis]?.suffix
+        const evidence = state.removalEvidence[scope][loc]?.[axis]
+        // The class that the last Save wrote comes before the class that an older pick read.
+        const known = evidence?.suffix ?? value.removes
+        const proof = known ?? (evidence ? null : addedBySave(target, axis, scope))
         const expected = value.suffix === null ? (proof ?? null) : savedToken
         const disabledReason =
           state.admissionReasons[loc] ??
@@ -345,7 +380,7 @@ function pending(state: State): ScopedEdits {
           valueRem: value.valueRem,
           target,
           ...(value.suffix === null
-            ? { remove: true, ...(expected ? { expected } : {}) }
+            ? { remove: true, ...(expected ? { expected } : {}), ...(known ? { paired: true as const } : {}) }
             : {}),
           ...(disabledReason ? { disabledReason } : {}),
           ...(state.admissionReasons[loc] ? { admissionKey: loc } : {}),
@@ -382,7 +417,7 @@ function establish(
     const suffix = token === null ? null : scopedSpacingSuffix(token, axis, scope)
     const value: AppearanceValue = {
       suffix,
-      valueRem: measured ?? (suffix === null ? 0 : (signedSpacingSuffixToRem(suffix) ?? 0)),
+      valueRem: measured ?? (suffix === null ? 0 : isText(axis) ? Number(suffix) : (signedSpacingSuffixToRem(suffix) ?? 0)),
       ...(suffix === null && (measured === undefined || edit.autoMargins?.includes(axis)) ? { notNumber: true as const } : {}),
     }
     const originalToken = baseline.originalSourceClassTokens
@@ -829,12 +864,12 @@ export function reducer(state: State, action: Action): State {
             )
               saved = put(saved, scope, key, axis, value)
           }
-      return finish({
+      return dropUnproven(finish({
         ...admitted,
         targets,
         savedAppearance: saved,
         reapplyNonce: state.reapplyNonce + 1,
-      })
+      }))
     }
     case "load": {
       let next = {
@@ -852,40 +887,52 @@ export function reducer(state: State, action: Action): State {
         next.appearance = put(next.appearance, scope, key, axis, {
           suffix: edit.remove ? null : edit.suffix,
           valueRem: edit.valueRem,
+          ...(edit.remove && edit.paired && edit.expected ? { removes: edit.expected } : {}),
         })
       }
-      return finish({
+      const loaded = finish({
         ...admitTargets(next, state.targetSnapshot, true),
         reapplyNonce: state.reapplyNonce + 1,
       })
+      // Without a canvas yet, the present source is not known: "targets" decides.
+      return state.targetSnapshot.length ? dropUnproven(loaded) : loaded
     }
     case "set":
     case "setMany": {
       let next = state
-      const key = action.edit.target.sourcePath ?? action.path
-      const axes = action.kind === "set" ? [action.axis] : action.axes
-      for (const axis of axes)
-        next = establish(next, action.scope, key, axis, action.edit)
-      const intended = new Map(axes.map((axis) => {
+      const rows = ("rows" in action ? action.rows : (action.kind === "set" ? [action.axis] : action.axes)
+        .map((axis) => ({ path: action.path, axis, edit: action.edit }))
+      ).map((row) => ({ ...row, key: row.edit.target.sourcePath ?? row.path }))
+      for (const { key, axis, edit } of rows)
+        next = establish(next, action.scope, key, axis, edit)
+      const intended = rows.map(({ key, axis, edit }) => {
+        const suffix = edit.remove ? null : edit.suffix
         const saved = next.savedAppearance[action.scope][key]?.[axis]
         const original = next.initialAppearance[action.scope][key]?.[axis]
-        const matches = (value?: AppearanceValue) => value &&
-          (value.suffix === action.edit.suffix ||
-            (value.suffix !== "auto" && !value.notNumber && Math.abs(value.valueRem - action.edit.valueRem) < 0.0001))
-        const value = matches(saved) ? saved! : matches(original) ? original! : {
-          suffix: action.edit.suffix,
-          valueRem: action.edit.valueRem,
+        // A text number is "no change" only as the same class: `leading-6` at
+        // 16px measures 1.5, and is no longer 1.5 once the size changes. The
+        // site's corner is a name too: a number of its size is another corner.
+        const named = (values: AppearanceValues) => axis === SITE_CORNER || (isCorner(axis) &&
+          (rows.some((row) => row.axis === SITE_CORNER) || !!values[action.scope][key]?.[SITE_CORNER]?.suffix))
+        const matches = (values: AppearanceValues, value?: AppearanceValue) => value &&
+          (value.suffix === suffix ||
+            (!edit.remove && !isText(axis) && !isColour(axis) && !named(values) && value.suffix !== "auto" && !value.notNumber && Math.abs(value.valueRem - edit.valueRem) < 0.0001))
+        const value = matches(next.savedAppearance, saved) ? saved! : matches(next.initialAppearance, original) ? original! : {
+          suffix,
+          valueRem: edit.valueRem,
+          ...(edit.remove && saved?.suffix ? { removes: emitScopedSpacingUtility(axis, saved.suffix, action.scope) } : {}),
         }
-        return [axis, value] as const
-      }))
-      if (axes.every((axis) => next.appearance[action.scope][key]?.[axis]?.suffix === intended.get(axis)?.suffix)) {
-        const previous = state.targets[key]
-        const current = action.edit.target
-        return previous?.sourceHash === current.sourceHash && JSON.stringify(previous.sourceClassTokens) === JSON.stringify(current.sourceClassTokens) ? state : finish(next)
+        return { key, axis, value }
+      })
+      if (intended.every(({ key, axis, value }) => next.appearance[action.scope][key]?.[axis]?.suffix === value.suffix)) {
+        return rows.every(({ key, edit: { target: current } }) => {
+          const previous = state.targets[key]
+          return previous?.sourceHash === current.sourceHash && JSON.stringify(previous.sourceClassTokens) === JSON.stringify(current.sourceClassTokens)
+        }) ? state : finish(next)
       }
       const remembered = remember(next)
       let restorePreview = false
-      for (const [axis, value] of intended) {
+      for (const { key, axis, value } of intended) {
         restorePreview ||= value === next.savedAppearance[action.scope][key]?.[axis] ||
           value === next.initialAppearance[action.scope][key]?.[axis]
         next = { ...next, appearance: put(next.appearance, action.scope, key, axis, value) }

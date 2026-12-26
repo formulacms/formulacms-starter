@@ -43,6 +43,7 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
+import { fixedSiteMode } from "@/lib/site-mode"
 import { api } from "@/convex/_generated/api"
 import { MenuLabel } from "@/components/menu-icons"
 import { useMenuIcon } from "./icon-picker"
@@ -60,6 +61,7 @@ import { moveItem } from "@/lib/use-drag-reorder"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { useRegisterLeaveGuard } from "@/components/admin/leave-guard"
 import { LocaleTabs } from "@/components/admin/locale-tabs"
 import {
   DropdownMenu,
@@ -174,6 +176,9 @@ export function MenuEditor({ slug }: MenuEditorProps) {
     window.addEventListener("beforeunload", beforeUnload)
     return () => window.removeEventListener("beforeunload", beforeUnload)
   }, [hasChanges])
+  const confirmLeave = (returnFocusTo?: HTMLElement) =>
+    confirm({ title: t("leaveConfirm"), returnFocusTo })
+  useRegisterLeaveGuard(hasChanges, confirmLeave)
   const canEditStructure = activeLocale === defaultLocale
   const availableText = localesWithMenuText(canonicalNav)
   const availableLocales = enabledLocales.filter((candidate) =>
@@ -298,8 +303,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
           )
             return
           event.preventDefault()
-          if (await confirm({ title: t("leaveConfirm") }))
-            router.push("/admin/menus")
+          if (await confirmLeave()) router.push("/admin/menus")
         }}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
       >
@@ -537,10 +541,12 @@ function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
   const savedIds = new Set(savedNav.map(item => item.id))
   const t = useTranslations("menus.editor")
   const brand = useQuery(api.cms.settings.getPublicChrome, {})
+  const siteMode = fixedSiteMode()
+  const modes = siteMode ? [siteMode] : (["light", "dark"] as const)
   return (
     <aside className="min-w-0 space-y-4">
       <h2 className="font-medium">{t("preview")}</h2>
-      {(["light", "dark"] as const).map((mode) => (
+      {modes.map((mode) => (
         <div key={mode} className="space-y-1.5">
           <div className="text-xs text-muted-foreground">{t(mode)}</div>
           <header data-public-ui className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm [overflow-wrap:anywhere] ${mode === "dark" ? "dark bg-neutral-950 text-white" : "bg-white text-neutral-950"}`}>

@@ -7,6 +7,225 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.5
+
+0.5.5 supports fresh installs only; there is no upgrade path from 0.5.4.
+Start a new site and a new Convex deployment from v0.5.5. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.4 to 0.5.5 hop as
+unsupported and exits 1.
+
+### Added
+
+- From code uses AI to turn a pasted HTML section into a block of
+  your own. Preview of pasted code works only when AI is on and the Block
+  creator is connected in Settings, AI. When it is not, the page says so and
+  has a button to the right setting. The rules of 0.5.4, which made no AI call,
+  are no longer used on this screen. <!-- #396 #397 -->
+- From code asks for the look of the block. "Import block styles" keeps the
+  look of the pasted code. "Use site styles" gives the block the colours, the
+  font and the corners of your site. A block with the site styles follows a
+  later change of the site colours. <!-- #401 #402 -->
+- "Create a dark version" in From code: AI adds dark colours to a pasted
+  section that has none. The light look stays as it was. The box stands under
+  "Import block styles" and shows only with that choice, and only when your
+  public site shows dark: `SITE_MODES` in `config/site-modes.ts` is `"both"` or
+  `"dark"`. A new project shows light only, so it has no box.
+  <!-- #386 #396 #403 -->
+- An icon or a picture between two texts of a pasted line that is no title
+  stays in its place, and each text has its own field. A pasted label that is
+  the title of a group of links is a text of its own. <!-- #404 -->
+- From code names what it did not copy, such as a form, before you press
+  Create. With the site styles it also names places that kept their pasted
+  colour, and texts that can be hard to read. <!-- #398 #401 -->
+- Prompt shows the real block before it is saved. Describe the block, press
+  Preview, change your words until the block is right, then press Create.
+  Preview needs AI here too. <!-- #398 -->
+- Settings has a new field, "About your site". It shows while AI is on, and AI
+  uses what you write there. AI writes a missing fact in brackets, such as
+  [Price]. <!-- #398 -->
+- Create saves exactly the block that the preview showed. It makes no second
+  AI call. A preview is kept for one hour. <!-- #389 #396 #398 -->
+- Block editor: replace a text, background or border colour, or the background
+  colour under the pointer, with a colour of your site. The block then follows
+  a later change of that colour, in light and in dark. <!-- #390 #391 -->
+- Block editor: one button gives a part of the block the corner of your site.
+  <!-- #391 -->
+- Block editor: set the text size and the line height of one block.
+  <!-- #390 -->
+- Parts of a block that open and close stand open in Edit, so that you can
+  correct their text. Preview and the public page work as before. <!-- #394 -->
+- A block can hold a link in each row of an inner list, and an icon inside a
+  link. <!-- #382 -->
+- An empty icon shows a grey shape of the same size, so nothing moves when you
+  choose the icon. A click on the shape opens the icon field. <!-- #381 -->
+- Page editor: each list item and each button has an up arrow and a down
+  arrow. They work with the mouse and with the keyboard. <!-- #375 -->
+- You can archive every block, also Contact Form, Hero and Rich text. An
+  archived block stays on its pages, but nobody can add a new copy. You can
+  delete a block after you archive it. A block that is still used cannot be
+  deleted, and the message says where it can be used. <!-- #392 #395 #399 -->
+- `pnpm site:push` stops before anything changes when a page of the live site
+  still uses a block that your code no longer has. It names the pages.
+  `pnpm site:restore` stops when a backup needs a block that its code does not
+  have. See `docs/starter/push.md`. <!-- #394 -->
+- One line in `config/site-modes.ts` decides if the public site shows light,
+  dark or both. Build the site again after you change it. <!-- #386 -->
+
+### Changed
+
+- The public site of a new project shows light only. Before, it followed the
+  visitor's device. Set `SITE_MODES` in `config/site-modes.ts` to `"both"` to
+  bring that back. <!-- #386 -->
+- A page has a name in place of a Heading. The name stands in lists, menus and
+  the browser tab. The page prints no heading 1 of its own. <!-- #390 -->
+- The Hero is a normal block. It has its own title, which starts at heading 1.
+  You can add, move, repeat and remove it at any place on a page.
+  <!-- #390 -->
+- The heading level that you choose, H1 to H6, is the tag on the public page.
+  formulacms no longer calculates or corrects a level. The page editor still
+  warns about a page without a heading 1 or with more than one; you can still
+  publish. <!-- #386 #388 #390 -->
+- An empty title or heading in a block never stops Publish, and the public page
+  prints no empty heading tag. An empty body, an empty button label and a page
+  without a name are still refused. <!-- #385 #390 -->
+- A link without an address stays in the text of a block. Visitors see plain
+  words until you fill in the address. The check before publishing names it
+  once per block, and you can still publish. <!-- #393 -->
+- A title can take several lines. In the editors, Shift+Enter adds a line break
+  to a title. A line of a title never ends inside a word. <!-- #399 -->
+- Create block has one block name, one Preview button and one place for
+  messages above its three tabs. <!-- #400 -->
+- From code refuses a site header, a site footer, a menu bar or several blocks
+  in one paste with a clear sentence. When the pasted code shows it clearly,
+  this happens before AI is paid. A less clear one goes on to AI. It can become
+  a block, or be refused after a paid AI call. <!-- #394 #397 -->
+- From code leaves out a form or a table inside a section, and makes a block of
+  the rest. A map or a video becomes a picture field. <!-- #397 #399 -->
+- A closed menu or panel of a pasted section stays in the block, hidden. You
+  can edit its words and links. <!-- #399 -->
+- The archive mark of a block is part of your code. Archive writes it in the
+  blocks manifest, and the live site gets it when you commit and deploy.
+  <!-- #392 -->
+- A public page leaves out a block that your code no longer has, instead of
+  failing. <!-- #394 -->
+- The public header shows the menu button when its full row does not fit. This
+  also holds on tablets and laptops. <!-- #379 #383 -->
+
+### Removed
+
+- The review of fields and "Generate proposal" in the Prompt tab. The preview
+  takes their place. <!-- #398 -->
+- The command `retry-cleanup` of the block command line. <!-- #392 -->
+
+### Fixed
+
+- Page editor: a click in the preview no longer moves the whole window. Save
+  and Publish stay on the screen. <!-- #384 -->
+- Page editor: in a list inside a list, dragging a person to another team no
+  longer moves the teams. <!-- #377 -->
+- Page editor: a click on the edge of a block in the preview puts the cursor in
+  the first text of the block. <!-- #392 -->
+- A title keeps its level after save, translation, publishing and the restore
+  of a version. Before, H4 to H6 could change. <!-- #386 -->
+- Menu editor: a link in the admin side menu and Sign out ask before unsaved
+  changes are lost. <!-- #380 -->
+- Menu editor: a full address of your own site shows as the chosen page right
+  after Save. <!-- #380 -->
+- Settings refuses an empty site name. Text that you type during a save is no
+  longer lost. <!-- #376 -->
+- The public header fits on phones and tablets. Without JavaScript, visitors
+  get plain language links and the menu links. <!-- #379 #383 -->
+- A page stays readable when you turn off its language while a visitor has it
+  open. <!-- #379 -->
+- Log out in the phone menu no longer leaves the old account in the full menu.
+  <!-- #383 -->
+- Preview in Create block works at the first press after a short login has
+  ended. <!-- #400 -->
+- An edit that you save during a refused delete of a block stays.
+  <!-- #395 -->
+- Delete, Archive and Restore of a block say that they are done only after the
+  backend has confirmed it. When the backend refuses, the files go back and the
+  message says why. <!-- #396 #399 -->
+- Create block and Duplicate refuse a block name of more than 61 letters and
+  digits. Spaces do not count. Before, a name that was too long stopped every
+  later update of the backend. <!-- #396 #404 -->
+- Security update for minimatch. <!-- #376 -->
+
+### Known limits
+
+- From code reads HTML only. It refuses a pasted React component with
+  "JSX and TSX conversion is not supported yet."
+- The Snapshot tab has no Preview of the finished block. Use Prompt or
+  From code to see a block before it is saved.
+- Not every pasted section becomes a block. In our last large test, on
+  code from before the final repairs, 87 of 100 free sections did.
+  <!-- #397 -->
+- Create block, the Block editor, Archive and Delete work in local development
+  only. A production build has no Blocks pages. <!-- #400 -->
+- A block runs no script. A menu, tab, filter or dialog that needs a script
+  stays hidden or at rest. <!-- #399 -->
+- A block cannot hold a form or a table from a paste. A paste that is mostly a
+  form, or only a table, is refused. <!-- #394 #397 -->
+- From code does not copy the address of an image. Choose the image on the
+  page.
+- From code does not copy a `<style>` element or a `style` attribute.
+- A block cuts off what lies outside its own edges, such as a menu that opens
+  below the section or the ring around a focused button. <!-- #397 #399 -->
+- "Not copied" names what the check finds. The list can be incomplete.
+  <!-- #398 -->
+- A title is one field, so a pasted icon cannot stay between the words of a
+  title. Check its place in the preview. <!-- #404 -->
+- When AI writes a pasted label as a paragraph, the space around it can differ
+  by a few pixels, and no message says so. <!-- #404 -->
+- "Create a dark version" checks texts and icons only. Lines, card frames and
+  the surface of a button can be hard to see in dark.
+- A colour that you choose in the Block editor can make a text hard to read,
+  and no warning says so. <!-- #391 -->
+- Block editor: the colours of gradients, of lines between items, of one side
+  of a border and of text under the pointer keep their pasted value.
+- Block editor: a long formatted text has no text size and no line height
+  control.
+- One of several equal items that must stand out, such as a middle price, is
+  marked by its place in the list. After a move, another item stands out.
+  <!-- #398 -->
+- If the connection to the backend fails, a finished AI answer can be lost, and
+  the next Preview can start a new paid AI call. <!-- #396 #400 -->
+- After you sign out in another tab, Create block goes to the sign-in, and the
+  pasted code and the name are gone. <!-- #400 -->
+- The admin cannot bring back a deleted block. Git can, when the block was in a
+  commit. Archive is the choice that you can undo.
+- An old published version that contains a deleted block can no longer be
+  restored.
+- Duplicate page refuses a page that holds an archived block. <!-- #392 -->
+- When a delete is refused because the backend stopped, the message can name
+  the wrong reason, such as an ended sign-in. The files go back.
+  <!-- #396 #399 -->
+- `pnpm site:push` checks the backup, not the live site at the moment of the
+  deploy. A page that somebody publishes between the two with a deleted block
+  shows without that block.
+- Menu editor: Back and Forward of the browser, the command palette and Help
+  still leave without a question, and unsaved changes are lost. <!-- #380 -->
+- After you change the languages of the site, a public page that was already
+  open shows every language as not available until it is loaded again.
+  <!-- #379 -->
+- A very long word in the title of the Hero is cut off on a phone. About 15
+  letters fit on a screen of 320 pixels.
+- On a site that shows dark only, the "Page not found" page is white for a
+  moment. This is an open fault of Next.js. <!-- #386 -->
+- Without JavaScript, an address that does not exist shows a blank page.
+- Right after Create or Duplicate, the page editor can need about 10 seconds
+  before it knows the new block. Until then the page picker may not offer the
+  block, or may offer it before Save of the page works, and a title that you
+  click in the preview can show "The list changed while you were editing". Wait,
+  then press Discard and click again, or use the form. If it stays, restart the
+  development server.
+- When a page editor opens on a slow connection, the first letters that you
+  type in the preview can be lost, and no message says so. Wait a moment before
+  you type there, and check the text before Save.
+- Right after the page editor opens, a fast double-click or triple-click on a
+  title may not select a word. Click again.
+
 ## 0.5.4
 
 0.5.4 supports fresh installs only; there is no upgrade path from 0.5.3.

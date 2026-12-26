@@ -76,9 +76,6 @@ describe("registered supporting body contracts", () => {
           const contract = resolveFieldContract(leaf.def.config)
           if (contract.contract !== "basic") return
           fields.push(leaf.path)
-          expect(contract.headingFloorParent).toBe(
-            leaf.path.startsWith("items") ? "items.title" : "primary.heading"
-          )
           expect(JSON.parse(leaf.value as string).content).toHaveLength(1)
           expect(JSON.parse(leaf.value as string).content[0].type).toBe(
             "paragraph"
@@ -116,7 +113,6 @@ describe("registered supporting body contracts", () => {
     const field = readBlockDefinition("hero")!.primary.config.fields as Record<string, { config: object }>
     const contract = resolveFieldContract(field.description!.config)
     expect(contract.contract).toBe("inline")
-    expect(contract.headingFloorParent).toBeUndefined()
     const doc = JSON.parse(sample.primary.description)
     expect(doc.content.map((node: { type: string }) => node.type)).toEqual(["paragraph"])
     expect(() => validateBlocksRichText([sample])).not.toThrow()

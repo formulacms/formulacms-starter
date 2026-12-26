@@ -122,7 +122,6 @@ for (const contract of ["title", "full", "plain"] as const)
           block: contract === "title" ? "heading" : "paragraph",
           headingLevel: contract === "title" ? 3 : null,
           marks: [],
-          paragraphStyles: contract === "full" ? [{ value: "H2", rank: 2 }] : [],
         },
       })
     })
@@ -156,7 +155,7 @@ for (const contract of ["title", "full", "plain"] as const)
       HTMLElement.prototype.scrollIntoView ??= vi.fn()
       fireEvent.keyDown(style, { key: "ArrowDown" })
       fireEvent.click(screen.getByRole("option", { name: "H2" }))
-      expect(format).toHaveBeenCalledWith("heading")
+      expect(format).toHaveBeenCalledWith("H2")
     } else {
       expect(within(screen.getByRole("complementary", { name: "Block builder sidebar" })).getByText("H3", { exact: true })).toBeVisible()
       expect(
@@ -177,7 +176,7 @@ function render(ui: Parameters<typeof testingRender>[0]) {
 }
 
 test.each([
-  ["hero", "Page heading", "page.heading"],
+  ["hero", "Heading", "primary.heading"],
   ["hero", "Description", "primary.description"],
   ["rich-text", "Section title", "primary.title"],
 ])("%s %s offers no site-wide typography controls", (type, label, path) => {

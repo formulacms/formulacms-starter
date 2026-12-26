@@ -77,9 +77,9 @@ it.each(["Desktop", "Mobile"])("keeps the %s view and nonce through a theme chan
   const { frame, dark } = setup(nonce)
   const button = screen.getByRole("button", { name: new RegExp(name) })
   fireEvent.click(button)
-  expect(frame).toHaveAttribute("src", `/block-sim/from-code/${nonce}?theme=light`)
+  expect(frame).toHaveAttribute("src", `/block-sim/from-code/${nonce}?bare=1&theme=light`)
   dark()
-  expect(frame).toHaveAttribute("src", `/block-sim/from-code/${nonce}?theme=dark`)
+  expect(frame).toHaveAttribute("src", `/block-sim/from-code/${nonce}?bare=1&theme=dark`)
   expect(button).toHaveAttribute("aria-pressed", "true")
 })
 

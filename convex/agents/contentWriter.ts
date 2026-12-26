@@ -1,4 +1,5 @@
 import { readAiValue } from "../../lib/ai/saved-values"
+import { readSiteFacts } from "../../lib/site-facts"
 import { isLegacyTitleHtml } from "../lib/richtext/write"
 // convex/agents/contentWriter.ts
 // AI-powered content writing (ADR-013: editorial copy only).
@@ -60,7 +61,7 @@ import { enforceAiRateLimit } from "../lib/aiRateLimit"
 import { AGENTS, languageName } from "../lib/agents/registry"
 import { buildFieldDoc } from "../lib/richtext/build"
 import type { FieldContract } from "../lib/richtext/contracts"
-import { installedBlockValidator, readInstalledBlockDefinition, type InstalledBlock, type InstalledBlockType } from "../lib/blocks"
+import { ARCHIVED_BLOCK_TYPES, installedBlockValidator, readInstalledBlockDefinition, type InstalledBlock, type InstalledBlockType } from "../lib/blocks"
 import { isBlockModuleAvailable } from "../lib/blocks/identity"
 import {
   pageContextValidator,
@@ -110,6 +111,7 @@ export interface ContentConfig {
   systemPrompt: string
   userPromptTemplate: string
   brandVoice: string | undefined
+  siteFacts: string | undefined
   /** Convex Auth user id of the caller, threaded through so the action can
    *  attribute an aiAuditLog row without a second auth round-trip. */
   authId: string
@@ -135,6 +137,7 @@ export const prepareGeneration = internalQuery({
     systemPrompt: v.string(),
     userPromptTemplate: v.string(),
     brandVoice: v.union(v.string(), v.null()),
+    siteFacts: v.union(v.string(), v.null()),
     archivedBlockTypes: v.array(v.string()),
     blockModuleAvailability: v.record(v.string(), v.boolean()),
     authId: v.string(),
@@ -161,9 +164,8 @@ export const pageCreatorOfferedBlockTypes = query({
     await requireOperationAccess(ctx)
     const guard = await resolveOptionalModuleGuardState(ctx, "ai")
     if (!guard.effective) return null
-    const settings = await ctx.db.query("siteSettings").first()
     return pageCreatorBlockTypes(
-      settings?.archivedBlockTypes ?? [],
+      ARCHIVED_BLOCK_TYPES,
       await readBlockModuleAvailability(ctx)
     )
   },
@@ -210,7 +212,8 @@ export async function readContentGenerationConfig(
     userPromptTemplate:
       readAiValue(agentConfig?.userPromptTemplate, ""),
     brandVoice: settings?.brandVoice ?? null,
-    archivedBlockTypes: settings?.archivedBlockTypes ?? [],
+    siteFacts: readSiteFacts(settings) || null,
+    archivedBlockTypes: [...ARCHIVED_BLOCK_TYPES],
     authId,
   }
 }
@@ -241,6 +244,7 @@ async function gate(
     systemPrompt,
     userPromptTemplate,
     brandVoice,
+    siteFacts,
     archivedBlockTypes,
     blockModuleAvailability,
     authId,
@@ -257,6 +261,7 @@ async function gate(
     systemPrompt,
     userPromptTemplate,
     brandVoice: brandVoice ?? undefined,
+    siteFacts: siteFacts ?? undefined,
     blockTypes: pageCreatorBlockTypes(archivedBlockTypes, blockModuleAvailability),
     blockModuleAvailability,
     authId,
@@ -289,7 +294,7 @@ async function generateOne(
     format,
     contract,
     context,
-    brandVoice: cfg.brandVoice,
+    site: cfg,
   })
   const result = await generateRuntimeText(
     cfg.modelId,
@@ -345,7 +350,7 @@ async function refineString(
     instruction,
     fieldLabel,
     context,
-    brandVoice: cfg.brandVoice,
+    site: cfg,
   })
   if (!generationInput) return { text }
   const result = await generateRuntimeText(
@@ -568,7 +573,7 @@ async function generateBlockInternal(
       brief,
       ...(missingFields ? { missingFields } : {}),
       context,
-      brandVoice: cfg.brandVoice,
+      site: cfg,
     })
     return generateRuntimeText(
       cfg.modelId,
@@ -761,7 +766,7 @@ export const generatePageMeta = action({
           systemTemplate: cfg.systemPrompt,
           language: languageName(args.locale),
           context: args.context,
-          brandVoice: cfg.brandVoice,
+          site: cfg,
         })
         const result = await generateRuntimeText(
           cfg.modelId,
@@ -856,9 +861,9 @@ export const generatePageOutline = action({
           userTemplate: cfg.userPromptTemplate,
           language: languageName(args.locale),
           brief: args.brief,
-          brandVoice: cfg.brandVoice,
+          site: cfg,
           blockTypes: cfg.blockTypes,
-          contentTypeLabel: contentTypeDefs[args.pageType].label.singular,
+          contentType: contentTypeDefs[args.pageType],
         })
         const result = await generateRuntimeText(
           cfg.modelId,
@@ -1014,7 +1019,7 @@ export async function generatePageBlockCore(
     missingFields: args.missingFields,
     outputContract: args.outputContract,
     context: args.context,
-    brandVoice: cfg.brandVoice,
+    site: cfg,
   })
   const result = await generateRuntimeText(
     cfg.modelId,

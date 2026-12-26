@@ -2,7 +2,7 @@ import { existsSync, rmdirSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import {
   blockModulePaths, readListFile, readListSource,
-  LIBRARY_BLOCK_MANIFEST, MODULE_BLOCK_TYPES, SITE_BLOCK_MANIFEST,
+  LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST,
   contentTypeDescriptorModule, SITE_CONTENT_TYPE_MANIFEST,
 } from "./list-source"
 import { rootFile } from "../blocks/authoring/paths"
@@ -44,7 +44,7 @@ export function isSiteBlockWritable(type: string, root = process.cwd(), creating
   const library = creating && !listed
     ? (readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") as { type: string }[]).some((entry) => entry.type === type)
     : false
-  return !MODULE_BLOCK_TYPES.includes(type) && (listed || (creating && !library))
+  return listed || (creating && !library)
 }
 
 /** Refuse before opening a write transaction. New, non-library types may be created. */

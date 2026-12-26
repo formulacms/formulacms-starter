@@ -1,11 +1,11 @@
 "use client"
-import { contractSpec } from "@/convex/lib/richtext/contracts"
 import type {
   FieldContract,
+  HeadingLevel,
   ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
 
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { CharacterCount } from "@tiptap/extensions/character-count"
 import { Editor, Extension, getSchema, type JSONContent } from "@tiptap/core"
@@ -14,7 +14,7 @@ import { extensionsForContract, TITLE_CONTENT_RESEED_META, toEditorContent } fro
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { cn } from "@/lib/utils"
-import { PendingHistory, useRichTextHistoryPending, type PreviewToolbarInfo } from "./rich-text-editor"
+import { PendingHistory, selectedHeadingLevel, useRichTextHistoryPending, type PreviewToolbarInfo } from "./rich-text-editor"
 
 import {
   mergeRemovedLinks,
@@ -28,14 +28,6 @@ import {
   applyPreviewClickToEditor,
   type PreviewClickPoint,
 } from "./rich-text-caret"
-import {
-  withInlineHeadingProjection,
-  selectedHeadingLevel,
-  predictInlineHeading,
-  paragraphStyleOptions,
-  toggleInlineHeading,
-  type HeadingResult,
-} from "./preview-inline-headings"
 
 const PREVIEW_EDITING_OUTLINE = "outline outline-1 outline-ring"
 /** An inline field's paragraphs each take the title's editing outline, in
@@ -57,8 +49,11 @@ function editingOutline(contract: FieldContract, paragraphs: boolean) {
  * inside a field host that is not itself inline (a Hero description's <p>, a
  * heading, a flex-item label): an inline host (the kit's default <span>) would
  * measure one line high around an inline block, so its box would change when
- * the editor opens (blocksim). There the outline stays one box per line. */
-const PREVIEW_PHRASING_HOST = "inline-block"
+ * the editor opens (blocksim). There the outline stays one box per line.
+ * Emptied, it holds only ProseMirror's trailing break and would be 0 px wide:
+ * it then takes the whole line, so a click there puts the cursor back. */
+const PREVIEW_PHRASING_HOST =
+  "inline-block has-[>span:only-child>.ProseMirror-trailingBreak:only-child]:min-w-full"
 /** An inline field's paragraphs, in its phrasing host: one block line each,
  * one empty line apart, as the public page separates them (two breaks). */
 const INLINE_PARAGRAPH_GAP = "[&>span]:block [&>span+span]:mt-[1lh]"
@@ -82,7 +77,7 @@ function prepareInlineValue(
   let removedLinks: RemovedRichTextLink[] = []
   const parsed =
     contract === "title" && isLegacyTitleHtml(value)
-      ? parseLegacyTitle(value)
+      ? parseLegacyTitle(value, resolvedContract)
       : null
   if (parsed) removedLinks = parsed.removedLinks
   const profile = contract === "title" ? "inline" : contract
@@ -111,17 +106,12 @@ export type PreviewInlineFormat =
   | "paragraph"
   | "bulletList"
   | "orderedList"
-  | "heading"
-  | "subheading"
+  | `H${HeadingLevel}`
   | "lineBreak"
 export type PreviewInlineTextState = {
   block: string
   headingLevel: number | null
-  relativeHeading?: "heading" | "subheading"
   marks: string[]
-  headingResult?: HeadingResult
-  subheadingResult?: HeadingResult
-  paragraphStyles?: { value: string; rank: number }[]
 }
 export type PreviewInlineController = {
   readonly historyOwnedExternally: true
@@ -136,7 +126,6 @@ export type PreviewInlineController = {
 export type PreviewInlineSimulator = {
   block?: boolean
   plain?: boolean
-  headingFloor?: number
   onController(controller: PreviewInlineController | null): void
   onSelection?(
     selection: { from: number; to: number },
@@ -144,6 +133,31 @@ export type PreviewInlineSimulator = {
   ): void
   onGroupEnd?(): void
 }
+
+type EditorCallbacks = {
+  onChange(value: string, removedLinks?: RemovedRichTextLink[]): void
+  onCancel(): void
+  onCommit(): void
+  onCompositionChange(composing: boolean): void
+  onActiveEditorChange?(editor: Editor | null, info: PreviewToolbarInfo): void
+  onFocusToolbar?(): void
+  /**
+   * Tests the live value against the block's required-field rule. On a
+   * settled blur, an empty required field returns to its preview slot.
+   */
+  isEmptyRequired?: (value: string) => boolean
+}
+
+type OpenEditor = {
+  editor: Editor
+  /** The mounted component's callbacks; the editor outlives one component. */
+  live: { callbacks: RefObject<EditorCallbacks> }
+  toolbarInfo: PreviewToolbarInfo
+  flush(): void
+  focused?: boolean
+}
+/** Editors that lost their host in the commit that is running, by session. */
+const parkedEditors = new Map<string, OpenEditor>()
 
 export function PreviewInlineEditor({
   value,
@@ -161,39 +175,33 @@ export function PreviewInlineEditor({
   onActiveEditorChange,
   onFocusToolbar,
   simulator,
-  headingFloor = 2,
+  sessionId,
   plainText = false,
   maxLength,
   isEmptyRequired,
-}: {
+}: EditorCallbacks & {
   value: string
-  /**
-   * Tests the live value against the block's required-field rule. On a
-   * settled blur, an empty required field returns to its preview slot.
-   */
-  isEmptyRequired?: (value: string) => boolean
   simulator?: PreviewInlineSimulator
   /**
    * A one-line plain text field (`text()`): no marks, no line break, paste
-   * joined into one line, as a title. Writes the plain string.
+   * joined into one line. Writes the plain string.
    */
   plainText?: boolean
   /** The field's `maxLength`: typing stops there and a paste is cut to fit. */
   maxLength?: number
   contract?: FieldContract
   resolvedContract?: ResolvedFieldContract
-  headingFloor?: number
+  /**
+   * The preview's editing session. A new title level gives the field a new
+   * host element, so React mounts this component again: the same session then
+   * keeps its editor, with its text, caret and Undo.
+   */
+  sessionId?: string
   fieldPath: string
   label: string
   className?: string
   initialPoint?: PreviewClickPoint
-  onChange(value: string, removedLinks?: RemovedRichTextLink[]): void
-  onCancel(): void
-  onCommit(): void
-  onCompositionChange(composing: boolean): void
   onFlushHandleChange?(flush: (() => void) | null): void
-  onActiveEditorChange?(editor: Editor | null, info: PreviewToolbarInfo): void
-  onFocusToolbar?(): void
 }) {
   const host = useRef<HTMLElement | null>(null)
   const isHistoryPending = useRichTextHistoryPending()
@@ -204,8 +212,7 @@ export function PreviewInlineEditor({
   // An inline field (a Hero description) holds paragraphs, as in the form.
   // The block simulator keeps its own one-paragraph projection.
   const paragraphs = contract === "inline" && !block && !plain && !sim
-  const floor = sim?.headingFloor ?? headingFloor
-  const callbacks = useRef({
+  const callbacks = useRef<EditorCallbacks>({
     onChange,
     onCancel,
     onCommit,
@@ -271,7 +278,7 @@ export function PreviewInlineEditor({
         ...editor.options.editorProps,
         attributes: {
           role: "textbox",
-          "aria-multiline": plainLine || contract === "title" ? "false" : "true",
+          "aria-multiline": plainLine ? "false" : "true",
           "aria-label": label,
           "data-preview-inline-editor": "",
           class: cn(
@@ -289,6 +296,37 @@ export function PreviewInlineEditor({
   // paints, so opening the field never shows an empty host.
   useLayoutEffect(() => {
     if (!host.current) return
+    function open(session: OpenEditor) {
+      const { editor, toolbarInfo, flush } = session
+      editorRef.current = editor
+      if (!sim && !plain) callbacks.current.onActiveEditorChange?.(editor, toolbarInfo)
+      onFlushHandleChange?.(flush)
+      return () => {
+        if (!sim && !plain) callbacks.current.onActiveEditorChange?.(null, toolbarInfo)
+        editorRef.current = null
+        onFlushHandleChange?.(null)
+        sim?.onController(null)
+        if (!sessionId) return editor.destroy()
+        session.focused = editor.view.hasFocus()
+        editor.unmount()
+        parkedEditors.set(sessionId, session)
+        // The new host mounts in this same commit, or the session has ended.
+        queueMicrotask(() => {
+          if (parkedEditors.get(sessionId) !== session) return
+          parkedEditors.delete(sessionId)
+          editor.destroy()
+        })
+      }
+    }
+    const parked = sessionId ? parkedEditors.get(sessionId) : undefined
+    if (sessionId && parked) {
+      parkedEditors.delete(sessionId)
+      parked.live.callbacks = callbacks
+      parked.editor.mount({ mount: host.current })
+      if (parked.focused) parked.editor.view.focus()
+      return open(parked)
+    }
+    const live = { callbacks }
     function retainLinks(links: RemovedRichTextLink[]) {
       removedLinks.current = mergeRemovedLinks(removedLinks.current, links)
     }
@@ -311,32 +349,9 @@ export function PreviewInlineEditor({
         : editor.isActive("orderedList")
           ? "orderedList"
           : editor.state.selection.$from.parent.type.name
-      const title = !block && host.current?.closest("h1,h2,h3,h4,h5,h6")
-      const stored = editor.state.selection.$from.parent.attrs.level
       return {
         block: blockName,
-        headingLevel: title
-          ? Number(title.tagName.slice(1))
-          : blockName === "heading"
-            ? selectedHeadingLevel(editor.state, floor)
-            : null,
-        ...(blockName === "heading" && (stored === 2 || stored === 3)
-          ? {
-              relativeHeading:
-                stored === 2 ? ("heading" as const) : ("subheading" as const),
-            }
-          : {}),
-        ...(block
-          ? {
-              paragraphStyles: paragraphStyleOptions(editor, floor, new Set([2, 3].filter((rank) => (initialAttributes.resolvedContract?.spec ?? contractSpec(contract ?? "full")).headingLevels.has(rank)))),
-              headingResult: predictInlineHeading(editor, floor, "heading"),
-              subheadingResult: predictInlineHeading(
-                editor,
-                floor,
-                "subheading"
-              ),
-            }
-          : {}),
+        headingLevel: selectedHeadingLevel(editor.state),
         marks: [
           "bold",
           "italic",
@@ -350,7 +365,7 @@ export function PreviewInlineEditor({
     }
     const isTitle = contract === "title" && !block && !plain
     // A title and a one-line plain text field share one input rule.
-    const oneLine = isTitle || plainLine
+    const titleInput = isTitle || plainLine
     const extensions = extensionsForContract(contract)
       .filter(
         (extension) =>
@@ -372,8 +387,6 @@ export function PreviewInlineEditor({
           (extension.name === "paragraph" || extension.name === "heading")
         )
           return extension.extend({ renderHTML: () => ["span", 0] })
-        if (block && extension.name === "heading")
-          return withInlineHeadingProjection(extension, floor)
         return extension
       })
     // React owns the host and Tiptap owns its descendants. Inline/title fields
@@ -387,14 +400,14 @@ export function PreviewInlineEditor({
           name: "previewToolbarFocus",
           addKeyboardShortcuts() {
             return { "Alt-F10": () => {
-              if (!callbacks.current.onFocusToolbar) return false
-              callbacks.current.onFocusToolbar()
+              if (!live.callbacks.current.onFocusToolbar) return false
+              live.callbacks.current.onFocusToolbar()
               return true
             } }
           },
         })] : []),
         ...(contract === "basic" ? [BasicTextPaste] : []),
-        ...(oneLine ? [TitleInput] : []),
+        ...(titleInput ? [TitleInput] : []),
         ...(sim ? [] : [UndoRedo, PendingHistory.configure({ isPending: isHistoryPending })]),
         ...(initialAttributes.maxLength
           ? [
@@ -410,7 +423,7 @@ export function PreviewInlineEditor({
       editorProps: {
         attributes: {
           role: "textbox",
-          "aria-multiline": plainLine || contract === "title" ? "false" : "true",
+          "aria-multiline": plainLine ? "false" : "true",
           "aria-label": initialAttributes.label,
           class: cn(
             initialAttributes.className,
@@ -428,13 +441,13 @@ export function PreviewInlineEditor({
           if (event.isComposing || view.composing) return false
           if (event.key === "Escape") {
             event.preventDefault()
-            callbacks.current.onCancel()
+            live.callbacks.current.onCancel()
             return true
           }
           // Enter starts a paragraph and Shift+Enter breaks the line (TipTap's
           // defaults); a title's Enter belongs to TitleInput. Only the block
           // simulator's one-paragraph projection turns Enter into a break.
-          if (event.key === "Enter" && sim && !block && !oneLine) {
+          if (event.key === "Enter" && sim && !block && !titleInput) {
             event.preventDefault()
             editor?.commands.setHardBreak()
             return true
@@ -443,11 +456,11 @@ export function PreviewInlineEditor({
         },
         handleDOMEvents: {
           compositionstart() {
-            callbacks.current.onCompositionChange(true)
+            live.callbacks.current.onCompositionChange(true)
             return false
           },
           compositionend() {
-            callbacks.current.onCompositionChange(false)
+            live.callbacks.current.onCompositionChange(false)
             sim?.onGroupEnd?.()
             return false
           },
@@ -514,7 +527,7 @@ export function PreviewInlineEditor({
           },
           textState()
         )
-        callbacks.current.onChange(documentValue(), removedLinks.current)
+        live.callbacks.current.onChange(documentValue(), removedLinks.current)
       },
       onSelectionUpdate({ editor }) {
         sim?.onSelection?.(
@@ -532,7 +545,7 @@ export function PreviewInlineEditor({
           // Simulator edits end when focus settles outside the canvas too,
           // so the next edit starts from the latest nonempty sample. Page
           // editors retain their existing required-empty slot behavior.
-          if (sim || callbacks.current.isEmptyRequired?.(documentValue()))
+          if (sim || live.callbacks.current.isEmptyRequired?.(documentValue()))
             setTimeout(() => {
               if (editor.isDestroyed || editor.isFocused) return
               const frameDocument = editor.view.dom.ownerDocument
@@ -540,14 +553,14 @@ export function PreviewInlineEditor({
                 frameDocument.defaultView?.frameElement?.ownerDocument ??
                 frameDocument
               if (
-                (!sim && !callbacks.current.isEmptyRequired?.(documentValue())) ||
+                (!sim && !live.callbacks.current.isEmptyRequired?.(documentValue())) ||
                 !parentDocument.hasFocus() ||
                 parentDocument.activeElement?.closest(
                   "[data-preview-inline-toolbar], [data-preview-save-control]"
                 )
               )
                 return
-              callbacks.current.onCommit()
+              live.callbacks.current.onCommit()
             }, 0)
           return
         }
@@ -558,12 +571,10 @@ export function PreviewInlineEditor({
           )
         )
           return
-        callbacks.current.onCommit()
+        live.callbacks.current.onCommit()
       },
     })
-    editorRef.current = editor
-    const toolbarInfo = { contract, resolvedContract: initialAttributes.resolvedContract, headingFloor: floor, hideParagraphStyle: fieldPath === "page.heading" }
-    if (!sim && !plain) callbacks.current.onActiveEditorChange?.(editor, toolbarInfo)
+    const toolbarInfo = { contract, resolvedContract: initialAttributes.resolvedContract, hideParagraphStyle: fieldPath === "page.heading" }
     const flush = () => {
       const { from, to } = editor.state.selection
       const result = {
@@ -574,11 +585,11 @@ export function PreviewInlineEditor({
         to,
         composing: editor.view.composing,
       }
-      callbacks.current.onCompositionChange(result.composing)
-      callbacks.current.onChange(result.value, removedLinks.current)
+      live.callbacks.current.onCompositionChange(result.composing)
+      live.callbacks.current.onChange(result.value, removedLinks.current)
       return result
     }
-    onFlushHandleChange?.(flush)
+    const close = open({ editor, live, toolbarInfo, flush })
     sim?.onController({
       historyOwnedExternally: true,
       textState,
@@ -626,7 +637,7 @@ export function PreviewInlineEditor({
         }
         if (selection) chain.setTextSelection(selection)
         chain.focus()
-        // A title schema has no hardBreak (ADR-0055 one-line titles, 2026-11-04).
+        // The schema of a one-line plain field has no hardBreak.
         if (command === "lineBreak")
           return completed(
             Boolean(editor.schema.nodes.hardBreak) && chain.setHardBreak().run()
@@ -637,8 +648,11 @@ export function PreviewInlineEditor({
           return completed(block && chain.toggleBulletList().run())
         if (command === "orderedList")
           return completed(block && chain.toggleOrderedList().run())
-        if (command === "heading" || command === "subheading")
-          return completed(block && toggleInlineHeading(chain, command).run())
+        if (command.startsWith("H"))
+          return completed(
+            block &&
+              chain.setHeading({ level: Number(command.slice(1)) as HeadingLevel }).run()
+          )
         return completed(chain.toggleMark(command).run())
       },
     })
@@ -650,22 +664,16 @@ export function PreviewInlineEditor({
     applyPreviewClickToEditor(editor, initialAttributes.initialPoint, {
       paragraphs,
     })
-    return () => {
-      if (!sim && !plain) callbacks.current.onActiveEditorChange?.(null, toolbarInfo)
-      editorRef.current = null
-      onFlushHandleChange?.(null)
-      sim?.onController(null)
-      editor.destroy()
-    }
+    return close
   }, [
     seed,
     initialAttributes,
     onFlushHandleChange,
+    sessionId,
     contract,
     fieldPath,
     sim,
     block,
-    floor,
     plain,
     plainLine,
     paragraphs,

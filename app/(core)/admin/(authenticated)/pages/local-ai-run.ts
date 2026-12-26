@@ -357,9 +357,9 @@ export async function runPageOutlineLocally(
     userTemplate: preflight.userPromptTemplate,
     language: languageName(args.locale),
     brief: args.brief,
-    brandVoice: preflight.brandVoice ?? undefined,
+    site: preflight,
     blockTypes,
-    contentTypeLabel: contentTypeDefs[args.pageType].label.singular,
+    contentType: contentTypeDefs[args.pageType],
   })
   const briefHash = createHash("sha256").update(args.brief).digest("hex")
   return runSelectedLocalEngine(

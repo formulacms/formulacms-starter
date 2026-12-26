@@ -1,4 +1,5 @@
 import type { TypographyProperty } from "@/lib/blocks/visual-tweak/typography"
+import type { TextAxis } from "@/lib/blocks/visual-tweak/map-target"
 /**
  * Frozen prop contract for the contextual visual tweak inspector (ADR-0030).
  * It is a right-docked panel (not a floating overlay): controls sit off the
@@ -40,6 +41,9 @@ export type ToolbarSpacingAxis =
   | "gap"
   | "gap-x"
   | "gap-y"
+
+/** The axes the canvas previews itself; the host previews the corners. */
+export type PreviewAxis = ToolbarSpacingAxis | TextAxis
 
 /** Typography properties the inspector exposes; each moves the element's role
  *  token site-wide. */

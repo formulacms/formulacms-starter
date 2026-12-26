@@ -14,17 +14,17 @@ import { behaviourButton, closedPart, finishParts, looseControl, removedPart, vi
 
 const names = (value: string) => new Set(value.split(" "))
 // Keep the C01 host/attribute/URL policy: these parsers return inert data.
-const hosts = names(
+export const hosts = names(
   "a abbr address article aside b bdi bdo blockquote br button caption cite code col colgroup data dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li main mark nav ol p pre q rp rt ruby s samp section small span strong sub summary sup table tbody td tfoot th thead time tr u ul var wbr"
 )
-const blocked = names(
+export const blocked = names(
   "script iframe object embed template noscript noembed noframes xmp plaintext math link meta base input source track audio video"
 )
-const literals = names(
+export const literals = names(
   "id class title style lang dir role alt width height colspan rowspan scope headers datetime open start reversed value type"
 )
 // React's documented unitless properties; numeric lengths are deliberately narrow.
-const unitless = names(
+export const unitless = names(
   "animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans scale tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth"
 )
 const lengths = names(
@@ -32,7 +32,7 @@ const lengths = names(
 )
 
 // Decode entity tokens only, never tokenize synthesized markup or round-trip HTML.
-function decode(value: string): string {
+export function decode(value: string): string {
   return value.replace(
     /&(?:#[xX][\da-fA-F]+|#\d+|[a-zA-Z][\da-zA-Z]*);/g,
     (entity) => {
@@ -59,7 +59,7 @@ function decode(value: string): string {
   )
 }
 
-function fold(value: string): string {
+export function fold(value: string): string {
   const lines = value.replace(/\r\n?/g, "\n").split("\n")
   return lines
     .map((line, i) => {
@@ -508,7 +508,7 @@ const stripParens = (node: ts.Node): ts.Node => {
   return node
 }
 // Syntax that changes no value: parentheses, `!`, type assertions, `as`, `satisfies`.
-const transparent = (node: ts.Expression): ts.Expression => {
+export const transparent = (node: ts.Expression): ts.Expression => {
   while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isTypeAssertionExpression(node) ||
     ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression
   return node
@@ -543,7 +543,7 @@ const callsMap = (call: ts.CallExpression) => {
 const invokesMap = (node: ts.Node): boolean =>
   !ts.isJsxAttributes(node) && !(ts.isJsxExpression(node) && node.dotDotDotToken) &&
   ((ts.isCallExpression(node) && callsMap(node)) || ts.forEachChild(node, invokesMap) === true)
-const isJsx = (node: ts.Node) =>
+export const isJsx = (node: ts.Node) =>
   ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)
 const holesIn = (node: ts.Node): boolean =>
   (ts.isJsxExpression(node) &&

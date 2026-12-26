@@ -91,6 +91,11 @@ export const installedBlockDefs = {
 } as const
 // @block-codegen:block-installed-defs:end
 
+/** Block types that nobody may add any more; pages that hold one keep it. */
+// @block-codegen:block-archived:start
+export const ARCHIVED_BLOCK_TYPES: readonly string[] = []
+// @block-codegen:block-archived:end
+
 // Definition check: runs once when this module loads, never per request, and
 // reports every problem in one error (key and literal mismatches, a reserved
 // field name, duplicate types).

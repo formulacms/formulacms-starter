@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   requireInstallationOwner: vi.fn(),
   mutation: vi.fn(),
+  archive: vi.fn(),
   query: vi.fn(),
   revalidate: vi.fn(),
 }))
@@ -25,7 +26,13 @@ vi.mock("@/lib/auth/server", () => ({
 vi.mock("@/lib/owner-server", () => ({
   requireInstallationOwner: mocks.requireInstallationOwner,
 }))
-vi.mock("./gate", () => ({ runBlockGate: vi.fn(), runTypecheckGate: vi.fn() }))
+// The operation has its own test (archive.node.test.ts); here it must not write
+// in the files of this repository.
+vi.mock("@/lib/blocks/authoring/persist", async (original) => ({
+  ...(await original<typeof import("@/lib/blocks/authoring/persist")>()),
+  setBlockArchived: mocks.archive,
+}))
+vi.mock("./gate", () => ({ runBlockGate: vi.fn(), runDeletionGate: vi.fn() }))
 
 import { setBlockArchivedAction } from "./actions"
 
@@ -46,6 +53,7 @@ describe.skipIf(requests.length === 0).each(["development", "test"] as const)("%
   test.skipIf(requests.length === 0).each(requests)(
     "forwards $type archived=$archived for the owner", blockProfileAny(requests.map(({ type }) => type)),
     async (args) => {
+      vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210")
       await expect(setBlockArchivedAction(args)).resolves.toBeUndefined()
       expect(mocks.requireAuth).toHaveBeenCalledWith(
         "Sign in to manage blocks."
@@ -53,12 +61,10 @@ describe.skipIf(requests.length === 0).each(["development", "test"] as const)("%
       expect(mocks.requireInstallationOwner).toHaveBeenCalledWith(
         "Only the installation owner can edit blocks."
       )
-      expect(mocks.mutation).toHaveBeenCalledOnce()
-      const [reference, forwarded] = mocks.mutation.mock.calls[0]
-      expect(getFunctionName(reference)).toBe(
-        "cms/blockLibrary:setBlockArchived"
-      )
-      expect(forwarded).toEqual(args)
+      expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(args.type, args.archived, { address: "http://127.0.0.1:3210", read: expect.any(Function) })
+      mocks.query.mockResolvedValue({ archivedTypes: [args.type] })
+      expect(await mocks.archive.mock.calls[0]![2].read()).toEqual([args.type])
+      expect(getFunctionName(mocks.query.mock.calls[0]![0])).toBe("cms/blocks:getBlockAuthoringState")
       expect(mocks.revalidate.mock.calls).toEqual([
         ["/admin/blocks"],
         [`/admin/blocks/${args.type}`],
@@ -66,11 +72,11 @@ describe.skipIf(requests.length === 0).each(["development", "test"] as const)("%
       const order = [
         mocks.requireAuth,
         mocks.requireInstallationOwner,
-        mocks.mutation,
+        mocks.archive,
         mocks.revalidate,
       ].map((mock) => mock.mock.invocationCallOrder[0])
       expect(order).toEqual([...order].sort((a, b) => a - b))
-      expect(mocks.query).not.toHaveBeenCalled()
+      expect(mocks.mutation).not.toHaveBeenCalled()
     }
   )
 })
@@ -84,7 +90,7 @@ test.skipIf(requests.length === 0).each(requests)(
     )
     expect(mocks.requireAuth).toHaveBeenCalledOnce()
     expect(mocks.requireInstallationOwner).not.toHaveBeenCalled()
-    expect(mocks.mutation).not.toHaveBeenCalled()
+    expect(mocks.archive).not.toHaveBeenCalled()
     expect(mocks.query).not.toHaveBeenCalled()
     expect(mocks.revalidate).not.toHaveBeenCalled()
   }
@@ -98,7 +104,7 @@ test.each(["authentication", "owner"] as const)(
     if (guard === "authentication") mocks.requireAuth.mockRejectedValue(error)
     else mocks.requireInstallationOwner.mockRejectedValue(error)
     await expect(setBlockArchivedAction(requests[0] ?? { type: "uninstalled-fixture", archived: false })).rejects.toBe(error)
-    expect(mocks.mutation).not.toHaveBeenCalled()
+    expect(mocks.archive).not.toHaveBeenCalled()
     expect(mocks.revalidate).not.toHaveBeenCalled()
     if (guard === "authentication") {
       expect(mocks.requireInstallationOwner).not.toHaveBeenCalled()
@@ -117,8 +123,9 @@ test.each([undefined, "{"])("BB1 archive refuses missing or damaged place (%s)",
     }
     process.chdir(root)
     vi.stubEnv("NODE_ENV", "development")
+    mocks.archive.mockImplementation((await vi.importActual<typeof import("@/lib/blocks/authoring/persist")>("@/lib/blocks/authoring/persist")).setBlockArchived)
     await expect(setBlockArchivedAction({type: "quote-card", archived: true})).rejects.toThrow("Blocks can't be changed: the file .formulacms/place.json is missing or damaged. To restore it, run git checkout -- .formulacms/place.json.")
-    expect(mocks.mutation).not.toHaveBeenCalled()
+    expect(mocks.query).not.toHaveBeenCalled()
   } finally {
     process.chdir(previous)
     rmSync(root, {recursive: true, force: true})

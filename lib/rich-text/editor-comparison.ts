@@ -46,12 +46,13 @@ export function editorDescriptorComparisonForm(
     if (typeof content === "string") {
       try {
         const parsed = JSON.parse(content)
-        // Title comparison keeps only chosen H1. Normalize its inline marks
-        // through a paragraph, then restore H1 before the second projection.
-        const h1 = contract === "title" && parsed.content?.[0]?.type === "heading"
-        if (h1) parsed.content[0] = { ...parsed.content[0], type: "paragraph", attrs: undefined }
+        // Normalize a title's inline marks through a paragraph, then put its
+        // heading and level back before the second projection.
+        const { type, attrs } = parsed.content?.[0] ?? {}
+        const title = contract === "title" && type === "heading"
+        if (title) parsed.content[0] = { ...parsed.content[0], type: "paragraph", attrs: undefined }
         const normalized = schema.nodeFromJSON(parsed).toJSON()
-        if (h1) normalized.content[0] = { ...normalized.content[0], type: "heading", attrs: { level: 1 } }
+        if (title) normalized.content[0] = { ...normalized.content[0], type, attrs }
         value = JSON.stringify(normalized)
       } catch {
         // A comparison must never turn an unreadable draft into valid content.

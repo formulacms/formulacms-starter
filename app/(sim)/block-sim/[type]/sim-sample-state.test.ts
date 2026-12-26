@@ -1,3 +1,7 @@
+import { vi } from "vitest"
+import { articleType, bannerType, formType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
 import { describe, expect, it } from "vitest"
 import { createSampleBlock } from "@/lib/blocks/sample"
@@ -16,8 +20,8 @@ const paragraph = (text: string) =>
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
 describe("real simulator sample contracts", () => {
-  it("keeps every contact form text field editable and rejects unknown paths", blockProfile(["contact-form"]), () => {
-    const seed = createSampleBlock("contact-form")
+  it("keeps every contact form text field editable and rejects unknown paths", blockProfile([]), () => {
+    const seed = createSampleBlock(formType)
     const fields = sampleFields(seed)
     expect(fields.map(field => field.path)).toEqual(["primary.heading", "primary.submitLabel", "primary.thankYouMessage"])
     const values = Object.fromEntries(fields.map((field) => [field.path, field.value]))
@@ -28,10 +32,10 @@ describe("real simulator sample contracts", () => {
   })
   it("derives at most ten text fields from each real curated descriptor", blockProfile([]), () => {
     const expected = {
-      "hero": 5,
-      "rich-text": 2,
+      [bannerType]: 6,
+      [articleType]: 2,
     }
-    for (const type of ["hero", "rich-text"] as const) {
+    for (const type of [bannerType, articleType] as const) {
       const fields = sampleFields(createSampleBlock(type))
       expect(fields.length).toBeGreaterThan(0)
       expect(fields.length).toBeLessThanOrEqual(10)
@@ -45,7 +49,7 @@ describe("real simulator sample contracts", () => {
     }
   })
   it("refuses internal button ID injection through projection and storage while preserving labels and identity", blockProfile([]), () => {
-    const seed = createSampleBlock("hero")
+    const seed = createSampleBlock(bannerType)
     const fields = sampleFields(seed)
     const values = {
       "items.0.id": "changed-identity",
@@ -64,7 +68,7 @@ describe("real simulator sample contracts", () => {
     ).toEqual({})
   })
   it("projects real block values, retaining stable row identity", blockProfile([]), () => {
-    const seed = createSampleBlock("hero")
+    const seed = createSampleBlock(bannerType)
     const fields = sampleFields(seed)
     const field = fields.find((field) => field.path === "items.0.label")!
     const label = "Changed"
@@ -76,11 +80,11 @@ describe("real simulator sample contracts", () => {
       projectSamples(seed, {})
     )
   })
-  it("admits canonical real-profile bodies and rejects structure in inline fields", blockProfile(["contact-form"]), () => {
-    const answer = sampleFields(createSampleBlock("rich-text")).find(
+  it("admits canonical real-profile bodies and rejects structure in inline fields", blockProfile([]), () => {
+    const answer = sampleFields(createSampleBlock(articleType)).find(
       (field) => field.path === "primary.body"
     )!
-    const intro = sampleFields(createSampleBlock("hero")).find(
+    const intro = sampleFields(createSampleBlock(bannerType)).find(
       (field) => field.path === "primary.description" && field.contract === "inline"
     )!
     const doc = JSON.stringify({
@@ -128,9 +132,9 @@ describe("real simulator sample contracts", () => {
     }
   })
   it("uses versioned storage and safely refuses malformed or blocked storage", blockProfile([]), () => {
-    const fields = sampleFields(createSampleBlock("hero"))
+    const fields = sampleFields(createSampleBlock(bannerType))
     expect(
-      sampleStorageKey("hero", "default", "en", "default")
+      sampleStorageKey(bannerType, "default", "en", "default")
     ).toContain(":v1:")
     expect(
       readSampleStorage(
@@ -152,7 +156,7 @@ describe("real simulator sample contracts", () => {
     ).toEqual({})
   })
   it("isolates storage by block, presentation, locale and preset and refuses partial corruption", blockProfile([]), () => {
-    const base = ["hero", "default", "en", "default"] as const
+    const base = [bannerType, "default", "en", "default"] as const
     const keys = [
       sampleStorageKey(...base),
       ...base.map((_, index) =>
@@ -164,7 +168,7 @@ describe("real simulator sample contracts", () => {
       ),
     ]
     expect(new Set(keys).size).toBe(5)
-    const fields = sampleFields(createSampleBlock("hero"))
+    const fields = sampleFields(createSampleBlock(bannerType))
     const plain = fields.find((field) => field.path === "primary.eyebrow")!
     const values = { [plain.path]: '<b>{"literal":true}</b>' }
     let stored = ""
@@ -209,7 +213,7 @@ describe("real simulator sample contracts", () => {
   })
 })
 
-for (const profileRow of ["hero"] as const) {
+for (const profileRow of [bannerType] as const) {
   it.each([profileRow])("%s simulator projects its inline description, refuses lists and reset preserves one paragraph", blockProfile([]),
     (type) => {
       const seed = createSampleBlock(type)

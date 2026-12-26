@@ -4,10 +4,10 @@ import { api } from "@/convex/_generated/api"
 import { Blob as NodeBlob } from "node:buffer"
 import { getFunctionName } from "convex/server"
 import { useState } from "react"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { blockProfile } from "@/test-utils/block-profile"
-import { expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { blockDefs, readBlockDefinition, type Block, type ButtonField, type Primitive } from "@/convex/lib/blocks"
 import { blockFieldGaps } from "@/convex/lib/blocks/requiredFields"
 import heroSpecimen from "@/convex/lib/blocks/__fixtures__/page-creator-hero.json"
@@ -16,7 +16,8 @@ import { resolveChecklistTarget } from "../page-editor/lib/checklist-target-labe
 import { BlockBuilder } from "../block-builder"
 import { ButtonsEditor } from "./buttons-editor"
 import { FieldsEditor, ListItemsEditor } from "./field-editor"
-import { group, image, list } from "@/convex/lib/blocks/primitives"
+import { group, image, list, text } from "@/convex/lib/blocks/primitives"
+import { isStructuralListOperation } from "@/lib/editor-structure"
 import { validate } from "convex-helpers/validators"
 import { button as buttonDefinition } from "@/convex/lib/blocks/fields"
 import { useQuery } from "convex/react"
@@ -488,6 +489,98 @@ test("fix5 case 3: Sign up row mouse handlers move it above Demo", () => {
   fireEvent.drop(target)
   fireEvent.dragEnd(source)
   expect(onChange).toHaveBeenLastCalledWith([initial[1], initial[0]])
+})
+
+describe("B710 B751 reorder with the up and down arrows", () => {
+  // jsdom has no layout, so it has no scrollIntoView.
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
+  })
+
+  const arrow = (name: string) => screen.getByRole("button", { name })
+  // The browser turns Enter and Space on a focused button into a click.
+  const press = () => fireEvent.click(document.activeElement!)
+  const labels = () => screen.getAllByRole("textbox", { name: "Button label" }).map((box) => (box as HTMLInputElement).value)
+
+  function renderButtons(initial: ButtonField[]) {
+    const changes: ButtonField[][] = []
+    function Harness() {
+      const [rows, setRows] = useState(initial)
+      return <ButtonsEditor value={rows} onChange={(next) => { changes.push(next); setRows(next) }} />
+    }
+    render(<Harness />)
+    return changes
+  }
+
+  test.each([
+    ["with their own ids", ["a", "b", "c"]],
+    ["without an id", [undefined, undefined, undefined]],
+    ["with the same id twice", ["a", "a", "c"]],
+  ])("buttons %s move down twice and up again, and the pressed arrow keeps the focus", (_case, ids) => {
+    const initial = ["One", "Two", "Three"].map((label, index) => ({ ...button("", label), id: ids[index] }) as ButtonField)
+    const changes = renderButtons(initial)
+    arrow("Move button 1 down").focus()
+    press()
+    expect(labels()).toEqual(["Two", "One", "Three"])
+    expect(arrow("Move button 2 down")).toHaveFocus()
+    press()
+    expect(labels()).toEqual(["Two", "Three", "One"])
+    expect(arrow("Move button 3 down")).toHaveFocus()
+    arrow("Move button 3 up").focus()
+    press()
+    expect(labels()).toEqual(["Two", "One", "Three"])
+    expect(arrow("Move button 2 up")).toHaveFocus()
+    expect(changes).toHaveLength(3)
+    expect(changes.every(isStructuralListOperation)).toBe(true)
+    // Ids that were already unique stay with their button; the others are repaired.
+    const saved = changes.at(-1)!
+    expect(new Set(saved.map((row) => row.id)).size).toBe(3)
+    if (new Set(ids).size === 3) expect(saved).toEqual([initial[1], initial[0], initial[2]])
+  })
+
+  test("the first and last button stay and keep the focus; a single button has both arrows disabled", () => {
+    const changes = renderButtons([button("a", "One"), button("b", "Two")])
+    for (const name of ["Move button 1 up", "Move button 2 down"]) {
+      arrow(name).focus()
+      press()
+      expect(arrow(name)).toHaveFocus()
+      expect(arrow(name)).toHaveAttribute("aria-disabled", "true")
+    }
+    expect(changes).toEqual([])
+    cleanup()
+    renderButtons([button("a", "One")])
+    expect(arrow("Move button 1 up")).toBeDisabled()
+    expect(arrow("Move button 1 down")).toBeDisabled()
+  })
+
+  // List rows are here too: field-editor.test.tsx replaces the drag hook.
+  test.each([
+    ["button", buttonDefinition, [button("a", "One"), button("b", "Two")], "Move button 1 down"],
+    ["list row", group({ label: text() }), [{ itemId: "a", label: "One" }, { itemId: "b", label: "Two" }], "Move People 1 down"],
+  ])("a mouse drag still moves a %s and leaves the focus where it is", (_case, item, initial, name) => {
+    const onChange = vi.fn()
+    function Harness() {
+      const [rows, setRows] = useState<unknown[]>(initial)
+      return <ListItemsEditor label="People" def={list(item)} value={rows} basePath="items" locale="en"
+        onChange={(next) => { onChange(next); setRows(next) }} />
+    }
+    render(<Harness />)
+    const focused = arrow(name)
+    focused.focus()
+    const target = focused.closest('[draggable="true"]')!
+    const source = screen.getByDisplayValue("Two").closest('[draggable="true"]')!
+    fireEvent.dragStart(source)
+    fireEvent.dragEnter(target)
+    fireEvent.dragOver(target)
+    fireEvent.drop(target)
+    fireEvent.dragEnd(source)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([initial[1], initial[0]])
+    expect(focused).toHaveFocus()
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
 })
 
 test.each(["direct", "nested"])("fix5 case 2: %s generic storage image is selected and resolved URL stays display-only", (route) => {

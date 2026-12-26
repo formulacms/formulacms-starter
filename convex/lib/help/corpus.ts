@@ -149,7 +149,7 @@ export const HELP_CORPUS: HelpEntry[] = [
     id: "settings-overview",
     title: "Site settings",
     tags: ["settings", "configure", "general", "site name", "logo", "email"],
-    body: "Settings has General (site name and description, site address, contact details, social links, brand voice (when the AI module is on), logo, favicon, social image and public-site update checks), Languages, AI (shown when the AI module is on), Email (shown only when the Email module is on), Modules, Account (your admin language) and Content Types. formulacms has one owner and one admin role, so there are no members or roles to manage.",
+    body: "Settings has General (site name and description, site address, contact details, social links, what AI knows about your site and brand voice (when the AI module is on), logo, favicon, social image and public-site update checks), Languages, AI (shown when the AI module is on), Email (shown only when the Email module is on), Modules, Account (your admin language) and Content Types. formulacms has one owner and one admin role, so there are no members or roles to manage.",
   },
   {
     id: "email-setup",

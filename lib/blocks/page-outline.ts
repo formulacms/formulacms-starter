@@ -7,7 +7,6 @@ import {
 export { deriveOutlineDescriptor, validateOutlineDescriptor } from "./outline-descriptor"
 export type { BlockOutlineDescriptor, OutlineDefinition, OutlineField } from "./outline-descriptor"
 import { readBlock } from "@/convex/lib/blocks/identity"
-import type { JSONContent } from "@tiptap/core"
 import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
 import { withUniqueBlockRenderIds } from "@/convex/lib/blocks/identity"
 import {
@@ -20,12 +19,11 @@ import {
   hasVisibleRichText,
 } from "@/lib/rich-text/render"
 import { readFieldText } from "@/convex/lib/richtext/transitions"
+import { storedTitleLevel } from "@/convex/lib/richtext/shape"
 import type { FieldAddress } from "@/convex/lib/richtext/contracts"
 
 export type PageHeadingMode = "page" | "owned" | "section"
 export type BlockFieldOutline = {
-  base: number
-  pageHeading?: string
   /** The primary field that names the block region (heading role `blockTitle`). */
   blockTitle?: string
   fields: Record<string, OutlineField>
@@ -35,13 +33,12 @@ export type PageOutline = {
   mode: PageHeadingMode
   locale: string
   pageHeading?: string
-  openerBlockId?: string
   hostRendersHeading: boolean
-  baseByBlockId: Record<string, number>
   fieldsByBlockId: Record<string, BlockFieldOutline>
 }
 
-/** A type without the page Heading capability renders its own h1 ("owned"). */
+/** "page": the host prints the Heading, when the type has one. "owned": the
+ * type's own renderer prints its title, and the host prints nothing. */
 export function pageHeadingModeFor(pageType: string): PageHeadingMode {
   const descriptor: ContentTypeDescriptor | undefined =
     contentTypeDefs[pageType as ContentType]
@@ -76,18 +73,6 @@ function at(value: unknown, path: string): unknown {
   return value
 }
 
-/** True only for a stored document containing a single level-one heading. */
-export function isSavedTitleH1(value: unknown): boolean {
-  if (typeof value !== "string") return false
-  try {
-    const doc = JSON.parse(value)
-    return doc?.type === "doc" && Array.isArray(doc.content) &&
-      doc.content.length === 1 && doc.content[0]?.type === "heading" &&
-      doc.content[0]?.attrs?.level === 1
-  } catch {
-    return false
-  }
-}
 /** The single visibility decision used by outline parents, hosts and body regions. */
 export function isOutlineFieldVisible(
   value: unknown,
@@ -101,33 +86,6 @@ export function isOutlineFieldVisible(
   if (field.kind === "body")
     return hasVisibleRichText(value, field.profile ?? "basic")
   return hasVisibleInlineRichText(value)
-}
-
-function fieldAddress(block: unknown, path: string): FieldAddress | undefined {
-  const type =
-    block && typeof block === "object" && "type" in block
-      ? block.type
-      : undefined
-  return typeof type === "string"
-    ? { blockType: type, fieldPath: normalized(path) }
-    : undefined
-}
-
-/** Reuse indices only along the ancestor path shared by this field and parent. */
-function sameRowParentPath(parent: string, path: string): string {
-  const actual = parts(path)
-  const declared = parts(parent)
-  const resolved: string[] = []
-  let cursor = 0
-  for (let index = 0; index < declared.length; index++) {
-    const part = declared[index]
-    if (actual[cursor] !== part)
-      return [...resolved, ...declared.slice(index)].join(".")
-    resolved.push(part)
-    cursor++
-    while (/^\d+$/.test(actual[cursor] ?? "")) resolved.push(actual[cursor++])
-  }
-  return resolved.join(".")
 }
 
 export function resolvePageOutline({
@@ -145,20 +103,6 @@ export function resolvePageOutline({
   descriptors?: Record<string, BlockOutlineDescriptor>
 }): PageOutline {
   const visible = visibleOutlineBlocks(blocks)
-  const first = visible[0]
-  // The registered definition decides who opens the page and its outline;
-  // unregistered types read their supplied entry.
-  const opensPage = (type: string) => {
-    const registered = readBlockDefinition(type)
-    return registered
-      ? Boolean(registered.opensPage)
-      : Boolean(descriptors[type]?.opensPage)
-  }
-  const openerBlockId =
-    mode === "page" && first && opensPage(readBlock(first).type)
-      ? readBlock(first).id
-      : undefined
-  const baseByBlockId: Record<string, number> = {}
   const fieldsByBlockId: Record<string, BlockFieldOutline> = {}
   for (const block of visible) {
     const type = readBlock(block).type
@@ -169,17 +113,7 @@ export function resolvePageOutline({
       const errors = validateOutlineDescriptor(descriptor)
       if (errors.length) throw new Error(errors.join("; "))
     }
-    const base = readBlock(block).id === openerBlockId ? 1 : 2
-    baseByBlockId[readBlock(block).id] = base
     fieldsByBlockId[readBlock(block).id] = {
-      base,
-      pageHeading:
-        readBlock(block).id === openerBlockId
-          ? pageHeading
-          : mode === "section" && opensPage(readBlock(block).type)
-            ? readBlockDefinition(readBlock(block).type)?.preview
-                ?.pageHeading?.[locale]
-            : undefined,
       ...(descriptor?.blockTitle ? { blockTitle: descriptor.blockTitle } : {}),
       fields: descriptor?.fields ?? {},
       block,
@@ -189,103 +123,21 @@ export function resolvePageOutline({
     mode,
     locale,
     pageHeading,
-    openerBlockId,
-    hostRendersHeading: mode === "page" && !openerBlockId,
-    baseByBlockId,
+    hostRendersHeading: mode === "page",
     fieldsByBlockId,
   }
 }
 
-/** Count only rendered parents, resolving a repeated parent within this row. */
+/** The level a heading prints: the saved one, else the start level of its
+ * field, else the caller's. */
 export function fieldHeadingLevel(
   outline: BlockFieldOutline | undefined,
   path: string,
   fallbackLevel = 2
 ): number {
   if (!outline) return fallbackLevel
-  const field = outline.fields[normalized(path)]
-  const value = at(outline.block, path)
-  if (field && field.kind !== "body" &&
-      isOutlineFieldVisible(value, { ...field, address: fieldAddress(outline.block, path) }) &&
-      isSavedTitleH1(value)) return 1
-  let parent = field?.parent
-  let level = outline.base
-  let visibleParents = 0
-  while (parent) {
-    if (parent === "page.heading") {
-      if (isOutlineFieldVisible(outline.pageHeading)) level += 1
-      break
-    }
-    const resolvedParent = sameRowParentPath(parent, path)
-    const parentValue = at(outline.block, resolvedParent)
-    if (
-      isOutlineFieldVisible(parentValue, {
-        ...outline.fields[parent],
-        address: fieldAddress(outline.block, parent),
-      })
-    ) {
-      if (isSavedTitleH1(parentValue)) {
-        level = 2 + visibleParents
-        break
-      }
-      visibleParents += 1
-      level += 1
-    }
-    parent = outline.fields[parent]?.parent
-  }
-  if (level > 6 && process.env.NODE_ENV === "development")
-    console.warn("outline-overflow")
-  return Math.min(6, level)
-}
-
-/** Map stored ranks to renderer-owned levels without changing the document. */
-export function bodyHeadingLevels(
-  document: JSONContent,
-  floor: number
-): ReadonlyMap<number, number> {
-  const ranks = new Set<number>()
-  function hasText(node: JSONContent): boolean {
-    return node.type === "text"
-      ? Boolean(node.text?.trim())
-      : Boolean(node.content?.some(hasText))
-  }
-  function collect(node: JSONContent) {
-    if (node.type === "heading" && hasText(node))
-      ranks.add(Number(node.attrs?.level) || 2)
-    node.content?.forEach(collect)
-  }
-  collect(document)
-  const hasH1 = ranks.has(1)
-  return new Map(
-    [...ranks]
-      .sort((a, b) => a - b)
-      .map((rank, index) => {
-        const level = hasH1 ? (rank === 1 ? 1 : index + 1) : floor + index
-        if (level > 6 && process.env.NODE_ENV === "development")
-          console.warn("outline-overflow")
-        return [rank, Math.min(6, level)]
-      })
+  return storedTitleLevel(
+    at(outline.block, path),
+    outline.fields[normalized(path)]?.level ?? fallbackLevel
   )
-}
-
-/** Resolve headings in render order, preserving the renderer's occurrence clamp. */
-export function createBodyHeadingResolver(
-  levels?: ReadonlyMap<number, number>
-) {
-  const nonH1Levels = levels ? [...levels.values()].filter((level) => level !== 1) : []
-  let previousLevel = levels ? Math.min(...nonH1Levels) - 1 : 0
-  return (validatedRank: number, textContent: string): number | null => {
-    if (!levels) return validatedRank
-    if (!textContent.trim()) return null
-    if (validatedRank === 1) {
-      previousLevel = 1
-      return 1
-    }
-    const renderedLevel = Math.min(
-      levels.get(validatedRank) ?? validatedRank,
-      previousLevel + 1
-    )
-    previousLevel = renderedLevel
-    return renderedLevel
-  }
 }

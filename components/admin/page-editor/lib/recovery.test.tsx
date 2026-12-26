@@ -1,3 +1,6 @@
+import { articleType, bannerType, formType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
 import { getSchema } from "@tiptap/core"
@@ -58,15 +61,15 @@ const titleDocument = (level?: number) => ({
 const blockTitleSnapshot = (level?: number) => JSON.stringify({
   ...draft,
   blocks: [{
-    ...createSampleBlock("rich-text"),
+    ...createSampleBlock(articleType),
     id: "body",
     primary: { heading: JSON.stringify(titleDocument(level)), body: "" },
   }],
 })
 
-it.each([[2, 1], [1, 2]])(
+it.each([[2, 1], [1, 2], [2, 4], [4, 2]])(
   "title level-only changes make draft snapshots unequal (%s to %s)",
-  blockProfile(["rich-text"]),
+  blockProfile([]),
   (before, after) => {
     expect(sameDraftSnapshot(blockTitleSnapshot(before), blockTitleSnapshot(after))).toBe(false)
   }
@@ -74,12 +77,12 @@ it.each([[2, 1], [1, 2]])(
 
 it.each([[3, 1], [1, 3]])(
   "list item title level-only changes make draft snapshots unequal (%s to %s)",
-  blockProfile(["contact-form"]),
+  blockProfile([]),
   (before, after) => {
     const snapshot = (level: number) => JSON.stringify({
       ...draft,
       blocks: [{
-        ...createSampleBlock("contact-form"),
+        ...createSampleBlock(formType),
         id: "contact",
         items: [{ itemId: "contact-row", label: JSON.stringify(titleDocument(level)), value: "hello@example.com" }],
       }],
@@ -88,9 +91,10 @@ it.each([[3, 1], [1, 3]])(
   }
 )
 
-it("keeps automatic title encodings and identical H1 titles equal", blockProfile(["rich-text"]), () => {
+it("keeps automatic title encodings and identical titles of a chosen level equal", blockProfile([]), () => {
   expect(sameDraftSnapshot(blockTitleSnapshot(), blockTitleSnapshot(2))).toBe(true)
   expect(sameDraftSnapshot(blockTitleSnapshot(1), blockTitleSnapshot(1))).toBe(true)
+  expect(sameDraftSnapshot(blockTitleSnapshot(4), blockTitleSnapshot(4))).toBe(true)
 })
 
 it("compares H1 title link defaults equally through the editor comparison", () => {
@@ -104,7 +108,7 @@ it("compares H1 title link defaults equally through the editor comparison", () =
   }
   const emitted = getSchema(extensionsForContract("full")).nodeFromJSON(linked).toJSON()
   const field = richText({ contract: "title" })
-  const address = { blockType: "rich-text", fieldPath: "primary.heading" }
+  const address = { blockType: articleType, fieldPath: "primary.heading" }
   const compare = (value: unknown) => editorDescriptorComparisonForm(field, JSON.stringify(value), address)
   expect(compare(linked)).toEqual(compare(emitted))
 })
@@ -113,12 +117,12 @@ it("keeps the H1 choice through the editor comparison's second flatten pass", ()
   const field = richText({ contract: "title" })
   const compare = (level: number) => editorDescriptorComparisonForm(
     field, JSON.stringify(titleDocument(level)),
-    { blockType: "rich-text", fieldPath: "primary.heading" }
+    { blockType: articleType, fieldPath: "primary.heading" }
   )
   expect(compare(1) === compare(2)).toBe(false)
 })
 
-it("schema-default comparison keeps real title edges and body changes", blockProfile(["rich-text"]), () => {
+it("schema-default comparison keeps real title edges and body changes", blockProfile([]), () => {
   const text = { type: "text", text: "About" }
   const heading = { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [text] }] }
   const paragraph = { type: "paragraph", content: [text] }
@@ -127,8 +131,8 @@ it("schema-default comparison keeps real title edges and body changes", blockPro
   }] }] }
   const serialized = getSchema(extensionsForContract("full")).nodeFromJSON(body).toJSON()
   const snapshot = (title: unknown, value: unknown) => JSON.stringify({
-    pageType: "page", localizedFieldValues: { heading: JSON.stringify(title) },
-    blocks: [{ id: "body", type: "rich-text", enabled: true, primary: { body: JSON.stringify(value) } }],
+    pageType: "page",
+    blocks: [{ id: "body", type: articleType, enabled: true, primary: { heading: JSON.stringify(title), body: JSON.stringify(value) } }],
   })
   const baseline = snapshot(heading, body)
   expect(sameDraftSnapshot(baseline, snapshot({ type: "doc", content: [paragraph] }, serialized))).toBe(true)
@@ -272,7 +276,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     expect(readRecoveryDraft(pageId, "en")).toEqual(draft)
   })
   it("NEW R2 retains exact formatted incompatible data after reload but refuses applying it", blockProfile([]), () => {
-    const hero = createSampleBlock("hero")
+    const hero = createSampleBlock(bannerType)
     const exact = JSON.stringify({
       type: "doc",
       content: [
@@ -421,7 +425,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
       ...draft,
       savedAt: 150,
       inlineConflicts: [{
-        locale: "en", blockId: "missing-block", blockType: "hero",
+        locale: "en", blockId: "missing-block", blockType: bannerType,
         expectedBlock: "", fieldPath: "primary.title", kind: "richText" as const,
         value: "Unresolved words",
       }],
@@ -447,7 +451,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
   })
 
   it("restores only current descriptors, complete occurrences and the active locale/type", blockProfile([]), () => {
-    const hero = createSampleBlock("hero")
+    const hero = createSampleBlock(bannerType)
     const compatible = { ...draft, blocks: [hero] }
     expect(isCurrentSourceRecovery(compatible, "page", "en")).toBe(true)
     // A recovery draft saved for another content type is refused.
@@ -471,33 +475,8 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     ).toBe(false)
   })
 
-  it.each(["page"] as const)(
-    "admits the retained Heading bag for %s without admitting unknown fields or invalid title documents",
-    (pageType) => {
-      const heading = JSON.stringify({
-        type: "doc",
-        content: [{ type: "heading", attrs: { level: 2 }, content: [
-          { type: "text", text: "Recovered", marks: [{ type: "strike" }] },
-        ] }],
-      })
-      const recovered = {
-        ...draft,
-        pageType,
-        sharedFieldValues: {},
-        localizedFieldValues: { heading },
-      }
-      expect(isCurrentSourceRecovery(recovered, pageType, "en")).toBe(true)
-      expect(isCurrentSourceRecovery({
-        ...recovered, localizedFieldValues: { heading, retiredField: "text" },
-      }, pageType, "en")).toBe(false)
-      expect(isCurrentSourceRecovery({
-        ...recovered, localizedFieldValues: { heading: '{"type":"doc","content":[{"type":"codeBlock"}]}' },
-      }, pageType, "en")).toBe(false)
-    }
-  )
-
   it("preserves recovery when current typed fields or rich-text profiles refuse it", blockProfile([]), () => {
-    const hero = createSampleBlock("contact-form")
+    const hero = createSampleBlock(formType)
     hero.primary.heading = JSON.stringify({
       type: "doc",
       content: [
@@ -522,7 +501,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     (presentationIdV1) => {
       const pending = {
         ...draft,
-        blocks: [{ ...createSampleBlock("hero"), presentationIdV1 }],
+        blocks: [{ ...createSampleBlock(bannerType), presentationIdV1 }],
       }
       writeRecoveryDraft(pageId, pending)
       expect(isCurrentSourceRecovery(pending, "page", "en")).toBe(false)
@@ -535,7 +514,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
       ...draft,
       blocks: [
         {
-          ...createSampleBlock("hero"),
+          ...createSampleBlock(bannerType),
           presentationIdV1: "removed-choice",
         },
       ],

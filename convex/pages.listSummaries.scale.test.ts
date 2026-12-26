@@ -13,9 +13,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { createSampleBlock } from "./lib/blocks/sample"
+import { asFixtureHero, asFixtureProse, fixtureAsBlock, fixtureHeroType, fixtureProseType } from "@/test-utils/fixture-blocks"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import schema from "./schema"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "pages-list-scale-owner", tokenIdentifier: "pages-list-scale-owner" }
@@ -25,14 +31,13 @@ const richText = (text: string) => JSON.stringify({
 })
 function blocks(ordinal: number) {
   // Owner 2026-12-06: use complete content and nonempty lists for publication.
-  const hero = createSampleBlock("hero")
-  const body = createSampleBlock("rich-text")
-  if (hero.type !== "hero" || body.type !== "rich-text") throw new Error("Fixture requires Hero and Rich text")
+  const hero = asFixtureHero(createSampleBlock(fixtureHeroType))
+  const body = asFixtureProse(createSampleBlock(fixtureProseType))
   hero.id = `scale-hero-${ordinal}`
   body.id = `scale-body-${ordinal}`
   hero.primary.description = richText("Pages list measurement fixture")
   body.primary.body = richText(prose)
-  return [hero, body]
+  return [fixtureAsBlock(hero), fixtureAsBlock(body)]
 }
 const fixtureDraftBodyBytes = new TextEncoder().encode(JSON.stringify({
   pageType: "page", localized: { title: "Page 0060 en" }, blocks: blocks(60),

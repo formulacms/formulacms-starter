@@ -1,25 +1,34 @@
-import { resolveFieldContract, type FieldAddress, type FieldContract } from "./contracts"
+import {
+  resolveFieldContract,
+  type FieldAddress,
+  type FieldContract,
+  type HeadingLevel,
+  type ResolvedFieldContract,
+} from "./contracts"
 import type { Primitive } from "../blocks/primitives"
+import { savedTitleLevel } from "./shape"
 import { readTransitionField, transitionForField } from "./transitions"
 
 export function toComparisonForm(
-  contract: FieldContract,
+  field: FieldContract | ResolvedFieldContract,
   value: string,
   transitionAddress?: { blockType: string; fieldPath: string }
 ): string {
+  const { contract, headingDefaultLevel } =
+    typeof field === "string" ? resolveFieldContract(field) : field
   if (transitionAddress && transitionForField(transitionAddress)) {
     const read = readTransitionField(transitionAddress, value)
     if (read.kind === "title") {
       try {
         const parsed: unknown = JSON.parse(value)
         if (isRecord(parsed) && parsed.type === "doc")
-          return flattenTitleDoc(parsed)
+          return flattenTitleDoc(parsed, headingDefaultLevel)
       } catch {
         return value
       }
       return value
     }
-    if (read.kind === "plain") return plainTextDoc(read.value)
+    if (read.kind === "plain") return plainTextDoc(read.value, headingDefaultLevel)
   }
   let parsed: unknown
   try {
@@ -36,7 +45,7 @@ export function toComparisonForm(
   }
   if (contract !== "inline" && contract !== "title")
     return stableSerialize(parsed)
-  if (contract === "title") return flattenTitleDoc(parsed)
+  if (contract === "title") return flattenTitleDoc(parsed, headingDefaultLevel)
   return flattenDoc(parsed)
 }
 
@@ -71,8 +80,7 @@ export function toDescriptorComparisonForm(
   }
   if (def.kind === "richText") {
     if (typeof value !== "string") return value
-    const { contract } = resolveFieldContract(def.config)
-    return toComparisonForm(contract, value, address)
+    return toComparisonForm(resolveFieldContract(def.config), value, address)
   }
   if (typeof value === "string" && transitionForField(address)) {
     return toComparisonForm("inline", value, address)
@@ -97,14 +105,15 @@ function flattenDoc(doc: Record<string, unknown>): string {
 }
 
 /**
- * A title is one line, so a stored break, a block boundary and a newline all
- * compare as one space. Nothing is trimmed: a change at an edge still shows.
+ * A stored break, a block boundary and a newline all compare as one line break,
+ * which is not a space. Nothing is trimmed: a change at an edge still shows.
+ * The level counts; a title without one compares as its start level.
  */
-function flattenTitleDoc(doc: Record<string, unknown>): string {
+function flattenTitleDoc(
+  doc: Record<string, unknown>,
+  startLevel: HeadingLevel
+): string {
   const nodes = Array.isArray(doc.content) ? doc.content : []
-  const title = nodes[0]
-  const h1 = nodes.length === 1 && isRecord(title) &&
-    title.type === "heading" && isRecord(title.attrs) && title.attrs.level === 1
   const inline: Record<string, unknown>[] = []
   const push = (node: Record<string, unknown>) => {
     const prev = inline[inline.length - 1]
@@ -118,15 +127,18 @@ function flattenTitleDoc(doc: Record<string, unknown>): string {
       inline[inline.length - 1] = { ...prev, text: prev.text + node.text }
     else inline.push(node)
   }
-  const space = { type: "text", text: " " }
+  const lineBreak = { type: "hardBreak" }
   nodes.forEach((topNode, index) => {
-    if (index > 0) push(space)
+    if (index > 0) push(lineBreak)
     if (!isRecord(topNode) || !Array.isArray(topNode.content)) return
     for (const node of topNode.content) {
       if (!isRecord(node)) continue
-      if (node.type === "hardBreak") push(space)
+      if (node.type === "hardBreak") push(lineBreak)
       else if (node.type === "text" && typeof node.text === "string")
-        push({ ...node, text: node.text.replace(/\r\n|\r|\n/g, " ") })
+        node.text.split(/\r\n|\r|\n/).forEach((text, at) => {
+          if (at > 0) push(lineBreak)
+          if (text) push({ ...node, text })
+        })
       else push(node)
     }
   })
@@ -134,23 +146,27 @@ function flattenTitleDoc(doc: Record<string, unknown>): string {
     type: "doc",
     content: [
       {
-        ...(h1 ? { type: "heading", attrs: { level: 1 } } : { type: "paragraph" }),
+        type: "heading",
+        attrs: { level: savedTitleLevel(nodes, startLevel) },
         ...(inline.length ? { content: inline } : {}),
       },
     ],
   })
 }
 
-function plainTextDoc(value: string): string {
-  return flattenTitleDoc({
-    type: "doc",
-    content: [
-      {
-        type: "paragraph",
-        ...(value ? { content: [{ type: "text", text: value }] } : {}),
-      },
-    ],
-  })
+function plainTextDoc(value: string, startLevel: HeadingLevel): string {
+  return flattenTitleDoc(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          ...(value ? { content: [{ type: "text", text: value }] } : {}),
+        },
+      ],
+    },
+    startLevel
+  )
 }
 
 function stableSerialize(value: unknown): string {

@@ -405,6 +405,7 @@ function TranslatePanel({
                 renderReview={(reviewed, dismiss) => (
                   <TranslationReview
                     key={reviewed.jobId}
+                    pageType={shared.page.pageType}
                     job={reviewed}
                     dismiss={dismiss}
                     hasUnsavedTarget={shared.hasUnsavedTranslationTarget}

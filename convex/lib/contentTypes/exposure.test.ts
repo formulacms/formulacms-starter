@@ -77,7 +77,7 @@ type ExposureExpectation = {
 
 const expectations: Record<string, ExposureExpectation> = {
   page: {
-    publicKeys: ["heading", "title", "metaTitle", "metaDescription"],
+    publicKeys: ["title", "metaTitle", "metaDescription"],
     adminOnlyKeys: [],
   },
 }

@@ -2,6 +2,9 @@
 // real BlockBuilder -> BlockEditor -> GroupFields -> FieldWriteButton chain with
 // a stateful parent (blocks in useState, like the page editor). The answer
 // arrives after the owner typed in a sibling field of the same block.
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { useLayoutEffect, useState } from "react"
 import type { Editor } from "@tiptap/core"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -25,10 +28,11 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }))
 
+const noData: never[] = []
 const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(() => []),
-  useQuery_experimental: vi.fn(({ query }) => ({ status: "success", data: getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? catalogData : [] })),
+  useQuery_experimental: vi.fn(({ query }) => ({ status: "success", data: getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? catalogData : noData })),
 }))
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => mocks.confirm,
@@ -53,8 +57,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-// Pick an installed block type by shape, never by name, so the file holds no
-// block-type literal and still runs on every starter block profile.
+// Pick the fields of the test block by shape.
 type Pick = { type: (typeof INSTALLED_BLOCK_TYPES)[number]; plain: string; write: string; rich?: string }
 function primaryFields(type: string): [string, Primitive][] {
   const def = readBlockDefinition(type)
@@ -71,7 +74,7 @@ function isPlainText(type: string, key: string, def: Primitive) {
   )
 }
 function pickBlock(): Pick | undefined {
-  for (const type of INSTALLED_BLOCK_TYPES) {
+  for (const type of [bannerType] as const) {
     const fields = primaryFields(type)
     const plain = fields.find(([key, def]) => isPlainText(type, key, def))
     if (!plain) continue

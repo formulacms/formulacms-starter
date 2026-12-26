@@ -102,7 +102,11 @@ const AXIS_STYLE_PROP: Record<string, string> = {
   gap: "gap",
   "gap-x": "columnGap",
   "gap-y": "rowGap",
+  text: "fontSize",
+  leading: "lineHeight",
 }
+/** The unit of the saved class: spacing in rem, a font size in px, a line height none. */
+const AXIS_UNIT: Record<string, string> = { text: "px", leading: "" }
 
 /** Every optimistic inline style this layer has applied (element → CSS props),
  *  so the batch reconcile can clear the previous batch before applying the next
@@ -130,7 +134,7 @@ function setAxisStyle(
 ): boolean {
   const cssProp = axisCssProp(axis)
   if (!cssProp) return false
-  el.style.setProperty(cssProp, `${valueRem}rem`)
+  el.style.setProperty(cssProp, `${valueRem}${AXIS_UNIT[axis] ?? "rem"}`)
   const props = appliedStyles.get(el) ?? new Set<string>()
   props.add(cssProp)
   appliedStyles.set(el, props)
@@ -208,10 +212,20 @@ export function BlockTargetLayer({
       )
     }
 
+    // A tag drawn once per list row has one loc and many elements. The path of
+    // such an element carries its place, so the same one is found again after an
+    // edit, an undo or a new document.
+    function locPath(el: HTMLElement, loc: string) {
+      const repeated = elementsForLoc(loc)
+      return repeated.length > 1 ? `${loc}#${repeated.indexOf(el)}` : loc
+    }
+
     // These selectable parts are structural, not flattened content leaves.
     function structuralPath(target: TweakTargetMetadata, el?: HTMLElement) {
-      if (target.tag === "PageHeading") return "page.heading"
-      if (target.tag === "Buttons") return el?.dataset.tweakPath ?? "items"
+      if (target.tag === "Buttons") {
+        const own = el ? locPath(el, target.loc) : target.loc
+        return el?.dataset.tweakPath ?? (own === target.loc ? "items" : own)
+      }
       return null
     }
     function structuralParts() {
@@ -224,7 +238,7 @@ export function BlockTargetLayer({
       )
     }
     function knownPath(path: string) {
-      return entryFor(path) || targetFor(path) ||
+      return entryFor(path) || targetFor(path.split("#")[0]) ||
         latest.current.targets.some((target) => structuralPath(target) === path) ||
         structuralParts().some((part) => part.path === path)
     }
@@ -234,7 +248,9 @@ export function BlockTargetLayer({
       const loc = el?.dataset.tweakLoc
       const target = loc ? targetFor(loc) : undefined
       if (!el || !loc || !target) return null
-      const stamped = hit?.closest<HTMLElement>(
+      // A click beside the words of a button is still a click on its label.
+      const label = target.tag === "Button" ? el.querySelector<HTMLElement>("[data-sim-field]") : null
+      const stamped = label ?? hit?.closest<HTMLElement>(
         "[data-tweak-path],[data-sim-field]"
       )
       const path = stamped?.dataset.tweakPath ?? stamped?.dataset.simField
@@ -249,18 +265,10 @@ export function BlockTargetLayer({
           label: "Buttons",
           text: "",
         }
-      if (target.tag === "PageHeading")
-        return {
-          el,
-          target,
-          path: structuralPath(target, el)!,
-          label: "Page heading",
-          text: content?.text ?? "",
-        }
       if (!content?.fieldLabel) return {
         el,
         target,
-        path: loc,
+        path: locPath(el, loc),
         label: locElement(el.parentElement) ? "Container" : "Block",
         text: "",
       }
@@ -271,6 +279,20 @@ export function BlockTargetLayer({
         label: content.fieldLabel,
         text: content.text,
       }
+    }
+
+    // Font size and line height count on the element that carries the words: a
+    // title, a short text, a label. A box would change other parts, and a basic
+    // or full text is drawn in `.prose`, which sets its own sizes.
+    function hasOwnText(el: HTMLElement, tag: string, path: string) {
+      if (tag === "Buttons") return false
+      const own = canonicalPath(path)
+      const holdsOthers = [...el.querySelectorAll<HTMLElement>("[data-tweak-loc],[data-tweak-path],[data-sim-field]")]
+        .some(({ dataset }) => dataset.tweakLoc || canonicalPath(dataset.tweakPath ?? dataset.simField ?? "") !== own)
+      if (holdsOthers) return false
+      const contract = currentSimBridge(window)?.fields.find((field) => canonicalPath(field.path) === own)?.contract
+      if (contract) return contract !== "basic" && contract !== "full"
+      return [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
     }
 
     function postLocTarget(
@@ -304,8 +326,8 @@ export function BlockTargetLayer({
         className,
         classAnchor: classAnchorVerdict(className),
         role: elementRole(resolved.el),
-        parentLoc:
-          resolveLoc(resolved.el.parentElement)?.target.loc ?? null,
+        ownText: hasOwnText(resolved.el, resolved.target.tag, resolved.path),
+        parentLoc: resolveLoc(resolved.el.parentElement)?.path ?? null,
         gapAxes: gapAxesForElement(resolved.el, resolved.target, targetFor),
         ...resolved.target,
         headingLevel: /^h[1-6]$/.test(resolved.el.localName)
@@ -315,10 +337,11 @@ export function BlockTargetLayer({
     }
 
     function resolvePath(path: string) {
-      const target = targetFor(path)
-      if (target) {
-        const matches = elementsForLoc(path)
-        return matches.length === 1 ? resolveLoc(matches[0]) : null
+      const [loc, place] = path.split("#")
+      if (targetFor(loc)) {
+        const part = resolveLoc(elementsForLoc(loc)[Number(place ?? 0)] ?? null)
+        // Rows can come and go: answer with the path that was asked for.
+        return part?.path.startsWith(loc) ? { ...part, path } : part
       }
       const structural = structuralParts().filter(
         (part) => canonicalPath(part.path) === canonicalPath(path)
@@ -443,11 +466,19 @@ export function BlockTargetLayer({
       // installed pre-hydration in the bare route; this covers the hydrated case
       // and stops the block's own click handlers from firing on a pick.
       if (document.documentElement.dataset.simMode === "preview") return
-      if (
-        event.target instanceof Element &&
-        event.target.closest("[data-preview-inline-editor]")
-      )
-        return
+      if (event.target instanceof Element) {
+        const summary = event.target.closest("summary")
+        // Space writes a space in a text inside a `summary`, and on release the
+        // browser also clicks the summary (detail 0). Neither that click nor
+        // one that places the caret opens or closes the part.
+        if (
+          event.target.closest("[data-preview-inline-editor]") ||
+          (event.detail === 0 && summary?.querySelector("[data-preview-inline-editor]"))
+        ) {
+          if (summary) event.preventDefault()
+          return
+        }
+      }
       event.preventDefault()
       if (!(
         event.target instanceof Element &&
@@ -662,6 +693,9 @@ export function BlockTargetLayer({
     document.addEventListener("keydown", onKey)
     window.addEventListener("message", onMessage)
     window.addEventListener("resize", refreshSelection)
+    // A part with a transition (a button) has its new size only at the end of it.
+    document.addEventListener("transitionend", refreshSelection)
+    document.addEventListener("transitioncancel", refreshSelection)
     // Announce that targeting is live (listeners attached, `pathMap` built) so
     // the parent can (re)apply the pending batch onto this fresh document and
     // re-measure the selection. Fires on every mount — first load, Fast Refresh,
@@ -680,6 +714,8 @@ export function BlockTargetLayer({
       document.removeEventListener("keydown", onKey)
       window.removeEventListener("message", onMessage)
       window.removeEventListener("resize", refreshSelection)
+      document.removeEventListener("transitionend", refreshSelection)
+      document.removeEventListener("transitioncancel", refreshSelection)
     }
   }, [])
   useEffect(() => {

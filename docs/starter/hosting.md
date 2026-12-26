@@ -156,7 +156,7 @@ The pages and media you made on your computer stay there. The hosted site starts
 
 ## Later
 
-- New code: run `pnpm deploy:backend`, then `vercel deploy --prod`, in that order. If the new code narrows the schema of a table that already holds data, read [`docs/starter/staged-schema-changes.md`](staged-schema-changes.md) first.
+- New code: commit it, then run `pnpm site:push`. Do not edit the live site while it runs. See [`docs/starter/push.md`](push.md). If the new code narrows the schema of a table that already holds data, read [`docs/starter/staged-schema-changes.md`](staged-schema-changes.md) first.
 - Email and AI values on the hosted site: use the README commands with `--prod`, for example `pbpaste | pnpm exec convex env set EMAIL_SMTP_PASSWORD --prod` or `pbpaste | pnpm exec convex env set RESEND_API_KEY --prod`.
 - Your own domain: add it to the project in Vercel. Then repeat steps 8 to 10 with the new address, and run `vercel deploy --prod` again.
 - Locked out of the hosted site: run `pnpm owner:recover --prod`. It prints a one-time link to your site address that works once and expires after 15 minutes. See "Owner recovery" in [`docs/starter/operations.md`](operations.md#owner-recovery).

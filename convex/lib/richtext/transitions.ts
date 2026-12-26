@@ -89,7 +89,7 @@ export function convertTransitionTitle(
   })
   if (readTransitionField(address, value).kind === "title")
     return toFieldShape(contract, value)
-  // A title is one line: toFieldShape turns each newline into one space.
+  // toFieldShape makes each newline a line break of the title.
   const content = value ? [{ type: "text", text: value }] : []
   return toFieldShape(
     contract,
@@ -105,11 +105,16 @@ function titlePlainProjection(value: string): string {
     return value
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.content)) return value
-  const nodes = parsed.content.map((node) => {
-    if (!isRecord(node)) return ""
-    return inlinePlainText(node.content)
-  })
-  return nodes.join("\n\n")
+  const text = parsed.content
+    .map((node) => (isRecord(node) ? inlinePlainText(node.content) : ""))
+    .join("\n")
+  // A line break is one space in plain text, with no other space beside it.
+  const lines = text.split("\n")
+  return lines
+    .map((line, at) => (at > 0 ? line.trimStart() : line))
+    .map((line, at) => (at < lines.length - 1 ? line.trimEnd() : line))
+    .filter(Boolean)
+    .join(" ")
 }
 
 function inlinePlainText(value: unknown): string {

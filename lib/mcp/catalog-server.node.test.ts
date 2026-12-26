@@ -2,6 +2,8 @@ import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { afterEach, describe, expect, it } from "vitest"
+import { catalogAssets } from "@/lib/catalog/assets"
+import { blockProfile } from "@/test-utils/block-profile"
 
 const serverScript = fileURLToPath(
   new URL("../../scripts/mcp-catalog-server.ts", import.meta.url)
@@ -14,7 +16,7 @@ describe("formulacms catalog MCP stdio boundary", () => {
     await client?.close()
   })
 
-  it("negotiates MCP and exposes readable resources and read-only tools", async () => {
+  async function connect() {
     client = new Client({ name: "formulacms-catalog-test", version: "0.1.0" })
     await client.connect(
       new StdioClientTransport({
@@ -24,10 +26,15 @@ describe("formulacms catalog MCP stdio boundary", () => {
         stderr: "pipe",
       })
     )
+    return client
+  }
 
+  it("negotiates MCP and exposes readable resources and read-only tools", async () => {
+    client = await connect()
     const { resources } = await client.listResources()
     expect(resources.map(({ uri }) => uri)).toContain("formulacms://catalog")
-    expect(resources).toHaveLength(2)
+    // The index and one entry for each block that the catalog still has.
+    expect(resources).toHaveLength(1 + catalogAssets.length)
     expect(resources.every(({ uri }) => uri.startsWith("formulacms://"))).toBe(
       true
     )
@@ -43,10 +50,7 @@ describe("formulacms catalog MCP stdio boundary", () => {
     // The old URIs still read, unlisted, with the same JSON.
     const text = async (uri: string) =>
       (await client!.readResource({ uri })).contents[0]
-    const assetUri = resources.find(({ uri }) =>
-      uri.startsWith("formulacms://catalog/")
-    )!.uri
-    for (const uri of ["formulacms://catalog", assetUri]) {
+    for (const { uri } of resources) {
       const current = await text(uri)
       expect(current).toHaveProperty("text")
       expect(
@@ -72,7 +76,14 @@ describe("formulacms catalog MCP stdio boundary", () => {
       )
     ).toBe(true)
 
-    const searchResult = await client.callTool({
+    const missingResult = await client.callTool({
+      name: "get_catalog_asset",
+      arguments: { id: "block:not-real" },
+    })
+    expect(missingResult.isError).toBe(true)
+  })
+  it("finds the contact form by its purpose", blockProfile(["contact-form"]), async () => {
+    const searchResult = await (await connect()).callTool({
       name: "search_catalog",
       arguments: { query: "lead capture" },
     })
@@ -81,11 +92,5 @@ describe("formulacms catalog MCP stdio boundary", () => {
       count: 1,
       items: [{ id: "block:contact-form" }],
     })
-
-    const missingResult = await client.callTool({
-      name: "get_catalog_asset",
-      arguments: { id: "block:not-real" },
-    })
-    expect(missingResult.isError).toBe(true)
   })
 })

@@ -515,7 +515,7 @@
     "searchPlaceholder": "Search pages, actions, settings...",
     "searchLabel": "Search commands",
     "emptyTitle": "No commands found",
-    "emptyDescription": "Try a page title, admin area, or action name.",
+    "emptyDescription": "Try a page name, admin area, or action name.",
     "open": "Open command palette",
     "untitled": "Untitled",
     "sections": {
@@ -791,8 +791,12 @@
         "linkedin": "LinkedIn",
         "linkedinPlaceholder": "https://linkedin.com/…"
       },
+      "aboutSite": {
+        "heading": "What AI knows about your site",
+        "label": "About your site",
+        "description": "What you offer, for whom, and facts AI may use: services, prices, opening hours, team."
+      },
       "brandVoice": {
-        "heading": "AI brand voice",
         "description": "Short tone and style guide the AI assistants follow when they write. Optional.",
         "label": "Brand voice",
         "placeholder": "e.g. Warm and direct. Occasionally playful. Avoid jargon and superlatives."
@@ -2215,7 +2219,7 @@
       "unavailable": "unavailable",
       "unavailablePage": "Page unavailable",
       "unavailableWarning": "You do not have permission to inspect this linked page. Pick another page or choose None.",
-      "searchPlaceholder": "Search pages by title or address…",
+      "searchPlaceholder": "Search pages by name or address…",
       "searchLabel": "Search pages",
       "loadingPages": "Loading pages…",
       "noPages": "No pages found for {locale}.",
@@ -2381,6 +2385,7 @@
     "newForm": {
       "validation": {
         "titleRequired": "Give the new page a title.",
+        "nameRequired": "Give the new page a name.",
         "headingRequired": "Give the new page a heading."
       },
       "created": "Page created",
@@ -2390,6 +2395,7 @@
       "createdFromMarkdownInBlock": "Page created from Markdown import in a {block} block",
       "heading": "New {type}",
       "description": "Create a new {type}",
+      "nameLabel": "Page name",
       "titleLabel": "Title",
       "headingLabel": "Heading",
       "titlePlaceholder": "My new page",
@@ -2425,7 +2431,6 @@
         "planning": "Planning…",
         "planAgain": "Try planning again",
         "planFailed": "Planning failed",
-        "pageTitle": "Heading",
         "metaTitle": "Meta title",
         "metaDescription": "Meta description",
         "sections": "Blocks",
@@ -2511,6 +2516,7 @@
         "heading": "Translation into {language}",
         "sourceChanged": "{elided, select, yes {{language}} other {{language}}} was edited after the translation started. This translation follows the earlier text.",
         "targetChanged": "{elided, select, yes {{language}} other {{language}}} was changed after the translation started. Nothing was saved.",
+        "name": "Page name",
         "title": "Title",
         "metaTitle": "Meta title",
         "metaDescription": "Meta description",
@@ -2578,7 +2584,6 @@
       "invalidFile": "Please select a Markdown file (.md or .markdown).",
       "readFailed": "Failed to read file. Please try again.",
       "noContent": "No content to import.",
-      "importedPage": "Imported page",
       "parseFailed": "Could not parse the Markdown. Check its formatting and retry.",
       "importFailed": "Could not save the imported body. Check the Markdown and your connection, then retry; if it is too large, split it into smaller pages.",
       "title": "Import Markdown",
@@ -2587,7 +2592,6 @@
       "fileLabel": "Import Markdown file",
       "pasteLabel": "Or paste Markdown",
       "pastePlaceholder": "# My page\n\nStart pasting content here…",
-      "pageTitle": "Heading",
       "pageTitleHint": "(leave blank to use the first # heading)",
       "titlePlaceholder": "Extracted from first heading…",
       "cancel": "Cancel",
@@ -2599,8 +2603,8 @@
       "pageTab": "Internal link",
       "urlTab": "External link",
       "mediaTab": "Media",
-      "searchPlaceholder": "Search pages by title or slug…",
-      "searchLabel": "Search pages by title or slug",
+      "searchPlaceholder": "Search pages by name or address…",
+      "searchLabel": "Search pages by name or address",
       "noPages": "No pages match.",
       "urlPlaceholder": "https://example.com or /path",
       "urlLabel": "Enter URL",
@@ -2626,6 +2630,8 @@
       "labelPlaceholder": "Label",
       "label": "Button label",
       "variant": "Button {index} variant",
+      "moveUp": "Move button {index} up",
+      "moveDown": "Move button {index} down",
       "remove": "Remove button",
       "linkType": "Button {index} link type",
       "internalPage": "Button {index} internal page",
@@ -2791,6 +2797,7 @@
       "description": "Review the saved Working Draft before publishing.",
       "suggestions": {
         "addTitle": "Add title",
+        "addName": "Add page name",
         "addContent": "Add content",
         "reviewContent": "Review content",
         "reviewSeo": "Review SEO",
@@ -2811,6 +2818,9 @@
       "acknowledged": "Warnings acknowledged",
       "items": {
         "missingDefaultTitle": "Add a title for the default locale ({locale}) before publishing.",
+        "missingDefaultName": "Add a name for the default locale ({locale}) before publishing.",
+        "missingTitle": "Give it a title before publishing.",
+        "missingName": "Give it a name before publishing.",
         "missingDefaultContent": "Add at least one content block for {locale} before publishing.",
         "missingSeoDescription": "Add an SEO description for {locale} before publishing.",
         "missingTranslation": "Add {locale} content before publishing to every enabled locale.",
@@ -2837,7 +2847,6 @@
         "field": "field",
         "untitled": "Untitled",
         "locale": "the selected language",
-        "openerNotFirst": "The opening section is out of order.",
         "h1Missing": "{locale} has no H1. Choose H1 for one heading in the text toolbar.",
         "h1Multiple": "{locale} has {count} H1 headings. Keep H1 on one heading.",
         "missingHeading": "Add a heading for {locale} before publishing.",
@@ -2846,7 +2855,9 @@
         "sampleLink": "{scope}{blockType} still links to a sample address (such as example.com). Replace it with your own link.",
         "sampleLinkResolved": "{label} still links to a sample address (such as example.com). Replace it with your own link.",
         "missingAddress": "Add a URL identifier in Settings.",
-        "placeholderImage": "{label}: still the grey placeholder image."
+        "placeholderImage": "{label}: still the grey placeholder image.",
+        "placeholderIcon": "{label}: missing icon.",
+        "missingLinkAddress": "{label}: missing link address."
       },
       "goToField": "Go to field",
       "blockedReason": "Can’t publish: {reason}{count, plural, =0 {} one { and # more} other { and # more}}."
@@ -2867,12 +2878,11 @@
       "sameEverywhere": "Same in every language.",
       "noIndex": "Hide from search engines (<code>noindex</code>)",
       "noFollow": "Don't follow links on this page (<code>nofollow</code>)",
-      "metaTitlePlaceholder": "Uses the heading"
+      "metaTitlePlaceholder": "Uses the heading",
+      "metaTitlePlaceholderName": "Uses the page name"
     },
     "settings": {
       "heading": "Page settings",
-      "title": "Heading",
-      "titlePlaceholder": "Heading",
       "slug": "URL identifier",
       "url": "URL",
       "notPublished": "(not published)",
@@ -2884,7 +2894,6 @@
       "updated": "Updated: {date}",
       "moveToTrash": "Move to trash",
       "archive": "Archive page",
-      "plainTitle": "Title",
       "plainTitlePlaceholder": "Page title"
     },
     "blocksPanel": {
@@ -2979,9 +2988,6 @@
     "blockBuilder": {
       "drag": "Drag section",
       "formModuleOff": "Form module is off",
-      "openerDuplicate": "This page already has an opening section.",
-      "openerPinned": "The opening section must stay first.",
-      "openerUnsupported": "This content has no page Heading.",
       "starterFailed": "Starter failed",
       "removeUnavailable": "This block couldn't be removed. Review it before trying again.",
       "thisLocale": "this locale",
@@ -3149,6 +3155,8 @@
       "list": {
         "add": "Add item",
         "empty": "No items yet.",
+        "moveUp": "Move {label} {index} up",
+        "moveDown": "Move {label} {index} down",
         "remove": "Remove {label} {index}"
       }
     },
@@ -3164,7 +3172,6 @@
         "redo": "Redo",
         "paragraph": "Paragraph",
         "paragraphStyle": "Paragraph style",
-        "h1": "H1",
         "withShortcut": "{action} ({shortcut})",
         "bold": "Bold",
         "italic": "Italic",
@@ -3349,6 +3356,7 @@
         "discard": "Discard",
         "locale": "Locale {locale}",
         "titleDiffers": "title differs",
+        "nameDiffers": "name differs",
         "blockCount": "{count, plural, one {# recovered block} other {# recovered blocks}}"
       },
       "conflict": {
@@ -3475,7 +3483,8 @@
       },
       "homePage": "Home page",
       "noAddress": "No address yet",
-      "plainPageTitle": "Page title"
+      "plainPageTitle": "Page title",
+      "pageName": "Page name"
     },
     "pageSave": {
       "publication": {
@@ -3508,6 +3517,7 @@
       "finishTextInput": "Finish the current text input before saving.",
       "titleRequired": "Give the page a heading before publishing.",
       "plainTitleRequired": "Give it a title before publishing.",
+      "nameRequired": "Give it a name before publishing.",
       "slugRequired": "Give the page an address before saving.",
       "resolveRecovery": "Restore or discard the recovered draft to continue.",
       "homeArchiveRefused": "The home page stays published. It can’t be unpublished, archived or moved to trash."
@@ -3521,7 +3531,7 @@
       "missingWarning": "The linked page no longer exists. Pick another page or choose None.",
       "noPages": "No pages found.",
       "searchLabel": "Search pages",
-      "searchPlaceholder": "Search pages by title or address…",
+      "searchPlaceholder": "Search pages by name or address…",
       "selectPagePlaceholder": "Select a page…",
       "selectedPage": "Selected page",
       "unavailable": "unavailable",
@@ -3545,6 +3555,7 @@
     "nameUnverified": "Could not check whether “{name}” was used before. Check your connection and sign-in, then try again.",
     "corners": {
       "title": "Rounded corners",
+      "site": "Use the site's corner",
       "all": "All corners linked",
       "none": "Unlinked corners",
       "rounded-tl": "Top left corner",
@@ -3552,23 +3563,28 @@
       "rounded-bl": "Bottom left corner",
       "rounded-br": "Bottom right corner"
     },
+    "colours": {
+      "block": "Block colours",
+      "part": "Colours",
+      "color": "Text",
+      "background-color": "Background",
+      "border-color": "Border",
+      "hover:background-color": "Background, hover"
+    },
+    "typography": {
+      "text": "Font size",
+      "leading": "Line height"
+    },
     "admission": {
       "unnamed-list": "This list has no field name. Move it into a named list field in the block.",
       "heading-tag": "This field sets the heading tag directly. Use a rich text heading instead.",
       "title-role": "This title has no valid role. Mark it as a block title or a list item title.",
-      "opener-title": "This opening block has its own title. Use the page heading instead.",
-      "parent-missing": "This text needs a parent title. Choose a title field in this block.",
-      "parent-page": "Only body text in an opening block can use the page heading as its parent. Choose a title in this block.",
+      "title-level": "This title has no valid start level. Choose a level from 1 to 6.",
       "outline-parent": "The parent title is missing. Choose an existing title.",
       "outline-item": "This title refers outside its list item. Choose a parent title in the same item.",
       "outline-cycle": "These titles refer back to each other. Change one parent title to break the loop.",
-      "outline-overflow": "The headings go too deep. Move a nested heading up a level.",
-      "parent-invalid": "This text needs a parent title. Choose a title field in this block.",
+      "parent-invalid": "The parent of this title is not valid. Choose a title field in this block.",
       "rename": "Fix the block before renaming it."
-    },
-    "headingWarnings": {
-      "count": "Use exactly one heading 1 on the page.",
-      "order": "The headings skip a level. Use consecutive levels when adding subheadings."
     },
     "selectedTextTooLong": "The selected text is too long. Select less text.",
     "write": {
@@ -3636,7 +3652,7 @@
         "empty": "Enter a block name.",
         "nameRefusal": "{field}",
         "taken": "This name is already used. Choose another name.",
-        "invalid": "Choose a different name of up to 80 characters. Start each word with a letter and use English letters, digits, spaces or hyphens.",
+        "invalid": "Choose a different name of up to 61 characters. Start each word with a letter and use English letters, digits, spaces or hyphens.",
         "source": "The block “{type}” cannot be duplicated.",
         "presentation": "The presentation of “{type}” cannot be copied.",
         "stale": "This block changed. Reload it before duplicating.",
@@ -3679,7 +3695,21 @@
       "deleteBlocked": {
         "system": "Built-in blocks can never be deleted. You can archive this one instead.",
         "referenced": "It is still used in a draft, a published version, a page in Trash or an AI suggestion. Remove each use shown on the block page, then try again.",
-        "incomplete": "The check of where this Block Type is used could not finish. Nothing was deleted."
+        "incomplete": "The check of where this Block Type is used could not finish. Nothing was deleted.",
+        "inFile": "This block was not deleted. This file still uses it: {file}. Remove it from that file, then try again.",
+        "inFiles": "This block was not deleted. This file still uses it: {file}. {others, plural, one {# other file uses} other {# other files use}} it too. Remove it from these files, then try again.",
+        "otherError": "This block was not deleted. The site's code has another error. Fix that error, then try again.",
+        "earlier": "This block was not deleted. Restart FormulaCMS, then try again.",
+        "unknown": "We could not confirm the deletion. Restart FormulaCMS, then check the block list."
+      },
+      "deleteDialog": {
+        "deleting": "Deleting {label}",
+        "checking": "Checking lifecycle and cleaning up local files…",
+        "wait": "This may take a minute. Please don't close this tab.",
+        "deleted": "Deleted {label}",
+        "redirecting": "Redirecting to block catalog...",
+        "cannotDelete": "Can't delete {label}",
+        "archiveFirst": "Archive it from the Block catalog, then retry."
       },
       "unavailable": "Unavailable right now — this Block Type's details could not be loaded.",
       "renameHint": "Changes the name editors see. Pages and their content stay exactly as they are.",
@@ -3694,7 +3724,7 @@
       "unavailableTitle": "Block Type status could not be loaded",
       "unavailableDescription": "Archive and usage details could not be loaded. Changes to this Block Type are unavailable until the connection recovers.",
       "pages": "Pages",
-      "liveUses": "Uses in drafts and published versions",
+      "liveUses": "Uses",
       "trashPages": "Pages in Trash",
       "usage": "Usage",
       "uses": "{count, plural, one {# use} other {# uses}}",
@@ -3705,7 +3735,8 @@
         "beingErased": "Being erased",
         "languageOff": "Language switched off ({locale}): switch it on to edit",
         "aiJobRunning": "AI job running",
-        "aiSuggestion": "AI suggestion waiting for review"
+        "aiSuggestion": "AI suggestion waiting for review",
+        "aiSectionOpen": "Section that a stopped AI job still has to write"
       },
       "usageCheckIncomplete": "The check of where this Block Type is used could not finish, so it can't be deleted right now.",
       "usageCheckUnfinished": "The check of where this Block Type is used could not finish.",
@@ -3806,9 +3837,21 @@
         "operatorNotePlaceholder": "Intent, repeatable rows, or known non-fields."
       },
       "prompt": {
-        "description": "Describe a block to prototype. The accepted spec is scaffolded into the local workspace.",
         "label": "Prompt",
-        "placeholder": "Create a FAQ block with question and answer rows."
+        "placeholder": "Create a FAQ block with question and answer rows.",
+        "similar": "AI will apply your theme and styles. For an exact copy, use From code.",
+        "aboutFilled": "AI also uses what you wrote about your site. <link>Edit</link>",
+        "aboutEmpty": "Help AI get to know your site better. <link>Add</link>",
+        "designOnly": "AI creates the design only. Scripts are not supported yet.",
+        "refused": {
+          "notBlock": "Describe a block, for example a hero with a title, a text and a button.",
+          "onlyLink": "Describe the block in words. A link or a command is not enough.",
+          "changeBlock": "AI uses your site's styles and theme. To change a block, use the Block editor.",
+          "siteHeaderFooter": "This is a site header or footer, not a block.",
+          "severalBlocks": "Please describe one block at a time.",
+          "form": "Forms can't be created yet.",
+          "notCreated": "This block can't be created. Change the description and try again."
+        }
       },
       "snapshot": {
         "description": "Paste or upload the block design snapshot and add optional intent. The original stays local and a compact reference is saved with the block.",
@@ -3827,6 +3870,14 @@
         "edit": "Edit code",
         "markupLabel": "Code",
         "name": "Block name",
+        "styles": {
+          "import": "Import block styles",
+          "site": "Use site styles"
+        },
+        "chooseStyles": "Choose the styles first.",
+        "kept": "Kept from the pasted code",
+        "checkText": "Check if this text is easy to read: “{text}”",
+        "darkVersion": "Create a dark version",
         "preview": "Preview",
         "cancel": "Cancel",
         "warnings": "Warnings",
@@ -3852,12 +3903,43 @@
         "descriptorExists": "Descriptor already exists: {path}",
         "rendererExists": "Renderer already exists: {path}",
         "styleExists": "Style file already exists: {path}",
-        "titleLineBreaks": "Titles use one line. Line breaks in this heading will be lost.",
         "nestedList": "From code can't convert nested lists.",
         "mixedList": "From code can't convert a list whose items have different structures. Split it into separate lists.",
         "dynamicClass": "A CSS class depends on a value in the code and could not be copied.",
         "outOfFlow": "The outer element of this section is fixed or absolute, so the block would have no height. Remove that position and paste again.",
-        "mostlyForm": "This section is mostly a form. From code cannot make forms yet.",
+        "siteHeaderOrFooter": "This is a site header or footer, not a block. Paste or describe one page section.",
+        "onlyTable": "Tables can't be copied yet.",
+        "mostlyForm": "Forms can't be copied yet.",
+        "severalBlocks": "Please paste one block at a time.",
+        "noTailwind": "This section can't be copied. Use Snapshot instead.",
+        "noAnswer": "AI did not answer. Try again.",
+        "expired": "This preview has expired. Press Preview to create it again.",
+        "notCopied": {
+          "title": "Not copied",
+          "form": "Form",
+          "table": "Table",
+          "video": "Video",
+          "audio": "Audio",
+          "map": "Map",
+          "embedded-page": "Embedded page",
+          "colour": "Colour",
+          "font": "Font",
+          "style": "Style",
+          "row-difference": "Differences between list items",
+          "link-in-sentence": "Link on a title",
+          "whole-card-link": "Link around a card",
+          "hidden-part": "Hidden part",
+          "script-button": "Button",
+          "script-reveal": "Part shown by a script",
+          "title-format": "Line break or style in a title",
+          "text-format": "Style of some words",
+          "named": {
+            "colour": "Colour “{value}”",
+            "font": "Font “{value}”",
+            "style": "Style “{value}”",
+            "script-button": "Button “{value}”"
+          }
+        },
         "formField": "This section has a form field. From code cannot make forms yet.",
         "tooLargeToPublish": "This section has too much text for one page: a page that contains it could never be published. Paste a smaller section.",
         "summaryForm": "The form in this section was left out. Blocks made from code cannot contain forms.",
@@ -3891,7 +3973,6 @@
       "validation": {
         "chooseImage": "Choose an image file.",
         "smallerScreenshot": "Use a smaller screenshot ({size} max).",
-        "describeFirst": "Describe the block first.",
         "addSnapshotFirst": "Add a snapshot image first."
       },
       "errors": {
@@ -3961,8 +4042,7 @@
       "continuation": {
         "pageImageAndMarkup": "The full-page image and page markup were removed. Add a section-only image before visual matching.",
         "pageImage": "The full-page image was removed. Add a section-only image before visual matching.",
-        "pageMarkup": "The page markup was removed. Generate a proposal for this section when the brief is right.",
-        "ready": "Section ready. Generate its proposal when the brief is right."
+        "pageMarkup": "The page markup was removed. Generate a proposal for this section when the brief is right."
       }
     }
   },
@@ -4023,6 +4103,7 @@
     "pilotPageLimit": "This site has reached its limit of 499 pages and other content, including what is archived or in the trash. Permanently delete unused content from Trash, then try again. (PILOT_PAGE_LIMIT)",
     "revalidationUnconfigured": "Add the site address and matching private code, then select Retry now.",
     "siteDescriptionLocaleNotEnabled": "A site description was set for a language that is no longer on. Reload the page and try again.",
+    "siteNameRequired": "Site name is required.",
     "siteUrlInvalid": "Enter only your site's main address, such as https://example.com.",
     "invalidCredentials": "Check your username and password.",
     "invalidPassword": "Check your password.",
@@ -4129,7 +4210,7 @@
     "S1d": "{path} is reserved for formulacms and can’t be a page address. Choose another URL identifier.",
     "S1e": "{path} is reserved for the {languageName} version of the site. Choose another URL identifier.",
     "S1f": "This page wasn’t saved. Its URL identifier is already used.",
-    "S2hint": "The end of this page’s address. Clear it to link it to the title again.",
+    "S2hint": "The end of this page’s address. Clear it to link it to the name again.",
     "S2a": "Page created at {newPath}. {wantedPath} is already used by “{title}”.",
     "S2b": "{wantedPath} is used by “{title}”, so this page uses {newPath}.",
     "S3": "Under “{parent}”, this page’s address would be {path}, which “{title}” already uses. Choose another parent or change the URL identifier.",

@@ -5,6 +5,9 @@ const SHA256_HEX_RE = /^[a-f0-9]{64}$/
 /** Signed with a local API attempt's settlement (`cms/ai:settleLocalAttempt`)
  *  so that proof can never pass as an audit proof, nor an audit proof as it. */
 export const LOCAL_AI_SETTLE_PROOF = "settle-local-attempt"
+/** Signed with the right of one block delete (`cms/blockLibrary:readBlockDeleteState`),
+ *  so that no other proof passes as that right, nor that right as another proof. */
+export const BLOCK_DELETE_PROOF = "delete-block"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 

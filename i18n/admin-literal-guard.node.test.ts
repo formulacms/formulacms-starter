@@ -146,6 +146,33 @@ describe("frozen shipped selector invariants", () => {
       )
     ).toThrow("non-shipped path")
   })
+  test("accepts only the missing renderer of a block the site deleted", () => {
+    const root = mkdtempSync(join(tmpdir(), "r1-deleted-block-"))
+    const write = (path: string, value: unknown) => {
+      mkdirSync(join(root, path, ".."), { recursive: true })
+      writeFileSync(join(root, path), JSON.stringify(value))
+    }
+    const frozen = (...files: string[]) =>
+      write("i18n/admin-literal-allowlist.json", { shippedFiles: files, entries: [] })
+    const [gone, kept, engine] = ["gone-block", "kept-block", "render-helpers"]
+      .map((name) => `components/blocks/${name}.tsx`)
+    try {
+      frozen(gone, kept)
+      write(kept, null)
+      write("lib/blocks/blocks.manifest.json", [{ type: "kept-block" }])
+      // Without the site's own selection nothing may be missing.
+      expect(() => discoverR1ShippedFiles(root)).toThrow(`source is absent: ${gone}`)
+      write("starter.selection.json", { blocks: ["gone-block", "kept-block"] })
+      expect(discoverR1ShippedFiles(root).map((file) => file.shippedPath)).toEqual([kept])
+      frozen(gone, kept, engine)
+      expect(() => discoverR1ShippedFiles(root)).toThrow(`source is absent: ${engine}`)
+      frozen(gone, kept)
+      rmSync(join(root, kept))
+      expect(() => discoverR1ShippedFiles(root)).toThrow(`source is absent: ${kept}`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
   test("uses actual overlay bytes and can discover a standalone app without release tooling", () => {
     const root = mkdtempSync(join(tmpdir(), "r1-standalone-guard-"))
     try {

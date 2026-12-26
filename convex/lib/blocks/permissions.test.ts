@@ -1,8 +1,9 @@
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
-import { blockProfile } from "@/test-utils/block-profile"
+import { asFixtureHero, fixtureAsBlock, fixtureHeroType } from "@/test-utils/fixture-blocks"
 import { convexTestWithAuth as convexTest } from "../../../test-utils/convexAuthFixtures"
-import { beforeAll, describe, expect, test } from "vitest"
+import { beforeAll, describe, expect, test, vi } from "vitest"
 import { validate } from "convex-helpers/validators"
 import { seedCommunityOwner } from "../../../convexTestWithExplicitAdmin"
 import { api } from "../../_generated/api"
@@ -20,6 +21,11 @@ import {
 import { blockDefs, blockValidator } from "./index"
 import { separateBlockOccurrencePresentation } from "./occurrencePresentation"
 
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
+
 const modules = import.meta.glob("../../**/*.ts")
 const owner = {
   subject: "presentation-owner",
@@ -31,15 +37,13 @@ beforeAll(async () => {
 })
 
 function hero(presentationIdV1?: string) {
-  return {
-    ...createSampleBlock("hero"),
-    items: createSampleBlock("hero").items.map((item, index) => ({
-      ...item,
-      itemId: `fixture-row-${index}`,
-    })),
+  const sample = asFixtureHero(createSampleBlock(fixtureHeroType))
+  return fixtureAsBlock({
+    ...sample,
+    items: sample.items.map((item, index) => ({ ...item, itemId: `fixture-row-${index}` })),
     id: "hero-1",
     ...(presentationIdV1 === undefined ? {} : { presentationIdV1 }),
-  }
+  })
 }
 function content(presentationIdV1?: string) {
   return { en: { title: "Page", blocks: [hero(presentationIdV1)] } }
@@ -51,7 +55,7 @@ async function fixture() {
 }
 
 describe("central Block mutation presentation integrity", () => {
-  test("normal owner admits active explicit choices at a source-owned current revision", blockProfile(["hero"]), async () => {
+  test("normal owner admits active explicit choices at a source-owned current revision", async () => {
     const { actor } = await fixture()
     for (const choice of ["default"]) {
       const incoming = content(choice)
@@ -70,7 +74,7 @@ describe("central Block mutation presentation integrity", () => {
 
   test(
     "retired centered choices stay editable but cannot be newly assigned",
-    blockProfile(["hero"]),
+   
     async () => {
       const { actor } = await fixture()
       const existingContent = content("centered")
@@ -99,7 +103,7 @@ describe("central Block mutation presentation integrity", () => {
     }
   )
 
-  test("missing or stale revision refuses before the caller's first write", blockProfile(["hero"]), async () => {
+  test("missing or stale revision refuses before the caller's first write", async () => {
     const { t, actor } = await fixture()
     const incoming = content("centered")
     for (const revision of [undefined, "stale"]) {
@@ -127,7 +131,7 @@ describe("central Block mutation presentation integrity", () => {
     expect(await t.run((ctx) => ctx.db.query("pages").take(2))).toEqual([])
   })
 
-  test("native storage admits string metadata while the central semantic guard refuses malformed strings", blockProfile(["hero"]), async () => {
+  test("native storage admits string metadata while the central semantic guard refuses malformed strings", async () => {
     const { t, actor } = await fixture()
     const malformed = content("default\n")
     const id = await t.run((ctx) =>
@@ -168,11 +172,11 @@ describe("central Block mutation presentation integrity", () => {
     ).rejects.toThrow("invalid-presentation-id")
   })
 
-  test("retained unknown choices stay editable; copying to a new locale requires assignment authority", blockProfile(["hero"]), async () => {
+  test("retained unknown choices stay editable; copying to a new locale requires assignment authority", async () => {
     const { actor } = await fixture()
     const existingContent = content("old-choice")
     const incoming = content("old-choice")
-    incoming.en.blocks[0].primary.eyebrow = "Edited"
+    asFixtureHero(incoming.en.blocks[0]).primary.eyebrow = "Edited"
     await actor.run((ctx) =>
       requireBlockMutationsPermitted(
         ctx,
@@ -205,7 +209,7 @@ describe("central Block mutation presentation integrity", () => {
     ).rejects.toThrow("presentation-missing")
   })
 
-  test("explicit catalog choices never bypass unauthenticated or unrelated-owner access", blockProfile([]), async () => {
+  test("explicit catalog choices never bypass unauthenticated or unrelated-owner access", async () => {
     const { t } = await fixture()
     const incoming = content("centered")
     const options = {
@@ -226,7 +230,7 @@ describe("central Block mutation presentation integrity", () => {
     ).rejects.toThrow("CMS_OWNER_REQUIRED")
   })
 
-  test("the central guard refuses an explicit-to-absent choice change without a revision", blockProfile(["hero"]), async () => {
+  test("the central guard refuses an explicit-to-absent choice change without a revision", async () => {
     const { actor } = await fixture()
     const existingContent = content("centered")
     const incoming = content()
@@ -249,8 +253,8 @@ describe("central Block mutation presentation integrity", () => {
     expect(Object.hasOwn(incoming.en.blocks[0], "presentationIdV1")).toBe(false)
   })
 
-  test("trusted restore preserves historical unknown IDs while Type archival still refuses additions", blockProfile(["hero"]), async () => {
-    const { t, actor } = await fixture()
+  test("trusted restore preserves historical unknown IDs while Type archival still refuses additions", async () => {
+    const { actor } = await fixture()
     const historical = content("old-choice")
     await actor.run((ctx) =>
       requireBlockMutationsPermitted(
@@ -259,16 +263,7 @@ describe("central Block mutation presentation integrity", () => {
         { content: historical, operation: "restore" }
       )
     )
-    await t.run((ctx) =>
-      ctx.db.insert("siteSettings", {
-        siteName: "Presentation test",
-        siteUrl: "",
-        defaultLocale: "en",
-        enabledLocales: ["en"],
-        updatedAt: 1,
-        archivedBlockTypes: ["hero"],
-      })
-    )
+    archiveBlockTypes("fixture-hero")
     for (const operation of ["restore", "edit"]) {
       await expect(
         actor.run((ctx) =>
@@ -282,11 +277,11 @@ describe("central Block mutation presentation integrity", () => {
             }
           )
         )
-      ).rejects.toThrow('Archived Block Type "hero"')
+      ).rejects.toThrow('Archived Block Type "fixture-hero"')
     }
   })
 
-  test("raw authoritative integrity path enforces presentation/profile policy without repeating caller authentication", blockProfile(["hero"]), async () => {
+  test("raw authoritative integrity path enforces presentation/profile policy without repeating caller authentication", async () => {
     const { t } = await fixture()
     const incoming = content("default")
     await t.run((ctx) =>
@@ -326,18 +321,9 @@ describe("central Block mutation presentation integrity", () => {
     ).rejects.toThrow("installed block code is unavailable")
   })
 
-  test("a retained archived Type still permits edits with an active compatible presentation", blockProfile(["hero"]), async () => {
-    const { t, actor } = await fixture()
-    await t.run((ctx) =>
-      ctx.db.insert("siteSettings", {
-        siteName: "Presentation test",
-        siteUrl: "",
-        defaultLocale: "en",
-        enabledLocales: ["en"],
-        updatedAt: 1,
-        archivedBlockTypes: ["hero"],
-      })
-    )
+  test("a retained archived Type still permits edits with an active compatible presentation", async () => {
+    const { actor } = await fixture()
+    archiveBlockTypes("fixture-hero")
     const existingContent = content("centered")
     const incoming = content("default")
     const actions = diffBlockMutations(existingContent, incoming)
@@ -351,17 +337,18 @@ describe("central Block mutation presentation integrity", () => {
     )
   })
 
-  test("registered Page creation keeps legacy behavior and refuses new metadata without a submitted revision", blockProfile(["hero"]), async () => {
+  test("registered Page creation keeps legacy behavior and refuses new metadata without a submitted revision", async () => {
     const { t, actor } = await fixture()
     await actor.mutation(
       api.cms.publication.initializeEmptySnapshotAuthority,
       {}
     )
+    const legacy = content()
     const id = await actor.mutation(api.cms.pages.create, {
       pageType: "page",
       slug: "legacy",
       status: "draft",
-      content: content(),
+      content: legacy,
     })
     const draft = await t.run((ctx) =>
       ctx.db
@@ -371,10 +358,7 @@ describe("central Block mutation presentation integrity", () => {
         )
         .unique()
     )
-    expect(draft?.content).toEqual({
-      ...content().en,
-      heading: expect.any(String),
-    })
+    expect(draft?.content).toEqual(legacy.en)
     await expect(
       actor.mutation(api.cms.pages.create, {
         pageType: "page",
@@ -386,7 +370,7 @@ describe("central Block mutation presentation integrity", () => {
     expect((await t.run((ctx) => ctx.db.query("pages").take(3))).length).toBe(1)
   })
 
-  test("Type bodies retain their native descriptor validator with metadata", blockProfile(["hero"]), async () => {
+  test("Type bodies retain their native descriptor validator with metadata", async () => {
     const { t } = await fixture()
     const incoming = content("default")
     const malformed = { ...incoming.en.blocks[0], primary: { title: 42 } }
@@ -396,7 +380,7 @@ describe("central Block mutation presentation integrity", () => {
       assertBlockMutationIntegrity(
         ctx,
         {
-          add: new Set(["hero"]),
+          add: new Set(["fixture-hero"]),
           edit: new Set(),
           delete: new Set(),
         },
@@ -409,7 +393,7 @@ describe("central Block mutation presentation integrity", () => {
     const separated = separateBlockOccurrencePresentation(malformed)!
     expect(
       validate(
-        blockDefs["hero"].validator,
+        blockDefs[fixtureHeroType].validator,
         separated.descriptorValue
       )
     ).toBe(false)

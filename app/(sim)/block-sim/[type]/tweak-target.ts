@@ -8,6 +8,8 @@ export type TweakTargetMetadata = {
   sourceHash: string
   sourceClassTokens: string[]
   originalSourceClassTokens?: string[]
+  /** Classes behind a condition: they are drawn or not, and never changed. */
+  conditionalClassTokens?: string[]
   editable: boolean
   templateWide: boolean
 }
@@ -19,16 +21,22 @@ export function tweakTargetsForSource(
   const sourceHash = createHash("sha256").update(source).digest("hex")
   const originals = originalSource === source ? null : tweakTargetsForSource(originalSource, file)
   const locations = enumerateTweakLocations(source, file)
+  let host = -1
   return locations.map((entry, index) => {
+    // The button of a `Buttons` tag takes no number of its own: an unsaved edit
+    // kept from before still finds its tag.
+    if (entry.attribute === "className") host += 1
     const literals =
       entry.className.kind === "literal"
         ? [entry.className.literal]
         : entry.className.kind === "cn"
           ? entry.className.literals
           : []
+    const conditional = entry.className.kind === "cn"
+      ? entry.className.conditionalClassValues.flatMap((value) => value.split(/\s+/).filter(Boolean)) : []
     return {
       loc: entry.loc,
-      sourcePath: `jsx.${index}`,
+      sourcePath: `jsx.${host}${entry.attribute === "className" ? "" : ".button"}`,
       tag: entry.tag,
       sourceHash,
       sourceClassTokens: literals.flatMap((literal) =>
@@ -36,6 +44,7 @@ export function tweakTargetsForSource(
       ),
       ...(originals?.length === locations.length && originals[index]?.tag === entry.tag
         ? { originalSourceClassTokens: originals[index].sourceClassTokens } : {}),
+      ...(conditional.length ? { conditionalClassTokens: conditional } : {}),
       editable: entry.className.kind !== "unsupported",
       templateWide: entry.templateWide,
     }

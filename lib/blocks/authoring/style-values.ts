@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import ts from "typescript"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
+import { buildDesignSystemInventory, type InventoryDeclaration } from "@/lib/design-system/inventory"
 
 /**
  * Turns the design's values (custom-property declarations) into the content of
@@ -95,6 +96,43 @@ function readSiteNames(root: string): { colors: Set<string>; classes: Set<string
   const defined = new Set<string>()
   for (const m of css.matchAll(/(--[a-z][a-z0-9-]*)\s*:/g)) defined.add(m[1]!)
   return { colors, classes, defined }
+}
+
+export type SiteColour = {
+  name: string
+  value: string
+  /** A second name for the variable of an earlier one: known, not offered. */
+  second?: true
+}
+
+/** The colours of the site: every `--color-X` of its CSS with the value that its class uses.
+ *  Left out: what only an `admin-` layer defines. The order is the one in which the CSS gives the variables their values. */
+export function siteColours(css: string): SiteColour[] {
+  const all = buildDesignSystemInventory([{ path: "app/globals.css", content: css }]).declarations
+  const inTheme = (d: InventoryDeclaration) => d.atRuleContext.some((rule) => rule.name === "theme")
+  const named = (name: string) => all.filter((d) => d.name === name)
+  const isPublic = (d: InventoryDeclaration) => !d.layerPath.some((layer) => layer.startsWith("admin-"))
+  const target = (value: string) => /^var\((--[\w-]+)\)$/.exec(value.trim())?.[1]
+  /** The variable behind `name` on a public page, in light and in dark. */
+  const behind = (name: string, seen: string[] = []): string => {
+    const values = named(name).filter(isPublic)
+    const scoped = values.filter((d) => d.selectorPath.some((selector) => selector.includes("[data-public-ui]")))
+    const next = new Set((scoped.length ? scoped : values).map((d) => target(d.value)))
+    const [only] = next
+    return next.size === 1 && only && !seen.includes(only) ? behind(only, [...seen, name]) : name
+  }
+  const first = new Map<string, string>()
+  const colours = new Map<string, SiteColour & { order: number }>()
+  for (const { name, value } of all.filter((d) => inTheme(d) && /^--color-[a-z][\w-]*$/.test(d.name) && d.value.trim() !== "initial")) {
+    const variable = behind(name)
+    if (named(variable).length && !named(variable).some(isPublic)) continue
+    if (!first.has(variable)) first.set(variable, name)
+    const own = target(value) ?? name
+    const order = all.findIndex((d) => d.name === own && !inTheme(d))
+    colours.set(name, { name: name.slice("--color-".length), value: value.trim(), order: order < 0 ? all.length : order,
+      ...(first.get(variable) !== name ? { second: true as const } : {}) })
+  }
+  return [...colours.values()].sort((a, b) => a.order - b.order).map(({ name, value, second }) => ({ name, value, second }))
 }
 
 /** Every `(--name)` use in a renderer: Tailwind 4 forms such as `text-(--x)`, `text-(length:--x)`. */

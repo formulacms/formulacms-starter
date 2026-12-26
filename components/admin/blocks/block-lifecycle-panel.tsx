@@ -17,6 +17,7 @@ import {
 import { useRouter } from "next/navigation"
 import { useQuery } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
+import { renewLogin } from "@/lib/auth/renew-login"
 import { toast } from "@/lib/toast"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
@@ -124,6 +125,7 @@ export function BlockLifecyclePanel({
     setPendingAction("archive")
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler 1.0 cannot lower try/finally here; the finalizer is required to clear pending state on every outcome.
     try {
+      await renewLogin()
       await setBlockArchivedAction({
         type,
         archived: !summary.archived,
@@ -219,6 +221,7 @@ export function BlockLifecyclePanel({
       t("lifecycle.useStatus.languageOff", { locale: locale.toUpperCase() }),
     ai_job_running: () => t("lifecycle.useStatus.aiJobRunning"),
     ai_suggestion: () => t("lifecycle.useStatus.aiSuggestion"),
+    ai_section_open: () => t("lifecycle.useStatus.aiSectionOpen"),
   }
 
   // Every action states what it does; a blocked action states why instead, so
@@ -247,7 +250,7 @@ export function BlockLifecyclePanel({
           : t("lifecycle.deleteHint")
 
   return (
-    <Card>
+    <Card id="block-lifecycle" tabIndex={-1}>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{t("lifecycle.title")}</CardTitle>
@@ -471,6 +474,7 @@ export function BlockLifecyclePanel({
               {deletable && (
                 <ActionTooltip hint={deleteHint}>
                   <Button
+                    id="block-delete"
                     type="button"
                     size="sm"
                     variant={deleteEligible ? "destructive" : "outline"}

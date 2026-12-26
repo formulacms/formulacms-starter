@@ -1,3 +1,7 @@
+import { vi } from "vitest"
+import { articleType, bannerType, formType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
 import { expect, test } from "vitest"
 import { getSchema } from "@tiptap/core"
@@ -8,20 +12,20 @@ import { sampleFields, type SampleField } from "./sim-sample-state"
 import { initialTweakState, reducer } from "./visual-tweak-reducer"
 
 const fields = [
-  sampleFields(createSampleBlock("hero")).find(
+  sampleFields(createSampleBlock(bannerType)).find(
     (field) => field.contract === "plain"
   )!,
-  sampleFields(createSampleBlock("contact-form")).find(
+  sampleFields(createSampleBlock(formType)).find(
     (field) => field.path === "primary.submitLabel" && field.contract === "plain"
   )!,
-  sampleFields(createSampleBlock("contact-form")).find(
+  sampleFields(createSampleBlock(formType)).find(
     (field) => field.path === "primary.heading" && field.contract === "title"
   )!,
-  sampleFields(createSampleBlock("rich-text")).find(
+  sampleFields(createSampleBlock(articleType)).find(
     (field) => field.path === "primary.body"
   )!,
   // No shipped block has a basic field; the Hero description is inline.
-  sampleFields(createSampleBlock("hero")).find(
+  sampleFields(createSampleBlock(bannerType)).find(
     (field) =>
       field.path === "primary.description" && field.contract === "inline"
   )!,

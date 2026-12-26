@@ -19,25 +19,3 @@ describe("ADR-0014 — block descriptor aiHint", () => {
     })
   }
 })
-
-test("openers use the page Heading without AI-owned title fields", () => {
-  for (const def of Object.values(blockDefs)) {
-    if (!("opensPage" in def) || !def.opensPage) continue
-    expect(def.primary.config.fields).not.toHaveProperty("title")
-    expect(def.aiHint.fields).not.toContain("[title]")
-  }
-})
-
-
-test("O10/Q1/Q2: contact-form AI asks for only heading and thank-you message; Send label belongs to the owner", () => {
-  const hint = blockDefs["contact-form"].aiHint
-  expect(hint.purpose).toBe(
-    "A short contact section: a heading over a form where visitors send their full name, email and message."
-  )
-  expect([...hint.fields.matchAll(/\[([a-zA-Z]+)\]/g)].map((match) => match[1])).toEqual([
-    "heading", "thankYouMessage",
-  ])
-  expect([...hint.fields.matchAll(/\[\/([a-zA-Z]+)\]/g)].map((match) => match[1])).toEqual([
-    "heading", "thankYouMessage",
-  ])
-})

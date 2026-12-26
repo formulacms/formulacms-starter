@@ -1,5 +1,6 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { blockProfile } from "@/test-utils/block-profile"
+import type { Block } from "./lib/blocks"
+import { FIXTURE_HERO_TYPE, FIXTURE_PROSE_TYPE, asFixtureHero, asFixtureProse, fixtureAsBlock, fixtureHeroType, fixtureProseType } from "@/test-utils/fixture-blocks"
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, test, vi } from "vitest"
 import migrationsTest from "@convex-dev/migrations/test"
@@ -9,11 +10,15 @@ import { convexTest } from "../convexTestWithExplicitAdmin"
 
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
 
-// Generic presentation coverage uses a test catalog, not a shipped Hero style.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
+// Generic presentation coverage uses a test catalog and test blocks, not a shipped one.
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   const { testPresentationReaders } = await import("../test-utils/presentation-catalog")
-  return testPresentationReaders(actual, "hero")
+  return testPresentationReaders(actual, "fixture-hero")
 })
 
 const modules = import.meta.glob("./**/*.ts")
@@ -31,29 +36,23 @@ function app() {
   migrationsTest.register(t)
   return { t, owner: t.withIdentity(OWNER) }
 }
-const hero = (id = "hero", presentationIdV1 = "centered") => ({
-  ...createSampleBlock("hero"),
-  id,
-  type: "hero" as const,
-  enabled: true,
-  presentationIdV1,
-  items: createSampleBlock("hero").items.map((row, index) => ({
-    ...row,
-    itemId: `occurrence-button-${index}`,
-  })),
+const hero = (id = "hero", presentationIdV1 = "centered") => {
+  const sample = asFixtureHero(createSampleBlock(fixtureHeroType))
+  return fixtureAsBlock({
+    ...sample, id, presentationIdV1,
+    items: sample.items.map((row, index) => ({ ...row, itemId: `occurrence-button-${index}` })),
+  })
+}
+const paragraph = (text: string) => JSON.stringify({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 })
-const article = (id = "article", text = "A normal article.") => ({
-  id,
-  type: "rich-text" as const,
+const article = (body = paragraph("A normal article.")) => fixtureAsBlock({
+  id: "article",
+  type: FIXTURE_PROSE_TYPE,
   enabled: true,
   // 2026-12-06: publication fixtures include every required content field.
-  primary: {
-    heading: createSampleBlock("rich-text").primary.heading,
-    body: JSON.stringify({
-      type: "doc",
-      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-    }),
-  },
+  primary: { heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading, body },
 })
 type Fixture = Awaited<ReturnType<typeof fixture>>
 async function fixture() {
@@ -84,7 +83,7 @@ async function generations(f: Fixture) {
       .unique())!,
   }))
 }
-async function save(f: Fixture, blocks = [hero(), article()]) {
+async function save(f: Fixture, blocks: Block[] = [hero(), article()]) {
   const g = await generations(f)
   return f.owner.mutation(api.cms.publication.saveLocaleDraft, {
     pageId: f.pageId,
@@ -115,7 +114,7 @@ async function publish(f: Fixture) {
 }
 function count(
   f: ReturnType<typeof app>,
-  type = "hero",
+  type: string = FIXTURE_HERO_TYPE,
   presentationIds = ["centered"]
 ) {
   return f.owner.query(api.cms.blockLibrary.getBlockPresentationUsageSummary, {
@@ -140,7 +139,7 @@ async function maintain(
 afterEach(() => vi.useRealTimers())
 
 describe("real retained occurrence totals", () => {
-  test("fresh bootstrap initializes explicit zero and replay is idempotent", blockProfile([]), async () => {
+  test("fresh bootstrap initializes explicit zero and replay is idempotent", async () => {
     const f = await fixture()
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 0 } })
     await f.owner.mutation(api.cms.settings.bootstrapInstallation, {
@@ -150,7 +149,7 @@ describe("real retained occurrence totals", () => {
     })
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 0 } })
   })
-  test("owner-only query and maintenance reject foreign identities without writes", blockProfile([]), async () => {
+  test("owner-only query and maintenance reject foreign identities without writes", async () => {
     const f = await fixture()
     const stranger = f.t.withIdentity({
       subject: "foreign",
@@ -161,7 +160,7 @@ describe("real retained occurrence totals", () => {
     )
     await expect(
       stranger.query(api.cms.blockLibrary.getBlockPresentationUsageSummary, {
-        type: "hero",
+        type: FIXTURE_HERO_TYPE,
         presentationIds: ["centered"],
       })
     ).rejects.toThrow()
@@ -179,7 +178,7 @@ describe("real retained occurrence totals", () => {
       )
     ).toEqual(before)
   })
-  test("saved draft, repeated publication, and new draft deduplicate the same K", blockProfile(["hero","rich-text"]), async () => {
+  test("saved draft, repeated publication, and new draft deduplicate the same K", async () => {
     const f = await fixture()
     await save(f)
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
@@ -192,23 +191,23 @@ describe("real retained occurrence totals", () => {
       ctx.db
         .query("blockOccurrenceCounts")
         .withIndex("by_type_and_presentationId", (q) =>
-          q.eq("type", "hero").eq("presentationId", "centered")
+          q.eq("type", FIXTURE_HERO_TYPE).eq("presentationId", "centered")
         )
         .unique()
     )
     expect(counter?.version).toBe(1)
   })
-  test("same ID with a changed design occupies separate retained buckets; disabled counts", blockProfile(["hero","rich-text"]), async () => {
+  test("same ID with a changed design occupies separate retained buckets; disabled counts", async () => {
     const f = await fixture()
     await save(f)
     await publish(f)
     await save(f, [{ ...hero("hero", "default"), enabled: false }, article()])
-    expect(await count(f, "hero", ["default", "centered"])).toEqual({
+    expect(await count(f, FIXTURE_HERO_TYPE, ["default", "centered"])).toEqual({
       status: "ready",
       counts: { default: 1, centered: 1 },
     })
   })
-  test("Snapshot Restore changes draft membership without changing retained count or publication", blockProfile(["hero","rich-text"]), async () => {
+  test("Snapshot Restore changes draft membership without changing retained count or publication", async () => {
     const f = await fixture()
     await save(f)
     const old = await publish(f)
@@ -228,13 +227,13 @@ describe("real retained occurrence totals", () => {
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
     expect((await generations(f)).locale.currentSnapshotId).toBe(old.snapshotId)
   })
-  test("missing counter/readiness never supplies an implicit zero", blockProfile([]), async () => {
+  test("missing counter/readiness never supplies an implicit zero", async () => {
     const f = await fixture()
     await f.t.run(async (ctx) => {
       const row = await ctx.db
         .query("blockOccurrenceCounts")
         .withIndex("by_type_and_presentationId", (q) =>
-          q.eq("type", "hero").eq("presentationId", "centered")
+          q.eq("type", FIXTURE_HERO_TYPE).eq("presentationId", "centered")
         )
         .unique()
       await ctx.db.delete("blockOccurrenceCounts", row!._id)
@@ -242,7 +241,7 @@ describe("real retained occurrence totals", () => {
     expect(await count(f)).toEqual({ status: "unavailable" })
     expect(await count(app())).toEqual({ status: "unavailable" })
   })
-  test("canonical pre-index data backfills; verify detects counter drift and backfill repairs derived data", blockProfile(["hero","rich-text"]), async () => {
+  test("canonical pre-index data backfills; verify detects counter drift and backfill repairs derived data", async () => {
     vi.useFakeTimers()
     const f = await fixture()
     await save(f)
@@ -250,7 +249,7 @@ describe("real retained occurrence totals", () => {
       const counter = await ctx.db
         .query("blockOccurrenceCounts")
         .withIndex("by_type_and_presentationId", (q) =>
-          q.eq("type", "hero").eq("presentationId", "centered")
+          q.eq("type", FIXTURE_HERO_TYPE).eq("presentationId", "centered")
         )
         .unique()
       await ctx.db.patch("blockOccurrenceCounts", counter!._id, { count: 99 })
@@ -260,7 +259,7 @@ describe("real retained occurrence totals", () => {
     await maintain(f, "backfill", true)
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
   })
-  test("corrupt/orphan retained reference refuses readiness instead of guessing zero", blockProfile(["hero","rich-text"]), async () => {
+  test("corrupt/orphan retained reference refuses readiness instead of guessing zero", async () => {
     vi.useFakeTimers()
     const f = await fixture()
     await save(f)
@@ -276,7 +275,7 @@ describe("real retained occurrence totals", () => {
     await maintain(f)
     expect(await count(f)).toEqual({ status: "unavailable" })
   })
-  test("clearing the final source decrements once and realistic rich text round-trips", blockProfile(["hero","rich-text"]), async () => {
+  test("clearing the final source decrements once and realistic rich text round-trips", async () => {
     const f = await fixture()
     const rich = JSON.stringify({
       type: "doc",
@@ -298,7 +297,7 @@ describe("real retained occurrence totals", () => {
         { type: "paragraph", content: [] },
       ],
     })
-    const input = [hero(), { ...article(), primary: { ...article().primary, body: rich } }]
+    const input = [hero(), article(rich)]
     await save(f, input)
     const draft = await f.t.run((ctx) =>
       ctx.db
@@ -311,11 +310,7 @@ describe("real retained occurrence totals", () => {
     expect("blocks" in draft!.content && draft!.content.blocks).toEqual(input)
     await save(f, input)
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
-    const changed = input.map((row) =>
-      row.type === "rich-text"
-        ? { ...row, primary: { ...row.primary, body: rich.replace("/first", "/changed") } }
-        : row
-    )
+    const changed = [hero(), article(rich.replace("/first", "/changed"))]
     await save(f, changed)
     const edited = await f.t.run((ctx) =>
       ctx.db
@@ -333,7 +328,7 @@ describe("real retained occurrence totals", () => {
     await save(f, [])
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 0 } })
   })
-  test("same-generation competing saves admit one writer and one K crossing", blockProfile(["hero"]), async () => {
+  test("same-generation competing saves admit one writer and one K crossing", async () => {
     const f = await fixture()
     const g = await generations(f)
     const args = {
@@ -360,7 +355,7 @@ describe("real retained occurrence totals", () => {
     ).toHaveLength(1)
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
   })
-  test("trash retains occurrences and restore keeps the same total", blockProfile(["hero","rich-text"]), async () => {
+  test("trash retains occurrences and restore keeps the same total", async () => {
     const f = await fixture()
     await save(f)
     await publish(f)
@@ -381,7 +376,7 @@ describe("real retained occurrence totals", () => {
     })
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
   })
-  test("backfill restart plus a live save cannot expose partial readiness", blockProfile(["hero","rich-text"]), async () => {
+  test("backfill restart plus a live save cannot expose partial readiness", async () => {
     vi.useFakeTimers()
     const f = await fixture()
     await save(f)
@@ -401,7 +396,7 @@ describe("real retained occurrence totals", () => {
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
   })
 
-  test("valid retained candidate survives orphaned live Page sources", blockProfile(["hero","rich-text"]), async () => {
+  test("valid retained candidate survives orphaned live Page sources", async () => {
     vi.useFakeTimers()
     const f = await fixture()
     await save(f)
@@ -424,28 +419,28 @@ describe("real retained occurrence totals", () => {
     await maintain(f)
     expect(await count(f)).toEqual({ status: "ready", counts: { centered: 1 } })
   })
-  test("unchanged publish coalesces totals; an edited saved presentation is reflected after publish", blockProfile(["hero","rich-text"]), async () => {
+  test("unchanged publish coalesces totals; an edited saved presentation is reflected after publish", async () => {
     const f = await fixture()
     await save(f)
     await publish(f)
-    expect(await count(f, "hero", ["default", "centered"])).toEqual({
+    expect(await count(f, FIXTURE_HERO_TYPE, ["default", "centered"])).toEqual({
       status: "ready",
       counts: { default: 0, centered: 1 },
     })
     await save(f)
     await publish(f)
-    expect(await count(f, "hero", ["default", "centered"])).toEqual({
+    expect(await count(f, FIXTURE_HERO_TYPE, ["default", "centered"])).toEqual({
       status: "ready",
       counts: { default: 0, centered: 1 },
     })
     await save(f, [hero("hero", "default"), article()])
-    const saved = await count(f, "hero", ["default", "centered"])
+    const saved = await count(f, FIXTURE_HERO_TYPE, ["default", "centered"])
     expect(saved).toEqual({
       status: "ready",
       counts: { default: 1, centered: 1 },
     })
     await publish(f)
-    expect(await count(f, "hero", ["default", "centered"])).toEqual(
+    expect(await count(f, FIXTURE_HERO_TYPE, ["default", "centered"])).toEqual(
       saved
     )
   })

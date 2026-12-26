@@ -7,7 +7,8 @@ import { cn } from "@/lib/utils"
 import type { CanvasScale } from "./canvas-scale"
 import { BLOCK_HIGHLIGHT_EVENT, type TargetInfo } from "./block-preview"
 import { BlockTweakInspector } from "./block-tweak-inspector"
-import type { ToolbarSpacingAxis } from "./block-tweak-toolbar-types"
+import { ColourPanel } from "./colour-panel"
+import type { PreviewAxis } from "./block-tweak-toolbar-types"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 
 export function InspectorRail({
@@ -20,7 +21,7 @@ export function InspectorRail({
   target: TargetInfo | null
   sourceUrl: string | null
   onPreview: (
-    axis: ToolbarSpacingAxis,
+    axis: PreviewAxis,
     valueRem: number,
     loc: string,
     scope: TweakScope
@@ -83,10 +84,12 @@ export function InspectorRail({
           />
         </>
       ) : (
-        <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <MousePointer2 className="size-5" />
-          <span>{fr ? "Aucune sélection" : "Nothing selected"}</span>
-        </div>
+        <ColourPanel empty={
+          <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+            <MousePointer2 className="size-5" />
+            <span>{fr ? "Aucune sélection" : "Nothing selected"}</span>
+          </div>
+        } />
       )}
     </div>
   )

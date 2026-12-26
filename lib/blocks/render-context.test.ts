@@ -32,7 +32,16 @@ vi.mock("@/convex/lib/blocks/resolve", () => ({
   collectRelationIds: () => relations.ids,
 }))
 
+import { FIXTURE_FORM_TYPE, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 import { buildBlockRenderContext } from "./render-context"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
+
+/** A section that needs the Forms module. */
+const formBlock = fixtureAsBlock({ id: "contact", type: FIXTURE_FORM_TYPE, enabled: true, primary: { heading: "Contact" } })
 
 // Link collection walks any block value, so no shipped block type is needed.
 const linkedBlock = (index: number) =>
@@ -68,7 +77,7 @@ beforeEach(() => {
 it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (%s)", async (locale) => {
   reads.publicQuery.mockResolvedValue({ form: false })
   const result = await buildBlockRenderContext({
-    blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" },  }],
+    blocks: [formBlock],
     renderLocale: locale, defaultLocale: "en", isPreview: false, languageVersion: 1, publicPath: "/contact",
   })
   expect(result.moduleAvailability).toEqual({ form: false })
@@ -78,7 +87,7 @@ it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (
 
 it("private draft preview carries the non-submitting signal and fresh module visibility", async () => {
   reads.publicQuery.mockResolvedValue({ form: false })
-  const result = await buildBlockRenderContext({ blocks: [{ id: "contact", type: "contact-form", enabled: true, primary: { heading: "Contact" },  }], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })
+  const result = await buildBlockRenderContext({ blocks: [formBlock], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })
   expect(result.isPreview).toBe(true)
   expect(result.moduleAvailability).toEqual({ form: false })
   expect(getFunctionName(reads.publicQuery.mock.calls[0]![0])).toBe("cms/modules:publicBlockAvailability")

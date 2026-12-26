@@ -151,19 +151,19 @@ function renderOnPage(primary: Record<string, unknown>) {
     />
   )
   return {
-    headings: [...root.querySelectorAll("h1,h2,h3,h4")].map(
+    headings: [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].map(
       (node) => `${node.tagName} ${node.textContent?.trim()}`
     ),
     section: root.querySelector("section"),
   }
 }
 
-test("Rich text with a heading renders it as h2 and body headings as h3", blockProfile([]), () => {
+test("Rich text prints its title and each body heading at the saved level", blockProfile([]), () => {
   const { headings, section } = renderOnPage({
     heading: headingDoc(2, "A clear place to start"),
     body: headingDoc(2, "Inside the body"),
   })
-  expect(headings).toEqual(["H2 A clear place to start", "H3 Inside the body"])
+  expect(headings).toEqual(["H2 A clear place to start", "H2 Inside the body"])
   expect(section?.getAttribute("aria-labelledby")).toBe("rich-heading")
 })
 
@@ -171,7 +171,7 @@ test.each([
   ["absent", {}],
   ["empty", { heading: EMPTY_PM_DOC }],
   ["an empty heading node", { heading: '{"type":"doc","content":[{"type":"heading","attrs":{"level":2}}]}' }],
-])("Rich text with the heading %s renders body headings as h2 and no title", blockProfile([]), (_label, heading) => {
+])("Rich text with the heading %s prints the body heading at its saved level and no title", blockProfile([]), (_label, heading) => {
   const { headings, section } = renderOnPage({ ...heading, body: headingDoc(2, "Inside the body") })
   expect(headings).toEqual(["H2 Inside the body"])
   expect(section?.hasAttribute("aria-labelledby")).toBe(false)

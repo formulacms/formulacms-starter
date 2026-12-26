@@ -1,5 +1,6 @@
 import { scanCss, type CssNode } from "@/lib/design-system/css-scan"
-import type { StyleAxis } from "./map-target"
+import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
+import type { StyleAxis, TextAxis } from "./map-target"
 
 /** Theme lengths in rem (px theme declarations are normalized at the CSS root size). */
 export type SpacingScreenSizes = Readonly<Record<string, number>>
@@ -125,6 +126,18 @@ function screenInterval(variants: readonly string[], sizes: SpacingScreenSizes) 
   return { min, max }
 }
 
+/** Whether a class sets the same property as a text cell. `text-` is also a
+ *  colour, an alignment and a wrap; tailwind-merge knows which ones are sizes. */
+function setsTextProperty(utility: string, axis: TextAxis): boolean {
+  if (/^\[(?:font-size|line-height|font):/.test(utility))
+    return utility.startsWith("[font:") || utility.startsWith(axis === "text" ? "[font-size:" : "[line-height:")
+  if (utility.startsWith("leading-")) return axis === "leading"
+  if (!utility.startsWith("text-") || mergeTailwindClasses(`${utility} text-[1px]`) !== "text-[1px]") return false
+  // A bracket size sets no line height; a named size and `/7` do.
+  return axis === "text" || !/^text-\[[^\]]*\]$/.test(utility)
+}
+const savedTextClass = /^(?:text-\[\d+px\]|leading-\[[\d.]+\])$/
+
 /** Refuse only when a possibly active, competing utility cannot be overridden safely. */
 export function unsafeSpacingOverride(
   tokens: readonly string[],
@@ -133,6 +146,7 @@ export function unsafeSpacingOverride(
   sizes?: SpacingScreenSizes
 ): boolean {
   const range = rangeVariants[scope].slice(0, -1).split(":")
+  const text = axis === "text" || axis === "leading" ? axis : null
   return tokens.some((token) => {
     const parts = classParts(token)
     const raw = parts.pop()!
@@ -148,7 +162,7 @@ export function unsafeSpacingOverride(
     const family = axis.startsWith("gap") ? "gap" : axis[0]
     const overlaps = other?.startsWith(family) &&
       [...(spacingSides[other] ?? "")].some((side) => spacingSides[axis].includes(side))
-    if (!overlaps && !(arbitraryProperty && arbitraryProperty.includes(
+    if (text ? !setsTextProperty(utility, text) : !overlaps && !(arbitraryProperty && arbitraryProperty.includes(
       radius ? "radius" : family === "gap" ? "gap" : family === "p" ? "padding" : "margin"
     ))) return false
 
@@ -169,13 +183,17 @@ export function unsafeSpacingOverride(
           parts.join(":") === spacingScopePrefix(screen).slice(0, -1)
         )
       }
+      if (text) return important || !savedTextClass.test(utility)
       return important || (other !== axis && (spacingSides[other ?? ""]?.length ?? 0) <= spacingSides[axis].length)
     }
     const state = parts.filter((part) => {
       const name = part.replace(/^max-/, "")
+      // The Hero title sizes itself with `min-[25rem]:[font-size:...]`. A width
+      // query adds no specificity, so a saved text class wins over it.
+      if (text && /^(?:min|max)-\[/.test(part)) return false
       return !((sizes && Object.hasOwn(sizes, name)) || /^(?:sm|md|lg|xl|2xl)$/.test(name) || containerWidthVariant.test(part))
     })
-    return important || Boolean(arbitraryProperty) || state.length > 1 ||
+    return important || (!text && Boolean(arbitraryProperty)) || state.length > 1 ||
       state.some((part) => !singlePseudoClass.test(part))
   })
 }

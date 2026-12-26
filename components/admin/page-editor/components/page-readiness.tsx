@@ -232,7 +232,7 @@ export function PageReadinessTrigger({
         }}
         align="end"
         collisionPadding={12}
-        className="w-96 max-w-[calc(100vw-1.5rem)] p-3"
+        className="max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
       >
         <div className="space-y-3">
           <div>

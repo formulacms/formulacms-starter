@@ -8,7 +8,7 @@
 //      URL/id, no pageId.
 //   2. The result is a valid `Block` (closed-union; rich-text fields validate
 //      against their profile).
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { ConvexError } from "convex/values"
 import {
   buildBlockFieldInstructions,
@@ -22,9 +22,15 @@ import {
   refineRichTextSegments,
 } from "../lib/agents/contentWriterContract"
 import { validateBlocksRichText } from "../lib/blocks/validate"
-import { blockProfile } from "@/test-utils/block-profile"
+import { fixtureCardsType, fixtureOfferType } from "@/test-utils/fixture-blocks"
 import { blockFieldGaps } from "../lib/blocks/requiredFields"
 import { INSTALLED_BLOCK_TYPES, readBlockDefinition, type Block } from "../lib/blocks"
+
+// The writer is proved on blocks of its own, so the proof stays when the owner deletes a block.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 /** Walk an arbitrary value and assert no `href`, `src`, or `pageId` key carries
  *  a non-empty string. The schema defaults set these to "" so we treat "" and
@@ -92,7 +98,7 @@ describe("assembleBlock", () => {
       expect(() => validateBlocksRichText([block])).not.toThrow()
       assertNoLinksOrImages(block)
     }
-    expect(() => assembleBlock("hero", "lorem ipsum free-form prose, no tags")).toThrow("AI_JOB_REQUIRED_FIELDS_MISSING")
+    expect(() => assembleBlock(fixtureCardsType, "lorem ipsum free-form prose, no tags")).toThrow("AI_JOB_REQUIRED_FIELDS_MISSING")
   })
 })
 
@@ -238,7 +244,7 @@ describe("assembleOutline", () => {
   test("caps the outline at OUTLINE_MAX_BLOCKS", () => {
     const lines = Array.from(
       { length: 15 },
-      (_, i) => `- rich-text | row ${i}`
+      (_, i) => `- ${fixtureCardsType} | row ${i}`
     ).join("\n")
     const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n${lines}\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
@@ -246,26 +252,26 @@ describe("assembleOutline", () => {
   })
 
   test("tolerates em-dash / hyphen as the type|purpose separator", () => {
-    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero — first\n[/outline]`
+    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- ${fixtureCardsType} — first\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
-    expect(o.outline.map((r) => r.type)).toEqual(["hero"])
+    expect(o.outline.map((r) => r.type)).toEqual([fixtureCardsType])
   })
 
   test("falls back to slugified title when [slug] is missing", () => {
-    const raw = `[title]Bright New Page[/title][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero | a\n[/outline]`
+    const raw = `[title]Bright New Page[/title][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- ${fixtureCardsType} | a\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toBe("bright-new-page")
   })
 
   test("re-slugifies a model-supplied slug so wonky chars can't leak through", () => {
-    const raw = `[title]x[/title][slug]Hello World! / "<page>"[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero | a\n[/outline]`
+    const raw = `[title]x[/title][slug]Hello World! / "<page>"[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- ${fixtureCardsType} | a\n[/outline]`
     const o = assembleOutline(raw, INSTALLED_BLOCK_TYPES)
     expect(o.slug).toMatch(/^[a-z0-9-]+$/)
     expect(o.slug.startsWith("hello")).toBe(true)
   })
 
   test("rejects outline rows with empty purpose", () => {
-    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- hero |\n[/outline]`
+    const raw = `[title]x[/title][slug]x[/slug][metaTitle]x[/metaTitle][metaDescription]x[/metaDescription][outline]\n- ${fixtureCardsType} |\n[/outline]`
     expect(() => assembleOutline(raw, INSTALLED_BLOCK_TYPES)).toThrow(/OUTLINE_EMPTY/)
   })
 })
@@ -273,21 +279,22 @@ describe("assembleOutline", () => {
 
 describe("R3 one-shot Page creator admission", () => {
   test.each(["missing", "unknown", "duplicate"])("refuses %s instead of discarding admission gaps", (kind) => {
-    const complete = "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]"
+    const complete = fullSentinelOutput(fixtureOfferType)
+    expect(assembleCompletePageCreatorBlock(fixtureOfferType, complete)).toMatchObject({ type: fixtureOfferType })
     const raw = kind === "missing" ? "" : kind === "unknown" ? `${complete}\n[invented]copy[/invented]` : `${complete}\n${complete}`
-    expect(() => assembleCompletePageCreatorBlock("hero", raw)).toThrow("INVALID_OUTPUT")
+    expect(() => assembleCompletePageCreatorBlock(fixtureOfferType, raw)).toThrow("INVALID_OUTPUT")
   })
   test("owner 2026-12-06 requires rows even for storage zero-min lists", () => {
-    expect(() => assembleCompletePageCreatorBlock("hero", "[primary.eyebrow]Agency[/primary.eyebrow]\n[primary.description]Description[/primary.description]\n[primary.eyebrowLinkLabel]More[/primary.eyebrowLinkLabel]")).toThrow("INVALID_OUTPUT")
+    expect(() => assembleCompletePageCreatorBlock(fixtureCardsType, "[primary.heading]Agency[/primary.heading]\n[primary.intro]Description[/primary.intro]")).toThrow("INVALID_OUTPUT")
   })
 })
 
-test("R1 AI asks for editorial text and leaves button labels and destinations for the owner", blockProfile(["hero"]), () => {
-  const instructions = buildBlockFieldInstructions("hero")
-  expect(instructions).not.toContain("[primary.eyebrowLinkLabel]")
+test("R1 AI asks for editorial text and leaves button labels and destinations for the owner", () => {
+  const instructions = buildBlockFieldInstructions(fixtureOfferType)
+  expect(instructions).not.toContain("[primary.linkLabel]")
   expect(instructions).not.toMatch(/omit if not useful|optional container/)
-  const parsed = assemblePageCreatorBlock("hero", fullSentinelOutput("hero"))
+  const parsed = assemblePageCreatorBlock(fixtureOfferType, fullSentinelOutput(fixtureOfferType))
   expect(parsed.parseGaps).toEqual([])
-  expect(pageCreatorBlockTypes([], {})).toContain("hero")
-  expect(blockFieldGaps(readBlockDefinition("hero"), parsed.block)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "link_pair" })]))
+  expect(pageCreatorBlockTypes([], {})).toContain(fixtureOfferType)
+  expect(blockFieldGaps(readBlockDefinition(fixtureOfferType), parsed.block)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "link_pair" })]))
 })

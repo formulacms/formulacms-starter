@@ -1,16 +1,3 @@
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import type { ReactNode } from "react"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -252,12 +239,12 @@ function translatedPage(): Page {
     seo: { ogImage: "https://example.com/hello.jpg" },
     content: {
       en: {
-        title: "Hello world", heading: headingDoc("Hello world"),
+        title: "Hello world",
         blocks: [],
         seo: { ogTitle: "Hello social", ogDescription: "Hello text" },
       },
       fr: {
-        title: "Bonjour le monde", heading: headingDoc("Bonjour le monde"),
+        title: "Bonjour le monde",
         blocks: [],
         cardExcerpt: "Un petit bonjour.",
         seo: {
@@ -349,7 +336,7 @@ describe("PageEditor per-language search and social values", () => {
     )
     fireEvent.click(screen.getByRole("button", { name: /Copy from FR/i }))
     await waitFor(() =>
-      expect(screen.getByLabelText("Heading")).toHaveValue(
+      expect(screen.getByLabelText("Page name")).toHaveValue(
         "Bonjour le monde"
       )
     )
@@ -400,7 +387,7 @@ describe("PageEditor per-language search and social values", () => {
     await waitFor(() => expect(mocks.success).toHaveBeenCalled())
     // The copy lands after the success toast; wait for it.
     await waitFor(() =>
-      expect(screen.getByLabelText("Heading")).toHaveValue(
+      expect(screen.getByLabelText("Page name")).toHaveValue(
         "Bonjour le monde"
       )
     )

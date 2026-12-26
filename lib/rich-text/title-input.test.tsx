@@ -4,10 +4,10 @@ import { afterEach, describe, expect, test } from "vitest"
 import { extensionsForContract, extensionsForProfile } from "./extensions"
 import { TitleInput } from "./title-input"
 
-// The one title input rule (owner 2026-11-04, ADR-0055 amendment): a title is
-// one line. Enter, Shift+Enter and Mod+Enter insert nothing, and a paste is
-// joined with single spaces and keeps only what the title contract allows,
-// without losing a word.
+// The one title input rule (ADR-0055 amendment, owner 2026-12-25): a title may
+// take several lines. Shift+Enter adds a break, Enter and Mod+Enter insert
+// nothing, and a paste keeps its lines and only what the title contract
+// allows, without losing a word.
 // Both editors use it: the form editor (paragraph schema) and the preview
 // editor (heading schema).
 
@@ -63,13 +63,12 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
   const breaks = (target: Editor) =>
     types(target).filter((type) => type === '"type":"hardBreak"').length
   const blocks = (target: Editor) => target.getJSON().content!.length
-  /** Words and line breaks as one string, a break being a space. */
+  /** The words, with "\n" for a line break. */
   const flat = (target: Editor) =>
-    target.state.doc.textBetween(0, target.state.doc.content.size, " ", " ")
+    target.state.doc.textBetween(0, target.state.doc.content.size, " ", "\n")
 
   test.each([
     ["Enter", {}],
-    ["Shift+Enter", { shiftKey: true }],
     ["Mod+Enter (Ctrl)", { ctrlKey: true }],
     ["Mod+Enter (Cmd)", { metaKey: true }],
   ] as const)("%s inserts nothing: no break, no new block", (_key, init) => {
@@ -78,18 +77,29 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
     const before = JSON.stringify(target.getJSON())
     pressEnter(target, init)
     expect(JSON.stringify(target.getJSON())).toBe(before)
-    expect(blocks(target)).toBe(1)
-    expect(breaks(target)).toBe(0)
   })
 
-  test("a transaction that adds a break or a second block is rejected (mobile/IME guard)", () => {
+  test("B770: Shift+Enter adds one line break and Backspace takes it away", () => {
     const target = mount("<p>ab</p>")
-    const { schema } = target.state
+    target.commands.setTextSelection(2)
     const before = JSON.stringify(target.getJSON())
-    if (schema.nodes.hardBreak)
-      target.view.dispatch(
-        target.state.tr.insert(2, schema.nodes.hardBreak.create())
-      )
+    pressEnter(target, { shiftKey: true })
+    expect(flat(target)).toBe("a\nb")
+    expect(blocks(target)).toBe(1)
+    target.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Backspace",
+        keyCode: 8,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+    expect(JSON.stringify(target.getJSON())).toBe(before)
+  })
+
+  test("a transaction that adds a second block is rejected (mobile/IME guard)", () => {
+    const target = mount("<p>ab</p>")
+    const before = JSON.stringify(target.getJSON())
     target.view.dispatch(
       target.state.tr.insert(
         target.state.doc.content.size,
@@ -114,7 +124,7 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
     }
   })
 
-  test("a paste in the middle of a title keeps the text before and after on the same line", () => {
+  test("a paste in the middle of a title keeps the text before and after, and its two lines", () => {
     const target = mount("<p>ab</p>")
     target.commands.setTextSelection(2)
     paste(target, {
@@ -122,23 +132,21 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
       "text/plain": "X\n\nY",
     })
     expect(blocks(target)).toBe(1)
-    expect(breaks(target)).toBe(0)
-    expect(flat(target)).toBe("aX Yb")
+    expect(flat(target)).toBe("aX\nYb")
   })
 
-  test("pasted plain lines are joined with single spaces, blank lines are ignored", () => {
+  test("pasted plain lines stay lines, blank lines are ignored", () => {
     const target = mount("<p></p>")
     paste(target, { "text/plain": "a\r\n\r\nb\nc" })
     expect(blocks(target)).toBe(1)
-    expect(breaks(target)).toBe(0)
-    expect(flat(target)).toBe("a b c")
+    expect(flat(target)).toBe("a\nb\nc")
   })
 
   test("pasted text that looks like HTML or JSON stays text", () => {
     const target = mount("<p></p>")
     paste(target, { "text/plain": '<b>x</b>\n{"type":"doc"}' })
     expect(types(target)).not.toContain('"type":"bold"')
-    expect(flat(target)).toBe('<b>x</b> {"type":"doc"}')
+    expect(flat(target)).toBe('<b>x</b>\n{"type":"doc"}')
   })
 
   test("links become plain words and the title marks stay", () => {
@@ -150,19 +158,18 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
     const json = JSON.stringify(target.getJSON())
     expect(json).not.toContain('"link"')
     expect(json).toContain('"bold"')
-    expect(flat(target)).toBe("Un lien Deux")
+    expect(flat(target)).toBe("Un lien\nDeux")
   })
 
-  test("an empty Google Docs paragraph does not add a second space", () => {
+  test("an empty Google Docs paragraph does not add an empty line", () => {
     const target = mount("<p></p>")
     paste(target, { "text/html": "<p>a</p><p><br></p><p>b</p>" })
-    expect(breaks(target)).toBe(0)
-    expect(flat(target)).toBe("a b")
+    expect(flat(target)).toBe("a\nb")
   })
 
   // Guard for the defect class "a conversion that selects parts of the input
   // loses text": for every pasted shape, the words that come out are the words
-  // that went in, in order, with one space between lines.
+  // that went in, in order, with one break between lines.
   const BLOCK_TAGS = "p|div|li|ul|ol|br|blockquote|h[1-6]|pre|tr|table"
   const tokensOf = (html: string) =>
     new DOMParser()
@@ -213,7 +220,7 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
     ["an inline run only", "<span>one</span> <b>two</b>", 0],
   ]
   test.each(shapes)(
-    "text preservation: %s keeps every word and joins lines with one space",
+    "text preservation: %s keeps every word and every line",
     (_shape, html, expectedBreaks) => {
       const target = mount("<p></p>")
       paste(target, { "text/html": html })
@@ -221,9 +228,8 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
         tokensOf(html)
       )
       expect(blocks(target)).toBe(1)
-      expect(breaks(target)).toBe(0)
+      expect(breaks(target)).toBe(expectedBreaks)
       expect(flat(target)).not.toMatch(/\s{2}|^\s|\s$/)
-      expect(expectedBreaks).toBeGreaterThanOrEqual(0)
     }
   )
 })

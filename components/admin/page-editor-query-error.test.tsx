@@ -1,16 +1,7 @@
+import { articleType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import { Component, type ReactNode } from "react"
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -207,8 +198,8 @@ function mount(blocks: Block[] = [], options: { fr?: boolean; neverPublished?: b
     createdAt: 100,
     updatedAt: 100,
     content: {
-      en: { title: "About", heading: headingDoc("About"), blocks },
-      ...(options.fr ? { fr: { title: "Contact", heading: headingDoc("Contact"), blocks: [] } } : {}),
+      en: { title: "About", blocks },
+      ...(options.fr ? { fr: { title: "Contact", blocks: [] } } : {}),
     },
     createdBy: "owner-1",
   } as Page
@@ -253,8 +244,8 @@ beforeEach(() => {
 
 describe("B162 the page editor survives a query error", () => {
   test("FCR-1 an existing draft saves while a new block is absent from the served catalog", async () => {
-    mocks.catalog = { revision: "before-create", installedTypes: ["rich-text"] }
-    const body = { id: "existing", type: "rich-text", enabled: true, primary: { body: "Old body" } } as Block
+    mocks.catalog = { revision: "before-create", installedTypes: [articleType] }
+    const body = { id: "existing", type: articleType, enabled: true, primary: { body: "Old body" } } as Block
     mount([body])
     fireEvent.change(screen.getByLabelText("Rich text"), { target: { value: "Unsaved body" } })
     await act(async () => {
@@ -269,16 +260,16 @@ describe("B162 the page editor survives a query error", () => {
   })
 
   test("T1 a failed address check shows a local error and keeps the typed Heading and Rich text", () => {
-    const body = { id: "block-1", type: "rich-text", enabled: true, primary: { body: "Old body" } } as Block
+    const body = { id: "block-1", type: articleType, enabled: true, primary: { body: "Old body" } } as Block
     mount([body])
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Typed heading" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Typed heading" } })
     fireEvent.change(screen.getByLabelText("Rich text"), { target: { value: "Typed rich text" } })
 
     mocks.failing.add("cms/publication:addressAvailability")
     openSettings()
 
     expect(screen.queryByText("Boundary caught an error")).not.toBeInTheDocument()
-    expect(screen.getByLabelText(en.editor.page.pageTitle)).toHaveValue("Typed heading")
+    expect(screen.getByLabelText(en.editor.page.pageName)).toHaveValue("Typed heading")
     // The editor keeps Rich text as a document; the typed words are in it.
     expect((screen.getByLabelText("Rich text") as HTMLTextAreaElement).value).toContain("Typed rich text")
     const alert = screen.getByText(copy.partFailed).closest("[role=alert]")
@@ -325,7 +316,7 @@ describe("B162 the page editor survives a query error", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
     })
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Contacts" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Contacts" } })
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.editor.page.save }))
     })
@@ -343,7 +334,7 @@ describe("B162 the page editor survives a query error", () => {
     await waitFor(() => expect(mocks.moveFailureRequests).toContainEqual({ pageId: "page-1", locale: "fr" }))
     expect(screen.queryByText(copy.partFailed)).not.toBeInTheDocument()
     expect(screen.queryByTestId("child-move-failure")).not.toBeInTheDocument()
-    const heading = screen.getByLabelText(en.editor.page.pageTitle)
+    const heading = screen.getByLabelText(en.editor.page.pageName)
     expect(heading).toBeEnabled()
     fireEvent.change(heading, { target: { value: "Bonjour" } })
     expect(heading).toHaveValue("Bonjour")
@@ -355,14 +346,14 @@ describe("B162 the page editor survives a query error", () => {
   test("P1 switching back to an earlier typed address checks it at once", async () => {
     mocks.locales = ["en", "fr"]
     mount([], { fr: true, neverPublished: true })
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Typed heading" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Typed heading" } })
     await act(async () => {
       fireEvent.click(screen.getByRole("tab", { name: /français/i }))
     })
     await act(async () => {
       fireEvent.click(screen.getByRole("tab", { name: /english/i }))
     })
-    expect(screen.getByLabelText(en.editor.page.pageTitle)).toHaveValue("Typed heading")
+    expect(screen.getByLabelText(en.editor.page.pageName)).toHaveValue("Typed heading")
     expect(mocks.addressRequests.at(-1)).toEqual({ locale: "en", slug: "typed-heading" })
   })
 
@@ -396,7 +387,7 @@ describe("B162 the page editor survives a query error", () => {
     openSettings()
     expect(screen.queryByText(/so this page uses/)).not.toBeInTheDocument()
     failTheSameCheck()
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Contacts" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Contacts" } })
     expect(await saveSent()).toMatchObject({ locale: "fr", slug: "contacts", addressIntent: "generated" })
     expect(addressField()).toHaveValue("contacts")
   })
@@ -411,7 +402,7 @@ describe("B162 the page editor survives a query error", () => {
     fireEvent.change(addressField(), { target: { value: "contact-3" } })
     fireEvent.change(addressField(), { target: { value: "contact-2" } })
     failTheSameCheck()
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Contacts" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Contacts" } })
     expect(await saveSent()).toMatchObject({ locale: "fr", slug: "contact-2", addressIntent: "typed" })
     expect(addressField()).toHaveValue("contact-2")
   })
@@ -434,9 +425,9 @@ describe("B162 the page editor survives a query error", () => {
     if (name === "cms/publication:addressAvailability") openSettings()
     expect(screen.queryByRole("button", { name: copy.retry })).not.toBeInTheDocument()
     mocks.failing.add(name)
-    fireEvent.change(screen.getByLabelText(en.editor.page.pageTitle), { target: { value: "Typed heading" } })
+    fireEvent.change(screen.getByLabelText(en.editor.page.pageName), { target: { value: "Typed heading" } })
     expect(screen.queryByText("Boundary caught an error")).not.toBeInTheDocument()
-    expect(screen.getByLabelText(en.editor.page.pageTitle)).toHaveValue("Typed heading")
+    expect(screen.getByLabelText(en.editor.page.pageName)).toHaveValue("Typed heading")
     expect(screen.getByText(copy.partFailed).closest("[role=alert]")).not.toBeNull()
     expect(screen.getByText(copy.changesSafe)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: copy.retry })).toBeInTheDocument()

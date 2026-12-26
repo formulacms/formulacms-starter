@@ -8,21 +8,21 @@ import { validateStrict } from "./strict"
 const doc = (node: unknown) => JSON.stringify({ type: "doc", content: [node] })
 const text = [{ type: "text", text: "Keep" }]
 
-describe("owner-chosen H1 storage", () => {
-  test.each(["blockTitle", "itemTitle"] as const)("%s keeps H1 bytes on repeated writes", (role) => {
+describe("owner-chosen heading level storage", () => {
+  test.each((["blockTitle", "itemTitle"] as const).flatMap((role) => [1, 2, 3, 4, 5, 6].map((level) => [role, level] as const)))("%s keeps the bytes of H%i on repeated writes", (role, level) => {
     const contract = resolveFieldContract({ contract: "title", heading: { role } })
-    const value = doc({ type: "heading", attrs: { level: 1 }, content: text })
+    const value = doc({ type: "heading", attrs: { level }, content: text })
     const first = toFieldShape(contract, value)
     expect(first).toEqual({ value, removedLinks: [] })
     expect(toFieldShape(contract, first.value)).toEqual(first)
     expect(validateStrict(contract, first.value)).toEqual({ ok: true })
   })
 
-  test.each(["blockTitle", "itemTitle"] as const)("%s keeps the previous bytes for every other title input", (role) => {
-    const contract = resolveFieldContract({ contract: "title", heading: { role } })
-    const expected = doc({ type: "heading", attrs: { level: role === "blockTitle" ? 2 : 3 }, content: text })
+  test.each([["blockTitle", undefined, 2], ["itemTitle", undefined, 3], ["blockTitle", 4, 4]] as const)("%s with start level %s gives H%i to a title without a valid level", (role, level, start) => {
+    const contract = resolveFieldContract({ contract: "title", heading: { role, level } })
+    const expected = doc({ type: "heading", attrs: { level: start }, content: text })
     const inputs = [
-      ...[2, 3, 4, 5, 6].map((level) => doc({ type: "heading", attrs: { level }, content: text })),
+      ...[0, 7, "4"].map((level) => doc({ type: "heading", attrs: { level }, content: text })),
       doc({ type: "paragraph", content: text }),
       "Keep",
     ]
@@ -32,7 +32,7 @@ describe("owner-chosen H1 storage", () => {
     }
   })
 
-  test("H1 still strips links, joins breaks and writes only the level attribute", () => {
+  test("H1 still strips links, keeps breaks and writes only the level attribute", () => {
     const contract = resolveFieldContract("title")
     const value = doc({
       type: "heading", attrs: { level: 1, unexpected: "discard" },
@@ -44,7 +44,7 @@ describe("owner-chosen H1 storage", () => {
     })
     const first = toFieldShape(contract, value)
     expect(first).toEqual({
-      value: doc({ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "First Second Third" }] }),
+      value: doc({ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "First" }, { type: "hardBreak" }, { type: "text", text: "Second" }, { type: "hardBreak" }, { type: "text", text: "Third" }] }),
       removedLinks: [{ href: "/first" }],
     })
     expect(toFieldShape(contract, first.value)).toEqual({ value: first.value, removedLinks: [] })
@@ -58,17 +58,17 @@ describe("owner-chosen H1 storage", () => {
 
   test.each([1, 4])("basic validates heading level %s through both validators", (level) => {
     const value = doc({ type: "heading", attrs: { level }, content: text })
-    expect(validateDoc(value, "basic").ok).toBe(level === 1)
-    expect(validateStrict("basic", value).ok).toBe(level === 1)
+    expect(validateDoc(value, "basic").ok).toBe(true)
+    expect(validateStrict("basic", value).ok).toBe(true)
   })
 
-  test("basic legacy HTML keeps H1 and still removes H4", () => {
-    expect(sanitizeLegacyHtml("<h1>Keep</h1><h4>Other</h4>", "basic")).toBe("<h1>Keep</h1>Other")
+  test("basic legacy HTML keeps H1 and H4", () => {
+    expect(sanitizeLegacyHtml("<h1>Keep</h1><h4>Other</h4>", "basic")).toBe("<h1>Keep</h1><h4>Other</h4>")
   })
 
-  test.each(["basic", "full"] as const)("AI Markdown never makes H1 in %s", (profile) => {
+  test.each(["basic", "full"] as const)("AI Markdown keeps # as H1 in %s", (profile) => {
     const value = buildFieldDoc("# Top", profile, undefined, { markdown: true })
-    expect(value).toEqual({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Top" }] }] })
+    expect(value).toEqual({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Top" }] }] })
     expect(validateStrict(profile, JSON.stringify(value))).toEqual({ ok: true })
   })
 })

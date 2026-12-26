@@ -109,6 +109,7 @@ function imageBlock(storageId: Id<"_storage">): Block {
     type: "hero",
     enabled: true,
     primary: {
+      heading: createSampleBlock("hero").primary.heading,
       eyebrow: "Media",
       eyebrowLinkLabel: "About us",
       eyebrowLink: { type: "external", url: "https://example.test/about" },

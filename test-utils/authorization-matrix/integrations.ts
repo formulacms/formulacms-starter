@@ -31,7 +31,7 @@ if (Object.keys(import.meta.glob("../../convex/lib/ai.ts")).length) {
       ...original,
       generateRuntimeText: async (_model: unknown, options: { phase: string }) => {
       const text = options.phase === "page-outline"
-        ? "[title]Matrix page[/title]\n[slug]matrix-page[/slug]\n[metaTitle]Matrix page[/metaTitle]\n[metaDescription]A matrix page.[/metaDescription]\n[outline]\n- hero | Introduce the page\n[/outline]"
+        ? "[title]Matrix page[/title]\n[slug]matrix-page[/slug]\n[metaTitle]Matrix page[/metaTitle]\n[metaDescription]A matrix page.[/metaDescription]\n[outline]\n- fixture-hero | Introduce the page\n[/outline]"
         : options.phase === "page-meta"
           ? "[metaTitle]Matrix page[/metaTitle]\n[metaDescription]A matrix page.[/metaDescription]"
           : "[title]Matrix text[/title]\n[description]Matrix description[/description]"
@@ -193,7 +193,7 @@ function localJobRows(): AuthorizationRow[] {
     brief: "Matrix job",
     locale: "en",
     meta: { title: "Matrix job", slug: "matrix-job" },
-    rows: [{ blockType: "hero", purpose: "Introduce the page" }],
+    rows: [{ blockType: "fixture-hero", purpose: "Introduce the page" }],
   }
   const seedLocalJob = async (t: Site, state: MatrixState) => {
     await seedState(t, state)
@@ -351,7 +351,7 @@ export const integrationsRows: AuthorizationRow[] = [
                       meta: { title: "Matrix job", slug: "matrix-job" },
                       rows: [
                         {
-                          blockType: "hero",
+                          blockType: "fixture-hero",
                           purpose: "Introduce the page",
                         },
                       ],
@@ -474,7 +474,7 @@ export const integrationsRows: AuthorizationRow[] = [
     brief: "Write a short title", locale: "en", fieldLabel: "Title",
   }), { value: expect.any(String) }),
   aiOwnerOnly("agents/contentWriter:generateBlock", () => ({
-    blockType: "hero", brief: "Introduce the site", locale: "en",
+    blockType: "fixture-hero", brief: "Introduce the site", locale: "en",
   }), object),
   aiOwnerOnly("agents/contentWriter:generateRichText", () => ({
     brief: "Write a short paragraph", locale: "en", fieldLabel: "Body", profile: "basic",
@@ -486,7 +486,7 @@ export const integrationsRows: AuthorizationRow[] = [
     brief: "A useful matrix page", locale: "en", pageType: "page",
   }), object),
   aiOwnerOnly("agents/contentWriter:generatePageBlock", () => ({
-    blockType: "hero", pageBrief: "A useful matrix page", purpose: "Introduce the topic", locale: "en",
+    blockType: "fixture-hero", pageBrief: "A useful matrix page", purpose: "Introduce the topic", locale: "en",
   }), object),
   aiOwnerOnly("agents/helpAssistant:answer", () => ({
     question: "How do I publish a page?",

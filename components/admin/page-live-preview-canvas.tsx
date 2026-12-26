@@ -12,6 +12,9 @@ import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { isPrimitiveValueEmpty, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import {
+  atTitleLevel,
+  storedTitleLevel,
+  toFieldShape,
   mergeRemovedLinks,
   type RemovedRichTextLink,
 } from "@/convex/lib/richtext/shape"
@@ -54,6 +57,7 @@ import { PAGE_HEADING_HOST_OCCURRENCE } from "@/components/block-kit"
 import { PageHeadingHost } from "@/components/blocks/_shared/page-heading-host"
 import { BlockList, blocksForOutline } from "@/components/blocks/block-list"
 import type { BlockRenderContext } from "@/lib/blocks/links"
+import { drawParts } from "@/lib/blocks/open-parts"
 import {
   parseFieldPath,
   setValueAtFieldPath,
@@ -67,6 +71,7 @@ import type {
 } from "./visual-editing-types"
 import {
   capturePageField,
+  descriptorAt,
   applyPageField,
   rebasePageField,
   reconcilePageFieldEcho,
@@ -127,6 +132,8 @@ type PreviewFieldTarget = {
   maxLength?: number
   /** A required field still empty: the kit keeps its host as a marked slot. */
   emptyRequired?: boolean
+  /** The empty icon draws its own placeholder; the slot adds no visible text. */
+  iconPlaceholder?: boolean
   isEmptyRequired?: (value: string) => boolean
 }
 
@@ -279,13 +286,15 @@ function collectPreviewTargets(
       const filled = name.trim() ||
         (isUploadedIconValue(value) && typeof value.url === "string" && value.url.trim())
       const emptyRequired = !filled && required(fieldPath)
-      if (filled || emptyRequired)
+      const iconPlaceholder = def.config.showsPlaceholder === true && isPrimitiveValueEmpty(def, value)
+      if (filled || emptyRequired || (iconPlaceholder && typeof value === "string"))
         targets.push({
           fieldPath,
           label,
           kind: "icon",
           value: name,
           ...(emptyRequired ? { emptyRequired } : {}),
+          ...(iconPlaceholder ? { iconPlaceholder } : {}),
         })
       return
     }
@@ -676,6 +685,7 @@ function PreviewFieldEntries({
 }
 
 function AdminBlockPreviewZone({
+  pageType,
   heading,
   blocks,
   ctx,
@@ -698,6 +708,7 @@ function AdminBlockPreviewZone({
   onFocusToolbar,
   renderPage,
 }: PageHeadingContent & {
+  pageType: string
   blocks: Block[]
   ctx: BlockRenderContext
   selectedBlockId: string | null
@@ -739,7 +750,7 @@ function AdminBlockPreviewZone({
   const interceptedContext: BlockRenderContext = {
     ...ctx,
     previewBlock: (block, render) => {
-      // A Heading the page host renders (no opener) reuses this occurrence's
+      // A Heading the page host renders reuses this occurrence's
       // activation, without block selection or block controls.
       const pageHost = block === PAGE_HEADING_HOST_OCCURRENCE
       const index = visible.findIndex(
@@ -760,12 +771,7 @@ function AdminBlockPreviewZone({
             fieldLabel(readBlock(block).type)
           )
 
-      if (
-        heading !== undefined &&
-        (pageHost ||
-          (readBlockDefinition(readBlock(block).type)?.opensPage &&
-            index === 0))
-      ) {
+      if (heading !== undefined && pageHost) {
         fieldTargets.push({
           fieldPath: "page.heading",
           label: t("pageHeading"),
@@ -889,7 +895,8 @@ function AdminBlockPreviewZone({
 
       /** The empty slot of a required field: the in-place editor's outline
        * (preview-inline-editor PREVIEW_EDITING_OUTLINE; a Rich text body draws
-       * none) around "Required: <field>" in muted text. */
+       * none) around "Required: <field>" in muted text. An icon placeholder
+       * marks its own place, so it keeps only the words for screen readers. */
       function requiredSlot(
         rendered: ReactElement<Record<string, unknown>>,
         target: PreviewFieldTarget
@@ -899,14 +906,16 @@ function AdminBlockPreviewZone({
           {
             className: cn(
               rendered.props.className as string | undefined,
-              target.profile !== "full" && "outline outline-1 outline-ring"
+              target.profile !== "full" && !target.iconPlaceholder && "outline outline-1 outline-ring"
             ),
             "data-preview-required": "",
           },
           <>
-            <span aria-hidden className="text-muted-foreground">
-              {t("requiredField", { field: target.label })}
-            </span>
+            {target.iconPlaceholder ? (rendered.props.children as ReactNode) : (
+              <span aria-hidden className="text-muted-foreground">
+                {t("requiredField", { field: target.label })}
+              </span>
+            )}
             <span className="sr-only">
               {t("requiredFieldDescription", { field: target.label })}
             </span>
@@ -970,20 +979,20 @@ function AdminBlockPreviewZone({
               inlineActivationDiagnostic(
                 "Click stays in the active inline editor"
               )
-              // A plain text host may sit in a link, button or label. A
-              // click in its editor places the caret only: it never follows
-              // the link, submits or moves the focus.
-              if (event.target.closest("a, button, label"))
+              // A plain text host may sit in a link, button, label or
+              // summary. A click in its editor places the caret only: it never
+              // follows the link, submits, moves the focus or closes the part.
+              if (event.target.closest("a, button, label, summary"))
                 event.preventDefault()
               return
             }
-            // Space can activate an ancestor button after inserting text in
-            // its editor. That keyboard click targets the button, not the
-            // editor, and must not select the block's first form control.
+            // Space can activate an ancestor button or summary after inserting
+            // text in its editor. That keyboard click targets the ancestor, not
+            // the editor, and must not select the block's first form control.
             if (
               event.detail === 0 &&
               event.target instanceof Element &&
-              event.target.closest("button")?.querySelector("[data-preview-inline-editor]")
+              event.target.closest("button, summary")?.querySelector("[data-preview-inline-editor]")
             ) {
               event.preventDefault()
               event.stopPropagation()
@@ -1117,7 +1126,6 @@ function AdminBlockPreviewZone({
                   fieldPath: requestedFieldPath,
                   profile,
                   contract = profile,
-                  headingFloor,
                   rendered,
                 }) => {
                   const fieldPath = parseFieldPath(requestedFieldPath).join(".")
@@ -1148,7 +1156,7 @@ function AdminBlockPreviewZone({
                             ? RICH_TEXT_PROSE_CLASSES
                             : undefined
                         }
-                        headingFloor={headingFloor}
+                        sessionId={activeSession.inlineSessionId}
                         value={activeSession.draft}
                         initialPoint={initialPoint}
                         label={fieldPath === "page.heading"
@@ -1245,12 +1253,20 @@ function AdminBlockPreviewZone({
                     ? requiredSlot(stamped, target)
                     : stamped
                 },
-                previewKitBlock: (rendered) =>
-                  isValidElement<Record<string, unknown>>(rendered)
-                    ? cloneElement(rendered, {
+                // The parts of the selected block stand open. No block has a
+                // group here: a part that the browser opens (find in page)
+                // would close another one without React.
+                previewKitBlock: (rendered) => {
+                  const drawn = drawParts(rendered, () => ({
+                    name: undefined,
+                    ...(selected ? { open: true } : {}),
+                  }))
+                  return isValidElement<Record<string, unknown>>(drawn)
+                    ? cloneElement(drawn, {
                         "data-preview-field-kit": "true",
                       })
-                    : rendered,
+                    : drawn
+                },
               })
             : null}
           {!pageHost && (
@@ -1273,7 +1289,7 @@ function AdminBlockPreviewZone({
     blocks: blocksForOutline(blocks, ctx),
     pageHeading: heading,
     locale: ctx.locale,
-    mode: pageHeadingModeFor("page"),
+    mode: pageHeadingModeFor(pageType),
   })
   if (renderPage) {
     const page = renderPage(blocks, interceptedContext)
@@ -1317,7 +1333,19 @@ export function isBlockMostlyInView(
   return visible >= Math.min(rect.height, viewportHeight) / 2
 }
 
+/** The value a field opened with. A title takes the level chosen since. */
+function openingValue(block: Block, session: PreviewInlineSession): string {
+  const level = storedTitleLevel(session.draft, 0)
+  const field = descriptorAt(block, parseFieldPath(session.fieldPath))
+  if (!level || field?.kind !== "richText") return session.cancellationValue
+  return atTitleLevel(
+    toFieldShape(resolveFieldContract(field.config), session.cancellationValue).value,
+    level
+  )
+}
+
 export function PageLivePreviewCanvas({
+  pageType,
   heading,
   blocks,
   locale,
@@ -1339,6 +1367,7 @@ export function PageLivePreviewCanvas({
   renderPage,
   renderBlocksTransform,
 }: PageHeadingContent & {
+  pageType: string
   title: string
   blocks: Block[]
   locale: string
@@ -1381,7 +1410,7 @@ export function PageLivePreviewCanvas({
     // controls, field entry points and the open TipTap island join its tab order.
     const restore: Array<() => void> = []
     for (const node of canvasHost.current?.querySelectorAll<HTMLElement>(
-      "a[href], button, input, select, textarea, [tabindex]"
+      "a[href], button, summary, input, select, textarea, [tabindex]"
     ) ?? []) {
       if (node.closest("[data-preview-inline-editor], [data-preview-inline-toolbar]") ||
         node.matches("[data-preview-block-control], [data-preview-keyboard-field]")) continue
@@ -1896,14 +1925,14 @@ export function PageLivePreviewCanvas({
   // host's content, and a renderer hides an empty field (`Text`, `RichText`,
   // or `{!fields.isEmpty(…) && …}`), so clearing it in place must not remove
   // its host, the open editor and its undo history (or move the page under
-  // the pointer).
+  // the pointer). A title shows it at the level chosen since.
   const shown = session
     ? projected.map((block) =>
         readBlock(block).id === session.blockId
           ? (setValueAtFieldPath(
               block,
               parseFieldPath(session.fieldPath),
-              session.cancellationValue
+              openingValue(block, session)
             ) as Block)
           : block
       )
@@ -1914,6 +1943,7 @@ export function PageLivePreviewCanvas({
   return (
     <div className="contents" ref={canvasHost}>
       <AdminBlockPreviewZone
+        pageType={pageType}
         heading={
           session && isPageHeadingTarget(session)
             ? session.cancellationValue

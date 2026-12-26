@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { afterEach, expect, test } from "vitest"
+import { afterEach, expect, test, vi } from "vitest"
 import { syncBlockRegistration } from "./sync-block-registration"
 
 const roots: string[] = []
@@ -61,5 +61,19 @@ test.each(["mother", "child"])(
       expect(await readFile(join(root, file))).toEqual(
         await readFile(join(sourceRoot, file))
       )
+    // The generated archive list is old: the check fails.
+    await writeFile(join(root, "engine.manifest.json"), await readFile(join(sourceRoot, "engine.manifest.json")))
+    const manifest = join(root, files[0]!)
+    const entries = JSON.parse(await readFile(manifest, "utf8"))
+    await writeFile(manifest, JSON.stringify([{ ...entries[0], archived: true }, ...entries.slice(1)]))
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => { throw new Error(`exit ${code}`) })
+    const message = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await expect(syncBlockRegistration(root, true)).rejects.toThrow("exit 1")
+      expect(message).toHaveBeenCalledWith(expect.stringContaining("convex/lib/blocks/index.ts"))
+    } finally {
+      exit.mockRestore()
+      message.mockRestore()
+    }
   }
 )

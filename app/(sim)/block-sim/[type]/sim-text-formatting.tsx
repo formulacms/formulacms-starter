@@ -27,6 +27,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { contractSpec } from "@/convex/lib/richtext/contracts"
 import type { PreviewInlineFormat } from "@/components/admin/preview-inline-editor"
 import { useVisualTweak } from "./visual-tweak-store"
 import { SIM_ACCENT } from "./sim-accent"
@@ -49,9 +50,8 @@ export function SimTextFormatting() {
   const { activeText, mode, formatSample } = useVisualTweak()
   if (!activeText || activeText.field.contract === "plain" || mode !== "edit")
     return null
-  const block =
-    activeText.field.contract === "basic" ||
-    activeText.field.contract === "full"
+  const { contract } = activeText.field
+  const block = contract === "basic" || contract === "full" ? contract : null
   function marks(
     next: string[],
     commands: readonly { command: PreviewInlineFormat }[]
@@ -150,12 +150,7 @@ export function SimTextFormatting() {
             }
             onValueChange={(value) => {
               if (value === "P") formatSample("paragraph")
-              else if (`H${activeText.headingLevel}` !== value) {
-                const rank = activeText.paragraphStyles?.find(
-                  (option) => option.value === value
-                )?.rank
-                if (rank) formatSample(rank === 2 ? "heading" : "subheading")
-              }
+              else formatSample(value as PreviewInlineFormat)
             }}
           >
             <SelectTrigger
@@ -169,9 +164,9 @@ export function SimTextFormatting() {
                 <SelectItem value="P">
                   {fr ? "Paragraphe" : "Paragraph"}
                 </SelectItem>
-                {activeText.paragraphStyles?.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.value}
+                {[...contractSpec(block).headingLevels].map((level) => (
+                  <SelectItem key={level} value={`H${level}`}>
+                    {`H${level}`}
                   </SelectItem>
                 ))}
               </SelectGroup>

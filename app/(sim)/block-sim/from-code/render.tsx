@@ -3,18 +3,18 @@ import { join, relative, sep } from "node:path"
 import { notFound } from "next/navigation"
 import React from "react"
 import ts from "typescript"
-import { bindBlockFields, KitImage, RichText, Text } from "@/components/block-kit"
+import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "@/components/block-kit"
 import { blockLinkAttrs } from "@/components/blocks/render-helpers"
 import { BlockList } from "@/components/blocks/block-list"
 import { PublicSurface } from "@/components/ui/public-surface"
 import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
-import { fromCodeRendererFailure } from "@/lib/blocks/authoring/renderer-expression-rule"
+import { aiRendererResult, fromCodeRendererFailure } from "@/lib/blocks/authoring/renderer-expression-rule"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { deriveOutlineDescriptor, resolvePageOutline } from "@/lib/blocks/page-outline"
+import { heldBlock } from "./held"
 import { current, loadPreview } from "./scratch"
-import { PreviewTheme } from "./theme"
 
 // A deletion can trigger the global CSS scan before the replacement exists.
 // Compile only this admitted paste, using the same theme and variants as the site.
@@ -36,11 +36,13 @@ async function previewUtilities(sourcePath: string, nonce: string) {
   return result.css as string
 }
 
-export async function renderPreview(nonce: string, theme: "light" | "dark") {
-  const preview = await loadPreview(nonce)
+export async function renderPreview(nonce: string) {
+  // A held AI answer is drawn as it is. Only the paste of a converter preview is converted again.
+  const held = await heldBlock(nonce)
+  const preview = held ? { ...held, rendererBody: held.body } : await loadPreview(nonce)
   if (!preview) notFound()
   const utilities = await previewUtilities(preview.sourcePath, nonce)
-  if (current(nonce)?.body !== preview.rendererBody) notFound()
+  if ((held ? await heldBlock(nonce) : current(nonce))?.body !== preview.rendererBody) notFound()
   const { spec, rendererBody, styleSource } = preview
   const { type } = spec
   const descriptor = {
@@ -57,23 +59,23 @@ export async function renderPreview(nonce: string, theme: "light" | "dark") {
     descriptors: { [type]: deriveOutlineDescriptor(descriptor)! },
   })
 
-  // Compile only the freshly emitted, persistence-checked JSX, and only in the
-  // From code grammar. Field values stay data, passed separately to the same
+  // Compile only checked JSX, and only in its own grammar: that of the converter,
+  // or the rules for the code of an AI answer. Field values stay data, passed separately to the same
   // kit components as a created block.
-  if (fromCodeRendererFailure(rendererBody, spec.primary.fields)) notFound()
+  if (held ? aiRendererResult(rendererBody, spec.primary.fields).refused.length
+    : fromCodeRendererFailure(rendererBody, spec.primary.fields)) notFound()
   const { outputText } = ts.transpileModule(`const view = (${rendererBody})`, {
     fileName: "preview.tsx",
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   })
-  const view = new Function("React", "Text", "RichText", "KitImage", "fields", "ctx", "blockLinkAttrs", "primary",
+  const view = new Function("React", "Text", "RichText", "KitImage", "KitIcon", "fields", "ctx", "blockLinkAttrs", "block", "primary",
     `"use strict";\n${outputText}\nreturn view`)
   const registry = {
     [type]: (_block: Block, ctx: BlockRenderContext) =>
-      view(React, Text, RichText, KitImage, fields, ctx, blockLinkAttrs, sample.primary),
+      view(React, Text, RichText, KitImage, KitIcon, fields, ctx, blockLinkAttrs, sample, sample.primary),
   }
   return (
     <PublicSurface data-public-simulator="" className="bg-background">
-      <PreviewTheme theme={theme} />
       <style>{utilities}</style>
       <style>{`html { scrollbar-gutter: auto; }
 @layer site-blocks {\n${styleSource}\n}`}</style>

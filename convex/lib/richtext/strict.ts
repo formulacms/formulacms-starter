@@ -62,8 +62,6 @@ export function validateStrict(
       return { ok: false, error: "node must have a string type" }
     }
     const type = node.type
-    if (name === "title" && type === "hardBreak")
-      return { ok: false, error: "a title is one line and has no line break" }
     if (!spec.nodes.has(type))
       return { ok: false, error: `node "${type}" is not allowed` }
     const children = node.content
@@ -76,7 +74,7 @@ export function validateStrict(
         return { ok: false, error: "text nodes must have nonempty text" }
       }
       if (name === "title" && /[\r\n]/.test(node.text))
-        return { ok: false, error: "a title is one line and has no line break" }
+        return { ok: false, error: "a line break in a title is a hardBreak node" }
       if (list.length)
         return { ok: false, error: "text nodes cannot have content" }
     }

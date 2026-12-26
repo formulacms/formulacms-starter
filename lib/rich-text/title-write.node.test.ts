@@ -1,19 +1,20 @@
-import { fixtureCardsType } from "@/test-utils/fixture-blocks"
+import { fixtureCardsType, fixtureProseType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
-  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal())
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
 })
 import { vi } from "vitest"
 import { describe, expect, test } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import type { Block } from "@/convex/lib/blocks"
 import { prepareBlockTitles } from "./title-write"
-import { canonicalTitleLine } from "./title-write"
+import { canonicalTitle, parseLegacyTitle } from "./title-write"
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { renderStaticRichTextDocument } from "./static-render"
 import { renderToStaticMarkup } from "react-dom/server"
 
-// Owner 2026-11-04 (ADR-0055 amendment): a title is one line. Every break
-// becomes one space on save. One pure function, used by every title writer.
+// ADR-0055 amendment (owner 2026-12-25): a title may take several lines. A
+// save keeps every break between two lines and drops empty lines. One pure function, used by every title writer.
 
 type Node = Record<string, unknown>
 const heading = (content?: Node[], level = 2) =>
@@ -31,38 +32,43 @@ const text = (value: string, marks?: Node[]): Node => ({
 const br: Node = { type: "hardBreak" }
 const bold = [{ type: "bold" }]
 
-describe("canonicalTitleLine", () => {
-  test("an inner break becomes one space; a trailing break is dropped", () => {
-    expect(canonicalTitleLine(heading([text("a"), br, text("b"), br]))).toBe(
-      heading([text("a b")])
+test.each([["itemTitle", undefined, 3], ["blockTitle", 4, 4]] as const)("an HTML title of a %s with start level %s becomes H%i", (role, level, start) => {
+  const contract = resolveFieldContract({ contract: "title", heading: { role, level } })
+  expect(parseLegacyTitle("<p>Call us</p>", contract).value).toBe(heading([text("Call us")], start))
+})
+
+describe("canonicalTitle", () => {
+  test("B770: an inner break stays; a trailing break is dropped", () => {
+    expect(canonicalTitle(heading([text("a"), br, text("b"), br]))).toBe(
+      heading([text("a"), br, text("b")])
     )
   })
 
   test("every break at the very end is dropped, not only the last one", () => {
-    expect(canonicalTitleLine(heading([text("a"), br, br]))).toBe(
+    expect(canonicalTitle(heading([text("a"), br, br]))).toBe(
       heading([text("a")])
     )
   })
 
-  test("consecutive and leading breaks collapse to one space or nothing", () => {
+  test("consecutive and leading breaks collapse to one break or nothing", () => {
     expect(
-      canonicalTitleLine(heading([br, text("a"), br, br, text("b")]))
-    ).toBe(heading([text("a b")]))
+      canonicalTitle(heading([br, text("a"), br, br, text("b")]))
+    ).toBe(heading([text("a"), br, text("b")]))
   })
 
   test("row 1: an already-canonical title comes back byte for byte", () => {
     const value = heading([text("a b")])
-    expect(canonicalTitleLine(value)).toBe(value)
+    expect(canonicalTitle(value)).toBe(value)
     const marked = heading([text("a", bold), text(" b")])
-    expect(canonicalTitleLine(marked)).toBe(marked)
+    expect(canonicalTitle(marked)).toBe(marked)
   })
 
-  test("row 2: marks survive; a break between equal marks becomes a marked space", () => {
+  test("row 2: marks survive on both sides of a break", () => {
     expect(
-      canonicalTitleLine(heading([text("a", bold), br, text("last", bold), br]))
-    ).toBe(heading([text("a last", bold)]))
-    expect(canonicalTitleLine(heading([text("a", bold), br, text("b")]))).toBe(
-      heading([text("a", bold), text(" b")])
+      canonicalTitle(heading([text("a", bold), br, text("last", bold), br]))
+    ).toBe(heading([text("a", bold), br, text("last", bold)]))
+    expect(canonicalTitle(heading([text("a", bold), br, text("b")]))).toBe(
+      heading([text("a", bold), br, text("b")])
     )
   })
 
@@ -75,14 +81,14 @@ describe("canonicalTitleLine", () => {
       '{"type":"paragraph"}',
       '"a string"',
     ])
-      expect(canonicalTitleLine(value)).toBe(value)
+      expect(canonicalTitle(value)).toBe(value)
   })
 
   test("a title made only of breaks becomes an empty heading", () => {
-    expect(canonicalTitleLine(heading([br]))).toBe(heading())
+    expect(canonicalTitle(heading([br]))).toBe(heading())
   })
 
-  test("two paragraphs and a newline inside text join with one space", () => {
+  test("two paragraphs and a newline inside text become two lines", () => {
     const two = JSON.stringify({
       type: "doc",
       content: [
@@ -90,27 +96,27 @@ describe("canonicalTitleLine", () => {
         { type: "paragraph", content: [text("b")] },
       ],
     })
-    expect(canonicalTitleLine(two)).toBe(heading([text("a b")]))
-    expect(canonicalTitleLine(heading([text("a\nb")]))).toBe(
-      heading([text("a b")])
+    expect(canonicalTitle(two)).toBe(heading([text("a"), br, text("b")]))
+    expect(canonicalTitle(heading([text("a\nb")]))).toBe(
+      heading([text("a"), br, text("b")])
     )
   })
 
   test("row 8: another locale's value is not touched by canonicalising this one", () => {
     const en = heading([text("Hello"), br])
     const fr = heading([text("Bonjour l’équipe « œuvre »")])
-    expect(canonicalTitleLine(fr)).toBe(fr)
-    expect(canonicalTitleLine(en)).toBe(heading([text("Hello")]))
+    expect(canonicalTitle(fr)).toBe(fr)
+    expect(canonicalTitle(en)).toBe(heading([text("Hello")]))
   })
 
   test("row 9: canonicalising is stable (load, save, load)", () => {
-    const once = canonicalTitleLine(heading([text("a"), br, br, text("b")]))
-    expect(canonicalTitleLine(once)).toBe(once)
+    const once = canonicalTitle(heading([text("a"), br, br, text("b")]))
+    expect(canonicalTitle(once)).toBe(once)
   })
 })
 
 function hero(title: string, description?: string): Block {
-  const sample = createSampleBlock("rich-text")
+  const sample = createSampleBlock(fixtureProseType)
   return {
     ...sample,
     id: "h1",
@@ -125,18 +131,18 @@ function hero(title: string, description?: string): Block {
 const titleOf = (block: Block) =>
   (block as unknown as { primary: { heading: string } }).primary.heading
 
-describe("prepareBlockTitles makes a title one line when it prepares a save", () => {
+describe("prepareBlockTitles keeps the lines of a title when it prepares a save", () => {
   const withBreaks = heading([text("Un"), br, text("Deux"), br])
-  const oneLine = heading([text("Un Deux")])
+  const twoLines = heading([text("Un"), br, text("Deux")])
 
-  test("a save and a draft read both turn breaks into spaces", () => {
+  test("B770: a save and a draft read both keep the break", () => {
     const saved = prepareBlockTitles([hero(withBreaks)], "en", [], true)
-    expect(titleOf(saved.value[0])).toBe(oneLine)
+    expect(titleOf(saved.value[0])).toBe(twoLines)
     const draft = prepareBlockTitles([hero(withBreaks)], "en")
-    expect(titleOf(draft.value[0])).toBe(oneLine)
+    expect(titleOf(draft.value[0])).toBe(twoLines)
   })
 
-  test("the form editor's paragraph shape is converted, then made one line", () => {
+  test("the form editor's paragraph shape is converted and keeps its break", () => {
     const formShape = JSON.stringify({
       type: "doc",
       content: [
@@ -148,14 +154,16 @@ describe("prepareBlockTitles makes a title one line when it prepares a save", ()
     })
     const saved = prepareBlockTitles([hero(formShape)], "en", [], true)
     expect(JSON.parse(titleOf(saved.value[0])).content[0].content).toEqual([
-      text("Un Deux"),
+      text("Un"),
+      br,
+      text("Deux"),
     ])
   })
 
   test("row 1: an unchanged title saves byte for byte", () => {
-    const block = hero(oneLine)
+    const block = hero(twoLines)
     const saved = prepareBlockTitles([block], "en", [], true)
-    expect(titleOf(saved.value[0])).toBe(oneLine)
+    expect(titleOf(saved.value[0])).toBe(twoLines)
   })
 
   test("non-title rich-text fields keep a trailing break", () => {
@@ -163,28 +171,27 @@ describe("prepareBlockTitles makes a title one line when it prepares a save", ()
       type: "doc",
       content: [{ type: "paragraph", content: [text("Body"), br] }],
     })
-    const saved = prepareBlockTitles([hero(oneLine, body)], "en", [], true)
+    const saved = prepareBlockTitles([hero(twoLines, body)], "en", [], true)
     const primary = (
       saved.value[0] as unknown as { primary: Record<string, string> }
     ).primary
     expect(primary.body).toBe(body)
   })
 
-  test("row 4: the public heading renders no <br> for a stored break", () => {
+  test("row 4: B770: the public heading renders the stored break", () => {
     const saved = titleOf(
       prepareBlockTitles([hero(withBreaks)], "en", [], true).value[0]
     )
     const html = renderToStaticMarkup(
       renderStaticRichTextDocument(JSON.parse(saved), "title")
     )
-    expect(html).not.toMatch(/<br\s*\/?>/)
-    expect(html).toContain("Un Deux")
+    expect(html).toMatch(/Un<br\s*\/?>Deux/)
   })
 
   test.each([
     [fixtureCardsType, "title"],
   ] as const)(
-    "list rows: %s items[].%s becomes one line on write and on a draft read",
+    "list rows: %s items[].%s keeps its lines on write and on a draft read",
     (type, field) => {
       const sample = createSampleBlock(type)
       const itemTitle = heading([text("Un"), br, text("Deux"), br], 3)
@@ -199,12 +206,12 @@ describe("prepareBlockTitles makes a title one line when it prepares a save", ()
       const value = (
         saved.value[0] as unknown as { items: Record<string, string>[] }
       ).items[0][field]
-      expect(JSON.parse(value).content[0].content).toEqual([text("Un Deux")])
+      expect(JSON.parse(value).content[0].content).toEqual([text("Un"), br, text("Deux")])
       const draft = prepareBlockTitles([block], "en")
       const kept = (
         draft.value[0] as unknown as { items: Record<string, string>[] }
       ).items[0][field]
-      expect(JSON.parse(kept).content[0].content).toEqual([text("Un Deux")])
+      expect(JSON.parse(kept).content[0].content).toEqual([text("Un"), br, text("Deux")])
     }
   )
 })

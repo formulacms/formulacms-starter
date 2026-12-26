@@ -4,12 +4,13 @@ import { CONTACT_EDITABLE_DEFAULTS } from "../../../lib/forms/contact"
 import { buildPMDocForContract } from "../richtext/build"
 import type { BlockCoverageException } from "./identity"
 
+const headingField = {
+  contract: "title",
+  heading: { role: "blockTitle" },
+  placeholder: "Get in touch",
+} as const
 const primary = group({
-  heading: richText({
-    contract: "title",
-    heading: { role: "blockTitle" },
-    placeholder: "Get in touch",
-  }),
+  heading: richText(headingField),
   submitLabel: text({
     ownerOnly: true,
     placeholder: CONTACT_EDITABLE_DEFAULTS.en.submitLabel,
@@ -19,111 +20,86 @@ const primary = group({
   }).optional(),
 })
 
+const titleDoc = (text: string) =>
+  JSON.stringify(buildPMDocForContract(text, headingField))
+
 /** A section heading over a form; only its invitation and outcome are authored. */
 export const contactFormDef = {
   type: "contact-form" as const,
   requiresModule: "form",
   localizedSample: {
     en: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Get in touch", { contract: "title" })
-      ),
+      heading: titleDoc("Get in touch"),
       submitLabel: "Send message",
       thankYouMessage:
         "Thank you for your message. We’ll get back to you soon.",
     },
     fr: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Contactez-nous", { contract: "title" })
-      ),
+      heading: titleDoc("Contactez-nous"),
       submitLabel: "Envoyer le message",
       thankYouMessage:
         "Merci pour votre message. Nous vous répondrons bientôt.",
     },
     es: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Ponte en contacto", { contract: "title" })
-      ),
+      heading: titleDoc("Ponte en contacto"),
       submitLabel: "Enviar mensaje",
       thankYouMessage: "Gracias por tu mensaje. Te responderemos pronto.",
     },
     it: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Contattaci", { contract: "title" })
-      ),
+      heading: titleDoc("Contattaci"),
       submitLabel: "Invia messaggio",
       thankYouMessage: "Grazie per il tuo messaggio. Ti risponderemo presto.",
     },
     pt: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Entre em contato", { contract: "title" })
-      ),
+      heading: titleDoc("Entre em contato"),
       submitLabel: "Enviar mensagem",
       thankYouMessage: "Obrigado pela sua mensagem. Responderemos em breve.",
     },
     nl: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Neem contact op", { contract: "title" })
-      ),
+      heading: titleDoc("Neem contact op"),
       submitLabel: "Bericht verzenden",
       thankYouMessage:
         "Bedankt voor je bericht. We nemen binnenkort contact met je op.",
     },
     sv: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Kontakta oss", { contract: "title" })
-      ),
+      heading: titleDoc("Kontakta oss"),
       submitLabel: "Skicka meddelande",
       thankYouMessage: "Tack för ditt meddelande. Vi återkommer snart.",
     },
     pl: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Skontaktuj się z nami", { contract: "title" })
-      ),
+      heading: titleDoc("Skontaktuj się z nami"),
       submitLabel: "Wyślij wiadomość",
       thankYouMessage: "Dziękujemy za wiadomość. Wkrótce odpowiemy.",
     },
     ru: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Свяжитесь с нами", { contract: "title" })
-      ),
+      heading: titleDoc("Свяжитесь с нами"),
       submitLabel: "Отправить сообщение",
       thankYouMessage: "Спасибо за ваше сообщение. Мы скоро вам ответим.",
     },
     tr: {
-      heading: JSON.stringify(
-        buildPMDocForContract("Bizimle iletişime geçin", { contract: "title" })
-      ),
+      heading: titleDoc("Bizimle iletişime geçin"),
       submitLabel: "Mesaj gönder",
       thankYouMessage:
         "Mesajınız için teşekkür ederiz. En kısa sürede size dönüş yapacağız.",
     },
     hi: {
-      heading: JSON.stringify(
-        buildPMDocForContract("हमसे संपर्क करें", { contract: "title" })
-      ),
+      heading: titleDoc("हमसे संपर्क करें"),
       submitLabel: "संदेश भेजें",
       thankYouMessage: "आपके संदेश के लिए धन्यवाद। हम जल्द ही आपसे संपर्क करेंगे।",
     },
     zh: {
-      heading: JSON.stringify(
-        buildPMDocForContract("联系我们", { contract: "title" })
-      ),
+      heading: titleDoc("联系我们"),
       submitLabel: "发送消息",
       thankYouMessage: "感谢您的留言。我们会尽快回复您。",
     },
     ja: {
-      heading: JSON.stringify(
-        buildPMDocForContract("お問い合わせ", { contract: "title" })
-      ),
+      heading: titleDoc("お問い合わせ"),
       submitLabel: "メッセージを送信",
       thankYouMessage:
         "お問い合わせありがとうございます。近日中にご返信いたします。",
     },
     ko: {
-      heading: JSON.stringify(
-        buildPMDocForContract("문의하기", { contract: "title" })
-      ),
+      heading: titleDoc("문의하기"),
       submitLabel: "메시지 보내기",
       thankYouMessage: "메시지를 보내 주셔서 감사합니다. 곧 답변드리겠습니다.",
     },

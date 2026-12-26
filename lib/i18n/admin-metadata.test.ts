@@ -1,6 +1,6 @@
 import { blockProfileAny, blockProfile } from "@/test-utils/block-profile"
 import { createTranslator } from "next-intl"
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import {
@@ -18,14 +18,25 @@ import {
   type Primitive,
 } from "@/convex/lib/blocks"
 import { walkDef } from "@/convex/lib/blocks/walk"
-import { BLOCK_METADATA } from "@/lib/blocks/builder"
+import { BLOCK_METADATA, readBlockMetadata } from "@/lib/blocks/builder"
+import { FIXTURE_OFFER_TYPE, fixtureOfferDef } from "@/test-utils/fixture-blocks"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: { "fixture-offer": ALL_FIXTURE_BLOCK_DEFS["fixture-offer"]! } })
+})
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/fixture-blocks")).withFixtureNames(await importOriginal()))
+
+// A block that the site owner made has the names that the site owner wrote, in one language.
+const BUNDLED = INSTALLED_BLOCK_TYPES.filter((type) => (BLOCK_METADATA as Partial<Record<string, { origin: string }>>)[type]?.origin === "system")
 const t = createTranslator({
   locale: "fr",
   messages: fr,
   namespace: "metadata",
 })
-test.skipIf(INSTALLED_BLOCK_TYPES.length === 0).each(INSTALLED_BLOCK_TYPES)(
-  "current bundled %s metadata translates without replacing technical identity", blockProfileAny(INSTALLED_BLOCK_TYPES),
+test.skipIf(BUNDLED.length === 0).each(BUNDLED)(
+  "current bundled %s metadata translates without replacing technical identity", blockProfileAny(BUNDLED),
   (type) => {
     const original = BLOCK_METADATA[type as keyof typeof BLOCK_METADATA]!
     const localized = adminBlockMetadata(type, "fr")!
@@ -36,55 +47,56 @@ test.skipIf(INSTALLED_BLOCK_TYPES.length === 0).each(INSTALLED_BLOCK_TYPES)(
     expect(original.label).not.toBe(localized.label)
   }
 )
-test("owner metadata and custom copy on a bundled identity stay intact", blockProfile([]), () => {
+test("owner metadata and custom copy on a bundled identity stay intact", () => {
   const meta = {
-    ...BLOCK_METADATA["hero"]!,
+    ...readBlockMetadata(FIXTURE_OFFER_TYPE)!,
     origin: "user" as const,
-    label: "My hero",
+    label: "My offer",
     description: "Owner copy",
   }
-  expect(adminBlockMetadata("hero", "fr", meta)).toBe(meta)
+  expect(adminBlockMetadata(FIXTURE_OFFER_TYPE, "fr", meta)).toBe(meta)
   expect(
-    adminBlockMetadata("hero", "fr", { ...meta, origin: "system" })
+    adminBlockMetadata(FIXTURE_OFFER_TYPE, "fr", { ...meta, origin: "system" })
   ).toEqual({ ...meta, origin: "system" })
   expect(adminBlockGroupLabel("heroes", "Heroes", t)).toBe("Bannières")
 })
-test("bundled field hints translate and owner primitives with identical keys remain intact", blockProfile([]), () => {
+test("bundled field hints translate and owner primitives with identical keys remain intact", () => {
   const custom = text({ placeholder: "Full name" })
   expect(adminFieldMetadata(custom, "name", t, "fr")).toEqual({
     label: "Name",
     def: custom,
   })
-  const fields = blockDefs["hero"].primary.config.fields as Record<
-    string,
-    Primitive
-  >
+  const hinted = text({ placeholder: "Join our remote team" })
   expect(
-    adminFieldMetadata(fields.eyebrowLinkLabel, "eyebrowLinkLabel", t, "fr", {
-      blockType: "hero",
-      path: "primary.eyebrowLinkLabel",
-    })
+    adminFieldMetadata(hinted, "linkLabel", t, "fr", { blockType: FIXTURE_OFFER_TYPE, path: "primary.linkLabel" })
+  ).toMatchObject({
+    label: "Nom du lien",
+    def: { config: { placeholder: "Rejoignez notre équipe à distance" } },
+  })
+})
+test("block and field labels follow the admin locale, not the translator's messages", () => {
+  const english = createTranslator({ locale: "en", messages: en, namespace: "metadata" })
+  expect(adminBlockMetadata(FIXTURE_OFFER_TYPE, "fr")?.label).toBe("Offre")
+  expect(adminBlockMetadata(FIXTURE_OFFER_TYPE, "en")?.label).toBe("Offer")
+  expect(
+    adminFieldMetadata(fixtureOfferDef.primary.config.fields.linkLabel, "linkLabel", english, "fr", {
+      blockType: FIXTURE_OFFER_TYPE,
+      path: "primary.linkLabel",
+    }).label
+  ).toBe("Nom du lien")
+  // Any locale other than "fr" reads the English labels.
+  expect(adminBlockMetadata(FIXTURE_OFFER_TYPE, "de")?.label).toBe("Offer")
+})
+test("the Hero has its French names", blockProfile(["hero"]), () => {
+  expect(adminBlockMetadata("hero", "fr")?.label).toBe("Bannière")
+  expect(adminBlockMetadata("hero", "de")?.label).toBe("Hero")
+  const fields = blockDefs["hero"].primary.config.fields as Record<string, Primitive>
+  expect(
+    adminFieldMetadata(fields.eyebrowLinkLabel, "eyebrowLinkLabel", t, "fr", { blockType: "hero", path: "primary.eyebrowLinkLabel" })
   ).toMatchObject({
     label: "Libellé du lien de surtitre",
     def: { config: { placeholder: "Rejoignez notre équipe à distance" } },
   })
-})
-test("block and field labels follow the admin locale, not the translator's messages", blockProfile([]), () => {
-  const english = createTranslator({ locale: "en", messages: en, namespace: "metadata" })
-  expect(adminBlockMetadata("hero", "fr")?.label).toBe("Bannière")
-  expect(adminBlockMetadata("hero", "en")?.label).toBe("Hero")
-  const fields = blockDefs["hero"].primary.config.fields as Record<
-    string,
-    Primitive
-  >
-  expect(
-    adminFieldMetadata(fields.eyebrowLinkLabel, "eyebrowLinkLabel", english, "fr", {
-      blockType: "hero",
-      path: "primary.eyebrowLinkLabel",
-    }).label
-  ).toBe("Libellé du lien de surtitre")
-  // Any locale other than "fr" reads the English labels.
-  expect(adminBlockMetadata("hero", "de")?.label).toBe("Hero")
 })
 test("known provider copy translates while brands and owner provider metadata remain intact", () => {
   expect(
@@ -185,10 +197,10 @@ test.each([
 
 const KEPT_BLOCKS = ["hero", "rich-text", "contact-form"] as const
 const frFields: Record<string, string> = fr.metadata.fields
-test.each(KEPT_BLOCKS)(
-  "every %s field the editor labels has its definition's French label in the French admin",
-  blockProfile(KEPT_BLOCKS),
-  (type) => {
+for (const type of KEPT_BLOCKS) test(
+  `every ${type} field the editor labels has its definition's French label in the French admin`,
+  blockProfile([type]),
+  () => {
     const def = readBlockDefinition(type)!
     const fields: { name: string; path: string; def: Primitive }[] = []
     const collect = (root: Primitive, at: string) =>
@@ -218,30 +230,26 @@ const SHIPPED_BLOCKS = [
   "hero",
   "rich-text",
 ] as const
-const frBlocks = (type: (typeof SHIPPED_BLOCKS)[number]) =>
+const frBlocks = (type: string) =>
   readBlockDefinition(type)!.labels!.fr
-test.each(
-  SHIPPED_BLOCKS.flatMap((type) =>
-    (["system", "user"] as const).map((origin) => [type, origin] as const)
-  )
-)(
-  "unchanged %s copy translates for %s origin",
-  blockProfile(SHIPPED_BLOCKS),
-  (type, origin) => {
+for (const type of [...SHIPPED_BLOCKS, FIXTURE_OFFER_TYPE]) test.each(["system", "user"] as const)(
+  `unchanged ${type} copy translates for %s origin`,
+  blockProfile(type === FIXTURE_OFFER_TYPE ? [] : [type]),
+  (origin) => {
     const localized = adminBlockMetadata(type, "fr", {
-      ...BLOCK_METADATA[type]!,
+      ...readBlockMetadata(type)!,
       origin,
     })!
     expect(localized.label).toBe(frBlocks(type).label)
     expect(localized.description).toBe(frBlocks(type).description)
   }
 )
-test("a renamed user-origin block keeps the owner label and translates its untouched description", blockProfile(["contact-form"]), () => {
-  const localized = adminBlockMetadata("contact-form", "fr", {
-    ...BLOCK_METADATA["contact-form"]!,
+test("a renamed user-origin block keeps the owner label and translates its untouched description", () => {
+  const localized = adminBlockMetadata(FIXTURE_OFFER_TYPE, "fr", {
+    ...readBlockMetadata(FIXTURE_OFFER_TYPE)!,
     origin: "user",
     label: "Write to us",
   })!
   expect(localized.label).toBe("Write to us")
-  expect(localized.description).toBe(frBlocks("contact-form").description)
+  expect(localized.description).toBe(frBlocks(FIXTURE_OFFER_TYPE).description)
 })

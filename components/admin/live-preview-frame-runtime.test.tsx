@@ -1,3 +1,6 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("@/lib/preview-build-id", () => ({ PREVIEW_BUILD_ID: "test-build" }))
 import { blockProfile } from "@/test-utils/block-profile"
 import { act, waitFor } from "@testing-library/react"
@@ -131,10 +134,11 @@ const pm = (text: string) =>
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
 const block = {
-  id: "hero",
-  type: "hero",
+  id: bannerType,
+  type: bannerType,
   enabled: true,
   primary: {
+    heading: "",
     eyebrow: "Agency",
     eyebrowLink: { type: "none" },
     description: pm("Copy"),
@@ -246,9 +250,9 @@ function setup(
   return { ...view, bridge, callbacks, props, input: runtimeInput }
 }
 describe("child frame context and generation", () => {
-  it("preview subscribes to descriptor-required modules and follows toggles", blockProfile(["hero"]), () => {
-    const original = blockDefs["hero"]
-    Reflect.set(blockDefs, "hero", { ...original, requiresModule: "form" })
+  it("preview subscribes to descriptor-required modules and follows toggles", blockProfile([]), () => {
+    const original = blockDefs[bannerType]
+    Reflect.set(blockDefs, bannerType, { ...original, requiresModule: "form" })
     const query = queryKey("cms/modules:publicBlockAvailability", {})
     controls.overrides.set(query, undefined)
     try {
@@ -261,7 +265,7 @@ describe("child frame context and generation", () => {
         expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
       }
     } finally {
-      Reflect.set(blockDefs, "hero", original)
+      Reflect.set(blockDefs, bannerType, original)
     }
   })
   it("NEW keeps the existing bridge live when pagehide retains the document in BFCache", blockProfile([]), () => {
@@ -511,7 +515,7 @@ describe("child frame context and generation", () => {
     const initialQueryArgs = activeQueryArgs()
     controls.query.mockClear()
     const commit = {
-      ...captureBlockOccurrence(input.blocks, "en", "hero")!,
+      ...captureBlockOccurrence(input.blocks, "en", bannerType)!,
       fieldPath: "primary.description",
       kind: "richText" as const,
       value: pm("First x"),
@@ -769,9 +773,10 @@ const linkedBlock = (id: string): Block => ({
 })
 const imageBlock = (id: string): Block => ({
   id,
-  type: "hero",
+  type: bannerType,
   enabled: true,
   primary: {
+    heading: "",
     eyebrow: "",
     eyebrowLink: { type: "none" },
     description: pm("Copy"),
@@ -1074,7 +1079,7 @@ describe("NEW B2 query safety", () => {
     const catalog = {
       version: "block-presentations-v1" as const,
       revision: "pinned-source-contract",
-      installedTypes: ["hero"],
+      installedTypes: [bannerType],
       contractDigests: {},
       entries: [],
     }

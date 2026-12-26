@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { referrerContentTypes } from "./lib/documentReferences"
-import { createInstalledSampleBlock } from "@/test-utils/block-profile"
+import { createSampleBlock } from "./lib/blocks/sample"
+import { fixtureProseType } from "@/test-utils/fixture-blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 
@@ -16,6 +17,11 @@ vi.mock(import("./lib/documentReferences"), async (importOriginal) => {
     ...original,
     referrerContentTypes: vi.fn(original.referrerContentTypes),
   }
+})
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
 })
 
 const modules = import.meta.glob("./**/*.ts")
@@ -129,7 +135,7 @@ describe("soft-delete guard for Page references (B180)", () => {
         marks: [{ type: "link", attrs: { pageId: targetId, href: "/target" } }],
       }] }],
     })
-    const block = createInstalledSampleBlock("rich-text") as unknown as { primary: Record<string, unknown> }
+    const block = createSampleBlock(fixtureProseType) as unknown as { primary: Record<string, unknown> }
     block.primary.body = body
     const linkerId = await owner.mutation(api.cms.pages.create, {
       pageType: "page", status: "draft", slug: "linker", title: "Linker",

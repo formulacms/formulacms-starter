@@ -22,6 +22,7 @@ import {
   adminContentTypes,
 } from "@/lib/admin/content-types"
 import { contentTypeDefs } from "@/convex/lib/contentTypes"
+import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { HeadingInput } from "./heading-input"
 
 type SettingsPanelProps = {
@@ -105,11 +106,12 @@ export function SettingsPanel({
   // storage row still carries an auto-generated internal handle
   // (`pages.slug`) for uniqueness; that's an implementation detail editors
   // don't need to see.
-  const ownsHeading = contentTypeDefs[pageType].capabilities.pageHeading
+  const nameKind = pageNameKind(contentTypeDefs[pageType])
+  const nameLabel = tPages(`newForm.${nameKind}Label`)
   // The page Heading is rich text: this field is the header's Heading editor,
   // and its AI actions read and write the marked document.
   const richHeading =
-    ownsHeading && heading !== undefined && onHeadingChange
+    nameKind === "heading" && heading !== undefined && onHeadingChange
       ? { value: heading, onChange: onHeadingChange }
       : undefined
   const routable =
@@ -127,14 +129,14 @@ export function SettingsPanel({
               htmlFor="settings-title"
               className="block text-sm font-medium"
             >
-              {t(ownsHeading ? "title" : "plainTitle")}{" "}
+              {nameLabel}{" "}
               <span className="text-xs font-normal text-muted-foreground">
                 ({currentLocale.toUpperCase()})
               </span>
             </label>
             {richHeading !== undefined ? (
               <FieldLocaleActions
-                label={t("title")}
+                label={nameLabel}
                 sourceValue={fieldSourceHeading || undefined}
                 currentValue={richHeading.value}
                 kind="richText"
@@ -146,7 +148,7 @@ export function SettingsPanel({
               />
             ) : (
               <FieldLocaleActions
-                label={t(ownsHeading ? "title" : "plainTitle")}
+                label={nameLabel}
                 sourceValue={fieldSourceTitle || undefined}
                 currentValue={title}
                 kind="text"
@@ -162,7 +164,7 @@ export function SettingsPanel({
               key={currentLocale}
               id="settings-title"
               value={richHeading.value}
-              label={`${t("title")} (${currentLocale.toUpperCase()})`}
+              label={`${nameLabel} (${currentLocale.toUpperCase()})`}
               labelHidden
               locale={currentLocale}
               onChange={richHeading.onChange}
@@ -173,7 +175,7 @@ export function SettingsPanel({
               type="text"
               value={title}
               onChange={(e) => onTitleChange(e.target.value)}
-              placeholder={t(ownsHeading ? "titlePlaceholder" : "plainTitlePlaceholder")}
+              placeholder={nameKind === "title" ? t("plainTitlePlaceholder") : nameLabel}
               className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
             />
           )}

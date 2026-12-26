@@ -71,6 +71,9 @@ export type BlockPresentationMutationOptions = {
   /** Trusted server operation, never an author-supplied historical intent. */
   operation?: string
   expectedPresentationCatalogRevision?: string
+  /** How many blocks of each archived Type the source of this content holds,
+   * read by the server. Without it no archived block can be added. */
+  allowedArchivedBlocks?: Readonly<Record<string, number>>
 }
 
 type OccurrenceDecision = {

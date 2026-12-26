@@ -42,7 +42,7 @@ describe("Page creator definition output", () => {
     for (const def of enabled as ContentTypeDescriptor[]) {
       for (const [field, primitive] of Object.entries({ ...def.sharedFields, ...def.localizedFields }))
         if (!isOptionalField(primitive)) expect(fills.has(field), `${def.type}.${field}`).toBe(true)
-      expect(buildPageOutlineGenerationInput({ systemTemplate: AGENTS["page-creator"].defaultSystemPrompt, userTemplate: "{brief}", language: "French", brief: "Service", blockTypes: INSTALLED_BLOCK_TYPES, contentTypeLabel: def.label.singular }).prompt).toContain(`Plan one ${def.label.singular}`)
+      expect(buildPageOutlineGenerationInput({ systemTemplate: AGENTS["page-creator"].defaultSystemPrompt, userTemplate: "{brief}", language: "French", brief: "Service", blockTypes: INSTALLED_BLOCK_TYPES, contentType: def }).prompt).toContain(`Plan one ${def.label.singular}`)
     }
   })
 

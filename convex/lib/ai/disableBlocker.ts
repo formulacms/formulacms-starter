@@ -91,11 +91,11 @@ export async function cancelActiveJobsForSwitchOff(
   const jobs = [
     ...(await ctx.db
       .query("aiJobs")
-      .withIndex("by_state", (q) => q.eq("state", "running"))
+      .withIndex("by_state_and_reviewedAt", (q) => q.eq("state", "running"))
       .take(SWITCH_OFF_JOB_LIMIT)),
     ...(await ctx.db
       .query("aiJobs")
-      .withIndex("by_state", (q) => q.eq("state", "canceling"))
+      .withIndex("by_state_and_reviewedAt", (q) => q.eq("state", "canceling"))
       .take(SWITCH_OFF_JOB_LIMIT)),
   ]
   for (const job of jobs) {

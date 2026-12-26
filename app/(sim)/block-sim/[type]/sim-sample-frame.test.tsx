@@ -8,11 +8,10 @@ import { createSampleBlock as createRegisteredSampleBlock } from "@/lib/blocks/s
 import type { Block } from "@/convex/lib/blocks"
 const createSampleBlock = (type: string, options?: { locale?: string }) => createRegisteredSampleBlock(type as Parameters<typeof createRegisteredSampleBlock>[0], options) as Block
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
-import { FixtureOpener, FixtureCards } from "@/test-utils/fixture-renderers"
-import { fixtureOpenerDef } from "@/test-utils/fixture-blocks"
+import { FixtureHero, FixtureCards } from "@/test-utils/fixture-renderers"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal(), { opener: true })
+  return withFixtureBlocks(await importOriginal(), { hero: true })
 })
 import { buildSamplePresets } from "./sim-sample-presets"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
@@ -21,11 +20,11 @@ import { currentSimBridge, type SimEdit } from "./sim-frame-bridge"
 vi.mock("@/components/blocks/block-sim-registry", () => ({
   BLOCK_SIM_COMPONENTS: {
     "fixture-cards": (block: Parameters<typeof FixtureCards>[0]["block"], ctx: BlockRenderContext) => <FixtureCards block={block} ctx={ctx} />,
-    "fixture-opener": (
-      block: Parameters<typeof FixtureOpener>[0]["block"],
+    "fixture-hero": (
+      block: Parameters<typeof FixtureHero>[0]["block"],
       ctx: BlockRenderContext
     ) => (
-      <FixtureOpener
+      <FixtureHero
         block={block}
         ctx={{
           ...ctx,
@@ -66,13 +65,13 @@ afterAll(() => {
 afterEach(() => vi.restoreAllMocks())
 // The fixture's native editor path is inline description; the sibling is a
 // second editable field of the same block, inside its button list.
-const FIELDS: Record<"fixture-opener", { path: string; sibling: string }> = {
-  "fixture-opener": { path: "primary.description", sibling: "items.0.label" },
+const FIELDS: Record<"fixture-hero", { path: string; sibling: string }> = {
+  "fixture-hero": { path: "primary.description", sibling: "items.0.label" },
 }
 type FrameType = keyof typeof FIELDS
-const FRAME_TYPES = ["fixture-opener"] as const
+const FRAME_TYPES = ["fixture-hero"] as const
 function frame() {
-  const seed = createSampleBlock("fixture-opener")
+  const seed = createSampleBlock("fixture-hero")
   const context = { locale: "en", defaultLocale: "en", pagePaths: {} }
   const outline = resolvePageOutline({
     blocks: [seed],
@@ -89,7 +88,7 @@ function frame() {
   )
 }
 test("actual button labels expose editorial hooks while the native bridge refuses internal IDs", blockProfile([]), () => {
-  const seed = createSampleBlock("fixture-opener")
+  const seed = createSampleBlock("fixture-hero")
   const context = { locale: "en", defaultLocale: "en", pagePaths: {} }
   const outline = resolvePageOutline({
     blocks: [seed],
@@ -169,7 +168,7 @@ test("native iframe editor projects the fixture description and retains its owne
     save: vi.fn(),
   })
   const answer = container.querySelector(
-    `[data-sim-field="${FIELDS["fixture-opener"].path}"]`
+    `[data-sim-field="${FIELDS["fixture-hero"].path}"]`
   )!
   fireEvent.click(answer)
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
@@ -179,7 +178,7 @@ test("native iframe editor projects the fixture description and retains its owne
   ).length
   // The inline description takes marks, never a heading.
   act(() => {
-    bridge.format("heading")
+    bridge.format("H2")
     bridge.controller()!.format("bold", { from: 1, to: 9 })
     bridge.flush()
   })
@@ -230,7 +229,7 @@ test("Preview commits the native editing session and lets public field clicks pr
   })
   fireEvent.click(
     container.querySelector(
-      `[data-sim-field="${FIELDS["fixture-opener"].path}"]`
+      `[data-sim-field="${FIELDS["fixture-hero"].path}"]`
     )!
   )
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
@@ -252,7 +251,7 @@ test("Preview commits the native editing session and lets public field clicks pr
   })
   expect(container.querySelector('[contenteditable="true"]')).toBeNull()
   const question = container.querySelector(
-    `[data-sim-field="${FIELDS["fixture-opener"].sibling}"]`
+    `[data-sim-field="${FIELDS["fixture-hero"].sibling}"]`
   )!
   expect(fireEvent.click(question)).toBe(true)
   expect(bridge.controller()).toBeNull()
@@ -329,7 +328,7 @@ test("contact-form bridge accepts all sample paths and rejects unknown paths", b
   expect(bridge.replace({ ...input, revision: 2, values: unknown })).toBe(false)
 })
 test("invalid Reset marker refuses the whole input before any accepted mutation", blockProfile([]), () => {
-  render(bufferingFrame("fixture-opener"))
+  render(bufferingFrame("fixture-hero"))
   const bridge = currentSimBridge(window)!
   bridge.connect("parent", {
     change: () => true,
@@ -545,10 +544,10 @@ for (const type of FRAME_TYPES) {
 }
 
 test("live projection refuses stale/spoofed/invalid Reset and survives actual frame generation replacement", blockProfile([]), async () => {
-  const { path, sibling: siblingPath } = FIELDS["fixture-opener"]
-  const { container, unmount } = render(bufferingFrame("fixture-opener"))
+  const { path, sibling: siblingPath } = FIELDS["fixture-hero"]
+  const { container, unmount } = render(bufferingFrame("fixture-hero"))
   const bridge = currentSimBridge(window)!,
-    presets = { ...buildSamplePresets("fixture-opener", bridge.fields), french: buildSamplePresets("fixture-opener", bridge.fields, "fr").default }
+    presets = { ...buildSamplePresets("fixture-hero", bridge.fields), french: buildSamplePresets("fixture-hero", bridge.fields, "fr").default }
   bridge.connect("parent", {
     change: () => true,
     history: vi.fn(),
@@ -618,7 +617,7 @@ test("live projection refuses stale/spoofed/invalid Reset and survives actual fr
     container.querySelector(`[data-sim-field="${siblingPath}"]`)
   ).toHaveTextContent(richTextToPlainText(presets.french[siblingPath]))
   unmount()
-  const second = render(bufferingFrame("fixture-opener")),
+  const second = render(bufferingFrame("fixture-hero")),
     next = currentSimBridge(window)!
   next.connect("parent", {
     change: () => true,
@@ -991,32 +990,12 @@ test("sample images expose their definition path without opening a text editor",
 })
 
 
-test.each(["en", "fr"] as const)("%s page heading is read-only in the block preview", blockProfile([]), (locale) => {
-  const seed = createSampleBlock("fixture-opener", { locale })
-  const context = { locale, defaultLocale: "en", pagePaths: {} }
-  const outline = resolvePageOutline({ blocks: [seed], locale, mode: "section", pageHeading: fixtureOpenerDef.preview.pageHeading[locale] })
-  const { container } = render(<SimSampleFrame seed={seed} context={context} outline={outline} targets={[]} />)
-  const bridge = currentSimBridge(window)!
-  expect(bridge.fields.some((field) => field.path === "page.heading")).toBe(false)
-
-  const heading = container.querySelector<HTMLElement>('[data-sim-field="page.heading"]')!
-  const before = heading.textContent
-  expect(heading).toHaveAttribute("data-preview-field", "page.heading")
-  expect(heading).toHaveAccessibleDescription(locale === "fr" ? "En lecture seule" : "Read only")
-  fireEvent.click(heading)
-  fireEvent.keyDown(heading, { key: "x" })
-  fireEvent.paste(heading, { clipboardData: { getData: () => "Replacement heading" } })
-  expect(heading).toHaveTextContent(before!)
-  expect(heading.closest('[contenteditable="true"]')).toBeNull()
-  expect(container.querySelector("[data-preview-inline-editor]")).toBeNull()
-})
-
 for (const locale of ["en", "fr"] as const) {
-  for (const [type, path] of [["fixture-opener", "primary.eyebrow"], ["fixture-cards", "primary.intro"]] as const) {
+  for (const [type, path] of [["fixture-hero", "primary.eyebrow"], ["fixture-cards", "primary.intro"]] as const) {
     test.each(["blur", "flush", "preview", "escape"] as const)(`H5 ${locale} ${path} restores the session-start draft on %s`, blockProfile([]), async (exit) => {
       const seed = createSampleBlock(type, { locale })
       const context = { locale, defaultLocale: "en", pagePaths: {} }
-      const outline = resolvePageOutline({ blocks: [seed], locale, mode: "section", pageHeading: fixtureOpenerDef.preview.pageHeading[locale] })
+      const outline = resolvePageOutline({ blocks: [seed], locale, mode: "section" })
       const { container } = render(<SimSampleFrame seed={seed} context={context} outline={outline} targets={[]} />)
       const bridge = currentSimBridge(window)!
       const change = vi.fn((_edit: SimEdit) => true)

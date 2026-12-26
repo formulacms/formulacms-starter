@@ -26,6 +26,7 @@ import {
   resolveAssistantInstructions,
 } from "../../lib/ai/task-profiles"
 import { catalogFromEntries } from "../../lib/ai/model-catalog"
+import { readSiteFacts } from "../../lib/site-facts"
 import {
   catalogModelEntryValidator,
   loadCatalogModels,
@@ -64,6 +65,7 @@ import {
 } from "../lib/agents/pageContext"
 import {
   activeBlockTypes,
+  ARCHIVED_BLOCK_TYPES,
   installedBlockValidator,
   isEditorialTextPrimitive,
   isTranslatableTextPrimitive,
@@ -73,6 +75,7 @@ import {
 } from "../lib/blocks"
 import { richTextToPlainText } from "../lib/richtext/pmText"
 import { isBlockModuleAvailable, readBlock } from "../lib/blocks/identity"
+import { archivedBlockCounts } from "../lib/blocks/permissions"
 import { readFrozenSnapshotProjection } from "../lib/publishing/snapshots"
 import { assertSnapshotPageDismissAllowed } from "./publication"
 import { pageTypeValidator } from "../lib/pages/types"
@@ -359,6 +362,7 @@ export function jobGenerationInput(
     | "systemPrompt"
     | "userPromptTemplate"
     | "brandVoice"
+    | "siteFacts"
     | "sourceLocale"
     | "targetLocale"
   >,
@@ -389,7 +393,7 @@ export function jobGenerationInput(
     pageBrief: job.brief!,
     purpose: unit.purpose!,
     missingFields: unit.repair?.gaps.map((gap) => gap.field),
-    brandVoice: job.brandVoice,
+    site: job,
     context: {
       pageTitle: job.title,
       siblings: units
@@ -619,6 +623,8 @@ async function readLocalJobConfig(ctx: Ctx, kind: Input["kind"]) {
     systemPrompt: kind === "write" ? def.defaultSystemPrompt : undefined,
     brandVoice:
       kind === "write" ? (settings?.brandVoice ?? undefined) : undefined,
+    siteFacts:
+      kind === "write" ? readSiteFacts(settings) || undefined : undefined,
   }
 }
 async function prepare(
@@ -646,12 +652,10 @@ async function prepare(
     // The server authority for the list the planner offers: an archived
     // block, or one whose required fields the writer cannot complete, is
     // refused before any paid writing (API and local Start share this).
-    const archived =
-      (await ctx.db.query("siteSettings").first())?.archivedBlockTypes ?? []
-    const active: readonly string[] = activeBlockTypes(archived)
+    const active: readonly string[] = activeBlockTypes(ARCHIVED_BLOCK_TYPES)
     const availability = await readBlockModuleAvailability(ctx)
     const offered: readonly string[] = pageCreatorBlockTypes(
-      archived,
+      ARCHIVED_BLOCK_TYPES,
       availability
     )
     for (const row of input.rows) {
@@ -725,6 +729,7 @@ async function prepare(
       userPromptTemplate: cfg.userPromptTemplate,
       systemPrompt: contentConfig?.systemPrompt,
       brandVoice: contentConfig?.brandVoice ?? undefined,
+      siteFacts: contentConfig?.siteFacts ?? undefined,
     }
   }
   if (input.kind === "write")
@@ -1048,6 +1053,7 @@ export async function finish(
           assistantInstructions: undefined,
           userPromptTemplate: undefined,
           brandVoice: undefined,
+          siteFacts: undefined,
           suggestion,
         }
       : {}
@@ -1719,6 +1725,7 @@ async function deleteJobCopies(ctx: MutationCtx, job: Job): Promise<void> {
     assistantInstructions: undefined,
     userPromptTemplate: undefined,
     brandVoice: undefined,
+    siteFacts: undefined,
   })
 }
 /**
@@ -1795,7 +1802,9 @@ async function acceptTranslation(
       : undefined
   // Retained catalog choices are new assignments with fresh ids. Missing IDs
   // were removed only from the copies; malformed/archived choices still refuse.
-  const saved = await ctx.runMutation(api.cms.publication.saveEditorDraft, {
+  const saved = await ctx.runMutation(internal.cms.publication.saveJobDraft, {
+    // The paid translation counts, not the source language of today.
+    archivedBlocks: archivedBlockCounts({ [job.locale]: pinned }),
     pageId: job.pageId,
     expectedLifecycleGeneration: life.lifecycleGeneration,
     ...(presentationCatalog
@@ -1907,7 +1916,9 @@ export const acceptPageJob = mutation({
     // AI-written sections carry no presentation choice (`assembleBlock` sets
     // none) and existing ones are not new assignments, so no catalog revision
     // is needed here.
-    const result = await ctx.runMutation(api.cms.publication.saveEditorDraft, {
+    const result = await ctx.runMutation(internal.cms.publication.saveJobDraft, {
+      // Written sections are new: none may be of an archived type.
+      archivedBlocks: {},
       pageId: job.pageId,
       expectedLifecycleGeneration: life.lifecycleGeneration,
       localized: {

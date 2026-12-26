@@ -1,12 +1,12 @@
 "use server"
 
-import type { AdmissionRefusal, HeadingWarning } from "@/lib/blocks/authoring/admission-feedback"
+import type { AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
 import { assertNameUnused } from "@/lib/blocks/authoring/name-reservation"
 import { blockNameAdminMessage, admissionRefusal, withBlockAdmissionResult } from "@/lib/blocks/authoring/write-action"
 
 import { withBlockWriteAction, withBlockWriteTextAction } from "@/lib/blocks/authoring/write-action"
-import { withBlockWrite } from "@/lib/blocks/authoring/write-lock"
 import { revalidatePath } from "next/cache"
+import { fetchMutation } from "convex/nextjs"
 import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
@@ -16,10 +16,13 @@ import {
   requireAuth,
 } from "@/lib/auth/server"
 import { requireInstallationOwner } from "@/lib/owner-server"
+import { convexConnectionFailed } from "@/lib/convex-connection"
+import { BLOCK_DELETE_PROOF, signLocalAiAudit } from "@/convex/lib/localAiAuditProof"
+import { blockWriteProblem } from "@/lib/blocks/authoring/write-messages"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import type { RenamedBlock, UpdatedBlock } from "@/lib/blocks/authoring/persist"
-import { runBlockGate, runTypecheckGate } from "./gate"
+import { BlockDeletionGateError, runBlockGate, runDeletionGate } from "./gate"
 import { shouldForceBlockDeletionGateFailure } from "@/lib/blocks/verification"
 import { readBlockModelSourceRevision } from "@/lib/blocks/authoring/model-source-revision"
 
@@ -37,6 +40,7 @@ const DELETE_REFUSALS = {
   BLOCK_USAGE_CHECK_INCOMPLETE: "incomplete",
   // A stored usage count that cannot be read is also an unfinished check.
   INVALID_BLOCK_PUBLICATION_USAGE: "incomplete",
+  UNAUTHENTICATED: "signed_out",
 } as const
 
 export type DeleteBlockResult =
@@ -46,6 +50,35 @@ export type DeleteBlockResult =
       reason: (typeof DELETE_REFUSALS)[keyof typeof DELETE_REFUSALS]
       message: string
     }
+  /** The code does not type-check without the block; `files` still use it. */
+  | { status: "blocked"; reason: "code"; files: string[] }
+  | { status: "blocked"; reason: "signed_out" }
+  /** The backend did not take the delete (see `withConfirmedBlockWrite`). */
+  | { status: "blocked"; reason: "earlier" | "unknown" | "kept" }
+  /** Any other error. Its text stays in the terminal. */
+  | { status: "blocked"; reason: "failed" }
+
+/** Convex Auth says "not signed in" also when Convex cannot be reached. This read
+ * tells the two apart, because it throws the error of the connection. */
+async function convexIsUnreachable() {
+  return fetchAuthQuery(api.auth.isAuthenticated, {}).then(() => false, convexConnectionFailed)
+}
+
+/** The reads of a delete after its type check, which can outlive the 60-second
+ * login of this request. Call it only after the owner check: it signs that check
+ * for this one delete. The right stays in this closure, never in the browser or a
+ * log. Without the secret the delete reads with the login. */
+async function deleteStateReader(type: string, authId: string) {
+  if (!process.env.CONTACT_IP_PROOF_SECRET) return undefined
+  const right = { type, authId, deleteId: crypto.randomUUID() }
+  const { auditProofExpiresAt, auditProofSignature } = await signLocalAiAudit(
+    { proof: BLOCK_DELETE_PROOF, ...right },
+    // Convex accepts 10 minutes; the two clocks may differ a little.
+    { expiresAt: Date.now() + 9 * 60_000 }
+  )
+  return () =>
+    fetchMutation(api.cms.blockLibrary.readBlockDeleteState, { ...right, auditProofExpiresAt, auditProofSignature })
+}
 
 // Deferred on purpose: the authoring graph is heavy (it pulls in the scaffolder
 // and its template fs work) and is only ever reachable in local development, so
@@ -64,9 +97,8 @@ async function loadBlockService() {
 }
 
 /**
- * Archive or restore a Block Type through authorized development tools only.
- * The consolidated implementation plan's R0 record (Type archive/reactivate)
- * makes this unavailable in production in release 1, even when called by ID.
+ * Archive or restore a Block Type: a change of the blocks manifest, so local
+ * development only, even when called by ID. The live site gets it with the code.
  */
 export async function setBlockArchivedAction({
   type,
@@ -78,17 +110,22 @@ export async function setBlockArchivedAction({
   await requireAuth("Sign in to manage blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
-  await withBlockWriteAction(() =>
-    withBlockWrite(
-      process.cwd(),
-      { block: type, source: "admin:archive" },
-      () =>
-        fetchAuthMutation(api.cms.blockLibrary.setBlockArchived, {
-          type,
-          archived,
-        })
+  const { setBlockArchived, BlockArchiveNotTakenError } =
+    await loadBlockAuthoring()
+  try {
+    await withBlockWriteAction(() =>
+      setBlockArchived(type, archived, {
+        address: process.env.NEXT_PUBLIC_CONVEX_URL,
+        read: async () =>
+          (await fetchAuthQuery(api.cms.blocks.getBlockAuthoringState, {}))
+            ?.archivedTypes,
+      })
     )
-  )
+  } catch (error) {
+    // The button shows its own short message; the reason stands here.
+    if (error instanceof BlockArchiveNotTakenError) console.error(error.message)
+    throw error
+  }
   revalidatePath("/admin/blocks")
   revalidatePath(`/admin/blocks/${type}`)
 }
@@ -166,12 +203,26 @@ export async function deleteBlockAction({
 }: {
   type: string
 }): Promise<DeleteBlockResult> {
-  await requireAuth("Sign in to edit blocks.")
+  try {
+    await requireAuth("Sign in to edit blocks.")
+  } catch {
+    if (await convexIsUnreachable()) return { status: "blocked", reason: "earlier" }
+    return { status: "blocked", reason: "signed_out" }
+  }
   assertLocalBlockWrite()
-  await requireInstallationOwner("Only the installation owner can edit blocks.")
-  const { deleteBlockModelForCurrentRequest, SystemBlockDeletionError } =
-    await loadBlockService()
+  const owner = await requireInstallationOwner("Only the installation owner can edit blocks.").catch(async (error) => {
+    if (await convexIsUnreachable()) return null
+    throw error
+  })
+  if (!owner) return { status: "blocked", reason: "earlier" }
+  const readStateAfterGate = await deleteStateReader(type, owner.authId)
+  const {
+    deleteBlockModelForCurrentRequest,
+    BlockArchiveNotTakenError,
+    SystemBlockDeletionError,
+  } = await loadBlockService()
   let result: DeleteBlockResult
+  let filesWritten = false
   try {
     result = await withBlockWriteAction(() =>
       deleteBlockModelForCurrentRequest(
@@ -189,23 +240,37 @@ export async function deleteBlockAction({
               type,
               forRetirement: true,
             }),
-          cleanupArchive: (type) =>
-            fetchAuthMutation(
-              api.cms.blockLibrary.cleanupDeletedBlockTypeArchive,
-              {
-                type,
-              }
-            ),
-          runDeletionGate: () => runTypecheckGate(),
+          runDeletionGate: () => {
+            filesWritten = true
+            return runDeletionGate(type)
+          },
+          backendAddress: process.env.NEXT_PUBLIC_CONVEX_URL,
+          readBackendTypes: async () =>
+            (await fetchAuthQuery(api.cms.blocks.getBlockAuthoringState, {}))
+              ?.installedTypes,
+          readStateAfterGate,
           forceGateFailure: shouldForceBlockDeletionGateFailure,
         },
         process["cwd"]()
       )
     )
   } catch (error) {
+    // Convex stopped during the reads before the first write.
+    if (!filesWritten && convexConnectionFailed(error))
+      return { status: "blocked", reason: "earlier" }
     // System blocks are never deleted (ADR-0045 amendment, 2026-11-22).
     if (error instanceof SystemBlockDeletionError)
       return { status: "blocked", reason: "system", message: error.message }
+    // The files are back. The screen names a file; the terminal has the errors.
+    if (error instanceof BlockDeletionGateError) {
+      console.error(error.message)
+      return { status: "blocked", reason: "code", files: error.files }
+    }
+    if (error instanceof BlockArchiveNotTakenError && error.reason !== "stale") {
+      // The screen does not name the file that another program changed.
+      if (error.reason === "kept") console.error(error.message)
+      return { status: "blocked", reason: error.reason }
+    }
     if (
       error instanceof ConvexError &&
       typeof error.data === "string" &&
@@ -216,31 +281,16 @@ export async function deleteBlockAction({
         reason: DELETE_REFUSALS[error.data as keyof typeof DELETE_REFUSALS],
         message: error.data,
       }
-    throw error
+    // The screen has a sentence for this refusal of ours.
+    if (blockWriteProblem(error)) throw error
+    console.error(error)
+    return { status: "blocked", reason: "failed" }
   }
   if (result.status === "blocked") return result
   revalidatePath("/admin/blocks")
   revalidatePath(`/admin/blocks/${result.type}`)
   revalidatePath(`/block-sim/${result.type}`)
   return result
-}
-
-export async function retryBlockDeletionCleanupAction({
-  type,
-}: {
-  type: string
-}): Promise<void> {
-  await requireAuth("Sign in to finish deleting this Block Type.")
-  assertLocalBlockWrite()
-  await requireInstallationOwner(
-    "Only the installation owner can finish deleting Block Types."
-  )
-  await fetchAuthMutation(api.cms.blockLibrary.cleanupDeletedBlockTypeArchive, {
-    type,
-  })
-  revalidatePath("/admin/blocks")
-  revalidatePath(`/admin/blocks/${type}`)
-  revalidatePath(`/block-sim/${type}`)
 }
 
 /** Validate a manually authored model for review without writing source or content. */
@@ -283,9 +333,10 @@ export async function reviewBlockModelAction({
   const stale = { status: "refused", reason: "stale_source" } as const
   if (!(await baseIsCurrent())) return stale
   const { parseBlockSpecJson } = await loadBlockAuthoring()
+  const { readStoredBlockSpec } = await loadBlockService()
   let spec
   try {
-    spec = parseBlockSpecJson(specJson)
+    spec = parseBlockSpecJson(specJson, { stored: await readStoredBlockSpec(expectedType) })
   } catch (error) {
     if (!(await baseIsCurrent())) return stale
     return await admissionRefusal(error) ?? { status: "refused", reason: "invalid_spec" }
@@ -316,11 +367,7 @@ export async function updateBlockAction({
         {
           readUsage: (type) =>
             fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }),
-          async runModelGate(type) {
-            let warnings: HeadingWarning[] = []
-            await runBlockGate(type, undefined, (result) => { warnings = result })
-            return warnings
-          },
+          runModelGate: (type) => runBlockGate(type),
         },
         process["cwd"]()
       )

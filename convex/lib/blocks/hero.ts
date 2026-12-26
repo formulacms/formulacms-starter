@@ -3,6 +3,12 @@ import { group, text, richText, image, link, list } from "./primitives"
 import { button } from "./fields"
 import { buildPMDocForContract } from "../richtext/build"
 
+const headingField = {
+  contract: "title",
+  heading: { role: "blockTitle", level: 1 },
+  placeholder: "Your morning starts here",
+} as const
+
 const primary = group({
   eyebrow: text({ placeholder: "We're hiring!" }).optional(),
   eyebrowLinkLabel: text({
@@ -11,6 +17,7 @@ const primary = group({
     shownWith: ["eyebrow", "eyebrowLink"],
   }).optional(),
   eyebrowLink: link({ pairsWith: "eyebrowLinkLabel" }),
+  heading: richText(headingField),
   description: richText({
     contract: "inline",
     placeholder:
@@ -20,6 +27,9 @@ const primary = group({
 })
 
 const items = list(button, { max: 2 })
+
+const titleDoc = (text: string) =>
+  JSON.stringify(buildPMDocForContract(text, headingField))
 
 const bodyDoc = (text: string) =>
   JSON.stringify(
@@ -33,6 +43,7 @@ const previewPrimary: Infer<typeof primary.validator> = {
     type: "external",
     url: "https://example.com/careers",
   },
+  heading: titleDoc("Your morning starts here"),
   description: bodyDoc(
     "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more."
   ),
@@ -66,7 +77,6 @@ const previewItems: Infer<typeof items.validator> = [
 /** Hero block descriptor with reference-backed simulator content. */
 export const heroDef = {
   type: "hero" as const,
-  opensPage: true,
   labels: {
     en: {
       label: "Hero",
@@ -84,6 +94,7 @@ export const heroDef = {
       fr: "Libellé du lien de surtitre",
     },
     "primary.eyebrowLink": { en: "Eyebrow Link", fr: "Lien du surtitre" },
+    "primary.heading": { en: "Heading", fr: "Titre de section" },
     "primary.description": { en: "Description", fr: "Description" },
     "primary.image": { en: "Image", fr: "Image" },
     items: { en: "Items", fr: "Éléments" },
@@ -113,6 +124,7 @@ export const heroDef = {
     fr: {
       "primary.eyebrow": "Nous recrutons !",
       "primary.eyebrowLinkLabel": "Rejoignez notre équipe à distance",
+      "primary.heading": titleDoc("Votre matin commence ici"),
       "primary.description": bodyDoc(
         "Des analyses produit et de croissance puissantes, en libre-service, pour mieux convertir, engager et fidéliser."
       ),
@@ -124,21 +136,14 @@ export const heroDef = {
   preview: {
     primary: previewPrimary,
     items: previewItems,
-    pageHeading: {
-      en: JSON.stringify(
-        buildPMDocForContract("Your morning starts here", { contract: "title" })
-      ),
-      fr: JSON.stringify(
-        buildPMDocForContract("Votre matin commence ici", { contract: "title" })
-      ),
-    },
   },
   aiHint: {
     purpose:
-      "Write a bold hero section with an eyebrow announcement and link, supporting copy, one or two CTAs, and a side image. The heading comes from the page.",
+      "Write a bold hero section with an eyebrow announcement and link, supporting copy, one or two CTAs, and a side image.",
     fields: [
       "Return the fields below, each wrapped in matching fenced tags.",
       "[eyebrow]\nShort announcement label, e.g., We're hiring!\n[/eyebrow]",
+      "[heading]\nBold headline of a few words\n[/heading]",
       "[description]\nOne or two sentences supporting the headline\n[/description]",
     ].join("\n\n"),
   },

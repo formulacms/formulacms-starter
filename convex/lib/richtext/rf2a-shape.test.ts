@@ -32,7 +32,7 @@ describe("RF2a field shape and transition readers", () => {
     )
   })
 
-  test("contract-aware title builder uses the role default and turns newlines into spaces", () => {
+  test("contract-aware title builder uses the role default and turns newlines into breaks", () => {
     expect(
       buildPMDocForContract("one\ntwo", {
         contract: "title",
@@ -44,13 +44,17 @@ describe("RF2a field shape and transition readers", () => {
         {
           type: "heading",
           attrs: { level: 3 },
-          content: [{ type: "text", text: "one two" }],
+          content: [
+            { type: "text", text: "one" },
+            { type: "hardBreak" },
+            { type: "text", text: "two" },
+          ],
         },
       ],
     })
   })
 
-  test("title upcast trims empty edges, joins blocks with spaces and reports links in order", () => {
+  test("title upcast trims empty edges, keeps its lines and reports links in order", () => {
     const source = JSON.stringify({
       type: "doc",
       content: [
@@ -85,12 +89,7 @@ describe("RF2a field shape and transition readers", () => {
       JSON.parse(result.value).content[0].content.map(
         (node: { type: string }) => node.type
       )
-    ).toEqual(["text"])
-    expect(
-      JSON.parse(result.value).content[0].content.map(
-        (node: { text: string }) => node.text
-      )
-    ).toEqual(["A B"])
+    ).toEqual(["text", "hardBreak", "text"])
     expect(result.removedLinks).toEqual([{ href: "/a" }, { pageId: "p2" }])
     expect(toFieldShape(title, "").value).toBe(
       JSON.stringify({
@@ -166,7 +165,7 @@ describe("RF2a field shape and transition readers", () => {
     })
   })
 
-  test("canonicalizes non-default heading levels to the role default but keeps default bytes", () => {
+  test("keeps the saved heading level and its bytes", () => {
     const nonDefault = JSON.stringify({
       type: "doc",
       content: [
@@ -177,9 +176,7 @@ describe("RF2a field shape and transition readers", () => {
         },
       ],
     })
-    const normalized = toFieldShape(title, nonDefault).value
-    expect(JSON.parse(normalized).content[0].attrs.level).toBe(3)
-    expect(toFieldShape(title, normalized).value).toBe(normalized)
+    expect(toFieldShape(title, nonDefault).value).toBe(nonDefault)
   })
 
   test("comparison flattens wrappers but preserves edge paragraphs and text/marks", () => {
@@ -208,10 +205,10 @@ describe("RF2a field shape and transition readers", () => {
         },
       ],
     })
-    // Inline keeps its breaks; a title compares a break as a space.
+    // Inline keeps its breaks; a title compares the same lines in any wrapper.
     expect(toComparisonForm("inline", a)).toContain('"type":"hardBreak"')
     expect(toComparisonForm("title", b)).toBe(
-      '{"content":[{"content":[{"text":"  ","type":"text"},{"marks":[{"type":"bold"}],"text":"x","type":"text"}],"type":"paragraph"}],"type":"doc"}'
+      '{"content":[{"attrs":{"level":5},"content":[{"type":"hardBreak"},{"type":"hardBreak"},{"marks":[{"type":"bold"}],"text":"x","type":"text"}],"type":"heading"}],"type":"doc"}'
     )
   })
 
@@ -240,8 +237,8 @@ describe("RF2a field shape and transition readers", () => {
   })
 })
 
-// ADR-0055 amendment (owner 2026-11-04): a title is one line.
-describe("one-line titles", () => {
+// ADR-0055 amendment (owner 2026-12-25): a title may take several lines.
+describe("titles with line breaks", () => {
   const doc = (...nodes: unknown[][]) =>
     JSON.stringify({
       type: "doc",
@@ -261,16 +258,16 @@ describe("one-line titles", () => {
   const line = (value: string) =>
     JSON.parse(toFieldShape(title, value).value).content[0].content
 
-  test("inner, leading, trailing and repeated breaks become single spaces or vanish", () => {
-    expect(line(doc([t("a"), br, t("b")]))).toEqual([t("a b")])
-    expect(line(doc([t("a"), br, br, br, t("b")]))).toEqual([t("a b")])
+  test("B770: inner breaks stay; leading, trailing and repeated breaks vanish", () => {
+    expect(line(doc([t("a"), br, t("b")]))).toEqual([t("a"), br, t("b")])
+    expect(line(doc([t("a"), br, br, br, t("b")]))).toEqual([t("a"), br, t("b")])
     expect(line(doc([br, t("a"), br]))).toEqual([t("a")])
-    expect(line(doc([t("a "), br, t(" b")]))).toEqual([t("a b")])
+    expect(line(doc([t("a "), br, t(" b")]))).toEqual([t("a"), br, t("b")])
   })
 
-  test("newlines in text and plain text, and two blocks, join with one space", () => {
-    expect(line(doc([t("a\nb")]))).toEqual([t("a b")])
-    expect(line("a\r\nb\n")).toEqual([t("a b")])
+  test("newlines in text and plain text, and two blocks, become lines", () => {
+    expect(line(doc([t("a\nb")]))).toEqual([t("a"), br, t("b")])
+    expect(line("a\r\nb\n")).toEqual([t("a"), br, t("b")])
     const paragraphs = JSON.stringify({
       type: "doc",
       content: [
@@ -279,7 +276,7 @@ describe("one-line titles", () => {
         { type: "paragraph", content: [t("b")] },
       ],
     })
-    expect(line(paragraphs)).toEqual([t("a b")])
+    expect(line(paragraphs)).toEqual([t("a"), br, t("b")])
   })
 
   test("empty and break-only titles are an empty heading", () => {
@@ -287,11 +284,16 @@ describe("one-line titles", () => {
     expect(toFieldShape(title, "").value).toBe(doc([]))
   })
 
-  test("marks spanning a removed break stay as one run; different marks keep their words", () => {
-    expect(line(doc([t("a", bold), br, t("b", bold)]))).toEqual([t("a b", bold)])
+  test("marks stay on both sides of a break", () => {
+    expect(line(doc([t("a", bold), br, t("b", bold)]))).toEqual([
+      t("a", bold),
+      br,
+      t("b", bold),
+    ])
     expect(line(doc([t("a", bold), br, t("b")]))).toEqual([
       t("a", bold),
-      t(" b"),
+      br,
+      t("b"),
     ])
   })
 
@@ -299,26 +301,26 @@ describe("one-line titles", () => {
     for (const value of [
       doc([t("Plain")]),
       doc([t("A "), t("bold", bold), t(" word")]),
+      doc([t("One"), br, t("two", bold)]),
       doc([t("Spaces  inside and trailing ")]),
     ])
       expect(toFieldShape(title, value).value).toBe(value)
   })
 
-  test("the strict validator rejects a break under a title and accepts the same line", () => {
-    expect(validateStrict(title, doc([t("a"), br, t("b")])).ok).toBe(false)
+  test("the strict validator accepts a break under a title and refuses a raw newline, a link and a second heading", () => {
+    expect(validateStrict(title, doc([t("a"), br, t("b")]))).toEqual({ ok: true })
     expect(validateStrict(title, doc([t("a b")]))).toEqual({ ok: true })
-    // A newline hidden inside title text is a line break too (ADR-0055 amendment 2026-11-04).
     expect(validateStrict(title, doc([t("a\nb")])).ok).toBe(false)
     expect(validateStrict(title, doc([t("a\r\nb")])).ok).toBe(false)
+    const link = { type: "link", attrs: { href: "/a" } }
+    expect(validateStrict(title, doc([t("a", [link])])).ok).toBe(false)
+    expect(validateStrict(title, doc([t("a")], [t("b")])).ok).toBe(false)
   })
 
-  test("comparison: a stored break and a space are the same title; a changed word is not", () => {
+  test("comparison: a break and a space are two different titles", () => {
     const withBreak = doc([t("a"), br, t("b")])
     const withSpace = doc([t("a b")])
-    expect(toComparisonForm("title", withBreak)).toBe(
-      toComparisonForm("title", withSpace)
-    )
-    expect(toComparisonForm("title", doc([t("a c")]))).not.toBe(
+    expect(toComparisonForm("title", withBreak)).not.toBe(
       toComparisonForm("title", withSpace)
     )
   })

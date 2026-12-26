@@ -20,8 +20,6 @@ import type { FieldContract } from "@/convex/lib/richtext/contracts"
 export type BlockRenderContext = {
   /** Per-occurrence display outline, supplied by BlockList. */
   outline?: BlockFieldOutline
-  /** Per-occurrence accessible-name override, supplied by BlockList only on collision. */
-  regionLabel?: string
   /** Content locale used by link and relation resolution. */
   locale: string
   /** Requested public locale for fixed copy; legacy callers use `locale`. */
@@ -65,7 +63,6 @@ export type BlockRenderContext = {
     value: string
     profile: RichTextProfile
     contract?: FieldContract
-    headingFloor?: number
     className: string
     rendered: ReactNode
     /** A required field the owner has not filled yet: the kit kept its empty

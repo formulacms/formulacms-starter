@@ -1,4 +1,8 @@
-import type { ResolvedFieldContract } from "./contracts"
+import {
+  isHeadingLevel,
+  type HeadingLevel,
+  type ResolvedFieldContract,
+} from "./contracts"
 
 export interface RemovedRichTextLink {
   href?: string
@@ -86,19 +90,15 @@ export function toFieldShape(
   }
   const removedLinks = collectRemovedLinks(parsed)
 
-  const content = joinTitleLine(
+  const content = joinTitleLines(
     blocks.map((block) =>
       Array.isArray(block.content) ? stripLinkMarks(block.content) : []
     )
   )
-  const level =
-    blocks.length === 1 &&
-    blocks[0]?.type === "heading" &&
-    isRecord(blocks[0].attrs) &&
-    blocks[0].attrs.level === 1
-      ? 1
-      : contract.headingDefaultLevel
-  const next = canonicalTitleDoc(level, content)
+  const next = canonicalTitleDoc(
+    savedTitleLevel(blocks, contract.headingDefaultLevel),
+    content
+  )
   if (
     blocks.length === 1 &&
     blocks[0]?.type === "heading" &&
@@ -110,11 +110,52 @@ export function toFieldShape(
   return { value: JSON.stringify(next), removedLinks }
 }
 
+/** The level of a title is the number in its one heading; without it, the start level. */
+export function savedTitleLevel<Level extends number>(
+  blocks: unknown[],
+  startLevel: Level
+): HeadingLevel | Level {
+  const only = blocks.length === 1 ? blocks[0] : undefined
+  const level =
+    isRecord(only) && only.type === "heading" && isRecord(only.attrs)
+      ? only.attrs.level
+      : undefined
+  return isHeadingLevel(level) ? level : startLevel
+}
+
+/** The blocks of a stored value; none when it is not a document. */
+function storedBlocks(value: unknown): unknown[] {
+  if (typeof value !== "string") return []
+  try {
+    const content = JSON.parse(value)?.content
+    return Array.isArray(content) ? content : []
+  } catch {
+    return []
+  }
+}
+
+/** `savedTitleLevel` of a stored value; any other value has the start level. */
+export function storedTitleLevel<Level extends number>(
+  value: unknown,
+  startLevel: Level
+): HeadingLevel | Level {
+  return savedTitleLevel(storedBlocks(value), startLevel)
+}
+
+/** A stored title at another level; any other value stays as it is. */
+export function atTitleLevel(value: string, level: HeadingLevel): string {
+  const blocks = storedBlocks(value)
+  const [only] = blocks
+  if (blocks.length !== 1 || !isRecord(only) || only.type !== "heading")
+    return value
+  return JSON.stringify({ type: "doc", content: [{ ...only, attrs: { level } }] })
+}
+
 function plainTitleDoc(value: string, level: number): JsonRecord {
   if (!value.trim()) return canonicalTitleDoc(level, [])
   return canonicalTitleDoc(
     level,
-    joinTitleLine([[{ type: "text", text: value }]])
+    joinTitleLines([[{ type: "text", text: value }]])
   )
 }
 
@@ -132,79 +173,49 @@ function canonicalTitleDoc(level: number, content: JsonRecord[]): JsonRecord {
 }
 
 /**
- * A title is one line (ADR-0055 amendment, owner 2026-11-04). Join the inline
- * content of every block into one run: each `hardBreak`, newline or block
- * boundary becomes one space, runs of whitespace around a break collapse,
- * whitespace next to a break at either end goes, and the words and marks stay.
+ * A title is one heading that may take several lines (ADR-0055 amendment, owner
+ * 2026-12-25). Join the inline content of every block: each `hardBreak`, newline
+ * or block boundary ends a line. Empty lines and the whitespace beside a break
+ * go, so no break stands at either end; the words and marks stay.
  */
-function joinTitleLine(blocks: JsonRecord[][]): JsonRecord[] {
-  const SEP = Symbol("separator")
-  const pieces: Array<JsonRecord | typeof SEP> = []
-  blocks.forEach((inline, index) => {
-    if (index > 0) pieces.push(SEP)
+function joinTitleLines(blocks: JsonRecord[][]): JsonRecord[] {
+  const lines: JsonRecord[][] = []
+  for (const inline of blocks) {
+    lines.push([])
     for (const node of inline) {
-      if (node.type === "hardBreak") pieces.push(SEP)
-      else if (node.type === "text" && typeof node.text === "string") {
-        // A newline inside text is a separator too.
-        node.text.split(/\r\n|\r|\n/).forEach((part, at) => {
-          if (at > 0) pieces.push(SEP)
-          if (part) pieces.push({ ...node, text: part })
+      if (node.type === "hardBreak") lines.push([])
+      else if (typeof node.text === "string")
+        node.text.split(/\r\n|\r|\n/).forEach((text, at) => {
+          if (at > 0) lines.push([])
+          if (text) lines.at(-1)!.push({ ...node, text })
         })
-      } else pieces.push(node)
+      else lines.at(-1)!.push(node)
     }
-  })
-  const sameMarks = (a: JsonRecord, b: JsonRecord) =>
-    JSON.stringify(a.marks ?? []) === JSON.stringify(b.marks ?? [])
-  const out: JsonRecord[] = []
-  let gap = false
-  let hadSeparator = false
-  for (const piece of pieces) {
-    if (piece === SEP) {
-      gap = true
-      hadSeparator = true
-      continue
-    }
-    let node = piece
-    if (gap && node.type === "text" && typeof node.text === "string")
-      node = { ...node, text: node.text.replace(/^\s+/, "") }
-    if (node.type === "text" && node.text === "") continue
-    if (gap && out.length) {
-      const prev = out[out.length - 1]!
-      const prevText = typeof prev.text === "string" ? prev.text : ""
-      if (prev.type === "text" && /\s$/.test(prevText)) {
-        // The text before the break already ends in whitespace.
-      } else if (
-        prev.type === "text" &&
-        node.type === "text" &&
-        sameMarks(prev, node)
-      )
-        out[out.length - 1] = { ...prev, text: `${prevText} ` }
-      else out.push({ type: "text", text: " " })
-    }
-    gap = false
-    const prev = out[out.length - 1]
-    if (
-      hadSeparator &&
-      prev &&
-      node.type === "text" &&
-      prev.type === "text" &&
-      sameMarks(prev, node)
-    ) {
-      out[out.length - 1] = {
-        ...prev,
-        text: `${String(prev.text)}${String(node.text)}`,
+  }
+  return lines
+    .map((line, at) =>
+      trimLine(line, at > 0, at < lines.length - 1)
+    )
+    .filter((line) => line.length)
+    .flatMap((line, at) => (at ? [{ type: "hardBreak" }, ...line] : line))
+}
+
+/** The line without the whitespace beside a break, also over several text nodes. */
+function trimLine(line: JsonRecord[], start: boolean, end: boolean) {
+  const out = [...line]
+  const trim = (at: () => number, cut: (text: string) => string) => {
+    while (typeof out[at()]?.text === "string") {
+      const node = out[at()]!
+      const text = cut(node.text as string)
+      if (text) {
+        out[at()] = { ...node, text }
+        return
       }
-      continue
+      out.splice(at(), 1)
     }
-    out.push(node)
   }
-  // A break at the end takes the whitespace next to it away too.
-  const last = out[out.length - 1]
-  if (gap && last?.type === "text" && typeof last.text === "string") {
-    const text = last.text.replace(/\s+$/, "")
-    if (text) out[out.length - 1] = { ...last, text }
-    else out.pop()
-  }
+  if (start) trim(() => 0, (text) => text.trimStart())
+  if (end) trim(() => out.length - 1, (text) => text.trimEnd())
   return out
 }
 

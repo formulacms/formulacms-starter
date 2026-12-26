@@ -6,9 +6,11 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { buildPushPages } from "../../site-push-build"
+import { backupOf, livePage } from "./block-uses.fixture"
 import { pushSite, pushBuildEnvironment, hasEarlierPush } from "./push"
 import { PushStore, RESTORE_PENDING, type PushRecord } from "./store"
 import { type CommandRunner, type CommandOptions } from "./process"
+import type { BackupTables } from "./zip"
 
 vi.mock("@next/env", () => ({ default: {
   initialEnv: { LOCAL_ORIGIN: "http://localhost:4000", SHELL_OVERRIDE: "shell" },
@@ -26,6 +28,12 @@ const previousSha = "a".repeat(40)
 let fail: string | undefined
 let dirty: boolean
 let identityUrl: string
+let tables: BackupTables
+const readZip = async () => tables
+const writeBlockList = (...entries: { type: string; archived?: boolean }[]) =>
+  writeFile(join(root, "lib/blocks/blocks.manifest.json"), JSON.stringify(entries.map((entry) => ({
+    label: entry.type, description: "Fixture", icon: "Box", group: "Fixture", origin: "system", admission: { exempt: [] }, ...entry,
+  }))))
 const runner: CommandRunner = async (command, args, options) => {
   calls.push({ command, args, options })
   const step = args.join(" ")
@@ -41,7 +49,7 @@ const runner: CommandRunner = async (command, args, options) => {
   return { code: 0, stdout: command === "vercel" ? "https://fixture.vercel.app\n" : "" }
 }
 const storeFor = () => PushStore.create({ root, home, backend, vercelProjectId: "prj_fixture" })
-const push = (env: Partial<NodeJS.ProcessEnv> = {}) => pushSite({ root, home, env: { NODE_ENV: "test", ...env }, runner, print: (line) => lines.push(line) })
+const push = (env: Partial<NodeJS.ProcessEnv> = {}) => pushSite({ root, home, env: { NODE_ENV: "test", ...env }, runner, readZip, print: (line) => lines.push(line) })
 const seed = async (kind: PushRecord["kind"] = "push", steps: PushRecord["steps"] = { backend: "passed", pages: "passed" }) => {
   const store = await storeFor()
   return store.append({
@@ -58,12 +66,14 @@ beforeEach(async () => {
   await mkdir(join(root, ".vercel"))
   await mkdir(join(root, "convex/_generated"), { recursive: true })
   await mkdir(home)
+  await mkdir(join(root, "lib/blocks"), { recursive: true })
+  await writeBlockList({ type: "rich-text" })
   await writeFile(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "child" }))
   await writeFile(join(root, ".vercel/project.json"), JSON.stringify({ projectId: "prj_fixture", orgId: "org_fixture" }))
   for (const name of ["api.js", "api.d.ts", "server.js", "dataModel.d.ts"]) {
     await writeFile(join(root, "convex/_generated", name), "// fixture")
   }
-  calls = []; lines = []; fail = undefined; dirty = false; identityUrl = backend.url
+  calls = []; lines = []; fail = undefined; dirty = false; identityUrl = backend.url; tables = new Map()
 })
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(fixture, { recursive: true, force: true }) })
 
@@ -196,6 +206,30 @@ describe("site:push", () => {
     expect(await readFile(latest!.backupPath, "utf8")).toBe("fixture backup")
   })
 
+  test("stops before the deploy while live pages use a block that the code no longer has, then goes on", async () => {
+    tables = backupOf(livePage("home", "en", "Home", ["hero"]), livePage("about", "fr", "About", ["hero", "rich-text"]))
+    await expect(push()).rejects.toThrow(/^Push stopped\. 2 pages use this block: Hero\. Remove it from these pages on the live site, then push again: Home \(English\), About \(French\)\.$/)
+    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args[0] === "deploy")).toBe(false)
+    expect((await (await storeFor()).readRecords()).at(-1)?.steps).toEqual({ checks: "passed", backup: "passed", backend: "not_run", pages: "not_run" })
+    // The owner removed the block and published; the old versions stay in history.
+    tables = backupOf(livePage("home", "en", "Home", ["hero"], []), livePage("about", "fr", "About", ["hero", "rich-text"], ["rich-text"]))
+    expect((await push()).steps.backend).toBe("passed")
+  })
+
+  test("a block that is archived in the code does not stop the push", async () => {
+    await writeBlockList({ type: "rich-text" }, { type: "hero", archived: true })
+    tables = backupOf(livePage("home", "en", "Home", ["hero"]))
+    expect((await push()).steps.backend).toBe("passed")
+  })
+
+  test("a refused push keeps the older backup, also when only one is kept", async () => {
+    await writeFile(join(root, "formulacms.push.json"), '{"keepBackups":1}')
+    const earlier = await push()
+    tables = backupOf(livePage("home", "en", "Home", ["hero"]))
+    await expect(push()).rejects.toThrow("Push stopped.")
+    expect(await readFile(earlier.backupPath, "utf8")).toBe("fixture backup")
+  })
+
   test("a first-push page failure never invents an earlier commit", async () => {
     fail = "deploy --prebuilt"
     await expect(push()).rejects.toThrow("Page deployment failed")
@@ -216,7 +250,7 @@ describe("the build wrapper", () => {
       return { combinedEnv: process.env, parsedEnv: {}, loadedEnvFiles: [] }
     })
     const actualPush = pushModule.pushSite
-    vi.spyOn(pushModule, "pushSite").mockImplementation((options) => actualPush({ ...options, home, runner, print: () => {} }))
+    vi.spyOn(pushModule, "pushSite").mockImplementation((options) => actualPush({ ...options, home, runner, readZip, print: () => {} }))
     await pushMain([])
     const childEnv = calls.find((call) => call.args[0] === "deploy:backend")!.options.env
     expect(JSON.parse(childEnv.FORMULACMS_PUSH_SHELL_KEYS!)).toEqual(["LOCAL_ORIGIN", "SHELL_OVERRIDE"])

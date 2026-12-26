@@ -1,24 +1,31 @@
+import { Slot } from "@radix-ui/react-slot"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import type { ReactNode } from "react"
+import { renderToString } from "react-dom/server"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "@/convex/_generated/api"
 
 const mocks = vi.hoisted(() => ({
   alternates: undefined as
     Array<{ locale: string; url: string; indexable: boolean }> | undefined,
+  failing: null as string | null,
   onOpenChange: null as ((open: boolean) => void) | null,
   homeAlternates: undefined as
     Array<{ locale: string; url: string; indexable: boolean }> | undefined,
   pageId: undefined as string | null | undefined,
   pathname: "/contact",
   search: "ref=nav",
+  suspended: null as Promise<never> | null,
   useQuery: vi.fn(),
 }))
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
-  useSearchParams: () => new URLSearchParams(mocks.search),
+  useSearchParams: () => {
+    if (mocks.suspended) throw mocks.suspended
+    return new URLSearchParams(mocks.search)
+  },
 }))
 
 vi.mock("next/link", () => ({
@@ -49,9 +56,11 @@ vi.mock("next/link", () => ({
   ),
 }))
 
-vi.mock("convex/react", () => ({
-  useQuery: mocks.useQuery,
-}))
+vi.mock("convex/react", async () =>
+  (await import("@/test-utils/convex-query-experimental")).withQueryExperimental(
+    { useQuery: mocks.useQuery }
+  )
+)
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({
@@ -67,9 +76,23 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenuContent: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
-  DropdownMenuItem: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
+  // Like the real item: with `asChild` its only child is the menu item.
+  DropdownMenuItem: ({
+    asChild,
+    children,
+    disabled,
+  }: {
+    asChild?: boolean
+    children: ReactNode
+    disabled?: boolean
+  }) => {
+    const Item = asChild ? Slot : "div"
+    return (
+      <Item role="menuitem" aria-disabled={disabled || undefined}>
+        {children}
+      </Item>
+    )
+  },
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -78,19 +101,24 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 import { LocaleSwitcher } from "./locale-switcher"
 import { PresentationLocaleProvider } from "@/components/public/presentation-locale"
 
-function renderSwitcher(
+function switcher(
   enabledLocales = ["en", "es"],
   currentLocale = "en",
   defaultLocale = "en"
 ) {
-  return render(
+  return (
     <LocaleSwitcher
       currentLocale={currentLocale}
       defaultLocale={defaultLocale}
       enabledLocales={enabledLocales}
       languageVersion={7}
+      homeLinks={[]}
     />
   )
+}
+
+function renderSwitcher(...args: Parameters<typeof switcher>) {
+  return render(switcher(...args))
 }
 
 function openSwitcher() {
@@ -101,6 +129,7 @@ describe("LocaleSwitcher", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.alternates = undefined
+    mocks.failing = null
     mocks.homeAlternates = undefined
     mocks.onOpenChange = null
     mocks.pageId = undefined
@@ -109,6 +138,9 @@ describe("LocaleSwitcher", () => {
     mocks.useQuery.mockImplementation((reference, args) => {
       if (args === "skip") return undefined
       const name = getFunctionName(reference)
+      if (name === mocks.failing) {
+        throw new Error("SITE_LANGUAGE_VERSION_CHANGED")
+      }
       if (name === "cms/pages:resolveLocalizedPathQuery") {
         return mocks.pageId
       }
@@ -262,6 +294,55 @@ describe("LocaleSwitcher", () => {
       "true"
     )
     expect(screen.getAllByText(", Not available")).toHaveLength(2)
+    // The item is a flex row: a wrapper inside it put the tick above the text.
+    expect(
+      [...screen.getAllByRole("menuitem")[1].childNodes].map((n) => n.nodeName)
+    ).toEqual(["svg", "#text", "SPAN"])
+  })
+
+  // Walk D of release 0.5.4: the owner changed the languages while visitors had
+  // a page open. The page still holds the old languages and version.
+  describe("B422: the owner turns French off while a visitor's page is open", () => {
+    function expectEveryChoiceUnavailable() {
+      expect(
+        screen.getByRole("button", { name: "Changer de langue, FR" })
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("status")).toBeNull()
+      expect(screen.queryAllByRole("link")).toEqual([])
+      expect(screen.getAllByText(", Non disponible")).toHaveLength(2)
+    }
+
+    test("B422: on the French page, the menu opened after the change shows every choice unavailable", () => {
+      mocks.pathname = "/fr/contact"
+      mocks.failing = "cms/pages:resolveLocalizedPathQuery"
+      renderSwitcher(["en", "fr"], "fr", "en")
+      openSwitcher()
+
+      expectEveryChoiceUnavailable()
+    })
+
+    test.each([
+      ["page", "page-id", "cms/pages:getPublicLocaleAlternates"],
+      ["Home", null, "cms/pages:getPublicHomeLocaleAlternates"],
+    ])(
+      "B422: a menu opened before the change replaces its %s links with unavailable choices",
+      (_kind, pageId, failing) => {
+        mocks.pathname = "/fr/contact"
+        mocks.pageId = pageId
+        mocks.alternates = mocks.homeAlternates = [
+          { locale: "en", url: "/contact", indexable: true },
+          { locale: "fr", url: "/fr/contact", indexable: true },
+        ]
+        const view = renderSwitcher(["en", "fr"], "fr", "en")
+        openSwitcher()
+        expect(screen.getAllByRole("link")).toHaveLength(2)
+
+        mocks.failing = failing
+        view.rerender(switcher(["en", "fr"], "fr", "en"))
+
+        expectEveryChoiceUnavailable()
+      }
+    )
   })
 
   describe("link semantics (U4)", () => {
@@ -369,6 +450,7 @@ test("frame canonical path drives locale resolution without leaking admin sessio
         defaultLocale="en"
         enabledLocales={["en", "fr"]}
         languageVersion={7}
+        homeLinks={[]}
       />
     </PresentationLocaleProvider>
   )
@@ -395,6 +477,7 @@ test("frame draft-only path never queries its admin route as a public Page", () 
         defaultLocale="en"
         enabledLocales={["en", "fr"]}
         languageVersion={7}
+        homeLinks={[]}
       />
     </PresentationLocaleProvider>
   )
@@ -408,4 +491,87 @@ test("frame draft-only path never queries its admin route as a public Page", () 
       )
       .every(([, args]) => args === "skip")
   ).toBe(true)
+  // No read runs, so the menu must not wait for one.
+  expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  expect(screen.getAllByText(", Non disponible")).toHaveLength(2)
+})
+
+// The server HTML is all that a visitor without JavaScript gets. Next.js
+// suspends useSearchParams() there, so the menu itself is never in it.
+describe("B223: the server HTML of the switcher", () => {
+  const homeLinks = [
+    { locale: "en", url: "/" },
+    { locale: "fr", url: "/fr" },
+    { locale: "de", url: "/de" },
+    { locale: "it", url: "/it" },
+  ]
+
+  function serverDocument(enabledLocales: string[]) {
+    mocks.suspended = new Promise<never>(() => {})
+    try {
+      const html = renderToString(
+        <LocaleSwitcher
+          currentLocale="en"
+          defaultLocale="en"
+          enabledLocales={enabledLocales}
+          languageVersion={7}
+          homeLinks={homeLinks}
+        />
+      )
+      return new DOMParser().parseFromString(html, "text/html")
+    } finally {
+      mocks.suspended = null
+    }
+  }
+
+  test("B223: a visitor without JavaScript gets a link to each other published Home", () => {
+    // Spanish is on, but its Home is not published.
+    const links = [
+      ...serverDocument(["en", "fr", "de", "es"]).querySelectorAll("a"),
+    ]
+
+    expect(
+      links.map((link) => [
+        link.textContent,
+        link.getAttribute("href"),
+        link.getAttribute("hreflang"),
+        link.getAttribute("lang"),
+      ])
+    ).toEqual([
+      ["FR", "/fr", "fr", "fr"],
+      ["DE", "/de", "de", "de"],
+    ])
+    for (const link of links) {
+      expect(link.closest("noscript")).not.toBeNull()
+      expect(link.closest("[aria-hidden]")).toBeNull()
+    }
+  })
+
+  // At 320 px three links beside an image logo do not fit on one line.
+  test("B223: on a site with four languages the links wrap", () => {
+    const links = [
+      ...serverDocument(["en", "fr", "de", "it"]).querySelectorAll("a"),
+    ]
+    const group = links[0].parentElement
+
+    expect(links.map((link) => link.textContent)).toEqual(["FR", "DE", "IT"])
+    expect(links.every((link) => link.parentElement === group)).toBe(true)
+    expect(group?.className.split(" ")).toEqual(
+      expect.arrayContaining(["flex", "flex-wrap"])
+    )
+  })
+
+  test("B223: without JavaScript the label and the menu button are hidden", () => {
+    const label = serverDocument(["en", "fr"]).querySelector("[aria-hidden]")
+    renderSwitcher(["en", "fr"])
+    const button = screen.getByRole("button", { name: /change language/i })
+
+    expect(
+      [label, button].map((el) => el?.classList.contains("noscript:hidden"))
+    ).toEqual([true, true])
+  })
+
+  test("B223: a site with one language gets no switcher and no link", () => {
+    expect(serverDocument(["en"]).body.innerHTML).toBe("")
+  })
 })

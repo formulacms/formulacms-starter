@@ -7,6 +7,7 @@ import {
   group,
   icon,
   image,
+  isUploadedIconValue,
   link,
   list,
   number,
@@ -85,7 +86,7 @@ export type FieldSpec =
     }
   | { kind: "image"; optional?: boolean }
   /** One system icon by name (PascalCase, from the system list). */
-  | { kind: "icon"; optional?: boolean }
+  | { kind: "icon"; optional?: boolean; config?: { showsPlaceholder?: true } }
   | { kind: "link"; optional?: boolean; config?: { pairsWith?: string } }
   | {
       kind: "boolean"
@@ -159,8 +160,6 @@ export interface BlockSpec {
   /** Picker section: one of the closed `BlockGroup` union values. Required —
    *  add a governed taxonomy value instead of overloading `misc`. */
   group: string
-  /** The first visible occurrence renders the page-owned Heading. */
-  opensPage?: boolean
   primary: GroupSpec
   items?: { item: FieldSpec; min?: number; max?: number }
   preview?: BlockSpecPreview
@@ -298,7 +297,7 @@ export function specToPrimitive(spec: FieldSpec): Primitive {
       p = image()
       break
     case "icon":
-      p = icon()
+      p = icon(spec.config ?? {})
       break
     case "link":
       p = link(spec.config ?? {})
@@ -426,9 +425,6 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
             ? { profile: p.config.profile }
             : { contract: p.config.contract }),
           ...(p.config.heading ? { heading: p.config.heading } : {}),
-          ...(p.config.headingFloor
-            ? { headingFloor: p.config.headingFloor }
-            : {}),
           ...(typeof p.config.placeholder === "string"
             ? { placeholder: p.config.placeholder }
             : {}),
@@ -443,8 +439,13 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
         ? { kind: "link", ...optional, config }
         : { kind: "link", ...optional }
     }
-    case "image":
     case "icon":
+      return {
+        kind: "icon",
+        ...optional,
+        ...(p.config.showsPlaceholder === true ? { config: { showsPlaceholder: true } } : {}),
+      }
+    case "image":
     case "geopoint":
       return { kind: p.kind, ...optional } as FieldSpec
     case "boolean":
@@ -619,7 +620,7 @@ export function synthesizedPreviewValue(
     case "image":
       return structuredClone(specToPrimitive(field).default)
     case "icon":
-      return SAMPLE_ICON_NAME
+      return field.config?.showsPlaceholder ? "" : SAMPLE_ICON_NAME
     case "link":
       return { type: "external", url: "https://example.com" }
     case "boolean":
@@ -678,13 +679,17 @@ function hasPreviewValue(
   return Boolean(preview && Object.prototype.hasOwnProperty.call(preview, key))
 }
 
+/** A rich text document, or a list of its parts: right or wrong, the strict check judges it. "[Name]" is a text. */
+export const looksStructured = (value: string) => /^\s*(?:\[\s*)?\{/.test(value)
+
 /**
  * The creator's one place that settles preview values the AI supplied. A system
  * name stays. An unknown name (kebab-case, made up, raw SVG) becomes the sample
  * icon ("Star") through `iconNameOrSample`, and a required icon that is empty
  * or missing becomes "Star" too, so the block and its sample content never
  * carry a value that the write check refuses or that blocks Save or Publish.
- * An optional icon may stay empty. Plain-text rich text becomes a field doc;
+ * An optional icon may stay empty. An icon that shows a placeholder never gets
+ * the sample icon: it stays or becomes empty. Plain-text rich text becomes a field doc;
  * structured-looking and empty values remain subject to strict validation.
  */
 export function settlePreviewValue(
@@ -694,12 +699,12 @@ export function settlePreviewValue(
   switch (field.kind) {
     case "richText": {
       if (typeof value !== "string") return value
-      const trimmed = value.trim()
-      if (!trimmed || trimmed.startsWith("{") || trimmed.startsWith("[")) return value
+      if (!value.trim() || looksStructured(value)) return value
       return JSON.stringify(buildFieldDoc(value, field.config, field.config.heading?.role))
     }
     case "icon":
       if (isSystemIconName(value)) return value
+      if (field.config?.showsPlaceholder) return isUploadedIconValue(value) ? value : ""
       if (field.optional && (value === undefined || value === "")) return value
       return iconNameOrSample(value)
     case "group": {
@@ -710,8 +715,8 @@ export function settlePreviewValue(
       for (const [key, child] of Object.entries(field.fields)) {
         if (Object.prototype.hasOwnProperty.call(bag, key))
           next[key] = settlePreviewValue(child, bag[key])
-        else if (child.kind === "icon" && !child.optional)
-          next[key] = SAMPLE_ICON_NAME
+        else if (child.kind === "icon" && (!child.optional || child.config?.showsPlaceholder))
+          next[key] = settlePreviewValue(child, undefined)
       }
       return next
     }
@@ -851,7 +856,7 @@ function emitPrimitive(spec: FieldSpec, indent: number): string {
     case "image":
       return `image()${opt}`
     case "icon":
-      return `icon()${opt}`
+      return `icon(${emitConfig(spec.config)})${opt}`
     case "link":
       return `link(${emitConfig(spec.config)})${opt}`
     case "relation":
@@ -996,7 +1001,6 @@ function buildDescriptor(spec: BlockSpec): string {
     ` *  and replace the renderer stub with designed JSX before merging. */`,
     `export const ${camel}Def = {`,
     `  type: "${spec.type}" as const,`,
-    ...(spec.opensPage !== undefined ? [`  opensPage: ${spec.opensPage},`] : []),
     ...(spec.labels ? [`  labels: ${emitValue(spec.labels)},`] : []),
     ...(spec.fieldLabels
       ? [`  fieldLabels: ${emitValue(spec.fieldLabels)},`]
@@ -1230,7 +1234,6 @@ function indentBody(body: string, spaces: number): string {
  *  emits the right import line. Cheap surface scan — the verify gate catches
  *  references that don't resolve. */
 const HELPER_NAMES = [
-  "PageHeading",
   "RichText",
   "Text",
   "Buttons",
@@ -1279,11 +1282,11 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
       `import { ${camel}Def } from "@/convex/lib/blocks"`,
       `import { bindBlockFields${
         [...helpers].some((name) =>
-          ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
+          ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
         )
           ? `, ${[...helpers]
               .filter((name) =>
-                ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
+                ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
               )
               .sort()
               .join(", ")}`
@@ -1411,15 +1414,13 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
     }
   }
 
-  if (spec.opensPage) helpers.add("PageHeading")
   const innerBody = [
-    ...(spec.opensPage ? ["        <PageHeading ctx={ctx} />"] : []),
     primaryJsx,
     itemsJsx,
   ].filter(Boolean).join("\n")
   const kitHelpers = [...helpers]
     .filter((name) =>
-      ["PageHeading", "RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
+      ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
     )
     .sort()
   const legacyHelpers = [...helpers]

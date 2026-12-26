@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
-import { useQuery } from "convex/react"
+import { useQuery_experimental } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import {
   DropdownMenu,
@@ -20,6 +20,8 @@ interface LocaleSwitcherProps {
   enabledLocales: string[]
   defaultLocale: string
   languageVersion: number
+  /** The published Home of each language, for visitors without JavaScript. */
+  homeLinks: { locale: string; url: string }[]
 }
 
 function LocaleSwitcherButtonContent({ locale }: { locale: string }) {
@@ -40,7 +42,7 @@ function LocaleSwitcherFallback({
   return (
     <span
       aria-hidden="true"
-      className="inline-flex h-9 min-w-16 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium"
+      className="inline-flex h-9 min-w-16 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium noscript:hidden"
     >
       <LocaleSwitcherButtonContent locale={currentLocale} />
     </span>
@@ -56,7 +58,7 @@ function LocaleSwitcherInner({
   enabledLocales,
   defaultLocale,
   languageVersion,
-}: LocaleSwitcherProps) {
+}: Omit<LocaleSwitcherProps, "homeLinks">) {
   const { publicPath } = usePresentationLocale()
   const routePathname = usePathname()
   const pathname = publicPath === undefined ? routePathname : (publicPath ?? "")
@@ -92,29 +94,40 @@ function LocaleSwitcherInner({
 
   // Which page is at this path (in the current locale)? Then its navigation
   // alternates: every enabled locale with a current routable version.
-  const pageId = useQuery(
-    api.cms.pages.resolveLocalizedPathQuery,
-    hasOpened && publicPath !== null
-      ? { path: relPath, locale: currentLocale, languageVersion }
-      : "skip"
-  )
-  const alternates = useQuery(
-    api.cms.pages.getPublicLocaleAlternates,
-    pageId ? { pageId, languageVersion } : "skip"
-  )
-  const homeAlternates = useQuery(
-    api.cms.pages.getPublicHomeLocaleAlternates,
-    hasOpened && pageId === null ? { languageVersion } : "skip"
-  )
+  //
+  // B422: after the owner changes the site's languages, an open page still
+  // asks with the old languageVersion and the server refuses it. This hook
+  // returns that error (`useQuery` throws it and takes the whole page down).
+  const page = useQuery_experimental({
+    query: api.cms.pages.resolveLocalizedPathQuery,
+    args:
+      hasOpened && publicPath !== null
+        ? { path: relPath, locale: currentLocale, languageVersion }
+        : "skip",
+  })
+  // `undefined`: pending or failed. `null`: confirmed that no page is here.
+  const pageId = page.status === "success" ? page.data : undefined
+  const alternates = useQuery_experimental({
+    query: api.cms.pages.getPublicLocaleAlternates,
+    args: pageId ? { pageId, languageVersion } : "skip",
+  })
+  const homeAlternates = useQuery_experimental({
+    query: api.cms.pages.getPublicHomeLocaleAlternates,
+    args: pageId === null ? { languageVersion } : "skip",
+  })
+  // A non-Page route offers only published Homes. A Page offers only its own
+  // reachable published versions; unavailable languages stay disabled.
+  const available = pageId === null ? homeAlternates : alternates
+  const failed = page.status === "error" || available.status === "error"
+  // A draft-only preview has no public path: every read above is skipped and
+  // stays "pending", so there is nothing to wait for.
   const checking =
-    pageId === undefined ||
-    (pageId === null ? homeAlternates === undefined : alternates === undefined)
+    publicPath !== null && !failed && available.status === "pending"
 
   function hrefFor(locale: string): string | null {
-    // A non-Page route offers only published Homes. A Page offers only its
-    // own reachable published versions; unavailable languages stay disabled.
-    const entries = pageId === null ? homeAlternates : alternates
-    const base = entries?.find((entry) => entry.locale === locale)?.url ?? null
+    if (available.status !== "success") return null
+    const base =
+      available.data.find((entry) => entry.locale === locale)?.url ?? null
     if (base === null) return null
     // Plain links to the resolver's own URL. The default language is the
     // unprefixed address (the proxy keeps it so whatever the browser sends),
@@ -131,7 +144,7 @@ function LocaleSwitcherInner({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-9 min-w-16 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
+          className="inline-flex h-9 min-w-16 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium noscript:hidden hover:bg-accent hover:text-accent-foreground"
           aria-label={`${messages.label}, ${currentLocale.toUpperCase()}`}
         >
           <LocaleSwitcherButtonContent locale={currentLocale} />
@@ -147,7 +160,7 @@ function LocaleSwitcherInner({
           </p>
         )}
         {enabledLocales.map((locale) => {
-          const href = checking ? null : hrefFor(locale)
+          const href = hrefFor(locale)
           const option = (
             <>
               <Check
@@ -171,8 +184,8 @@ function LocaleSwitcherInner({
               </Link>
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem key={locale} disabled>
-              <span aria-disabled="true">
+            <DropdownMenuItem key={locale} disabled asChild>
+              <span>
                 {option}
                 {!checking && (
                   <span className="sr-only">, {messages.unavailable}</span>
@@ -190,19 +203,45 @@ function LocaleSwitcherInner({
  * Exported wrapper — provides the required Suspense boundary so that
  * useSearchParams() inside LocaleSwitcherInner does not deopt the page above.
  */
-export function LocaleSwitcher(props: LocaleSwitcherProps) {
+export function LocaleSwitcher({ homeLinks, ...props }: LocaleSwitcherProps) {
   // Single-locale sites render nothing — and, importantly, never mount
   // LocaleSwitcherInner, so they never open its Convex subscriptions.
   //
   // This check MUST live here rather than inside Inner. React forbids
   // conditional hooks, so when it sat inside Inner it necessarily ran AFTER
-  // the two useQuery calls: a single-locale install paid for both queries on
+  // the Convex query calls: a single-locale install paid for both queries on
   // every public page view and then returned null.
   if (props.enabledLocales.length < 2) return null
 
+  const otherHomes = homeLinks.filter(
+    ({ locale }) =>
+      locale !== props.currentLocale && props.enabledLocales.includes(locale)
+  )
+
   return (
-    <Suspense fallback={<LocaleSwitcherFallback {...props} />}>
-      <LocaleSwitcherInner {...props} />
-    </Suspense>
+    <>
+      <Suspense fallback={<LocaleSwitcherFallback {...props} />}>
+        <LocaleSwitcherInner {...props} />
+      </Suspense>
+      {/* B223: useSearchParams() leaves only the fallback label in the server
+          HTML, so without JavaScript these plain links switch the language. */}
+      {otherHomes.length > 0 && (
+        <noscript>
+          <div className="flex flex-wrap justify-end">
+            {otherHomes.map(({ locale, url }) => (
+              <a
+                key={locale}
+                href={url}
+                hrefLang={locale}
+                lang={locale}
+                className="px-2.5 py-1.5 text-sm font-medium hover:underline"
+              >
+                {locale.toUpperCase()}
+              </a>
+            ))}
+          </div>
+        </noscript>
+      )}
+    </>
   )
 }

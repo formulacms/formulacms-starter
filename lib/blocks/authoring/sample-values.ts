@@ -145,35 +145,31 @@ function planSampleValues(source: string, edits: SampleValueEdit[]): {
   for (const edit of edits) {
     if (!["en", "fr"].includes(edit.locale) || typeof edit.value !== "string")
       throw new Error("Unsupported sample language or value.")
-    if (edit.path !== "page.heading" && isRichTextEmpty(edit.value)) throw new Error("Invalid sample value.")
-    if (edit.path !== "page.heading" && !/^(primary|items)(\.[a-zA-Z_][a-zA-Z0-9_]*|\.\d+)+$/.test(edit.path))
+    if (isRichTextEmpty(edit.value)) throw new Error("Invalid sample value.")
+    if (!/^(primary|items)(\.[a-zA-Z_][a-zA-Z0-9_]*|\.\d+)+$/.test(edit.path))
       throw new Error("This sample value has no supported writable source range.")
     const id = JSON.stringify([edit.locale, edit.path])
     if (seen.has(id)) throw new Error("Duplicate sample value.")
     seen.add(id)
     let value: ts.Expression | undefined
     let localizedKey: string | undefined
-    if (edit.path === "page.heading") {
-      value = property(property(property(definition, "preview"), "pageHeading"), edit.locale)
-    } else {
-      const languageExpression = property(localized, edit.locale)
-      const language = languageExpression ? object(languageExpression) : undefined
-      // Match flat primary keys and dotted/indexed paths in runtime property order.
-      // A later spread may mask an earlier literal; append after it instead.
-      let masked = false
-      for (const entry of [...(language?.properties ?? [])].reverse()) {
-        if (ts.isSpreadAssignment(entry)) { masked = true; continue }
-        if (entry.name && (ts.isIdentifier(entry.name) || ts.isStringLiteral(entry.name)) && canonicalPath(entry.name.text) === edit.path) {
-          value = !masked && ts.isPropertyAssignment(entry) ? entry.initializer : undefined
-          if (value) localizedKey = entry.name.text
-          masked = true
-          break
-        }
+    const languageExpression = property(localized, edit.locale)
+    const language = languageExpression ? object(languageExpression) : undefined
+    // Match flat primary keys and dotted/indexed paths in runtime property order.
+    // A later spread may mask an earlier literal; append after it instead.
+    let masked = false
+    for (const entry of [...(language?.properties ?? [])].reverse()) {
+      if (ts.isSpreadAssignment(entry)) { masked = true; continue }
+      if (entry.name && (ts.isIdentifier(entry.name) || ts.isStringLiteral(entry.name)) && canonicalPath(entry.name.text) === edit.path) {
+        value = !masked && ts.isPropertyAssignment(entry) ? entry.initializer : undefined
+        if (value) localizedKey = entry.name.text
+        masked = true
+        break
       }
-      if (!value && !masked && edit.locale === "en") {
-        value = property(definition, "preview")
-        for (const key of edit.path.split(".")) value = property(value, key)
-      }
+    }
+    if (!value && !masked && edit.locale === "en") {
+      value = property(definition, "preview")
+      for (const key of edit.path.split(".")) value = property(value, key)
     }
     if (writable(value)) {
       if (edit.expected !== undefined && literal(value) !== edit.expected)
@@ -185,9 +181,6 @@ function planSampleValues(source: string, edits: SampleValueEdit[]): {
       if (localizedKey !== undefined)
         localizedValues.push({ locale: edit.locale, key: localizedKey, value: edit.value })
     } else {
-      // Page headings already have their own preview literal and consumer.
-      if (edit.path === "page.heading")
-        throw new Error("This sample value has no supported writable source range.")
       insertions.push(edit)
       const key = edit.path.replace(/\.(\d+)(?=\.|$)/g, "[$1]")
       localizedValues.push({ locale: edit.locale, key, value: edit.value })

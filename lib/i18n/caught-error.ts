@@ -67,6 +67,7 @@ const ERROR_KEYS = {
   PILOT_PAGE_LIMIT: "pilotPageLimit",
   REVALIDATION_UNCONFIGURED: "revalidationUnconfigured",
   SITE_DESCRIPTION_LOCALE_NOT_ENABLED: "siteDescriptionLocaleNotEnabled",
+  SITE_NAME_REQUIRED: "siteNameRequired",
   SITE_URL_INVALID: "siteUrlInvalid",
   INVALID_EMAIL_OR_PASSWORD: "invalidCredentials",
   INVALID_PASSWORD: "invalidPassword",

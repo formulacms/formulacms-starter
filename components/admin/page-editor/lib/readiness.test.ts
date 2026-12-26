@@ -141,28 +141,6 @@ it("offers Heading repair in the affected language", () => {
   ).toEqual([{ id: "focus-title", label: "Add heading", locale: "fr", item: expect.objectContaining({ code: "missing_heading" }) }])
 })
 
-it("routes a misplaced opener to content review", () => {
-  const checklist = {
-    canPublish: false,
-    blockers: [
-      {
-        code: "opener_not_first",
-        severity: "blocker",
-        message: "Move it",
-        locales: ["fr"],
-      },
-    ],
-    warnings: [],
-  } as PrePublishChecklist
-  expect(
-    buildPageReadinessSuggestions(checklist, { canGenerateMeta: false })
-  ).toContainEqual({
-    id: "open-content",
-    label: "Review content",
-    locale: "fr",
-  })
-})
-
 describe("sample-link warning focus", () => {
   const sampleLink: PrePublishChecklistItem = {
     code: "sample_link", severity: "warning", message: "", locales: ["en"],
@@ -173,11 +151,12 @@ describe("sample-link warning focus", () => {
     locale: "en", blockId: item.params?.blockId, fieldPath: "items.0.link", label: "Hero › Link",
   })
 
-  it("offers Edit text on the warning's own field", () => {
-    expect(buildPageReadinessSuggestions(checklist({ warnings: [sampleLink] }), {
+  it.each(["sample_link", "missing_link_address"])("offers Edit text on the own field of a %s warning", (code) => {
+    const warning = { ...sampleLink, code }
+    expect(buildPageReadinessSuggestions(checklist({ warnings: [warning] }), {
       canGenerateMeta: false, resolveTarget,
     })).toEqual([{
-      id: "focus-field", label: "Edit text", item: sampleLink, locale: "en",
+      id: "focus-field", label: "Edit text", item: warning, locale: "en",
       target: { locale: "en", blockId: "hero-1", fieldPath: "items.0.link", label: "Hero › Link" },
     }])
   })
@@ -214,6 +193,10 @@ describe("sample-link warning focus", () => {
       .toEqual([{ id: "focus-address", label: "Add URL identifier", item: address, locale: "fr" }, goToImage])
     expect(buildPageReadinessSuggestions(checklist({ canPublish: true, warnings: [greyBox] }), { canGenerateMeta: false, resolveTarget }))
       .toEqual([goToImage])
+    // An icon that is not chosen yet leads to its field in the same way.
+    const greyIcon = { ...greyBox, code: "placeholder_icon" }
+    expect(buildPageReadinessSuggestions(checklist({ canPublish: true, warnings: [greyIcon] }), { canGenerateMeta: false, resolveTarget }))
+      .toEqual([{ ...goToImage, item: greyIcon }])
   })
 })
 

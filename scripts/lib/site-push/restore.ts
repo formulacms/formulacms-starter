@@ -2,6 +2,8 @@ import { unlinkSync } from "node:fs"
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { readPlace } from "../../../lib/place"
+import { LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../../lib/site/list-source"
+import { assertBlocksInstalled, failureLine, parseBlockList } from "./block-uses"
 import { checkedCommand, pageBuildEnvironment, runCommand, type CommandRunner } from "./process"
 import { deploymentUrl, readVercelProject, type PushOptions } from "./push"
 import { PushStore, readKeepBackups, RESTORE_PENDING, type PushRecord, type StepResult } from "./store"
@@ -16,14 +18,13 @@ const reportedFailures = new WeakSet<Error>()
 
 export function reportRestoreFailure(error: unknown, print: (line: string) => void = console.error): void {
   if (error instanceof Error && reportedFailures.has(error)) return
-  print(`Restore failed: ${error instanceof Error ? error.message : "The command did not finish."}`)
+  print(failureLine("Restore", error))
   if (error instanceof Error) reportedFailures.add(error)
 }
 
 export type RestoreOptions = PushOptions & {
   number?: number
   choose: (question: string) => Promise<string>
-  readZip?: typeof readBackup
   pageChecks?: (options: PageCheckOptions) => Promise<void>
   signals?: Pick<NodeJS.Process, "on" | "removeListener">
 }
@@ -137,6 +138,10 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       await store.finishBackup(chosen.backupPath)
       // Read/validate the chosen layout before taking any new backup.
       const chosenTables = await readZip(chosen.backupPath)
+      // The code of that push comes back with its data, so today's list does not count.
+      const siteList = await run("Block list lookup", "git", ["ls-tree", "--name-only", chosen.commitSha, SITE_BLOCK_MANIFEST])
+      const list = await run("Block list lookup", "git", ["show", `${chosen.commitSha}:${siteList || LIBRARY_BLOCK_MANIFEST}`])
+      assertBlocksInstalled("restore", chosenTables, parseBlockList(list))
       assertRunning()
       await run("Pre-restore backup", "pnpm", ["exec", "convex", "export", ...convexSelector(target, "export"),
         "--include-file-storage", "--path", comparisonPath], root, true)

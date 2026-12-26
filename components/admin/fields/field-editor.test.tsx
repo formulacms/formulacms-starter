@@ -6,8 +6,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
 })
 import { useState } from "react"
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, it, vi } from "vitest"
-import { screen, fireEvent, act, waitFor } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { screen, fireEvent, act, cleanup, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import type { Primitive } from "@/convex/lib/blocks"
@@ -360,6 +360,98 @@ it("NEW carries an explicit structural signal through the real nested widget for
   expect(next.quotes).not.toBe(original.quotes)
 })
 
+// The arrows of list rows, used from the keyboard. The browser turns Enter and
+// Space on a focused button into a click; jsdom does not, so `press` clicks.
+describe("B710 B751 list rows move with the up and down arrows", () => {
+  // jsdom has no layout, so it has no scrollIntoView.
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
+  })
+
+  const arrow = (name: string) => screen.getByRole("button", { name })
+  const press = () => fireEvent.click(document.activeElement!)
+
+  /** Keeps the list as the page editor does; returns every change. */
+  function renderList(field: Primitive, initial: unknown[]) {
+    const changes: unknown[][] = []
+    function Harness() {
+      const [value, setValue] = useState<Record<string, unknown>>({ people: initial })
+      return <FieldsEditor fields={{ people: field }} value={value} basePath="primary" locale="en"
+        onChange={(next) => { changes.push(next.people as unknown[]); setValue(next) }} />
+    }
+    render(<Harness />)
+    return changes
+  }
+
+  it("moves a row down twice and up again with its data and id, and keeps the focus on the pressed arrow", () => {
+    const [ana, ben, cleo] = [
+      { itemId: "a", name: "Ana", job: "Baker" },
+      { itemId: "b", name: "Ben", job: "Cook" },
+      { itemId: "c", name: "Cleo", job: "Host" },
+    ]
+    const changes = renderList(list(group({ name: text(), job: text() })), [ana, ben, cleo])
+    arrow("Move People 1 down").focus()
+    press()
+    expect(changes.at(-1)).toEqual([ben, ana, cleo])
+    expect(arrow("Move People 2 down")).toHaveFocus()
+    press()
+    expect(changes.at(-1)).toEqual([ben, cleo, ana])
+    expect(arrow("Move People 3 down")).toHaveFocus()
+    arrow("Move People 3 up").focus()
+    press()
+    expect(changes.at(-1)).toEqual([ben, ana, cleo])
+    expect(arrow("Move People 2 up")).toHaveFocus()
+    expect(screen.getAllByRole("textbox", { name: "Name" }).map((box) => (box as HTMLInputElement).value))
+      .toEqual(["Ben", "Ana", "Cleo"])
+  })
+
+  it("follows the moved place when plain text rows are equal", () => {
+    const changes = renderList(list(text()), ["Same", "Same", "Last"])
+    arrow("Move People 1 down").focus()
+    press()
+    expect(changes.at(-1)).toEqual(["Same", "Same", "Last"])
+    expect(isStructuralListOperation(changes.at(-1)!)).toBe(true)
+    expect(arrow("Move People 2 down")).toHaveFocus()
+    press()
+    expect(changes.at(-1)).toEqual(["Same", "Last", "Same"])
+    expect(arrow("Move People 3 down")).toHaveFocus()
+  })
+
+  it("does nothing at the first and last row and keeps the focus; a single row has both arrows disabled", () => {
+    const changes = renderList(list(text()), ["One", "Two"])
+    for (const name of ["Move People 1 up", "Move People 2 down"]) {
+      arrow(name).focus()
+      press()
+      expect(arrow(name)).toHaveFocus()
+      expect(arrow(name)).toHaveAttribute("aria-disabled", "true")
+    }
+    expect(changes).toEqual([])
+    cleanup()
+    renderList(list(text()), ["One"])
+    expect(arrow("Move People 1 up")).toBeDisabled()
+    expect(arrow("Move People 1 down")).toBeDisabled()
+  })
+
+  it("moves only its own level when a list is inside a list row", () => {
+    const [bread, cake] = [
+      { itemId: "bread", tags: ["rye", "spelt"] },
+      { itemId: "cake", tags: ["lemon", "plum"] },
+    ]
+    const changes = renderList(list(group({ tags: list(text()) })), [bread, cake])
+    screen.getAllByRole("button", { name: "Move Tags 1 down" })[1].focus()
+    press()
+    expect(changes.at(-1)).toEqual([bread, { ...cake, tags: ["plum", "lemon"] }])
+    expect(screen.getAllByRole("button", { name: "Move Tags 2 down" })[1]).toHaveFocus()
+    arrow("Move People 1 down").focus()
+    press()
+    expect(changes.at(-1)).toEqual([{ ...cake, tags: ["plum", "lemon"] }, bread])
+    expect(arrow("Move People 2 down")).toHaveFocus()
+  })
+})
+
 // Owner 2026-11-03/04: a title field is edited with the title contract. The
 // field editor hands that contract to the rich-text editor, so Enter, paste and
 // the toolbar follow it, while description fields keep today's behaviour.
@@ -367,7 +459,7 @@ describe("title and description rich-text fields", () => {
   const titleField = richText({ contract: "title", heading: { role: "blockTitle" } })
   const basicField = richText({ contract: "basic" })
 
-  it("a title field's toolbar has no Link button and Enter inserts nothing", async () => {
+  it("a title field's toolbar has no Link button and only Shift+Enter breaks the line", async () => {
     const onChange = vi.fn<(value: Record<string, unknown>) => void>()
     render(
       <ConfirmProvider>
@@ -391,7 +483,8 @@ describe("title and description rich-text fields", () => {
     fireEvent.keyDown(surface, { key: "Enter" })
     fireEvent.keyDown(surface, { key: "Enter", shiftKey: true })
     const json = JSON.stringify(editor.getJSON())
-    expect(json.split('"hardBreak"').length - 1).toBe(0)
+    // Shift+Enter alone adds the break; Enter adds nothing.
+    expect(json.split('"hardBreak"').length - 1).toBe(1)
     // A title is one heading node (H1 choice, 2026-12-09).
     expect(json.split('"type":"heading"').length - 1).toBe(1)
     expect(json.split('"type":"paragraph"').length - 1).toBe(0)
@@ -649,7 +742,7 @@ describe("Required mark on block fields", () => {
     }
   )
 
-  it("2026-12-06: a list and every editorial row field are marked required", blockProfile(["contact-form"]), () => {
+  it("2026-12-23: a list and every editorial row field but its title are marked required", blockProfile(["contact-form"]), () => {
     const def = fixtureCardsDef
     const { container } = render(
       <ConfirmProvider>
@@ -669,7 +762,7 @@ describe("Required mark on block fields", () => {
     // Owner 2026-12-06: storage optionality does not waive required content.
     expect(
       Object.entries(shown).filter(([, mark]) => mark).map(([name]) => name)
-    ).toEqual(["Items", "Icon", "Title", "Body"])
+    ).toEqual(["Items", "Icon", "Body"])
   })
 
   it("2026-12-06: controls expose required content independently of storage optionality", blockProfile(["hero"]), async () => {
@@ -710,7 +803,7 @@ describe("Required mark on block fields", () => {
       .getAllByRole("textbox")
       .filter((box) => box.getAttribute("aria-required") === "true")
       .map((box) => box.getAttribute("aria-label"))
-    expect(required).toEqual(["Icon", "Title", "Body"])
+    expect(required).toEqual(["Icon", "Body"])
   })
 
   it("fields outside a block are never marked", () => {

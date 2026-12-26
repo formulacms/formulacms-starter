@@ -21,10 +21,9 @@ export function normalizePreviewInlineDocument(
     ...(index ? [{ type: "hardBreak" }, { type: "hardBreak" }] : []),
     ...(block.content ?? []),
   ])
-  const h1 = contract === "title" && document.content?.length === 1 &&
-    document.content[0].type === "heading" && document.content[0].attrs?.level === 1
-  const value = { type: "doc", content: [h1
-    ? { type: "heading", attrs: { level: 1 }, content }
+  const only = document.content?.length === 1 ? document.content[0] : undefined
+  const value = { type: "doc", content: [contract === "title" && only?.type === "heading"
+    ? { type: "heading", attrs: only.attrs, content }
     : { type: "paragraph", content }] }
   if (contract !== "title") return value
   const shaped = toFieldShape(

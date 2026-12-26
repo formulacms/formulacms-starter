@@ -1,13 +1,18 @@
 /// <reference types="vite/client" />
 
-import { blockProfile } from "@/test-utils/block-profile"
+import { fixtureHeroType } from "@/test-utils/fixture-blocks"
 import { readFile } from "node:fs/promises"
 import { convexTest } from "../convexTestWithExplicitAdmin"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 
 import schema from "./schema"
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const owner = {
@@ -39,7 +44,7 @@ async function makeOwnerTest() {
 }
 
 describe("F03a owner operation access", () => {
-  test("guards the current presentation catalog and returns the owned source snapshot", blockProfile([]), async () => {
+  test("guards the current presentation catalog and returns the owned source snapshot", async () => {
     const t = await makeOwnerTest()
     await expect(
       t.query(api.cms.blocks.getPresentationCatalog, {})
@@ -53,7 +58,7 @@ describe("F03a owner operation access", () => {
     expect(catalog).toEqual(await readBlockPresentationCatalog())
     expect(
       catalog.entries
-        .filter((entry) => entry.type === "hero")
+        .filter((entry) => entry.type === fixtureHeroType)
         .map((entry) => entry.id)
     ).toEqual(["default"])
   })

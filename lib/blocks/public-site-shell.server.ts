@@ -28,7 +28,7 @@ export async function loadPublicSiteShell(
     languageVersion: number
   }
 ): Promise<Omit<PublicSiteShellProps, "children">> {
-  const [mainMenu, branding, footerMenu, chrome] = await Promise.all([
+  const [mainMenu, branding, footerMenu, chrome, homes] = await Promise.all([
     cachedCmsRead(
       () =>
         fetchQuery(api.cms.menus.getWithResolvedLinks, {
@@ -58,6 +58,18 @@ export async function loadPublicSiteShell(
       null,
       [CMS_TAGS.settings]
     ),
+    // B223: the switcher's links for visitors without JavaScript.
+    config.enabledLocales.length > 1
+      ? cachedCmsRead(
+          () =>
+            fetchQuery(api.cms.pages.getPublicHomeLocaleAlternates, {
+              languageVersion: config.languageVersion,
+            }),
+          ["cms-home-alternates", String(config.languageVersion)],
+          [],
+          [CMS_TAGS.pages]
+        )
+      : [],
   ])
 
   const dynamicSources = collectDynamicListSources(
@@ -101,6 +113,7 @@ export async function loadPublicSiteShell(
       defaultLocale,
       enabledLocales,
       languageVersion: config.languageVersion,
+      homeLinks: homes,
       cardsBySource,
     },
     footer: {

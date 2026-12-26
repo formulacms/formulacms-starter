@@ -16,8 +16,8 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { CORNER_AXES, type CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
-import { cornerProperties, isCorner, findExpectedSpacingUtility, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { CORNER_AXES, SITE_CORNER, type ColourAxis, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { cornerProperties, isColour, isCorner, isText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { currentSimBridge } from "./sim-frame-bridge"
 import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
 import {
@@ -30,18 +30,20 @@ import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 import { hasUnambiguousAutoMargin } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import {
   nextSignedSuffix,
+  nextTextStep,
   signedSpacingSuffixToRem,
 } from "@/lib/blocks/visual-tweak/scale"
 import {
   metricForAxis,
   UNLINKED,
   type LinkedTones,
+  type PreviewAxis,
   type ToolbarCapabilities,
   type ToolbarMetrics,
   type ToolbarSpacingAxis as SideAxis,
   type ToolbarTypographyProperty,
 } from "./block-tweak-toolbar-types"
-import type { ToolbarSpacingAxis } from "./visual-tweak-reducer"
+import type { AxisEdit, ToolbarSpacingAxis } from "./visual-tweak-reducer"
 
 /** The selected target the tweak controls act on — a structural subset of the
  *  preview's `TargetInfo` (path + role + measured box). */
@@ -88,10 +90,11 @@ function suffixToDisplay(suffix: string): string {
   return rem === null ? suffix : String(Math.round(rem * 16 * 10) / 10)
 }
 
-function canvasFrame(loc: string): HTMLIFrameElement | undefined {
+/** The canvas that shows `loc`, or without one the canvas in use. */
+export function canvasFrame(loc?: string): HTMLIFrameElement | undefined {
   return Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe")).find((frame) => {
     const bridge = currentSimBridge(frame.contentWindow)
-    return bridge?.current() && bridge.targets.some((target) => target.loc === loc)
+    return bridge?.current() && (!loc || bridge.targets.some((target) => target.loc === loc))
   })
 }
 
@@ -103,14 +106,28 @@ export function previewSpacingRem(suffix: string, loc: string): number {
   const doc = frame?.contentDocument
   const win = frame?.contentWindow
   if (!doc?.body || !win) return fallback
+  // Whole names: Tailwind keeps a theme variable only where it reads its name in a file.
+  const token = suffix === "stack" ? "--spacing-stack" : "--spacing-section"
   // An undefined var() computes padding to 0px, which is finite but not a token.
-  if (!win.getComputedStyle(doc.documentElement).getPropertyValue(`--spacing-${suffix}`).trim()) return fallback
+  if (!win.getComputedStyle(doc.documentElement).getPropertyValue(token).trim()) return fallback
   const probe = doc.createElement("div")
-  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;padding-top:var(--spacing-${suffix});`
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;padding-top:var(${token});`
   doc.body.append(probe)
   const px = Number.parseFloat(win.getComputedStyle(probe).paddingTop)
   probe.remove()
   return Number.isFinite(px) ? px / 16 : fallback
+}
+
+/** The site's corner as the canvas measures it, in rem. */
+function siteCornerRem(loc: string): number {
+  const frame = canvasFrame(loc)
+  const probe = frame?.contentDocument?.createElement("div")
+  if (!probe) return 0
+  probe.style.borderRadius = "var(--radius)"
+  frame!.contentDocument!.body.append(probe)
+  const rem = computedPxToRem(frame!.contentWindow!.getComputedStyle(probe).borderTopLeftRadius)
+  probe.remove()
+  return rem
 }
 
 const SIDE_PROPERTIES = { ...cornerProperties, pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gap: "gap", "gap-x": "column-gap", "gap-y": "row-gap" } as const
@@ -176,6 +193,28 @@ function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
   })
 }
 
+type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | typeof SITE_CORNER>
+
+export interface TextCell {
+  shown: string
+  /** The number in this screen's own class or unsaved edit, else null. */
+  own: string | null
+}
+
+/** Without an own class the cell shows what the canvas measures: over a fixed
+ *  line height a new font size gives a new ratio. */
+function textCell(axis: TextAxis, target: TweakTarget, scope: TweakScope, edit?: AxisEdit): TextCell {
+  const token = findExpectedSpacingUtility(target.sourceClassTokens, axis, scope)
+  const own = edit
+    ? edit.remove ? null : edit.suffix
+    : token && scopedSpacingSuffix(token, axis, scope)
+  const size = Number.parseFloat(target.metrics?.fontSize ?? "")
+  const measured = axis === "text"
+    ? Math.round(size * 10) / 10
+    : Math.round((Number.parseFloat(target.metrics?.lineHeight ?? "") / size) * 1000) / 1000
+  return { own, shown: own ?? (Number.isFinite(measured) ? String(measured) : "") }
+}
+
 /** The four padding-side axes tied together by the padding link toggle. */
 const PADDING_AXES: readonly SideAxis[] = ["pt", "pr", "pb", "pl"]
 /** The four margin-side axes tied together by the margin link toggle. */
@@ -201,14 +240,19 @@ export interface UseBlockTweak {
   /** Optimistic per-axis display overrides for the current target (from the
    *  unsaved batch), shown in place of the measured value. */
   values: Partial<Record<ToolbarSpacingAxis, string>>
-  onSpacingStep: (axis: ToolbarSpacingAxis, direction: "up" | "down") => void
-  /** Commit a custom px value, supplied as px / 16 in rem. Same linked
+  text: Record<TextAxis, TextCell> | null
+  /** Whether this part has the site's corner on this screen size. */
+  siteCorner: boolean
+  onSiteCorner: () => void
+  onSpacingStep: (axis: CellAxis, direction: "up" | "down") => void
+  /** Commit a custom px value, supplied as px / 16 in rem; a text axis takes
+   *  the number itself (px, or a ratio). Same linked
    *  routing as `onSpacingStep`: in linked mode a typed value on any linkable
    *  side sets the linked sides of that tone. Gap is exempt. */
-  onSpacingSet: (axis: ToolbarSpacingAxis, remValue: number) => void
+  onSpacingSet: (axis: CellAxis, remValue: number) => void
   /** A spacing field reports whether it holds a typed value that is valid, would
    *  change something and is not committed yet. It only enables Save early. */
-  onTypedPending: (axis: ToolbarSpacingAxis, pending: boolean) => void
+  onTypedPending: (axis: CellAxis, pending: boolean) => void
   onTypographyStep: (
     property: ToolbarTypographyProperty,
     direction: "up" | "down"
@@ -225,7 +269,7 @@ export function useBlockTweak({
   /** Reflect a spacing nudge instantly as an inline style in the preview iframe
    *  (dev/edit-time only, never persisted). */
   onPreview: (
-    axis: SideAxis,
+    axis: PreviewAxis,
     valueRem: number,
     loc: string,
     scope: TweakScope
@@ -268,8 +312,37 @@ export function useBlockTweak({
     return null
   }
 
+  const forPath = store.edits[target?.loc ?? ""] ?? {}
+  const siteEdit = forPath[SITE_CORNER]
+  const siteCorner = siteEdit ? !siteEdit.remove
+    : !!target && findExpectedSpacingUtility(target.sourceClassTokens, SITE_CORNER, store.scope) !== null
+  /** The px that a corner cell shows. */
+  function shownCorner(axis: CornerAxis, measured: ReturnType<typeof cornerValues>) {
+    const rem = (siteCorner ? siteEdit : forPath[axis])?.valueRem ?? measured[axis] ?? 0
+    return Math.round(rem * 160) / 10
+  }
+
+  /** The site's corner, or four numbers, in place of the other. */
+  function setCorners(values: Record<CornerAxis, number> | null) {
+    if (!target?.metrics) return
+    const site = siteCornerRem(target.loc)
+    // Each of the four corners has a measured value of its own; the last number is that of the site's corner.
+    const common = { ...baselineValues(target, store.scope), baselineValueRem: site, target: pendingTarget(target) }
+    const row = (axis: CornerAxis | typeof SITE_CORNER, suffix: string | null, valueRem: number) =>
+      ({ path: target.loc, axis, edit: { ...common, suffix: suffix ?? "", valueRem, ...(suffix === null ? { remove: true } : {}) } })
+    store.setRows(store.scope, [
+      row(SITE_CORNER, values ? null : "lg", site),
+      ...CORNER_AXES.map((axis) => row(axis, values && String(values[axis] * 4), values?.[axis] ?? 0)),
+    ])
+  }
+
   function setCorner(axis: CornerAxis, valueRem: number) {
     if (!target?.metrics || valueRem < 0 || !Number.isSafeInteger(valueRem * 16)) return
+    if (siteCorner) {
+      const measured = cornerValues(target, store.scope)
+      return setCorners(Object.fromEntries(CORNER_AXES.map((corner) =>
+        [corner, cornersLinked || corner === axis ? valueRem : Math.round(shownCorner(corner, measured)) / 16])) as Record<CornerAxis, number>)
+    }
     store.setEdits(target.loc, cornersLinked ? CORNER_AXES : [axis], {
       suffix: String(valueRem * 4), valueRem,
       ...baselineValues(target, store.scope),
@@ -277,10 +350,24 @@ export function useBlockTweak({
     })
   }
 
-  function onSpacingStep(axis: ToolbarSpacingAxis, direction: "up" | "down") {
+  const text = target && {
+    text: textCell("text", target, store.scope, store.edits[target.loc]?.text),
+    leading: textCell("leading", target, store.scope, store.edits[target.loc]?.leading),
+  }
+
+  function setText(axis: TextAxis, value: number | null) {
+    const suffix = value === null ? null : textSuffix(axis, value)
+    if (!target || !suffix || suffix === text?.[axis].own) return
+    const valueRem = Number(suffix)
+    onPreview(axis, valueRem, target.loc, store.scope)
+    store.setEdit(target.loc, axis, { suffix, valueRem, target: pendingTarget(target) })
+  }
+
+  function onSpacingStep(axis: CellAxis, direction: "up" | "down") {
+    if (isText(axis)) return setText(axis, nextTextStep(axis, Number(text?.[axis].shown), direction))
     if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
     if (isCorner(axis)) {
-      const current = store.edits[target.loc]?.[axis]?.valueRem ?? cornerValues(target, store.scope)[axis] ?? 0
+      const current = shownCorner(axis, cornerValues(target, store.scope)) / 16
       const next = nextSignedSuffix(String(current * 4), direction, false)
       if (next) setCorner(axis, Number(next) / 4)
       return
@@ -333,9 +420,10 @@ export function useBlockTweak({
     })
   }
 
-  function onSpacingSet(axis: ToolbarSpacingAxis, remValue: number) {
+  function onSpacingSet(axis: CellAxis, remValue: number) {
     if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
     if (!Number.isFinite(remValue)) return
+    if (isText(axis)) return setText(axis, remValue)
     if (isCorner(axis)) return setCorner(axis, remValue)
     // Negative typed values are accepted on margin axes only; padding clamps by
     // rejecting them (the SideInput reverts its draft to the last good value).
@@ -412,12 +500,10 @@ export function useBlockTweak({
       : "This element's className is dynamic and cannot be edited safely.",
   }
 
-  const path = target?.loc ?? ""
-  const forPath = store.edits[path] ?? {}
   const values: Partial<Record<ToolbarSpacingAxis, string>> = {}
   if (target) {
     const corners = cornerValues(target, store.scope)
-    for (const axis of CORNER_AXES) values[axis] = String(Math.round((corners[axis] ?? 0) * 160) / 10)
+    for (const axis of CORNER_AXES) values[axis] = String(shownCorner(axis, corners))
   }
   if (target && target.metrics?.autoMargins === undefined) {
     for (const axis of MARGIN_AXES) {
@@ -427,9 +513,9 @@ export function useBlockTweak({
     }
   }
   for (const [axis, edit] of Object.entries(forPath)) {
-    if (edit) {
+    if (edit && !isText(axis) && !isColour(axis) && !isCorner(axis) && axis !== SITE_CORNER) {
       const a = axis as ToolbarSpacingAxis
-      values[a] = isCorner(a) ? String(edit.valueRem * 16) : suffixToDisplay(edit.suffix)
+      values[a] = suffixToDisplay(edit.suffix)
       if (["stack", "section"].includes(edit.suffix)) {
         // Named section is fluid: once preview applies it, use its resolved measurement.
         values[a] = String(Math.round(edit.valueRem * 160) / 10)
@@ -441,6 +527,9 @@ export function useBlockTweak({
     capabilities,
     busy: store.saving,
     values,
+    text,
+    siteCorner,
+    onSiteCorner: () => { if (!siteCorner) setCorners(null) },
     onSpacingStep,
     onSpacingSet,
     onTypedPending: store.setTypedPending,

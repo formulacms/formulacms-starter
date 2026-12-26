@@ -1,5 +1,4 @@
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-import { act, cleanup, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
@@ -11,9 +10,7 @@ import type { Page } from "./page-editor/lib/types"
 
 // R14 (unit 93 run, 2026-11-26): Cmd+A then fast typing in a block Description
 // form editor logged "Maximum update depth exceeded". Each key must render the
-// page editor at most once. The Heading form field gets the same guard.
-const headingDoc = (text: string) =>
-  JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
+// page editor at most once. The Page name field gets the same guard.
 
 vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
@@ -89,7 +86,7 @@ function renderEditor(locale: "en" | "fr") {
         _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
         localizedSlugs: {}, pageType: "page", status: "draft",
         createdAt: 100, updatedAt: 100,
-        content: { [locale]: { title, heading: headingDoc(title), blocks: [hero] } },
+        content: { [locale]: { title, blocks: [hero] } },
         createdBy: "owner-1",
       } as Page}
       requestedLocale={locale}
@@ -150,13 +147,22 @@ test.each(["en", "fr"] as const)(
 )
 
 test.each(["en", "fr"] as const)(
-  "%s fast typing in the Heading form field renders once per key",
+  "%s fast typing in the Page name field renders once per key",
   blockProfile(["hero"]),
   async (locale) => {
     const view = renderEditor(locale)
     const copy = (locale === "fr" ? fr : en).editor.page
-    const header = view.container.querySelector("header")!
-    const host = (await within(header).findByRole("textbox", { name: copy.pageTitle })) as HTMLElement & { editor: Editor }
-    burst(host)
+    const input = within(view.container.querySelector("header")!).getByRole("textbox", { name: copy.pageName })
+    const renders = vi.spyOn(pageSaveHook, "usePageSave")
+    try {
+      fireEvent.change(input, { target: { value: KEYS.slice(0, 1) } })
+      renders.mockClear()
+      for (let length = 2; length <= KEYS.length; length++)
+        fireEvent.change(input, { target: { value: KEYS.slice(0, length) } })
+      expect(input).toHaveValue(KEYS)
+      expect(renders.mock.calls.length / (KEYS.length - 1)).toBe(1)
+    } finally {
+      renders.mockRestore()
+    }
   }
 )

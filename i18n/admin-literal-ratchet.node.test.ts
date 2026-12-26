@@ -1,12 +1,15 @@
 import { describe, expect, test } from "vitest"
 import {
+  deletedBlockFiles,
   formatR1LiteralInventory,
   R1_LITERAL_CATEGORIES,
   scanR1LiteralInventory,
   scanR1Source,
 } from "./admin-literal-ratchet"
 
-const REQUIRED_UI_FILE_COUNT = 278
+// A block that the site owner deleted takes its renderer out of the inventory.
+const DELETED_BLOCK_FILES = deletedBlockFiles(process.cwd())
+const REQUIRED_UI_FILE_COUNT = 286 - DELETED_BLOCK_FILES.size
 
 const SETUP_SURFACE_PATHS = new Set([
   "app/(core)/setup/layout.tsx",
@@ -48,6 +51,7 @@ const EDITOR_DIALOG_TOAST_PATHS = new Set([
   "components/admin/fields/buttons-editor.tsx",
   "components/admin/fields/field-editor.tsx",
   "components/admin/fields/image-field-editor.tsx",
+  "components/admin/fields/move-arrows.tsx",
   "components/admin/fields/relation-picker.tsx",
   "components/admin/fields/required-mark.tsx",
   "components/admin/fields/system-icon-picker-dialog.tsx",
@@ -81,7 +85,6 @@ const EDITOR_DIALOG_TOAST_PATHS = new Set([
   "components/admin/relation-picker.tsx",
   "components/admin/rich-text-caret.ts",
   "components/admin/rich-text-editor.tsx",
-  "components/admin/rich-text-heading-floor.tsx",
   "components/admin/block-builder.tsx",
   "components/admin/block-editor.tsx",
   "components/admin/block-presentation-selector.tsx",
@@ -221,6 +224,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/fields/field-utils.ts",
   "components/admin/fields/link-page-picker.tsx",
   "components/admin/general-settings.tsx",
+  "components/admin/leave-guard.tsx",
   "components/admin/list-row-text.tsx",
   "components/admin/media-library.tsx",
   "components/admin/page-editor/language-notice.ts",
@@ -240,7 +244,6 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/page-editor/lib/system-owned-fields.ts",
   "components/admin/page-editor/lib/types.ts",
   "components/admin/page-editor/test-helpers/confirm-provider.ts",
-  "components/admin/preview-inline-headings.ts",
   "components/admin/public-site-updates-row.tsx",
   "components/admin/revalidation-diagnostics.tsx",
   "components/admin/search-list-picker.tsx",
@@ -271,6 +274,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/public/presentation-locale.tsx",
   "components/public/preview-banner.tsx",
   "components/public/public-site-shell.tsx",
+  "components/public/site-header-fit.tsx",
   "components/public/site-header.tsx",
   "components/blocks/_shared/default-block-body.tsx",
   "components/blocks/_shared/page-heading-host.tsx",
@@ -286,8 +290,15 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "app/(core)/admin/(authenticated)/blocks/[type]/page.tsx",
   "app/(core)/admin/(authenticated)/blocks/actions.ts",
   "app/(core)/admin/(authenticated)/blocks/ai-actions.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-creator-run.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-dark-round.ts",
   "app/(core)/admin/(authenticated)/blocks/ai-local-tool.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-paste-round.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-prompt-round.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-site-round.ts",
+  "app/(core)/admin/(authenticated)/blocks/ai-version-round.ts",
   "app/(core)/admin/(authenticated)/blocks/create/actions.ts",
+  "app/(core)/admin/(authenticated)/blocks/create/ai-paste/route.ts",
   "app/(core)/admin/(authenticated)/blocks/create/create-block-route.tsx",
   "app/(core)/admin/(authenticated)/blocks/create/page.tsx",
   "app/(core)/admin/(authenticated)/blocks/gate.ts",
@@ -311,7 +322,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/blocks/block-sim-registry.tsx",
   "components/blocks/brand-icons.tsx",
   "components/blocks/system-icon-map.tsx",
-])
+].filter((path) => !DELETED_BLOCK_FILES.has(path)))
 
 describe("admin literal ratchet", () => {
   test("detects every reviewed literal category", () => {
@@ -544,7 +555,7 @@ describe("admin literal ratchet", () => {
       ),
     }
     expect(otherInventoryRoutes.files).toHaveLength(
-      187
+      195 - DELETED_BLOCK_FILES.size
     )
     if (otherInventoryRoutes.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(otherInventoryRoutes))

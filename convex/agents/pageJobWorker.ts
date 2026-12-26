@@ -62,6 +62,7 @@ export const runUnit = internalAction({
         ...common,
         systemPrompt: job.systemPrompt!,
         brandVoice: job.brandVoice,
+        siteFacts: job.siteFacts,
       }
       const generated = await generatePageBlockCore(cfg, {
         outputContract: job.outputContract,

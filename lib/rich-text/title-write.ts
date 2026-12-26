@@ -20,7 +20,10 @@ import { toFieldShape } from "@/convex/lib/richtext/shape"
 import { validateStrict } from "@/convex/lib/richtext/strict"
 
 /** Throws on conversion errors. Never use the display reader's empty fallback. */
-export function parseLegacyTitle(value: string) {
+export function parseLegacyTitle(
+  value: string,
+  contract: ResolvedFieldContract = resolveFieldContract("title")
+) {
   let html = value
   try {
     const parsed: unknown = JSON.parse(value)
@@ -35,7 +38,7 @@ export function parseLegacyTitle(value: string) {
   )
   // Keep links until the descriptor-bound conversion, so its report retains addresses.
   const parsed = JSON.stringify(document)
-  const canonical = toFieldShape(resolveFieldContract("title"), parsed)
+  const canonical = toFieldShape(contract, parsed)
   const result = validateStrict("title", canonical.value)
   if (!result.ok) throw new Error(`TITLE_CONVERSION_FAILED: ${result.error}`)
   return canonical
@@ -46,13 +49,13 @@ const isRecord = (value: unknown): value is JsonRecord =>
   !!value && typeof value === "object" && !Array.isArray(value)
 
 /**
- * A title is one line (ADR-0055 amendment, owner 2026-11-04): every line break
- * becomes one space, whitespace around it collapses and both ends are
- * trimmed, through the shared `toFieldShape`. Pure and used by every title
- * writer. A value that is not a title document, or is already one clean line,
+ * A title may take several lines (ADR-0055 amendment, owner 2026-12-25): a line
+ * break inside it stays; empty lines, breaks at either end and the whitespace
+ * beside a break go, through the shared `toFieldShape`. Pure and used by every
+ * title writer. A value that is not a title document, or is already clean,
  * comes back unchanged byte for byte.
  */
-export function canonicalTitleLine(
+export function canonicalTitle(
   value: string,
   contract: ResolvedFieldContract = resolveFieldContract("title")
 ): string {
@@ -183,7 +186,7 @@ function adoptBlock(
       !isLegacyTitleHtml(value)
     )
       return value
-    const adopted = parseLegacyTitle(value)
+    const adopted = parseLegacyTitle(value, resolveFieldContract(def.config))
     if (adopted.removedLinks.length)
       produced.push({
         locale,
@@ -206,14 +209,14 @@ function adoptBlock(
     allocateItemIds: forWrite,
   })
   produced.push(...written.reports)
-  // A title is one line: any stored break becomes a space on save.
+  // Empty lines and breaks at the ends of a title go on save.
   const out = forWrite
     ? canonicalBlockTitles(written.value, def)
     : written.value
   return JSON.stringify(out) === JSON.stringify(block) ? block : out
 }
 
-/** Apply the shared one-line canonicaliser to every descriptor-declared title in a block. */
+/** Apply the shared title canonicaliser to every descriptor-declared title in a block. */
 function canonicalBlockTitles(
   block: Block,
   def: NonNullable<ReturnType<typeof readBlockDefinition>>
@@ -232,7 +235,7 @@ function canonicalBlockTitles(
     if (field.kind === "richText" && typeof value === "string") {
       const resolved = resolveFieldContract(field.config)
       if (resolved.contract === "title")
-        return canonicalTitleLine(value, resolved)
+        return canonicalTitle(value, resolved)
     }
     return value
   }

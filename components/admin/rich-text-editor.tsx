@@ -1,14 +1,12 @@
 "use client"
 
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useRichTextHeadingFloor } from "./rich-text-heading-floor"
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEventHandler, type Ref } from "react"
 import { Extension } from "@tiptap/core"
 import { isHistoryTransaction } from "@tiptap/pm/history"
-import { Plugin } from "@tiptap/pm/state"
+import { Plugin, type EditorState } from "@tiptap/pm/state"
 import { useLocale, useTranslations } from "next-intl"
 import { Toolbar as ToolbarPrimitive } from "radix-ui"
-import { predictInlineHeading, paragraphStyleOptions, selectedHeadingLevel, toggleInlineHeading, type HeadingResult } from "./preview-inline-headings"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
   registerRichTextCaret,
@@ -32,7 +30,6 @@ import {
   Superscript as SuperscriptIcon,
   Code,
   Pilcrow,
-  Heading1,
   Heading2,
   Heading3,
   Heading4,
@@ -76,6 +73,7 @@ import {
   contractSpec,
   resolveFieldContract,
   type FieldContract,
+  type HeadingLevel,
   type ResolvedFieldContract,
 } from "@/convex/lib/richtext/contracts"
 import {
@@ -382,7 +380,6 @@ function SlashCommandMenu({
 export type PreviewToolbarInfo = {
   contract: FieldContract
   resolvedContract?: ResolvedFieldContract
-  headingFloor: number
   hideParagraphStyle?: boolean
 }
 export type PreviewToolbarOptions = PreviewToolbarInfo & {
@@ -400,27 +397,20 @@ export function previewToolbarRules(editor: Editor, info: PreviewToolbarInfo) {
       !(node === "heading" && info.contract === "inline")
     )),
     marks: new Set([...spec.marks].filter((mark) => mark !== "link" && !!editor.schema.marks[mark])),
-    headingLevels: new Set([1, 2, 3].filter((level) => spec.headingLevels.has(level))),
+    headingLevels: spec.headingLevels,
   }
 }
 
-const PREVIEW_HEADING_GLYPHS = {
-  H1: Heading1,
-  H2: Heading2,
-  H3: Heading3,
-  H4: Heading4,
-  H5: Heading5,
-  H6: Heading6,
-} as const
-
-/** The glyph shows the projected level; accessible names remain relative. */
-function PreviewHeadingGlyph({ result }: { result: HeadingResult | null }) {
-  const Glyph = result === "P"
-    ? Pilcrow
-    : !result || result === "empty" || result === "unavailable"
-      ? HeadingIcon
-      : PREVIEW_HEADING_GLYPHS[result]
-  return <Glyph className="size-4" data-heading-glyph={result} />
+/** The stored level of the first heading or paragraph the selection touches;
+ * null when that is not a heading. */
+export function selectedHeadingLevel({ doc, selection }: EditorState): number | null {
+  let level: number | null | undefined
+  doc.nodesBetween(selection.from, selection.to, (node) => {
+    if (level === undefined && node.isTextblock)
+      level = node.type.name === "heading" ? node.attrs.level : null
+    return level === undefined
+  })
+  return level ?? null
 }
 
 export function Toolbar({
@@ -429,12 +419,8 @@ export function Toolbar({
   contract,
   locale,
   preview,
-  headingFloor = 2,
-  titleDefaultLevel = 2,
   hideParagraphStyle = false,
 }: {
-  headingFloor?: number
-  titleDefaultLevel?: 2 | 3
   hideParagraphStyle?: boolean
   editor: Editor
   profile?: RichTextProfile
@@ -457,7 +443,6 @@ export function Toolbar({
   const rules = preview ? previewToolbarRules(editor, preview) : null
   const { nodes, headingLevels } = rules ?? (contract === "title" ? contractSpec("title") : PROFILE_SPECS[profile])
   const isTitle = (preview?.contract ?? contract) === "title"
-  const defaultTitleLevel = preview?.resolvedContract?.headingDefaultLevel ?? titleDefaultLevel
   const marks = rules?.marks ?? (contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks)
   const Root = preview ? ToolbarPrimitive.Root : "div"
 
@@ -470,13 +455,7 @@ export function Toolbar({
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
-      paragraphStyles: isTitle ? [{ value: "H1", rank: 1 }, { value: `H${defaultTitleLevel}`, rank: defaultTitleLevel }] : nodes.has("heading") ? paragraphStyleOptions(editor, preview?.headingFloor ?? headingFloor, headingLevels) : [],
-      realHeadingLevel: isTitle ? editor.getAttributes("heading").level : selectedHeadingLevel(editor.state, preview?.headingFloor ?? headingFloor),
-      relativeHeadingLevel: preview ? selectedHeadingLevel(editor.state, preview.headingFloor) : null,
-      headingResult: preview && !isTitle && nodes.has("heading") && headingLevels.has(2)
-        ? predictInlineHeading(editor, preview.headingFloor, "heading") : null,
-      subheadingResult: preview && !isTitle && nodes.has("heading") && headingLevels.has(3)
-        ? predictInlineHeading(editor, preview.headingFloor, "subheading") : null,
+      headingLevel: selectedHeadingLevel(editor.state),
       isParagraph: editor.isActive("paragraph"),
       isBold: editor.isActive("bold"),
       isItalic: editor.isActive("italic"),
@@ -601,17 +580,19 @@ export function Toolbar({
         <Redo className="size-4" />
       </ToolbarButton>
       {!hideParagraphStyle && !preview?.hideParagraphStyle && (nodes.has("paragraph") || isTitle) && (
-        <Select value={state.realHeadingLevel ? `H${state.realHeadingLevel}` : "P"} onValueChange={(value) => {
-          if (value === "P") focusedChain().setParagraph().run()
-          else {
-            const option = state.paragraphStyles.find((option) => option.value === value)
-            if (option) focusedChain().setHeading({ level: option.rank as 1 | 2 | 3 | 4 | 5 | 6 }).run()
-          }
+        <Select value={state.headingLevel ? `H${state.headingLevel}` : "P"} onValueChange={(value) => {
+          if (value === "P") editor.chain().setParagraph().run()
+          else editor.chain().setHeading({ level: Number(value.slice(1)) as HeadingLevel }).run()
         }}>
           <SelectTrigger size="sm" aria-label={t("toolbar.paragraphStyle")}><SelectValue /></SelectTrigger>
-          <SelectContent><SelectGroup>
+          {/* The next letter belongs to the text: Radix would focus the list button.
+              The open list is part of the toolbar, so an emptied required text stays open. */}
+          <SelectContent data-preview-inline-toolbar={preview ? "" : undefined} onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            if (!editor.isDestroyed) editor.view.focus()
+          }}><SelectGroup>
             {!isTitle && <SelectItem value="P">{t("toolbar.paragraph")}</SelectItem>}
-            {state.paragraphStyles.map((option) => <SelectItem key={option.value} value={option.value}>{option.value === "H1" ? t("toolbar.h1") : option.value}</SelectItem>)}
+            {nodes.has("heading") && [...headingLevels].map((level) => `H${level}`).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}
           </SelectGroup></SelectContent>
         </Select>
       )}
@@ -898,7 +879,6 @@ function extensionsFor(profile: RichTextProfile, contract?: FieldContract) {
 export function RichTextEditor({
   id,
   value,
-  fieldPath,
   onChange,
   profile = "basic",
   contract,
@@ -915,14 +895,13 @@ export function RichTextEditor({
   describedBy,
 }: {
   id?: string
-  fieldPath?: string
   value: string
   /** Receives the document serialized as PM-JSON. */
   onChange: (json: string) => void
   profile?: RichTextProfile
   /** Set for a title field: Enter, paste, marks and the toolbar follow the title contract. */
   contract?: FieldContract
-  titleDefaultLevel?: 2 | 3
+  titleDefaultLevel?: HeadingLevel
   /** Page-owned heading typography; the editor and toolbar stay shared. */
   variant?: "pageHeading"
   label?: string
@@ -937,9 +916,8 @@ export function RichTextEditor({
   required?: boolean
   describedBy?: string
 }) {
-  const headingFloor = useRichTextHeadingFloor(fieldPath)
   const isHistoryPending = useRichTextHistoryPending()
-  const editorContract = contract === "title" ? resolveFieldContract({ contract, heading: { role: titleDefaultLevel === 3 ? "itemTitle" : "blockTitle" } }) : undefined
+  const editorContract = contract === "title" ? resolveFieldContract({ contract, heading: { role: "blockTitle", level: titleDefaultLevel } }) : undefined
   const displayError = useCaughtError()
   const t = useTranslations("editor.richText")
   const tFields = useTranslations("editor.fields")
@@ -986,7 +964,8 @@ export function RichTextEditor({
       attributes: {
         ...(id ? { id } : {}),
         ...(label ? { "aria-label": label } : {}),
-        "aria-multiline": contract === "title" ? "false" : "true",
+        "aria-multiline": "true",
+        ...(contract === "title" ? { "data-title-lines": "" } : {}),
         "aria-disabled": String(disabled),
         "aria-invalid": String(!!invalid),
         ...(required ? { "aria-required": "true" } : {}),
@@ -1000,7 +979,7 @@ export function RichTextEditor({
         // style the editing surface, not the stored block content.
         class:
           "prose prose-sm prose-neutral prose-p:my-[var(--public-paragraph-gap)] dark:prose-invert max-w-none px-3 py-2 focus:outline-none [&_mark]:bg-mark-background [&_mark]:text-mark-foreground " +
-          (contract === "title" ? "min-h-11 [&_h1]:[font-size:inherit] [&_h1]:[font-weight:inherit] [&_h1]:[line-height:inherit] [&_h1]:my-0 [&_h2]:[font-size:inherit] [&_h2]:[font-weight:inherit] [&_h2]:[line-height:inherit] [&_h2]:my-0 [&_h3]:[font-size:inherit] [&_h3]:[font-weight:inherit] [&_h3]:[line-height:inherit] [&_h3]:my-0 " : "min-h-[8rem] ") +
+          (contract === "title" ? "min-h-11 [&_:is(h1,h2,h3,h4,h5,h6)]:[font-size:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[font-weight:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[line-height:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:my-0 " : "min-h-[8rem] ") +
           (variant === "pageHeading" ? "text-xl font-semibold [&_p]:my-0 " : "") +
           "[&_table]:w-full [&_table]:my-3 [&_table]:border-collapse [&_table]:table-fixed " +
           "[&_.tableWrapper]:overflow-x-auto " +
@@ -1274,7 +1253,7 @@ export function RichTextEditor({
           keywords: ["title", "header"],
           run: () =>
             fromSlash((chain) =>
-              chain.toggleHeading({
+              chain.setHeading({
                 level: level as 1 | 2 | 3 | 4 | 5 | 6,
               })
             ),
@@ -1600,7 +1579,8 @@ export function RichTextEditor({
     })
   }, [editor])
 
-  if (!editor) return null
+  // Still loading: a focus that waits for the words does not take the next field.
+  if (!editor) return <span hidden data-block-field-loading="" />
 
   return (
     <div
@@ -1609,7 +1589,7 @@ export function RichTextEditor({
       className="rounded-md border bg-background"
       onKeyDownCapture={handleSlashKeyDown}
     >
-      <Toolbar headingFloor={headingFloor} titleDefaultLevel={titleDefaultLevel} hideParagraphStyle={variant === "pageHeading"} key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
+      <Toolbar hideParagraphStyle={variant === "pageHeading"} key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
       <EditorContent editor={editor} />
       <div className="sr-only" aria-live="polite" aria-atomic={true}>
         {slashState ? slashCommands[boundedSlashActiveIndex]?.label ?? "" : ""}

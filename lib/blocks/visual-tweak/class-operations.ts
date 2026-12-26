@@ -1,9 +1,9 @@
 import { SPACING_SCOPES, unsafeSpacingOverride, type SpacingScreenSizes } from "./responsive-spacing"
-import { operationGroup, scopedSpacingSuffix } from "./spacing-operation"
+import { findExpectedSpacingUtility, isColour, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
 import { createHash } from "node:crypto"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
 import { lintRendererSourceText } from "@/lib/blocks/authoring/renderer-source-lint"
-import { SPACING_AXES, CORNER_AXES, type StyleAxis } from "./map-target"
+import { SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, COLOUR_AXES, type StyleAxis } from "./map-target"
 import {
   enumerateTweakLocations,
   type TweakClassLiteral,
@@ -78,7 +78,7 @@ export function hashTweakSource(source: string): string {
 }
 
 function operationAxis(group: string): StyleAxis | null {
-  return [...SPACING_AXES, ...CORNER_AXES].find((axis) => operationGroup(axis) === group) ?? null
+  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...TEXT_AXES, ...COLOUR_AXES].find((axis) => operationGroup(axis) === group) ?? null
 }
 
 function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
@@ -166,11 +166,27 @@ type SpanPlan = {
   diffs: ClassTweakDiff[]
 }
 
+/** A font size stands before the line height of its screen: tailwind-merge
+ *  takes away a `leading-` that comes before a `text-` size. */
+function lineHeightAfter(value: string, operation: ClassTweakOperation): string | null {
+  return operation.group === "typography:text"
+    ? findExpectedSpacingUtility(tokens(value), "leading", operation.scope)
+    : null
+}
+
 function patchClassValue(value: string, operation: ClassTweakOperation): string {
   const next = operation.kind === "class.replace" ? operation.next : ""
-  if (operation.expected === null) return `${value}${/\S$/.test(value) ? " " : ""}${next}`
+  const find = (wanted: string) => [...value.matchAll(/\S+/g)].find((match) => match[0] === wanted)!
+  if (operation.expected === null) {
+    const lineHeight = lineHeightAfter(value, operation)
+    if (lineHeight) {
+      const { index } = find(lineHeight)
+      return `${value.slice(0, index)}${next} ${value.slice(index)}`
+    }
+    return `${value}${/\S$/.test(value) ? " " : ""}${next}`
+  }
 
-  const token = [...value.matchAll(/\S+/g)].find((match) => match[0] === operation.expected)!
+  const token = find(operation.expected)
   const start = token.index
   const end = start + token[0].length
   if (next) return value.slice(0, start) + next + value.slice(end)
@@ -261,7 +277,9 @@ function planCnSpan(
           "expected-mismatch",
           `Removal requires an exact existing utility at ${entry.loc}.`
         )
-      appended.push(operation.next)
+      const literalIndex = values.findIndex((value) => lineHeightAfter(value, operation))
+      if (literalIndex < 0) appended.push(operation.next)
+      else values[literalIndex] = patchClassValue(values[literalIndex], operation)
     } else {
       if (matches.length !== 1 || matches[0].token !== operation.expected) {
         return failure(
@@ -343,8 +361,10 @@ function planCnSpan(
 function planEntrySpan(
   source: string,
   entry: TweakLocationEntry,
-  operations: ClassTweakOperation[]
+  entryOperations: ClassTweakOperation[]
 ): SpanPlan | ApplyClassOperationBatchResult {
+  const last = (operation: ClassTweakOperation) => Number(operation.group === "typography:leading")
+  const operations = entryOperations.toSorted((a, b) => last(a) - last(b))
   if (entry.className.kind === "literal") {
     return planLiteralSpan(entry, entry.className.literal, operations)
   }
@@ -374,7 +394,7 @@ function planEntrySpan(
     return {
       start: entry.insertAttributeAt,
       end: entry.insertAttributeAt,
-      replacement: ` className=${quoteLiteral(className, '"')}`,
+      replacement: ` ${entry.attribute}=${quoteLiteral(className, '"')}`,
       diffs: operations.map((operation) => ({
         target: operation.target,
         tag: operation.tag,
@@ -472,7 +492,9 @@ export function applyClassOperationBatch({
   const plans: SpanPlan[] = []
   for (const [entry, entryOperations] of byEntry) {
     const replacements = entryOperations.filter((operation) => operation.kind === "class.replace")
-    const existing = entryTokens(entry)
+    // What stays: the site's corner takes the place of the four saved numbers, or they take its place.
+    const removed = entryOperations.flatMap((operation) => operation.kind === "class.remove" ? [operation.expected] : [])
+    const existing = entryTokens(entry).filter((token) => !removed.includes(token))
     const conditional = entry.className.kind === "cn"
       ? entry.className.conditionalClassValues.flatMap(tokens)
       : []
@@ -483,6 +505,7 @@ export function applyClassOperationBatch({
     }
     for (const operation of replacements) {
       const axis = operationAxis(operation.group)!
+      if (isColour(axis)) continue
       const incoming = replacements
         .filter((row) => row !== operation && row.scope === operation.scope)
         .map((row) => row.next)

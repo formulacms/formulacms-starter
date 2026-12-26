@@ -27,7 +27,7 @@ import { installSimTestBridge } from "./sim-frame-test-support"
 import { SIM_FRAME_CONNECTED } from "./sim-frame-bridge"
 import { BlockTweakInspector, VisualTweakSaveBar } from "./block-tweak-inspector"
 import { VisualTweakProvider, useVisualTweak } from "./visual-tweak-store"
-import type { TargetInfo } from "./block-preview"
+import { BLOCK_REAPPLY_EVENT, type TargetInfo } from "./block-preview"
 
 /** B580 is a browser fault, so the press helper acts like one. A press
  *  that starts on a disabled button sends no click, even when the mouse-down
@@ -62,12 +62,13 @@ const target = {
 } as unknown as TargetInfo
 
 function Count() {
-  return <output aria-label="Pending count">{useVisualTweak().editCount}</output>
+  const { editCount, status } = useVisualTweak()
+  return <><output aria-label="Pending count">{editCount}</output><output aria-label="Save result">{status?.message}</output></>
 }
 
 function simulatorMessages(locale: string): SimMessages {
   const { accessibility, blocks, caughtErrors } = locale === "fr" ? frenchMessages : englishMessages
-  return { accessibility, blocks: { design: blocks.design, corners: blocks.corners }, caughtErrors }
+  return { accessibility, blocks: { design: blocks.design, corners: blocks.corners, colours: blocks.colours, typography: blocks.typography }, caughtErrors }
 }
 
 function tree(current: TargetInfo, view: "desktop" | "tablet" | "mobile" = "desktop", locale = "en") {
@@ -140,6 +141,32 @@ describe("B580: the first click on Save saves a typed value", () => {
     press(save())
     expect(mocks.applySpacingBatchAction).not.toHaveBeenCalled()
     expect(screen.getByLabelText("Pending count")).toHaveTextContent("0")
+  })
+
+  test.each([
+    { label: "padding top", px: 24 },
+    { label: "padding top", px: 0 },
+    { label: "margin top", px: 24 },
+    { label: "margin top", px: 0 },
+  ])("B880: $label showing $px: a typed 'abc' puts $px back and saves nothing", ({ label, px }) => {
+    render(tree({
+      ...target,
+      metrics: {
+        ...target.metrics!,
+        padding: { ...target.metrics!.padding, top: `${px}px` },
+        margin: { ...target.metrics!.margin, top: `${px}px` },
+      },
+    }))
+    const input = screen.getByRole("textbox", { name: label })
+    expect(input).toHaveValue(String(px))
+    type(label, "abc")
+    expect(input).toHaveValue("abc")
+    act(() => input.blur())
+    expect(input).toHaveValue(String(px))
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("0")
+    expect(save()).toBeDisabled()
+    press(save())
+    expect(mocks.applySpacingBatchAction).not.toHaveBeenCalled()
   })
 
   test("a typed value equal to the current one keeps Save off", () => {
@@ -289,5 +316,191 @@ describe("side and corner controls", () => {
     expect(mark).toHaveAttribute("aria-hidden", "true")
     expect(mark.querySelector("circle")).toHaveAttribute("cx", "2")
     expect(mark.querySelector("circle")).toHaveAttribute("cy", "14")
+  })
+})
+
+describe("font size and line height of one text", () => {
+  const heading = { ...target, tag: "h2", ownText: true, sourceClassTokens: ["text-center", "leading-6", "text-primary"] } as TargetInfo
+  const measured = (fontSize: string, lineHeight: string, tokens = heading.sourceClassTokens) =>
+    ({ ...heading, sourceClassTokens: tokens, metrics: { ...heading.metrics!, fontSize, lineHeight } }) as TargetInfo
+  const cell = (name: string) => screen.getByRole("textbox", { name })
+  const leave = (name: string, text: string) => {
+    const input = type(name, text)
+    act(() => input.blur())
+  }
+  const saved = (call = 0) => (mocks.applySpacingBatchAction.mock.calls[call]![0] as { edits: { next?: string; expected: string | null; kind: string }[] }).edits
+
+  // The two words are the same in French (unit 13, point 1).
+  test.each([["en", "Text"], ["fr", "Texte"]])("%s: the section %s of a text has both cells; a box has none", (locale, title) => {
+    const view = render(tree(heading, "desktop", locale))
+    const section = within(screen.getByRole("region", { name: title }))
+    expect(section.getByRole("textbox", { name: "Font size" })).toHaveValue("16")
+    expect(section.getByRole("textbox", { name: "Line height" })).toHaveValue("1.5")
+    view.rerender(tree({ ...heading, ownText: false }, "desktop", locale))
+    expect(screen.queryByRole("region", { name: title })).toBeNull()
+  })
+
+  test("a typed size is saved by the first click on Save; leaving the cell is one Undo step", async () => {
+    render(tree(heading, "tablet"))
+    leave("Line height", "1,43")
+    expect(cell("Line height")).toHaveValue("1.43")
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("1")
+    fireEvent.click(undo())
+    expect(cell("Line height")).toHaveValue("1.5")
+    expect(undo()).toBeDisabled()
+    type("Font size", "24")
+    press(save())
+    await waitFor(() => expect(mocks.applySpacingBatchAction).toHaveBeenCalledOnce())
+    expect(saved().map((edit) => edit.next)).toEqual(["md:max-lg:[&&&]:text-[24px]"])
+  })
+
+  test("two presses on the arrow key are two steps, and Escape restores the number", () => {
+    render(tree(heading))
+    fireEvent.keyDown(cell("Font size"), { key: "ArrowUp" })
+    fireEvent.keyDown(cell("Font size"), { key: "ArrowUp" })
+    expect(cell("Font size")).toHaveValue("20")
+    fireEvent.keyDown(type("Font size", "99"), { key: "Escape" })
+    expect(cell("Font size")).toHaveValue("20")
+    fireEvent.keyDown(cell("Line height"), { key: "ArrowDown" })
+    fireEvent.keyDown(cell("Line height"), { key: "ArrowDown" })
+    expect(cell("Line height")).toHaveValue("1.375")
+  })
+
+  test.each([
+    { by: "key", name: "Font size", typed: "24", direction: "up", next: "30", before: "16", utility: "text-[30px]" },
+    { by: "button", name: "Font size", typed: "24", direction: "up", next: "30", before: "16", utility: "text-[30px]" },
+    { by: "key", name: "Line height", typed: "1.43", direction: "down", next: "1.375", before: "1.5", utility: "leading-[1.375]" },
+    { by: "button", name: "Line height", typed: "1.43", direction: "down", next: "1.375", before: "1.5", utility: "leading-[1.375]" },
+  ])("$name: the arrow $by ($direction) steps from the typed $typed to $next, as one Undo step", async ({ by, name, typed, direction, next, before, utility }) => {
+    render(tree(heading))
+    const arrow = () => {
+      const input = type(name, typed)
+      if (by === "key") fireEvent.keyDown(input, { key: direction === "up" ? "ArrowUp" : "ArrowDown" })
+      else fireEvent.click(screen.getByRole("button", { name: `${direction === "up" ? "Increase" : "Decrease"} ${name}` }))
+    }
+    arrow()
+    expect(cell(name)).toHaveValue(next)
+    fireEvent.click(undo())
+    expect(cell(name)).toHaveValue(before)
+    expect(undo()).toBeDisabled()
+    arrow()
+    press(save())
+    await waitFor(() => expect(mocks.applySpacingBatchAction).toHaveBeenCalledOnce())
+    expect(saved().map((edit) => edit.next)).toEqual([`lg:[&&&]:${utility}`])
+  })
+
+  test("an arrow after a typed number shows the step that is saved already, and keeps a number past the last step", () => {
+    render(tree(measured("30px", "24px", ["lg:[&&&]:text-[30px]"])))
+    fireEvent.keyDown(type("Font size", "24"), { key: "ArrowUp" })
+    expect(cell("Font size")).toHaveValue("30")
+    expect(save()).toBeDisabled()
+    const input = type("Font size", "80")
+    fireEvent.keyDown(input, { key: "ArrowUp" })
+    act(() => input.blur())
+    expect(cell("Font size")).toHaveValue("80")
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("1")
+  })
+
+  test.each([
+    { name: "Line height", text: "143%", before: "1.5" },
+    { name: "Line height", text: "24px", before: "1.5" },
+    { name: "Font size", text: "1.5rem", before: "16" },
+  ])("$name: a pasted $text writes nothing and the old number comes back", ({ name, text, before }) => {
+    render(tree(heading))
+    type(name, text)
+    expect(save()).toBeDisabled()
+    press(save())
+    expect(cell(name)).toHaveValue(before)
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("0")
+    expect(mocks.applySpacingBatchAction).not.toHaveBeenCalled()
+  })
+
+  test("a pasted 24px is the font size 24", () => {
+    render(tree(heading))
+    leave("Font size", " 24 px ")
+    expect(cell("Font size")).toHaveValue("24")
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("1")
+  })
+
+  test("line height 1.5 typed over a fixed 24px is saved, though 1.5 was the first number shown", async () => {
+    const view = render(tree(heading))
+    leave("Line height", "1.43")
+    leave("Font size", "20")
+    view.rerender(tree(measured("20px", "28.6px")))
+    leave("Line height", "1.5")
+    press(save())
+    await waitFor(() => expect(mocks.applySpacingBatchAction).toHaveBeenCalledOnce())
+    expect(saved().map((edit) => edit.next).sort()).toEqual(["lg:[&&&]:leading-[1.5]", "lg:[&&&]:text-[20px]"])
+  })
+
+  test("a new size over a fixed line height shows the new real ratio and writes only the size", () => {
+    const view = render(tree(heading))
+    leave("Font size", "20")
+    view.rerender(tree(measured("20px", "24px")))
+    expect(cell("Line height")).toHaveValue("1.2")
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("1")
+  })
+
+  test("Undo goes back to the saved size after a Save and after a visit to another screen size", async () => {
+    const tokens = ["text-center", "leading-6", "lg:[&&&]:text-[24px]"]
+    mocks.applySpacingBatchAction.mockResolvedValue({
+      ok: true, applied: 1, skipped: 0, files: [], version: 1, checkpointId: "checkpoint-1", diffs: [],
+      results: [{ id: JSON.stringify([heading.loc, "desktop", "typography:text"]), status: "applied" }],
+    })
+    const view = render(tree(heading))
+    leave("Font size", "24")
+    press(save())
+    await waitFor(() => expect(screen.getByLabelText("Pending count")).toHaveTextContent("0"))
+    view.rerender(tree(measured("24px", "24px", tokens)))
+    expect(cell("Font size")).toHaveValue("24")
+    leave("Font size", "30")
+    view.rerender(tree(measured("16px", "24px", tokens), "mobile"))
+    expect(cell("Font size")).toHaveValue("16")
+    view.rerender(tree(measured("30px", "24px", tokens)))
+    expect(cell("Font size")).toHaveValue("30")
+    fireEvent.click(undo())
+    expect(cell("Font size")).toHaveValue("24")
+    expect(screen.getByLabelText("Pending count")).toHaveTextContent("0")
+  })
+
+  test("an unsaved size and line height survive a reload", () => {
+    const view = render(tree(heading))
+    leave("Font size", "24")
+    leave("Line height", "1.43")
+    view.unmount()
+    // A reload is a new opening of the page: the canvas connects and the editor asks.
+    const frame = document.body.appendChild(document.createElement("iframe"))
+    const path = window.location.pathname
+    window.history.replaceState(null, "", "/admin/blocks/text-size-reload")
+    const replayed: unknown[] = []
+    const collect = (event: Event) => replayed.push(...(event as CustomEvent).detail.edits)
+    window.addEventListener(BLOCK_REAPPLY_EVENT, collect)
+    try {
+      const bridge = installSimTestBridge(frame.contentWindow!)
+      bridge.targets = [heading]
+      render(tree(heading))
+      act(() => { window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })) })
+      fireEvent.click(screen.getByRole("button", { name: "Keep" }))
+      expect(cell("Font size")).toHaveValue("24")
+      expect(cell("Line height")).toHaveValue("1.43")
+      expect(replayed).toEqual(expect.arrayContaining([
+        expect.objectContaining({ axis: "text", valueRem: 24, scope: "desktop" }),
+        expect.objectContaining({ axis: "leading", valueRem: 1.43, scope: "desktop" }),
+      ]))
+    } finally {
+      window.removeEventListener(BLOCK_REAPPLY_EVENT, collect)
+      window.history.replaceState(null, "", path)
+      frame.remove()
+    }
+  })
+
+  test("a refused size gets words that do not speak of spacing", async () => {
+    mocks.applySpacingBatchAction.mockResolvedValue({ ok: false, code: "unsafe-spacing", error: "refused" })
+    render(tree(heading))
+    type("Font size", "24")
+    press(save())
+    const result = screen.getByLabelText("Save result")
+    await waitFor(() => expect(result).toHaveTextContent("This change cannot be combined with the block’s existing appearance."))
+    expect(result).not.toHaveTextContent(/spacing/i)
   })
 })

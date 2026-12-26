@@ -3,6 +3,7 @@
 import { useRef, useReducer, useState, type RefObject } from "react"
 import { useTranslations } from "next-intl"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import type { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { FileText, Upload } from "lucide-react"
 import {
   Dialog,
@@ -27,6 +28,12 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   returnFocusRef?: RefObject<HTMLButtonElement | null>
+  /** What the content type calls this field; a page keeps the `#` line in its text. */
+  nameKind: ReturnType<typeof pageNameKind>
+  /** The name typed before the dialog opened; it wins over the Markdown. */
+  initialName: string
+  /** The name without a typed name and without a `#` line, in the content language. */
+  defaultName: string
   /** Called when the user confirms the import. */
   onImport: (data: MarkdownImportData) => void | Promise<void>
 }
@@ -34,15 +41,16 @@ interface Props {
 type State = {
   markdown: string
   fileName: string
-  titleOverride: string
+  /** null until the site owner types a name here. */
+  typedName: string | null
   error: string
   isDragging: boolean
 }
 
 type Action =
-  | { type: "LOAD_FILE"; text: string; fileName: string; titleOverride: string }
+  | { type: "LOAD_FILE"; text: string; fileName: string }
   | { type: "SET_MARKDOWN"; payload: string }
-  | { type: "SET_TITLE_OVERRIDE"; payload: string }
+  | { type: "SET_NAME"; payload: string }
   | { type: "SET_ERROR"; payload: string }
   | { type: "SET_DRAGGING"; payload: boolean }
   | { type: "RESET" }
@@ -50,7 +58,7 @@ type Action =
 const initialState: State = {
   markdown: "",
   fileName: "",
-  titleOverride: "",
+  typedName: null,
   error: "",
   isDragging: false,
 }
@@ -63,17 +71,15 @@ function reducer(state: State, action: Action): State {
         error: "",
         markdown: action.text,
         fileName: action.fileName,
-        titleOverride: action.titleOverride,
       }
     case "SET_MARKDOWN":
       return {
         ...state,
         markdown: action.payload,
         fileName: "",
-        titleOverride: "",
       }
-    case "SET_TITLE_OVERRIDE":
-      return { ...state, titleOverride: action.payload }
+    case "SET_NAME":
+      return { ...state, typedName: action.payload }
     case "SET_ERROR":
       return { ...state, error: action.payload }
     case "SET_DRAGGING":
@@ -83,14 +89,28 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocusRef }: Props) {
+export function ImportMarkdownDialog({
+  open,
+  onOpenChange,
+  onImport,
+  returnFocusRef,
+  nameKind,
+  initialName,
+  defaultName,
+}: Props) {
   const displayError = useCaughtError()
   const t = useTranslations("editor.markdownImport")
+  const tNew = useTranslations("pages.newForm")
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importingRef = useRef(false)
   const [isImporting, setIsImporting] = useState(false)
   const [state, dispatch] = useReducer(reducer, initialState)
-  const { markdown, fileName, titleOverride, error, isDragging } = state
+  const { markdown, fileName, error, isDragging } = state
+  const typedName = state.typedName ?? initialName
+  const keepHeading = nameKind === "name"
+  const fileTitle = keepHeading
+    ? ""
+    : fileName.replace(/\.(md|markdown)$/i, "").replace(/[-_]/g, " ")
 
   function reset() {
     dispatch({ type: "RESET" })
@@ -112,15 +132,7 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocus
     }
     try {
       const text = await readFileAsText(file)
-      const baseName = file.name
-        .replace(/\.(md|markdown)$/i, "")
-        .replace(/[-_]/g, " ")
-      dispatch({
-        type: "LOAD_FILE",
-        text,
-        fileName: file.name,
-        titleOverride: markdownToPmJson(text, baseName).title,
-      })
+      dispatch({ type: "LOAD_FILE", text, fileName: file.name })
     } catch {
       dispatch({
         type: "SET_ERROR",
@@ -158,12 +170,12 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocus
     dispatch({ type: "SET_ERROR", payload: "" })
     let fallback = t("parseFailed")
     try {
-      const fallbackTitle =
-        titleOverride.trim() ||
-        fileName.replace(/\.(md|markdown)$/i, "") ||
-        t("importedPage")
-      const result = markdownToPmJson(markdown, fallbackTitle)
-      const title = titleOverride.trim() || result.title || t("importedPage")
+      const result = markdownToPmJson(
+        markdown,
+        fileTitle || defaultName,
+        keepHeading
+      )
+      const title = typedName.trim() || result.title || defaultName
       fallback = t("importFailed")
       const heading =
         title === result.title
@@ -184,9 +196,9 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocus
   }
 
   let extractedHeadingTitle = ""
-  if (markdown.trim() && !titleOverride) {
+  if (markdown.trim() && !typedName) {
     try {
-      extractedHeadingTitle = markdownToPmJson(markdown).title
+      extractedHeadingTitle = markdownToPmJson(markdown, fileTitle).title
     } catch {
       // Confirm shows the conversion error.
     }
@@ -296,26 +308,23 @@ export function ImportMarkdownDialog({ open, onOpenChange, onImport, returnFocus
             />
           </div>
 
-          {/* Title override */}
+          {/* Name */}
           {markdown.trim() && (
             <div className="space-y-1.5">
               <label
                 htmlFor="title-override"
                 className="text-xs font-medium text-muted-foreground"
               >
-                {t("pageTitle")}
+                {tNew(`${nameKind}Label`)}
                 <span className="ml-1 font-normal">{t("pageTitleHint")}</span>
               </label>
               <input
                 id="title-override"
                 type="text"
-                value={titleOverride || extractedHeadingTitle}
+                value={typedName || extractedHeadingTitle}
                 disabled={isImporting}
                 onChange={(e) =>
-                  dispatch({
-                    type: "SET_TITLE_OVERRIDE",
-                    payload: e.target.value,
-                  })
+                  dispatch({ type: "SET_NAME", payload: e.target.value })
                 }
                 placeholder={t("titlePlaceholder")}
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:ring-1 focus:ring-ring focus:outline-none"

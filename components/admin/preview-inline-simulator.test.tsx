@@ -5,6 +5,9 @@ import { renderStaticRichTextDocument } from "@/lib/rich-text/static-render"
 import { fireEvent, render, waitFor } from "@testing-library/react"
 import { afterAll, beforeAll, expect, test, vi } from "vitest"
 import { BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
+import { toFieldShape } from "@/convex/lib/richtext/shape"
+import { validateStrict } from "@/convex/lib/richtext/strict"
 import {
   PreviewInlineEditor,
   type PreviewInlineController,
@@ -40,7 +43,7 @@ const pm = JSON.stringify({
   content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
 })
 test.each([
-  ["title", false, "false"],
+  ["title", false, "true"],
   ["inline", false, "true"], // Inline permits hardBreak; it is not one line.
   ["basic", false, "true"],
   ["full", false, "true"],
@@ -183,7 +186,6 @@ test("opt-in simulator owns replay/history and body structure without value-echo
   const change = vi.fn()
   const simulator = {
     block: true,
-    headingFloor: 4,
     onController(next: PreviewInlineController | null) {
       controller = next
     },
@@ -250,33 +252,26 @@ test("page defaults retain phrasing host, standard Enter and independent documen
   fireEvent.keyDown(editor, { key: "z", ctrlKey: true })
   expect(JSON.parse(change.mock.calls.at(-1)![0]).content).toHaveLength(1)
 })
-test("simulator basic bodies render stored relative ranks using the real outline floor", async () => {
-  const content = JSON.stringify({
+test.each(["basic", "full"] as const)("a %s body has the same heading tags in the editor, the badge and the public page", async (contract) => {
+  const levels = [2, 2, 1, 4, 6, 5, 3] as const
+  const doc = {
     type: "doc",
-    content: [
-      {
-        type: "heading",
-        attrs: { level: 2 },
-        content: [{ type: "text", text: "Heading" }],
-      },
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [{ type: "text", text: "Subheading" }],
-      },
-      { type: "paragraph", content: [{ type: "text", text: "Paragraph" }] },
-    ],
-  })
+    content: levels.map((level, index) => ({
+      type: "heading",
+      attrs: { level },
+      // An empty heading (the H6) stays in the editor and is not printed.
+      ...(level === 6 ? {} : { content: [{ type: "text", text: `T${index}` }] }),
+    })),
+  }
   let controller: PreviewInlineController | null = null
   const { container } = render(
     <PreviewInlineEditor
-      value={content}
-      contract="basic"
+      value={JSON.stringify(doc)}
+      contract={contract}
       fieldPath="items.0.answer"
       label="Answer"
       simulator={{
         block: true,
-        headingFloor: 4,
         onController: (next) => {
           controller = next
         },
@@ -288,391 +283,83 @@ test("simulator basic bodies render stored relative ranks using the real outline
     />
   )
   await waitFor(() => expect(controller).not.toBeNull())
-  expect(container.querySelector("h4")?.textContent).toBe("Heading")
-  expect(container.querySelector("h5")?.textContent).toBe("Subheading")
-  expect(controller!.flush().value).toContain('"level":2')
-  expect(controller!.flush().value).toContain('"level":3')
+  const host = container.querySelector("[contenteditable]")!
+  const tags = () => Array.from(host.children).map((node) => node.tagName)
+  expect(tags()).toEqual(levels.map((level) => `H${level}`))
+  expect(renderToStaticMarkup(renderStaticRichTextDocument(doc, contract))).toBe(
+    "<h2>T0</h2><h2>T1</h2><h1>T2</h1><h4>T3</h4><h5>T5</h5><h3>T6</h3>"
+  )
+  // The same level chosen twice stays; the other headings never move.
+  for (const level of [1, 2, 3, 4, 5, 6, 6] as const) {
+    act(() => { controller!.format(`H${level}`, { from: 1, to: 1 }) })
+    expect(controller!.textState()).toMatchObject({ block: "heading", headingLevel: level })
+    expect(JSON.parse(controller!.flush().value).content[0].attrs.level).toBe(level)
+    expect(tags()).toEqual([level, ...levels.slice(1)].map((each) => `H${each}`))
+  }
   act(() => {
-    controller!.format("bold", { from: 1, to: 5 })
-  })
-  expect(controller!.textState()).toMatchObject({
-    headingLevel: 4,
-    relativeHeading: "heading",
-    marks: ["bold"],
-  })
-  expect(controller!.flush()).toMatchObject({ from: 1, to: 5 })
-  act(() => {
-    controller!.format("heading", { from: 1, to: 1 })
-  })
-  expect(controller!.textState()).toMatchObject({
-    block: "paragraph",
-    headingLevel: null,
-  })
-  act(() => {
-    controller!.format("subheading", { from: 1, to: 1 })
-  })
-  expect(controller!.textState()).toMatchObject({
-    headingLevel: 4,
-    relativeHeading: "subheading",
-  })
-  act(() => {
-    controller!.format("subheading", { from: 1, to: 1 })
+    controller!.format("paragraph", { from: 1, to: 1 })
     controller!.format("lineBreak", { from: 1, to: 1 })
   })
-  expect(controller!.textState().headingLevel).toBeNull()
+  expect(controller!.textState()).toMatchObject({ block: "paragraph", headingLevel: null })
   expect(controller!.flush().value).toContain('"hardBreak"')
 })
 
-const headingCases = [
-  { ranks: [0], levels: [0] },
-  { ranks: [2], levels: [0] },
-  { ranks: [3], levels: [0] },
-  { ranks: [2, 3], levels: [0, 1] },
-  { ranks: [3, 2], levels: [0, 0] },
-]
-for (const contract of ["basic", "full"] as const)
-  for (const floor of [2, 3, 4, 6]) {
-    for (const { ranks, levels } of headingCases) {
-      test(`public/editor/badge heading truth ${contract} floor ${floor} ranks ${ranks}`, async () => {
-        const doc = {
-          type: "doc",
-          content: ranks.map((rank, index) => ({
-            type: rank ? "heading" : "paragraph",
-            ...(rank ? { attrs: { level: rank } } : {}),
-            content: [{ type: "text", text: `Text${index}` }],
-          })),
-        }
-        const tags = ranks.map((rank, index) =>
-          rank ? `h${Math.min(6, floor + levels[index])}` : "p"
-        )
-        const expected = tags
-          .map((tag, index) => `<${tag}>Text${index}</${tag}>`)
-          .join("")
-        expect(
-          renderToStaticMarkup(
-            renderStaticRichTextDocument(doc, contract, { headingFloor: floor })
-          )
-        ).toBe(expected)
-        let controller: PreviewInlineController | null = null
-        const change = vi.fn()
-        const { container, unmount } = render(
-          <PreviewInlineEditor
-            value={JSON.stringify(doc)}
-            contract={contract}
-            fieldPath="items.0.answer"
-            label="Answer"
-            simulator={{
-              block: true,
-              headingFloor: floor,
-              onController: (next) => {
-                controller = next
-              },
-            }}
-            onChange={change}
-            onCancel={vi.fn()}
-            onCommit={vi.fn()}
-            onCompositionChange={vi.fn()}
-          />
-        )
-        await waitFor(() => expect(controller).not.toBeNull())
-        const host = container.querySelector("[contenteditable]")!
-        expect(
-          Array.from(host.children).map((node) => node.tagName.toLowerCase())
-        ).toEqual(tags)
-        for (let index = 0; index < ranks.length; index++) {
-          const from = 1 + index * 7
-          act(() => controller!.replay(JSON.stringify(doc), { from, to: from }))
-          const before = controller!.flush().value
-          change.mockClear()
-          const editor = (host as HTMLElement & { editor: Editor }).editor
-          const transaction = vi.fn()
-          editor.on("transaction", transaction)
-          const state = controller!.textState()
-          expect(state.headingLevel).toBe(
-            ranks[index] ? Number(tags[index].slice(1)) : null
-          )
-          expect(controller!.textState()).toEqual(state)
-          expect(change).not.toHaveBeenCalled()
-          expect(transaction).not.toHaveBeenCalled()
-          editor.off("transaction", transaction)
-          expect(controller!.flush().value).toBe(before)
-          for (const command of ["heading", "subheading"] as const) {
-            act(() =>
-              controller!.replay(JSON.stringify(doc), { from, to: from })
-            )
-            const predicted =
-              controller!.textState()[
-                command === "heading" ? "headingResult" : "subheadingResult"
-              ]
-            act(() => {
-              controller!.format(command, { from, to: from })
-            })
-            const actual = controller!.textState()
-            const publicHost = document.createElement("div")
-            publicHost.innerHTML = renderToStaticMarkup(
-              renderStaticRichTextDocument(
-                JSON.parse(controller!.flush().value),
-                contract,
-                { headingFloor: floor }
-              )
-            )
-            expect(
-              Array.from(host.children).map((node) => node.tagName)
-            ).toEqual(
-              Array.from(publicHost.children).map((node) => node.tagName)
-            )
-            expect(predicted).toBe(
-              actual.headingLevel
-                ? `H${actual.headingLevel}`
-                : actual.block === "heading"
-                  ? "empty"
-                  : "P"
-            )
-            expect(container.querySelector("[contenteditable]")).toBe(host)
-          }
-        }
-        unmount()
-      })
-    }
-  }
+test("pasted headings keep their levels in a basic text, from the paste to the public page", async () => {
+  const change = vi.fn()
+  const props = { contract: "basic" as const, fieldPath: "items.0.body", label: "Body", onChange: change, onCancel: vi.fn(), onCommit: vi.fn(), onCompositionChange: vi.fn() }
+  const first = render(<PreviewInlineEditor {...props} value="" />)
+  fireEvent.paste(first.container.querySelector("[contenteditable]")!, { clipboardData: clipboardOf({
+    "text/html": "<h1>One</h1><h4>Four</h4><p>Text</p><h6>Six</h6><h4>Again</h4>", "text/plain": "",
+  }) })
+  await waitFor(() => expect(change).toHaveBeenCalled())
+  const saved = toFieldShape(resolveFieldContract("basic"), lastValue(change)).value
+  expect(validateStrict("basic", saved)).toEqual({ ok: true })
+  first.unmount()
+  const { container } = render(<PreviewInlineEditor {...props} value={saved} />)
+  const tags = (root: Element) => [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((node) => `${node.tagName} ${node.textContent}`)
+  const expected = ["H1 One", "H4 Four", "H6 Six", "H4 Again"]
+  expect(tags(container)).toEqual(expected)
+  const page = document.createElement("div")
+  page.innerHTML = renderToStaticMarkup(renderStaticRichTextDocument(JSON.parse(saved), "basic"))
+  expect(tags(page)).toEqual(expected)
+})
 
-test("occurrence projection retags only changed siblings; predictions preserve ownership, marks and selection", async () => {
-  const doc = {
-    type: "doc",
-    content: [
-      {
-        type: "heading",
-        attrs: { level: 2 },
-        content: [{ type: "text", text: "Main", marks: [{ type: "bold" }] }],
-      },
-      {
-        type: "heading",
-        attrs: { level: 3 },
-        content: [{ type: "text", text: "Sub" }],
-      },
-    ],
-  }
-  let controller: PreviewInlineController | null = null
+test("typing ## in a basic body starts an H2", async () => {
   const change = vi.fn()
   const { container } = render(
     <PreviewInlineEditor
-      value={JSON.stringify(doc)}
+      value={JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] })}
       contract="basic"
-      fieldPath="items.0.answer"
-      label="Answer"
-      simulator={{
-        block: true,
-        headingFloor: 4,
-        onController: (next) => {
-          controller = next
-        },
-      }}
+      fieldPath="items.0.body"
+      label="Body"
       onChange={change}
       onCancel={vi.fn()}
       onCommit={vi.fn()}
       onCompositionChange={vi.fn()}
     />
   )
-  await waitFor(() => expect(controller).not.toBeNull())
-  const owner = controller
-  const host = container.querySelector("[contenteditable]") as HTMLElement & {
-    editor: Editor
-  }
-  const editor = host.editor
-  const view = editor.view
-  const main = host.querySelector("h4")
-  expect(main?.querySelector("strong")).toHaveTextContent("Main")
+  const { editor } = container.querySelector<HTMLElement & { editor: Editor }>("[contenteditable]")!
   act(() => {
-    editor.commands.setTextSelection(8)
-  })
-  const before = editor.getJSON()
-  const transaction = vi.fn()
-  editor.on("transaction", transaction)
-  change.mockClear()
-  expect(controller!.textState()).toMatchObject({
-    headingLevel: 5,
-    headingResult: "H4",
-    subheadingResult: "P",
-  })
-  expect(editor.getJSON()).toEqual(before)
-  expect(editor.state.selection.from).toBe(8)
-  expect(transaction).not.toHaveBeenCalled()
-  expect(change).not.toHaveBeenCalled()
-  editor.off("transaction", transaction)
-  // Delete the sole rank2: the otherwise unchanged rank3 must now be H4.
-  act(() => {
-    editor.view.dispatch(editor.state.tr.delete(0, 6))
-  })
-  expect(host.querySelector("h4")).toHaveTextContent("Sub")
-  expect(host.querySelector("h5")).toBeNull()
-  expect(controller!.textState().headingLevel).toBe(4)
-  expect(editor.state.selection.from).toBe(2)
-  // Toggling the last rank2 also retags the unchanged sibling.
-  act(() => {
-    controller!.replay(JSON.stringify(doc), { from: 1, to: 1 })
-  })
-  act(() => {
-    controller!.format("heading", { from: 1, to: 1 })
-  })
-  expect(Array.from(host.children).map((node) => node.tagName)).toEqual([
-    "P",
-    "H4",
-  ])
-  expect(editor.state.selection.from).toBe(1)
-  // Restore and reorder using ordinary document transactions; stored ranks survive.
-  act(() => {
-    controller!.replay(JSON.stringify(doc), { from: 8, to: 8 })
-  })
-  const stableMain = host.querySelector("h4")
-  act(() => {
-    controller!.format("bold", { from: 8, to: 9 })
-  })
-  expect(host.querySelector("h4")).toBe(stableMain)
-  act(() => {
-    const [first, second] = [
-      editor.state.doc.child(0),
-      editor.state.doc.child(1),
-    ]
-    editor.view.dispatch(
-      editor.state.tr.replaceWith(0, editor.state.doc.content.size, [
-        second,
-        first,
-      ])
+    editor.commands.insertContent("##")
+    editor.view.someProp("handleTextInput", (handler) =>
+      handler(
+        editor.view,
+        editor.state.selection.from,
+        editor.state.selection.to,
+        " ",
+        () => editor.state.tr.insertText(" ")
+      )
     )
+    editor.commands.insertContent("Native heading")
   })
-  expect(Array.from(host.children).map((node) => node.tagName)).toEqual([
-    "H4",
-    "H4",
+  expect(JSON.parse(change.mock.calls.at(-1)![0]).content).toEqual([
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Native heading" }] },
   ])
-  expect(editor.getJSON().content?.map((node) => node.attrs?.level)).toEqual([
-    3, 2,
-  ])
-  expect(editor.getJSON().content?.[1].content?.[0].marks).toEqual([
-    { type: "bold" },
-  ])
-  expect(container.querySelector("[contenteditable]")).toBe(host)
-  expect(editor.view).toBe(view)
-  expect(controller).toBe(owner)
 })
 
-for (const text of ["", "   "])
-  test(`empty heading is omitted without consuming rank: ${JSON.stringify(text)}`, async () => {
-    const doc = {
-      type: "doc",
-      content: [
-        {
-          type: "heading",
-          attrs: { level: 2 },
-          ...(text ? { content: [{ type: "text", text }] } : {}),
-        },
-        {
-          type: "heading",
-          attrs: { level: 3 },
-          content: [{ type: "text", text: "Visible" }],
-        },
-      ],
-    }
-    expect(
-      renderToStaticMarkup(
-        renderStaticRichTextDocument(doc, "basic", { headingFloor: 4 })
-      )
-    ).toBe("<h4>Visible</h4>")
-    let controller: PreviewInlineController | null = null
-    const { container } = render(
-      <PreviewInlineEditor
-        value={JSON.stringify(doc)}
-        contract="basic"
-        fieldPath="items.0.answer"
-        label="Answer"
-        simulator={{
-          block: true,
-          headingFloor: 4,
-          onController: (next) => {
-            controller = next
-          },
-        }}
-        onChange={vi.fn()}
-        onCancel={vi.fn()}
-        onCommit={vi.fn()}
-        onCompositionChange={vi.fn()}
-      />
-    )
-    await waitFor(() => expect(controller).not.toBeNull())
-    act(() => controller!.replay(JSON.stringify(doc), { from: 1, to: 1 }))
-    expect(controller!.textState()).toMatchObject({
-      block: "heading",
-      headingLevel: null,
-      headingResult: "P",
-      subheadingResult: "empty",
-    })
-    expect(
-      Array.from(container.querySelectorAll("h4")).at(-1)
-    ).toHaveTextContent("Visible")
-  })
-
-test.each(["##", "###"])(
-  "basic native %s input and relative commands retain rank semantics at an H4 floor",
-  async (prefix) => {
-    let controller: PreviewInlineController | null = null
-    const { container } = render(
-      <PreviewInlineEditor
-        value={JSON.stringify({
-          type: "doc",
-          content: [{ type: "paragraph" }],
-        })}
-        contract="basic"
-        fieldPath="items.0.body"
-        label="Body"
-        onChange={vi.fn()}
-        onCancel={vi.fn()}
-        onCommit={vi.fn()}
-        onCompositionChange={vi.fn()}
-        simulator={{
-          block: true,
-          headingFloor: 4,
-          onController: (next) => {
-            controller = next
-          },
-        }}
-      />
-    )
-    const host = container.querySelector<HTMLElement & { editor: Editor }>(
-      "[contenteditable]"
-    )!
-    const editor = host.editor
-    act(() => {
-      editor.commands.insertContent(prefix)
-      editor.view.someProp("handleTextInput", (handler) =>
-        handler(
-          editor.view,
-          editor.state.selection.from,
-          editor.state.selection.to,
-          " ",
-          () => editor.state.tr.insertText(" ")
-        )
-      )
-      editor.commands.insertContent("Native heading")
-    })
-    const rank = prefix === "##" ? 2 : 3
-    expect(editor.getJSON().content?.[0].attrs?.level).toBe(rank)
-    // A lone rank3 resolves to the body floor, as in public rendering.
-    expect(host.querySelector("h4")?.textContent).toBe("Native heading")
-    act(() => {
-      controller!.format("paragraph")
-      controller!.format("subheading")
-    })
-    expect(JSON.parse(controller!.flush().value).content[0].attrs.level).toBe(3)
-    act(() => {
-      controller!.format("paragraph")
-      controller!.format("heading")
-    })
-    expect(JSON.parse(controller!.flush().value).content[0].attrs.level).toBe(2)
-  }
-)
-
 // --- Title fields in the preview: the same Enter and paste rule as the form ----
-// Owner 2026-11-03 (prototype 4089ddeb): Enter is one line break and a paste
-// keeps only what the title contract allows.
+// ADR-0055 amendment (owner 2026-12-25): Shift+Enter is one line break and a
+// paste keeps its lines and only what the title contract allows.
 const titleDoc = JSON.stringify({
   type: "doc",
   content: [
@@ -776,7 +463,7 @@ test.each(["inline", "title", "full"] as const)("%s preview has no basic paste o
     expect(surface.classList).not.toContain(utility)
 })
 
-test("title preview: Enter, Shift+Enter and Mod+Enter insert nothing", async () => {
+test("title preview: Enter and Mod+Enter insert nothing, Shift+Enter breaks the line", async () => {
   const { change, editor, instance } = mountPreview("title", titleDoc)
   act(() => {
     instance.commands.setTextSelection(2)
@@ -784,7 +471,6 @@ test("title preview: Enter, Shift+Enter and Mod+Enter insert nothing", async () 
   const before = JSON.stringify(instance.getJSON())
   for (const init of [
     {},
-    { shiftKey: true },
     { ctrlKey: true },
     { metaKey: true },
     { isComposing: true },
@@ -792,9 +478,11 @@ test("title preview: Enter, Shift+Enter and Mod+Enter insert nothing", async () 
     fireEvent.keyDown(editor, { key: "Enter", ...init })
   expect(JSON.stringify(instance.getJSON())).toBe(before)
   expect(change).not.toHaveBeenCalled()
+  fireEvent.keyDown(editor, { key: "Enter", shiftKey: true })
+  expect(instance.getText()).toBe("a\nb")
 })
 
-test("title preview: pasted paragraphs join with single spaces and links become plain words", async () => {
+test("title preview: pasted paragraphs become lines and links become plain words", async () => {
   const { change, editor } = mountPreview("title", titleDoc)
   fireEvent.paste(editor, {
     clipboardData: clipboardOf({
@@ -805,21 +493,21 @@ test("title preview: pasted paragraphs join with single spaces and links become 
   })
   await waitFor(() => expect(change).toHaveBeenCalled())
   const json = lastValue(change)
-  expect(breaksIn(json)).toBe(0)
+  expect(breaksIn(json)).toBe(2)
   expect(json).not.toContain('"link"')
   expect(json).toContain('"bold"')
   expect(json).toContain("lien")
 })
 
-test("title preview: pasted plain lines join with single spaces, and HTML-looking text stays text", async () => {
+test("title preview: pasted plain lines stay lines, and HTML-looking text stays text", async () => {
   const { change, editor } = mountPreview("title", titleDoc)
   fireEvent.paste(editor, {
     clipboardData: clipboardOf({ "text/plain": "a\r\n\r\n<b>b</b>\nc" }),
   })
   await waitFor(() => expect(change).toHaveBeenCalled())
   const json = lastValue(change)
-  expect(breaksIn(json)).toBe(0)
-  expect(json).toContain("a <b>b</b> c")
+  expect(breaksIn(json)).toBe(2)
+  expect(json).toContain("<b>b</b>")
   expect(json).not.toContain('"bold"')
 })
 
@@ -829,17 +517,17 @@ test.each([
   ["Loose text<p>A</p><p>B</p>", "Loose text", "B"],
   ["<ul><li>Parent<ul><li>A</li><li>B</li></ul></li></ul>", "Parent", "B"],
   ["<div>Intro words <div>Box one</div><div>Box two</div></div>", "Intro words", "Box two"],
-])("title preview: paste %s keeps every word joined with single spaces", async (html, first, last) => {
+])("title preview: paste %s keeps every word and every line", async (html, first, last) => {
   const { change, editor } = mountPreview("title", titleDoc)
   fireEvent.paste(editor, { clipboardData: clipboardOf({ "text/html": html }) })
   await waitFor(() => expect(change).toHaveBeenCalled())
   const json = lastValue(change)
-  expect(breaksIn(json)).toBe(0)
+  expect(breaksIn(json)).toBe(2)
   expect(json).toContain(first)
   expect(json).toContain(last)
 })
 
-test("title preview: a paste in the middle of the title keeps the text around it on the same line", async () => {
+test("title preview: a paste in the middle of the title keeps the text around it and its two lines", async () => {
   const { change, editor, instance } = mountPreview("title", titleDoc)
   act(() => {
     instance.commands.setTextSelection(2)
@@ -848,8 +536,8 @@ test("title preview: a paste in the middle of the title keeps the text around it
     clipboardData: clipboardOf({ "text/html": "<p>X</p><p>Y</p>" }),
   })
   await waitFor(() => expect(change).toHaveBeenCalled())
-  expect(instance.state.doc.textContent).toBe("aX Yb")
-  expect(breaksIn(lastValue(change))).toBe(0)
+  expect(instance.getText()).toBe("aX\nYb")
+  expect(breaksIn(lastValue(change))).toBe(1)
 })
 
 test("inline preview (not a title): Enter and paste work as in the form", async () => {
@@ -868,8 +556,7 @@ test("inline preview (not a title): Enter and paste work as in the form", async 
     (block.content ?? []).map((node) => node.text ?? "").join(""))).toEqual(["Body", "x", "y"])
 })
 
-test("title simulator: the line-break command inserts nothing and does not throw", async () => {
-  // Review P2 (2026-11-04): a title schema has no hardBreak, so setHardBreak is missing.
+test("title simulator: the line-break command adds one break", async () => {
   let controller: PreviewInlineController | null = null
   const change = vi.fn()
   render(
@@ -896,8 +583,8 @@ test("title simulator: the line-break command inserts nothing and does not throw
   act(() => {
     result = controller!.format("lineBreak", { from: 2, to: 2 })
   })
-  expect(result).toBe(false)
-  expect(breaksIn(controller!.flush().value)).toBe(0)
+  expect(result).toBe(true)
+  expect(breaksIn(controller!.flush().value)).toBe(1)
 })
 
 // R1 approved controls: unchanged literals run before and after the repair.

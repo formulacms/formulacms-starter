@@ -36,6 +36,8 @@ export default async function SimLayout({ children }: { children: ReactNode }) {
               blocks: {
                 design: messages.blocks.design,
                 corners: messages.blocks.corners,
+                colours: messages.blocks.colours,
+                typography: messages.blocks.typography,
               },
               caughtErrors: messages.caughtErrors,
             }}

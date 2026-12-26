@@ -13,6 +13,8 @@ import { validateBlocksRichText } from "@/convex/lib/blocks/validate"
 import { writeBlockFields } from "@/convex/lib/richtext/write"
 
 import { Hero } from "./hero"
+import { heroDef } from "@/convex/lib/blocks/hero"
+import { verifyEmptyLooks } from "@/lib/blocks/authoring/verify-coverage"
 
 describe("Hero", () => {
   it(
@@ -120,17 +122,18 @@ describe("Hero", () => {
   )
 
   it(
-    "bounds long page Headings without losing emphasis",
+    "B1134: a long title keeps its words, its line break and its emphasis",
     blockProfile([]),
     () => {
       const block = createSampleBlock("hero") as HeroBlock
       const longTitle =
         "SupercalifragilisticexpialidociousSupercalifragilisticexpialidocious"
-      const pageHeading = JSON.stringify({
+      block.primary.heading = JSON.stringify({
         type: "doc",
         content: [
           {
-            type: "paragraph",
+            type: "heading",
+            attrs: { level: 2 },
             content: [
               { type: "text", text: longTitle, marks: [{ type: "bold" }] },
               { type: "hardBreak" },
@@ -148,7 +151,7 @@ describe("Hero", () => {
         <Hero
           block={block}
           ctx={{
-            outline: { base: 2, pageHeading, fields: {}, block },
+            outline: { fields: {}, block },
             locale: "en",
             defaultLocale: "en",
             pagePaths: {},
@@ -162,12 +165,11 @@ describe("Hero", () => {
       expect(heading.classList).toContain("w-full")
       expect(heading.classList).toContain("min-w-0")
       expect(heading.classList).toContain("max-w-sm")
-      expect(heading.classList).toContain("[overflow-wrap:anywhere]")
-      // A stored break reads as one space (ADR-0055 amendment).
-      expect(heading.textContent).toBe(`${longTitle} A continued title`)
+      expect(heading.classList).not.toContain("[overflow-wrap:anywhere]")
+      expect(heading).toHaveAttribute("data-title-lines")
       expect(heading.querySelector("strong")?.textContent).toBe(longTitle)
       expect(heading.querySelector("em")?.textContent).toBe("A continued title")
-      expect(heading.querySelectorAll("br")).toHaveLength(0)
+      expect(heading.querySelectorAll("br")).toHaveLength(1)
       expect(heading.id).toBe(`${block.id}-heading`)
       expect(container.querySelector("section")).toHaveAttribute(
         "aria-labelledby",
@@ -264,7 +266,7 @@ describe("Hero kit preview identity", () => {
       for (const path of [
         "primary.eyebrow",
         "primary.eyebrowLinkLabel",
-        "page.heading",
+        "primary.heading",
         "primary.description",
         "primary.image",
         "items.0.label",
@@ -275,7 +277,7 @@ describe("Hero kit preview identity", () => {
         ).toHaveLength(1)
       }
       expect(
-        preview.querySelector("h2[data-preview-field='page.heading']")
+        preview.querySelector("h1[data-preview-field='primary.heading']")
       ).toHaveAttribute("id", `${block.id}-heading`)
       expect(
         preview.querySelector("img[data-preview-field='primary.image']")
@@ -390,8 +392,8 @@ describe("Hero kit preview identity", () => {
       expect(
         container.querySelector("section")?.getAttribute("aria-labelledby")
       ).toBe(`${block.id}-heading`)
-      expect(container.querySelector("h2")?.id).toBe(`${block.id}-heading`)
-      expect(container.querySelector("h2")?.textContent).toContain(
+      expect(container.querySelector("h1")?.id).toBe(`${block.id}-heading`)
+      expect(container.querySelector("h1")?.textContent).toContain(
         "Your morning starts here"
       )
       expect(
@@ -461,4 +463,39 @@ describe("placeholder image", () => {
     expect(image).not.toBeNull()
     expect(image!.getAttribute("src")).toContain("placeholder.png")
   })
+})
+
+it("NEW renders actual unqueried public source without renderer/revision/location stamps", blockProfile([]), () => {
+  const block = createSampleBlock("hero")
+  block.primary.heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Hero title" }] }] })
+  const html = renderToStaticMarkup(
+    <Hero
+      block={block}
+      ctx={{ locale: "en", defaultLocale: "en", pagePaths: {}, outline: { fields: {}, block } }}
+    />
+  )
+  expect(html).toContain("<h1")
+  expect(html).toContain("Hero title")
+  expect(html).not.toMatch(/data-preview-(renderer|revision)|data-tweak-loc/)
+})
+
+it("keeps every required host in both empty looks", blockProfile([]), () => {
+  expect(verifyEmptyLooks("hero", heroDef, (block, ctx) => (
+    <Hero block={block as HeroBlock} ctx={ctx} />
+  ))).toEqual([])
+})
+
+it("prints the description as an inline paragraph with the lead text size", blockProfile([]), () => {
+  const container = document.createElement("div")
+  container.innerHTML = renderToStaticMarkup(
+    <Hero block={createSampleBlock("hero") as HeroBlock} ctx={{
+      locale: "en", defaultLocale: "en", pagePaths: {},
+      previewRichText: ({ rendered, fieldPath }) => isValidElement<Record<string, unknown>>(rendered)
+        ? cloneElement(rendered, { "data-field-proof": fieldPath }) : rendered,
+    }} />
+  )
+  const host = container.querySelector('[data-field-proof="primary.description"]')!
+  expect(host.tagName).toBe("P")
+  expect(host.classList).toContain("text-lead")
+  expect(host.querySelector(".prose, p, div")).toBeNull()
 })

@@ -10,7 +10,6 @@ export type CoverageDescriptor = {
   emptyLookApproved?: readonly string[]
   primary: Primitive
   items?: Primitive
-  opensPage?: boolean
   /** The optional module the block needs (definition fact). */
   requiresModule?: string
   /** The definition's own coverage exceptions; read before `exclusions`. */
@@ -18,7 +17,6 @@ export type CoverageDescriptor = {
   preview?: {
     primary?: unknown
     items?: unknown
-    pageHeading?: Record<string, string>
   }
 }
 export type FieldCoverage = {

@@ -6,6 +6,8 @@ import ts from "typescript"
 import { blockModulePaths, readListSource, SITE_BLOCK_MANIFEST, SITE_CONTENT_TYPE_MANIFEST } from "./list-source"
 import { readManifest, manifestToRegistrations, syncRegistration } from "../blocks/authoring/registration"
 import { CONTENT_TYPE_REGISTRATION_FILES, readContentTypeManifest, syncContentTypeRegistration } from "../content-types/authoring/registration"
+import { parseBlockSpecJson } from "../blocks/authoring/persist"
+import { scaffoldBlock } from "../blocks/authoring/scaffold"
 import { readSiteRegistry } from "../factories/gate"
 
 const roots: string[] = []
@@ -61,10 +63,10 @@ function registrationFixture(emptyBlocks = false) {
   return root
 }
 
-test.each([false, true])("child syncs all 11 files, preserves module registration, and is idempotent (empty blocks=%s)", async (emptyBlocks) => {
-  const root = registrationFixture(emptyBlocks)
+test("child syncs all 11 files from its own lists and is idempotent", async () => {
+  const root = registrationFixture()
   const entries = await readManifest(root)
-  expect(entries.map((entry) => entry.type)).toEqual(emptyBlocks ? ["contact-form"] : ["contact-form", "owner-banner"])
+  expect(entries.map((entry) => entry.type)).toEqual(["owner-banner"])
   expect(readSiteRegistry("blocks", root).manifest).toBe(site.blocks)
   expect(readSiteRegistry("content-types", root).manifest).toBe(site.contentTypes)
   const regs = manifestToRegistrations(entries)
@@ -76,14 +78,12 @@ test.each([false, true])("child syncs all 11 files, preserves module registratio
   expect((await syncRegistration(regs, { root })).files).toEqual([])
   expect((await syncContentTypeRegistration(types, { root })).files).toEqual([])
   const index = readFileSync(join(root, blockHosts[0]), "utf8")
-  expect(index).toContain('from "./contactForm"')
+  expect(index).not.toContain('from "./contactForm"')
   expect(index).not.toContain('from "./hero"')
-  if (!emptyBlocks) {
-    expect(index).toContain('from "../../../site/blocks/owner-banner/descriptor"')
-    expect(readFileSync(join(root, blockHosts[2]), "utf8")).toContain('../../site/blocks/owner-banner/renderer')
-    expect(readFileSync(join(root, blockHosts[3]), "utf8")).toContain('@/site/blocks/owner-banner/renderer?tweak-loc')
-    expect(readFileSync(join(root, CONTENT_TYPE_REGISTRATION_FILES.index), "utf8")).toContain('site/content-types/page/descriptor')
-  }
+  expect(index).toContain('from "../../../site/blocks/owner-banner/descriptor"')
+  expect(readFileSync(join(root, blockHosts[2]), "utf8")).toContain('../../site/blocks/owner-banner/renderer')
+  expect(readFileSync(join(root, blockHosts[3]), "utf8")).toContain('@/site/blocks/owner-banner/renderer?tweak-loc')
+  expect(readFileSync(join(root, CONTENT_TYPE_REGISTRATION_FILES.index), "utf8")).toContain('site/content-types/page/descriptor')
   for (const path of [...blockHosts, ...Object.values(CONTENT_TYPE_REGISTRATION_FILES)]) {
     const parsed = ts.createSourceFile(path, readFileSync(join(root, path), "utf8"), ts.ScriptTarget.Latest, true, path.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
     expect((parsed as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics, path).toEqual([])
@@ -95,8 +95,6 @@ test("a block style file path follows the layout: flat in the library, in the bl
   expect(blockModulePaths("owner-banner", { blocks: library.blocks, contentTypes: library.contentTypes }).style)
     .toBe("components/blocks/owner-banner.custom.css")
   expect(blockModulePaths("owner-banner", site).style).toBe("site/blocks/owner-banner/custom.css")
-  // Module blocks stay in the library layout even in a site (owner U3: no file is made for them).
-  expect(blockModulePaths("contact-form", site).style).toBe("components/blocks/contact-form.custom.css")
 })
 
 // Case 3 and the written rule "block file loads last" (J5): the sync lists exactly the style files on disk.
@@ -133,7 +131,8 @@ test("a child Convex registry reaches descriptors through a plain map without TS
     .split("/** A heading over a button list without curated preview content. */")[0]
     .replace(/^import \{ toCamel \} .*authoring\/naming".*\n/m, "")
     .replace(/^import type .*BlockRegistry.*\n/m, "")
-    .replace(/^import type .*BlockOutlineDescriptor.*\n/m, "")
+    .replace(/^import type .*(?:BlockOutlineDescriptor|BlockBuilder|BlockRenderContext).*\n/gm, "")
+    .replace(/^import \{ LayoutGrid \}.*\n/m, "")
     .replaceAll("fixtureCardsDef", "ownerBannerDef")
     .replaceAll("FIXTURE_CARDS_TYPE", "OWNER_BANNER_TYPE")
     .replaceAll('"fixture-cards"', '"owner-banner"')
@@ -163,28 +162,36 @@ test("a child Convex registry reaches descriptors through a plain map without TS
     }
   }
   expect(visited).toContain(descriptorPath)
-  expect(visited).toContain("convex/lib/blocks/contactForm.ts")
   expect(visited).not.toContain("lib/site/list-source.ts")
   expect(readFileSync(join(root, blockHosts[0]), "utf8")).toContain('descriptor: "site/blocks/owner-banner/descriptor.ts"')
 })
 
 
-test("a child source revision includes the module list and place identity", async () => {
+test("a child source revision includes the library list and place identity", async () => {
   const { readBlockModelSourceRevision } = await import("../blocks/authoring/model-source-revision")
+  const { descriptorSource: descriptor, rendererSource: renderer } = scaffoldBlock(parseBlockSpecJson(JSON.stringify({
+    type: "owner-banner", label: "Owner banner", description: "Fixture", icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: { caption: { kind: "text" } } },
+  })))
+  const source = { descriptor, renderer }
   const root = registrationFixture()
-  for (const path of ["convex/lib/blocks/contactForm.ts", "components/blocks/contact-form.tsx"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    cpSync(join(process.cwd(), path), join(root, path))
+  for (const [part, path] of [
+    ["descriptor", "site/blocks/owner-banner/descriptor.ts"], ["renderer", "site/blocks/owner-banner/renderer.tsx"],
+    ["descriptor", "convex/lib/blocks/ownerBanner.ts"], ["renderer", "components/blocks/owner-banner.tsx"],
+  ] as const) {
+    const target = join(root, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, source[part])
   }
-  const original = await readBlockModelSourceRevision("contact-form", root)
+  const original = await readBlockModelSourceRevision("owner-banner", root)
   const entries = JSON.parse(readFileSync(join(root, library.blocks), "utf8"))
-  entries[0].label = "Changed module label"
+  entries[0].label = "Changed library label"
   put(root, library.blocks, entries)
-  const changed = await readBlockModelSourceRevision("contact-form", root)
+  const changed = await readBlockModelSourceRevision("owner-banner", root)
   expect(changed).not.toBe(original)
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
   put(root, ".formulacms/place.json", { format: 1, place: "mother" })
-  expect(await readBlockModelSourceRevision("contact-form", root)).not.toBe(changed)
+  expect(await readBlockModelSourceRevision("owner-banner", root)).not.toBe(changed)
   expect(warning).toHaveBeenCalled()
 })
 

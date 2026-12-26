@@ -14,7 +14,7 @@ import {
   removedTitleLinksValidator,
   type WriteOptions,
 } from "../lib/richtext/write"
-import { ConvexError, v, type Infer } from "convex/values"
+import { ConvexError, v, type Infer, type ObjectType } from "convex/values"
 import { paginationOptsValidator } from "convex/server"
 import type { WithoutSystemFields } from "convex/server"
 import { internalQuery, query } from "../_generated/server"
@@ -41,7 +41,6 @@ import {
   validateBlocksIcons,
   storedContentPreservation,
   validateUniqueBlockIds,
-  validateOpenerPlacement,
 } from "../lib/blocks/validate"
 import type { Block } from "../lib/blocks"
 import { findUnavailableBlockLocations } from "../lib/blocks/profile"
@@ -131,6 +130,7 @@ import {
 import { ensurePageBackfilled } from "../lib/publishing/perLanguageBackfill"
 import { pageTypeValidator } from "../lib/pages/types"
 import {
+  archivedBlockCounts,
   assertBlockMutationIntegrity,
   diffBlockMutations,
   requireBlockMutationsPermitted,
@@ -1632,6 +1632,38 @@ export async function presentationWorkingContent(
         .content
 }
 
+/** The first version in a language may take the archived blocks of one other
+ * language of the page: that language holds at least as many of every type. */
+async function firstVersionArchivedBlocks(
+  ctx: MutationCtx,
+  page: Doc<"pages">,
+  locale: string,
+  stored: unknown,
+  content: unknown
+): Promise<Record<string, number> | undefined> {
+  if ((stored as { blocks?: unknown[] } | undefined)?.blocks?.length) return undefined
+  const wanted = Object.entries(archivedBlockCounts({ [locale]: content }))
+  if (wanted.length === 0) return undefined
+  const states = await ctx.db
+    .query("pageLocalePublicationStates")
+    .withIndex("by_pageId", (q) => q.eq("pageId", page._id))
+    .take(101)
+  for (const state of states) {
+    if (state.locale === locale) continue
+    const [draft] = await ctx.db
+      .query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) =>
+        q.eq("pageId", page._id).eq("locale", state.locale)
+      )
+      .take(1)
+    const held = archivedBlockCounts({
+      [state.locale]: await presentationWorkingContent(ctx, page, state.locale, draft, state),
+    })
+    if (wanted.every(([type, count]) => (held[type] ?? 0) >= count)) return held
+  }
+  return undefined
+}
+
 /** Run the rich-text write-path gate over every locale's blocks (ADR-0009). */
 export async function validateContentRichText(
   ctx: MutationCtx,
@@ -2770,6 +2802,9 @@ export const restoreSnapshotAsDraft = mutation({
             : undefined,
         content,
         operation: "restore",
+        allowedArchivedBlocks: archivedBlockCounts({
+          [args.locale]: frozen.payload.localized.content,
+        }),
       }
     )
     const descriptor = contentTypeDefs[page.pageType]
@@ -3065,7 +3100,6 @@ export const saveLocaleDraft = mutation({
         : undefined
     if (incomingBlocks) {
       validateUniqueBlockIds(incomingBlocks as readonly Block[])
-      validateOpenerPlacement(incomingBlocks as readonly Block[])
       validateBlocksRichText(incomingBlocks as readonly Block[])
     }
     const localizedContent: Record<string, unknown> = {}
@@ -3175,6 +3209,9 @@ export const saveLocaleDraft = mutation({
         operation: "edit",
         expectedPresentationCatalogRevision:
           args.expectedPresentationCatalogRevision,
+        allowedArchivedBlocks: await firstVersionArchivedBlocks(
+          ctx, page, args.locale, presentationBaseline, content
+        ),
       }
     )
     const localeDraftId = existingRows[0]
@@ -3220,327 +3257,348 @@ export const saveLocaleDraft = mutation({
   },
 })
 
+const editorDraftArgs = {
+  pageId: v.id("pages"),
+  expectedLifecycleGeneration: v.number(),
+  expectedPresentationCatalogRevision: v.optional(v.string()),
+  shared: v.optional(
+    v.object({
+      expectedGeneration: v.number(),
+      sharedFieldsJson: v.optional(v.string()),
+      seo: v.optional(seoValidator),
+      parentId: v.optional(v.id("pages")),
+      clearParent: v.optional(v.boolean()),
+    })
+  ),
+  localized: v.optional(
+    v.object({
+      locale: v.string(),
+      slug: v.string(),
+      addressIntent: v.optional(
+        v.union(v.literal("typed"), v.literal("generated"))
+      ),
+      draft: contentDraftInputValidator,
+      expectedGeneration: v.number(),
+    })
+  ),
+}
+
+const editorDraftResult = v.object({
+  pageId: v.id("pages"),
+  locale: v.optional(v.string()),
+  draftGeneration: v.optional(v.number()),
+  sharedDraftGeneration: v.optional(v.number()),
+  updatedAt: v.number(),
+  slug: v.optional(v.string()),
+})
+
 /**
  * Real editor transaction: validate and persist the addressed locale Working
  * Draft together with an optional Shared Draft patch. Any reference or media
  * failure rolls the whole form save back.
  */
-export const saveEditorDraft = mutation({
-  args: {
-    pageId: v.id("pages"),
-    expectedLifecycleGeneration: v.number(),
-    expectedPresentationCatalogRevision: v.optional(v.string()),
-    shared: v.optional(
-      v.object({
-        expectedGeneration: v.number(),
-        sharedFieldsJson: v.optional(v.string()),
-        seo: v.optional(seoValidator),
-        parentId: v.optional(v.id("pages")),
-        clearParent: v.optional(v.boolean()),
-      })
-    ),
-    localized: v.optional(
-      v.object({
-        locale: v.string(),
-        slug: v.string(),
-        addressIntent: v.optional(
-          v.union(v.literal("typed"), v.literal("generated"))
-        ),
-        draft: contentDraftInputValidator,
-        expectedGeneration: v.number(),
-      })
-    ),
-  },
-  returns: v.object({
-    pageId: v.id("pages"),
-    locale: v.optional(v.string()),
-    draftGeneration: v.optional(v.number()),
-    sharedDraftGeneration: v.optional(v.number()),
-    updatedAt: v.number(),
-    slug: v.optional(v.string()),
-  }),
-  handler: async (ctx, args) => {
-    const writeOptions: WriteOptions = {}
-    await requireSnapshotAuthority(ctx)
-    const owner = await requireOperationAccess(ctx)
-    if (!args.shared && !args.localized) {
-      throw new ConvexError("EDITOR_DRAFT_PATCH_REQUIRED")
-    }
-    const page = await ctx.db.get("pages", args.pageId)
-    if (!page) throw new ConvexError("PAGE_NOT_FOUND")
-    const pageState = await onePageState(ctx, args.pageId)
+async function writeEditorDraft(
+  ctx: MutationCtx,
+  args: ObjectType<typeof editorDraftArgs>,
+  archivedBlocks?: Readonly<Record<string, number>>
+): Promise<Infer<typeof editorDraftResult>> {
+  const writeOptions: WriteOptions = {}
+  await requireSnapshotAuthority(ctx)
+  const owner = await requireOperationAccess(ctx)
+  if (!args.shared && !args.localized) {
+    throw new ConvexError("EDITOR_DRAFT_PATCH_REQUIRED")
+  }
+  const page = await ctx.db.get("pages", args.pageId)
+  if (!page) throw new ConvexError("PAGE_NOT_FOUND")
+  const pageState = await onePageState(ctx, args.pageId)
+  if (
+    pageState.lifecycleState !== "active" ||
+    pageState.lifecycleGeneration !== args.expectedLifecycleGeneration
+  ) {
+    throw new ConvexError("PAGE_PUBLICATION_LIFECYCLE_STALE")
+  }
+  const addressPlans = await preflightPageDraftAddresses(ctx, {
+    page,
+    preserveSlugs: true,
+    ...(args.shared?.clearParent
+      ? { parentId: null }
+      : args.shared?.parentId
+        ? { parentId: args.shared.parentId }
+        : {}),
+    ...(args.localized ? {
+      localized: await preparePageSlugForSave(ctx, page, args.localized),
+    } : {}),
+  })
+  const descriptor = contentTypeDefs[page.pageType]
+  // Copy the page's old shared values into its Working Drafts first (once).
+  await ensurePageBackfilled(ctx, args.pageId, pageState)
+  const now = Date.now()
+  let sharedDraftGeneration: number | undefined
+  if (args.shared) {
+    const shared = await oneSharedDraft(ctx, args.pageId)
     if (
-      pageState.lifecycleState !== "active" ||
-      pageState.lifecycleGeneration !== args.expectedLifecycleGeneration
+      shared.pageType !== page.pageType ||
+      shared.generation !== args.shared.expectedGeneration
     ) {
-      throw new ConvexError("PAGE_PUBLICATION_LIFECYCLE_STALE")
+      throw new ConvexError("PAGE_SHARED_DRAFT_STALE")
     }
-    const addressPlans = await preflightPageDraftAddresses(ctx, {
-      page,
-      preserveSlugs: true,
-      ...(args.shared?.clearParent
-        ? { parentId: null }
-        : args.shared?.parentId
-          ? { parentId: args.shared.parentId }
-          : {}),
-      ...(args.localized ? {
-        localized: await preparePageSlugForSave(ctx, page, args.localized),
-      } : {}),
-    })
-    const descriptor = contentTypeDefs[page.pageType]
-    // Copy the page's old shared values into its Working Drafts first (once).
-    await ensurePageBackfilled(ctx, args.pageId, pageState)
-    const now = Date.now()
-    let sharedDraftGeneration: number | undefined
-    if (args.shared) {
-      const shared = await oneSharedDraft(ctx, args.pageId)
-      if (
-        shared.pageType !== page.pageType ||
-        shared.generation !== args.shared.expectedGeneration
-      ) {
-        throw new ConvexError("PAGE_SHARED_DRAFT_STALE")
-      }
-      const descriptorPatch = parseObjectJson(
-        args.shared.sharedFieldsJson,
-        "SHARED_FIELDS"
-      )
-      // A client from before the change may still send the moved category.
-      for (const key of MOVED_SHARED_FIELD_KEYS) delete descriptorPatch[key]
-      const nextDescriptor = mergeSharedDescriptor(
-        shared.descriptor as unknown as Record<string, unknown>,
-        descriptorPatch,
-        descriptor.sharedFields,
-        writeOptions
-      )
-      const nextSystem = mergeRecord(
-        (shared.system as unknown as Record<string, unknown>) ?? {},
-        Object.fromEntries(
-          Object.entries({
-            // The moved per-language seo values are ignored here.
-            seo: sharedSeoPatch(
-              args.shared.seo as Record<string, unknown> | undefined
-            ),
-            parentId: args.shared.clearParent
-              ? undefined
-              : args.shared.parentId,
-          }).filter(([, value]) => value !== undefined)
-        )
-      )
-      if (args.shared.clearParent) delete nextSystem.parentId
-      sharedDraftGeneration = shared.generation + 1
-      await occurrenceUsageWrites(ctx).patch("pageSharedDrafts", shared._id, {
-        generation: sharedDraftGeneration,
-        descriptor: nextDescriptor,
-        system: nextSystem,
-        updatedBy: ownerAttribution(owner),
-        updatedAt: now,
-      } as never)
-      await clearSourceReferences(ctx, "shared_draft", shared._id)
-      await writeReferences(
-        ctx,
-        {
-          ...page,
-          ...Object.fromEntries(
-            Object.keys(descriptor.sharedFields).map((key) => [
-              key,
-              nextDescriptor[key],
-            ])
+    const descriptorPatch = parseObjectJson(
+      args.shared.sharedFieldsJson,
+      "SHARED_FIELDS"
+    )
+    // A client from before the change may still send the moved category.
+    for (const key of MOVED_SHARED_FIELD_KEYS) delete descriptorPatch[key]
+    const nextDescriptor = mergeSharedDescriptor(
+      shared.descriptor as unknown as Record<string, unknown>,
+      descriptorPatch,
+      descriptor.sharedFields,
+      writeOptions
+    )
+    const nextSystem = mergeRecord(
+      (shared.system as unknown as Record<string, unknown>) ?? {},
+      Object.fromEntries(
+        Object.entries({
+          // The moved per-language seo values are ignored here.
+          seo: sharedSeoPatch(
+            args.shared.seo as Record<string, unknown> | undefined
           ),
-          ...nextSystem,
-          content: {},
-        } as Doc<"pages">,
-        page._id,
-        undefined,
-        "shared_draft",
-        shared._id,
-        sharedDraftGeneration,
-        undefined,
-        now
+          parentId: args.shared.clearParent
+            ? undefined
+            : args.shared.parentId,
+        }).filter(([, value]) => value !== undefined)
       )
-      await recordSharedDraftChange(ctx, args.pageId)
-    }
-
-    let locale: string | undefined
-    let draftGeneration: number | undefined
-    if (args.localized) {
-      locale = args.localized.locale
-      await assertOrdinaryLocale(ctx, locale)
-      const [stateRows, existingRows] = await Promise.all([
-        ctx.db
-          .query("pageLocalePublicationStates")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", args.pageId).eq("locale", args.localized!.locale)
-          )
-          .take(2),
-        ctx.db
-          .query("pageLocaleDrafts")
-          .withIndex("by_pageId_and_locale", (q) =>
-            q.eq("pageId", args.pageId).eq("locale", args.localized!.locale)
-          )
-          .take(2),
-      ])
-      if (stateRows.length > 1 || existingRows.length > 1) {
-        throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
-      }
-      if (
-        (stateRows[0]?.draftGeneration ?? 0) !==
-        args.localized.expectedGeneration
-      ) {
-        throw new ConvexError("PAGE_LOCALE_DRAFT_STALE")
-      }
-      if (args.localized.draft.pageType !== page.pageType) {
-        throw new ConvexError("PAGE_TYPE_MISMATCH")
-      }
-      const localized = writeLocalizedFields(
-        descriptor,
-        args.localized.draft.localized as unknown as Record<string, unknown>,
-        writeOptions
-      )
-      validateFieldMapRichText(descriptor.localizedFields, localized)
-      const incomingBlocks =
-        descriptor.capabilities.blockBody && "blocks" in args.localized.draft
-          ? args.localized.draft.blocks.map(
-              (block) =>
-                writeBlockFields(block, args.localized!.locale, writeOptions)
-                  .value
-            )
-          : undefined
-      if (incomingBlocks) {
-        validateUniqueBlockIds(incomingBlocks as readonly Block[])
-        validateOpenerPlacement(incomingBlocks as readonly Block[])
-        validateBlocksRichText(incomingBlocks as readonly Block[])
-      }
-      const localizedContent: Record<string, unknown> = {}
-      for (const key of Object.keys(descriptor.localizedFields)) {
-        if (localized[key] !== undefined) localizedContent[key] = localized[key]
-      }
-      if (incomingBlocks !== undefined) localizedContent.blocks = incomingBlocks
-      const slug = addressPlans.get(locale)?.slug ?? args.localized.slug.trim()
-      if (!slug) throw new ConvexError("SLUG_REQUIRED")
-      const presentationBaseline = await presentationWorkingContent(
-        ctx,
-        page,
-        locale,
-        existingRows[0],
-        stateRows[0]
-      )
-      // Icon names are checked against the stored content, so an unchanged
-      // stored value is never refused.
-      if (incomingBlocks)
-        await validateBlocksIcons(
-          ctx,
-          incomingBlocks as readonly Block[],
-          storedContentPreservation(
-            locale,
-            presentationBaseline,
-            existingRows[0]?._id ?? stateRows[0]?.draftBaseSnapshotId,
-            existingRows[0]?.generation
-          )
-        )
-      // The language's own search, social and card values: a save that does
-      // not send them keeps the stored ones.
-      if (incomingBlocks === undefined && isRecord(presentationBaseline) && presentationBaseline.blocks !== undefined)
-        localizedContent.blocks = presentationBaseline.blocks
-      const content = applyPerLanguageInput(
-        localizedContent,
-        {
-          seo: args.localized.draft.seo,
-          cardExcerpt: args.localized.draft.cardExcerpt,
-        },
-        presentationBaseline as Record<string, unknown> | undefined
-      )
-      await requireBlockMutationsPermitted(
-        ctx,
-        diffBlockMutations(
-          (presentationBaseline !== undefined
-            ? { [locale]: presentationBaseline }
-            : undefined) as Parameters<typeof diffBlockMutations>[0],
-          { [locale]: content }
+    )
+    if (args.shared.clearParent) delete nextSystem.parentId
+    sharedDraftGeneration = shared.generation + 1
+    await occurrenceUsageWrites(ctx).patch("pageSharedDrafts", shared._id, {
+      generation: sharedDraftGeneration,
+      descriptor: nextDescriptor,
+      system: nextSystem,
+      updatedBy: ownerAttribution(owner),
+      updatedAt: now,
+    } as never)
+    await clearSourceReferences(ctx, "shared_draft", shared._id)
+    await writeReferences(
+      ctx,
+      {
+        ...page,
+        ...Object.fromEntries(
+          Object.keys(descriptor.sharedFields).map((key) => [
+            key,
+            nextDescriptor[key],
+          ])
         ),
+        ...nextSystem,
+        content: {},
+      } as Doc<"pages">,
+      page._id,
+      undefined,
+      "shared_draft",
+      shared._id,
+      sharedDraftGeneration,
+      undefined,
+      now
+    )
+    await recordSharedDraftChange(ctx, args.pageId)
+  }
+
+  let locale: string | undefined
+  let draftGeneration: number | undefined
+  if (args.localized) {
+    locale = args.localized.locale
+    await assertOrdinaryLocale(ctx, locale)
+    const [stateRows, existingRows] = await Promise.all([
+      ctx.db
+        .query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) =>
+          q.eq("pageId", args.pageId).eq("locale", args.localized!.locale)
+        )
+        .take(2),
+      ctx.db
+        .query("pageLocaleDrafts")
+        .withIndex("by_pageId_and_locale", (q) =>
+          q.eq("pageId", args.pageId).eq("locale", args.localized!.locale)
+        )
+        .take(2),
+    ])
+    if (stateRows.length > 1 || existingRows.length > 1) {
+      throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
+    }
+    if (
+      (stateRows[0]?.draftGeneration ?? 0) !==
+      args.localized.expectedGeneration
+    ) {
+      throw new ConvexError("PAGE_LOCALE_DRAFT_STALE")
+    }
+    if (args.localized.draft.pageType !== page.pageType) {
+      throw new ConvexError("PAGE_TYPE_MISMATCH")
+    }
+    const localized = writeLocalizedFields(
+      descriptor,
+      args.localized.draft.localized as unknown as Record<string, unknown>,
+      writeOptions
+    )
+    validateFieldMapRichText(descriptor.localizedFields, localized)
+    const incomingBlocks =
+      descriptor.capabilities.blockBody && "blocks" in args.localized.draft
+        ? args.localized.draft.blocks.map(
+            (block) =>
+              writeBlockFields(block, args.localized!.locale, writeOptions)
+                .value
+          )
+        : undefined
+    if (incomingBlocks) {
+      validateUniqueBlockIds(incomingBlocks as readonly Block[])
+      validateBlocksRichText(incomingBlocks as readonly Block[])
+    }
+    const localizedContent: Record<string, unknown> = {}
+    for (const key of Object.keys(descriptor.localizedFields)) {
+      if (localized[key] !== undefined) localizedContent[key] = localized[key]
+    }
+    if (incomingBlocks !== undefined) localizedContent.blocks = incomingBlocks
+    const slug = addressPlans.get(locale)?.slug ?? args.localized.slug.trim()
+    if (!slug) throw new ConvexError("SLUG_REQUIRED")
+    const presentationBaseline = await presentationWorkingContent(
+      ctx,
+      page,
+      locale,
+      existingRows[0],
+      stateRows[0]
+    )
+    // Icon names are checked against the stored content, so an unchanged
+    // stored value is never refused.
+    if (incomingBlocks)
+      await validateBlocksIcons(
+        ctx,
+        incomingBlocks as readonly Block[],
+        storedContentPreservation(
+          locale,
+          presentationBaseline,
+          existingRows[0]?._id ?? stateRows[0]?.draftBaseSnapshotId,
+          existingRows[0]?.generation
+        )
+      )
+    // The language's own search, social and card values: a save that does
+    // not send them keeps the stored ones.
+    if (incomingBlocks === undefined && isRecord(presentationBaseline) && presentationBaseline.blocks !== undefined)
+      localizedContent.blocks = presentationBaseline.blocks
+    const content = applyPerLanguageInput(
+      localizedContent,
+      {
+        seo: args.localized.draft.seo,
+        cardExcerpt: args.localized.draft.cardExcerpt,
+      },
+      presentationBaseline as Record<string, unknown> | undefined
+    )
+    await requireBlockMutationsPermitted(
+      ctx,
+      diffBlockMutations(
+        (presentationBaseline !== undefined
+          ? { [locale]: presentationBaseline }
+          : undefined) as Parameters<typeof diffBlockMutations>[0],
+        { [locale]: content }
+      ),
+      {
+        existingContent:
+          presentationBaseline !== undefined
+            ? { [locale]: presentationBaseline }
+            : undefined,
+        content: { [locale]: content },
+        operation: "edit",
+        expectedPresentationCatalogRevision:
+          args.expectedPresentationCatalogRevision,
+        allowedArchivedBlocks:
+          archivedBlocks ??
+          (await firstVersionArchivedBlocks(ctx, page, locale, presentationBaseline, content)),
+      }
+    )
+    let state: Doc<"pageLocalePublicationStates"> | null = stateRows[0] ?? null
+    if (!state) {
+      const stateId = await occurrenceUsageWrites(ctx).insert(
+        "pageLocalePublicationStates",
         {
-          existingContent:
-            presentationBaseline !== undefined
-              ? { [locale]: presentationBaseline }
-              : undefined,
-          content: { [locale]: content },
-          operation: "edit",
-          expectedPresentationCatalogRevision:
-            args.expectedPresentationCatalogRevision,
+          pageId: args.pageId,
+          locale,
+          draftGeneration: 0,
+          publicGeneration: 0,
+          releaseGeneration: 0,
+          hasCurrentSnapshot: false,
+          updatedAt: now,
         }
       )
-      let state: Doc<"pageLocalePublicationStates"> | null = stateRows[0] ?? null
-      if (!state) {
-        const stateId = await occurrenceUsageWrites(ctx).insert(
-          "pageLocalePublicationStates",
-          {
-            pageId: args.pageId,
-            locale,
-            draftGeneration: 0,
-            publicGeneration: 0,
-            releaseGeneration: 0,
-            hasCurrentSnapshot: false,
-            updatedAt: now,
-          }
-        )
-        state = await ctx.db.get("pageLocalePublicationStates", stateId)
-        if (!state)
-          throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
-      }
-      draftGeneration = state.draftGeneration + 1
-      const row = {
-        pageId: args.pageId,
-        locale,
-        pageType: page.pageType,
-        generation: draftGeneration,
-        slug,
-        addressAllocation: addressPlans.get(locale)?.addressAllocation,
-        content,
-        updatedBy: ownerAttribution(owner),
-        createdAt: existingRows[0]?.createdAt ?? now,
-        updatedAt: now,
-      }
-      const localeDraftId = existingRows[0]
-        ? (await occurrenceUsageWrites(ctx).patch(
-            "pageLocaleDrafts", existingRows[0]._id,
-            row as never
-          ),
-          existingRows[0]._id)
-        : await occurrenceUsageWrites(ctx).insert(
-            "pageLocaleDrafts",
-            row as Parameters<typeof ctx.db.insert<"pageLocaleDrafts">>[1]
-          )
-      await clearSourceReferences(ctx, "locale_draft", localeDraftId)
-      await writeReferences(
-        ctx,
-        { ...page, content: { [locale]: content } } as Doc<"pages">,
-        page._id,
-        locale,
-        "locale_draft",
-        localeDraftId,
-        draftGeneration,
-        undefined,
-        now
-      )
-      await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", state._id, {
-        draftGeneration,
-        updatedAt: now,
-      })
-      await refreshLocaleStateSummary(ctx, state._id)
-      await recordPublicChange(ctx, { pageId: args.pageId, scopes: [] })
+      state = await ctx.db.get("pageLocalePublicationStates", stateId)
+      if (!state)
+        throw new ConvexError("PAGE_LOCALE_PUBLICATION_STATE_INVALID")
     }
-    return {
+    draftGeneration = state.draftGeneration + 1
+    const row = {
       pageId: args.pageId,
-      ...(locale ? { locale } : {}),
-      ...(draftGeneration !== undefined ? { draftGeneration } : {}),
-      ...(sharedDraftGeneration !== undefined ? { sharedDraftGeneration } : {}),
+      locale,
+      pageType: page.pageType,
+      generation: draftGeneration,
+      slug,
+      addressAllocation: addressPlans.get(locale)?.addressAllocation,
+      content,
+      updatedBy: ownerAttribution(owner),
+      createdAt: existingRows[0]?.createdAt ?? now,
       updatedAt: now,
-      ...(args.localized &&
-      addressPlans.get(args.localized.locale)?.slug !==
-        args.localized.slug
-        ? { slug: addressPlans.get(args.localized.locale)!.slug }
-        : {}),
     }
-  },
+    const localeDraftId = existingRows[0]
+      ? (await occurrenceUsageWrites(ctx).patch(
+          "pageLocaleDrafts", existingRows[0]._id,
+          row as never
+        ),
+        existingRows[0]._id)
+      : await occurrenceUsageWrites(ctx).insert(
+          "pageLocaleDrafts",
+          row as Parameters<typeof ctx.db.insert<"pageLocaleDrafts">>[1]
+        )
+    await clearSourceReferences(ctx, "locale_draft", localeDraftId)
+    await writeReferences(
+      ctx,
+      { ...page, content: { [locale]: content } } as Doc<"pages">,
+      page._id,
+      locale,
+      "locale_draft",
+      localeDraftId,
+      draftGeneration,
+      undefined,
+      now
+    )
+    await occurrenceUsageWrites(ctx).patch("pageLocalePublicationStates", state._id, {
+      draftGeneration,
+      updatedAt: now,
+    })
+    await refreshLocaleStateSummary(ctx, state._id)
+    await recordPublicChange(ctx, { pageId: args.pageId, scopes: [] })
+  }
+  return {
+    pageId: args.pageId,
+    ...(locale ? { locale } : {}),
+    ...(draftGeneration !== undefined ? { draftGeneration } : {}),
+    ...(sharedDraftGeneration !== undefined ? { sharedDraftGeneration } : {}),
+    updatedAt: now,
+    ...(args.localized &&
+    addressPlans.get(args.localized.locale)?.slug !==
+      args.localized.slug
+      ? { slug: addressPlans.get(args.localized.locale)!.slug }
+      : {}),
+  }
+}
+
+export const saveEditorDraft = mutation({
+  args: editorDraftArgs,
+  returns: editorDraftResult,
+  handler: (ctx, args) => writeEditorDraft(ctx, args),
+})
+
+/** The editor's save for an accepted AI job. The job says how many archived
+ * blocks its own source held; the rule for a first version is not used. */
+export const saveJobDraft = internalMutation({
+  args: { ...editorDraftArgs, archivedBlocks: v.record(v.string(), v.number()) },
+  returns: editorDraftResult,
+  handler: (ctx, { archivedBlocks, ...args }) =>
+    writeEditorDraft(ctx, args, archivedBlocks),
 })
 
 export const discardLocaleDraft = mutation({
@@ -6062,6 +6120,7 @@ export async function publishPreparedTargetLocale(
   let draftId: Id<"pageLocaleDrafts"> | undefined
   let admittedContent: Parameters<typeof diffBlockMutations>[0]
   let titleSource: WriteOptions["trustedSource"]
+  let allowedArchivedBlocks: Record<string, number> | undefined
   if (input.arm === "draft") {
     const shared = await oneSharedDraft(ctx, input.pageId)
     if (
@@ -6133,6 +6192,7 @@ export async function publishPreparedTargetLocale(
     }
     slug = frozen.payload.localized.slug
     content = frozen.payload.localized.content
+    allowedArchivedBlocks = archivedBlockCounts({ [locale]: content })
     titleSource = {
       recordId: sourceSnapshot._id,
       version: sourceSnapshot.candidateDigest,
@@ -6157,6 +6217,7 @@ export async function publishPreparedTargetLocale(
       existingContent: { [locale]: content },
       content: { [locale]: content },
       operation: "publish",
+      allowedArchivedBlocks,
     }
   )
   if (input.arm === "draft")
@@ -6427,6 +6488,7 @@ export async function createTransitionTargetDraft(
         sourceContent === undefined ? undefined : { [locale]: sourceContent },
       content: { [locale]: input.content },
       operation: "edit",
+      allowedArchivedBlocks: archivedBlockCounts({ [locale]: sourceContent }),
     }
   )
   input = {

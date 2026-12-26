@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { icon } from "@/convex/lib/blocks/primitives"
+import { NEW_STEPS_DEF, NEW_STEPS_TYPE, stepsBlock } from "@/test-utils/icon-card-fixture"
 import { FieldsEditor, IconWidget } from "./field-editor"
 import { IconPicker } from "../menu/icon-picker"
 import { BlockIcon } from "@/components/blocks/render-helpers"
@@ -52,10 +53,12 @@ it.each(["sparse", "exhausted", "matching"])("My icons bounds automatic pages fo
 
 function Harness({
   required = false,
+  showsPlaceholder,
   initial,
   onChange,
 }: {
   required?: boolean
+  showsPlaceholder?: boolean
   initial?: unknown
   onChange?: (value: Record<string, unknown>) => void
 }) {
@@ -64,7 +67,7 @@ function Harness({
   )
   return (
     <FieldsEditor
-      fields={{ glyph: required ? icon() : icon().optional() }}
+      fields={{ glyph: required ? icon({ showsPlaceholder }) : icon().optional() }}
       value={value}
       onChange={(next) => {
         setValue(next)
@@ -147,6 +150,24 @@ describe("icon field", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "No icon" }))
     expect(onChange).toHaveBeenLastCalledWith({ glyph: undefined })
     expect(screen.getByRole("button", { name: "Choose icon" })).toBeInTheDocument()
+  })
+
+  it("a required icon that shows a placeholder offers Remove, which stores the explicit empty value", () => {
+    const onChange = vi.fn()
+    render(<Harness required showsPlaceholder initial="Mail" onChange={onChange} />)
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+    expect(onChange).toHaveBeenLastCalledWith({ glyph: "" })
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
+  })
+
+  it("a row added to pasted steps starts with an explicit empty icon", () => {
+    const onChange = vi.fn()
+    const { steps, photo } = stepsBlock(NEW_STEPS_TYPE, ["Mail"]).primary as Record<string, unknown>
+    const { steps: stepsField } = NEW_STEPS_DEF.primary.config.fields
+    render(<FieldsEditor fields={{ steps: stepsField }} value={{ steps, photo }} onChange={onChange} basePath="primary" locale="en" />)
+    fireEvent.click(screen.getByRole("button", { name: /^add/i }))
+    const next = onChange.mock.lastCall![0] as { steps: { icon: unknown }[] }
+    expect(next.steps.map((row) => row.icon)).toEqual(["Mail", ""])
   })
 
   it("case 3: a required field offers neither No icon nor Remove", () => {

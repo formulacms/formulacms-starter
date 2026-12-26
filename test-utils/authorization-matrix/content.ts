@@ -57,12 +57,6 @@ const optional = {
     searchMedia: makeFunctionReference<"query">("cms/search:searchMedia"),
   },
   blockLibrary: {
-    setBlockArchived: makeFunctionReference<"mutation">(
-      "cms/blockLibrary:setBlockArchived"
-    ),
-    cleanupDeletedBlockTypeArchive: makeFunctionReference<"mutation">(
-      "cms/blockLibrary:cleanupDeletedBlockTypeArchive"
-    ),
     assertBlockTypeRetirementAllowed: makeFunctionReference<"query">(
       "cms/blockLibrary:assertBlockTypeRetirementAllowed"
     ),
@@ -71,6 +65,9 @@ const optional = {
     ),
     getBlockPresentationUsageSummary: makeFunctionReference<"query">(
       "cms/blockLibrary:getBlockPresentationUsageSummary"
+    ),
+    readBlockDeleteState: makeFunctionReference<"mutation">(
+      "cms/blockLibrary:readBlockDeleteState"
     ),
   },
 }
@@ -608,7 +605,7 @@ export const contentRows: AuthorizationRow[] = [
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.getBlockPresentationUsageSummary, {
-        type: "hero",
+        type: "fixture-hero",
         presentationIds: ["centered"],
       }),
     { value: { status: "unavailable" } }
@@ -1397,9 +1394,23 @@ export const contentRows: AuthorizationRow[] = [
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.assertBlockTypeRetirementAllowed, {
-        type: "hero",
+        type: "fixture-hero",
       }),
     { value: null }
+  ),
+  // A signed right opens it, never a login: also the owner is refused without one.
+  allActors(
+    "cms/blockLibrary:readBlockDeleteState",
+    "mutation",
+    (actor) =>
+      actor.mutation(optional.blockLibrary.readBlockDeleteState, {
+        type: "fixture-hero",
+        authId: OWNER.subject,
+        deleteId: "matrix",
+        auditProofExpiresAt: Date.now() + 60_000,
+        auditProofSignature: "0".repeat(64),
+      }),
+    { error: "BLOCK_DELETE_RIGHT_REFUSED" }
   ),
   allActors(
     "cms/formSubmissions:isAvailable",
@@ -1953,9 +1964,9 @@ export const contentRows: AuthorizationRow[] = [
         expect(value).toMatchObject({
           version: "block-presentations-v1",
           revision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
-          installedTypes: expect.arrayContaining(["hero"]),
+          installedTypes: expect.arrayContaining(["fixture-hero"]),
           entries: expect.arrayContaining([
-            expect.objectContaining({ type: "hero", id: "default" }),
+            expect.objectContaining({ type: "fixture-hero", id: "default" }),
           ]),
         }),
     }
@@ -1965,7 +1976,7 @@ export const contentRows: AuthorizationRow[] = [
     "mutation",
     async (actor) =>
       actor.mutation(api.cms.blocks.setPresentationArchived, {
-        type: "hero",
+        type: "fixture-hero",
         presentationId: "centered",
         archived: true,
         expectedCatalogRevision: (await readBlockPresentationCatalog())
@@ -1977,7 +1988,7 @@ export const contentRows: AuthorizationRow[] = [
           revision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
           entries: expect.arrayContaining([
             expect.objectContaining({
-              type: "hero",
+              type: "fixture-hero",
               id: "centered",
               state: "archived",
             }),
@@ -2000,7 +2011,7 @@ export const contentRows: AuthorizationRow[] = [
             ?.archivedBlockPresentationsV1
       )
       expect(membership).toEqual([
-        { type: "hero", presentationId: "centered" },
+        { type: "fixture-hero", presentationId: "centered" },
       ])
     }
   ),
@@ -2014,8 +2025,8 @@ export const contentRows: AuthorizationRow[] = [
           settingsId: expect.any(String),
           contracts: expect.any(String),
           archivedTypes: [],
-          registeredTypes: expect.arrayContaining(["hero"]),
-          installedTypes: expect.arrayContaining(["hero"]),
+          registeredTypes: expect.arrayContaining(["fixture-hero"]),
+          installedTypes: expect.arrayContaining(["fixture-hero"]),
         }),
     }
   ),
@@ -2026,30 +2037,11 @@ export const contentRows: AuthorizationRow[] = [
     { value: [] }
   ),
   ownerOnly(
-    "cms/blockLibrary:setBlockArchived",
-    "mutation",
-    (actor) =>
-      actor.mutation(optional.blockLibrary.setBlockArchived, {
-        type: "hero",
-        archived: true,
-      }),
-    { check: (value) => expect(value).toEqual(["hero"]) }
-  ),
-  ownerOnly(
-    "cms/blockLibrary:cleanupDeletedBlockTypeArchive",
-    "mutation",
-    (actor) =>
-      actor.mutation(optional.blockLibrary.cleanupDeletedBlockTypeArchive, {
-        type: "retired",
-      }),
-    { value: [] }
-  ),
-  ownerOnly(
     "cms/blockLibrary:getBlockUsageSummary",
     "query",
     (actor) =>
       actor.query(optional.blockLibrary.getBlockUsageSummary, {
-        type: "hero",
+        type: "fixture-hero",
       }),
     {
       check: (value) =>

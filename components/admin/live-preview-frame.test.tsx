@@ -1,4 +1,10 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("@/lib/preview-build-id", () => ({ PREVIEW_BUILD_ID: "test-build" }))
+const themes = vi.hoisted(() => ({ site: "both", admin: "light" }))
+vi.mock("@/config/site-modes", () => ({ get SITE_MODES() { return themes.site } }))
+vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: themes.admin }) }))
 import { blockProfile } from "@/test-utils/block-profile"
 import { isActiveContentType } from "@/convex/lib/contentTypes"
 import { capturePageField } from "./page-editor/lib/page-inline-draft"
@@ -157,6 +163,22 @@ function recoveryCommit(block: ReturnType<typeof createSampleBlock>) {
     },
   }
 }
+it.each(["light", "dark", "both"])("the preview shows only the modes of a site that shows %s, whatever the admin shows", (modes) => {
+  themes.site = modes
+  try {
+    for (const admin of ["light", "dark"]) {
+      themes.admin = admin
+      const view = setup()
+      const { bridge } = handshake(view)
+      expect(vi.mocked(bridge.connect).mock.calls[0][0].mode).toBe(modes === "both" ? admin : modes)
+      view.unmount()
+    }
+  } finally {
+    themes.site = "both"
+    themes.admin = "light"
+  }
+})
+
 describe("Page iframe consumer", () => {
   it("NEW R1 parent stamps the rendered snapshot revision, independently of a newer synchronous authority read", () => {
     const view = setup({ draftRevision: 4, getDraftRevision: () => 9 })
@@ -181,8 +203,8 @@ describe("Page iframe consumer", () => {
       first.ordering!.inputRevision
     )
   })
-  it("NEW pushes preview input only when the input changed (fix 2, rank 3a)", blockProfile(["hero"]), () => {
-    const blocks = [createSampleBlock("hero")]
+  it("NEW pushes preview input only when the input changed (fix 2, rank 3a)", blockProfile([]), () => {
+    const blocks = [createSampleBlock(bannerType)]
     const view = setup({ draftRevision: 4, getDraftRevision: () => 4, blocks })
     const { bridge } = handshake(view)
     const pushes = () => vi.mocked(bridge.replaceInput).mock.calls.length
@@ -521,7 +543,7 @@ describe("Unit A NEW frame regressions", () => {
   it("NEW keeps a slow connected child and its pending buffer alive, then accepts late readiness", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(bannerType)
       const view = setup({ blocks: [block] })
       const { frame, bridge, callbacks } = handshake(view)
       const pending = recoveryCommit(block)
@@ -605,7 +627,7 @@ describe("Unit A NEW frame regressions", () => {
 })
 
 describe("OF-1 refused editor data", () => {
-  it("shows the unavailable notice with Retry at once when the frame refuses the editor's data, and Retry sends the current data again", blockProfile(["hero"]), () => {
+  it("shows the unavailable notice with Retry at once when the frame refuses the editor's data, and Retry sends the current data again", blockProfile([]), () => {
     const view = setup()
     const refused = handshake(view, true, "frame-1", false)
     expect(refused.bridge.connect).toHaveBeenCalledOnce()
@@ -613,7 +635,7 @@ describe("OF-1 refused editor data", () => {
     expect(view.getByRole("status")).toHaveTextContent(
       "The page preview is unavailable"
     )
-    const blocks = [createSampleBlock("hero")]
+    const blocks = [createSampleBlock(bannerType)]
     view.rerender(<LivePreviewFrame {...view.props} blocks={blocks} />)
     fireEvent.click(view.getByRole("button", { name: "Retry preview" }))
     fireEvent.load(refused.frame)
@@ -641,7 +663,7 @@ describe("Unit A amendment3 NEW late loading guards", () => {
   it("NEW A-R2 retains slow notice through a late current-child handshake and subsequent pending edits", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(bannerType)
       const view = setup({ blocks: [block] })
       act(() => vi.advanceTimersByTime(15_000))
       expect(view.getByRole("button", { name: "Retry preview" })).toBeEnabled()
@@ -674,7 +696,7 @@ describe("Unit A amendment3 NEW late loading guards", () => {
   it("NEW A-R2 preserves qualified pending text and Retry on repeated loading context after timeout", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(bannerType)
       const view = setup({ blocks: [block] })
       const { frame, bridge, callbacks } = handshake(view, false)
       const pending = recoveryCommit(block)
@@ -721,7 +743,7 @@ describe("Unit A amendment3 NEW reload loading guard", () => {
   it("NEW accepts a current unloading packet with null source and preserves the parent draft", blockProfile([]), () => {
     vi.useFakeTimers()
     try {
-      const draftBlock = createSampleBlock("hero")
+      const draftBlock = createSampleBlock(bannerType)
       const view = setup({ blocks: [draftBlock] })
       const { frame, bridge } = handshake(view)
       const sessionId = new URL(frame.src).searchParams.get("session")!
@@ -865,7 +887,7 @@ describe("Unit A amendment3 NEW reload loading guard", () => {
 it.each(["retired-build", "test-build"])(
   "NEW B1-R1 ignores delayed %s ready from a retired generation after current child connects", blockProfile([]),
   (buildId) => {
-    const block = createSampleBlock("hero")
+    const block = createSampleBlock(bannerType)
     const view = setup({ blocks: [block] })
     const { frame, child, bridge } = handshake(view)
     expect(frame.style.visibility).toBe("visible")
@@ -978,7 +1000,7 @@ it("NEW keeps ready and retired messages bound to the current WindowProxy", () =
 })
 
 it("NEW shows the site-update notice and rejects a mismatched child build while retaining parent data", blockProfile([]), () => {
-  const block = createSampleBlock("hero")
+  const block = createSampleBlock(bannerType)
   const view = setup({ blocks: [block] })
   const { frame, child, bridge } = handshake(view)
   // A genuine mismatch comes from the actual live replacement bridge.
@@ -1139,24 +1161,24 @@ it("reserves the toolbar row before, during and after editing without replacing 
     expect(row).toBeEmptyDOMElement()
     expectReservedRow()
     expect(view.getAllByRole("combobox")).toHaveLength(1)
-    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title", headingFloor: 2 }))
+    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title" }))
     expect(view.getAllByRole("toolbar")).toHaveLength(1)
     expectReservedRow()
     expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
       "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
-    // Titles show the style list for the H1 choice (2026-12-09).
+    // Titles show the style list for the heading level.
     expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
-    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
+    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full" }))
     expect(view.getAllByRole("toolbar")).toHaveLength(1)
     expectReservedRow()
     expect(view.getByRole("toolbar")).toHaveClass("w-max", "shrink-0",
       "max-md:w-full", "max-md:max-w-full", "max-md:min-w-0", "max-md:flex-wrap")
     expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     expect(view.getByRole("button", { name: "Code block" })).toBeInTheDocument()
-    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title", headingFloor: 2 }))
-    // Titles show the style list for the H1 choice (2026-12-09).
+    act(() => callbacks().activeEditor?.(titleEditor, { contract: "title" }))
+    // Titles show the style list for the heading level.
     expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
-    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full", headingFloor: 2 }))
+    act(() => callbacks().activeEditor?.(fullEditor, { contract: "full" }))
     expect(view.getByRole("combobox", { name: "Paragraph style" })).toBeInTheDocument()
     expect(view.container.querySelector("[data-preview-toolbar-row]")).toBe(row)
     expect(row).toHaveClass("h-10")
@@ -1165,7 +1187,7 @@ it("reserves the toolbar row before, during and after editing without replacing 
     act(() => callbacks().focusToolbar?.())
     expect(focus).toHaveBeenCalledWith({ preventScroll: true })
     expect(row.contains(document.activeElement)).toBe(true)
-    act(() => callbacks().activeEditor?.(null, { contract: "full", headingFloor: 2 }))
+    act(() => callbacks().activeEditor?.(null, { contract: "full" }))
     expect(row).toBeEmptyDOMElement()
     expectReservedRow()
     expect(row).toHaveClass("h-10")
@@ -1182,7 +1204,7 @@ it.each(["blur to parent", "Escape", "frame reload", "language switch"] as const
     const { frame, callbacks } = handshake(view)
     const editor = new Editor({ extensions: extensionsForContract("full") })
     try {
-      act(() => callbacks().activeEditor?.(editor, { contract: "full", headingFloor: 2 }))
+      act(() => callbacks().activeEditor?.(editor, { contract: "full" }))
       expect(view.getByRole("toolbar")).toBeInTheDocument()
       if (ending === "frame reload") fireEvent.load(frame)
       else if (ending === "language switch")

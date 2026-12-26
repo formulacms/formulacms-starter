@@ -493,34 +493,9 @@ function isScaffoldContentEnvelope(
   return undefined
 }
 
-/** The page-owned host contract applies to registered and newly authored blocks. */
-function pageHeadingHostFailures(
-  name: string,
-  attributes: ts.JsxAttributes,
-  node: ts.Node
-): string[] {
-  const failures: string[] = []
-  if (/^h[1-6]$/.test(name) && /<PageHeading\b/.test(node.getText()))
-    failures.push("literal heading hosts are owned by the outline")
-  if (name !== "PageHeading") return failures
-  const context = jsxAttribute(attributes, "ctx")?.initializer
-  if (
-    !context ||
-    !ts.isJsxExpression(context) ||
-    !context.expression ||
-    !ts.isIdentifier(context.expression) ||
-    context.expression.text !== "ctx"
-  )
-    failures.push("PageHeading must use the supplied ctx identifier")
-  for (const attribute of attributes.properties) {
-    if (
-      ts.isJsxAttribute(attribute) &&
-      !["ctx", "id", "className"].includes(attribute.name.getText())
-    )
-      failures.push("PageHeading content and rank are owned by the page outline")
-  }
-  return failures
-}
+/** The page Heading is printed by the page renderer of a content type. */
+const PAGE_HEADING_REFUSAL =
+  "PageHeading content and rank are owned by the page outline"
 
 function validateStrictRendererOutput(
   file: ts.SourceFile,
@@ -528,7 +503,6 @@ function validateStrictRendererOutput(
 ): string[] {
   const failures: string[] = []
   const canonicalHelpers = new Set([
-    "PageHeading",
     "RichText",
     "Text",
     "Buttons",
@@ -540,7 +514,6 @@ function validateStrictRendererOutput(
     "BlockIcon",
   ])
   const fieldHelpers = new Set([
-    "PageHeading",
     "RichText",
     "Text",
     "KitImage",
@@ -582,8 +555,7 @@ function validateStrictRendererOutput(
       report("host", node, detail)
       rejectedAsHost = true
     }
-    for (const failure of pageHeadingHostFailures(name, attributes, node))
-      rejectHost(failure)
+    if (name === "PageHeading") rejectHost(PAGE_HEADING_REFUSAL)
     if (name === "HeadingSlot")
       rejectHost("HeadingSlot is not a supported heading host")
     if (
@@ -593,7 +565,7 @@ function validateStrictRendererOutput(
       rejectHost("AccordionTrigger headingLevel is not permitted")
     }
     if (name === "RichText" && jsxAttribute(attributes, "headingLevel")) {
-      rejectHost("RichText headingLevel is owned by the outline")
+      rejectHost("RichText headingLevel is not permitted; the kit prints the saved heading level")
     }
     if (name === "RichText" || name === "Text") {
       if (jsxAttribute(attributes, "as")) {
@@ -1096,7 +1068,7 @@ export function validateContractRendererHeadings(
       const as = headingAs(host)
       if (as && !legacy) {
         report(
-          `<${host.name}> must not set as="${as}"; heading semantics are owned by the outline.`
+          `<${host.name}> must not set as="${as}"; the kit prints the saved heading level.`
         )
       }
       if (literal(host, "role") === "heading") {
@@ -1109,7 +1081,7 @@ export function validateContractRendererHeadings(
         jsxAttribute(host.attributes, "headingLevel")
       ) {
         report(
-          "fields must not set headingLevel; heading levels are owned by the outline."
+          "fields must not set headingLevel; the kit prints the saved heading level."
         )
       }
       if (isHelper(host) && !outlineOwns(host, access, resolution)) {
@@ -1168,9 +1140,10 @@ export function validateContractRendererHeadings(
       const opening = ts.isJsxElement(node) ? node.openingElement : node
       const name = jsxName(opening.tagName)
       const attributes = jsxAttributes(opening)
-      if (!strictNewCreation)
-        for (const failure of pageHeadingHostFailures(name, attributes, node))
-          failures.push(`PageHeading renderer heading policy: ${failure}`)
+      if (!strictNewCreation && name === "PageHeading")
+        failures.push(
+          `PageHeading renderer heading policy: ${PAGE_HEADING_REFUSAL}`
+        )
       const binding = governedFieldBindingFromJsx(name, attributes, aliases)
       const access = binding.state === "resolved" ? binding.access : null
       if (binding.state === "unresolved" && strictNewCreation) {

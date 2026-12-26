@@ -7,10 +7,7 @@ import { ContactFormClient } from "./contact-form-client"
 
 export function ContactForm({ block, ctx }: { block: ContactFormBlock; ctx: BlockRenderContext }) {
   const fields = bindBlockFields(contactFormDef, block)
-  const { copy, slots, thankYouMessage, preview, labelledBy, publicPath, blockKey, formAvailable } = contactFormPresentation(block, ctx)
-  if (!formAvailable) return preview ? null : <ContactFormClient locale={ctx.locale} copy={copy} slots={slots}
-    thankYouMessage={thankYouMessage} preview={preview} labelledBy={labelledBy}
-    publicPath={publicPath} blockKey={blockKey} statusOnly />
+  const { copy, slots, thankYouMessage, preview, labelledBy, publicPath, blockKey } = contactFormPresentation(block, ctx)
   const headingId = `${block.id}-heading`
   const heading = isOutlineFieldVisible(block.primary.heading) ? (
     <RichText fields={fields} fieldPath="primary.heading" id={headingId}

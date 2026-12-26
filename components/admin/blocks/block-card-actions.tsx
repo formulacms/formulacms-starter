@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl"
 import { useState } from "react"
 import { Archive, ArchiveRestore, Check, Loader2, Ship } from "lucide-react"
 import { useRouter } from "next/navigation"
+import { renewLogin } from "@/lib/auth/renew-login"
 import { toast } from "@/lib/toast"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
 import {
@@ -63,6 +64,7 @@ export function BlockCardActions({
     setPendingAction("archive")
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler 1.0 cannot lower try/finally here; the finalizer is required to clear pending state on every outcome.
     try {
+      await renewLogin()
       await setBlockArchivedAction({ type, archived: !archived })
       toast.success(
         archived ? t("restored", { label }) : t("archivedToast", { label })

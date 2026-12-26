@@ -1,30 +1,32 @@
 import { afterEach, beforeEach } from "vitest"
 import { blockDefs, installedBlockDefs } from "@/convex/lib/blocks"
 import { group, relation } from "@/convex/lib/blocks/primitives"
+import { articleType, bannerType } from "./screen-blocks"
 import { usePrePublishReadinessCopy } from "@/components/admin/page-editor/lib/pre-publish-readiness"
 import type { PrePublishChecklistItem } from "@/components/admin/page-editor/lib/types"
 
-/** No installed block declares a relation: use the existing descriptor-fixture seam. */
+/** No installed block declares a relation: give one to the test banner. The test file
+ *  registers the screen test blocks. */
 export function installPublishRelationFixture() {
-  const original = blockDefs["hero"]
-  const installed = installedBlockDefs["hero"]
+  const original = blockDefs[bannerType]
+  const installed = installedBlockDefs[bannerType]
   beforeEach(() => {
     const definition = { ...original, primary: group({
       ...original.primary.config.fields,
       related: relation({ pageTypes: ["page"] }),
     }) }
-    Reflect.set(blockDefs, "hero", definition)
-    Reflect.set(installedBlockDefs, "hero", definition)
+    Reflect.set(blockDefs, bannerType, definition)
+    Reflect.set(installedBlockDefs, bannerType, definition)
   })
   afterEach(() => {
-    Reflect.set(blockDefs, "hero", original)
-    Reflect.set(installedBlockDefs, "hero", installed)
+    Reflect.set(blockDefs, bannerType, original)
+    Reflect.set(installedBlockDefs, bannerType, installed)
   })
 }
 
 export const publishBlockerParityCases = (["en", "fr"] as const).flatMap((locale) =>
   ([
-    // The Hero eyebrow is optional (owner 2026-11-28); the Description is required.
+    // The eyebrow is optional; the description is required.
     { kind: "text", path: "primary.description", fieldName: "description" },
     { kind: "image", path: "primary.image", fieldName: "image", variant: "image" },
     { kind: "rich-text-image", path: "primary.body", fieldName: "body", variant: "image" },
@@ -39,8 +41,8 @@ export const publishBlockerParityCases = (["en", "fr"] as const).flatMap((locale
       : null,
     item: {
       code: "missing_required_block_field", severity: "blocker", message: "",
-      locales: [locale], field: `content.${locale}.blocks.${kind === "rich-text-image" ? "rich-text" : "hero"}.${path}`,
-      params: { blockType: kind === "rich-text-image" ? "rich-text" : "hero", blockId: kind === "rich-text-image" ? "rich-2" : "hero-2", fieldName, ...params },
+      locales: [locale], field: `content.${locale}.blocks.${kind === "rich-text-image" ? articleType : bannerType}.${path}`,
+      params: { blockType: kind === "rich-text-image" ? articleType : bannerType, blockId: kind === "rich-text-image" ? "rich-2" : "hero-2", fieldName, ...params },
     } satisfies PrePublishChecklistItem,
   }))
 )

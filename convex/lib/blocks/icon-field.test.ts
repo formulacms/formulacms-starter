@@ -25,17 +25,20 @@ import {
 } from "./validate"
 import { createSampleBlock } from "./sample"
 import { ICON_CARD_DEF, iconCardBlock } from "@/test-utils/icon-card-fixture"
+import { asFixtureProse, fixtureProseType } from "@/test-utils/fixture-blocks"
 import type { Block } from "./index"
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/convex/lib/blocks")>()
   const fixture = await import("@/test-utils/icon-card-fixture")
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const blocks = withFixtureBlocks(actual, { definitions: ALL_FIXTURE_BLOCK_DEFS })
   return {
-    ...actual,
+    ...blocks,
     readBlockDefinition: (type: string) =>
       type === fixture.ICON_CARD_TYPE
         ? fixture.ICON_CARD_DEF
-        : actual.readBlockDefinition(type),
+        : blocks.readBlockDefinition(type),
   }
 })
 
@@ -203,7 +206,7 @@ describe("write check (decided list 6; cases 1, 2, 5)", () => {
   })
 
   test("a rich-text violation is still refused by validateBlocksRichText, whatever the icons hold", async () => {
-    const body = createSampleBlock("rich-text")
+    const body = asFixtureProse(createSampleBlock(fixtureProseType))
     const bad = { ...body, primary: { ...body.primary, body: "<p>x</p>" } } as unknown as Block
     expect(() => validateBlocksRichText([bad, ...asBlocks(iconCardBlock({ title: "T", badge: "Mail" }))])).toThrow()
   })
@@ -291,10 +294,20 @@ describe("save mutations keep main's rich-text call and add the icon check (guar
     path.resolve(__dirname, "../../cms/publication.ts"),
     "utf8"
   )
+  // From the declaration to the next top-level one, exported or not.
+  const declaration = (opening: string) => {
+    const start = source.indexOf(opening)
+    expect(start, opening).toBeGreaterThanOrEqual(0)
+    const rest = source.slice(start)
+    const next = rest.search(/\n(?:export |async |function |const |let |class |type |interface )/)
+    return next < 0 ? rest : rest.slice(0, next)
+  }
   const handler = (name: string) => {
-    const start = source.indexOf(`export const ${name} = mutation(`)
-    const next = source.indexOf("\nexport const ", start + 1)
-    return source.slice(start, next < 0 ? undefined : next)
+    const body = declaration(`export const ${name} = mutation(`)
+    if (name !== "saveEditorDraft") return body
+    // Its body is the function it shares with the save of an accepted AI job.
+    expect(body).toContain("handler: (ctx, args) => writeEditorDraft(ctx, args),")
+    return declaration("async function writeEditorDraft(")
   }
 
   test.each(["saveLocaleDraft", "saveEditorDraft"])(

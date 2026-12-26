@@ -313,12 +313,18 @@ export function BlockButtons({
   items,
   ctx,
   className,
+  buttonClassName,
+  buttonStamp,
   onBrand = false,
   fieldPath,
 }: {
   items: ButtonField[] | undefined
   ctx: BlockRenderContext
   className?: string
+  /** Classes on every button; `className` stands on their group. */
+  buttonClassName?: string
+  /** The block editor's mark on every button. */
+  buttonStamp?: { "data-tweak-loc": string; "data-tweak-source"?: string }
   /** Descriptor list path supplied by the typed kit; absent for legacy callers. */
   fieldPath?: string
   /** Style buttons for an inverted `bg-brand` surface (see {@link ON_BRAND_VARIANT}). */
@@ -334,7 +340,8 @@ export function BlockButtons({
         const classes = cn(
           buttonVariants({ variant }),
           onBrand && ON_BRAND_VARIANT[variant],
-          "public-cta-focus"
+          "public-cta-focus",
+          buttonClassName
         )
         const icon = button.withIcon === true ? button.icon : undefined
         const label = <span>{button.label}</span>
@@ -358,10 +365,10 @@ export function BlockButtons({
             {button.iconPlacement === "right" && hiddenIcon}
           </>
         )
-        // eslint-disable-next-line jsx-a11y/anchor-is-valid -- Intentional HTML placeholder in the block editor, with no navigation or tab stop.
-        if (!linkAttrs) return <a key={key} className={classes}>{content}</a>
+        // Intentional HTML placeholder in the block editor, with no navigation or tab stop.
+        if (!linkAttrs) return <a key={key} {...buttonStamp} className={classes}>{content}</a>
         return (
-          <Link key={key} {...linkAttrs} className={classes}>
+          <Link key={key} {...linkAttrs} {...buttonStamp} className={classes}>
             {content}
           </Link>
         )

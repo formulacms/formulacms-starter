@@ -1,5 +1,10 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import { act, fireEvent, screen, waitFor, cleanup, within } from "@testing-library/react"
-import { afterEach, expect, test, vi } from "vitest"
+import { afterAll, afterEach, expect, test, vi } from "vitest"
 import { Toaster } from "sonner"
 import { toast } from "@/lib/toast"
 import { getFunctionName } from "convex/server"
@@ -29,8 +34,8 @@ vi.mock("convex/react", () => ({
     }
     return { canPublish: false, warnings: [], blockers: [{
       code: "missing_required_block_field", severity: "blocker", message: "raw", locales: [locale],
-      params: { blockId: "hero-1", blockType: "hero", fieldName: "image", variant: "image" },
-      field: `content.${locale}.blocks.hero.primary.image`,
+      params: { blockId: "hero-1", blockType: bannerType, fieldName: "image", variant: "image" },
+      field: `content.${locale}.blocks.screen-banner.primary.image`,
     }] }
   } }),
 }))
@@ -48,10 +53,13 @@ function Harness({ locale = "en" }: { locale?: "en" | "fr" }) {
     <Toaster theme="light" closeButton expand />
   </>
 }
+// Sonner removes a closed toast on a 200 ms timer. Let the last one end while this
+// file still has a window; after the teardown it throws "window is not defined".
+afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 250)))
 afterEach(() => { toast.dismiss(); cleanup(); vi.clearAllMocks(); mocks.delay = undefined; mocks.distinguishFrench = false; mocks.ready = false })
 test.each([
-  ["en", 'Can’t publish "About": Hero › Image: add an image.', "Go to field"],
-  ["fr", 'Impossible de publier « About » : Bannière › Image : ajoutez une image.', "Aller au champ"],
+  ["en", 'Can’t publish "About": Banner › Image: add an image.', "Go to field"],
+  ["fr", 'Impossible de publier « About » : Bandeau › Image : ajoutez une image.', "Aller au champ"],
 ] as const)("repeated row Publish replaces one toast with the full reason (%s)", async (locale, reason, action) => {
   const view = render(<Harness locale={locale} />, { locale })
   fireEvent.click(screen.getByRole("button", { name: "Publish row" }))

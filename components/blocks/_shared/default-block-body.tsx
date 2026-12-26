@@ -2,6 +2,7 @@ import {
   resolvePageOutline,
   pageHeadingModeFor,
 } from "@/lib/blocks/page-outline"
+import { storedPageHeading } from "@/convex/lib/contentTypes/pageHeading"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { PageHeadingHost } from "./page-heading-host"
 import { BlockList, blocksForOutline } from "@/components/blocks/block-list"
@@ -9,6 +10,7 @@ import type { BlockBodyRendererProps } from "@/components/content-types/types"
 
 /** Shared block-body renderer used by the starter's page adapters. */
 export function DefaultBlockBodyRenderer({
+  page,
   content,
   blocks,
   ctx,
@@ -17,6 +19,7 @@ export function DefaultBlockBodyRenderer({
   return (
     <div>
       <DefaultBlockBodyContent
+        page={page}
         content={content}
         blocks={blocks}
         ctx={ctx}
@@ -27,16 +30,20 @@ export function DefaultBlockBodyRenderer({
 }
 
 export function DefaultBlockBodyContent({
+  page,
   content,
   blocks,
   ctx,
   isHomePage,
-}: Pick<BlockBodyRendererProps, "content" | "blocks" | "ctx" | "isHomePage">) {
+}: Pick<
+  BlockBodyRendererProps,
+  "content" | "blocks" | "ctx" | "isHomePage"
+> & { page: Pick<BlockBodyRendererProps["page"], "pageType"> }) {
   const outline = resolvePageOutline({
     blocks: blocksForOutline(blocks, ctx),
-    pageHeading: "heading" in content ? content.heading : undefined,
+    pageHeading: storedPageHeading(content),
     locale: ctx.locale,
-    mode: pageHeadingModeFor("page"),
+    mode: pageHeadingModeFor(page.pageType),
   })
   return (
     <>

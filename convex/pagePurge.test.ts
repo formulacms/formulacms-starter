@@ -1,7 +1,7 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
-import { blockProfile } from "@/test-utils/block-profile"
+import { FIXTURE_PROSE_TYPE, asFixtureProse, fixtureAsBlock, fixtureProseType } from "@/test-utils/fixture-blocks"
 import migrationsTest from "@convex-dev/migrations/test"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
@@ -15,19 +15,24 @@ import {
 } from "./lib/publishing/pagePurge"
 import { checkPageAddress, readCurrentSnapshotProjection } from "./lib/publishing/snapshots"
 
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
+
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = {
   subject: "page-purge-owner",
   tokenIdentifier: "page-purge-owner",
 }
-const block = (id: string, text: string) => ({
+const block = (id: string, text: string) => fixtureAsBlock({
   id,
-  type: "rich-text" as const,
+  type: FIXTURE_PROSE_TYPE,
   enabled: true,
   primary: {
     // Owner 2026-12-06: publication fixtures fill every required content field.
 
-    heading: createSampleBlock("rich-text").primary.heading,
+    heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading,
     body: JSON.stringify({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text }] }],
@@ -339,7 +344,6 @@ describe("permanent page purge", () => {
   })
   test(
     "a two-language page published three times is removed from every owned table",
-    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const baseline = await counters(f)
@@ -464,7 +468,7 @@ describe("permanent page purge", () => {
       expect(
         await f.owner.query(
           api.cms.blockLibrary.getBlockPresentationUsageSummary,
-          { type: "rich-text", presentationIds: ["default"] }
+          { type: FIXTURE_PROSE_TYPE, presentationIds: ["default"] }
         )
       ).toMatchObject({ status: "ready" })
       const projection = await f.t.run((ctx) =>
@@ -496,7 +500,6 @@ describe("permanent page purge", () => {
 
   test(
     "two pages in one request drain one after the other and the counts match a recount",
-    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const a = await publishedPage(f, "first", 2)
@@ -1356,7 +1359,6 @@ describe("review round 1 fixes", () => {
 
   test(
     "withdrawal is refused once the purge starts",
-    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const pageId = await publishedPage(f, "withdrawn", 1)
@@ -1379,7 +1381,6 @@ describe("review round 1 fixes", () => {
 
   test(
     "snapshots and locale states stay while an intent is pending, and go once it completes",
-    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const pageId = await publishedPage(f, "held-published", 1)
@@ -1679,7 +1680,6 @@ describe("review round 1 fixes", () => {
 
   test(
     "closure guard: after a late withdrawal and a stalled-then-retried step, no row references the purged ids",
-    blockProfile(["rich-text"]),
     async () => {
       const f = await setup()
       const stored = await f.t.run(async (ctx) => {
@@ -1708,14 +1708,14 @@ describe("review round 1 fixes", () => {
             pageType: "page",
             localized: { title: "Guarded" },
             blocks: [
-              {
+              fixtureAsBlock({
                 id: "body",
-                type: "rich-text",
+                type: FIXTURE_PROSE_TYPE,
                 enabled: true,
                 primary: {
                   // Owner 2026-12-06: publication fixtures fill every required content field.
 
-                  heading: createSampleBlock("rich-text").primary.heading,
+                  heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading,
                   body: JSON.stringify({
                     type: "doc",
                     content: [
@@ -1723,7 +1723,7 @@ describe("review round 1 fixes", () => {
                     ],
                   }),
                 },
-              },
+              }),
             ],
           },
         },

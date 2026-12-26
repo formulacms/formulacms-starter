@@ -17,7 +17,7 @@ import {
 // with how the run was funded, is its record. The owner is authorized when
 // the step starts, so the audit is kept even if the session token expires
 // during a long run (`../local-ai-audit.ts`). Loaded lazily by
-// `ai-actions.ts`, only after the route check allowed the tool.
+// `ai-creator-run.ts`, only after the route check allowed the tool.
 
 export type BlockCreatorLocalToolRoute = Readonly<{
   engine: "claude" | "codex"
@@ -31,6 +31,7 @@ export type BlockCreatorStep = Readonly<{
   images: readonly EngineImage[]
   profile: "vision-spec" | "renderer-jsx"
   phase: "block-spec" | "renderer-jsx"
+  signal?: AbortSignal
 }>
 
 const AUDIT_ENGINES = { claude: "claude-cli", codex: "codex-cli" } as const

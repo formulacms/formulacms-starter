@@ -73,8 +73,8 @@ describe("resolved contract kit dispatch", () => {
     }
   )
   it.each([
-    doc,
-    JSON.stringify({
+    [doc, 2],
+    [JSON.stringify({
       type: "doc",
       content: [
         {
@@ -83,11 +83,11 @@ describe("resolved contract kit dispatch", () => {
           content: [{ type: "text", text: "Title", marks: [{ type: "bold" }] }],
         },
       ],
-    }),
-    '<p><a href="https://example.com"><strong>Title</strong></a></p>',
-  ])(
-    "renders a contract-only title with renderer-owned level and unchanged source",
-    (value) => {
+    }), 6],
+    ['<p><a href="https://example.com"><strong>Title</strong></a></p>', 2],
+  ] as const)(
+    "renders a contract-only title at its saved level, else its start level, and leaves the source unchanged",
+    (value, level) => {
       const block = { primary: { title: value } }
       const before = JSON.stringify(block)
       const fields = bindBlockFields(
@@ -104,9 +104,8 @@ describe("resolved contract kit dispatch", () => {
       )
       const host = document.createElement("div")
       host.innerHTML = html
-      expect(host.querySelectorAll("h2")).toHaveLength(1)
-      expect(host.querySelector("h2")?.textContent).toBe("Title")
-      expect(host.querySelector("h2 h1,h2 h2,h2 h6,h2 a")).toBeNull()
+      expect(host.querySelectorAll("h1,h2,h3,h4,h5,h6,a")).toHaveLength(1)
+      expect(host.querySelector(`h${level}`)?.textContent).toBe("Title")
       expect(JSON.stringify(block)).toBe(before)
     }
   )
@@ -156,7 +155,7 @@ describe("resolved contract kit dispatch", () => {
   })
 })
 
-it("resolves declared title parents and body floors on render-only fields", () => {
+it("prints a title at its saved level, else at the start level of its field, and a text heading at its own", () => {
   const descriptor = {
     primary: group({
       title: richText({ contract: "title" }),
@@ -164,39 +163,26 @@ it("resolves declared title parents and body floors on render-only fields", () =
         contract: "title",
         heading: { role: "itemTitle", parent: "primary.title" },
       }),
-      body: richText({
-        contract: "basic",
-        headingFloor: { parent: "primary.subtitle" },
-      }),
+      aside: richText({ contract: "title", heading: { role: "itemTitle", level: 4 } }),
+      body: richText({ contract: "basic" }),
     }),
   }
-  const body = JSON.stringify({
-    type: "doc",
-    content: [
-      {
-        type: "heading",
-        attrs: { level: 2 },
-        content: [{ type: "text", text: "Body" }],
-      },
-    ],
-  })
-  for (const [title, expected] of [
-    [doc, 3],
-    ["", 2],
-  ] as const) {
-    const fields = bindBlockFields(descriptor, {
-      primary: { title, subtitle: doc, body },
-    })
+  const heading = (level: number, text?: string) =>
+    JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level }, ...(text ? { content: [{ type: "text", text }] } : {}) }] })
+  const html = (title: string, subtitle: string, aside: string, body: string) => {
+    const fields = bindBlockFields(descriptor, { primary: { title, subtitle, aside, body } })
     const container = document.createElement("div")
     container.innerHTML = renderToStaticMarkup(
       <>
+        <RichText fields={fields} fieldPath="primary.title" />
         <RichText fields={fields} fieldPath="primary.subtitle" />
+        <RichText fields={fields} fieldPath="primary.aside" />
         <RichText fields={fields} fieldPath="primary.body" />
       </>
     )
-    expect(container.querySelector(`h${expected}`)?.textContent).toBe("Title")
-    expect(container.querySelector(`h${expected + 1}`)?.textContent).toBe(
-      "Body"
-    )
+    return [...container.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((node) => `${node.tagName} ${node.textContent}`)
   }
+  expect(html(doc, doc, doc, heading(2, "Body"))).toEqual(["H2 Title", "H3 Title", "H4 Title", "H2 Body"])
+  expect(html(heading(4, "Title"), heading(1, "Sub"), heading(5, "Aside"), heading(6, "Body"))).toEqual(["H4 Title", "H1 Sub", "H5 Aside", "H6 Body"])
+  expect(html(heading(4), "", heading(1), heading(5))).toEqual([])
 })

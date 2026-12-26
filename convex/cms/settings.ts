@@ -41,6 +41,7 @@ import {
 } from "../../lib/i18n/site-description"
 import { insertInitialSiteLanguageAuthority } from "./language"
 import { parseSiteAddress } from "../../lib/site-address"
+import { ABOUT_SITE_MAX, cutText } from "../../lib/site-facts"
 
 const FALLBACK_LOCALE = "en"
 
@@ -383,6 +384,7 @@ export const updateSettings = mutation({
     socialX: v.optional(v.string()),
     socialLinkedin: v.optional(v.string()),
     brandVoice: v.optional(v.string()),
+    aboutSite: v.optional(v.string()),
     timezone: v.optional(v.string()),
     dateFormat: v.optional(v.string()),
     defaultLocale: v.optional(v.string()),
@@ -403,6 +405,8 @@ export const updateSettings = mutation({
     if (args.timezone !== undefined && !isValidTimeZone(args.timezone)) {
       throw new ConvexError({ code: "TIME_ZONE_INVALID" })
     }
+    const siteName = args.siteName?.trim()
+    if (siteName === "") throw new ConvexError({ code: "SITE_NAME_REQUIRED" })
     const existing = await getSingleSettings(ctx)
     if (!existing) {
       throw new ConvexError("Site settings not initialized yet.")
@@ -448,7 +452,7 @@ export const updateSettings = mutation({
       args.siteUrl === undefined ? undefined : normalizeSiteUrl(args.siteUrl)
 
     await ctx.db.patch("siteSettings", existing._id, {
-      ...(args.siteName !== undefined && { siteName: args.siteName }),
+      ...(siteName !== undefined && { siteName }),
       ...(siteUrl !== undefined && { siteUrl }),
       ...descriptionFields,
       ...(args.contactEmail !== undefined && {
@@ -475,6 +479,9 @@ export const updateSettings = mutation({
         // paste can't bloat every AI prompt.
         brandVoice: args.brandVoice.trim().slice(0, 400),
       }),
+      ...(args.aboutSite !== undefined && {
+        aboutSite: cutText(args.aboutSite, ABOUT_SITE_MAX),
+      }),
       ...(args.timezone !== undefined && { timezone: args.timezone }),
       ...(args.dateFormat !== undefined && { dateFormat: args.dateFormat }),
       ...(args.defaultLocale !== undefined && { defaultLocale: nextDefault }),
@@ -490,9 +497,9 @@ export const updateSettings = mutation({
       nextDefault !== existing.defaultLocale ||
       nextEnabled.length !== existing.enabledLocales.length ||
       nextEnabled.some((locale, index) => locale !== existing.enabledLocales[index])
-    const publicChromeChanged = (
-      [
-        "siteName",
+    const publicChromeChanged =
+      (siteName !== undefined && siteName !== existing.siteName) ||
+      ([
         "contactEmail",
         "contactPhone",
         "contactAddress",
@@ -501,8 +508,9 @@ export const updateSettings = mutation({
         "socialX",
         "socialLinkedin",
         "timezone",
-      ] as const
-    ).some((field) => args[field] !== undefined && args[field] !== existing[field])
+      ] as const).some(
+        (field) => args[field] !== undefined && args[field] !== existing[field]
+      )
     const publicDescriptionChanged = Object.entries(descriptionEdits).some(
       ([locale, description]) =>
         (readSiteDescription(existing, locale) ?? "") !== description.trim()

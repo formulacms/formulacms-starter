@@ -1,3 +1,6 @@
+import { articleType, bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
@@ -11,7 +14,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import { vi } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
@@ -45,9 +49,9 @@ const itemTitle = (text: string) =>
     ],
   })
 function fixture() {
-  const block = { ...createSampleBlock("rich-text"), id: "hero" }
+  const block = { ...createSampleBlock(articleType), id: bannerType }
   const session: PreviewInlineSession = {
-    ...captureBlockOccurrence([block], "en", "hero")!,
+    ...captureBlockOccurrence([block], "en", bannerType)!,
     fieldPath: "primary.body",
     kind: "richText",
     draft: block.primary.body ?? pm(""),
@@ -65,7 +69,7 @@ describe("validated preview projection", () => {
       const block = { ...base.block, presentationIdV1 }
       const session = {
         ...base.session,
-        ...captureBlockOccurrence([block], "en", "hero")!,
+        ...captureBlockOccurrence([block], "en", bannerType)!,
         draft: pm("Edited with presentation"),
       }
       const commit = validatedPreviewCommit([block], "en", session)
@@ -90,7 +94,7 @@ describe("validated preview projection", () => {
       const block = { ...base.block, presentationIdV1 }
       const session = {
         ...base.session,
-        ...captureBlockOccurrence([block], "en", "hero")!,
+        ...captureBlockOccurrence([block], "en", bannerType)!,
         draft: pm("Rejected edit"),
       }
       expect(validatedPreviewCommit([block], "en", session)).toBeNull()
@@ -107,7 +111,7 @@ describe("validated preview projection", () => {
     } as unknown as typeof base.block
     const session = {
       ...base.session,
-      ...captureBlockOccurrence([block], "en", "hero")!,
+      ...captureBlockOccurrence([block], "en", bannerType)!,
       draft: pm("Rejected malformed content"),
     }
     expect(validatedPreviewCommit([block], "en", session)).toBeNull()
@@ -121,7 +125,7 @@ describe("validated preview projection", () => {
         ...session,
         draft: pm(text),
       })
-      if (projected.type !== "rich-text") throw new Error("fixture type")
+      if (projected.type !== articleType) throw new Error("fixture type")
       expect(
         renderToStaticMarkup(
           <RichTextSection
@@ -183,7 +187,7 @@ describe("validated preview projection", () => {
       expectedBlock: JSON.stringify(current),
       draft: pm("Inline buffer after rebase"),
     })
-    if (projected.type !== "rich-text")
+    if (projected.type !== articleType)
       throw new Error("Expected projected contact form block")
     expect(projected.primary.heading).toBe(pm("External form edit"))
     expect(projected.primary.body).toBe(pm("Inline buffer after rebase"))
@@ -389,7 +393,7 @@ describe("RF5 edited value and untouched sibling admission", () => {
       expect(commit?.value).toContain("Edited title")
       expect(commit?.expectedBlock).toBe(before)
       const [projected] = projectPreviewSession([block], "en", session)
-      if (projected.type !== "rich-text")
+      if (projected.type !== articleType)
         throw new Error("Expected the contact form")
       expect(projected.primary.body).toBe(description)
       const prepared = prepareBlockTitles([projected], "en")
@@ -426,4 +430,4 @@ describe("RF5 edited value and untouched sibling admission", () => {
   })
 })
 
-const RichTextSection = ({block, ctx}: {block: Extract<Block, {type: "rich-text"}>;ctx: BlockRenderContext}) => BLOCK_COMPONENTS["rich-text"](block, ctx)
+const RichTextSection = ({block, ctx}: {block: Extract<Block, {type: typeof articleType}>;ctx: BlockRenderContext}) => BLOCK_COMPONENTS[articleType](block, ctx)

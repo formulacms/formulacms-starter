@@ -16,9 +16,13 @@ import { ImportMarkdownDialog } from "./import-markdown-dialog"
 function Harness({
   onOpenChange,
   onImport,
+  nameKind = "heading",
+  initialName = "",
 }: {
   onOpenChange: (open: boolean) => void
   onImport: (data: { title: string; body: string }) => void | Promise<void>
+  nameKind?: "name" | "heading"
+  initialName?: string
 }) {
   const [open, setOpen] = useState(false)
   const returnFocusRef = useRef<HTMLButtonElement>(null)
@@ -28,6 +32,9 @@ function Harness({
       <button>Background control</button>
       <ImportMarkdownDialog
         returnFocusRef={returnFocusRef}
+        nameKind={nameKind}
+        initialName={initialName}
+        defaultName="Page importée"
         open={open}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen)
@@ -39,10 +46,10 @@ function Harness({
   )
 }
 
-function openDialog() {
+function openDialog(props: { nameKind?: "name" | "heading"; initialName?: string } = {}) {
   const onOpenChange = vi.fn()
   const onImport = vi.fn()
-  render(<Harness onOpenChange={onOpenChange} onImport={onImport} />)
+  render(<Harness onOpenChange={onOpenChange} onImport={onImport} {...props} />)
   const trigger = screen.getByRole("button", { name: "Import .md" })
   trigger.focus()
   fireEvent.click(trigger)
@@ -129,7 +136,7 @@ describe("ImportMarkdownDialog", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: "Import as draft" }))
 
-    expect(mocks.markdownToPmJson).toHaveBeenCalledWith(markdown, "Imported page")
+    expect(mocks.markdownToPmJson).toHaveBeenCalledWith(markdown, "Page importée", false)
     expect(onImport).toHaveBeenCalledWith({
       title: "Pasted page",
       heading: '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Pasted page"}]}]}',
@@ -147,7 +154,8 @@ describe("ImportMarkdownDialog", () => {
 
     expect(mocks.markdownToPmJson).toHaveBeenCalledWith(
       markdown,
-      "Imported page"
+      "Page importée",
+      false
     )
     expect(onImport).toHaveBeenCalledWith({
       title: "Pasted page",
@@ -214,4 +222,45 @@ test("a Markdown file shows its extracted Heading instead of its filename", asyn
   openDialog()
   fireEvent.change(screen.getByLabelText("Import Markdown file"), { target: { files: [new File(["# Actual heading"], "different-file-name.md")] } })
   await waitFor(() => expect(screen.getByLabelText(/Heading/)).toHaveValue("Actual heading"))
+})
+
+describe("the first # line with the real converter", () => {
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import("@/lib/import/markdown-to-pmjson")>("@/lib/import/markdown-to-pmjson")
+    mocks.markdownToPmJson.mockReset().mockImplementation(actual.markdownToPmJson)
+  })
+  const paste = (value: string) =>
+    fireEvent.change(screen.getByLabelText("Or paste Markdown"), { target: { value } })
+  const blocksOf = (body: string) =>
+    (JSON.parse(body).content as { type: string; attrs?: { level?: number }; content?: { text: string }[] }[])
+      .map((node) => [node.type, node.attrs?.level, node.content?.[0]?.text])
+  const imported = async (onImport: ReturnType<typeof vi.fn>) => {
+    fireEvent.click(screen.getByRole("button", { name: "Import as draft" }))
+    await waitFor(() => expect(onImport).toHaveBeenCalled())
+    return onImport.mock.lastCall![0] as { title: string; body: string }
+  }
+  const line = ["heading", 1, "Our service"]
+  const text = ["paragraph", undefined, "We bake."]
+
+  test.each([
+    ["a page keeps the line as H1 and takes its words as the name", "name", "", "# Our service\n\nWe bake.", "Our service", [line, text]],
+    ["a name typed before the dialog stays", "name", "Services", "# Our service\n\nWe bake.", "Services", [line, text]],
+    ["a page without the line gets the default name of its language", "name", "", "We bake.", "Page importée", [text]],
+    ["a type with a Heading loses the line", "heading", "", "# Our service\n\nWe bake.", "Our service", [text]],
+  ] as const)("%s", async (_what, nameKind, initialName, markdown, title, body) => {
+    const { onImport } = openDialog({ nameKind, initialName })
+    paste(markdown)
+    const result = await imported(onImport)
+    expect(result.title).toBe(title)
+    expect(blocksOf(result.body)).toEqual(body)
+  })
+
+  test("a name typed in the dialog stays when the Markdown changes", async () => {
+    const { onImport } = openDialog({ nameKind: "name" })
+    paste("# Our service")
+    fireEvent.change(screen.getByLabelText(/Page name/), { target: { value: "Services" } })
+    paste("# Another line")
+    expect(screen.getByLabelText(/Page name/)).toHaveValue("Services")
+    expect((await imported(onImport)).title).toBe("Services")
+  })
 })

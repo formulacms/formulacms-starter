@@ -26,7 +26,6 @@ describe("block type names", () => {
         `convex/lib/blocks/${camel}.ts`, `convex/lib/blocks/${camel}.test.ts`,
         `components/blocks/${type}.tsx`, `components/blocks/${type}.custom.css`,
         `components/blocks/${type}.test.tsx`,
-        ...(type === "contact-form" ? ["lib/forms/contact-presentation.tsx", "lib/forms/contact-presentation.test.tsx"] : []),
       ])
     }
   })

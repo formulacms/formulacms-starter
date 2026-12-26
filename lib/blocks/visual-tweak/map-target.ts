@@ -81,7 +81,26 @@ export const SPACING_AXES = [
 // Keep the legacy spacing patcher restricted to SPACING_AXES.
 export const CORNER_AXES = ["rounded-tl", "rounded-tr", "rounded-bl", "rounded-br"] as const
 export type CornerAxis = (typeof CORNER_AXES)[number]
-export type StyleAxis = SpacingAxis | CornerAxis
+/** The site's own corner (`rounded-lg`) on all four corners: a name, not a number. */
+export const SITE_CORNER = "rounded" as const
+/** Font size (px) and line height (a number without a unit) of one text. */
+export const TEXT_AXES = ["text", "leading"] as const
+export type TextAxis = (typeof TEXT_AXES)[number]
+/** The colours of a tag, each with its class of dark mode, in the order that
+ *  Tailwind ranks them. A colour has no screen size: it is kept under "desktop". */
+export const COLOUR_PREFIX = {
+  color: "text",
+  "background-color": "bg",
+  "border-color": "border",
+  "hover:background-color": "hover:bg",
+  "dark:color": "dark:text",
+  "dark:background-color": "dark:bg",
+  "dark:border-color": "dark:border",
+  "dark:hover:background-color": "dark:hover:bg",
+} as const
+export type ColourAxis = keyof typeof COLOUR_PREFIX
+export const COLOUR_AXES = Object.keys(COLOUR_PREFIX) as ColourAxis[]
+export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | TextAxis | ColourAxis
 
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 

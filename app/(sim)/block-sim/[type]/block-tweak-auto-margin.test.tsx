@@ -110,6 +110,18 @@ beforeEach(() => {
   })
 })
 
+test("B880: a typed 'abc' over an auto margin puts auto back and saves nothing", () => {
+  render(tree(make(ELEMENTS["Hero card"], 40), "desktop"))
+  expect(field("margin left").value).toBe("auto")
+  const input = type("margin left", "abc")
+  act(() => input.blur())
+  expect(field("margin left").value).toBe("auto")
+  expect(count()).toHaveTextContent("0")
+  expect(save()).toBeDisabled()
+  press(save())
+  expect(mocks.applySpacingBatchAction).not.toHaveBeenCalled()
+})
+
 describe("a number typed over an auto margin is saved", () => {
   const cases = Object.entries(ELEMENTS).flatMap(([name, tokens]) =>
     (["desktop", "tablet", "mobile"] as const).map((view) => ({ name, tokens, view }))

@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useServerInsertedHTML } from "next/navigation"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
 
 function ThemeProvider({
@@ -8,14 +9,25 @@ function ThemeProvider({
   disableHotkey = false,
   ...props
 }: React.ComponentProps<typeof NextThemesProvider> & { disableHotkey?: boolean }) {
+  const options = {
+    attribute: "class",
+    defaultTheme: "system",
+    enableSystem: true,
+    disableTransitionOnChange: true,
+    ...props,
+  } as const
+  // next-themes prints its script where the provider stands, in <body>. Once
+  // <body> exists the browser may paint while it waits for that script: one
+  // white frame. The same script in <head> runs before anything can be painted.
+  const inHead = React.useRef(false)
+  useServerInsertedHTML(() => {
+    if (inHead.current) return null
+    inHead.current = true
+    return <NextThemesProvider {...options} />
+  })
+
   return (
-    <NextThemesProvider
-      attribute="class"
-      defaultTheme="system"
-      enableSystem
-      disableTransitionOnChange
-      {...props}
-    >
+    <NextThemesProvider {...options}>
       {!disableHotkey && <ThemeHotkey />}
       {children}
     </NextThemesProvider>

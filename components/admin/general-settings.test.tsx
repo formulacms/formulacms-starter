@@ -250,7 +250,7 @@ describe("General settings: site description per language", () => {
     )
   })
 
-  test("saves every enabled language's text and copies the default text on request", async () => {
+  test("saves only the changed language's text and copies the default text on request", async () => {
     mocks.settings = settingsDoc({
       enabledLocales: ["en", "fr"],
       siteDescriptions: { en: "Hello" },
@@ -266,13 +266,9 @@ describe("General settings: site description per language", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
-    expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
-      siteName: "My site",
-      siteDescriptions: { en: "Hello", fr: "Bonjour" },
-    })
-    expect(mocks.updateSettings.mock.calls[0]![0]).not.toHaveProperty(
-      "siteDescription"
-    )
+    expect(mocks.updateSettings.mock.calls).toEqual([
+      [{ siteDescriptions: { fr: "Bonjour" } }],
+    ])
   })
 })
 
@@ -284,7 +280,7 @@ describe("General settings: Brand voice", () => {
     expect(screen.getByLabelText("Brand voice")).toHaveValue("Warm and direct.")
   })
 
-  test("hides the Brand voice field while AI is off and saves the stored voice", async () => {
+  test("hides the Brand voice field while AI is off and does not send it", async () => {
     mocks.aiGate = "off"
     mocks.settings = settingsDoc({ brandVoice: "Warm and direct." })
     renderGeneral()
@@ -294,10 +290,138 @@ describe("General settings: Brand voice", () => {
     })
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
-    expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
-      siteName: "Renamed site",
-      brandVoice: "Warm and direct.",
+    expect(mocks.updateSettings.mock.calls).toEqual([
+      [{ siteName: "Renamed site" }],
+    ])
+  })
+})
+
+describe("General settings: About your site", () => {
+  const words = {
+    en: { heading: "What AI knows about your site", label: "About your site", help: en.settings.general.aboutSite.description, voice: en.settings.general.brandVoice.description },
+    fr: { heading: "Ce que l’IA sait de votre site", label: "À propos de votre site", help: fr.settings.general.aboutSite.description, voice: fr.settings.general.brandVoice.description },
+  } as const
+
+  test.each(["en", "fr"] as const)("%s: the owner writes about the site above the brand voice and saves it", async (locale) => {
+    const copy = words[locale]
+    mocks.aiGate = "on"
+    mocks.settings = settingsDoc({ aboutSite: "Piano lessons." })
+    renderGeneral(locale)
+    const card = screen.getByRole("heading", { level: 2, name: copy.heading }).closest("section")!
+    const field = within(card).getByLabelText(copy.label)
+    expect(field).toHaveValue("Piano lessons.")
+    expect(field).toHaveAccessibleDescription(copy.help)
+    expect(field).toHaveAttribute("maxlength", "2000")
+    expect(within(card).getByText("14/2000")).toBeInTheDocument()
+    // The sentence about tone stands below Brand voice, no more below the heading.
+    const voice = within(card).getByRole("textbox", { name: (locale === "fr" ? fr : en).settings.general.brandVoice.label })
+    expect(field.compareDocumentPosition(voice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(voice.nextElementSibling).toHaveTextContent(copy.voice)
+
+    fireEvent.change(field, { target: { value: "Ten lessons cost 340 €." } })
+    fireEvent.click(screen.getByRole("button", { name: (locale === "fr" ? fr : en).settings.common.save }))
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
+    expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({ aboutSite: "Ten lessons cost 340 €." })
+  })
+
+  test("while AI is off the field is hidden and a save does not send it", async () => {
+    mocks.settings = settingsDoc({ aboutSite: "Piano lessons." })
+    renderGeneral()
+    expect(screen.queryByLabelText("About your site")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Site name"), { target: { value: "Renamed site" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
+    expect(mocks.updateSettings.mock.calls).toEqual([[{ siteName: "Renamed site" }]])
+  })
+
+  test("the address #aboutSite puts the cursor in the field, also when the settings load later", () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    window.location.hash = "#aboutSite"
+    try {
+      mocks.aiGate = "on"
+      mocks.settings = undefined
+      const view = renderGeneral()
+      mocks.settings = settingsDoc()
+      view.rerender(
+        <NextIntlClientProvider locale="en" messages={en}><GeneralSettings /></NextIntlClientProvider>
+      )
+      expect(screen.getByLabelText("About your site")).toHaveFocus()
+      expect(scroll).toHaveBeenCalledOnce()
+    } finally {
+      window.location.hash = ""
+    }
+  })
+})
+
+// Real case (2026-12-25): Settings stood open in two tabs. A save of the older
+// tab put the old texts back over what the other tab had saved.
+describe("General settings: a save sends only what was changed", () => {
+  const saveButton = () => screen.getByRole("button", { name: "Save" })
+  /** Another tab saves; the settings query of this one gets it. */
+  function storedNow(view: ReturnType<typeof renderGeneral>, stored: Record<string, unknown>) {
+    mocks.settings = settingsDoc(stored)
+    view.rerender(
+      <NextIntlClientProvider locale="en" messages={en}><GeneralSettings /></NextIntlClientProvider>
+    )
+  }
+
+  test("the phone changed here does not touch the texts that another tab saves meanwhile", async () => {
+    mocks.aiGate = "on"
+    mocks.settings = settingsDoc({ contactPhone: "555-0100", contactAddress: "1 First Street" })
+    const view = renderGeneral()
+    fireEvent.change(screen.getByLabelText("Phone"), { target: { value: "555-0199" } })
+    storedNow(view, { contactPhone: "555-0100", contactAddress: "22 Second Street", aboutSite: "We bake bread." })
+    expect(screen.getByLabelText("About your site")).toHaveValue("We bake bread.")
+    expect(screen.getByLabelText("Address")).toHaveValue("22 Second Street")
+    expect(screen.getByLabelText("Phone")).toHaveValue("555-0199")
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(mocks.updateSettings.mock.calls).toEqual([[{ contactPhone: "555-0199" }]]))
+  })
+
+  test("a description changed here does not touch the one that another tab saves in another language", async () => {
+    const languages = { enabledLocales: ["en", "fr"] }
+    mocks.settings = settingsDoc({ ...languages, siteDescriptions: { en: "Hello", fr: "Bonjour" } })
+    const view = renderGeneral()
+    fireEvent.change(screen.getByLabelText("Site description in English"), { target: { value: "Welcome" } })
+    storedNow(view, { ...languages, siteDescriptions: { en: "Hello", fr: "Bienvenue" } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(mocks.updateSettings.mock.calls).toEqual([[{ siteDescriptions: { en: "Welcome" } }]]))
+    openTab(screen.getAllByRole("tab")[1]!)
+    expect(screen.getByLabelText("Site description in Français")).toHaveValue("Bienvenue")
+  })
+
+  test("a change typed and undone leaves nothing to save, and later texts of another tab show", () => {
+    mocks.settings = settingsDoc({ contactPhone: "555-0100", siteDescriptions: { en: "Hello" } })
+    const view = renderGeneral()
+    for (const [label, typed, before] of [["Phone", "555-0199", "555-0100"], ["Site description", "Hello you", "Hello"]] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: typed } })
+      expect(saveButton()).toBeEnabled()
+      fireEvent.change(screen.getByLabelText(label), { target: { value: before } })
+      expect(saveButton()).toBeDisabled()
+    }
+    storedNow(view, { contactPhone: "555-0177", siteDescriptions: { en: "Welcome" } })
+    expect(screen.getByLabelText("Phone")).toHaveValue("555-0177")
+    expect(screen.getByLabelText("Site description")).toHaveValue("Welcome")
+  })
+
+  // The old text is a change to the one that is being saved.
+  test("the old text typed again while a save is running stays as the next change", async () => {
+    let answer!: (value: null) => void
+    mocks.updateSettings.mockReturnValueOnce(new Promise<null>((resolve) => { answer = resolve }))
+    mocks.settings = settingsDoc({ contactPhone: "555-0100" })
+    renderGeneral()
+    const phone = screen.getByLabelText("Phone")
+    fireEvent.change(phone, { target: { value: "555-0199" } })
+    fireEvent.click(saveButton())
+    fireEvent.change(phone, { target: { value: "555-0100" } })
+    await act(async () => {
+      mocks.settings = settingsDoc({ contactPhone: "555-0199" })
+      answer(null)
     })
+    expect(phone).toHaveValue("555-0100")
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenLastCalledWith({ contactPhone: "555-0100" }))
   })
 })
 
@@ -309,6 +433,8 @@ const SITE_URL_MESSAGE = {
 function generalLabels(locale: "en" | "fr") {
   const messages = locale === "fr" ? fr : en
   return {
+    siteName: messages.settings.general.identity.siteName,
+    facebook: messages.settings.general.social.facebook,
     siteUrl: messages.settings.general.identity.siteUrl,
     save: messages.settings.common.save,
   }
@@ -425,6 +551,326 @@ describe("General settings: Site address check", () => {
       expect(field).toHaveAccessibleDescription(
         expect.stringContaining(message)
       )
+    }
+  )
+})
+
+const SITE_NAME_MESSAGE = {
+  en: "Site name is required.",
+  fr: "Nom du site : ce champ est obligatoire.",
+} as const
+
+describe("General settings: Site name check (B905)", () => {
+  test.each([
+    ["en", "empty", ""],
+    ["en", "spaces only", "   "],
+    ["fr", "empty", ""],
+    ["fr", "spaces only", "   "],
+  ] as const)(
+    "B905 %s: a name that is %s is refused under the field and nothing saves until corrected",
+    async (locale, _case, typed) => {
+      mocks.settings = settingsDoc()
+      renderGeneral(locale)
+      const labels = generalLabels(locale)
+      const message = SITE_NAME_MESSAGE[locale]
+      const field = screen.getByLabelText(labels.siteName)
+      const facebook = screen.getByLabelText(labels.facebook)
+      fireEvent.change(facebook, {
+        target: { value: "https://facebook.com/workshop" },
+      })
+      fireEvent.change(field, { target: { value: typed } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      await act(async () => {})
+
+      expect(mocks.updateSettings).not.toHaveBeenCalled()
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(field.closest(".space-y-2")).toContainElement(
+        screen.getByText(message)
+      )
+      expect(field).toHaveAttribute("aria-invalid", "true")
+      expect(field).toHaveFocus()
+      expect(field).toHaveAccessibleDescription(message)
+      expect(facebook).toHaveValue("https://facebook.com/workshop")
+
+      fireEvent.change(field, { target: { value: "Bakery" } })
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
+      expect(field).not.toHaveAttribute("aria-invalid", "true")
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
+      expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
+        siteName: "Bakery",
+        socialFacebook: "https://facebook.com/workshop",
+      })
+    }
+  )
+
+  test("B905: a site whose stored name is already empty saves its new name with another change", async () => {
+    mocks.settings = settingsDoc({ siteName: "" })
+    renderGeneral()
+    const labels = generalLabels("en")
+    const field = screen.getByLabelText(labels.siteName)
+    fireEvent.change(screen.getByLabelText(labels.facebook), {
+      target: { value: "https://facebook.com/workshop" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: labels.save }))
+    await act(async () => {})
+    expect(mocks.updateSettings).not.toHaveBeenCalled()
+    expect(screen.getByText(SITE_NAME_MESSAGE.en)).toBeInTheDocument()
+    expect(field).toHaveFocus()
+
+    fireEvent.change(field, { target: { value: "Bakery" } })
+    fireEvent.click(screen.getByRole("button", { name: labels.save }))
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledOnce())
+    expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
+      siteName: "Bakery",
+      socialFacebook: "https://facebook.com/workshop",
+    })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledOnce())
+  })
+
+  test.each([
+    { edit: "the emptied Site name", label: "siteName", typed: "", message: true },
+    {
+      edit: "a space typed after the Site name",
+      label: "siteName",
+      typed: "Bakery ",
+      message: false,
+    },
+    {
+      edit: "another field",
+      label: "facebook",
+      typed: "https://facebook.com/workshop",
+      message: false,
+    },
+  ] as const)(
+    "B905: $edit, changed while a save is running, stays after the answer",
+    async ({ label, typed, message }) => {
+      let answer!: (value: null) => void
+      mocks.updateSettings.mockReturnValue(
+        new Promise<null>((resolve) => {
+          answer = resolve
+        })
+      )
+      mocks.settings = settingsDoc()
+      renderGeneral()
+      const labels = generalLabels("en")
+      const name = screen.getByLabelText(labels.siteName)
+      fireEvent.change(name, { target: { value: "Bakery" } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      expect(mocks.updateSettings).toHaveBeenCalledOnce()
+
+      const edited = screen.getByLabelText(labels[label])
+      fireEvent.change(edited, { target: { value: typed } })
+      await act(async () => {
+        mocks.settings = settingsDoc({ siteName: "Bakery" })
+        answer(null)
+      })
+
+      expect(toast.success).toHaveBeenCalledOnce()
+      expect(edited).toHaveValue(typed)
+      expect(name).toHaveValue(label === "siteName" ? typed : "Bakery")
+      expect(screen.queryAllByText(SITE_NAME_MESSAGE.en)).toHaveLength(
+        message ? 1 : 0
+      )
+      expect(screen.getByText(en.editor.page.unsavedChanges)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: labels.save })).toBeEnabled()
+    }
+  )
+
+  /** A save whose answer the test holds back, as a slow connection does. */
+  function holdBackSave() {
+    let resolve!: (value: null) => void
+    let reject!: (error: unknown) => void
+    mocks.updateSettings.mockReturnValue(
+      new Promise<null>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+    )
+    return {
+      answer: () => resolve(null),
+      fail: (error: unknown) => reject(error),
+    }
+  }
+
+  /** No "Unsaved changes", Save disabled, and a click on Save sends nothing. */
+  function expectNothingLeftToSave() {
+    expect(
+      screen.queryByText(en.editor.page.unsavedChanges)
+    ).not.toBeInTheDocument()
+    const save = screen.getByRole("button", { name: en.settings.common.save })
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(mocks.updateSettings).toHaveBeenCalledOnce()
+  }
+
+  test.each([
+    { name: "a new Site name", stored: "My site", typed: "Bakery" },
+    {
+      name: "a Site name that differs only by outer spaces",
+      stored: "Bakery",
+      typed: "  Bakery  ",
+    },
+  ])(
+    "B905: $name, saved with nothing more typed, leaves nothing unsaved and shows the stored name",
+    async ({ stored, typed }) => {
+      const save = holdBackSave()
+      mocks.settings = settingsDoc({ siteName: stored })
+      renderGeneral()
+      const labels = generalLabels("en")
+      const name = screen.getByLabelText(labels.siteName)
+      fireEvent.change(name, { target: { value: typed } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      expect(mocks.updateSettings.mock.calls[0]![0]).toMatchObject({
+        siteName: typed,
+      })
+
+      await act(async () => {
+        // The server stores the name without outer spaces.
+        mocks.settings = settingsDoc({ siteName: "Bakery" })
+        save.answer()
+      })
+
+      expect(toast.success).toHaveBeenCalledOnce()
+      expect(name).toHaveValue("Bakery")
+      expectNothingLeftToSave()
+    }
+  )
+
+  test.each([
+    {
+      edit: "a letter typed in the Site name and deleted",
+      sent: "Bakery",
+      during: ["Bakerys", "Bakery"],
+    },
+    {
+      edit: "the Site name emptied and typed again",
+      sent: "Bakery",
+      during: ["", "Bakery"],
+    },
+  ])(
+    "B905: $edit while a save is running leaves nothing unsaved after the answer",
+    async ({ sent, during }) => {
+      const save = holdBackSave()
+      mocks.settings = settingsDoc()
+      renderGeneral()
+      const labels = generalLabels("en")
+      const name = screen.getByLabelText(labels.siteName)
+      fireEvent.change(name, { target: { value: sent } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      expect(mocks.updateSettings).toHaveBeenCalledOnce()
+
+      for (const typed of during) {
+        fireEvent.change(name, { target: { value: typed } })
+      }
+      await act(async () => {
+        mocks.settings = settingsDoc({ siteName: "Bakery" })
+        save.answer()
+      })
+
+      expect(toast.success).toHaveBeenCalledOnce()
+      expect(name).toHaveValue("Bakery")
+      expect(screen.queryByText(SITE_NAME_MESSAGE.en)).not.toBeInTheDocument()
+      expectNothingLeftToSave()
+    }
+  )
+
+  test.each([
+    {
+      edit: "typed and undone",
+      during: ["Bonjour à tous", "Bonjour"],
+      kept: false,
+    },
+    { edit: "changed", during: ["Bonjour à tous"], kept: true },
+  ])(
+    "B905: a localized description $edit while a save is running is kept only if it still differs",
+    async ({ during, kept }) => {
+      const save = holdBackSave()
+      mocks.settings = settingsDoc({
+        enabledLocales: ["en", "fr"],
+        siteDescriptions: { en: "Hello" },
+      })
+      renderGeneral()
+      openTab(screen.getAllByRole("tab")[1]!)
+      const french = screen.getByLabelText("Site description in Français")
+      fireEvent.change(french, { target: { value: "Bonjour" } })
+      fireEvent.click(screen.getByRole("button", { name: "Save" }))
+      expect(mocks.updateSettings.mock.calls[0]![0]).toEqual({
+        siteDescriptions: { fr: "Bonjour" },
+      })
+
+      for (const typed of during) {
+        fireEvent.change(french, { target: { value: typed } })
+      }
+      await act(async () => {
+        mocks.settings = settingsDoc({
+          enabledLocales: ["en", "fr"],
+          siteDescriptions: { en: "Hello", fr: "Bonjour" },
+        })
+        save.answer()
+      })
+
+      expect(toast.success).toHaveBeenCalledOnce()
+      expect(french).toHaveValue(during.at(-1))
+      if (kept) {
+        expect(
+          screen.getByText(en.editor.page.unsavedChanges)
+        ).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
+      } else expectNothingLeftToSave()
+    }
+  )
+
+  test.each([
+    { outcome: "fails", error: new Error("The connection dropped.") },
+    {
+      outcome: "is refused by the server",
+      error: new ConvexError({ code: "SITE_NAME_REQUIRED" }),
+    },
+  ])(
+    "B905: a save that $outcome keeps the draft, also after a change typed and undone",
+    async ({ error }) => {
+      const save = holdBackSave()
+      mocks.settings = settingsDoc()
+      renderGeneral()
+      const labels = generalLabels("en")
+      const name = screen.getByLabelText(labels.siteName)
+      fireEvent.change(name, { target: { value: "Bakery" } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+      expect(mocks.updateSettings).toHaveBeenCalledOnce()
+
+      fireEvent.change(name, { target: { value: "Bakerys" } })
+      fireEvent.change(name, { target: { value: "Bakery" } })
+      await act(async () => {
+        save.fail(error)
+      })
+
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(name).toHaveValue("Bakery")
+      expect(screen.getByText(en.editor.page.unsavedChanges)).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: labels.save })).toBeEnabled()
+    }
+  )
+
+  test.each(["en", "fr"] as const)(
+    "B905 %s: a server refusal of the Site name shows the same field message",
+    async (locale) => {
+      mocks.settings = settingsDoc()
+      mocks.updateSettings.mockRejectedValue(
+        new ConvexError({ code: "SITE_NAME_REQUIRED" })
+      )
+      renderGeneral(locale)
+      const labels = generalLabels(locale)
+      const field = screen.getByLabelText(labels.siteName)
+      fireEvent.change(field, { target: { value: "Bakery" } })
+      fireEvent.click(screen.getByRole("button", { name: labels.save }))
+
+      const error = await screen.findByText(SITE_NAME_MESSAGE[locale])
+      expect(field.closest(".space-y-2")).toContainElement(error)
+      expect(field).toHaveFocus()
+      expect(field).toHaveValue("Bakery")
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(toast.error).not.toHaveBeenCalled()
     }
   )
 })

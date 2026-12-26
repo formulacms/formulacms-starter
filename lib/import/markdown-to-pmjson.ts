@@ -19,14 +19,16 @@ export type MarkdownImportResult = {
 /**
  * Parse a Markdown string into a page title + full-profile PM-JSON body string.
  *
- * The first H1 (`# …`) is extracted as the page title and removed from the
- * body. Everything else becomes a single `rich-text` block value via
+ * The first H1 (`# …`) gives the page title and is removed from the body,
+ * unless `keepHeading`: a `page` prints no Heading of its own, so its line
+ * stays. Everything else becomes a single `rich-text` block value via
  * TipTap's `generateJSON` + the `full` profile extension set — so the output
  * is guaranteed to match the allowlist that `validateDoc` enforces on save.
  */
 export function markdownToPmJson(
   markdown: string,
-  fallbackTitle = ""
+  fallbackTitle = "",
+  keepHeading = false
 ): MarkdownImportResult {
   const pmDoc = generateRichTextDocument(
     marked.parse(markdown.trim()) as string,
@@ -37,7 +39,8 @@ export function markdownToPmJson(
     pmDoc.content?.findIndex(
       (node) => node.type === "heading" && node.attrs?.level === 1
     ) ?? -1
-  const node = index >= 0 ? pmDoc.content?.splice(index, 1)[0] : undefined
+  const node = index >= 0 ? pmDoc.content?.[index] : undefined
+  if (node && !keepHeading) pmDoc.content?.splice(index, 1)
   // A heading-only document leaves no body; restore the editor's canonical
   // empty paragraph so strict validation (at least one block) still passes.
   if (!pmDoc.content?.length) pmDoc.content = [{ type: "paragraph" }]

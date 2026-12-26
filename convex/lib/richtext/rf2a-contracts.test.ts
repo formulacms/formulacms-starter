@@ -240,29 +240,11 @@ const invalidExamples: Array<[FieldContract, unknown]> = (
           : contract === "inline"
             ? heading
             : contract === "basic"
-              ? { ...heading, attrs: { level: 4 } }
+              ? { ...heading, attrs: { level: 7 } }
               : { type: "text", text: "x" },
       ],
     },
     { type: "doc", content: [{ ...heading, attrs: { level: "2" } }] },
-    // ADR-0055 amendment: a title is one line, so a break under it is invalid.
-    ...(contract === "title"
-      ? [
-          {
-            type: "doc",
-            content: [
-              {
-                ...heading,
-                content: [
-                  { type: "text", text: "x" },
-                  { type: "hardBreak" },
-                  { type: "text", text: "y" },
-                ],
-              },
-            ],
-          },
-        ]
-      : []),
     {
       type: "doc",
       content: [
@@ -428,7 +410,7 @@ function independentSemantics(contract: FieldContract, doc: unknown): boolean {
       if (
         typeof level !== "number" ||
         !Number.isInteger(level) ||
-        (contract === "basic" ? level < 1 || level > 3 : level < 1 || level > 6)
+        level < 1 || level > 6
       )
         return false
     }
@@ -529,7 +511,6 @@ describe("RF2a contract oracle and legacy reader", () => {
       resolveFieldContract({
         contract: "title",
         heading: { role: "itemTitle", parent: "items.title" },
-        headingFloor: { parent: "items" },
       }).headingDefaultLevel
     ).toBe(3)
   })

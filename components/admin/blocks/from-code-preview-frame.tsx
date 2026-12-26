@@ -16,9 +16,10 @@ const views = {
   mobile: { width: PHONE_WIDTH, Icon: Smartphone },
 } as const
 
-export function FromCodePreviewFrame({ nonce, theme }: {
+export function FromCodePreviewFrame({ nonce, theme, onLoad }: {
   nonce: string
   theme: "light" | "dark"
+  onLoad?: () => void
 }) {
   const t = useTranslations("blocks.create.codePreview")
   const [view, setView] = useState<keyof typeof views>("desktop")
@@ -66,8 +67,11 @@ export function FromCodePreviewFrame({ nonce, theme }: {
           style={{ width: width * scale, height: INITIAL_BLOCK_PREVIEW_HEIGHT * scale }}
         >
           <iframe
+            // A new block gets a new iframe: a late load of the one before never counts for it.
+            key={nonce}
+            onLoad={onLoad}
             title={t("preview")}
-            src={`/block-sim/from-code/${encodeURIComponent(nonce)}?theme=${theme}`}
+            src={`/block-sim/from-code/${encodeURIComponent(nonce)}?bare=1&theme=${theme}`}
             width={width}
             height={INITIAL_BLOCK_PREVIEW_HEIGHT}
             className="block origin-top-left border-0"

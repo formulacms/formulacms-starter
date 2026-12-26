@@ -5,7 +5,6 @@ import type { HeroBlock } from "@/convex/lib/blocks/hero"
 import { heroDef } from "@/convex/lib/blocks/hero"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
-  PageHeading,
   bindBlockFields,
   Buttons,
   KitImage,
@@ -23,7 +22,7 @@ export function Hero({
 }) {
   const { primary } = block
   const fields = bindBlockFields(heroDef, block)
-  const hasTitle = isOutlineFieldVisible(ctx.outline?.pageHeading)
+  const hasTitle = isOutlineFieldVisible(primary.heading)
   const headingId = `${block.id}-heading`
   const eyebrowLink = blockLinkAttrs(primary.eyebrowLink, ctx)
   const hasEyebrow = !fields.isEmpty("primary.eyebrow")
@@ -48,8 +47,7 @@ export function Hero({
 
   const content = (
     <section
-      aria-label={ctx.regionLabel}
-      aria-labelledby={hasTitle && !ctx.regionLabel ? headingId : undefined}
+      aria-labelledby={hasTitle ? headingId : undefined}
       className="@container bg-background"
     >
       <div className="relative mx-auto max-w-content overflow-hidden rounded-2xl border bg-surface @min-[60.0625rem]:flex @min-[60.0625rem]:min-h-180 @min-[60.0625rem]:items-center">
@@ -73,9 +71,11 @@ export function Hero({
               ))}
 
             {hasTitle && (
-              <PageHeading
+              <RichText
+                fields={fields}
+                fieldPath="primary.heading"
                 id={headingId}
-                className="mt-6 w-full max-w-sm min-w-0 font-public-heading text-display min-[25rem]:[font-size:min(var(--text-display),11.25cqi)] font-semibold tracking-tight [overflow-wrap:anywhere] text-on-surface first:mt-0"
+                className="mt-6 w-full max-w-sm min-w-0 font-public-heading text-display min-[25rem]:[font-size:min(var(--text-display),11.25cqi)] font-semibold tracking-tight text-on-surface first:mt-0"
                 ctx={ctx}
               />
             )}

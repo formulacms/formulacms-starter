@@ -66,7 +66,9 @@ Hand-author the type as reviewable code:
 
 1. Add a descriptor file under `convex/lib/contentTypes/`. Use the shipped
    `page` descriptor as the model. Every descriptor needs a
-   non-optional localized `title` text field. A routable type also enables
+   non-optional localized `title` text field. For `page`, that title is the
+   page name: it stands in lists, menus and the browser tab, and is never
+   printed on the page. Another routable type can have a Heading: it enables
    `pageHeading` and spreads `pageHeadingFields` from
    `convex/lib/contentTypes/perLanguageFields.ts` into its localized fields.
    Derive its validator from those fields; never declare `heading` again.
@@ -166,9 +168,12 @@ specialized queries or indexes, a specialized renderer, deletion rules,
 migrations, seed content, and focused lifecycle tests. A routable pure-form
 type (`blockBody: false` with `routing`) needs a custom public renderer.
 
-The page owns its Heading and Title in each language. Heading is the one
-visible h1 and supports emphasis. Title (`metaTitle`) is the optional browser
-tab and search title; an empty Title uses “Heading | Site name”. `metaTitle`
+A type with `pageHeading` has a Heading and a Title in each language. The page
+renderer prints the Heading as an h1; it supports emphasis. The shipped `page`
+type has no Heading: its h1 is the block title or text heading that the site
+owner sets to H1. Title (`metaTitle`) is the optional browser
+tab and search title; an empty Title uses “Heading | Site name”,
+or “Page name | Site name” for `page`. `metaTitle`
 is currently declared by each type, rather than in `pageHeadingFields`; the
 factory supplies it by default for new routable types.
 
@@ -229,8 +234,9 @@ then takes the app root and the local app and backend URLs. Review model or rend
 exact reviewed revision. `review-create` and `create` use a developer-authored
 specification and the current catalog revision. Writes check owner access,
 retained content compatibility, current source and installed gates, with
-rollback on failure. Archive/reactivate, deletion and cleanup retry use the
-same interface. Inspect the result before another command.
+rollback on failure. Archive/reactivate and deletion use the same interface.
+An archive is a change of the blocks manifest: commit it, and the live site gets
+it with the code. Inspect the result before another command.
 
 The editor retains manual model editing, styling controls, source-image
 comparison and snapshot capture. In-admin candidate creation, AI proposals and
@@ -279,10 +285,10 @@ block and the field. GitHub CI runs this check on every pull request. To run
 it locally, start `pnpm dev`, then run `pnpm check:blocks:render` in a second
 terminal.
 
-Blocks never own the page h1. A block flagged “opens the page”
-(`opensPage: true`) shows the page-owned Heading through `PageHeading` and
-has no title field of its own. A page may have one opener, and it must be
-first. Without an opener, the page shows its Heading above the blocks.
+Every block has its own title field, and the site owner chooses its level, H1
+to H6. A title field can name its start level: the Hero starts at H1. A block
+renderer never uses `PageHeading`: only the page renderer of a content type
+with a Heading prints it.
 
 The same marker lets the owner edit the field in the page preview. A title,
 an inline or basic rich-text field and a one-line `text()` field open in

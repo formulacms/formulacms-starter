@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
 import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtures"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
@@ -172,10 +173,7 @@ describe("Page creator block menu", () => {
     })
     expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES)
     const archived = INSTALLED_BLOCK_TYPES[0]!
-    await t.run((ctx) => ctx.db.insert("siteSettings", {
-      siteName: "Site", siteUrl: "", defaultLocale: "en", enabledLocales: ["en"], updatedAt: 1,
-      archivedBlockTypes: [archived],
-    }))
+    archiveBlockTypes(archived)
     expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== archived))
     await t.run(async (ctx) => {
       const state = (await ctx.db.query("cmsModuleState").first())!

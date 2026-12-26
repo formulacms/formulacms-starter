@@ -42,8 +42,10 @@ import {
  *    resolves it to the page's current localized href before `generateHTML`.
  *  - `noFollow`/`sponsored`/`ugc` are composed into `rel` by the same
  *    pre-processor — they never render as bare HTML attributes here.
- * Empty `HTMLAttributes` neutralizes the upstream default
- * `rel="noopener noreferrer nofollow"` so the pre-processor owns rel.
+ * The null `target` and `rel` remove the upstream defaults (`_blank` and
+ * `noopener noreferrer nofollow`): a link opens in the same tab unless the site
+ * owner chose a new one, and the pre-processor owns rel. Empty `HTMLAttributes`
+ * keep the defaults (ueberdosis/tiptap#1287).
  */
 const ConfiguredLink = Link.extend({
   addAttributes() {
@@ -78,7 +80,7 @@ const ConfiguredLink = Link.extend({
       },
     }
   },
-}).configure({ openOnClick: false, HTMLAttributes: {} })
+}).configure({ openOnClick: false, HTMLAttributes: { target: null, rel: null } })
 
 /**
  * The TipTap half of a rich-text profile (ADR-0009). Built straight from

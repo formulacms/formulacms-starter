@@ -1,3 +1,6 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -48,7 +51,7 @@ function harness() {
     return null
   }
   render(
-    <VisualTweakProvider type="hero" view="desktop">
+    <VisualTweakProvider type={bannerType} view="desktop">
       <Probe />
     </VisualTweakProvider>
   )
@@ -58,7 +61,7 @@ function harness() {
 test("flushes the pending native sample before typography and uses latest queued preview state", blockProfile([]), () => {
   const current = harness()
   const bridge = installSimTestBridge(window)
-  const field = sampleFields(createSampleBlock("hero")).find(
+  const field = sampleFields(createSampleBlock(bannerType)).find(
     (entry) => entry.contract === "plain"
   )!
   bridge.fields = [field]

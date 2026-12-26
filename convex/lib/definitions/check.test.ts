@@ -412,14 +412,19 @@ describe("block rules", () => {
 
   test("unknown module requirement fails when the registry loads", async () => {
     vi.resetModules()
-    vi.doMock("../blocks/contactForm", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("../blocks/contactForm")>()
-      return { ...actual, contactFormDef: { ...actual.contactFormDef, requiresModule: "unknown-module" } }
+    vi.doMock("./blocks", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("./blocks")>()
+      const added = { [goodType]: { ...good, requiresModule: "unknown-module" } }
+      return {
+        ...actual,
+        blockDefinitionProblems: (input: Parameters<typeof actual.blockDefinitionProblems>[0]) =>
+          actual.blockDefinitionProblems({ ...input, definitions: { ...input.definitions, ...added } }),
+      }
     })
     try {
       await expect(import("../blocks/index")).rejects.toThrow(/requiresModule.*module-requirement/)
     } finally {
-      vi.doUnmock("../blocks/contactForm")
+      vi.doUnmock("./blocks")
       vi.resetModules()
     }
   })

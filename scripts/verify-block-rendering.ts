@@ -27,6 +27,7 @@ import {
   type BlockSample,
   type FieldBox,
 } from "./lib/block-sim-measure"
+import { checkOpenParts, selfTestOpenParts } from "./lib/verify-block-parts"
 import { absentSampleTextPaths, classifyMissingTextFields, describeTextFields, emptySampleTextPaths, sampleTextPaths } from "./lib/block-text-fields"
 
 type AxeViolation = {
@@ -127,9 +128,8 @@ async function checkA11y(page: Page, axePath: string, label: string) {
       .slice(0, 3)
       .map((node) => node.target.join(" "))
       .join("; ")
-    failures.push(
-      `${label}: axe ${violation.id} (${violation.impact ?? "unknown"}) ${violation.help}: ${targets}`
-    )
+    const failure = `${label}: axe ${violation.id} (${violation.impact ?? "unknown"}) ${violation.help}: ${targets}`
+    if (!failures.includes(failure)) failures.push(failure)
   }
 }
 
@@ -207,7 +207,7 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
     return {
       bodyTextLength: bodyText.length,
       fallbackVisible: bodyText.includes("Unstyled block:"),
-      headingCount: document.querySelectorAll("h1, h2, h3").length,
+      headingCount: document.querySelectorAll("h1, h2, h3, h4, h5, h6").length,
       proseBlockCount: document.querySelectorAll("p, ul, ol, blockquote, table")
         .length,
       sectionCount: document.querySelectorAll("section").length,
@@ -299,9 +299,6 @@ type MountSample = {
   next: number | null
 }
 
-/** Text the block editor shows but never edits. */
-const LOCKED_TEXT_PATH = "page.heading"
-
 /**
  * The block factory's click guarantee, for every text field of the block in
  * the simulator: one click puts the caret on the clicked letter, a double
@@ -310,8 +307,6 @@ const LOCKED_TEXT_PATH = "page.heading"
  * editor never moves a word, never changes the field's box or content below it
  * and never scrolls. jsdom covers the click mapping; only a browser has the
  * real layout, double click and triple click.
- * The Page heading is the exception: its text belongs to the page, so the
- * block editor must keep it locked.
  */
 async function checkClickEditing(page: Page, label: string, proofLabel: string, expectedPaths: readonly string[], proofs: readonly { path: string; reason: string }[], type: InstalledBlockType) {
   await page.evaluate(installFieldBox)
@@ -502,18 +497,10 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
   }
 
   const isShown = (path: string) =>
-    page.evaluate((selector) => {
-      const host = document.querySelector<HTMLElement>(selector)!
-      const box = host.getBoundingClientRect()
-      return (
-        box.width > 0 &&
-        box.height > 0 &&
-        host.checkVisibility({
-          visibilityProperty: true,
-          opacityProperty: true,
-        })
-      )
-    }, at(path))
+    page.evaluate(
+      (selector) => (window as unknown as FieldBoxWindow).__fcgShows(document.querySelector(selector)!),
+      at(path)
+    )
   // A field inside a closed part of the block (a closed FAQ answer) is
   // opened first with the nearest closed disclosure control around it (an
   // accordion trigger), when the block has one.
@@ -539,13 +526,8 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
       if (!(await isShown(path))) {
         if (await openPart(path)) {
           await page.waitForFunction((selector) => {
-            const host = document.querySelector<HTMLElement>(selector)
-            if (!host) return false
-            const box = host.getBoundingClientRect()
-            return box.width > 0 && box.height > 0 && host.checkVisibility({
-              visibilityProperty: true,
-              opacityProperty: true,
-            })
+            const host = document.querySelector(selector)
+            return Boolean(host) && (window as unknown as FieldBoxWindow).__fcgShows(host!)
           }, at(path)).catch(() => {
             throw new Error("the field stayed hidden after its section opened.")
           })
@@ -554,42 +536,10 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
           continue
         }
       }
-      if (path === LOCKED_TEXT_PATH) await checkLockedText(path, where)
-      else await checkField(path, where)
+      await checkField(path, where)
     } catch (error) {
       failures.push(`${where}: ${reason(error)}`)
       await page.keyboard.press("Escape").catch(() => {})
-    }
-  }
-
-  // One, two and three real clicks, then a typed letter: the text never opens
-  // an editor and never changes.
-  async function checkLockedText(path: string, where: string) {
-    await page.evaluate((selector) => {
-      document.querySelector(selector)!.scrollIntoView({ block: "center" })
-    }, at(path))
-    const host = page.locator(at(path))
-    const before = await host.textContent()
-    for (const clickCount of [1, 2, 3]) {
-      const probe = await readProbe(path)
-      if (!probe) throw new Error("no letter to click in the locked text.")
-      await page.mouse.move(probe.x, probe.y)
-      for (let click = 1; click <= clickCount; click++) {
-        if (click > 1) await page.waitForTimeout(80)
-        await page.mouse.down({ clickCount: click })
-        await page.mouse.up({ clickCount: click })
-      }
-      // An editor that opens late would still show inside this time.
-      await page.waitForTimeout(750)
-      await page.keyboard.type("x")
-      const editable = await page.evaluate(
-        () => (document.activeElement as HTMLElement | null)?.isContentEditable
-      )
-      if ((await page.locator(editorIn(path)).count()) > 0 || editable)
-        failures.push(`${where}: ${clickCount} click(s) opened a text editor on locked text.`)
-      if ((await host.textContent()) !== before)
-        failures.push(`${where}: typing after ${clickCount} click(s) changed locked text.`)
-      await page.keyboard.press("Escape")
     }
   }
 
@@ -663,9 +613,7 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
       }
       return null
     },
-    paths
-      .filter((path) => path !== LOCKED_TEXT_PATH)
-      .map((path) => [path, at(path)] as const)
+    paths.map((path) => [path, at(path)] as const)
   )
   if (wrapped) {
     try {
@@ -718,8 +666,17 @@ async function checkBlock(
 
     await checkBlockSmoke(page, label, hasText)
     await checkA11y(page, axePath, label)
-    // Last: it opens and closes editors.
+    const hasParts = (await page.locator("[data-block-preview-root] details").count()) > 0
+    // It opens and closes editors.
     if (hasText) await checkClickEditing(page, label, `${type}/default`, expectedPaths, proofs, type)
+    // Last: it leaves the editor for the public drawing of the block.
+    if (hasParts) {
+      await page.goto(`/block-sim/${type}?bare=thumb`, { timeout: 45_000 })
+      const parts = await checkOpenParts(page, "[data-public-simulator]", (state) =>
+        checkA11y(page, axePath, `${label}, parts ${state}`))
+      failures.push(...parts.failures.map((failure) => `${label}: ${failure}`))
+      notes.push(...parts.notes.map((note) => `${label}: ${note}`))
+    }
   } catch (error) {
     failures.push(`${label}: the check stopped: ${reason(error)}`)
   } finally {
@@ -755,10 +712,10 @@ async function main() {
   try {
     // The click check trusts this measurement: prove it first, in this
     // browser and under tsx, before waiting for the simulator.
-    const checker = await selfTestFieldBox(browser)
+    const checker = [...(await selfTestFieldBox(browser)), ...(await selfTestOpenParts(browser))]
     if (checker.length > 0)
       throw new Error(
-        `The click check's field measurement misbehaves:\n${checker.map((problem) => `- ${problem}`).join("\n")}`
+        `The checks misbehave in this browser:\n${checker.map((problem) => `- ${problem}`).join("\n")}`
       )
     console.log(
       "✓ Block measurement self-test: whole-block words, outside-field boxes, root dimensions, trailing breaks and no-click controls passed."

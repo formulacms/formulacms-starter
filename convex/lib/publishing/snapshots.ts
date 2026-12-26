@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
+import { blockDefs } from "../blocks"
 import { isActiveContentType, type ContentType } from "../contentTypes"
 import {
   projectPublicPage,
@@ -619,6 +620,8 @@ export type SnapshotPayload = Readonly<{
   publicPage: PublicPage
   path: string | null
   payload: LocalePublicationCandidatePayload
+  /** Block types left out of both block lists: the code does not have them. */
+  unknownBlockTypes?: string[]
 }>
 
 type CutoverPhase =
@@ -1123,6 +1126,38 @@ function readCachedSnapshotProjection(
   return projection
 }
 
+/**
+ * A published version is text, so a deploy never refuses a block type that the
+ * code no longer has. The page is then public without that block. `frozen` is
+ * shared through the cache and stays exact: only copies change.
+ */
+export function withoutUnknownBlocks(
+  { payload, publicPage }: Pick<SnapshotPayload, "payload" | "publicPage">,
+  locale: string
+): Pick<SnapshotPayload, "payload" | "publicPage" | "unknownBlockTypes"> {
+  const unknown = new Set<string>()
+  const known = (content: Record<string, unknown>) => {
+    if (!Array.isArray(content.blocks)) return content
+    const blocks = content.blocks.filter(({ type }: { type: string }) => {
+      if (Object.hasOwn(blockDefs, type)) return true
+      unknown.add(type)
+      return false
+    })
+    return { ...content, blocks }
+  }
+  const content = known(payload.localized.content)
+  const publicContent = known(publicPage.content[locale] ?? {})
+  if (!unknown.size) return { payload, publicPage }
+  return {
+    payload: { ...payload, localized: { ...payload.localized, content } },
+    publicPage: {
+      ...publicPage,
+      content: { ...publicPage.content, [locale]: publicContent },
+    } as PublicPage,
+    unknownBlockTypes: [...unknown],
+  }
+}
+
 async function readCurrentSnapshotProjectionInner(
   ctx: PublicationReadCtx,
   pageId: Id<"pages">,
@@ -1230,8 +1265,7 @@ async function readCurrentSnapshotProjectionInner(
       return null
     return {
       snapshotId: frozen.snapshot._id,
-      payload: frozen.payload,
-      publicPage: frozen.publicPage,
+      ...withoutUnknownBlocks(frozen, locale),
       path,
     }
   } finally {

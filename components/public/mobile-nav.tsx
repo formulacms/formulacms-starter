@@ -275,7 +275,17 @@ export function MobileNav({
         <VisuallyHidden>
           <SheetTitle>{messages.navigationMenu}</SheetTitle>
         </VisuallyHidden>
-        {logoSlot && <div className="mb-stack">{logoSlot}</div>}
+        {/* B903: the right padding keeps the name clear of the Close button;
+            a text name takes its size from the width that is left, at every
+            window width (`data-menu-button`). */}
+        {logoSlot && (
+          <div
+            data-menu-button=""
+            className="mb-stack pr-10 [--site-name-room:100cqi] max-sm:@container"
+          >
+            {logoSlot}
+          </div>
+        )}
         <nav aria-label={messages.siteNavigation} className="mt-section">
           <ul className="flex flex-col gap-stack">
             {items.map((item) =>

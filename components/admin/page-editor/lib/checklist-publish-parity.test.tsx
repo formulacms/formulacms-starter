@@ -1,3 +1,6 @@
+import { bannerType, formType } from "@/test-utils/screen-blocks"
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import { asFixtureCards, fixtureCardsType, fixtureCardsDef } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -10,7 +13,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
       "items.body": { en: "Body", fr: "Texte" },
     },
   })
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import { vi } from "vitest"
 import { renderHook } from "@testing-library/react"
@@ -37,7 +41,7 @@ function refusal(item: (typeof publishBlockerParityCases)[number]["item"], field
 
 describe("server refusal preserves the readiness address", () => {
   installPublishRelationFixture()
-  it.each(publishBlockerParityCases)("$locale $kind uses the production readiness label callback", blockProfile(["hero", "rich-text"]), ({ locale, item, replacementWording }) => {
+  it.each(publishBlockerParityCases)("$locale $kind uses the production readiness label callback", blockProfile([]), ({ locale, item, replacementWording }) => {
     const { result } = renderHook(() => usePrePublishReadinessCopy(), {
       wrapper: ({ children }) => <AdminI18nProvider locale={locale}>{children}</AdminI18nProvider>,
     })
@@ -59,7 +63,7 @@ describe("server refusal preserves the readiness address", () => {
     const page = { _id: "pages:parity", pageType: "page", status: "draft", slug: "parity", content: { [locale]: {
       title: "Parity", heading: '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Parity"}]}]}', blocks: [block],
     } } } as unknown as Doc<"pages">
-    const ctx = { db: { get: async () => null, normalizeId: (_table: string, id: string) => id } } as unknown as QueryCtx
+    const ctx = { db: { get: async () => null, normalizeId: (_table: string, id: string) => id, query: () => ({ withIndex: () => ({ take: async () => [] }) }) } } as unknown as QueryCtx
     const { blockers } = await buildPrePublishChecklistWithReferences(ctx, page, { defaultLocale: locale, enabledLocales: [locale] })
     expect(blockers).toEqual([expect.objectContaining({
       code: "missing_required_block_field",
@@ -79,7 +83,25 @@ describe("server refusal preserves the readiness address", () => {
     }), result.current.itemMessage)).toBe(readiness)
   })
 
-  it.each([42, null, {}, ["field"]])("leaves malformed fieldName %j to the caller fallback before production formatting", blockProfile(["hero"]), (fieldName) => {
+  it.each(["en", "fr"] as const)("%s a link without an address in a row: the server's warning has its words and its field in the editor", blockProfile([]), async (locale) => {
+    const sample = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
+    const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Shop the sale", marks: [{ type: "link", attrs: { href: "" } }] }] }] })
+    const block = { ...sample, id: "cards-2", items: sample.items.map((item, index) => index === 1 ? { ...item, body } : item) }
+    const page = { _id: "pages:parity", pageType: "page", status: "draft", slug: "parity", content: { [locale]: { title: "Parity", blocks: [block] } } } as unknown as Doc<"pages">
+    const ctx = { db: { get: async () => null, normalizeId: (_table: string, id: string) => id, query: () => ({ withIndex: () => ({ take: async () => [] }) }) } } as unknown as QueryCtx
+    const { blockers, warnings } = await buildPrePublishChecklistWithReferences(ctx, page, { defaultLocale: locale, enabledLocales: [locale] })
+    expect(blockers).toEqual([])
+    const item = warnings.find(({ code }) => code === "missing_link_address")!
+    const { result } = renderHook(() => ({ copy: usePrePublishReadinessCopy(), target: useChecklistTarget() }), {
+      wrapper: ({ children }) => <AdminI18nProvider locale={locale}>{children}</AdminI18nProvider>,
+    })
+    const target = result.current.target(item)
+    expect(target).toMatchObject({ blockId: "cards-2", fieldPath: "items.1.body" })
+    expect(target.fieldLabel).toContain(" › ")
+    expect(result.current.copy.itemMessage(item)).toBe(`${target.fieldLabel}${locale === "fr" ? " : adresse de lien manquante." : ": missing link address."}`)
+  })
+
+  it.each([42, null, {}, ["field"]])("leaves malformed fieldName %j to the caller fallback before production formatting", blockProfile([]), (fieldName) => {
     const { result } = renderHook(() => usePrePublishReadinessCopy(), {
       wrapper: ({ children }) => <AdminI18nProvider>{children}</AdminI18nProvider>,
     })
@@ -90,7 +112,7 @@ describe("server refusal preserves the readiness address", () => {
     expect(publishBlockerMessage(error, result.current.itemMessage)).toBeUndefined()
   })
 
-  it.each([undefined, 42])("keeps the legacy label for absent or nonstring field %s", blockProfile(["hero"]), (field) => {
+  it.each([undefined, 42])("keeps the legacy label for absent or nonstring field %s", blockProfile([]), (field) => {
     const { locale, item } = publishBlockerParityCases[0]!
     const { result } = renderHook(() => usePrePublishReadinessCopy(), {
       wrapper: ({ children }) => <AdminI18nProvider locale={locale}>{children}</AdminI18nProvider>,
@@ -103,12 +125,12 @@ describe("server refusal preserves the readiness address", () => {
     )
   })
 
-  it("uses the existing saved-field guard for a refusal address and refuses stale or missing fields", blockProfile(["hero"]), () => {
+  it("uses the existing saved-field guard for a refusal address and refuses stale or missing fields", blockProfile([]), () => {
     const { item } = publishBlockerParityCases[0]!
     const { result } = renderHook(() => ({ copy: usePrePublishReadinessCopy(), target: useChecklistTarget() }), {
       wrapper: ({ children }) => <AdminI18nProvider>{children}</AdminI18nProvider>,
     })
-    const saved = { ...createInstalledSampleBlock("hero"), id: "hero-2" }
+    const saved = { ...createInstalledSampleBlock(bannerType), id: "hero-2" }
     publishBlockerMessage(refusal(item), (rebuilt) => {
       const target = result.current.target(rebuilt)
       expect(target).toMatchObject({ blockId: saved.id, fieldPath: "primary.description" })
@@ -136,21 +158,21 @@ describe("a block line without a resolved field keeps its locale prefix", () => 
     const fr = locale === "fr"
     return [
       { locale, kind: "button pair without a field", item: { ...parityItem(locale, "repeated-row"), field: undefined },
-        expected: fr ? "FR Bannière : le bouton ou le lien doit avoir un libellé et une destination." : "EN Hero: the button or link needs both a label and a destination." },
+        expected: fr ? "FR Bandeau : le bouton ou le lien doit avoir un libellé et une destination." : "EN Banner: the button or link needs both a label and a destination." },
       { locale, kind: "type-only image", item: { ...parityItem(locale, "image"), field: undefined },
-        expected: fr ? "FR Bannière : une image obligatoire est manquante dans Image." : "EN Hero is missing a required image in Image." },
+        expected: fr ? "FR Bandeau : une image obligatoire est manquante dans Image." : "EN Banner is missing a required image in Image." },
       { locale, kind: "type-only plain", item: { ...text, field: undefined },
-        expected: fr ? "FR Bannière — renseignez le champ description avant de publier." : "EN Hero — fill in description before publishing." },
+        expected: fr ? "FR Bandeau — renseignez le champ description avant de publier." : "EN Banner — fill in description before publishing." },
       { locale, kind: "uninstalled type", item: { ...text, field: `content.${locale}.blocks.retired-block.primary.description`, params: { ...text.params, blockType: "retired-block" } },
         expected: fr ? "FR bloc de contenu — renseignez le champ description avant de publier." : "EN content block — fill in description before publishing." },
       { locale, kind: "unresolvable path", item: { ...text, field: field("primary.retired"), params: { ...text.params, fieldName: "retired" } },
-        expected: fr ? "FR Bannière — renseignez le champ retired avant de publier." : "EN Hero — fill in retired before publishing.",
+        expected: fr ? "FR Bandeau — renseignez le champ retired avant de publier." : "EN Banner — fill in retired before publishing.",
         focus: { blockId: text.params?.blockId, fieldPath: "primary.retired" } },
     ]
   })
 
   installPublishRelationFixture()
-  it.each(fallbackCases)("$locale $kind: refusal, readiness and the header target agree", blockProfile(["hero", "rich-text"]), ({ locale, item, expected, focus }) => {
+  it.each(fallbackCases)("$locale $kind: refusal, readiness and the header target agree", blockProfile([]), ({ locale, item, expected, focus }) => {
     const { result } = renderHook(() => ({ copy: usePrePublishReadinessCopy(), target: useChecklistTarget() }), {
       wrapper: ({ children }) => <AdminI18nProvider locale={locale}>{children}</AdminI18nProvider>,
     })
@@ -166,13 +188,13 @@ describe("a block line without a resolved field keeps its locale prefix", () => 
     if (focus) expect(target).toMatchObject(focus)
   })
 
-  it.each(["en", "fr"] as const)("%s a resolved line whose block left the draft keeps the resolved wording and falls back to the report", blockProfile(["hero", "rich-text"]), (locale) => {
+  it.each(["en", "fr"] as const)("%s a resolved line whose block left the draft keeps the resolved wording and falls back to the report", blockProfile([]), (locale) => {
     const item = parityItem(locale, "image")
     const { result } = renderHook(() => ({ copy: usePrePublishReadinessCopy(), target: useChecklistTarget() }), {
       wrapper: ({ children }) => <AdminI18nProvider locale={locale}>{children}</AdminI18nProvider>,
     })
     const readiness = result.current.copy.itemMessage(item)
-    expect(readiness).toBe(locale === "fr" ? "Bannière › Image : ajoutez une image." : "Hero › Image: add an image.")
+    expect(readiness).toBe(locale === "fr" ? "Bandeau › Image : ajoutez une image." : "Banner › Image: add an image.")
     const target = result.current.target(item, locale, readiness)
     expect(target).toMatchObject({ reason: readiness, fieldLabel: readiness.split(/ ?: /u)[0], blockId: item.params?.blockId, fieldPath: "primary.image" })
     // goToChecklistItem opens the readiness report when the saved draft lacks the block.
@@ -181,4 +203,4 @@ describe("a block line without a resolved field keeps its locale prefix", () => 
 })
 
 import { BLOCK_METADATA as fixtureMetadata } from "@/lib/blocks/builder"
-Reflect.set(fixtureMetadata, "fixture-cards", { ...fixtureMetadata["contact-form"], label: "Cards", description: "Test-only cards." })
+Reflect.set(fixtureMetadata, "fixture-cards", { ...fixtureMetadata[formType], label: "Cards", description: "Test-only cards." })

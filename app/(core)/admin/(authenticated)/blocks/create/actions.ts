@@ -1,6 +1,6 @@
 "use server"
 
-import type { AdmissionRefusal, BlockNameRefusal, HeadingWarning } from "@/lib/blocks/authoring/admission-feedback"
+import type { AdmissionRefusal, BlockNameRefusal } from "@/lib/blocks/authoring/admission-feedback"
 import { withBlockAdmissionResult, withBlockNameResult, withBlockWriteTextAction } from "@/lib/blocks/authoring/write-action"
 import { revalidatePath } from "next/cache"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
@@ -117,39 +117,84 @@ export async function createBlockFromCodeAction(...input: [code: string, name: s
   })
 }
 
-async function saveBlock<Refusal extends ReactPasteRefusal = never>(prepare: () => Promise<{
+/** Saves the block that the server holds and the preview shows. The browser sends its id only.
+ * Every refusal is an answer: a call that throws was broken on its way, and its text is not for the site owner. */
+export async function createHeldBlockAction(...input: [id: string]): Promise<PersistedBlock | AdmissionRefusal | BlockNameRefusal | HeldBlockRefusal> {
+  try {
+    assertLocalDevelopment("Block creation")
+    return await saveHeldBlock(...input)
+  } catch (error) {
+    if (isOwnRefusal(error)) return { status: "refused", reason: "own", message: error.message }
+    console.error("[block-creator] Create failed:", error)
+    return { status: "refused", reason: "failed" }
+  }
+}
+
+/** The answer of Convex about the owner, which is not the answer "no". */
+class OwnerCheckError extends Error {}
+
+/** The product refuses with a plain Error or a class of its own. A broken file or connection has a code, or a class of JavaScript. */
+function isOwnRefusal(error: unknown): error is Error {
+  return error instanceof Error && !(error instanceof OwnerCheckError) &&
+    typeof (error as NodeJS.ErrnoException).code !== "string" && !/^(?:Type|Syntax|Range|Reference|Aggregate)Error$/.test(error.name)
+}
+
+async function saveHeldBlock(...input: [id: string]) {
+  return saveBlock<HeldBlockRefusal>(async () => {
+    const [id] = input
+    if (input.length !== 1 || typeof id !== "string") throw new Error("Invalid block input.")
+    const { heldBlock } = await import("@/app/(sim)/block-sim/from-code/held")
+    const held = await heldBlock(id)
+    if (!held) return { status: "refused", reason: "held" }
+    let design: ReturnType<typeof readSourceReference> = null
+    if (held.source === "image") {
+      const { bytes, mediaType, cssWidth, variant } = held.image
+      design = { file: new File([Buffer.from(bytes, "base64")], "design", { type: mediaType }), cssWidth, variant }
+    }
+    return { spec: held.spec, rendererBody: held.body, styleSource: held.styleSource, design, held: id }
+  })
+}
+
+/** `held`: unknown, too old or changed on disk. There is nothing to save, and the site owner needs a new preview.
+ * `own`: the product refuses, with its sentence. `failed`: the reason is in the log of the server. */
+type HeldBlockRefusal = { status: "refused"; reason: "held" | "failed" } | { status: "refused"; reason: "own"; message: string }
+
+async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = never>(prepare: () => Promise<{
   spec: BlockSpec
   rendererBody?: string | null
   styleSource?: string
   design: ReturnType<typeof readSourceReference>
   paste?: readonly string[]
+  held?: string
 } | Refusal>): Promise<PersistedBlock | AdmissionRefusal | BlockNameRefusal | Refusal> {
   await requireAuth("Sign in to create blocks.")
   assertLocalDevelopment("Block creation")
-  await requireInstallationOwner("Only the installation owner can create blocks.")
+  const ownerOnly = "Only the installation owner can create blocks."
+  try {
+    await requireInstallationOwner(ownerOnly)
+  } catch (error) {
+    throw error instanceof Error && error.message === ownerOnly ? error : new OwnerCheckError(String(error), { cause: error })
+  }
   return withBlockAdmissionResult(async () => {
     const prepared = await prepare()
     // Refused before persistence: nothing is written.
     if ("status" in prepared) return prepared
-    const { spec, rendererBody, styleSource, design, paste } = prepared
+    const { spec, rendererBody, styleSource, design, paste, held } = prepared
     const [{ createBlockRecoverably }, { persistBlockReference }] = await Promise.all([
       loadRecoverableBlockCreation(), loadBlockReferences(),
     ])
-    let headingWarnings: HeadingWarning[] = []
     const result = await withBlockWriteTextAction(() => withBlockNameResult(() =>
       createBlockRecoverably(spec, {
         assertNameUnused: () => assertNameUnused(spec.type, (type) =>
           fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type })),
         rendererBody: rendererBody ?? undefined,
         styleSource,
-        // Only the server-built paste marks a From code body.
-        ...(paste ? { fromCode: true as const } : {}),
+        // Only the server names the rules: a paste that it converted, or an answer that it holds.
+        ...(held ? { bodyRules: "ai" as const } : paste ? { bodyRules: "converter" as const } : {}),
         finalizers: [
           {
             async run() {
-              await runBlockGate(spec.type, undefined, (warnings) => {
-                headingWarnings = warnings
-              })
+              await runBlockGate(spec.type)
             },
           },
           ...(design
@@ -188,8 +233,18 @@ async function saveBlock<Refusal extends ReactPasteRefusal = never>(prepare: () 
     }
 
     if (paste) await clearMatchingPreview(paste)
-    return headingWarnings.length ? { ...result, headingWarnings } : result
+    if (held) await clearHeldAnswer(held)
+    return result
   })
+}
+
+async function clearHeldAnswer(id: string) {
+  try {
+    const { dropAnswer } = await import("@/app/(sim)/block-sim/from-code/held")
+    dropAnswer(id)
+  } catch {
+    // The block is saved. The file goes with a later answer, once it is an hour old.
+  }
 }
 
 // Scratch exposes nonce-based deletion only. Recover the nonce from its header,

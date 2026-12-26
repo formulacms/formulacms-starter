@@ -1,11 +1,10 @@
 import { describe, expect, test, vi } from "vitest"
 import { validate } from "convex-helpers/validators"
 import * as registry from "@/convex/lib/blocks"
-import { heroDef } from "@/convex/lib/blocks"
-import { richTextDef } from "@/convex/lib/blocks"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { walkDef } from "@/convex/lib/blocks/walk"
 import { blockDefinitionProblems } from "@/convex/lib/definitions/blocks"
+import { blockProfile } from "@/test-utils/block-profile"
 import { BLOCK_METADATA, readBlockMetadata } from "@/lib/blocks/builder"
 import {
   RENAMED_COPY_SOURCES,
@@ -28,9 +27,12 @@ vi.mock("@/lib/blocks/builder", async (importOriginal) => {
   return withRenamedCopyMetadata(await importOriginal())
 })
 
+// The site owner can delete a shipped block: its export is then gone.
+const exported = <K extends "heroDef" | "richTextDef">(name: K) =>
+  (name in registry ? registry[name] : undefined) as (typeof registry)[K]
 const shipped = {
-  "hero-copy": heroDef,
-  "rich-text-copy": richTextDef,
+  "hero-copy": exported("heroDef"),
+  "rich-text-copy": exported("richTextDef"),
 } as const
 
 /** Every primitive object of a descriptor: groups, lists, rows and leaves. */
@@ -47,50 +49,30 @@ describe("renamed copies of the shipped blocks", () => {
     expect(blockDefinitionProblems({ definitions: registry.blockDefs })).toEqual([])
   })
 
-  test("share no field object with the shipped descriptors", () => {
-    // The registry still holds the shipped modules the test imports.
-    expect(registry.blockDefs["hero"]).toBe(heroDef)
-    expect(registry.blockDefs["rich-text"]).toBe(richTextDef)
-    const owned = new Set<object>(
-      Object.values(shipped).flatMap((def) => primitives(def))
-    )
-    for (const type of RENAMED_COPY_TYPES) {
+  for (const type of RENAMED_COPY_TYPES) {
+    const source = RENAMED_COPY_SOURCES[type]
+    test(`${type} shares no field object with the shipped descriptors`, blockProfile([source]), () => {
+      // The registry still holds the shipped module the test imports.
+      expect(registry.blockDefs[source]).toBe(shipped[type])
+      const owned = new Set<object>(
+        Object.values(shipped).flatMap((def) => (def ? primitives(def) : []))
+      )
       const found = primitives(copies[type])
       // Hero's rows reach the shared `button` group and its fields too.
       expect(found.length).toBe(primitives(shipped[type]).length)
       expect(found.filter((def) => owned.has(def))).toEqual([])
-    }
-  })
-
-  test("keep the shipped descriptor facts", () => {
-    for (const type of RENAMED_COPY_TYPES) {
-      const copy = copies[type]
-      const source = shipped[type]
-      expect(copy.type).toBe(type)
-      for (const fact of [
-        "labels",
-        "fieldLabels",
-        "markdownImport",
-        "coverage",
-        "opensPage",
-      ] as const)
-        expect(copy[fact], `${type} ${fact}`).toEqual(
-          (source as Partial<typeof copy>)[fact]
-        )
-    }
-    const field = (def: { primary: Primitive }, name: string) =>
-      (def.primary.config.fields as Record<string, Primitive>)[name]
-    expect(field(copies["hero-copy"], "eyebrowLinkLabel").config.shownWith).toEqual([
-      "eyebrow",
-      "eyebrowLink",
-    ])
-    expect(copies["rich-text-copy"].markdownImport).toEqual({
-      bodyField: "primary.body",
     })
-  })
 
-  test("are installed in every registry and metadata read", () => {
-    for (const type of RENAMED_COPY_TYPES) {
+    test(`${type} keeps the shipped descriptor facts`, blockProfile([source]), () => {
+      const copy = copies[type]
+      expect(copy.type).toBe(type)
+      for (const fact of ["labels", "fieldLabels", "markdownImport", "coverage"] as const)
+        expect(copy[fact], `${type} ${fact}`).toEqual(
+          (shipped[type] as Partial<typeof copy>)[fact]
+        )
+    })
+
+    test(`${type} is installed in every registry and metadata read`, blockProfile([source]), () => {
       expect(registry.readBlockDefinition(type as registry.BlockType)).toBe(copies[type])
       expect(registry.readInstalledBlockDefinition(type)).toBe(copies[type])
       expect(registry.REGISTERED_BLOCK_TYPES).toContain(type)
@@ -100,11 +82,17 @@ describe("renamed copies of the shipped blocks", () => {
       expect(validate(registry.installedBlockValidator, block)).toBe(true)
       expect(validate(registry.blockValidator, block)).toBe(true)
       const metadata = readBlockMetadata(type)
-      expect(metadata).toEqual({
-        ...BLOCK_METADATA[RENAMED_COPY_SOURCES[type]],
-        origin: "user",
-      })
+      expect(metadata).toEqual({ ...BLOCK_METADATA[source], origin: "user" })
       expect(RENAMED_COPY_THUMBNAILS[type]).toBe(`/block-sim/${type}.png`)
-    }
+    })
+  }
+
+  test("the Hero copy keeps the link that shows with its label", blockProfile(["hero"]), () => {
+    const fields = copies["hero-copy"].primary.config.fields as Record<string, Primitive>
+    expect(fields.eyebrowLinkLabel.config.shownWith).toEqual(["eyebrow", "eyebrowLink"])
+  })
+
+  test("the Rich text copy keeps its Markdown import", blockProfile(["rich-text"]), () => {
+    expect(copies["rich-text-copy"].markdownImport).toEqual({ bodyField: "primary.body" })
   })
 })

@@ -12,7 +12,7 @@ export const ENFORCERS = {
   },
   "offered-blocks": {
     description:
-      "pageCreatorBlockTypes offers, and startJobCore admits, only block types for which every answer the prompt permits must be acceptable; checked on the fullest answer through assemblePageCreatorBlock (no parse gap, no list_overflow, only placeholder_image left). An optional part that holds a required field the AI cannot write (an image, a link, a relation) is marked not writable by blockOutputShape, so the model is never asked for it and it stays empty; a required field the AI cannot write outside such a part keeps the block hidden. saveUnit and localSaveUnit share writeUnitResult for one repair; acceptPageJob refuses blockFieldGaps other than placeholder_image.",
+      "pageCreatorBlockTypes offers, and startJobCore admits, only block types for which every answer the prompt permits must be acceptable; checked on the fullest answer through assemblePageCreatorBlock (no parse gap, no list_overflow, only placeholder_image or placeholder_icon left). An optional part that holds a required field the AI cannot write (an image, a link, a relation) is marked not writable by blockOutputShape, so the model is never asked for it and it stays empty; a required field the AI cannot write outside such a part keeps the block hidden. saveUnit and localSaveUnit share writeUnitResult for one repair; acceptPageJob refuses blockFieldGaps other than placeholder_image and placeholder_icon.",
     modulePath: "convex/lib/agents/contentWriterContract.ts",
   },
   "fixed-rules": {

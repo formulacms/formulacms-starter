@@ -30,7 +30,7 @@ vi.mock("@/convex/lib/blocks", () => ({
 }))
 vi.mock("./gate", () => ({
   runBlockGate: vi.fn(),
-  runTypecheckGate: vi.fn(),
+  runDeletionGate: vi.fn(),
 }))
 
 import { setPresentationArchivedAction } from "./actions"

@@ -1,7 +1,11 @@
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
+import tailwind from "@tailwindcss/postcss"
 import { describe, expect, it } from "vitest"
+import type { FieldSpec } from "./scaffold"
 import { emitBlock } from "./code/emit"
 import { parseBlockHtml } from "./code/parse-html"
-import { fromCodeRendererFailure, fromCodeRowKey } from "./renderer-expression-rule"
+import { aiClassAllowed, aiRendererResult, fromCodeRendererFailure, fromCodeRowKey } from "./renderer-expression-rule"
 
 // Real converter output holding every form it writes: title, text, kept
 // whitespace, a nav label, a sized image, a standalone link with decoration,
@@ -125,4 +129,205 @@ describe("From code renderer grammar for generated lists", () => {
     expect(hostile).not.toBe(rows)
     expect(fromCodeRendererFailure(hostile, listFields)).toBeTruthy()
   })
+})
+
+// Plan step 8a: what a block that AI writes may hold. The samples use every form of the instructions for AI.
+describe("AI renderer grammar", () => {
+  const text: FieldSpec = { kind: "text" }
+  const symbol: FieldSpec = { kind: "icon" }
+  const title = (heading: Extract<FieldSpec, { kind: "richText" }>["config"]["heading"]): FieldSpec =>
+    ({ kind: "richText", config: { contract: "title", heading } })
+  const link1: FieldSpec = { kind: "link", config: { pairsWith: "link1Label" } }
+  const list = (fields: Record<string, FieldSpec>): FieldSpec => ({ kind: "list", item: { kind: "group", fields } })
+  const aiFields: Record<string, FieldSpec> = {
+    heading: title({ role: "blockTitle" }), intro: text, note: { kind: "richText", config: { profile: "inline" } },
+    answer: { kind: "richText", config: { profile: "basic" } }, terms: { kind: "richText", config: { contract: "full" } },
+    photo: { kind: "image" }, detailIcon: symbol, link1, link1Label: text,
+    trips: list({
+      symbol, name: title({ role: "itemTitle", parent: "primary.heading" }), link1, link1Label: text,
+      details: list({ detail: text, link1, link1Label: text, stops: list({ stop: text }) }),
+    }),
+  }
+  const kit = (tag: string, path: string, more: string) => `<${tag} fields={fields} fieldPath=${path} ctx={ctx} ${more} />`
+  const icon = (path: string, more = 'place="tile" className="size-8 rounded-none bg-transparent [&>svg]:size-full"') => kit("KitIcon", path, more)
+  const anchor = (receiver: string, label: string, extra = "") => {
+    const read = `blockLinkAttrs(${receiver}.link1, ctx)?`
+    return `<a className="mt-6 underline" href={${read}.href ?? (ctx.previewLinklessButtons ? "#" : void 0)} target={${read}.target} ` +
+      `rel={${read}.rel} download={${read}.download}>${kit("Text", label, 'as="span"')}${extra}</a>`
+  }
+  const map = (receiver: string, name: string, depth: number, row: string) => `<ul className="grid">{Array.isArray(${receiver}.${name}) && ` +
+    `${receiver}.${name}.map((item${depth}, index${depth}) => (<li key={${fromCodeRowKey.replace(/\b(item|index)0\b/g, `$1${depth}`)}} className="p-6">${row}</li>))}</ul>`
+  const section = (children: string, attributes = 'className="py-8"') => `<section ${attributes}>${children}</section>`
+  const heading = kit("RichText", '"primary.heading"', 'className="text-3xl font-bold"')
+  const trip = "`primary.trips[${index0}]."
+  const detail = trip + "details[${index1}]."
+  const codes = (body: string) => aiRendererResult(body, aiFields).refused.map(({ code }) => code)
+
+  it("accepts every form of the instructions", () => {
+    const row = icon(`{${trip}symbol\`}`) + kit("RichText", `{${trip}name\`}`, 'className="font-semibold"') + anchor("item0", `{${trip}link1Label\`}`) +
+      map("item0", "details", 1, icon('"primary.detailIcon"', 'place="left" className="size-4"') + kit("Text", `{${detail}detail\`}`, 'as="span"'))
+    const body = section(`\n  ${heading}${kit("Text", '"primary.intro"', 'as="p" className="mt-4 text-lg"')}` +
+      kit("RichText", '"primary.note"', 'as="span" className="text-sm"') + kit("KitImage", '"primary.photo"', 'placeholderSize="640x400" className="rounded-lg"') +
+      anchor("primary", '"primary.link1Label"') + map("primary", "trips", 0, row))
+    expect(aiRendererResult(body, aiFields)).toEqual({ refused: [] })
+    expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
+
+    const inLink = section(anchor("primary", '"primary.link1Label"', icon('"primary.detailIcon"', 'place="right"')))
+    expect(aiRendererResult(inLink, aiFields)).toEqual({ refused: [] })
+    const nested = section(map("primary", "trips", 0, map("item0", "details", 1, anchor("item1", `{${detail}link1Label\`}`))))
+    expect(aiRendererResult(nested, aiFields)).toEqual({ refused: [] })
+  })
+
+  it("accepts an icon at its pasted place, alone or in a line, and refuses any other place", () => {
+    const placed = (place: string, more = "") => icon('"primary.detailIcon"', `place="${place}" className="w-5 h-5"${more}`)
+    const alone = (tag: string) => section(`<div className="h-10 w-10 rounded-full">${tag}</div>`)
+    const shape = ' placeholderClassName="rounded-full bg-neutral-200"'
+    for (const body of [alone(placed("pasted")), alone(placed("pasted", shape)), section(`<div className="flex">${placed("pasted")}${kit("Text", '"primary.intro"', 'as="span"')}</div>`)]) {
+      expect(aiRendererResult(body, aiFields)).toEqual({ refused: [] })
+      expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
+    }
+    for (const place of ["paste", "Pasted", "center", ""]) expect(codes(alone(placed(place)))).toEqual(["form"])
+    expect(codes(alone(placed("pasted", ` placeholderClassName="[background-image:image-set('/x.png')]"`)))).toEqual(["class"])
+    expect(codes(alone(placed("pasted", " placeholderClassName={primary.intro}")))).toEqual(["form"])
+    expect(codes(section(kit("KitImage", '"primary.photo"', shape)))).toEqual(["form"])
+  })
+
+  it("refuses a <p> around a long text, which the browser would end before it (faqs 1)", () => {
+    for (const path of ['"primary.answer"', '"primary.terms"']) {
+      expect(codes(section(kit("RichText", path, 'className="px-4 pt-4"')))).toEqual([])
+      expect(codes(section(`<p className="px-4 pt-4">${kit("RichText", path, "")}</p>`))).toEqual(["form"])
+      expect(codes(section(kit("RichText", path, 'as="p"')))).toEqual(["form"])
+    }
+    expect(codes(section(`<p className="text-sm">${kit("RichText", '"primary.note"', 'as="span"')}</p>`))).toEqual([])
+  })
+
+  it("accepts a part that opens and closes in its exact form, and names each other form", () => {
+    const question = (more = "") => `<summary className="p-4">${kit("RichText", `{${trip}name\`}`, "")}${icon(`{${trip}symbol\`}`)}${more}</summary>`
+    const inList = (more: string, inside = question()) => section(map("primary", "trips", 0, `<details className="group"${more}>\n${inside}${anchor("item0", `{${trip}link1Label\`}`)}</details>`))
+    const alone = (more: string, summary = kit("Text", '"primary.intro"', 'as="span"')) =>
+      section(`<details${more}><summary>${summary}</summary>${kit("RichText", '"primary.answer"', "")}</details>`)
+    const whats = (body: string) => aiRendererResult(body, aiFields).refused.map(({ what }) => what)
+    const group = " name={`fc-g1-${block.id}`}"
+    for (const body of [inList(""), inList(" open={index0 === 0}"), inList(` open={true}${group}`), alone(""), alone(` id="more" open={true}${group}`)]) {
+      expect(whats(body)).toEqual([])
+      expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
+    }
+    const wrong = (body: string) => { expect(whats(body)).toHaveLength(1); return whats(body)[0] }
+    expect(wrong(inList("", question() + question()))).toMatch(/exactly one <summary>/)
+    expect(wrong(inList("", ""))).toMatch(/exactly one <summary>/)
+    expect(wrong(inList("", question(anchor("item0", `{${trip}link1Label\`}`))))).toMatch(/a link in a <summary>/)
+    expect(wrong(alone("", ""))).toMatch(/without a title or a text field/)
+    // A site owner may put a link in a rich text.
+    expect(wrong(alone("", kit("RichText", '"primary.note"', "")))).toMatch(/a rich text in a <summary>/)
+    for (const open of [" open={index1 === 0}", " open={index0 === 1}", " open={!!item0.name}"]) expect(wrong(inList(open))).toMatch(/only open=\{true\}, or open=\{index0 === 0\}/)
+    expect(wrong(alone(" open={index0 === 0}"))).toMatch(/only open=\{true\}$/)
+    expect(wrong(alone(" open"))).toMatch(/open is written open=\{true\}/)
+    for (const name of [' name="faq"', " name={`fc-g1-${ctx.locale}`}", " name={`fc-g1-${block.id}-${index0}`}"]) expect(wrong(inList(name))).toMatch(/^name of <details>/)
+  })
+
+  it("accepts a third list level, with the index of each level at its place", () => {
+    const lines = (row: string) => section(map("primary", "trips", 0, map("item0", "details", 1, row)))
+    const third = (path: string) => lines(map("item1", "stops", 2, kit("Text", `{${path}\`}`, 'as="span"')))
+    expect(codes(third(detail + "stops[${index2}].stop"))).toEqual([])
+    expect(codes(third(detail + "stops[${index1}].stop"))).toEqual(["form"])
+    // Only an icon may stand outside the list that draws it.
+    expect(codes(lines(kit("Text", `{${trip}link1Label\`}`, 'as="span"')))).toEqual(["form"])
+  })
+
+  it("accepts names and roles as plain strings, away from links only", () => {
+    const named = 'id="trips" role="group" aria-label="Trips" data-tone="calm"'
+    expect(codes(section(`<div ${named}>${heading}</div>`, `className="py-8 contain-paint" ${named}`))).toEqual([])
+    expect(codes(section(`<div ${named}>${anchor("primary", '"primary.link1Label"')}</div>`))).toEqual(["form"])
+  })
+
+  const child = (markup: string) => section(`${heading}${markup}`)
+  it.each([
+    ["an address in the code", child('<a href="https://boats.test/">x</a>'), "form"],
+    ["an address in a data attribute", child('<div data-map="https://boats.test/a.png"></div>'), "form"],
+    ["a script", child("<script></script>"), "form"],
+    ["a style tag", child("<style></style>"), "form"],
+    ["a style attribute", child('<div style="color: red"></div>'), "form"],
+    ["a foreign object", child('<svg viewBox="0 0 1 1"><foreignObject></foreignObject></svg>'), "form"],
+    ["an animation", child('<svg viewBox="0 0 1 1"><animate attributeName="x" /></svg>'), "form"],
+    ["an event handler", child("<div onClick={() => alert(1)}></div>"), "form"],
+    ["raw HTML", child('<div dangerouslySetInnerHTML={{ __html: "x" }}></div>'), "form"],
+    ["a spread", child("<div {...primary}></div>"), "form"],
+    ["a call", child("<div>{fetch(primary.intro)}</div>"), "form"],
+    ["a name outside the list", child("<div>{window.name}</div>"), "form"],
+    ["visible text", child("<p>All aboard</p>"), "form"],
+    ["a comment", child("<div>{/* hidden */}</div>"), "form"],
+    ["a comment in a tag", child("<div /* hidden */></div>"), "form"],
+    ["a comment in the last tag", `<section>${heading}</section /* hidden */>`, "form"],
+    ["a comment after the block", `${section(heading)} // hidden`, "syntax"],
+    ["a table", child("<table></table>"), "form"],
+    ["a gradient", child('<svg viewBox="0 0 1 1"><defs><linearGradient id="a" /></defs></svg>'), "complex-drawing"],
+    ["a reference in a drawing", child('<svg viewBox="0 0 1 1"><path d="M0 0" fill="url(#a)" /></svg>'), "complex-drawing"],
+    ["a picture in a class", child("<div className=\"[background-image:image-set('/x.png')]\"></div>"), "class"],
+    ["a picture in the class of an icon", child(icon('"primary.detailIcon"', "place=\"tile\" className=\"[background-image:image-set('/x.png')]\"")), "class"],
+    ["a picture in the class of a drawing", child("<svg className=\"[background-image:image-set('/x.png')]\"><path d=\"M0 0\" /></svg>"), "class"],
+    ["an entity in a class", child('<div className="bg-[url&#40;/x.png&#41;]"></div>'), "class"],
+    ["a class that reaches the root", child('<div className="[section:has(&)]:contain-none"></div>'), "class"],
+    ["an inline root", section(heading, 'className="inline contain-paint"'), "containment"],
+    ["a root without containment", section(heading, 'className="contain-none!"'), "containment"],
+    ["a root without a box at one width", section(heading, 'className="md:contents"'), "containment"],
+    ["a root out of the page", section(heading, 'className="absolute contain-paint"'), "containment"],
+    ["a root out of the page at one width", section(heading, 'className="md:absolute contain-paint"'), "containment"],
+    ["a root out of the page behind a bracket", section(heading, 'className="min-[640px]:absolute contain-paint"'), "containment"],
+    ...["[&_]:fixed", "[&:hover_]:fixed", "[&_]:contain-none", "[&_]:contents"].map(token =>
+      [`a root with ${token}`, section(heading, `className="${token} contain-paint"`), "containment"]),
+    ["another root", "<div></div>", "form"],
+    ["code that cannot be parsed", "<section><p></section>", "syntax"],
+  ])("refuses %s", (_case, body, code) => {
+    expect(codes(body)).toEqual([code])
+  })
+
+  it("lets a decoration of the root stand free, and refuses each wrong child and each wrong class", () => {
+    expect(codes(section(heading, 'className="before:absolute contain-paint"'))).toEqual([])
+    // These speak of an element inside the root.
+    expect(codes(section(heading, 'className="[&_img]:absolute [&_span]:contents contain-paint"'))).toEqual([])
+    const body = section(`<div><script></script><p>Hi</p></div>${heading}<div className="mask-[none]"></div>`)
+    expect(aiRendererResult(body, aiFields).refused).toEqual([
+      { code: "form", what: "unsupported child", offset: body.indexOf("<script") },
+      { code: "form", what: "visible text", offset: body.indexOf("Hi</p>") },
+      { code: "class", what: "mask-[none]", offset: body.indexOf('className="mask') },
+    ])
+  })
+
+  it.each([
+    ["md:mt-[20px]", true], ["bg-[#1f2937]", true], ["text-(--ink)", true], ["dark:bg-(--ink)/50", true], ["[&>svg]:size-full", true],
+    ["md:[&_p]:mt-4", true], ["data-[state=open]:flex", true], ["min-[640px]:w-[18px]", true], ["[&~*]:hidden", false], ["[.dark_&]:flex", false],
+    ["[clip-path:circle()]", false], ["bg-[url(/x.png)]", false], ["bg-(image:--x)", false], ["before:content-['']", false], ["w-[calc(1px)]", false],
+    ["[&_p]:[&_a]:mt-4", false], ["flex;", false], ["a\\\\b", false],
+    // The forms with more than one value, and what stands close to them.
+    ["bg-[url(x)_0_1px]", false], ["shadow-[0_1px_url(x)]", false], ["shadow-[0_1px_-2px_#000]", false], ["shadow-[#000_0_1px]", false], ["shadow-[0_1px_#000_#fff]", false],
+    // A shadow of the root is not held by its paint containment: this one covers the screen.
+    ["shadow-[0_0_0_100vmax_#0008]", false], ["md:shadow-[0_0_0_100vw_#0008]!", false], ["shadow-[0_1px_2%_#000]", false],
+    ["[clip-path:url(#a)]", false], ["[clip-path:circle(-1px)]", false], ["[clip-path:circle(1px);position:fixed]", false], ["[clip-path:circle(1px)]:flex", false],
+    ["md:[position:fixed]", false], ["w-[calc(100%-var(--x))]", false], ["w-[calc(100%-calc(1px+1rem))]", false], ["ml-[calc(100%-1px)]", false], ["w-[calc(100%-1)]", false],
+    ["w-[calc(100%-1px/**/)]", false], ["grid-cols-['a'_1fr]", false], ["grid-cols-[0fr]", false], ["grid-cols-[1fr_-1px]", false], ["grid-cols-[minmax(0,1fr)]", false], ["-w-[calc(100%-1px)]", false],
+  ])("class %s: %s", (token, allowed) => {
+    expect(aiClassAllowed(token)).toBe(allowed)
+  })
+
+  // Classes of real pastes. Tailwind writes a space for `_` and around the sign in calc().
+  it("a form with more than one value draws exactly what it says", async () => {
+    const forms: [token: string, property: string, value: string][] = [
+      ["[clip-path:circle(50%)]", "clip-path", "circle(50%)"], ["[clip-path:circle(4rem)]", "clip-path", "circle(4rem)"],
+      ["grid-cols-[24px_1fr]", "grid-template-columns", "24px 1fr"], ["grid-rows-[auto_10%_.5fr]", "grid-template-rows", "auto 10% .5fr"],
+      ["shadow-[0_4px_9px_-4px_rgba(51,45,45,0.7)]", "--tw-shadow", "0 4px 9px -4px var(--tw-shadow-color, rgba(51,45,45,0.7))"],
+      ["shadow-[0.25rem_0.25rem_#121212]", "--tw-shadow", "0.25rem 0.25rem var(--tw-shadow-color, #121212)"],
+      ["w-[calc(100%-2rem)]", "width", "calc(100% - 2rem)"], ["min-h-[calc(100dvh_-_4rem_-_1px)]", "min-height", "calc(100dvh - 4rem - 1px)"],
+      ["px-[calc(1rem+2px)]", "padding-inline", "calc(1rem + 2px)"], ["gap-x-[calc(1rem+2px)]", "column-gap", "calc(1rem + 2px)"],
+    ]
+    expect(forms.filter(([token]) => !aiClassAllowed(token) || !aiClassAllowed(`md:hover:${token}`) || !aiClassAllowed(`[&>img]:${token}!`))).toEqual([])
+    const postcss = createRequire(createRequire(resolve("package.json")).resolve("@tailwindcss/postcss"))("postcss")
+    const { root } = await postcss([tailwind({ base: process.cwd(), optimize: false })])
+      .process(`@import "tailwindcss" source(none);\n@source inline(${JSON.stringify(forms.map(([token]) => token).join(" "))});`, { from: resolve("app/forms.css") })
+    const drawn: string[][] = []
+    root.walkDecls((decl: { prop: string; value: string; parent: { selector?: string } }) => {
+      const token = decl.parent.selector?.slice(1).replace(/\\(.)/g, "$1")
+      if (forms.some(([one]) => one === token) && decl.prop !== "box-shadow") drawn.push([token!, decl.prop, decl.value])
+    })
+    expect(drawn.sort()).toEqual(forms.sort())
+  }, 60_000)
 })

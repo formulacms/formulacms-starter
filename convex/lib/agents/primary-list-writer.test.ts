@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest"
 import { v } from "convex/values"
 import { validate } from "convex-helpers/validators"
 import { installedBlockDefs, installedBlockValidator, blockDefs, activeBlockTypes, readInstalledBlockDefinition, INSTALLED_BLOCK_TYPES, type InstalledBlockType, type Primitive } from "../blocks"
+import { fixtureFormType as FORM, fixtureHeroType as HERO, fixtureOfferType as OFFER, fixtureProseType as PROSE } from "@/test-utils/fixture-blocks"
 import * as requiredFields from "../blocks/requiredFields"
 import { blockFieldGaps, blockOutputShape } from "../blocks/requiredFields"
 import { writeUnitResult } from "../../cms/aiJobs"
@@ -26,24 +27,26 @@ import {
   writeBlockWithOneRepair,
 } from "./contentWriterContract"
 
-// These tests install complete synthetic descriptors; keep their real schema live.
+// These tests install complete synthetic descriptors on a test block; keep their real schema live.
 vi.mock("../blocks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../blocks")>()
   const { v } = await import("convex/values")
   const { withBlockOccurrencePresentation } = await import("../blocks/occurrencePresentation")
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const blocks = withFixtureBlocks(actual, { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
   return {
-    ...actual,
+    ...blocks,
     get installedBlockValidator() {
-      return v.union(...actual.INSTALLED_BLOCK_TYPES.map((type) =>
+      return v.union(...blocks.INSTALLED_BLOCK_TYPES.map((type) =>
         withBlockOccurrencePresentation<unknown, Record<string, import("convex/values").GenericValidator>>(
-          actual.installedBlockDefs[type].validator
+          blocks.installedBlockDefs[type].validator
         )
       ))
     },
   }
 })
 
-const testType = "rich-text" as const
+const testType = PROSE
 
 function withSyntheticLists<T>(run: (primary: ReturnType<typeof makePrimary>) => T): T {
   const previousBlock = blockDefs[testType]
@@ -276,7 +279,7 @@ describe("Writing and Page creator stored field parity", () => {
       const writing = assembleBlock(testType, raw)
       const creator = assemblePageCreatorBlock(testType, raw)
       expect(creator.parseGaps).toEqual([])
-      // Rich text writes its section heading and body; the synthetic one a heading and a basic body.
+      // The long text writes its section heading and body; the synthetic one a heading and a basic body.
       expect(shape.length).toBe(2)
       const read = (value: unknown, path: string) => path.split(".").reduce((bag, key) => (bag as Record<string, unknown>)[key], value)
       for (const field of shape) expect(read(creator.block, field.path), field.path).toEqual(read(writing, field.path))
@@ -537,10 +540,10 @@ describe("Page creator offers only blocks its writer can complete", () => {
       expect(activeBlockTypes([])).toContain(testType)
       expect(buildOutlineInstructions(pageCreatorBlockTypes([], { form: true })).includes(`- ${testType} — `)).toBe(offered)
       const outline = assembleOutline(
-        `[title]A page[/title]\n[outline]\n- hero | Opening\n- ${testType} | Details\n[/outline]`,
+        `[title]A page[/title]\n[outline]\n- ${HERO} | Opening\n- ${testType} | Details\n[/outline]`,
         pageCreatorBlockTypes([], { form: true })
       )
-      expect(outline.outline.map((row) => row.type)).toEqual(offered ? ["hero", testType] : ["hero"])
+      expect(outline.outline.map((row) => row.type)).toEqual(offered ? [HERO, testType] : [HERO])
       // An offered block's fullest answer saves with no repair.
       if (offered) {
         const parsed = assemblePageCreatorBlock(testType, fullSentinelOutput(testType))
@@ -549,11 +552,11 @@ describe("Page creator offers only blocks its writer can complete", () => {
     })
   })
 
-  test("every shipped installed type, Hero and Rich text included, is offered; archived ones are not", () => {
+  test("every installed type is offered; archived ones are not", () => {
     expect(pageCreatorBlockTypes([], { form: true })).toEqual(INSTALLED_BLOCK_TYPES)
-    expect(pageCreatorBlockTypes([], { form: true })).toEqual(expect.arrayContaining(["hero", "rich-text"]))
-    expect(pageCreatorBlockTypes(["hero"], { form: true })).not.toContain("hero")
-    expect(pageCreatorBlockTypes(["hero"], { form: true })).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== "hero"))
+    expect(pageCreatorBlockTypes([], { form: true })).toEqual(expect.arrayContaining([HERO, PROSE]))
+    expect(pageCreatorBlockTypes([HERO], { form: true })).not.toContain(HERO)
+    expect(pageCreatorBlockTypes([HERO], { form: true })).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== HERO))
   })
 
   // F2: the synthetic answer passes the assembler's validator step for every
@@ -634,37 +637,48 @@ describe("Page creator offers only blocks its writer can complete", () => {
 
 
 describe("owner-only button labels", () => {
-  test.each(["en", "fr"])("Forms Page creator in %s leaves Send for the owner without repair", async (language) => {
-    expect(pageCreatorBlockTypes([], { form: true })).toContain("contact-form")
-    expect(pageCreatorBlockTypes([], { form: false })).not.toContain("contact-form")
+  test.each(["en", "fr"])("the Page creator in %s leaves the button label of a form section for the owner without repair", async (language) => {
+    expect(pageCreatorBlockTypes([], { form: true })).toContain(FORM)
+    expect(pageCreatorBlockTypes([], { form: false })).not.toContain(FORM)
     const input = buildPageFillGenerationInput({
-      blockType: "contact-form", language, systemTemplate: "Write in {{language}}",
+      blockType: FORM, language, systemTemplate: "Write in {{language}}",
       userTemplate: "{{brief}}", pageBrief: "Contact", purpose: "Contact the team",
       outputContract: "page-creator",
     })
     expect(input.instructions).toContain(language)
-    expect(input.prompt).not.toContain("submitLabel")
-    const mockModel = vi.fn(async () => ({ text: fullSentinelOutput("contact-form") }))
-    const written = await writeBlockWithOneRepair("contact-form", mockModel)
+    expect(input.prompt).not.toContain("actionLabel")
+    const mockModel = vi.fn(async () => ({ text: fullSentinelOutput(FORM) }))
+    const written = await writeBlockWithOneRepair(FORM, mockModel)
     expect(written.results).toHaveLength(1)
-    const parsed = assemblePageCreatorBlock("contact-form", written.results[0]!.text)
+    const parsed = assemblePageCreatorBlock(FORM, written.results[0]!.text)
     expect(parsed.parseGaps).toEqual([])
-    expect(parsed.block.primary).toHaveProperty("submitLabel", "")
-    expect(writableGaps("contact-form", parsed)).toEqual([])
+    expect(parsed.block.primary).toHaveProperty("actionLabel", "")
+    expect(writableGaps(FORM, parsed)).toEqual([])
     const result = writeUnitResult({}, parsed.block, parsed.parseGaps)
     expect(result.state).toBe("saved")
     expect(result.repair).toBeUndefined()
     expect(mockModel).toHaveBeenCalledTimes(1)
-    expect(blockFieldGaps(readInstalledBlockDefinition("contact-form"), parsed.block))
-      .toContainEqual(expect.objectContaining({ path: "primary.submitLabel", code: "required_empty" }))
-    const missingCopy = assemblePageCreatorBlock("contact-form", "")
-    expect(writableGaps("contact-form", missingCopy)).toContainEqual({ code: "required_empty", field: "primary.heading" })
+    expect(blockFieldGaps(readInstalledBlockDefinition(FORM), parsed.block))
+      .toContainEqual(expect.objectContaining({ path: "primary.actionLabel", code: "required_empty" }))
+    const missingCopy = assemblePageCreatorBlock(FORM, "")
+    // An answer without any known tag is malformed, so its heading is asked for again too.
+    expect(missingCopy.parseGaps.map(({ field }) => field)).toEqual(["primary.heading", "primary.note"])
+    // Owner 2026-12-23: beside a valid tag, a heading that is left out is no gap.
+    expect(writableGaps(FORM, assemblePageCreatorBlock(FORM, creatorTag("primary.note", "Thank you")))).toEqual([])
   })
 
+  test.each([["Latest news", 1], ["", 1], ["[primary.heading][/primary.heading]", 0]] as const)(
+    "a section with only a heading, answered with %j, has %i gap(s)", (raw, count) => {
+      withCreatorDefinition(group({ heading: richText({ contract: "title" }) }), undefined, () => {
+        const { parseGaps } = assemblePageCreatorBlock(testType, raw)
+        expect(parseGaps).toEqual(count ? [{ code: "parse_gap", field: "primary.heading" }] : [])
+      })
+    })
+
   test.each([
-    ["contact-form", "primary.submitLabel"],
-    ["hero", "primary.eyebrowLinkLabel"],
-    ["hero", "items[].label"],
+    [FORM, "primary.actionLabel"],
+    [OFFER, "primary.linkLabel"],
+    [HERO, "items[].label"],
   ] as const)("%s %s is required owner copy, never a model field", (type, path) => {
     expect(blockOutputShape(readInstalledBlockDefinition(type)).find((field) => field.path === path))
       .toMatchObject({ required: true, writable: false })

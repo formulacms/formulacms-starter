@@ -1,16 +1,4 @@
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import type { ReactNode } from "react"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
@@ -202,7 +190,7 @@ function bodyBlock(id: string, body: string): Block {
     type: "rich-text",
     enabled: true,
     // Owner 2026-12-06: isolate the language warning with complete copy.
-    primary: { heading: headingDoc(body), body: JSON.stringify(buildPMDocForContract(body, { contract: "full" })) },
+    primary: { body: JSON.stringify(buildPMDocForContract(body, { contract: "full" })) },
   } as Block
 }
 
@@ -218,11 +206,11 @@ function localizedPage(): Page {
     updatedAt: 100,
     content: {
       en: {
-        title: "English title", heading: headingDoc("English title"),
+        title: "English title",
         blocks: [bodyBlock("block-en", "English body")],
       },
       fr: {
-        title: "Titre Français", heading: headingDoc("Titre Français"),
+        title: "Titre Français",
         blocks: [bodyBlock("block-fr", "Corps Français")],
       },
     },
@@ -310,7 +298,7 @@ describe("PageEditor all-off admin profile", () => {
     fireEvent.click(screen.getByRole("button", { name: /Copy from FR/i }))
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Heading")).toHaveValue("Titre Français")
+      expect(screen.getByLabelText("Page name")).toHaveValue("Titre Français")
     })
     expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
       "Corps Français"
@@ -339,7 +327,7 @@ describe("PageEditor all-off admin profile", () => {
         "Copied EN content — review and save"
       )
     })
-    expect(screen.getByLabelText("Heading")).toHaveValue("English title")
+    expect(screen.getByLabelText("Page name")).toHaveValue("English title")
     expect(screen.getByTestId("page-editor-blocks")).toHaveTextContent(
       "English body"
     )

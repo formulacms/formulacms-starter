@@ -47,7 +47,7 @@ import {
   VisualTweakProvider,
 } from "./visual-tweak-store"
 import { SimModeControl, SimContentLanguageControl } from "./sim-sample-controls"
-import type { ToolbarSpacingAxis } from "./block-tweak-toolbar-types"
+import type { PreviewAxis } from "./block-tweak-toolbar-types"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 import {
   INITIAL_BLOCK_PREVIEW_HEIGHT,
@@ -62,7 +62,9 @@ import {
 } from "@/components/admin/blocks/block-sim-events"
 import type { ThumbnailVariant } from "@/lib/blocks/thumbnails"
 import { cn } from "@/lib/utils"
+import { fixedSiteMode } from "@/lib/site-mode"
 import { Button } from "@/components/ui/button"
+import type { SiteColour } from "@/lib/blocks/authoring/style-values"
 import type { TypographyTokenValues } from "@/lib/blocks/visual-tweak/typography"
 import { SIM_ACCENT } from "./sim-accent"
 import { Toggle } from "@/components/ui/toggle"
@@ -106,7 +108,7 @@ type SourceUrlPair = SnapshotPair
 // state-free, so it lives at module scope — a stable reference that never
 // re-renders the memoized inspector it's passed to.
 function postPreview(
-  axis: ToolbarSpacingAxis,
+  axis: PreviewAxis,
   valueRem: number,
   loc: string,
   scope: TweakScope,
@@ -125,6 +127,7 @@ export function BlockWorkbench({
   label,
   initialSourceUrls,
   typographyTokens,
+  siteColours,
   previewWidths = BLOCK_PREVIEW_WIDTHS,
   initialSnapshot,
   outline,
@@ -135,6 +138,7 @@ export function BlockWorkbench({
   type: string
   label: string
   typographyTokens?: TypographyTokenValues
+  siteColours?: readonly SiteColour[]
   previewWidths?: Record<BlockPreviewView, number>
   initialSourceUrls: SourceUrlPair
   initialSnapshot: SnapshotState
@@ -161,7 +165,7 @@ export function BlockWorkbench({
   const contentLocale = pickedLocale?.type === type && enabledLocales.includes(pickedLocale.locale)
     ? pickedLocale.locale
     : storedLocale
-  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light")
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">(fixedSiteMode() ?? "light")
   const [view, setViewState] = useState<BlockPreviewView>("desktop")
   const [compareMode, setCompareModeState] =
     useState<CompareMode>("source-current")
@@ -172,7 +176,7 @@ export function BlockWorkbench({
   const pendingLayerPath = useRef<string | null>(null)
   const selectedSourceHash = selected?.sourceHash
   function previewSelection(
-    axis: ToolbarSpacingAxis,
+    axis: PreviewAxis,
     valueRem: number,
     loc: string,
     scope: TweakScope
@@ -496,6 +500,7 @@ export function BlockWorkbench({
       view={view}
       locale={contentLocale}
       typographyTokens={typographyTokens}
+      siteColours={siteColours}
     >
       <WorkbenchSurface>
         <div className="min-w-0 [@media(width>760px)]:col-span-2">
@@ -543,24 +548,26 @@ export function BlockWorkbench({
               <Smartphone />
             </ToggleGroupItem>
           </ToggleGroup>
-          <div className="flex gap-0.5 [@media(max-width:760px)]:[&_button]:size-7 [@media(max-width:760px)]:[&_button]:min-w-7 [@media(max-width:760px)]:[&_button]:px-0">
-            {([
-              ["light", fr ? "Clair" : "Light", Sun],
-              ["dark", fr ? "Sombre" : "Dark", Moon],
-            ] as const).map(([theme, label, Icon]) => (
-              <Toggle
-                key={theme}
-                size="sm"
-                className={SIM_ACCENT.pressedTool}
-                aria-label={label}
-                title={label}
-                pressed={previewTheme === theme}
-                onPressedChange={() => setPreviewTheme(theme)}
-              >
-                <Icon />
-              </Toggle>
-            ))}
-          </div>
+          {!fixedSiteMode() && (
+            <div className="flex gap-0.5 [@media(max-width:760px)]:[&_button]:size-7 [@media(max-width:760px)]:[&_button]:min-w-7 [@media(max-width:760px)]:[&_button]:px-0">
+              {([
+                ["light", fr ? "Clair" : "Light", Sun],
+                ["dark", fr ? "Sombre" : "Dark", Moon],
+              ] as const).map(([theme, label, Icon]) => (
+                <Toggle
+                  key={theme}
+                  size="sm"
+                  className={SIM_ACCENT.pressedTool}
+                  aria-label={label}
+                  title={label}
+                  pressed={previewTheme === theme}
+                  onPressedChange={() => setPreviewTheme(theme)}
+                >
+                  <Icon />
+                </Toggle>
+              ))}
+            </div>
+          )}
           <SimContentLanguageControl
             locale={contentLocale}
             languages={enabledLocales}

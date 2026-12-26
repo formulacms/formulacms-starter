@@ -3,10 +3,16 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { makeFunctionReference, type FunctionReference, type FunctionArgs } from "convex/server"
 import { convexTest } from "../convexTestWithExplicitAdmin"
-import { createInstalledDefaultBlock } from "../test-utils/block-profile"
+import { asFixtureProse, fixtureAsBlock, fixtureProseType } from "../test-utils/fixture-blocks"
+import { createDefaultBlock } from "./lib/blocks"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import schema from "./schema"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "b502-reads-owner", tokenIdentifier: "b502-reads-owner" }
@@ -116,7 +122,8 @@ test("B502 25 disjoint depth-five leaves fit the list budget and a cold per-row 
   process.stdout.write(`B502 production metrics cold-row=${JSON.stringify(row.metrics)}\n`)
   expect(row.result).toEqual([...LANGUAGES].sort().map((locale) => ({ locale, ancestorNotPublic: false })))
   expect(row.reads).toBeLessThanOrEqual(1_000)
-}, 120_000)
+  // 59 full checks, 2026-12-24: median 54 s, 95% under 103 s, slowest 116 s.
+}, 240_000)
 
 test.each([256, 257])("B502 descendants meter %i eligible ancestry rows with preferred-language replacement", async (ancestryRows) => {
   const f = await fixture()
@@ -164,11 +171,10 @@ test("B502 historical ancestor fan-out stops before the production read limit", 
     if (i > 0) for (const [pageId, slug] of [[b, "b"], [c, "c"], [d, "d"]] as const) {
       const editor = (await f.owner.query(api.cms.pages.getForEdit, { id: pageId }))!
       const p = editor.publication!
-      const content = editor.page.content!.en as { title: string; heading?: string }
-      const body = createInstalledDefaultBlock("rich-text")
-      if (body.type !== "rich-text") throw new Error("Expected a rich-text body fixture")
+      const content = editor.page.content!.en as { title: string }
+      const body = asFixtureProse(createDefaultBlock(fixtureProseType))
       // Owner 2026-12-06: publication also requires the section heading.
-      body.primary.heading = createSampleBlock("rich-text").primary.heading
+      body.primary.heading = asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading
       body.primary.body = JSON.stringify({ type: "doc", content: [
         { type: "paragraph", content: [{ type: "text", text: `Body revision ${i}` }] },
       ] })
@@ -176,7 +182,7 @@ test("B502 historical ancestor fan-out stops before the production read limit", 
         pageId, expectedLifecycleGeneration: p.lifecycleGeneration,
         localized: {
           locale: "en", slug, expectedGeneration: p.locales[0]!.draftGeneration,
-          draft: { pageType: "page", localized: { title: content.title, heading: content.heading }, blocks: [body] },
+          draft: { pageType: "page", localized: { title: content.title }, blocks: [fixtureAsBlock(body)] },
         },
       })
       await f.publish(pageId, "en")

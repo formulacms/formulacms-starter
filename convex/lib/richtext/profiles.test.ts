@@ -66,7 +66,7 @@ describe("validateDoc — rejects out-of-profile content", () => {
     expect(result.ok).toBe(false)
   })
 
-  test("H4 is rejected in basic (levels limited to 1,2,3)", () => {
+  test("H4 is accepted in basic", () => {
     const json = doc([
       {
         type: "heading",
@@ -74,7 +74,7 @@ describe("validateDoc — rejects out-of-profile content", () => {
         content: [{ type: "text", text: "h" }],
       },
     ])
-    expect(validateDoc(json, "basic").ok).toBe(false)
+    expect(validateDoc(json, "basic").ok).toBe(true)
   })
 
   test("block node is rejected in inline", () => {

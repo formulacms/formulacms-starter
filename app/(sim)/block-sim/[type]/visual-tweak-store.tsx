@@ -37,7 +37,7 @@ import {
 } from "./read-renderer-source"
 import { captureBlockThumbnail } from "./actions"
 import type { SampleValueEdit } from "@/lib/blocks/authoring/sample-values"
-import { appearanceError, spacingBatchEditId, type SpacingBatchEdit } from "./spacing-batch"
+import { appearanceError, saveErrorCode, spacingBatchEditId, type SpacingBatchEdit } from "./spacing-batch"
 import {
   emptyScopedEdits,
   initialTweakState,
@@ -45,7 +45,9 @@ import {
   reducer,
   scopedEditCount,
   type AxisEdit,
+  type EditRow,
   type PendingEdits,
+  type PendingTweakTarget,
   type PendingEditFailure,
   type ScopedEdits,
   type State,
@@ -65,6 +67,9 @@ import type {
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
 import type { ToolbarSpacingAxis } from "./visual-tweak-reducer"
+import { SITE_CORNER } from "@/lib/blocks/visual-tweak/map-target"
+import type { SiteColour } from "@/lib/blocks/authoring/style-values"
+import { paintColours } from "./colour-rows"
 import type {
   TypographyPreviewEdits,
   TypographyStep,
@@ -79,6 +84,7 @@ import {
   emitScopedSpacingUtility,
   operationGroup,
   cornerProperties,
+  isColour,
   isCorner,
   findExpectedSpacingUtility,
 } from "@/lib/blocks/visual-tweak/spacing-operation"
@@ -191,7 +197,7 @@ function flattenEdits(edits: ScopedEdits): {
     expected?: string
   }[] = []
   for (const { scope, axis, edit } of spacingEdits(edits)) {
-    if (!edit.disabledReason && (!isCorner(axis) || edit.remove)) out.push({
+    if (!edit.disabledReason && !isColour(axis) && (!(isCorner(axis) || axis === SITE_CORNER) || edit.remove)) out.push({
       loc: edit.target.loc,
       axis,
       valueRem: edit.valueRem,
@@ -236,6 +242,13 @@ export interface VisualTweakContextValue {
   typography: TypographyPreviewEdits
   typographyTokens: TypographyTokenValues
   stepTypography: (step: TypographyStep) => void
+  /** Every tag of the block as it stands in the source. */
+  targets: readonly PendingTweakTarget[]
+  siteColours: readonly SiteColour[]
+  /** The colours of the draft: they have no screen size. */
+  colourEdits: PendingEdits
+  /** Record several changes, on any number of tags, as one undo step. */
+  setRows: (scope: TweakScope, rows: readonly EditRow[]) => void
   saving: boolean
   blockedReason?: string
   status: ToolbarStatus | null
@@ -295,12 +308,15 @@ export function useVisualTweak(): VisualTweakContextValue {
   return ctx
 }
 
+const NO_COLOURS: readonly SiteColour[] = []
+
 export function VisualTweakProvider({
   type,
   view,
   presentation = "default",
   locale = "en",
   typographyTokens = {},
+  siteColours = NO_COLOURS,
   children,
 }: {
   type: string
@@ -309,6 +325,7 @@ export function VisualTweakProvider({
   presentation?: string
   locale?: string
   typographyTokens?: TypographyTokenValues
+  siteColours?: readonly SiteColour[]
   children: ReactNode
 }) {
   const [state, dispatch] = useReducer(reducer, initialTweakState)
@@ -633,8 +650,8 @@ export function VisualTweakProvider({
 
   const scopedEdits = state.edits[scope]
 
-  // The frame's spacing dispatcher only handles padding, margin and gap.
-  // Mirror admitted corner edits on the connected canvas. Token removals
+  // The frame previews padding, margin, gap and text itself, not corners or colours.
+  // Mirror admitted corner and colour edits on the connected canvas. Token removals
   // still go through the frame so its normal CSS fallback owns the result.
   useLayoutEffect(() => {
     let restore: (() => void)[] = []
@@ -642,7 +659,7 @@ export function VisualTweakProvider({
       for (const undo of restore) undo()
       restore = []
     }
-    function previewCorners() {
+    function previewLooks() {
       clear()
       const bridge = bridgeRef.current
       if (!bridge?.current()) return
@@ -650,17 +667,19 @@ export function VisualTweakProvider({
         .find((candidate) => currentSimBridge(candidate.contentWindow) === bridge)
       const doc = frame?.contentDocument
       if (!doc) return
-      for (const { axis, edit, scope: screen } of spacingEdits(state.edits)) {
-        if (screen !== scope || !isCorner(axis) || edit.remove || edit.disabledReason) continue
-        if (!bridge.targets.some((item) => item.loc === edit.target.loc && item.sourceHash === edit.target.sourceHash)) continue
-        const property = cornerProperties[axis]
-        for (const element of doc.querySelectorAll<HTMLElement>("[data-tweak-loc]")) {
-          if (element.dataset.tweakLoc !== edit.target.loc) continue
+      const admitted = spacingEdits(state.edits).filter(({ edit }) => !edit.disabledReason &&
+        bridge.targets.some((item) => item.loc === edit.target.loc && item.sourceHash === edit.target.sourceHash))
+      restore.push(paintColours(doc, admitted, siteColours))
+      for (const { axis, edit, scope: screen } of admitted) {
+        if (screen !== scope || edit.remove) continue
+        const properties = axis === SITE_CORNER ? Object.values(cornerProperties) : isCorner(axis) ? [cornerProperties[axis]] : []
+        const elements = [...doc.querySelectorAll<HTMLElement>("[data-tweak-loc]")].filter((element) => element.dataset.tweakLoc === edit.target.loc)
+        for (const property of properties) for (const element of elements) {
           const previous = element.style.getPropertyValue(property)
           const baseline = cornerBaselines.get(element) ?? new Map<string, string>()
           baseline.set(property, doc.defaultView!.getComputedStyle(element).getPropertyValue(property))
           cornerBaselines.set(element, baseline)
-          element.style.setProperty(property, `${edit.valueRem * 16}px`)
+          element.style.setProperty(property, axis === SITE_CORNER ? "var(--radius)" : `${edit.valueRem * 16}px`)
           restore.push(() => {
             baseline.delete(property)
             element.style.setProperty(property, previous)
@@ -668,15 +687,15 @@ export function VisualTweakProvider({
         }
       }
     }
-    previewCorners()
-    window.addEventListener(BLOCK_LAYER_READY_EVENT, previewCorners)
-    window.addEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewCorners)
+    previewLooks()
+    window.addEventListener(BLOCK_LAYER_READY_EVENT, previewLooks)
+    window.addEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewLooks)
     return () => {
       clear()
-      window.removeEventListener(BLOCK_LAYER_READY_EVENT, previewCorners)
-      window.removeEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewCorners)
+      window.removeEventListener(BLOCK_LAYER_READY_EVENT, previewLooks)
+      window.removeEventListener(BLOCK_SAMPLES_APPLIED_EVENT, previewLooks)
     }
-  }, [scope, state.edits, fields])
+  }, [scope, state.edits, fields, siteColours])
   function pendingSamples(current: State): SampleValueEdit[] {
     if (current.sampleStorageScope !== sampleScope) return []
     return Object.entries(current.samples.default ?? {}).flatMap(([path, value]) => {
@@ -924,6 +943,12 @@ export function VisualTweakProvider({
     })
   }
 
+  function setRows(scope: TweakScope, rows: readonly EditRow[]) {
+    const paths = new Map(bridgeRef.current?.targets.map(({ loc, sourcePath }) => [loc, sourcePath]))
+    dispatch({ kind: "setMany", scope, rows: rows.map(({ edit, ...row }) =>
+      ({ ...row, edit: { ...edit, target: { ...edit.target, sourcePath: paths.get(edit.target.loc) ?? edit.target.sourcePath } } })) })
+  }
+
   async function save() {
     if (!flushSample() || state.saving || blockedReason) return
     // Materialize the pending reducer state into the one typed operation protocol
@@ -1064,7 +1089,7 @@ export function VisualTweakProvider({
           },
         })
       } else {
-        const message = appearanceError("save", res.code, adminLocale)
+        const message = appearanceError("save", saveErrorCode(res.code, batch), adminLocale)
         if (res.results) {
           dispatch({
             kind: "reconcileSave",
@@ -1244,6 +1269,10 @@ export function VisualTweakProvider({
     typography: state.typography,
     typographyTokens,
     stepTypography,
+    targets: state.targetSnapshot,
+    siteColours,
+    colourEdits: state.edits.desktop,
+    setRows,
     saving: state.saving,
     blockedReason,
     status: blockedReason

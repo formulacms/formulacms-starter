@@ -62,6 +62,7 @@ const storedBlock: Block = {
     }
   ],
   "primary": {
+    "heading": "",
     "description": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Powerful, self-serve product and growth analytics to help you convert, engage, and retain more.\"}]}]}",
     "eyebrow": "ORDER11 round7 archived occurrence",
     "eyebrowLink": {

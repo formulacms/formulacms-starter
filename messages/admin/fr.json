@@ -515,7 +515,7 @@
     "searchPlaceholder": "Rechercher des pages, des actions ou des paramètres…",
     "searchLabel": "Rechercher des commandes",
     "emptyTitle": "Aucune commande trouvée",
-    "emptyDescription": "Essayez le titre d’une page, une section de l’administration ou le nom d’une action.",
+    "emptyDescription": "Essayez le nom d’une page, une section de l’administration ou le nom d’une action.",
     "open": "Ouvrir la palette de commandes",
     "untitled": "Sans titre",
     "sections": {
@@ -791,8 +791,12 @@
         "linkedin": "LinkedIn",
         "linkedinPlaceholder": "https://linkedin.com/…"
       },
+      "aboutSite": {
+        "heading": "Ce que l’IA sait de votre site",
+        "label": "À propos de votre site",
+        "description": "Ce que vous proposez, à qui, et les faits que l’IA peut utiliser : services, prix, horaires d’ouverture, équipe."
+      },
       "brandVoice": {
-        "heading": "Voix de marque IA",
         "description": "Court guide de ton et de style que suivent les assistants IA quand ils rédigent. Optionnel.",
         "label": "Voix de marque",
         "placeholder": "ex. Chaleureux et direct. Parfois enjoué. Évitez le jargon et les superlatifs."
@@ -2215,7 +2219,7 @@
       "unavailable": "indisponible",
       "unavailablePage": "Page indisponible",
       "unavailableWarning": "Vous n’avez pas l’autorisation de consulter cette page liée. Choisissez une autre page ou Aucun.",
-      "searchPlaceholder": "Rechercher des pages par titre ou adresse…",
+      "searchPlaceholder": "Rechercher des pages par nom ou adresse…",
       "searchLabel": "Rechercher des pages",
       "loadingPages": "Chargement des pages…",
       "noPages": "Aucune page trouvée pour {locale}.",
@@ -2381,6 +2385,7 @@
     "newForm": {
       "validation": {
         "titleRequired": "Donnez un titre au nouveau contenu.",
+        "nameRequired": "Donnez un nom à la nouvelle page.",
         "headingRequired": "Donnez un titre principal au nouveau contenu."
       },
       "created": "Page créée",
@@ -2390,6 +2395,7 @@
       "createdFromMarkdownInBlock": "Page créée à partir de l’importation Markdown dans un bloc {block}",
       "heading": "Nouveau contenu : {type}",
       "description": "Créer un nouveau contenu de type {type}",
+      "nameLabel": "Nom de la page",
       "titleLabel": "Titre",
       "headingLabel": "Titre principal",
       "titlePlaceholder": "Ma nouvelle page",
@@ -2425,7 +2431,6 @@
         "planning": "Planification…",
         "planAgain": "Réessayer la planification",
         "planFailed": "La planification a échoué",
-        "pageTitle": "Titre principal",
         "metaTitle": "Titre pour les moteurs de recherche",
         "metaDescription": "Description pour les moteurs de recherche",
         "sections": "Blocs",
@@ -2511,6 +2516,7 @@
         "heading": "Traduction en {language}",
         "sourceChanged": "{elided, select, yes {L''{language}} other {Le {language}}} a été modifié après le début de la traduction. Cette traduction suit le texte précédent.",
         "targetChanged": "{elided, select, yes {L''{language}} other {Le {language}}} a été modifié après le début de la traduction. Rien n'a été enregistré.",
+        "name": "Nom de la page",
         "title": "Titre",
         "metaTitle": "Méta-titre",
         "metaDescription": "Méta-description",
@@ -2578,7 +2584,6 @@
       "invalidFile": "Sélectionnez un fichier Markdown (.md ou .markdown).",
       "readFailed": "Impossible de lire le fichier. Réessayez.",
       "noContent": "Aucun contenu à importer.",
-      "importedPage": "Page importée",
       "parseFailed": "Impossible d’analyser le Markdown. Vérifiez sa mise en forme et réessayez.",
       "importFailed": "Impossible d’enregistrer le contenu importé. Vérifiez le Markdown et votre connexion, puis réessayez ; si le contenu est trop volumineux, répartissez-le sur plusieurs pages.",
       "title": "Importer du Markdown",
@@ -2587,7 +2592,6 @@
       "fileLabel": "Importer un fichier Markdown",
       "pasteLabel": "Ou collez du Markdown",
       "pastePlaceholder": "# Ma page\n\nCommencez à coller le contenu ici…",
-      "pageTitle": "Titre principal",
       "pageTitleHint": "(laissez vide pour utiliser le premier titre #)",
       "titlePlaceholder": "Extrait du premier titre…",
       "cancel": "Annuler",
@@ -2599,8 +2603,8 @@
       "pageTab": "Lien interne",
       "urlTab": "Lien externe",
       "mediaTab": "Média",
-      "searchPlaceholder": "Rechercher une page par titre ou identifiant d’URL…",
-      "searchLabel": "Rechercher une page par titre ou identifiant d’URL",
+      "searchPlaceholder": "Rechercher une page par nom ou adresse…",
+      "searchLabel": "Rechercher une page par nom ou adresse",
       "noPages": "Aucune page ne correspond à votre recherche.",
       "urlPlaceholder": "https://exemple.com ou /chemin",
       "urlLabel": "Saisir une URL",
@@ -2626,6 +2630,8 @@
       "labelPlaceholder": "Libellé",
       "label": "Libellé du bouton",
       "variant": "Style du bouton {index}",
+      "moveUp": "Monter le bouton {index}",
+      "moveDown": "Descendre le bouton {index}",
       "remove": "Supprimer le bouton",
       "linkType": "Type de lien du bouton {index}",
       "internalPage": "Page interne du bouton {index}",
@@ -2791,6 +2797,7 @@
       "description": "Vérifiez le brouillon enregistré avant de le publier.",
       "suggestions": {
         "addTitle": "Ajouter un titre",
+        "addName": "Ajouter le nom de la page",
         "addContent": "Ajouter du contenu",
         "reviewContent": "Vérifier le contenu",
         "reviewSeo": "Vérifier le SEO",
@@ -2811,6 +2818,9 @@
       "acknowledged": "Avertissements pris en compte",
       "items": {
         "missingDefaultTitle": "Ajoutez un titre dans la langue par défaut ({locale}) avant de publier.",
+        "missingDefaultName": "Ajoutez un nom dans la langue par défaut ({locale}) avant de publier.",
+        "missingTitle": "Donnez-lui un titre avant de publier.",
+        "missingName": "Donnez-lui un nom avant de publier.",
         "missingDefaultContent": "Ajoutez au moins un bloc de contenu en {locale} avant de publier.",
         "missingSeoDescription": "Ajoutez une description pour les moteurs de recherche en {locale} avant de publier.",
         "missingTranslation": "Ajoutez du contenu en {locale} avant de publier dans toutes les langues activées.",
@@ -2837,7 +2847,6 @@
         "field": "champ",
         "untitled": "Sans titre",
         "locale": "la langue sélectionnée",
-        "openerNotFirst": "La section d’ouverture n’est pas en première position.",
         "h1Missing": "{locale} : aucun H1. Choisissez H1 pour un titre dans la barre d’outils du texte.",
         "h1Multiple": "{locale} : {count} titres H1. Gardez H1 sur un seul titre.",
         "missingHeading": "Ajoutez un titre principal en {locale} avant de publier.",
@@ -2846,7 +2855,9 @@
         "sampleLink": "{scope}{blockType} : un lien pointe encore vers une adresse d’exemple (comme example.com). Remplacez-le par votre propre lien.",
         "sampleLinkResolved": "{label} : un lien pointe encore vers une adresse d’exemple (comme example.com). Remplacez-le par votre propre lien.",
         "missingAddress": "Ajoutez un identifiant d’URL dans Paramètres.",
-        "placeholderImage": "{label} : encore l’image grise provisoire."
+        "placeholderImage": "{label} : encore l’image grise provisoire.",
+        "placeholderIcon": "{label} : icône manquante.",
+        "missingLinkAddress": "{label} : adresse de lien manquante."
       },
       "goToField": "Aller au champ",
       "blockedReason": "Publication impossible : {reason}{count, plural, =0 {} one { et # autre champ} other { et # autres champs}}."
@@ -2867,12 +2878,11 @@
       "sameEverywhere": "Identique dans toutes les langues.",
       "noIndex": "Masquer dans les moteurs de recherche (<code>noindex</code>)",
       "noFollow": "Ne pas suivre les liens de cette page (<code>nofollow</code>)",
-      "metaTitlePlaceholder": "Utilise le titre principal"
+      "metaTitlePlaceholder": "Utilise le titre principal",
+      "metaTitlePlaceholderName": "Utilise le nom de la page"
     },
     "settings": {
       "heading": "Paramètres de la page",
-      "title": "Titre principal",
-      "titlePlaceholder": "Titre principal",
       "slug": "Identifiant d’URL",
       "url": "URL",
       "notPublished": "(non publiée)",
@@ -2884,7 +2894,6 @@
       "updated": "Mis à jour : {date}",
       "moveToTrash": "Mettre à la corbeille",
       "archive": "Archiver la page",
-      "plainTitle": "Titre",
       "plainTitlePlaceholder": "Titre de la page"
     },
     "blocksPanel": {
@@ -2979,9 +2988,6 @@
     "blockBuilder": {
       "drag": "Déplacer la section",
       "formModuleOff": "Le module Formulaire est désactivé",
-      "openerDuplicate": "Cette page a déjà une section d’ouverture.",
-      "openerPinned": "La section d’ouverture doit rester en premier.",
-      "openerUnsupported": "Ce contenu n’a pas de titre principal.",
       "starterFailed": "Impossible de créer le contenu initial",
       "removeUnavailable": "Ce bloc n’a pas pu être supprimé. Vérifiez-le avant de réessayer.",
       "thisLocale": "cette langue",
@@ -3149,6 +3155,8 @@
       "list": {
         "add": "Ajouter un élément",
         "empty": "Aucun élément pour le moment.",
+        "moveUp": "Monter {label} {index}",
+        "moveDown": "Descendre {label} {index}",
         "remove": "Supprimer {label} {index}"
       }
     },
@@ -3164,7 +3172,6 @@
         "redo": "Rétablir",
         "paragraph": "Paragraphe",
         "paragraphStyle": "Style de paragraphe",
-        "h1": "H1",
         "withShortcut": "{action} ({shortcut})",
         "bold": "Gras",
         "italic": "Italique",
@@ -3349,6 +3356,7 @@
         "discard": "Abandonner",
         "locale": "Langue {locale}",
         "titleDiffers": "le titre diffère",
+        "nameDiffers": "le nom diffère",
         "blockCount": "{count, plural, one {# bloc récupéré} other {# blocs récupérés}}"
       },
       "conflict": {
@@ -3475,7 +3483,8 @@
       },
       "homePage": "Page d’accueil",
       "noAddress": "Pas encore d’adresse",
-      "plainPageTitle": "Titre de la page"
+      "plainPageTitle": "Titre de la page",
+      "pageName": "Nom de la page"
     },
     "pageSave": {
       "publication": {
@@ -3508,6 +3517,7 @@
       "finishTextInput": "Terminez la saisie du texte en cours avant d’enregistrer.",
       "titleRequired": "Donnez un titre principal à la page avant de publier.",
       "plainTitleRequired": "Donnez-lui un titre avant de publier.",
+      "nameRequired": "Donnez-lui un nom avant de publier.",
       "slugRequired": "Donnez une adresse à la page avant d’enregistrer.",
       "resolveRecovery": "Restaurez ou abandonnez le brouillon récupéré pour continuer.",
       "homeArchiveRefused": "La page d’accueil reste publiée. Elle ne peut pas être dépubliée, archivée ni déplacée vers la corbeille."
@@ -3521,7 +3531,7 @@
       "missingWarning": "La page liée n’existe plus. Sélectionnez une autre page ou choisissez Aucun.",
       "noPages": "Aucune page trouvée.",
       "searchLabel": "Rechercher des pages",
-      "searchPlaceholder": "Rechercher des pages par titre ou adresse…",
+      "searchPlaceholder": "Rechercher des pages par nom ou adresse…",
       "selectPagePlaceholder": "Sélectionner une page…",
       "selectedPage": "Page sélectionnée",
       "unavailable": "indisponible",
@@ -3545,6 +3555,7 @@
     "nameUnverified": "Impossible de vérifier si le nom « {name} » a déjà été utilisé. Vérifiez votre connexion et votre session, puis réessayez.",
     "corners": {
       "title": "Coins arrondis",
+      "site": "Utiliser l’arrondi du site",
       "all": "Tous les coins liés",
       "none": "Coins indépendants",
       "rounded-tl": "Coin supérieur gauche",
@@ -3552,23 +3563,28 @@
       "rounded-bl": "Coin inférieur gauche",
       "rounded-br": "Coin inférieur droit"
     },
+    "colours": {
+      "block": "Couleurs du bloc",
+      "part": "Couleurs",
+      "color": "Texte",
+      "background-color": "Fond",
+      "border-color": "Bordure",
+      "hover:background-color": "Fond au survol"
+    },
+    "typography": {
+      "text": "Font size",
+      "leading": "Line height"
+    },
     "admission": {
       "unnamed-list": "Cette liste n’a pas de nom de champ. Placez-la dans un champ de liste nommé du bloc.",
       "heading-tag": "Ce champ définit directement la balise du titre. Utilisez un titre en texte enrichi.",
       "title-role": "Ce titre n’a pas de rôle valide. Indiquez s’il s’agit du titre du bloc ou d’un élément de liste.",
-      "opener-title": "Ce bloc d’ouverture a son propre titre. Utilisez le titre de la page.",
-      "parent-missing": "Ce texte doit dépendre d’un titre. Choisissez un champ de titre de ce bloc.",
-      "parent-page": "Seul le texte courant d’un bloc d’ouverture peut dépendre du titre de la page. Choisissez un titre de ce bloc.",
+      "title-level": "Ce titre n’a pas de niveau de départ valide. Choisissez un niveau de 1 à 6.",
       "outline-parent": "Le titre parent est introuvable. Choisissez un titre existant.",
       "outline-item": "Ce titre dépend d’un titre hors de son élément de liste. Choisissez un titre parent dans le même élément.",
       "outline-cycle": "Ces titres dépendent les uns des autres. Changez un titre parent pour rompre la boucle.",
-      "outline-overflow": "Les titres ont trop de niveaux. Remontez un sous-titre d’un niveau.",
-      "parent-invalid": "Ce texte doit dépendre d’un titre. Choisissez un champ de titre de ce bloc.",
+      "parent-invalid": "Le titre parent de ce titre n’est pas valide. Choisissez un champ de titre de ce bloc.",
       "rename": "Corrigez le bloc avant de le renommer."
-    },
-    "headingWarnings": {
-      "count": "Utilisez un seul titre 1 sur la page.",
-      "order": "Il manque un niveau de titre. Utilisez des niveaux consécutifs pour les sous-titres."
     },
     "selectedTextTooLong": "Le texte sélectionné est trop long. Sélectionnez moins de texte.",
     "write": {
@@ -3636,7 +3652,7 @@
         "empty": "Saisissez un nom de bloc.",
         "nameRefusal": "{field}",
         "taken": "Ce nom existe déjà. Choisissez un autre nom.",
-        "invalid": "Choisissez un autre nom de 80 caractères maximum. Commencez chaque mot par une lettre et utilisez des lettres sans accent, des chiffres, des espaces ou des traits d’union.",
+        "invalid": "Choisissez un autre nom de 61 caractères maximum. Commencez chaque mot par une lettre et utilisez des lettres sans accent, des chiffres, des espaces ou des traits d’union.",
         "source": "Impossible de dupliquer le bloc « {type} ».",
         "presentation": "Impossible de copier la présentation de « {type} ».",
         "stale": "Ce bloc a changé. Rechargez-le avant de le dupliquer.",
@@ -3679,7 +3695,21 @@
       "deleteBlocked": {
         "system": "Les blocs intégrés ne peuvent jamais être supprimés. Vous pouvez archiver celui-ci à la place.",
         "referenced": "Il est encore utilisé dans un brouillon, une version publiée, une page de la corbeille ou une suggestion IA. Retirez chaque utilisation indiquée sur la page du bloc, puis réessayez.",
-        "incomplete": "La vérification des utilisations de ce type de bloc n’a pas pu se terminer. Rien n’a été supprimé."
+        "incomplete": "La vérification des utilisations de ce type de bloc n’a pas pu se terminer. Rien n’a été supprimé.",
+        "inFile": "Ce bloc n’a pas été supprimé. Ce fichier l’utilise encore : {file}. Retirez-le de ce fichier, puis réessayez.",
+        "inFiles": "Ce bloc n’a pas été supprimé. Ce fichier l’utilise encore : {file}. {others, plural, one {# autre fichier l’utilise} other {# autres fichiers l’utilisent}} aussi. Retirez-le de ces fichiers, puis réessayez.",
+        "otherError": "Ce bloc n’a pas été supprimé. Le code du site contient une autre erreur. Corrigez cette erreur, puis réessayez.",
+        "earlier": "Ce bloc n’a pas été supprimé. Redémarrez FormulaCMS, puis réessayez.",
+        "unknown": "La suppression n’a pas pu être confirmée. Redémarrez FormulaCMS, puis vérifiez la liste des blocs."
+      },
+      "deleteDialog": {
+        "deleting": "Suppression de {label}",
+        "checking": "Vérification du bloc et suppression de ses fichiers…",
+        "wait": "Cela peut prendre une minute. Ne fermez pas cet onglet.",
+        "deleted": "{label} est supprimé",
+        "redirecting": "Retour à la liste des blocs…",
+        "cannotDelete": "Impossible de supprimer {label}",
+        "archiveFirst": "Archivez-le dans la liste des blocs, puis réessayez."
       },
       "unavailable": "Indisponible : les détails de ce type de bloc n’ont pas pu être chargés.",
       "renameHint": "Change le nom affiché aux éditeurs. Les Pages et leur contenu restent inchangés.",
@@ -3694,7 +3724,7 @@
       "unavailableTitle": "L’état du type de bloc n’a pas pu être chargé",
       "unavailableDescription": "Les détails d’archivage et d’utilisation n’ont pas pu être chargés. Les modifications de ce type de bloc restent indisponibles jusqu’au rétablissement de la connexion.",
       "pages": "Pages",
-      "liveUses": "Utilisations dans les brouillons et les versions publiées",
+      "liveUses": "Utilisations",
       "trashPages": "Pages dans la corbeille",
       "usage": "Utilisation",
       "uses": "{count, plural, one {# utilisation} other {# utilisations}}",
@@ -3705,7 +3735,8 @@
         "beingErased": "Suppression en cours",
         "languageOff": "Langue désactivée ({locale}) : activez-la pour modifier",
         "aiJobRunning": "Tâche IA en cours",
-        "aiSuggestion": "Suggestion IA à valider"
+        "aiSuggestion": "Suggestion IA à valider",
+        "aiSectionOpen": "Section qu’une tâche IA arrêtée doit encore écrire"
       },
       "usageCheckIncomplete": "La vérification des utilisations de ce type de bloc n’a pas pu se terminer : il ne peut pas être supprimé pour le moment.",
       "usageCheckUnfinished": "La vérification des utilisations de ce type de bloc n’a pas pu se terminer.",
@@ -3787,7 +3818,7 @@
         "statusOff": "Activez l’IA pour utiliser cet onglet",
         "action": "Terminer la configuration"
       },
-      "tabBound": "Gardez cet onglet ouvert jusqu'à la création de votre bloc. Si vous le fermez ou le rechargez, la proposition est perdue.",
+      "tabBound": "Gardez cet onglet ouvert jusqu’à la création de votre bloc. Si vous le fermez ou le rechargez, la proposition est perdue.",
       "tabs": {
         "prompt": "Consigne",
         "snapshot": "Capture",
@@ -3806,9 +3837,21 @@
         "operatorNotePlaceholder": "Intention, lignes répétables ou éléments qui ne sont pas des champs."
       },
       "prompt": {
-        "description": "Décrivez un bloc à prototyper. La spécification acceptée est créée dans l’espace de travail local.",
         "label": "Consigne",
-        "placeholder": "Créez un bloc FAQ avec des lignes de questions et de réponses."
+        "placeholder": "Créez un bloc FAQ avec des lignes de questions et de réponses.",
+        "similar": "L’IA appliquera votre thème et vos styles. Pour une copie exacte, utilisez Depuis le code.",
+        "aboutFilled": "L’IA utilise aussi ce que vous avez écrit à propos de votre site. <link>Modifier</link>",
+        "aboutEmpty": "Aidez l’IA à mieux connaître votre site. <link>Ajouter</link>",
+        "designOnly": "L’IA crée seulement le design. Les scripts ne sont pas encore pris en charge.",
+        "refused": {
+          "notBlock": "Décrivez un bloc, par exemple une bannière avec un titre, un texte et un bouton.",
+          "onlyLink": "Décrivez le bloc avec des mots. Un lien ou une commande ne suffit pas.",
+          "changeBlock": "L’IA utilise les styles et le thème de votre site. Pour modifier un bloc, utilisez l’Éditeur de bloc.",
+          "siteHeaderFooter": "Ceci est un en-tête ou un pied de page du site, pas un bloc.",
+          "severalBlocks": "Veuillez décrire un bloc à la fois.",
+          "form": "Les formulaires ne peuvent pas encore être créés.",
+          "notCreated": "Ce bloc ne peut pas être créé. Modifiez la description et réessayez."
+        }
       },
       "snapshot": {
         "description": "Collez ou importez la capture du design du bloc, et ajoutez votre intention si vous le souhaitez. L’original reste en local et une référence compacte est enregistrée avec le bloc.",
@@ -3827,6 +3870,14 @@
         "edit": "Modifier le code",
         "markupLabel": "Code",
         "name": "Nom du bloc",
+        "styles": {
+          "import": "Importer les styles du bloc",
+          "site": "Utiliser les styles du site"
+        },
+        "chooseStyles": "Choisissez d’abord les styles.",
+        "kept": "Gardé du code collé",
+        "checkText": "Vérifiez que ce texte est facile à lire : « {text} »",
+        "darkVersion": "Créer une version sombre",
         "preview": "Aperçu",
         "cancel": "Annuler",
         "warnings": "Avertissements",
@@ -3852,12 +3903,43 @@
         "descriptorExists": "Un fichier de description existe déjà à cet emplacement : {path}",
         "rendererExists": "Un fichier d'affichage existe déjà à cet emplacement : {path}",
         "styleExists": "Un fichier de styles existe déjà à cet emplacement : {path}",
-        "titleLineBreaks": "Les titres tiennent sur une seule ligne. Les sauts de ligne de ce titre seront supprimés.",
         "nestedList": "« Depuis le code » ne convertit pas les listes imbriquées.",
         "mixedList": "« Depuis le code » ne convertit pas une liste dont les éléments ont des structures différentes. Séparez-la en plusieurs listes.",
         "dynamicClass": "Une classe CSS dépend d'une valeur dans le code et n'a pas pu être copiée.",
         "outOfFlow": "L'élément extérieur de cette section est en position fixe ou absolue : le bloc n'aurait aucune hauteur. Retirez cette position et collez à nouveau.",
-        "mostlyForm": "Cette section est surtout un formulaire. « Depuis le code » ne sait pas encore créer de formulaires.",
+        "siteHeaderOrFooter": "Ceci est un en-tête ou un pied de page du site, pas un bloc. Collez ou décrivez une section de page.",
+        "onlyTable": "Les tableaux ne peuvent pas encore être copiés.",
+        "mostlyForm": "Les formulaires ne peuvent pas encore être copiés.",
+        "severalBlocks": "Veuillez coller un bloc à la fois.",
+        "noTailwind": "Cette section ne peut pas être copiée. Utilisez plutôt Capture.",
+        "noAnswer": "L’IA n’a pas répondu. Réessayez.",
+        "expired": "Cet aperçu a expiré. Appuyez sur Aperçu pour le recréer.",
+        "notCopied": {
+          "title": "Non copié",
+          "form": "Formulaire",
+          "table": "Tableau",
+          "video": "Vidéo",
+          "audio": "Audio",
+          "map": "Carte géographique",
+          "embedded-page": "Page intégrée",
+          "colour": "Couleur",
+          "font": "Police",
+          "style": "Style",
+          "row-difference": "Différences entre les éléments d’une liste",
+          "link-in-sentence": "Lien sur un titre",
+          "whole-card-link": "Lien autour d’une carte",
+          "hidden-part": "Partie masquée",
+          "script-button": "Bouton",
+          "script-reveal": "Partie affichée par un script",
+          "title-format": "Saut de ligne ou style dans un titre",
+          "text-format": "Style de certains mots",
+          "named": {
+            "colour": "Couleur « {value} »",
+            "font": "Police « {value} »",
+            "style": "Style « {value} »",
+            "script-button": "Bouton « {value} »"
+          }
+        },
         "formField": "Cette section contient un champ de formulaire. « Depuis le code » ne sait pas encore créer de formulaires.",
         "tooLargeToPublish": "Cette section contient trop de texte pour une page : une page qui la contient ne pourrait jamais être publiée. Collez une section plus petite.",
         "summaryForm": "Le formulaire de cette section a été retiré. Les blocs créés depuis le code ne peuvent pas contenir de formulaire.",
@@ -3891,7 +3973,6 @@
       "validation": {
         "chooseImage": "Choisissez un fichier image.",
         "smallerScreenshot": "Utilisez une capture plus légère ({size} maximum).",
-        "describeFirst": "Décrivez d’abord le bloc.",
         "addSnapshotFirst": "Ajoutez d’abord une image de capture."
       },
       "errors": {
@@ -3961,8 +4042,7 @@
       "continuation": {
         "pageImageAndMarkup": "L’image de la page entière et le code de la page ont été retirés. Ajoutez une image de cette section seule avant la comparaison visuelle.",
         "pageImage": "L’image de la page entière a été retirée. Ajoutez une image de cette section seule avant la comparaison visuelle.",
-        "pageMarkup": "Le code de la page a été retiré. Générez une proposition pour cette section quand la demande vous convient.",
-        "ready": "Section prête. Générez sa proposition quand la demande vous convient."
+        "pageMarkup": "Le code de la page a été retiré. Générez une proposition pour cette section quand la demande vous convient."
       }
     }
   },
@@ -4023,6 +4103,7 @@
     "pilotPageLimit": "Ce site a atteint sa limite de 499 pages et autres contenus, y compris ce qui est archivé ou dans la corbeille. Supprimez définitivement les contenus inutiles de la corbeille, puis réessayez. (PILOT_PAGE_LIMIT)",
     "revalidationUnconfigured": "Ajoutez l’adresse du site et le code privé correspondant, puis sélectionnez Réessayer maintenant.",
     "siteDescriptionLocaleNotEnabled": "Une description a été saisie pour une langue qui n’est plus activée. Rechargez la page et réessayez.",
+    "siteNameRequired": "Nom du site : ce champ est obligatoire.",
     "siteUrlInvalid": "Saisissez seulement l’adresse principale du site, par exemple https://example.com.",
     "invalidCredentials": "Vérifiez votre nom d’utilisateur et votre mot de passe.",
     "invalidPassword": "Vérifiez votre mot de passe.",
@@ -4129,7 +4210,7 @@
     "S1d": "L’adresse {path} est réservée à formulacms et ne peut pas être celle d’une page. Choisissez un autre identifiant d’URL.",
     "S1e": "L’adresse {path} est réservée à la version {languageAdjective} du site. Choisissez un autre identifiant d’URL.",
     "S1f": "Cette page n’a pas été enregistrée. Son identifiant d’URL est déjà utilisé.",
-    "S2hint": "Fin de l’adresse de cette page. Effacez-la pour la relier de nouveau au titre.",
+    "S2hint": "Fin de l’adresse de cette page. Effacez-la pour la relier de nouveau au nom.",
     "S2a": "Page créée à l’adresse {newPath}. L’adresse {wantedPath} est déjà utilisée par « {title} ».",
     "S2b": "L’adresse {wantedPath} est utilisée par « {title} » ; cette page utilise donc {newPath}.",
     "S3": "Sous « {parent} », l’adresse de cette page serait {path}, déjà utilisée par « {title} ». Choisissez une autre page parente ou modifiez l’identifiant d’URL.",

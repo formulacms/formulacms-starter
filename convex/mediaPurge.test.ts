@@ -100,6 +100,7 @@ const heroBlock = (m: Stored): Block =>
     type: "hero",
     enabled: true,
     primary: {
+      heading: createSampleBlock("hero").primary.heading,
       eyebrow: "E",
       eyebrowLinkLabel: "About us",
       eyebrowLink: { type: "external", url: "https://example.test/about" },

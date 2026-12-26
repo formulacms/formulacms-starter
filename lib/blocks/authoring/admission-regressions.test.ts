@@ -7,12 +7,11 @@ import type { Block } from "@/convex/lib/blocks"
 const title = (parent?: string): FieldSpec => ({
   kind: "richText", config: { contract: "title", heading: { role: "itemTitle", ...(parent ? { parent } : {}) } },
 })
-const body = (parent: string): FieldSpec => ({ kind: "richText", config: { profile: "basic", headingFloor: { parent } } })
 const cards = (parent = "primary.cards.title"): FieldSpec => ({
-  kind: "list", config: { max: 4 }, item: { kind: "group", fields: { title: title(), body: body(parent) } },
+  kind: "list", config: { max: 4 }, item: { kind: "group", fields: { title: title(), subtitle: title(parent) } },
 })
-function spec(fields: Record<string, FieldSpec>, opensPage = false): BlockSpec {
-  return { type: "policy-fixture", label: "Fixture", description: "Fixture", icon: "Layers", group: "misc", primary: { kind: "group", fields }, opensPage }
+function spec(fields: Record<string, FieldSpec>): BlockSpec {
+  return { type: "policy-fixture", label: "Fixture", description: "Fixture", icon: "Layers", group: "misc", primary: { kind: "group", fields } }
 }
 
 describe("block admission regressions", () => {
@@ -20,7 +19,7 @@ describe("block admission regressions", () => {
     ["self", { a: title("primary.a") }],
     ["cycle", { a: title("primary.b"), b: title("primary.a") }],
     ["indexed", { cards: cards("primary.cards[3].title") }],
-    ["outside repeated item", { cards: cards(), body: body("primary.cards.title") }],
+    ["outside repeated item", { cards: cards(), subtitle: title("primary.cards.title") }],
   ])("refuses %s heading parents", (_name, fields) => {
     expect(() => admitBlockSpec(spec(fields))).toThrow()
   })
@@ -28,9 +27,9 @@ describe("block admission regressions", () => {
     expect(() => admitBlockSpec(spec({ cards: cards() }))).not.toThrow()
   })
   it("refuses a named scalar list as an outside heading parent", () => {
-    const input = spec({ titles: { kind: "list", config: { max: 4 }, item: title() }, body: body("primary.titles") })
+    const input = spec({ titles: { kind: "list", config: { max: 4 }, item: title() }, subtitle: title("primary.titles") })
     const descriptor = deriveOutlineDescriptor({ primary: specToPrimitive(input.primary) })!
-    expect(validateOutlineDescriptor(descriptor)).toContain("primary.body: parent outside repeated item")
+    expect(validateOutlineDescriptor(descriptor)).toContain("primary.subtitle: parent outside repeated item")
     expect(() => admitBlockSpec(input)).toThrow(/parent outside repeated item/)
   })
   it.each([
@@ -40,13 +39,13 @@ describe("block admission regressions", () => {
   ])("refuses outside parents at and inside %s list scopes", (_name, list, repeatedPaths) => {
     for (const parent of [list, `${list}.title`]) {
       expect(validateOutlineDescriptor({
-        opensPage: false, repeatedPaths,
-        fields: { [parent]: {}, "primary.body": { kind: "body", parent } },
-      })).toContain("primary.body: parent outside repeated item")
+        repeatedPaths,
+        fields: { [parent]: {}, "primary.subtitle": { parent } },
+      })).toContain("primary.subtitle: parent outside repeated item")
     }
   })
   it("render refuses a parent in a different repeated item scope", () => {
-    const input = spec({ cards: cards(), body: body("primary.cards.title") })
+    const input = spec({ cards: cards(), subtitle: title("primary.cards.title") })
     const descriptor = deriveOutlineDescriptor({ primary: specToPrimitive(input.primary) })!
     const block = { type: "policy-fixture", id: "fixture", enabled: true, primary: {} } as unknown as Block
     expect(() => resolvePageOutline({ blocks: [block], locale: "en", mode: "page", descriptors: { "policy-fixture": descriptor } })).toThrow(/parent outside repeated item/)

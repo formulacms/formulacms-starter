@@ -1,3 +1,10 @@
+import { articleType, bannerType, formType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
 import { render, screen, cleanup, fireEvent } from "@testing-library/react"
 import {
@@ -145,12 +152,12 @@ test("French button options keep their serialized values and owner label", () =>
   expect(screen.getByRole("option", { name: "Aucun" })).toHaveValue("none")
   expect(screen.getByDisplayValue("Owner label")).toBeInTheDocument()
 })
-test("two blocks sharing the button field show their own field labels in the form", blockProfile(["hero", "rich-text"]), () => {
+test("two blocks sharing the button field show their own field labels in the form", blockProfile([]), () => {
   const labels = {
-    hero: { cta: "Bouton principal", label: "Libellé" },
-    "rich-text": { cta: "Appel à l’action", label: "Action du bouton" },
+    [bannerType]: { cta: "Bouton principal", label: "Libellé" },
+    [articleType]: { cta: "Appel à l’action", label: "Action du bouton" },
   } as const
-  const originals = { hero: blockDefs.hero, "rich-text": blockDefs["rich-text"] }
+  const originals = { [bannerType]: blockDefs[bannerType], [articleType]: blockDefs[articleType] }
   for (const [type, label] of Object.entries(labels) as [keyof typeof labels, (typeof labels)[keyof typeof labels]][]) {
     const def = originals[type]
     Reflect.set(blockDefs, type, {
@@ -314,11 +321,12 @@ test("inline preview accessible field labels use admin French while keeping owne
   )
   french(
     <PageLivePreview
+      pageType="page"
       title="Owner page"
       blocks={[
         {
-          id: "hero",
-          type: "contact-form",
+          id: "block",
+          type: formType,
           enabled: true,
           primary: {
 

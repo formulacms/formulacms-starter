@@ -15,7 +15,7 @@ describe("formulacms catalog", () => {
     )
   })
 
-  it("searches deterministically across names, tags, and discovery metadata", () => {
+  it("searches deterministically across names, tags, and discovery metadata", blockProfile(["contact-form"]), () => {
     expect(listCatalog()).toHaveLength(catalogAssets.length)
     expect(
       searchCatalog({ query: "contact form" }).map(({ id }) => id)
@@ -37,7 +37,7 @@ describe("formulacms catalog", () => {
     )
   })
 
-  it("gets an asset by stable ID or slug and fails closed for unknown IDs", blockProfile([]), () => {
+  it("gets an asset by stable ID or slug and fails closed for unknown IDs", blockProfile(["contact-form"]), () => {
     expect(getCatalogAsset("block:contact-form")?.slug).toBe("contact-form")
     expect(getCatalogAsset("CONTACT-FORM")?.id).toBe("block:contact-form")
     expect(getCatalogAsset("block:not-real")).toBeUndefined()

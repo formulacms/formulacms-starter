@@ -26,7 +26,10 @@ import { createSampleBlock } from "@/lib/blocks/sample"
 import { scaffoldBlock } from "@/lib/blocks/authoring/scaffold"
 import { verifyFieldCoverage } from "@/lib/blocks/authoring/verify-coverage"
 import { validateRendererBindings } from "@/lib/blocks/authoring/renderer-binding-rule"
+import { blockProfile } from "@/test-utils/block-profile"
+import { FIXTURE_OFFER_TYPE } from "@/test-utils/fixture-blocks"
 import {
+  RENAMED_COPY_SOURCES,
   RENAMED_COPY_TYPES,
   type RenamedCopyDef,
 } from "@/test-utils/renamed-copy-registry"
@@ -38,7 +41,8 @@ const copies = await vi.hoisted(async () => {
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withRenamedCopies } = await import("@/test-utils/renamed-copy-registry")
-  return withRenamedCopies(await importOriginal(), copies)
+  const { FIXTURE_OFFER_TYPE: offer, fixtureOfferDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withRenamedCopies(withFixtureBlocks(await importOriginal(), { definitions: { [offer]: fixtureOfferDef } }), copies)
 })
 
 vi.mock("@/lib/blocks/builder", async (importOriginal) => {
@@ -53,8 +57,8 @@ vi.mock("@/lib/site/list-source", async (importOriginal) => {
   return { ...actual, readListFile: (...args: Parameters<typeof actual.readListFile>) => {
     const entries = actual.readListFile(...args) as { type: string }[]
     if (args[2] !== "blocks") return entries
-    return [...entries, ...Object.entries(RENAMED_COPY_SOURCES).map(([type, source]) => ({
-      ...entries.find((entry) => entry.type === source)!, type, origin: "user",
+    return [...entries, { ...entries[0]!, type: "fixture-offer", origin: "user" }, ...Object.entries(RENAMED_COPY_SOURCES).map(([type, source]) => ({
+      ...(entries.find((entry) => entry.type === source) ?? entries[0]!), type, origin: "user",
     }))]
   } }
 })
@@ -94,10 +98,9 @@ function registryFor(
 }
 
 describe("an owner's renamed copy of a shipped block", () => {
-  test("S3: the French admin shows the definition's block and field labels", () => {
-    expect(adminBlockMetadata("hero-copy", "fr")?.label).toBe("Bannière")
-    expect(adminBlockMetadata("rich-text-copy", "fr")?.label).toBe("Texte enrichi")
-    for (const type of RENAMED_COPY_TYPES) {
+  for (const type of RENAMED_COPY_TYPES)
+    test(`S3: the French admin shows the definition's block and field labels of ${type}`, blockProfile([RENAMED_COPY_SOURCES[type]]), () => {
+      expect(adminBlockMetadata(type, "fr")?.label).toBe({ "hero-copy": "Bannière", "rich-text-copy": "Texte enrichi" }[type])
       const def: RenamedCopyDef = copies[type]
       const labels = def.fieldLabels!
       const seen: string[] = []
@@ -109,17 +112,16 @@ describe("an owner's renamed copy of a shipped block", () => {
       walkDef(def.primary, visit, { path: "primary" })
       if (def.items) walkDef(def.items, visit, { path: "items" })
       expect(seen.sort()).toEqual(Object.keys(labels).sort())
-    }
-  })
+    })
 
-  test("S3: an owner-renamed copy keeps its owner label", () => {
+  test("S3: an owner-renamed copy keeps its owner label", blockProfile(["hero"]), () => {
     const owner = { ...readBlockMetadata("hero-copy")!, label: "Mon bandeau" }
     const shown = adminBlockMetadata("hero-copy", "fr", owner)!
     expect(shown.label).toBe("Mon bandeau")
     expect(shown.description).toBe(copies["hero-copy"].labels!.fr.description)
   })
 
-  test("S6: the copied Hero renderer passes field coverage", async () => {
+  test("S6: the copied Hero renderer passes field coverage", blockProfile(["hero"]), async () => {
     // An owner's copy is the shipped renderer with the copy's names.
     const source = readFileSync("components/blocks/hero.tsx", "utf8")
       .replaceAll("@/convex/lib/blocks/hero", "@/convex/lib/blocks/heroCopy")
@@ -141,51 +143,67 @@ describe("an owner's renamed copy of a shipped block", () => {
     ).toEqual([])
   })
 
-  test.each([
-    ["hero-copy", "heroCopyDef"],
-    ["rich-text-copy", "richTextCopyDef"],
-  ] as const)("despec: the regenerated %s builds its EN and FR samples", (type, name) => {
-    const copy = copies[type]
-    const french = copy.localizedSample!.fr!
-    const regenerated = evaluate(scaffoldBlock(blockTypeToSpec(type as blocks.BlockType)).descriptorSource, {
+  for (const [type, name] of [["hero-copy", "heroCopyDef"], ["rich-text-copy", "richTextCopyDef"]] as const)
+    test(`despec: the regenerated ${type} builds its EN and FR samples`, blockProfile([RENAMED_COPY_SOURCES[type]]), () => {
+      const copy = copies[type]
+      const french = copy.localizedSample!.fr!
+      const regenerated = evaluate(scaffoldBlock(blockTypeToSpec(type as blocks.BlockType)).descriptorSource, {
+        "convex/values": { v },
+        "./primitives": primitives,
+        "./fields": fields,
+      })[name] as RenamedCopyDef
+      expect(regenerated.localizedSample).toEqual(copy.localizedSample)
+      // The factory writes the regenerated descriptor; the picker then reads it.
+      Reflect.set(blocks.blockDefs, type, regenerated)
+      try {
+        const en = createSampleBlock(type as blocks.BlockType, { locale: "en" })
+        const fr = createSampleBlock(type as blocks.BlockType, { locale: "fr" })
+        for (const [key, value] of Object.entries(french)) {
+          expect(sampleAt(fr, key), `fr ${key}`).toBe(value)
+          expect(sampleAt(en, key), `en ${key}`).not.toBe(value)
+        }
+      } finally {
+        Reflect.set(blocks.blockDefs, type, copy)
+      }
+    })
+
+  test("despec: a rich-text-copy keeps its Markdown import", blockProfile(["rich-text"]), () => {
+    expect(blockTypeToSpec("rich-text-copy" as blocks.BlockType).markdownImport).toEqual(
+      copies["rich-text-copy"].markdownImport
+    )
+  })
+
+  // C2, for any block: the default layout shows the label as text, which is no navigation proof.
+  test("the Block creator refuses the scaffold of a block with a paired link", () => {
+    const generated = scaffoldBlock({
+      ...blockTypeToSpec(FIXTURE_OFFER_TYPE as unknown as blocks.BlockType),
+      coverage: [{ path: "primary.link", status: "structural", reason: "The label opens it." }],
+    })
+    const { fixtureOfferDef } = evaluate(generated.descriptorSource, {
       "convex/values": { v },
       "./primitives": primitives,
       "./fields": fields,
-    })[name] as RenamedCopyDef
-    expect(regenerated.localizedSample).toEqual(copy.localizedSample)
-    // The factory writes the regenerated descriptor; the picker then reads it.
-    Reflect.set(blocks.blockDefs, type, regenerated)
-    try {
-      const en = createSampleBlock(type as blocks.BlockType, { locale: "en" })
-      const fr = createSampleBlock(type as blocks.BlockType, { locale: "fr" })
-      for (const [key, value] of Object.entries(french)) {
-        expect(sampleAt(fr, key), `fr ${key}`).toBe(value)
-        expect(sampleAt(en, key), `en ${key}`).not.toBe(value)
-      }
-    } finally {
-      Reflect.set(blocks.blockDefs, type, copy)
-    }
+    }) as { fixtureOfferDef: RenamedCopyDef }
+    expect(validateRendererBindings(generated.rendererSource, FIXTURE_OFFER_TYPE, fixtureOfferDef, true)).toEqual([
+      "field coverage fixture-offer: primary.link needs content unless its label and destination share one canonical link or button",
+    ])
   })
 
-  test("despec: a hero-copy opener keeps its facts; the Block creator refuses its scaffold's paired link", async () => {
+  test("despec: a hero-copy keeps its facts; the Block creator refuses its scaffold's paired link", blockProfile(["hero"]), async () => {
     const spec = blockTypeToSpec("hero-copy" as blocks.BlockType)
     const copy = copies["hero-copy"]
-    expect(spec.opensPage).toBe(true)
     expect(spec).toMatchObject({
       labels: copy.labels,
       fieldLabels: copy.fieldLabels,
       coverage: copy.coverage,
     })
-    expect(blockTypeToSpec("rich-text-copy" as blocks.BlockType).markdownImport).toEqual(
-      copies["rich-text-copy"].markdownImport
-    )
     const generated = scaffoldBlock(spec)
     const { heroCopyDef } = evaluate(generated.descriptorSource, {
       "convex/values": { v },
       "./primitives": primitives,
       "./fields": fields,
     }) as { heroCopyDef: RenamedCopyDef }
-    for (const fact of ["labels", "fieldLabels", "coverage", "opensPage", "localizedSample"] as const)
+    for (const fact of ["labels", "fieldLabels", "coverage", "localizedSample"] as const)
       expect(heroCopyDef[fact], fact).toEqual(copy[fact])
     // C2: the default layout shows the label as text, which is no navigation
     // proof, so the Block creator refuses the paired link (factory mode).

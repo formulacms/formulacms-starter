@@ -10,8 +10,8 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
  * The two empty looks a designer approves on the block preview page, and that
  * verify-block renders for every block:
  * - `sparse` ("Optional parts empty"): every optional part empty, lists at
- *   their `min`, required images as the grey box, required text kept from the
- *   sample;
+ *   their `min`, titles empty, required images as the grey box, required text
+ *   kept from the sample;
  * - `assistant` ("As the assistant writes it"): only the fields
  *   `blockOutputShape` marks writable keep the sample; everything else is at
  *   its definition default.
@@ -59,7 +59,7 @@ function sparse(
   }
   if (isRequiredField(block, path))
     return def.kind === "image" ? structuredClone(def.default) : value
-  // Not optional, yet not required on its own (a link whose label is optional).
+  // Not optional, yet not required on its own (a title, a setting).
   return structuredClone(def.default)
 }
 

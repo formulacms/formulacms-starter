@@ -4,6 +4,9 @@ import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { isReactPaste, REACT_PASTE_REFUSAL } from "@/lib/blocks/authoring/code/is-react-paste"
 import { previewFromCode } from "@/lib/blocks/authoring/code/server"
 import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
+import { aiBlockFrom } from "@/lib/blocks/authoring/code/answer-block"
+import { frozenAnswer } from "@/lib/blocks/frozen-answers"
+import { dropAnswer, holdAnswer } from "./held"
 import { requirePreviewOwner } from "./owner"
 import { clearPreview, current, replacePreview, validate, type Paste } from "./scratch"
 
@@ -21,6 +24,23 @@ export async function previewCodeAction(...input: Paste) {
   return { ...result, nonce }
 }
 
+/** Preview with an AI answer: the finished block is held on the server, and nothing is saved. The answer is a
+ * frozen one of a walk; null for a paste without one. */
+export async function previewAnswerAction(scenario: string, ...input: Paste) {
+  assertLocalDevelopment("Block preview")
+  await requirePreviewOwner()
+  validate(input)
+  const [code, name, look] = input
+  const answer = frozenAnswer(scenario, code)
+  if (!answer) return null
+  const block = await aiBlockFrom(code, name, answer)
+  if (!block.ok) {
+    const { reason, reasonInfo, details } = block
+    return { creatable: false as const, reason, reasonInfo, details, nonce: null }
+  }
+  return { creatable: true as const, ...holdAnswer([code, name.trim(), look], answer, block) }
+}
+
 export async function clearCodePreviewAction(nonce: string) {
   assertLocalDevelopment("Block preview")
   await requirePreviewOwner()
@@ -28,5 +48,6 @@ export async function clearCodePreviewAction(nonce: string) {
     current()
     throw new Error("Invalid preview nonce.")
   }
+  dropAnswer(nonce)
   clearPreview(nonce)
 }

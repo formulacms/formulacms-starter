@@ -126,7 +126,6 @@ export function BlocksPanel({
         blocks={
           <PartErrorBoundary showChangesSafe={hasUnsaved}>
             <BlockBuilder
-              pageType={pageType}
               title={title}
               pageId={pageId}
               contentEpoch={contentEpoch}

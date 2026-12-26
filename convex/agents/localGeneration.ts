@@ -1,4 +1,5 @@
 import { readAiValue } from "../../lib/ai/saved-values"
+import { readSiteFacts } from "../../lib/site-facts"
 import { writePostAdmissionAudit } from "../cms/ai"
 import { ConvexError, v, type Infer, type ObjectType } from "convex/values"
 import { internal } from "../_generated/api"
@@ -12,6 +13,7 @@ import { readBlockModuleAvailability, requireOwnerAndOptionalModule } from "../l
 import { requireAiTranslationModule } from "../lib/ai"
 import { enforceAiAuditRateLimit, enforceAiRateLimit } from "../lib/aiRateLimit"
 import { type AgentId } from "../lib/agents/registry"
+import { ARCHIVED_BLOCK_TYPES } from "../lib/blocks"
 import {
   aiAttemptCountValidator,
   generationEngineValidator,
@@ -311,6 +313,7 @@ const localGenerationPreflightValidator = v.object({
   phase: workflowPhaseValidator,
   userPromptTemplate: v.union(v.string(), v.null()),
   brandVoice: v.union(v.string(), v.null()),
+  siteFacts: v.union(v.string(), v.null()),
   assistantInstructions: v.union(v.string(), v.null()),
   archivedBlockTypes: v.optional(v.array(v.string())),
   blockModuleAvailability: v.optional(v.record(v.string(), v.boolean())),
@@ -321,6 +324,7 @@ type LocalGenerationPreflight = {
   phase: WorkflowPhase
   userPromptTemplate: string | null
   brandVoice: string | null
+  siteFacts: string | null
   /** The owner's Instructions for this task's assistant, as the Convex jobs send them. */
   assistantInstructions: string | null
   /** The page planner only: its block list is `pageCreatorBlockTypes` (contentWriterContract) of these. */
@@ -365,10 +369,11 @@ export const prepare = internalQuery({
         ? readAiValue(agentConfig?.userPromptTemplate, "")
         : null,
       brandVoice: task.usesBrandVoice ? (settings?.brandVoice ?? null) : null,
+      siteFacts: (task.usesBrandVoice && readSiteFacts(settings)) || null,
       assistantInstructions: instructions || null,
       ...(kind === "page-generate-outline"
         ? {
-            archivedBlockTypes: settings?.archivedBlockTypes ?? [],
+            archivedBlockTypes: [...ARCHIVED_BLOCK_TYPES],
             blockModuleAvailability: await readBlockModuleAvailability(ctx),
           }
         : {}),

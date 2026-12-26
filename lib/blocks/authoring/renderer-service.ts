@@ -1,11 +1,10 @@
 import { blockPaths, assertSiteBlockWritable } from "../../site/paths"
-import { blockModelSourcePaths } from "./model-source-revision"
+import { blockModelRevision, blockModelSourcePaths } from "./model-source-revision"
 import {
   withBlockWrite,
   writeBlockFileAtomically,
   restoreFileAtomically,
 } from "./write-lock"
-import { createHash } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -151,14 +150,7 @@ function sourceFrame(type: string, root: string): SourceFrame {
   return {
     snapshots,
     rootIdentity,
-    revision: createHash("sha256")
-      .update(
-        JSON.stringify([
-          type,
-          ...snapshots.map(({ bytes }) => bytes.toString("hex")),
-        ])
-      )
-      .digest("hex"),
+    revision: blockModelRevision(type, snapshots),
   }
 }
 

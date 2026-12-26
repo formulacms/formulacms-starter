@@ -1,16 +1,3 @@
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -147,8 +134,8 @@ function page(
     createdAt: 100,
     updatedAt: 100,
     content: {
-      en: { title: "About", heading: headingDoc("About"), blocks: [] },
-      fr: { title: "À propos", heading: headingDoc("À propos"), blocks: [] },
+      en: { title: "About", blocks: [] },
+      fr: { title: "À propos", blocks: [] },
     },
     createdBy: "owner-1",
   } as Page
@@ -531,7 +518,7 @@ describe("PageEditor Unpublish asks first", () => {
     mount([{ locale, state: "draft", path: "/about-copy-01" }], "draft", {
       locale, contentLocale: locale, initialPanel: "settings",
     })
-    const title = screen.getByRole("textbox", { name: locale === "en" ? "Heading (EN)" : "Titre principal (FR)" })
+    const title = screen.getByRole("textbox", { name: locale === "en" ? "Page name (EN)" : "Nom de la page (FR)" })
     await waitFor(() => expect(title).toHaveFocus())
     expect(title).toHaveValue(locale === "en" ? "About" : "À propos")
     expect(screen.getByRole("button", { name: (locale === "en" ? en : fr).editor.page.tabs.settings })).toHaveAttribute("aria-pressed", "true")
@@ -577,7 +564,7 @@ describe("PageEditor Unpublish asks first", () => {
       fireEvent.click(screen.getByRole("button", { name: copy.tabs.settings }))
       fireEvent.change(document.getElementById("page-slug")!, { target: { value: "" } })
     } else {
-      fireEvent.change(screen.getByRole("textbox", { name: copy.pageTitle }), { target: { value: "Changed" } })
+      fireEvent.change(screen.getByRole("textbox", { name: copy.pageName }), { target: { value: "Changed" } })
     }
     const save = mocks.mutations["cms/publication:saveEditorDraft"]!
     save.mockRejectedValue(new Error("Save failed"))

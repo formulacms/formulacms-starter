@@ -1,9 +1,14 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { asFixtureHero, asFixtureProse, fixtureAsBlock, fixtureHeroType, fixtureProseType } from "@/test-utils/fixture-blocks"
+import { describe, expect, test, vi } from "vitest"
 import { richText } from "./primitives"
 
 import { validateFieldMapRichText, validateBlocksRichText } from "./validate"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
 
 const heading = JSON.stringify({
   type: "doc",
@@ -17,13 +22,13 @@ const heading = JSON.stringify({
 })
 
 describe("block rich-text validation tiers", () => {
-  test("registered bodies keep their contract without rewriting: Rich text takes headings, the Hero description refuses them", blockProfile([]), () => {
-    const body = createSampleBlock("rich-text")
-    const block = { ...body, primary: { ...body.primary, body: heading } }
+  test("registered bodies keep their contract without rewriting: a long text takes headings, an inline description refuses them", () => {
+    const body = asFixtureProse(createSampleBlock(fixtureProseType))
+    const block = fixtureAsBlock({ ...body, primary: { ...body.primary, body: heading } })
     const before = JSON.stringify(block)
     expect(() => validateBlocksRichText([block])).not.toThrow()
     expect(JSON.stringify(block)).toBe(before)
-    const hero = createSampleBlock("hero")
+    const hero = asFixtureHero(createSampleBlock(fixtureHeroType))
     for (const description of [
       heading,
       JSON.stringify({
@@ -31,7 +36,7 @@ describe("block rich-text validation tiers", () => {
         content: [{ type: "blockquote", content: [{ type: "paragraph" }] }],
       }),
     ]) {
-      const refused = { ...hero, primary: { ...hero.primary, description } }
+      const refused = fixtureAsBlock({ ...hero, primary: { ...hero.primary, description } })
       const bytes = JSON.stringify(refused)
       expect(() => validateBlocksRichText([refused])).toThrow(/heading|blockquote/)
       expect(JSON.stringify(refused)).toBe(bytes)

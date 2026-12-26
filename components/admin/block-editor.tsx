@@ -1,7 +1,5 @@
 "use client"
 
-import { resolvePageOutline } from "@/lib/blocks/page-outline"
-import { RichTextHeadingOutline } from "./rich-text-heading-floor"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock, blockTypeOf } from "@/convex/lib/blocks/identity"
 
@@ -118,7 +116,6 @@ export function BlockEditor({
   if (hasButtonItems && !validButtonItems)
     throw new Error("Invalid button items.")
   return (
-    <RichTextHeadingOutline outline={resolvePageOutline({ blocks: [block], locale, mode: "section" }).fieldsByBlockId[block.id]}>
     <div className="space-y-4">
       <BlockPresentationSelector
         block={block}
@@ -181,7 +178,6 @@ export function BlockEditor({
         />
       )}
     </div>
-    </RichTextHeadingOutline>
   )
 }
 

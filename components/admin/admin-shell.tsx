@@ -4,6 +4,7 @@ import {
   Fragment,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -19,6 +20,7 @@ import {
   useRegisterAdminCommands,
 } from "./command-palette"
 import { ADMIN_AUTHORING_TOOLS_BROWSER_BINDING } from "./contributions/authoring-tools"
+import { LeaveGuardProvider } from "./leave-guard"
 import {
   useModuleStateFailure,
   AdminModuleStateProvider,
@@ -151,6 +153,7 @@ export function AdminShell({
   // From md up the fixed sidebar starts open; below md the Sheet starts closed.
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [phoneSidebarOpen, setPhoneSidebarOpen] = useState(false)
+  const phoneToggleRef = useRef<HTMLButtonElement>(null)
   // Widening past md (a phone turned sideways) closes the phone Sheet for good.
   if (wide && phoneSidebarOpen) setPhoneSidebarOpen(false)
   const shortcut = layoutShortcut()
@@ -205,81 +208,88 @@ export function AdminShell({
 
   return (
     <AdminModuleStateProvider serverReadFailed={moduleStateFailed}>
-      <AdminCommandPaletteProvider
-        {...(aiHelpRouteData === undefined ? {} : { aiHelpRouteData })}
-      >
-        <DeletionOverlay>
-          <LayoutCommands
-            sidebarOpen={wide ? sidebarOpen : phoneSidebarOpen}
-            setSidebarOpen={toggleSidebar}
-          />
-          {sidebarOpen && <AdminSidebar />}
-          {/* Below md: the sidebar opens content-fit in a Sheet over the page. */}
-          <Sheet
-            open={phoneSidebarOpen && !wide}
-            onOpenChange={setPhoneSidebarOpen}
-          >
-            <SheetContent
-              side="left"
-              showCloseButton={false}
-              aria-describedby={undefined}
-              className="gap-0 bg-background data-[side=left]:w-fit"
+      {/* Above the palette: that one is replaced when the module state cannot be
+          read, and the dialog of a delete must stay open then. */}
+      <DeletionOverlay>
+        <AdminCommandPaletteProvider
+          {...(aiHelpRouteData === undefined ? {} : { aiHelpRouteData })}
+        >
+          <LeaveGuardProvider>
+            <LayoutCommands
+              sidebarOpen={wide ? sidebarOpen : phoneSidebarOpen}
+              setSidebarOpen={toggleSidebar}
+            />
+            {sidebarOpen && <AdminSidebar />}
+            {/* Below md: the sidebar opens content-fit in a Sheet over the page. */}
+            <Sheet
+              open={phoneSidebarOpen && !wide}
+              onOpenChange={setPhoneSidebarOpen}
             >
-              <VisuallyHidden>
-                <SheetTitle>{tSidebar("brand")}</SheetTitle>
-              </VisuallyHidden>
-              <AdminSidebar
-                variant="sheet"
-                onNavigate={() => setPhoneSidebarOpen(false)}
-                headerAction={
-                  <SheetClose
-                    title={t("sidebar.title", {
-                      label: t("sidebar.hide"),
-                      shortcut,
-                    })}
-                    className={toggleClassName}
-                  >
-                    <PanelLeftClose className="size-4" />
-                    <span className="sr-only">{t("sidebar.hide")}</span>
-                  </SheetClose>
-                }
-              />
-            </SheetContent>
-          </Sheet>
-          <button
-            type="button"
-            onClick={() => setPhoneSidebarOpen(true)}
-            title={t("sidebar.title", { label: t("sidebar.show"), shortcut })}
-            className={cn(toggleClassName, "fixed top-3 left-3 z-40 md:hidden")}
-          >
-            <PanelLeftOpen className="size-4" />
-            <span className="sr-only">{t("sidebar.show")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((open) => !open)}
-            title={t("sidebar.title", { label: sidebarLabel, shortcut })}
-            className={cn(
-              toggleClassName,
-              "fixed top-3 z-40 hidden md:inline-flex",
-              sidebarOpen ? "left-[12.75rem]" : "left-3"
-            )}
-          >
-            <ToggleIcon className="size-4" />
-            <span className="sr-only">{sidebarLabel}</span>
-          </button>
-          <main
-            data-admin-main=""
-            className={cn(
-              "min-h-screen min-w-0 flex-1 p-6 pt-14 md:pt-6 lg:p-8",
-              sidebarOpen ? "ml-0 md:ml-60" : "ml-0"
-            )}
-          >
-            <ModulesUnavailableNotice />
-            {children}
-          </main>
-        </DeletionOverlay>
-      </AdminCommandPaletteProvider>
+              <SheetContent
+                side="left"
+                showCloseButton={false}
+                aria-describedby={undefined}
+                className="gap-0 bg-background data-[side=left]:w-fit"
+              >
+                <VisuallyHidden>
+                  <SheetTitle>{tSidebar("brand")}</SheetTitle>
+                </VisuallyHidden>
+                <AdminSidebar
+                  variant="sheet"
+                  onNavigate={() => setPhoneSidebarOpen(false)}
+                  returnFocusRef={phoneToggleRef}
+                  headerAction={
+                    <SheetClose
+                      title={t("sidebar.title", {
+                        label: t("sidebar.hide"),
+                        shortcut,
+                      })}
+                      className={toggleClassName}
+                    >
+                      <PanelLeftClose className="size-4" />
+                      <span className="sr-only">{t("sidebar.hide")}</span>
+                    </SheetClose>
+                  }
+                />
+              </SheetContent>
+            </Sheet>
+            <button
+              ref={phoneToggleRef}
+              type="button"
+              onClick={() => setPhoneSidebarOpen(true)}
+              title={t("sidebar.title", { label: t("sidebar.show"), shortcut })}
+              className={cn(toggleClassName, "fixed top-3 left-3 z-40 md:hidden")}
+            >
+              <PanelLeftOpen className="size-4" />
+              <span className="sr-only">{t("sidebar.show")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((open) => !open)}
+              title={t("sidebar.title", { label: sidebarLabel, shortcut })}
+              className={cn(
+                toggleClassName,
+                "fixed top-3 z-40 hidden md:inline-flex",
+                sidebarOpen ? "left-[12.75rem]" : "left-3"
+              )}
+            >
+              <ToggleIcon className="size-4" />
+              <span className="sr-only">{sidebarLabel}</span>
+            </button>
+            <main
+              data-admin-main=""
+              className={cn(
+                // The page editor's height (page-editor.tsx) depends on this padding.
+                "min-h-screen min-w-0 flex-1 p-6 pt-14 md:pt-6 lg:p-8",
+                sidebarOpen ? "ml-0 md:ml-60" : "ml-0"
+              )}
+            >
+              <ModulesUnavailableNotice />
+              {children}
+            </main>
+          </LeaveGuardProvider>
+        </AdminCommandPaletteProvider>
+      </DeletionOverlay>
     </AdminModuleStateProvider>
   )
 }

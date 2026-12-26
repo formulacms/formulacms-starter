@@ -166,6 +166,7 @@ const eslintConfig = defineConfig([
   // Override default ignores of eslint-config-next.
   globalIgnores([
     "app/(sim)/block-sim/from-code/preview.jsx",
+    ".formulacms/local/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

@@ -2,11 +2,12 @@
 
 import { createContext, use, useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { useConvex } from "convex/react"
 import { useTranslations } from "next-intl"
 import { Check, CircleAlert, Loader2 } from "lucide-react"
 import {
   deleteBlockAction,
-  retryBlockDeletionCleanupAction,
   type DeleteBlockResult,
 } from "@/app/(core)/admin/(authenticated)/blocks/actions"
 import {
@@ -18,6 +19,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { renewLogin } from "@/lib/auth/renew-login"
+import { useCaughtError } from "@/lib/i18n/use-caught-error"
 
 type DeleteBlocker = Extract<DeleteBlockResult, { status: "blocked" }>
 
@@ -25,14 +28,19 @@ type DeletionState =
   | { status: "idle" }
   | { status: "deleting"; label: string }
   | { status: "blocked"; label: string; blocker: DeleteBlocker }
-  | {
-      status: "cleanup_pending"
-      type: string
-      label: string
-      message: string
-    }
   | { status: "done"; label: string }
   | { status: "error"; label: string; message: string }
+
+/** Back to Delete, or to the card of the block when Delete is off now. The ids are
+ * in block-lifecycle-panel.tsx. */
+function focusBlockCard(event: Event) {
+  const target =
+    document.querySelector<HTMLElement>('#block-delete:not([aria-disabled="true"])') ??
+    document.getElementById("block-lifecycle")
+  if (!target) return
+  event.preventDefault()
+  target.focus()
+}
 
 const DeletionContext = createContext<{
   startDeletion: (params: { type: string; label: string }) => void
@@ -44,6 +52,16 @@ export function DeletionOverlayProvider({
   children: React.ReactNode
 }) {
   const [state, setState] = useState<DeletionState>({ status: "idle" })
+  const t = useTranslations("inventory")
+  const caughtError = useCaughtError()
+  const router = useRouter()
+  const convex = useConvex()
+
+  // Reads the uses on the block page again. Without a connection the admin would
+  // go to the sign-in page, and the dialog with it.
+  function readPageAgain() {
+    if (convex.connectionState().isWebSocketConnected) router.refresh()
+  }
 
   useEffect(() => {
     if (state.status !== "deleting") return
@@ -77,18 +95,11 @@ export function DeletionOverlayProvider({
     setState({ status: "deleting", label })
 
     try {
+      await renewLogin()
       const result = await deleteBlockAction({ type })
       if (result.status === "blocked") {
         setState({ status: "blocked", label, blocker: result })
-        return
-      }
-      if (result.status === "cleanup_pending") {
-        setState({
-          status: "cleanup_pending",
-          type,
-          label,
-          message: result.message,
-        })
+        if (result.reason !== "signed_out") readPageAgain()
         return
       }
       setState({ status: "done", label })
@@ -96,26 +107,9 @@ export function DeletionOverlayProvider({
       setState({
         status: "error",
         label,
-        message: error instanceof Error ? error.message : "Deletion failed",
+        message: caughtError(error, t("trash.deleteFailed")),
       })
-    }
-  }
-
-  async function retryCleanup(type: string, label: string) {
-    setState({ status: "deleting", label })
-    try {
-      await retryBlockDeletionCleanupAction({ type })
-      setState({ status: "done", label })
-    } catch (error) {
-      setState({
-        status: "cleanup_pending",
-        type,
-        label,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Curation cleanup is still unavailable.",
-      })
+      readPageAgain()
     }
   }
 
@@ -136,6 +130,7 @@ export function DeletionOverlayProvider({
           <DialogContent
             showCloseButton={false}
             className="sm:max-w-sm"
+            onCloseAutoFocus={focusBlockCard}
             onEscapeKeyDown={(e) => {
               if (!canDismiss) e.preventDefault()
             }}
@@ -156,13 +151,6 @@ export function DeletionOverlayProvider({
                 onClose={() => setState({ status: "idle" })}
               />
             )}
-            {state.status === "cleanup_pending" && (
-              <CleanupPendingContent
-                label={state.label}
-                message={state.message}
-                onRetry={() => retryCleanup(state.type, state.label)}
-              />
-            )}
             {state.status === "done" && <DoneContent label={state.label} />}
             {state.status === "error" && (
               <ErrorContent
@@ -179,17 +167,16 @@ export function DeletionOverlayProvider({
 }
 
 function DeletingContent({ label }: { label: string }) {
+  const t = useTranslations("blocks.lifecycle.deleteDialog")
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Deleting {label}</DialogTitle>
-        <DialogDescription>
-          This may take a minute. Please don&apos;t close this tab.
-        </DialogDescription>
+        <DialogTitle>{t("deleting", { label })}</DialogTitle>
+        <DialogDescription>{t("wait")}</DialogDescription>
       </DialogHeader>
       <div className="flex items-center gap-2.5 text-sm font-medium">
         <Loader2 className="size-4 animate-spin" />
-        Checking lifecycle and cleaning up local files…
+        {t("checking")}
       </div>
     </>
   )
@@ -205,6 +192,8 @@ function BlockedContent({
   onClose: () => void
 }) {
   const t = useTranslations("blocks.lifecycle")
+  const tInventory = useTranslations("inventory")
+  const tWrite = useTranslations("blocks.write")
   // An unfinished usage check is never shown as a list of uses to remove.
   const incomplete =
     blocker.reason === "incomplete" ||
@@ -213,14 +202,25 @@ function BlockedContent({
     ? t("deleteBlocked.incomplete")
     : blocker.reason === "system"
       ? t("deleteBlocked.system")
-      : blocker.reason === "referenced"
+      : blocker.reason === "referenced" || blocker.reason === "in_use"
         ? t("deleteBlocked.referenced")
-        : blocker.message
+        : blocker.reason === "code"
+          ? t(`deleteBlocked.${blocker.files.length > 1 ? "inFiles" : blocker.files.length === 1 ? "inFile" : "otherError"}`,
+              { file: blocker.files[0] ?? "", others: blocker.files.length - 1 })
+          : blocker.reason === "signed_out"
+            ? tInventory("contentTypes.lifecycle.permissionTitle")
+            : blocker.reason === "active"
+              ? t("deleteDialog.archiveFirst")
+              : blocker.reason === "kept"
+                ? tWrite("pending", { block: label })
+                : blocker.reason === "failed"
+                  ? tInventory("trash.deleteFailed")
+                  : t(`deleteBlocked.${blocker.reason}`)
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Can&apos;t delete {label}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        <DialogTitle>{t("deleteDialog.cannotDelete", { label })}</DialogTitle>
+        <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
       </DialogHeader>
       {blocker.reason === "in_use" && !incomplete && (
         <div className="space-y-3 text-sm">
@@ -233,7 +233,7 @@ function BlockedContent({
                 >
                   <div className="font-medium">
                     {page.title}
-                    {page.deleted ? " · Trash" : ""}
+                    {page.deleted ? ` · ${t("useStatus.inTrash")}` : ""}
                   </div>
                   <div className="text-muted-foreground">
                     {t("uses", { count: page.count })} ·{" "}
@@ -247,55 +247,36 @@ function BlockedContent({
           </ul>
           {blocker.pageCount > blocker.pages.slice(0, 5).length && (
             <p className="text-muted-foreground">
-              + {blocker.pageCount - blocker.pages.slice(0, 5).length} more
+              {t("morePages", { count: blocker.pageCount - blocker.pages.slice(0, 5).length })}
             </p>
           )}
         </div>
       )}
-      {blocker.reason === "active" && (
-        <p className="text-sm">
-          Archive it from the Block catalog, then retry.
-        </p>
-      )}
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
+      <CloseFooter onClose={onClose} />
     </>
   )
 }
 
-function CleanupPendingContent({
-  label,
-  message,
-  onRetry,
-}: {
-  label: string
-  message: string
-  onRetry: () => void
-}) {
+function CloseFooter({ onClose }: { onClose: () => void }) {
+  const t = useTranslations("accessibility")
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>Finish deleting {label}</DialogTitle>
-        <DialogDescription>{message}</DialogDescription>
-      </DialogHeader>
-      <DialogFooter>
-        <Button onClick={onRetry}>Retry cleanup</Button>
-      </DialogFooter>
-    </>
+    <DialogFooter>
+      <Button variant="outline" onClick={onClose}>
+        {t("close")}
+      </Button>
+    </DialogFooter>
   )
 }
 
 function DoneContent({ label }: { label: string }) {
+  const t = useTranslations("blocks.lifecycle.deleteDialog")
   return (
     <DialogHeader>
       <DialogTitle className="flex items-center gap-2">
         <Check className="size-5 text-green-600" />
-        Deleted {label}
+        {t("deleted", { label })}
       </DialogTitle>
-      <DialogDescription>Redirecting to block catalog...</DialogDescription>
+      <DialogDescription>{t("redirecting")}</DialogDescription>
     </DialogHeader>
   )
 }
@@ -309,20 +290,17 @@ function ErrorContent({
   message: string
   onClose: () => void
 }) {
+  const t = useTranslations("blocks.lifecycle.deleteDialog")
   return (
     <>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
           <CircleAlert className="size-5 text-destructive" />
-          Failed to delete {label}
+          {t("cannotDelete", { label })}
         </DialogTitle>
         <DialogDescription>{message}</DialogDescription>
       </DialogHeader>
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
+      <CloseFooter onClose={onClose} />
     </>
   )
 }

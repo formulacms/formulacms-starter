@@ -1,4 +1,3 @@
-import type { HeadingWarning } from "@/lib/blocks/authoring/admission-feedback"
 import { createRequire } from "node:module"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -9,7 +8,6 @@ import {
   createSampleRelationCards,
   createSampleBlock,
 } from "@/lib/blocks/sample"
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import type { Block } from "@/convex/lib/blocks"
 
 // Keep this dependency in developer scripts: public rendering must never load
@@ -33,51 +31,20 @@ export type BlockAccessibilityResult = {
   failures: string[]
   warnings: string[]
   checkedLocales: string[]
-  headingWarnings: HeadingWarning[]
 }
 
 function refusal(prefix: string, tool: string, rule: string, selector: string, fix: string, standard: string, undecided = false): string {
   return `${prefix}: ${tool} ${rule}${undecided ? " could not decide" : ""} (${selector}): ${fix} Standard: ${standard}`
 }
 
-function headingFailures(document: Document, warnings: string[], flags: Set<HeadingWarning>): string[] {
-  const failures: string[] = []
-  const headings = Array.from(
-    document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role='heading']")
-  )
-  const levelOf = (heading: Element): number =>
-    /^H[1-6]$/.test(heading.tagName)
-      ? Number(heading.tagName.slice(1))
-      : Number(heading.getAttribute("aria-level"))
-  const firstLevelCount = headings.filter(
-    (heading) => levelOf(heading) === 1
-  ).length
-  if (document.querySelectorAll("h1").length !== 1 || firstLevelCount !== 1) {
-    flags.add("count")
-    warnings.push(
-      `expected exactly one h1; found ${firstLevelCount} level-one headings`
-    )
-  }
-  let previousLevel = 0
-  for (const heading of headings) {
-    const level = levelOf(heading)
-    if (level > previousLevel + 1) {
-      flags.add("order")
-      warnings.push(
-        `heading order skips from level ${previousLevel} to ${level}`
-      )
-    }
-    if (Number.isInteger(level) && level >= 1 && level <= 6)
-      previousLevel = level
-    if (heading.closest("button,a,[role='button'],[role='link']")) {
-      failures.push("heading inside button or link")
-    }
-  }
-  return failures
+function headingFailures(document: Document): string[] {
+  return Array.from(document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role='heading']"))
+    .filter((heading) => heading.closest("button,a,[role='button'],[role='link']"))
+    .map(() => "heading inside button or link")
 }
 
 export function renderBlockAccessibilityDocument(type: Block["type"], locale: string): string {
-  const sample = createSampleBlock(type)
+  const sample = createSampleBlock(type, { locale })
   const blocks = [sample]
   const title =
     locale === "fr" ? "Page de vérification" : "Verification page"
@@ -93,7 +60,8 @@ export function renderBlockAccessibilityDocument(type: Block["type"], locale: st
       "main",
       null,
       createElement(DefaultBlockBodyContent, {
-        content: { title, heading: JSON.stringify(buildPMDocForContract(title, { contract: "title" })), blocks },
+        page: { pageType: "page" },
+        content: { title, blocks },
         blocks,
         ctx: {
       locale,
@@ -119,7 +87,6 @@ export async function verifyBlockAccessibility(
     "accessibility: semantic checks only (JSDOM); contrast, layout and interactive browser states require a visual/browser check.",
   ]
   const checkedLocales: string[] = []
-  const headingWarnings = new Set<HeadingWarning>()
   for (const locale of ["en", "fr"]) {
     let dom: InstanceType<typeof JSDOM> | undefined
     const prefix = `accessibility(${locale})`
@@ -150,7 +117,7 @@ export async function verifyBlockAccessibility(
         }
       }
       failures.push(
-        ...headingFailures(window.document, warnings, headingWarnings).map(
+        ...headingFailures(window.document).map(
           (failure) => `${prefix}: ${failure}`
         )
       )
@@ -180,5 +147,5 @@ export async function verifyBlockAccessibility(
       dom?.window.close()
     }
   }
-  return { failures, warnings, checkedLocales, headingWarnings: (["count", "order"] as const).filter((flag) => headingWarnings.has(flag)) }
+  return { failures, warnings, checkedLocales }
 }

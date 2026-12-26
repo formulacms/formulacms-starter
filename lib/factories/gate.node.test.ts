@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -15,15 +16,21 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { FIXTURE_PROSE_TYPE, fixtureProseType } from "@/test-utils/fixture-blocks"
 import { RELEASE_GENERATED_FILES } from "../modules/generated-files"
 import { CREATION_RECORD_PATH } from "../content-types/authoring/recovery"
 import { definitionProblemLines } from "./definitions"
 import { factoryChecksReport, runFactoryChecks, siteFilesFailureMessage } from "./gate"
 import * as despec from "../blocks/authoring/despec"
 import { admitBlockSpec } from "../blocks/authoring/factory-policy"
-import { parseBlockSpecJson, updateBlockType } from "../blocks/authoring/persist"
+import { parseBlockSpecJson, persistBlockSpec, updateBlockType } from "../blocks/authoring/persist"
 import { scaffoldBlock, type BlockSpec, type FieldSpec } from "../blocks/authoring/scaffold"
 import { verifyBlock } from "../blocks/authoring/verify"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 // The gate runs on a temporary copy of the files it reads, so no test edits
 // the real tree.
@@ -38,8 +45,7 @@ const FILES = [
   ".formulacms/place.json",
   ...RELEASE_GENERATED_FILES,
   // The block style index lists the style files that exist, so the copy needs them.
-  "components/blocks/hero.custom.css",
-  "components/blocks/rich-text.custom.css",
+  ...readdirSync(join(repo, "components/blocks")).filter((name) => name.endsWith(".custom.css")).map((name) => `components/blocks/${name}`),
   ...sharedRegistries.flatMap(({ manifest, generated }) => [
     manifest,
     ...generated,
@@ -80,6 +86,21 @@ function copyOfTree(): string {
   return root
 }
 
+/** A text section that the site owner made, whatever shipped blocks the site still has. */
+const TEXT_SPEC = parseBlockSpecJson(JSON.stringify({
+  type: FIXTURE_PROSE_TYPE, label: "Long text", description: "A long text", icon: "FileText", group: "body-copy",
+  primary: { kind: "group", fields: {
+    heading: { kind: "richText", config: { contract: "title", heading: { role: "blockTitle" } } },
+    body: { kind: "richText", config: { profile: "full" } },
+  } },
+}))
+const TEXT_PATH = "convex/lib/blocks/fixtureProse.ts"
+async function copyWithText(): Promise<string> {
+  const root = copyOfTree()
+  await persistBlockSpec(TEXT_SPEC, { root })
+  return root
+}
+
 function edit(root: string, file: string, from: string, to: string) {
   const path = join(root, file)
   const text = readFileSync(path, "utf8")
@@ -95,11 +116,11 @@ function snapshot(root: string) {
 
 describe("factory gate", () => {
   it("refuses a hand-written parent outside a named repeated item", async () => {
-    const root = copyOfTree()
-    const path = "convex/lib/blocks/richText.ts"
+    const root = await copyWithText()
+    const path = TEXT_PATH
     edit(root, path, 'import { group, richText } from "./primitives"', 'import { group, list, richText } from "./primitives"')
     edit(root, path, 'const primary = group({', 'const primary = group({\n  cards: list(group({ title: richText({ contract: "title", heading: { role: "itemTitle" } }) }), { max: 4 }),')
-    edit(root, path, 'headingFloor: { parent: "primary.heading" }', 'headingFloor: { parent: "primary.cards.title" }')
+    edit(root, path, 'heading: { role: "blockTitle" }', 'heading: { role: "blockTitle", parent: "primary.cards.title" }')
     const checks = await runFactoryChecks(root)
     const failure = checks.find(({ name }) => name === "Content-type and block definitions")?.failure
     expect(failure).toContain("parent outside repeated item")
@@ -332,23 +353,19 @@ describe("factory gate", () => {
 describe("registered block admission", () => {
   it.each(['heading-as', 'title-contract', 'heading-floor-parent'])
   ('factory check refuses the non-exemptable recorded rule %s', async (rule) => {
-    const root = copyOfTree()
+    const root = await copyWithText()
     const file = join(root, 'lib/blocks/blocks.manifest.json')
     const manifest = JSON.parse(readFileSync(file, 'utf8')) as Array<{ type: string; admission: { exempt: string[] } }>
-    manifest.find((entry) => entry.type === 'rich-text')!.admission.exempt = [rule]
+    manifest.find((entry) => entry.type === FIXTURE_PROSE_TYPE)!.admission.exempt = [rule]
     writeFileSync(file, JSON.stringify(manifest))
     const checks = await runFactoryChecks(root)
     expect(checks.map((check) => check.failure).filter(Boolean).join('\n')).toMatch(/not exemptable/i)
   })
   it.each([
-    ["heading as", 'heading: { role: "blockTitle" },', 'heading: { role: "blockTitle" }, as: "h2",', /config\.as is not supported/],
+    ["heading as", 'heading: { role: "blockTitle" } }', 'heading: { role: "blockTitle" }, as: "h2" }', /config\.as is not supported/],
   ])("factory gate refuses a hand-written descriptor with %s", async (_name, from, to, expected) => {
-    const root = copyOfTree()
-    const path = "convex/lib/blocks/richText.ts"
-    const renderer = "components/blocks/rich-text.tsx"
-    mkdirSync(dirname(join(root, renderer)), { recursive: true })
-    copyFileSync(join(repo, renderer), join(root, renderer))
-    edit(root, path, from, to)
+    const root = await copyWithText()
+    edit(root, TEXT_PATH, from, to)
     const checks = await runFactoryChecks(root)
     const failure = checks.find((check) => check.name === "Content-type and block definitions")?.failure
     expect(failure).toMatch(expected)
@@ -364,20 +381,14 @@ describe('admission consumer parity', () => {
     { name: 'root config.as', diagnostic: /primary\.config\.as is not supported/, rawAs: 'root-config', change: (s) => { Reflect.set(s.primary, 'config', { as: 'section' }) } },
     { name: 'nested field as', diagnostic: /heading\.as is not supported/, rawAs: 'nested-field', change: (s) => { Reflect.set(s.primary.fields.heading, 'as', 'h2') } },
     { name: 'nested config.as', diagnostic: /config\.as is not supported/, rawAs: 'nested', change: (s) => { Reflect.set((s.primary.fields.heading as { config: object }).config, 'as', 'h2') } },
-    { name: 'opener primary title', diagnostic: /opener cannot own a title field/i, change: (s) => { s.opensPage = true; s.primary.fields.title = { kind: 'text' } } },
-    { name: 'opener block title', diagnostic: /opener cannot own a title field/i, change: (s) => { s.opensPage = true } },
-    { name: 'heading floor', diagnostic: /must declare headingFloor.parent/, change: (s) => { s.primary.fields.body = { kind: 'richText', config: { profile: 'full' } } } },
+    { name: 'heading parent', diagnostic: /must resolve to a title field/, change: (s) => { s.primary.fields.subtitle = { kind: 'richText', config: { contract: 'title', heading: { role: 'itemTitle', parent: 'primary.absent' } } } } },
   ]
 
   it.each(cases.flatMap((item) => [false, true].map((invalid) => ({ ...item, invalid }))))
   ('$name: parser/update, admission, verify and factories agree (invalid=$invalid)', async ({ diagnostic, change, rawAs, invalid }) => {
-    const sourceSpec = structuredClone(despec.blockTypeToSpec('rich-text'))
+    const sourceSpec = structuredClone(TEXT_SPEC)
     if (invalid) change(sourceSpec)
-    const root = copyOfTree()
-    const renderer = 'components/blocks/rich-text.tsx'
-    mkdirSync(dirname(join(root, renderer)), { recursive: true })
-    copyFileSync(join(repo, renderer), join(root, renderer))
-
+    const root = await copyWithText()
     const capture = async (fn: () => unknown | Promise<unknown>) => {
       try { await fn(); return '' } catch (error) { return error instanceof Error ? error.message : String(error) }
     }
@@ -386,7 +397,7 @@ describe('admission consumer parity', () => {
     if (!invalid) expect(parsedUpdate, 'valid parsed update').toBe('')
     const spy = vi.spyOn(despec, 'blockTypeToSpec').mockReturnValue(sourceSpec)
     let verify = ''
-    try { verify = (await verifyBlock('rich-text', { skipFidelity: true })).failures.join('\n') }
+    try { verify = (await verifyBlock(fixtureProseType, { root, skipFidelity: true })).failures.join('\n') }
     finally { spy.mockRestore() }
 
     let descriptor = scaffoldBlock(sourceSpec).descriptorSource
@@ -394,7 +405,7 @@ describe('admission consumer parity', () => {
       const target = rawAs === 'nested' ? 'primary.config.fields.heading.config' : rawAs === 'nested-field' ? 'primary.config.fields.heading' : rawAs === 'root-config' ? 'primary.config' : 'primary'
       descriptor += `\n;(${target} as Record<string, unknown>).as = "h2"\n`
     }
-    writeFileSync(join(root, 'convex/lib/blocks/richText.ts'), descriptor)
+    writeFileSync(join(root, TEXT_PATH), descriptor)
     const factory = (await runFactoryChecks(root)).map((check) => check.failure).filter(Boolean).join('\n')
     for (const [consumer, output] of Object.entries({ admission, parsedUpdate, verify, factory })) {
       expect(diagnostic.test(output), `${consumer} admission diagnostic: ${output}`).toBe(invalid)
@@ -403,26 +414,27 @@ describe('admission consumer parity', () => {
 
   it.each(['heading-as', 'title-contract', 'heading-floor-parent'])
   ('verify and update refuse a recorded non-exemptable rule %s', async (rule) => {
-    const root = copyOfTree()
+    const root = await copyWithText()
     const file = join(root, 'lib/blocks/blocks.manifest.json')
     const rows = JSON.parse(readFileSync(file, 'utf8')) as Array<{ type: string; admission: { exempt: string[] } }>
-    rows.find((entry) => entry.type === 'rich-text')!.admission.exempt = [rule]
+    rows.find((entry) => entry.type === FIXTURE_PROSE_TYPE)!.admission.exempt = [rule]
     writeFileSync(file, JSON.stringify(rows))
-    const spec = structuredClone(despec.blockTypeToSpec('rich-text'))
+    const spec = structuredClone(TEXT_SPEC)
     await expect(updateBlockType(spec, { usageCount: 0 }, root)).rejects.toThrow(/not exemptable/i)
-    const diagnostic = await verifyBlock('rich-text', { root, skipFidelity: true }).then(
+    const spy = vi.spyOn(despec, 'blockTypeToSpec').mockReturnValue(spec)
+    const diagnostic = await verifyBlock(fixtureProseType, { root, skipFidelity: true }).then(
       (result) => result.failures.join('\n'),
       (error: unknown) => error instanceof Error ? error.message : String(error)
-    )
+    ).finally(() => spy.mockRestore())
     expect(diagnostic).toMatch(/not exemptable/i)
   })
 })
 
 it("factory admission re-reads a descriptor after an earlier check", async () => {
-  const root = copyOfTree()
+  const root = await copyWithText()
   const first = await runFactoryChecks(root)
   expect(first.find((check) => check.name === "Content-type and block definitions")?.failure).toBeUndefined()
-  edit(root, "convex/lib/blocks/richText.ts", 'heading: { role: "blockTitle" },', 'heading: { role: "blockTitle" }, as: "h2",')
+  edit(root, TEXT_PATH, 'heading: { role: "blockTitle" } }', 'heading: { role: "blockTitle" }, as: "h2" }')
   const second = await runFactoryChecks(root)
   expect(second.find((check) => check.name === "Content-type and block definitions")?.failure)
     .toContain("config.as is not supported")

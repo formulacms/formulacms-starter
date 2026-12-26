@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import type { Block } from "@/convex/lib/blocks"
+import { fixtureProseType } from "@/test-utils/fixture-blocks"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 // A seam spy: count how many blocks the page check actually re-validates.
 const writeBlockFields = vi.hoisted(() => vi.fn())
@@ -20,7 +26,7 @@ vi.mock("@/convex/lib/richtext/write", async (importActual) => {
 import { prepareBlockTitles, prepareBlockTitleDraft } from "./title-write"
 
 function hero(id: string, title?: string): Block {
-  const sample = createSampleBlock("rich-text")
+  const sample = createSampleBlock(fixtureProseType)
   return {
     ...sample,
     id,

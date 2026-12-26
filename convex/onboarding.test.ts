@@ -225,6 +225,93 @@ describe("site URL validation", () => {
     ])
   })
 
+  test.each([
+    ["an empty name", ""],
+    ["a name of spaces only", "   "],
+  ])(
+    "B905: updateSettings refuses %s without changing settings",
+    async (_case, siteName) => {
+      const t = await makeSettingsTest()
+      const before = await readSettingsRows(t)
+      expect(before).toHaveLength(1)
+
+      await expect(
+        t.withIdentity(ownerIdentity).mutation(api.cms.settings.updateSettings, {
+          siteName,
+          contactEmail: "must-not-persist@example.com",
+        })
+      ).rejects.toMatchObject({ data: { code: "SITE_NAME_REQUIRED" } })
+      await expect(readSettingsRows(t)).resolves.toEqual(before)
+    }
+  )
+
+  test("B905: updateSettings stores the site name without its outer spaces and refreshes the site once", async () => {
+    const t = await makeSettingsTest()
+    const owner = t.withIdentity(ownerIdentity)
+    const scheduledCount = () =>
+      t.run(
+        async (ctx) =>
+          (await ctx.db.system.query("_scheduled_functions").take(5)).length
+      )
+
+    await owner.mutation(api.cms.settings.updateSettings, {
+      siteName: " Bakery ",
+    })
+    await expect(readSettingsRows(t)).resolves.toMatchObject([
+      { siteName: "Bakery" },
+    ])
+    await expect(scheduledCount()).resolves.toBe(1)
+
+    // The same name with added spaces is no public change.
+    await owner.mutation(api.cms.settings.updateSettings, {
+      siteName: "  Bakery  ",
+    })
+    await expect(readSettingsRows(t)).resolves.toMatchObject([
+      { siteName: "Bakery" },
+    ])
+    await expect(scheduledCount()).resolves.toBe(1)
+  })
+
+  test("the owner's text about the site is stored up to its limit, only the owner reads it, and an empty text clears it", async () => {
+    const t = await makeSettingsTest()
+    const owner = t.withIdentity(ownerIdentity)
+    const stored = async () => (await readSettingsRows(t))[0]!.aboutSite
+    const update = (aboutSite: string) =>
+      owner.mutation(api.cms.settings.updateSettings, { aboutSite })
+
+    await update(` ${"a".repeat(2_001)} `)
+    expect(await stored()).toBe("a".repeat(2_000))
+    await update("  Ten lessons cost 340 €.  ")
+    expect(await stored()).toBe("Ten lessons cost 340 €.")
+    await owner.mutation(api.cms.settings.updateSettings, { siteName: "Renamed" })
+    expect(await stored()).toBe("Ten lessons cost 340 €.")
+
+    // Guard: no visitor gets the text.
+    expect(await t.query(api.cms.settings.getSettings, {})).toBeNull()
+    for (const answer of [
+      await t.query(api.cms.settings.getPublicChrome, {}),
+      await t.query(api.cms.settings.getSiteConfig, {}),
+    ])
+      expect(JSON.stringify(answer)).not.toContain("Ten lessons")
+
+    await update("")
+    expect(await stored()).toBe("")
+  })
+
+  test("B905: updateSettings leaves an omitted site name unchanged", async () => {
+    const t = await makeSettingsTest()
+
+    await t
+      .withIdentity(ownerIdentity)
+      .mutation(api.cms.settings.updateSettings, {
+        contactEmail: "hello@example.com",
+      })
+
+    await expect(readSettingsRows(t)).resolves.toMatchObject([
+      { siteName: originalSettings.siteName, contactEmail: "hello@example.com" },
+    ])
+  })
+
   test.each(invalidSiteUrls)(
     "bootstrapInstallation refuses %s without writing",
     async (siteUrl) => {

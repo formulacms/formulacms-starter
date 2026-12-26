@@ -1,3 +1,4 @@
+import { archiveBlockTypes } from "@/test-utils/archived-blocks"
 import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -339,7 +340,6 @@ describe("whole-page saved-content duplication", () => {
     expect(copy.shared?.createdAt).not.toBe(1)
     for (const locale of ["en", "fr"]) {
       const old = original.drafts.find((draft) => draft.locale === locale)!
-      expect(copy.drafts.find((draft) => draft.locale === locale)?.content).toHaveProperty("heading", (old.content as {heading?:string}).heading)
       expect(copy.drafts.find((draft) => draft.locale === locale)).toMatchObject({
         slug: `${locale}-product-copy-01`,
         content: old.content,
@@ -749,10 +749,7 @@ describe("copy owns its content and accounting", () => {
   test("new content cannot reassign an archived block type and the refusal leaves no copy", blockProfile(["rich-text"]), async () => {
     const { t, owner } = await fixture()
     const source = await create(owner, { blocks: [createInstalledSampleBlock("rich-text")] })
-    await t.run(async (ctx) => {
-      const settings = (await ctx.db.query("siteSettings").unique())!
-      await ctx.db.patch("siteSettings", settings._id, { archivedBlockTypes: ["rich-text"] })
-    })
+    archiveBlockTypes("rich-text")
     const before = await allRows(t)
     await expect(duplicate(owner, source)).rejects.toThrow("Archived Block Type")
     expect(await allRows(t)).toEqual(before)

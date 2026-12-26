@@ -21,7 +21,7 @@ import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
 import { contactFormPresentation } from "@/lib/forms/contact-presentation"
-import type { ContactFormBlock } from "@/convex/lib/blocks/contactForm"
+import { CONTACT_AFTER_SEND, CONTACT_TEXT_PATHS, needsForms, type ContactBlock } from "@/lib/forms/contact-block"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { CoverageOutcome } from "./coverage-report"
@@ -95,7 +95,7 @@ function inspectCoverageFixture(
   // Expected values come from the pure engine definition, never from emitted
   // callbacks. Render the original omitted/empty fixture below unchanged.
   // Form module: its blocks render default contact copy for empty fields.
-  const formBlock = descriptor.requiresModule === "form"
+  const formBlock = needsForms(descriptor)
   const effectiveBlock = formBlock
     ? { ...fixture.block, primary: { ...(fixture.block.primary as Record<string, unknown>), ...Object.fromEntries(Object.entries(CONTACT_EDITABLE_DEFAULTS.en).map(([key, fallback]) => [key, (fixture.block.primary as Record<string, string>)[key]?.trim() || fallback])) } }
     : fixture.block
@@ -118,11 +118,10 @@ function inspectCoverageFixture(
     )
   inspect(descriptor.primary, effectiveBlock.primary, "primary")
   if (descriptor.items) inspect(descriptor.items, fixture.block.items, "items")
-  if (fixture.pageHeading) kinds.set("page.heading", "richText")
   const expected = new Set(fixture.expectedPaths)
   if (formBlock && !isolated)
-    for (const field of fieldCoverageInventory("contact-form", descriptor))
-      if (field.kind === "text" && field.status !== "unsupported") expected.add(field.path)
+    for (const path of CONTACT_TEXT_PATHS)
+      if (path !== CONTACT_AFTER_SEND) expected.add(path)
   const stamp = ({
     fieldPath,
     kind,
@@ -153,10 +152,7 @@ function inspectCoverageFixture(
       return rendered
     }
     const html = renderToStaticMarkup(rendered)
-    const value =
-      path === "page.heading"
-        ? fixture.pageHeading
-        : coverageValueAt(effectiveBlock, path)
+    const value = coverageValueAt(effectiveBlock, path)
     if (kind === "richText" && suppliedValue !== value)
       fail(path, `callback value disagrees with the descriptor value`)
     if (kind === "image") {
@@ -180,7 +176,7 @@ function inspectCoverageFixture(
           `image host/value association disagrees with descriptor source URL`
         )
     } else if (kind === "icon") {
-      // The host draws the stored system icon (an svg), or nothing while empty.
+      // The host draws the stored system icon (an svg), or none while empty.
       const drawn = html.includes("<svg")
       if (drawn !== (typeof value === "string" && value.trim().length > 0))
         fail(path, `icon host/value association disagrees with descriptor value`)
@@ -245,19 +241,20 @@ function inspectCoverageFixture(
 /** Prove conditional slots using the same host/value stamping as block coverage. */
 export function inspectConditionalContactCoverage(
   fixture: CoverageFixture,
+  descriptor: CoverageDescriptor,
   presentation: typeof contactFormPresentation = contactFormPresentation
 ): { defects: CoverageDefect[]; proofs: { path: string; reason: string }[] } {
   const defects: CoverageDefect[] = []
   const proofs: { path: string; reason: string }[] = []
-  for (const { path } of blockDefs["contact-form"].coverage) {
+  for (const { path } of descriptor.coverage ?? []) {
     const key = path.slice("primary.".length) as keyof ReturnType<typeof contactFormPresentation>["slots"]
     const authored = coverageValueAt(fixture.block, path)
     let copyMatches = false
     const result = inspectCoverageFixture(
       { ...fixture, expectedPaths: [path] },
-      blockDefs["contact-form"],
+      descriptor,
       (block, ctx) => {
-        const view = presentation(block as ContactFormBlock, ctx)
+        const view = presentation(block as ContactBlock, ctx)
         copyMatches = typeof authored === "string" && authored.trim().length > 0 && (key === "submitLabel" ? view.copy.submitLabel : view.thankYouMessage) === authored
         return view.slots[key]
       },
@@ -502,8 +499,8 @@ export function checkPresentationCoverage(
       descriptor,
       render
     )
-    if (entry.type === "contact-form" && entry.presentation === "default") {
-      const conditional = inspectConditionalContactCoverage(filled)
+    if (needsForms(descriptor) && entry.presentation === "default") {
+      const conditional = inspectConditionalContactCoverage(filled, descriptor)
       inspected.defects.push(...conditional.defects)
       labProofs = conditional.proofs
     }

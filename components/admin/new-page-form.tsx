@@ -38,6 +38,7 @@ import {
   contentTypeDefs,
   type ContentType,
 } from "@/convex/lib/contentTypes"
+import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { validate } from "convex-helpers/validators"
 import {
   INSTALLED_BLOCK_TYPES,
@@ -160,13 +161,12 @@ export function NewPageForm({
     )?.type ??
     visibleContentTypes[0]?.type ??
     preferredPageType
-  // A type that owns a page Heading names this field as the page editor
-  // does ("Heading"); other types keep "Title".
-  const ownsHeading = contentTypeDefs[pageType].capabilities.pageHeading
+  // The field is named as in the page editor: page name, Heading or title.
+  const nameKind = pageNameKind(contentTypeDefs[pageType])
   const form = useForm<NewPageValues>({
     resolver: zodResolver(
       createNewPageSchema(
-        tNew(ownsHeading ? "validation.headingRequired" : "validation.titleRequired")
+        tNew(`validation.${nameKind}Required`)
       )
     ),
     defaultValues: { title: "" },
@@ -270,19 +270,15 @@ export function NewPageForm({
         fallback = tNew("availabilityNotConfirmed")
         throw new Error(fallback)
       }
-      const effectiveTitle =
-        data.title || title.trim() || getContentDefault(locale, "importedPage")
       const id = await createPage({
         pageType,
         status: "draft",
-        title: effectiveTitle,
+        title: data.title,
         defaultLocale: locale,
         content: {
           [locale]: {
-            title: effectiveTitle,
-            ...(contentTypeDefs[pageType].capabilities.pageHeading
-              ? { heading: data.heading }
-              : {}),
+            title: data.title,
+            ...(nameKind === "heading" ? { heading: data.heading } : {}),
             blocks: [importedBlock],
           },
         },
@@ -330,7 +326,7 @@ export function NewPageForm({
               name="title"
               render={({ field }) => (
                 <FormItem className="space-y-1.5 p-4">
-                  <FormLabel>{tNew(ownsHeading ? "headingLabel" : "titleLabel")}</FormLabel>
+                  <FormLabel>{tNew(`${nameKind}Label`)}</FormLabel>
                   <FormControl>
                     <Input placeholder={tNew("titlePlaceholder")} {...field} />
                   </FormControl>
@@ -454,6 +450,9 @@ export function NewPageForm({
         {canImportMarkdown && (
           <ImportMarkdownDialog
             returnFocusRef={importButtonRef}
+            nameKind={nameKind}
+            initialName={nameKind === "name" ? title.trim() : ""}
+            defaultName={getContentDefault(locale, "importedPage")}
             open={importOpen}
             onOpenChange={setImportOpen}
             onImport={handleMarkdownImport}

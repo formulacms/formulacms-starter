@@ -21,7 +21,7 @@ export type RestoreDiff = {
 async function lines(args: string[], consume: (line: string) => void): Promise<void> {
   const child = spawn("unzip", args, { stdio: ["ignore", "pipe", "ignore"] })
   const finished = new Promise<void>((resolve, reject) => {
-    child.once("error", () => reject(new Error("Restore needs unzip installed to read backup ZIP files.")))
+    child.once("error", () => reject(new Error("Install unzip first: it is needed to read backup ZIP files.")))
     child.once("close", (code) => code === 0 ? resolve() : reject(new Error("Could not read the backup ZIP file.")))
   })
   // Attach rejection handling before asynchronously consuming the stream.
@@ -45,20 +45,20 @@ export async function readBackup(path: string): Promise<BackupTables> {
   for (const name of entries) {
     if (seen.has(name) || /[\\\x00-\x1f\x7f*?\[\]]/.test(name) ||
       name.startsWith("/") || name.split("/").some((part) => part === "." || part === "..")) {
-      throw new Error("Unexpected backup ZIP layout. Restore stopped before changing the site.")
+      throw new Error("Unexpected backup ZIP layout. The site was not changed.")
     }
     seen.add(name)
     if (name === "README.md") continue
     const match = /^(?:(?:_components\/[A-Za-z0-9_-]+)\/)*([A-Za-z0-9_]+)\/(.+)$/.exec(name)
     const directory = /^(?:_components\/[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9_]+\/)?$/.test(name)
     if (name.endsWith("/") && directory) continue
-    if (!match) throw new Error("Unexpected backup ZIP layout. Restore stopped before changing the site.")
+    if (!match) throw new Error("Unexpected backup ZIP layout. The site was not changed.")
     const [, table, leaf] = match
     if (table === "_tables" && leaf === "documents.jsonl") continue
     if (leaf === "documents.jsonl") documents.push({ name, table: name.slice(0, -"/documents.jsonl".length) })
     else if (leaf === "generated_schema.jsonl") continue
     else if (table === "_storage" && !leaf.includes("/") && leaf.length > 0) continue
-    else throw new Error("Unexpected backup ZIP layout. Restore stopped before changing the site.")
+    else throw new Error("Unexpected backup ZIP layout. The site was not changed.")
   }
   if (!documents.length) throw new Error("The backup contains no document tables.")
   const result: BackupTables = new Map()

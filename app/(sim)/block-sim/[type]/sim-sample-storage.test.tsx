@@ -1,3 +1,6 @@
+import { articleType, bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
@@ -53,10 +56,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 test("bridge accepts subsets of the block fields and refuses unknown or duplicate paths", blockProfile([]), () => {
-  const field = sampleFields(createSampleBlock("hero"))[0]!
+  const field = sampleFields(createSampleBlock(bannerType))[0]!
   const bridge = installSimTestBridge(window)
   bridge.connect = vi.fn()
-  testingRender(<VisualTweakProvider type="hero" view="desktop"><span /></VisualTweakProvider>)
+  testingRender(<VisualTweakProvider type={bannerType} view="desktop"><span /></VisualTweakProvider>)
   const signal = () => act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   bridge.fields = [{ ...field, path: "primary.unknown" }]
   signal()
@@ -71,9 +74,9 @@ test("bridge accepts subsets of the block fields and refuses unknown or duplicat
 test("history-neutral context changes hydrate separate presentation/locale keys; same-context reconnect preserves live edits and undo", blockProfile([]), async () => {
   window.localStorage.clear()
   window.sessionStorage.clear()
-  const fields = sampleFields(createSampleBlock("hero"))
+  const fields = sampleFields(createSampleBlock(bannerType))
   const key = (presentation: string, locale: string) =>
-    sampleStorageKey("hero", presentation, locale, "default")
+    sampleStorageKey(bannerType, presentation, locale, "default")
   for (const [presentation, locale, value] of [
     ["default", "en", "English"],
     ["centered", "en", "Centered"],
@@ -84,7 +87,7 @@ test("history-neutral context changes hydrate separate presentation/locale keys;
       JSON.stringify({ "primary.eyebrow": value })
     )
   const untouched = sampleStorageKey(
-    "rich-text",
+    articleType,
     "default",
     "en",
     "default"
@@ -104,7 +107,7 @@ test("history-neutral context changes hydrate separate presentation/locale keys;
   let bridge = configure()
   const tree = (presentation: string, locale: string) => (
     <VisualTweakProvider
-      type="hero"
+      type={bannerType}
       view="desktop"
       presentation={presentation}
       locale={locale}
@@ -189,15 +192,15 @@ test.each(["blocked-getter", "blocked-write", "corrupt"])(
     window.localStorage.clear()
     vi.clearAllMocks()
     const original = Object.getOwnPropertyDescriptor(window, "localStorage")!
-    const fields = sampleFields(createSampleBlock("hero"))
-    const defaults = buildSamplePresets("hero", fields)
+    const fields = sampleFields(createSampleBlock(bannerType))
+    const defaults = buildSamplePresets(bannerType, fields)
     const bridge = installSimTestBridge(window)
     bridge.fields = fields
     const storage = window.localStorage
     const write = Storage.prototype.setItem
     if (failure === "corrupt")
       storage.setItem(
-        sampleStorageKey("hero", "default", "en", "default"),
+        sampleStorageKey(bannerType, "default", "en", "default"),
         JSON.stringify({
           "primary.eyebrow": "Should not partially survive",
           unknown: "corrupt",
@@ -220,7 +223,7 @@ test.each(["blocked-getter", "blocked-write", "corrupt"])(
         write.call(this, key, value)
       })
     const mounted = render(
-      <VisualTweakProvider type="hero" view="desktop">
+      <VisualTweakProvider type={bannerType} view="desktop">
         <Values />
       </VisualTweakProvider>
     )
@@ -247,14 +250,14 @@ test("real provider keeps sample edits across mode, view and reload", blockProfi
   window.localStorage.clear()
   window.sessionStorage.clear()
   vi.clearAllMocks()
-  const key = sampleStorageKey("hero", "default", "en", "default")
+  const key = sampleStorageKey(bannerType, "default", "en", "default")
   window.localStorage.setItem(key, JSON.stringify({ "primary.eyebrow": "Remembered sample" }))
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId = () => "editor"
   let callbacks: SimFrameCallbacks | null = null
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
-  const tree = (view: "desktop" | "mobile") => <VisualTweakProvider type="hero" view={view}><Values /></VisualTweakProvider>
+  const tree = (view: "desktop" | "mobile") => <VisualTweakProvider type={bannerType} view={view}><Values /></VisualTweakProvider>
   let mounted = render(tree("desktop"))
   const connect = () => act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   connect()
@@ -279,7 +282,7 @@ test("mode shortcuts honor flush refusal and leave ordinary editable letters alo
   const bridge = installSimTestBridge(window)
   bridge.flush = () => false
   render(
-    <VisualTweakProvider type="hero" view="desktop">
+    <VisualTweakProvider type={bannerType} view="desktop">
       <Values />
     </VisualTweakProvider>
   )
@@ -361,7 +364,7 @@ test.each(["save-refused", "undo-refused", "undo-succeeds"] as const)(
           }
     )
     const bridge = installSimTestBridge(window)
-    bridge.fields = sampleFields(createSampleBlock("hero"))
+    bridge.fields = sampleFields(createSampleBlock(bannerType))
     bridge.editorSessionId = () => "editor"
     let callbacks: SimFrameCallbacks | null = null
     bridge.connect = (id, next) => {
@@ -382,7 +385,7 @@ test.each(["save-refused", "undo-refused", "undo-succeeds"] as const)(
       )
     }
     render(
-      <VisualTweakProvider type="hero" view="desktop">
+      <VisualTweakProvider type={bannerType} view="desktop">
         <Capture />
       </VisualTweakProvider>
     )
@@ -413,7 +416,7 @@ test.each(["save-refused", "undo-refused", "undo-succeeds"] as const)(
       })
     })
     const storageKey = sampleStorageKey(
-      "hero",
+      bannerType,
       "default",
       "en",
       "default"
@@ -461,12 +464,12 @@ test.each(["save-refused", "undo-refused", "undo-succeeds"] as const)(
     )
     await waitFor(() =>
       expect(undoSpacingBatchAction).toHaveBeenCalledExactlyOnceWith({
-        type: "hero",
+        type: bannerType,
         checkpointId: "saved-checkpoint",
       })
     )
     await waitFor(() => expect(current.saving).toBe(false))
-    expect(current.samples["primary.eyebrow"]).toBe(outcome === "undo-refused" ? dirty : "We're hiring!")
+    expect(current.samples["primary.eyebrow"]).toBe(outcome === "undo-refused" ? dirty : "What's new")
     expect(window.localStorage.getItem(storageKey)).toBeNull()
     expect(current.savedCheckpoint?.id ?? null).toBe(
       outcome === "undo-refused" ? "saved-checkpoint" : null
@@ -494,12 +497,12 @@ test.each(["en", "fr"] as const)("%s text-only Review Save clears its draft, cap
   vi.mocked(applySpacingBatchAction).mockResolvedValue({ok:true,applied:1,skipped:0,results:[],files:["convex/lib/blocks/hero.ts"],version:1,checkpointId:"text-only",sourceHash:"renderer",sampleSourceHash:"saved-sample",targets:[],diffs:[]})
   vi.mocked(undoSpacingBatchAction).mockResolvedValue({ok:true,files:["convex/lib/blocks/hero.ts"],version:2,sourceHash:"renderer",previousSourceHash:"renderer",sampleSourceHash:"sample-hash",targets:[]})
   const bridge=installSimTestBridge(window)
-  bridge.fields=sampleFields(createSampleBlock("hero",{locale}))
+  bridge.fields=sampleFields(createSampleBlock(bannerType,{locale}))
   bridge.editorSessionId=()=>"text-only"
   let callbacks!:SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>
   bridge.connect=(id,next)=>{bridge.sessionId=id;callbacks=next}
   function Probe(){const value=useVisualTweak();useLayoutEffect(()=>{current=value},[value]);return <><VisualTweakSaveBar /><SavedAppearanceUndo /></>}
-  const mounted=render(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+  const mounted=render(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
   act(()=>window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED,{detail:bridge})))
   await act(async()=>{})
   const before=current.samples["primary.eyebrow"]
@@ -511,10 +514,10 @@ test.each(["en", "fr"] as const)("%s text-only Review Save clears its draft, cap
   const save=screen.getByRole("button",{name:"Save appearance changes"})
   expect(save).toBeEnabled()
   await act(async()=>{await current.save()})
-  expect(applySpacingBatchAction).toHaveBeenCalledExactlyOnceWith({type:"hero",edits:[],samples:{sourceHash:"sample-hash",edits:[expect.objectContaining({locale,path:"primary.eyebrow",value:"Sample changed"})]}})
-  expect(captureBlockThumbnail).toHaveBeenCalledExactlyOnceWith("hero", "text-only")
+  expect(applySpacingBatchAction).toHaveBeenCalledExactlyOnceWith({type:bannerType,edits:[],samples:{sourceHash:"sample-hash",edits:[expect.objectContaining({locale,path:"primary.eyebrow",value:"Sample changed"})]}})
+  expect(captureBlockThumbnail).toHaveBeenCalledExactlyOnceWith(bannerType, "text-only")
   expect(current.editCount).toBe(0)
-  expect(window.localStorage.getItem(sampleStorageKey("hero","default",locale,"default"))).toBeNull()
+  expect(window.localStorage.getItem(sampleStorageKey(bannerType,"default",locale,"default"))).toBeNull()
   await act(async()=>{await current.undoSaved()})
   expect(current.samples["primary.eyebrow"]).toBe(before)
   expect(current.editCount).toBe(0)
@@ -533,14 +536,14 @@ test.each(["en", "fr"] as const)("%s reload retains both saved Undo receipts, in
   window.sessionStorage.clear()
   vi.clearAllMocks()
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero", { locale }))
+  bridge.fields = sampleFields(createSampleBlock(bannerType, { locale }))
   bridge.editorSessionId = () => "saved-chain"
   const target = { loc: "components/blocks/hero.tsx:11:5", tag: "section", sourceHash: "source-0", sourceClassTokens: ["lg:[&&&]:pt-4"], editable: true, templateWide: false, label: "Hero", path: "primary" }
   bridge.targets = [target]
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return <><VisualTweakSaveBar /><SavedAppearanceUndo /></> }
-  const tree = <VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>
+  const tree = <VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>
   let mounted = render(tree)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   await act(async () => {})
@@ -569,11 +572,11 @@ test.each(["en", "fr"] as const)("%s reload retains both saved Undo receipts, in
   for (const step of [2, 1]) {
     vi.mocked(undoSpacingBatchAction).mockResolvedValueOnce({ ok: true, files: [], version: 3 + step, sourceHash: `source-${step - 1}`, previousSourceHash: `source-${step}`, targets: [], picturesRestored: true })
     await act(async () => { await current.undoSaved() })
-    expect(undoSpacingBatchAction).toHaveBeenLastCalledWith({ type: "hero", checkpointId: `save-${step}` })
+    expect(undoSpacingBatchAction).toHaveBeenLastCalledWith({ type: bannerType, checkpointId: `save-${step}` })
     expect(current.savedCheckpoint?.id ?? null).toBe(step === 2 ? "save-1" : null)
     if (locale === "fr") expect(current.samples["primary.eyebrow"]).toBe(sampleBefore)
   }
-  expect(window.sessionStorage.getItem("block-save-checkpoint:hero")).toBeNull()
+  expect(window.sessionStorage.getItem("block-save-checkpoint:screen-banner")).toBeNull()
   mounted.unmount()
 })
 
@@ -592,12 +595,12 @@ test.each(["success", "failure", "rejection"] as const)("combined Save stays bus
   const afterTarget={...target,sourceHash:"after-source",sourceClassTokens:["lg:[&&&]:pt-8"]}
   vi.mocked(applySpacingBatchAction).mockResolvedValue({ok:true,applied:1,skipped:0,results:[{id:JSON.stringify([target.loc,"desktop","spacing:pt"]),status:"applied"}],files:["components/blocks/hero.tsx","convex/lib/blocks/hero.ts"],version:1,checkpointId:"capture-pending",sourceHash:"after-source",sampleSourceHash:"after-sample",targets:[afterTarget],diffs:[{target:target.loc,tag:target.tag,scope: "desktop",group:"spacing:pt",before:"lg:[&&&]:pt-4",after:"lg:[&&&]:pt-8"}]})
   const bridge=installSimTestBridge(window)
-  bridge.fields=sampleFields(createSampleBlock("hero"))
+  bridge.fields=sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId=()=>"capture-pending"
   let callbacks!:SimFrameCallbacks,current!:ReturnType<typeof useVisualTweak>
   bridge.connect=(id,next)=>{bridge.sessionId=id;callbacks=next}
   function Probe(){const value=useVisualTweak();useLayoutEffect(()=>{current=value},[value]);return <><VisualTweakSaveBar /><SavedAppearanceUndo /></>}
-  const mounted=render(<VisualTweakProvider type="hero" view="desktop"><Probe /></VisualTweakProvider>)
+  const mounted=render(<VisualTweakProvider type={bannerType} view="desktop"><Probe /></VisualTweakProvider>)
   act(()=>window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED,{detail:bridge})))
   await act(async()=>{})
   act(()=>{
@@ -635,17 +638,17 @@ test("clean opening is checked before edits: field reconnect never prompts, fres
   let callbacks: SimFrameCallbacks | undefined
   const configure = () => {
     const bridge = installSimTestBridge(window)
-    bridge.fields = sampleFields(createSampleBlock("hero"))
+    bridge.fields = sampleFields(createSampleBlock(bannerType))
     bridge.editorSessionId = () => "editor"
     bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
     return bridge
   }
   let bridge = configure()
-  const mounted = render(<VisualTweakProvider type="hero" view="desktop"><Values /></VisualTweakProvider>)
+  const mounted = render(<VisualTweakProvider type={bannerType} view="desktop"><Values /></VisualTweakProvider>)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   await waitFor(() => expect(callbacks).toBeDefined())
   act(() => expect(callbacks!.change({ generation: bridge.generation, sessionId: bridge.sessionId, editorSessionId: "editor", revision: 1, path: "primary.eyebrow", value: "Kept temporary edit", selection: null })).toBe(true))
-  const key = sampleStorageKey("hero", "default", "en", "default")
+  const key = sampleStorageKey(bannerType, "default", "en", "default")
   await waitFor(() => expect(window.localStorage.getItem(key)).toContain("Kept temporary edit"))
   delete (window as SimFrameWindow).__formulacmsSimFrame
   bridge = configure()
@@ -655,7 +658,7 @@ test("clean opening is checked before edits: field reconnect never prompts, fres
   window.history.pushState(null, "", "/admin/blocks")
   mounted.unmount()
   window.history.pushState(null, "", "/admin/blocks/hero-recovery-regression")
-  render(<VisualTweakProvider type="hero" view="desktop"><Values /></VisualTweakProvider>)
+  render(<VisualTweakProvider type={bannerType} view="desktop"><Values /></VisualTweakProvider>)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   expect(await screen.findByRole("alertdialog")).toHaveTextContent("Unsaved changes")
   fireEvent.click(screen.getByRole("button", { name: "Keep" }))
@@ -669,14 +672,14 @@ test("clean opening is checked before edits: field reconnect never prompts, fres
 test("H5 Save agrees with its checkpoint: empty sample plus spacing saves spacing only", blockProfile([]), async () => {
   window.localStorage.clear(); window.sessionStorage.clear(); vi.clearAllMocks()
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId = () => "empty-save"
   const target = {loc:"components/blocks/hero.tsx:11:5",tag:"section",sourceHash:"source-0",sourceClassTokens:["lg:[&&&]:pt-4"],editable:true,templateWide:false,label:"Hero",path:"primary"}
   bridge.targets = [target]
   let callbacks!:SimFrameCallbacks, current!:ReturnType<typeof useVisualTweak>
   bridge.connect = (id,next) => { bridge.sessionId=id; callbacks=next }
   function Probe() { const value=useVisualTweak(); useLayoutEffect(()=>{current=value},[value]); return null }
-  const mounted = render(<VisualTweakProvider type="hero" view="desktop"><Probe /></VisualTweakProvider>)
+  const mounted = render(<VisualTweakProvider type={bannerType} view="desktop"><Probe /></VisualTweakProvider>)
   act(()=>window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED,{detail:bridge})))
   await act(async()=>{})
   const before=current.samples["primary.eyebrow"]
@@ -693,10 +696,10 @@ test("H5 Save agrees with its checkpoint: empty sample plus spacing saves spacin
 
 test("H5 a stored draft containing only empty text does not trigger recovery", blockProfile([]), async () => {
   window.localStorage.clear(); window.sessionStorage.clear()
-  window.localStorage.setItem(sampleStorageKey("hero","default","en","default"),JSON.stringify({"primary.eyebrow":"  "}))
+  window.localStorage.setItem(sampleStorageKey(bannerType,"default","en","default"),JSON.stringify({"primary.eyebrow":"  "}))
   const bridge=installSimTestBridge(window)
-  bridge.fields=sampleFields(createSampleBlock("hero"))
-  render(<VisualTweakProvider type="hero" view="desktop"><Values /></VisualTweakProvider>)
+  bridge.fields=sampleFields(createSampleBlock(bannerType))
+  render(<VisualTweakProvider type={bannerType} view="desktop"><Values /></VisualTweakProvider>)
   act(()=>window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED,{detail:bridge})))
   await act(async()=>{})
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
@@ -711,18 +714,18 @@ test.each(["en", "fr"])("review: recovered %s sample retains field provenance th
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>
   const connect = () => {
     const bridge = installSimTestBridge(window)
-    bridge.fields = sampleFields(createSampleBlock("hero"))
+    bridge.fields = sampleFields(createSampleBlock(bannerType))
     bridge.editorSessionId = () => "editor"
     bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
     return bridge
   }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
   let bridge = connect()
-  const mounted = render(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+  const mounted = render(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   await act(async () => {})
   act(() => callbacks.change({ generation: bridge.generation, sessionId: bridge.sessionId, editorSessionId: "editor", revision: 1, path: "primary.eyebrow", value: "Draft text", selection: null }))
-  const key = sampleStorageKey("hero", "default", locale, "default")
+  const key = sampleStorageKey(bannerType, "default", locale, "default")
   await waitFor(() => expect(window.localStorage.getItem(key)).toContain("Draft text"))
   window.history.pushState(null, "", "/admin/blocks")
   mounted.unmount()
@@ -730,32 +733,32 @@ test.each(["en", "fr"])("review: recovered %s sample retains field provenance th
   window.history.pushState(null, "", "/admin/blocks/hero-review-recovery")
   vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "new-source" })
   bridge = connect()
-  const reopened = render(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+  const reopened = render(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   fireEvent.click(await screen.findByRole("button", { name: "Keep" }))
-  reopened.rerender(<VisualTweakProvider type="hero" view="desktop" locale={locale === "en" ? "fr" : "en"}><Probe /></VisualTweakProvider>)
+  reopened.rerender(<VisualTweakProvider type={bannerType} view="desktop" locale={locale === "en" ? "fr" : "en"}><Probe /></VisualTweakProvider>)
   await act(async () => {})
-  reopened.rerender(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+  reopened.rerender(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
   await act(async () => {})
   act(() => callbacks.change({ generation: bridge.generation, sessionId: bridge.sessionId, editorSessionId: "editor", revision: 1, path: "primary.eyebrow", value: "Changed draft", selection: null }))
   act(() => current.undo())
   act(() => current.redo())
   await act(async () => { await current.save() })
   expect(vi.mocked(applySpacingBatchAction).mock.lastCall?.[0].samples?.sourceHash).toBe("new-source")
-  expect(vi.mocked(applySpacingBatchAction).mock.lastCall?.[0].samples?.edits[0].expected).toBe(buildSamplePresets("hero", bridge.fields, locale).default["primary.eyebrow"])
+  expect(vi.mocked(applySpacingBatchAction).mock.lastCall?.[0].samples?.edits[0].expected).toBe(buildSamplePresets(bannerType, bridge.fields, locale).default["primary.eyebrow"])
   expect(window.localStorage.getItem(key)).toContain("Changed draft")
 })
 
 test.each(["en", "fr"])("review: legacy %s sample draft without a revision is refused", blockProfile([]), async (locale) => {
   window.localStorage.clear(); window.sessionStorage.clear(); vi.resetAllMocks()
   vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "current-source" })
-  const key = sampleStorageKey("hero", "default", locale, "default")
+  const key = sampleStorageKey(bannerType, "default", locale, "default")
   window.localStorage.setItem(key, JSON.stringify({ "primary.eyebrow": "Recovered draft" }))
   let current!: ReturnType<typeof useVisualTweak>
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return <VisualTweakSaveBar /> }
-  render(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+  render(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   fireEvent.click(await screen.findByRole("button", { name: "Keep" }))
   await waitFor(() => expect(current.editCount).toBeGreaterThan(0))
@@ -774,12 +777,12 @@ test.each(["en", "fr"])("repair2 %s: alternating languages, Undo and a cleared d
     return { ok: true, applied: 0, skipped: 0, results: [], files: ["convex/lib/blocks/hero.ts"], version: saves, checkpointId: `checkpoint-${saves}`, sourceHash: "renderer", sampleSourceHash: hash, targets: [], diffs: [] }
   })
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId = () => "repair2"
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>, revision = 0
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
-  const tree = (locale: string) => <VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>
+  const tree = (locale: string) => <VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>
   const mounted = render(tree(first))
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   const change = (value: string) => act(() => { expect(callbacks.change({ generation: bridge.generation, sessionId: bridge.sessionId, editorSessionId: "repair2", revision: ++revision, path: "primary.eyebrow", value, selection: null })).toBe(true) })
@@ -811,11 +814,11 @@ test.each(["en", "fr"])("repair2 %s: quick typing before the opening and languag
   vi.mocked(readSampleSourceAction).mockImplementation(() => new Promise(resolve => { settle = resolve }))
   vi.mocked(applySpacingBatchAction).mockResolvedValue({ ok: false, error: "Test leaves the draft intact" })
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero")); bridge.editorSessionId = () => "quick"
+  bridge.fields = sampleFields(createSampleBlock(bannerType)); bridge.editorSessionId = () => "quick"
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>, revision = 0
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
-  const tree = (locale: string) => <VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>
+  const tree = (locale: string) => <VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>
   const mounted = render(tree(first)); act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   for (const locale of [first, first === "en" ? "fr" : "en"]) {
     mounted.rerender(tree(locale))
@@ -835,16 +838,16 @@ test.each(["en", "fr"])("repair2 %s: recovery class guard for plain, rich text a
   for (const path of ["primary.eyebrow", "primary.description", "items.0.label"]) {
     window.localStorage.clear(); window.sessionStorage.clear(); vi.resetAllMocks()
     window.history.replaceState(null, "", `/admin/blocks/recovery-class-${crypto.randomUUID()}`)
-    const block = createSampleBlock("hero", { locale })
+    const block = createSampleBlock(bannerType, { locale })
     const fields = sampleFields(block)
-    const defaults = buildSamplePresets("hero", fields, locale).default
+    const defaults = buildSamplePresets(bannerType, fields, locale).default
     const field = fields.find(field => field.path === path)!
     const draft = field.contract === "plain" ? "Recovered draft" : JSON.stringify(buildPMDocForContract("Recovered draft", { contract: field.contract }))
     // Match the type + primary identity of a real block definition.
-    const source = `const definition = ${JSON.stringify({ type: "hero", primary: {}, preview: block, localizedSample: { fr: Object.fromEntries(Object.entries(defaults).map(([path, value]) => [path.replace(/\.(\d+)(?=\.|$)/g, "[$1]"), value])) } })}`
+    const source = `const definition = ${JSON.stringify({ type: bannerType, primary: {}, preview: block, localizedSample: { fr: Object.fromEntries(Object.entries(defaults).map(([path, value]) => [path.replace(/\.(\d+)(?=\.|$)/g, "[$1]"), value])) } })}`
     let file = patchSampleValues(source, [{ locale, path, value: "Changed elsewhere" }])
     const before = file
-    const key = sampleStorageKey("hero", "default", locale, "default")
+    const key = sampleStorageKey(bannerType, "default", locale, "default")
     writeSampleStorage(window.localStorage, key, { [path]: draft }, fields, undefined, { [path]: defaults[path] })
     const stored = window.localStorage.getItem(key)
     vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "fresh-current-revision" })
@@ -855,7 +858,7 @@ test.each(["en", "fr"])("repair2 %s: recovery class guard for plain, rich text a
     const bridge = installSimTestBridge(window); bridge.fields = fields
     let current!: ReturnType<typeof useVisualTweak>
     function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
-    const mounted = render(<VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
+    const mounted = render(<VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>)
     act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
     fireEvent.click(await screen.findByRole("button", { name: "Keep" }))
     await act(async () => { await current.save() })
@@ -873,11 +876,11 @@ test.each(["en", "fr"])("repair2 %s: draft both languages before saving each", b
   window.localStorage.clear(); window.sessionStorage.clear(); vi.resetAllMocks()
   vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "fresh" })
   vi.mocked(applySpacingBatchAction).mockResolvedValue({ ok: true, applied: 0, skipped: 0, results: [], files: [], version: 1, checkpointId: "both", sourceHash: "renderer", sampleSourceHash: "new", targets: [], diffs: [] })
-  const bridge = installSimTestBridge(window); bridge.fields = sampleFields(createSampleBlock("hero")); bridge.editorSessionId = () => "both"
+  const bridge = installSimTestBridge(window); bridge.fields = sampleFields(createSampleBlock(bannerType)); bridge.editorSessionId = () => "both"
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>, revision = 0
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
-  const tree = (locale: string) => <VisualTweakProvider type="hero" view="desktop" locale={locale}><Probe /></VisualTweakProvider>
+  const tree = (locale: string) => <VisualTweakProvider type={bannerType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>
   const mounted = render(tree(first)); act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   const locales = [first, first === "en" ? "fr" : "en"]
   for (const locale of locales) {
@@ -888,7 +891,7 @@ test.each(["en", "fr"])("repair2 %s: draft both languages before saving each", b
     mounted.rerender(tree(locale)); await act(async () => {})
     expect(current.samples["primary.eyebrow"]).toBe(`Both ${locale}`)
     await act(async () => { await current.save() })
-    expect(vi.mocked(applySpacingBatchAction).mock.lastCall?.[0].samples?.edits[0]).toMatchObject({ locale, value: `Both ${locale}`, expected: buildSamplePresets("hero", bridge.fields, locale).default["primary.eyebrow"] })
+    expect(vi.mocked(applySpacingBatchAction).mock.lastCall?.[0].samples?.edits[0]).toMatchObject({ locale, value: `Both ${locale}`, expected: buildSamplePresets(bannerType, bridge.fields, locale).default["primary.eyebrow"] })
     expect(current.editCount).toBe(0)
   }
   mounted.unmount()
@@ -899,17 +902,17 @@ test.each(["en", "fr"])("repair2 %s: Undo from the other language rebases the pe
   vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "fresh" })
   vi.mocked(applySpacingBatchAction).mockResolvedValue({ ok: true, applied: 0, skipped: 0, results: [], files: [], version: 1, checkpointId: "cross-undo", sourceHash: "renderer", sampleSourceHash: "saved", targets: [], diffs: [] })
   vi.mocked(undoSpacingBatchAction).mockResolvedValue({ ok: true, files: [], version: 2, sourceHash: "renderer", previousSourceHash: "renderer", sampleSourceHash: "original", targets: [], picturesRestored: true })
-  const bridge = installSimTestBridge(window); bridge.fields = sampleFields(createSampleBlock("hero")); bridge.editorSessionId = () => "cross-undo"
+  const bridge = installSimTestBridge(window); bridge.fields = sampleFields(createSampleBlock(bannerType)); bridge.editorSessionId = () => "cross-undo"
   let callbacks!: SimFrameCallbacks, current!: ReturnType<typeof useVisualTweak>, revision = 0
   bridge.connect = (id, next) => { bridge.sessionId = id; callbacks = next }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return null }
-  const tree = (language: string) => <VisualTweakProvider type="hero" view="desktop" locale={language}><Probe /></VisualTweakProvider>
+  const tree = (language: string) => <VisualTweakProvider type={bannerType} view="desktop" locale={language}><Probe /></VisualTweakProvider>
   const mounted = render(tree(locale)); act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   const original = current.samples["primary.eyebrow"]
   const change = (value: string) => act(() => { callbacks.change({ generation: bridge.generation, sessionId: bridge.sessionId, editorSessionId: "cross-undo", revision: ++revision, path: "primary.eyebrow", value, selection: null }) })
   change("Saved value"); await act(async () => { await current.save() })
   change("Pending value")
-  const key = sampleStorageKey("hero", "default", locale, "default")
+  const key = sampleStorageKey(bannerType, "default", locale, "default")
   expect(JSON.parse(window.localStorage.getItem(key)!).__expected["primary.eyebrow"]).toBe("Saved value")
   mounted.rerender(tree(locale === "en" ? "fr" : "en")); await act(async () => {})
   await act(async () => { await current.undoSaved() })
@@ -918,7 +921,7 @@ test.each(["en", "fr"])("repair2 %s: Undo from the other language rebases the pe
   mounted.unmount()
   window.history.replaceState(null, "", `/admin/blocks/legacy-undo-${crypto.randomUUID()}`)
   window.localStorage.setItem(key, JSON.stringify({ "primary.eyebrow": "Unknown draft", __sourceHash: "legacy" }))
-  window.sessionStorage.setItem("block-save-checkpoint:hero", JSON.stringify([{ id: "legacy-undo", diffs: [], sampleScope: JSON.stringify(["hero", "default", locale]), sampleDefaults: { default: { "primary.eyebrow": original } } }]))
+  window.sessionStorage.setItem("block-save-checkpoint:screen-banner", JSON.stringify([{ id: "legacy-undo", diffs: [], sampleScope: JSON.stringify([bannerType, "default", locale]), sampleDefaults: { default: { "primary.eyebrow": original } } }]))
   const legacy = render(tree(locale === "en" ? "fr" : "en"))
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   fireEvent.click(await screen.findByRole("button", { name: "Keep" }))
@@ -938,13 +941,13 @@ test.each(["en", "fr"])("repair2 %s: Undo from the other language rebases the pe
 // frame, as HMR does. The writer double checks literal per-field expectations.
 test.each(["en", "fr"].flatMap((locale) =>
   ["clean", "same-field", "other-field", "history", "own-save", "save-race", "undo-saved"].map((scenario) => ({ locale, scenario }))
-))("outside edit: $locale / $scenario", { ...blockProfile(["rich-text"]), timeout: 4900 }, async ({ locale, scenario }) => {
+))("outside edit: $locale / $scenario", { ...blockProfile([]), timeout: 4900 }, async ({ locale, scenario }) => {
   window.localStorage.clear(); window.sessionStorage.clear(); vi.resetAllMocks()
   const { captureBlockThumbnail } = await import("./actions")
   vi.mocked(captureBlockThumbnail).mockResolvedValue({ ok: true, before: { desktop: true, mobile: true }, version: 1 })
   vi.mocked(readSampleSourceAction).mockResolvedValue({ ok: true, sourceHash: "fresh-file" })
-  const originalFields = sampleFields(createSampleBlock("rich-text", { locale }))
-  const original = buildSamplePresets("rich-text", originalFields, locale).default
+  const originalFields = sampleFields(createSampleBlock(articleType, { locale }))
+  const original = buildSamplePresets(articleType, originalFields, locale).default
   const file = { ...original }
   const doc = (text: string, contract: "title" | "full") => JSON.stringify(buildPMDocForContract(text, { contract }))
   const outside = doc(`Developer body ${locale}`, "full")
@@ -986,7 +989,7 @@ test.each(["en", "fr"].flatMap((locale) =>
   const padding = () => act(() => current.setEdit(target.loc, "pt", { suffix: "8", valueRem: 2, target }))
   const save = async () => { await act(async () => { await current.save() }) }
   function Probe() { const value = useVisualTweak(); useLayoutEffect(() => { current = value }, [value]); return <VisualTweakSaveBar /> }
-  const tree = <VisualTweakProvider type="rich-text" view="desktop" locale={locale}><Probe /></VisualTweakProvider>
+  const tree = <VisualTweakProvider type={articleType} view="desktop" locale={locale}><Probe /></VisualTweakProvider>
   let mounted = render(tree)
   signal()
   if (scenario === "save-race") {
@@ -1016,7 +1019,7 @@ test.each(["en", "fr"].flatMap((locale) =>
   else if (scenario === "other-field" || scenario === "history") change("primary.heading", typedHeading)
   file["primary.body"] = outside
   reconnect()
-  const key = sampleStorageKey("rich-text", "default", locale, "default")
+  const key = sampleStorageKey(articleType, "default", locale, "default")
   if (scenario === "same-field") {
     expect(current.samples["primary.body"]).toBe(typedBody)
     await save()

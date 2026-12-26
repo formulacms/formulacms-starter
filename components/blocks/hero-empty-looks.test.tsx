@@ -1,41 +1,44 @@
+import { vi } from "vitest"
+import { bannerType, screenBannerDef } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import { describe, expect, test } from "vitest"
-import { Hero } from "./hero"
-import { heroDef, type Block } from "@/convex/lib/blocks"
-import type { HeroBlock } from "@/convex/lib/blocks/hero"
+import { BLOCK_COMPONENTS } from "./block-registry"
+import type { Block } from "@/convex/lib/blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { verifyEmptyLooks } from "@/lib/blocks/authoring/verify-coverage"
 
 describe("verify-block renders both empty looks", () => {
-  const hero = (block: Block, ctx: BlockRenderContext) => (
-    <Hero block={block as HeroBlock} ctx={ctx} />
-  )
-  test("the Hero keeps every required host in both looks", () => {
-    expect(verifyEmptyLooks("hero", heroDef, hero)).toEqual([])
+  const banner = (block: Block, ctx: BlockRenderContext) => BLOCK_COMPONENTS[bannerType](block as never, ctx)
+  test("a block keeps every required host in both looks", () => {
+    expect(verifyEmptyLooks(bannerType, screenBannerDef, banner)).toEqual([])
   })
   test("fails when a renderer drops a required field's host", () => {
-    const failures = verifyEmptyLooks("hero", heroDef, () => <section />)
+    const failures = verifyEmptyLooks(bannerType, screenBannerDef, () => <section />)
     expect(failures).toContain(
-      "empty look hero/sparse: primary.description: required field host missing in the editor preview"
+      "empty look screen-banner/sparse: primary.description: required field host missing in the editor preview"
     )
     expect(failures).toContain(
-      "empty look hero/assistant: primary.image: required field host missing in the editor preview"
+      "empty look screen-banner/assistant: primary.image: required field host missing in the editor preview"
     )
   })
   test("fails when a render throws", () => {
-    const failures = verifyEmptyLooks("hero", heroDef, () => {
+    const failures = verifyEmptyLooks(bannerType, screenBannerDef, () => {
       throw new Error("boom")
     })
     expect(failures).toEqual([
-      "empty look hero/sparse: render threw: boom",
-      "empty look hero/assistant: render threw: boom",
+      "empty look screen-banner/sparse: render threw: boom",
+      "empty look screen-banner/assistant: render threw: boom",
     ])
   })
 })
 
 test("Required fields checks consume the definition's optional-empty approvals", () => {
-  const render = (block: Block, ctx: BlockRenderContext) => <Hero block={block as HeroBlock} ctx={ctx} />
-  expect(verifyEmptyLooks("hero", { ...heroDef, emptyLookApproved: ["primary.eyebrow"] }, render)).toEqual([])
-  expect(verifyEmptyLooks("hero", { ...heroDef, emptyLookApproved: ["primary.description"] }, render)).toEqual([
-    "empty look hero: primary.description: approved-empty path must be an optional field",
+  const render = (block: Block, ctx: BlockRenderContext) => BLOCK_COMPONENTS[bannerType](block as never, ctx)
+  expect(verifyEmptyLooks(bannerType, { ...screenBannerDef, emptyLookApproved: ["primary.eyebrow"] }, render)).toEqual([])
+  expect(verifyEmptyLooks(bannerType, { ...screenBannerDef, emptyLookApproved: ["primary.description"] }, render)).toEqual([
+    "empty look screen-banner: primary.description: approved-empty path must be an optional field",
   ])
 })

@@ -3,6 +3,7 @@
   "type": "hero",
   "enabled": true,
   "primary": {
+    "heading": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"Your morning starts here\"}]}]}",
     "eyebrow": "We're hiring!",
     "eyebrowLinkLabel": "Join our remote team",
     "eyebrowLink": {

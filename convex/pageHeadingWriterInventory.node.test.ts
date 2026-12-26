@@ -6,9 +6,10 @@ import { beforeAll, describe, expect, test } from "vitest"
 import ts from "typescript"
 import { buildInitialLocalizedContent } from "./lib/contentTypes/writeShapes"
 import { contentTypeDefs } from "./lib/contentTypes"
+import { pageHeadingFields } from "./lib/contentTypes/perLanguageFields"
 import { writePageHeading, readPageHeading } from "./lib/contentTypes/pageHeading"
 import { buildPMDocForContract } from "./lib/richtext/build"
-import { writeLocalizedFields, writeLocaleContent } from "./lib/richtext/write"
+import { writeLocalizedFields } from "./lib/richtext/write"
 
 const publication = "convex/cms/publication.ts"
 const guards = new Set(["convex/lib/contentTypes/pageHeading.ts:writePageHeading"])
@@ -333,7 +334,9 @@ describe("page Heading writer inventory", () => {
 })
 
 describe("the one Heading writer", () => {
-  const descriptor = contentTypeDefs.page
+  // A site owner's own type with a page Heading.
+  const page = contentTypeDefs.page
+  const descriptor = {...page, type: "article", localizedFields: {...pageHeadingFields, ...page.localizedFields}, capabilities: {...page.capabilities, pageHeading: true}}
   test.each(["Hello", "Bonjour", "<em>literal</em>", '{"type":"doc"}', "one\ntwo", ""])("upgrades plain title %s and keeps it synchronized", title => {
     const value = writePageHeading(descriptor, {title})
     expect(readPageHeading(value)).toBe(value.title)
@@ -343,14 +346,13 @@ describe("the one Heading writer", () => {
   test("create shaping retains a rich Heading instead of replacing it with plain title", () => {
     const heading = JSON.stringify(buildPMDocForContract("Bonjour", {contract:"title"}, {emphasis:true}))
     const initial = buildInitialLocalizedContent(descriptor, {fr:{heading, title:"stale", blocks:[]}}, "fr", "stale")
-    expect(writeLocaleContent("page", initial.fr, "fr").value).toMatchObject({heading, title:"Bonjour"})
+    expect(writeLocalizedFields(descriptor, initial.fr)).toMatchObject({heading, title:"Bonjour"})
   })
   test("Heading wins, preserving title marks including strike", () => {
     const doc = buildPMDocForContract("Bonjour", {contract: "title"})
     const heading = JSON.stringify({...doc, content: [{type: "heading", attrs: {level: 2}, content: [{type: "text", text: "Bonjour", marks: [{type:"bold"}, {type:"italic"}, {type:"strike"}]}]}]})
     expect(writePageHeading(descriptor, {heading, title: "stale"})).toEqual({heading, title: "Bonjour"})
     expect(writeLocalizedFields(descriptor, {heading, title: "stale"})).toEqual({heading, title: "Bonjour"})
-    expect(writeLocaleContent("page", {title:"Hello", blocks:[]}, "en").value.title).toBe("Hello")
   })
   test("copying keeps a valid Heading document byte-for-byte", () => {
     const heading = '{ "type": "doc", "content": [{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Same","marks":[{"type":"strike"}]}]}] }'
@@ -359,9 +361,8 @@ describe("the one Heading writer", () => {
   test.each([null, 42, "not a document", JSON.stringify({type:"doc", content:[{type:"paragraph"}]})])("rejects invalid Heading %s", heading => {
     expect(() => writePageHeading(descriptor, {title:"Valid", heading})).toThrow()
   })
-  test("does not synthesize Heading for an opt-out type, or on read", () => {
-    const optOut = {capabilities: {...contentTypeDefs.page.capabilities, pageHeading: false}}
-    expect(writePageHeading(optOut, {title:"Name"})).toEqual({title:"Name"})
+  test("does not synthesize Heading for the page type, or on read", () => {
+    expect(writePageHeading(page, {title:"Name"})).toEqual({title:"Name"})
     expect(readPageHeading({title:"legacy"} as {heading?: string})).toBe("")
   })
 })

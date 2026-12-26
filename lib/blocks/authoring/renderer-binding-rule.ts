@@ -1,5 +1,5 @@
 import ts from "typescript"
-import { contactFormDef } from "@/convex/lib/blocks/contactForm"
+import { CONTACT_TEXT_PATHS, needsForms } from "@/lib/forms/contact-block"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
@@ -13,7 +13,8 @@ import {
   type CoverageDescriptor,
 } from "./field-coverage"
 import { toCamel } from "./naming"
-import { fromCodeRowKey } from "./renderer-expression-rule"
+import { aiRendererResult, fromCodeRowKey, jsxProps, losesLinkName, losesNameMessage, partForm, type FromCodeFields } from "./renderer-expression-rule"
+import { isEditorClass } from "../visual-tweak/spacing-operation"
 
 const listTags = new Set(["ul", "ol", "li"])
 
@@ -132,7 +133,7 @@ function analyzeRendererBindings(
   // List patterns a real Buttons host renders.
   const buttonHosts = new Set<string>()
   const descriptorName = `${toCamel(type)}Def`
-  const formBlock = descriptor.requiresModule === "form"
+  const formBlock = needsForms(descriptor)
   const visit = (node: ts.Node, cb: (node: ts.Node) => void) => {
     cb(node)
     ts.forEachChild(node, (child) => visit(child, cb))
@@ -727,7 +728,15 @@ function analyzeRendererBindings(
   // each navigation expression has to be a direct read of the same pair.
   const navProps = ["href", "target", "rel", "download"]
   const propNames = (host: ts.JsxOpeningLikeElement) =>
-    host.attributes.properties.map(p => ts.isJsxAttribute(p) ? p.name.getText(file) : "...").join(" ")
+    host.attributes.properties.flatMap(p => ts.isJsxAttribute(p) ? partProp(p) ? [] : p.name.getText(file) : "...").join(" ")
+  // `open` and `name` of a native part, in their exact forms, with the index of the row around it and the block of the renderer.
+  function partProp(attr: ts.JsxAttribute) {
+    const form = attr.parent.parent.tagName.getText(file) === "details" ? partForm(attr.name.getText(file), attrExpression(attr)) : undefined
+    const row = ts.findAncestor(attr, ts.isArrowFunction)
+    return !!form && (!form.index || (!!row && lookup(form.index.text, form.index)?.index?.callback === row)) &&
+      (!form.block || origin(form.block) === "")
+  }
+  const holdsLinks = (tag: string) => containers.has(tag) || tag === "details"
   const stringProp = (host: ts.JsxOpeningLikeElement, name: string) => {
     const value = attribute(host, name)?.initializer
     return value && ts.isStringLiteral(value) ? value.text : undefined
@@ -745,20 +754,54 @@ function analyzeRendererBindings(
     const path = `primary.${field.name.text}`
     if (origin(field) === path) return path
   }
-  // `label` tells whether a Text host's fieldPath is the pair's label. A row
-  // label never sits in a list tag.
-  function pairedContent(host: ts.JsxElement, label: (start: ts.JsxOpeningLikeElement) => boolean, row = false) {
+  // `own` names the field of the block, or of the row of the link, that a kit
+  // host reads. A link holds its one label, and icon and text fields of its own
+  // around it, each drawn once and in no other link. In a row, none sits in a list tag.
+  const iconLinks = new Map<string, string>()
+  const linkTexts = new Map<string, string>()
+  function pairedContent(host: ts.JsxElement, link: string, own: (start: ts.JsxOpeningLikeElement) => string | undefined, row = false) {
     let labels = 0
+    const icons = new Set<string>()
     function match(child: ts.JsxChild, drawing = false): boolean {
       if (!ts.isJsxElement(child) && !ts.isJsxSelfClosingElement(child)) return false
       const start = ts.isJsxElement(child) ? child.openingElement : child
       const tag = start.tagName.getText(file)
+      if (!drawing && tag === "Text" && own(start) !== `${link.slice(link.lastIndexOf(".") + 1)}Label`) {
+        const [name, props] = [own(start), jsxProps(start)]
+        const path = `${link.slice(0, link.lastIndexOf(".") + 1)}${name}`
+        const text = !!name && !!props && !/^link\d+Label$/.test(name) && ts.isJsxSelfClosingElement(child) && kitName(start.tagName) === "Text" &&
+          definitionAt(path.replace(/\[\]/g, ".0"))?.kind === "text" && stringProp(start, "as") === "span" &&
+          [...props].every(([prop, value]) => /^(?:as|className)$/.test(prop) ? ts.isStringLiteral(value)
+            : prop === "fieldPath" || (/^(?:fields|ctx)$/.test(prop) && attrExpression(attribute(start, prop))?.getText(file) === prop))
+        if (text) linkTexts.set(path, link)
+        else if (factory) fail(`${link}: another text in a link must be a text field of the same ${row ? "row" : "block"} as the link, and no label`)
+        return text
+      }
       if (!drawing && tag === "Text") {
         labels++
         return ts.isJsxSelfClosingElement(child) && kitName(start.tagName) === "Text" &&
-          propNames(start) === "fields fieldPath ctx as" && label(start) &&
+          // The block editor saves a size or a spacing on the label itself, and leaves an empty className
+          // when it takes them away. No other class may stand there.
+          propNames(start).replace(/ ?\bclassName\b/, "").trim() === "fields fieldPath ctx as" &&
+          (!attribute(start, "className") || stringProp(start, "className") === "" || !!stringProp(start, "className")?.split(" ").every(isEditorClass)) &&
+          own(start) === `${link.slice(link.lastIndexOf(".") + 1)}Label` &&
           stringProp(start, "as") === "span" && attrExpression(attribute(start, "fields"))?.getText(file) === "fields" &&
           attrExpression(attribute(start, "ctx"))?.getText(file) === "ctx"
+      }
+      if (!drawing && tag === "KitIcon") {
+        const [name, props] = [own(start), jsxProps(start)]
+        const path = `${link.slice(0, link.lastIndexOf(".") + 1)}${name}`
+        const icon = !!name && !!props && !icons.has(name) && ts.isJsxSelfClosingElement(child) && kitName(start.tagName) === "KitIcon" &&
+          definitionAt(path.replace(/\[\]/g, ".0"))?.kind === "icon" &&
+          [...props].every(([prop, value]) => /^(?:place|(?:placeholderC|c)lassName)$/.test(prop) ? ts.isStringLiteral(value)
+            : prop === "fieldPath" || (/^(?:fields|ctx)$/.test(prop) && attrExpression(attribute(start, prop))?.getText(file) === prop))
+        if (icon) {
+          icons.add(name)
+          const first = iconLinks.get(path) ?? link
+          iconLinks.set(path, first)
+          if (factory && first !== link) fail(`${link}: ${path} is already the icon of ${first}; the icon of each link needs a field of its own`)
+        } else if (factory) fail(`${link}: an icon in a link must be an icon field of the same ${row ? "row" : "block"} as the link, drawn once in it`)
+        return icon
       }
       const svg = drawing || tag === "svg"
       if (drawing ? !shapes.has(tag) : !svg && (!linkWrappers.has(tag) || (row && listTags.has(tag)))) return false
@@ -773,7 +816,12 @@ function analyzeRendererBindings(
       return ts.isJsxElement(child) ? child.children.length > 0 && child.children.every(c => match(c, svg))
         : tag !== "svg" && tag !== "g"
     }
-    return host.children.every(c => match(c)) && labels === 1
+    const right = host.children.every(c => match(c))
+    if (factory && right && !labels && icons.size)
+      fail(`${link}: a link that shows only an icon needs its label field beside the icon, in <span className="sr-only">`)
+    const lost = icons.size > 0 && losesLinkName(host)
+    if (factory && lost) fail(`${link}: ${losesNameMessage}`)
+    return right && labels === 1 && !lost
   }
   // The four navigation reads of an anchor, `<read>?.<name>` each, with the
   // exact preview fallback on href. Returns the resolver calls in prop order.
@@ -810,17 +858,32 @@ function analyzeRendererBindings(
     if (path && inventory.some(row => row.path === path && row.kind === "link" && row.status === "structural") &&
         definitionAt(path)?.config.pairsWith === path.slice("primary.".length) + "Label" &&
         definitionAt(path + "Label")?.kind === "text" &&
-        pairedContent(node.parent as ts.JsxElement, start => stringProp(start, "fieldPath") === path + "Label"))
+        pairedContent(node.parent as ts.JsxElement, path, start => /^primary\.([\w$]+)$/.exec(stringProp(start, "fieldPath") ?? "")?.[1]))
       return path
   }
-  // One map level (From code list rows). The exact guarded map of a declared
-  // list of groups, as the sole expression child of an admitted ul or ol in the
-  // content section, whose callback body is this keyed `li`.
-  const rowMap = (li: ts.Node) => {
+  type RowMap = { list: string; depth: number; names: string; row?: Binding; indexes: (Binding | undefined)[] }
+  // The row around `child`: literal wrappers up to its `li`, and no other list tag.
+  const rowAround = (child: ts.Node): RowMap | undefined => {
+    let li = child.parent
+    while (ts.isJsxElement(li) && li.openingElement.tagName.getText(file) !== "li") {
+      const host = li.openingElement
+      const tag = host.tagName.getText(file)
+      const props = stringProp(host, "className") ? ["className"] : []
+      if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
+      if (!holdsLinks(tag) || listTags.has(tag) || propNames(host) !== props.join(" ")) return
+      li = li.parent
+    }
+    return rowMap(li)
+  }
+  // One map level. The exact guarded map of a declared list of groups, as the
+  // sole expression child of an admitted ul or ol, whose callback body is this
+  // keyed `li`. The list is the block's own, in the content section, or a list
+  // of the row directly around it. Then the names are the scaffold's at each
+  // depth, so that no name of an inner row can stand for an outer one.
+  const rowMap = (li: ts.Node): RowMap | undefined => {
     if (!ts.isJsxElement(li) || li.openingElement.tagName.getText(file) !== "li") return
     const host = li.openingElement
-    if (propNames(host) !== (stringProp(host, "className") !== undefined ? "key className" : "key") ||
-        attrExpression(attribute(host, "key"))?.getText(file) !== fromCodeRowKey) return
+    if (propNames(host) !== (stringProp(host, "className") !== undefined ? "key className" : "key")) return
     const body = li.parent
     const callback = body.parent
     if (!ts.isParenthesizedExpression(body) || !ts.isArrowFunction(callback) || callback.body !== body ||
@@ -836,11 +899,6 @@ function analyzeRendererBindings(
     if (!ts.isBinaryExpression(guard) || guard.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken ||
         guard.right !== call || !check || !ts.isCallExpression(check) || check.questionDotToken || check.typeArguments ||
         check.expression.getText(file) !== "Array.isArray" || lookup("Array", check) || check.arguments.length !== 1) return
-    const receiver = call.expression.expression
-    const list = origin(receiver)
-    if (!list || !/^primary\.\w+$/.test(list) || receiver.getText(file) !== list ||
-        check.arguments[0]!.getText(file) !== list || origin(check.arguments[0]) !== list ||
-        definitionAt(`${list}.0`)?.kind !== "group") return
     const holder = guard.parent
     const owner = holder.parent
     if (!ts.isJsxExpression(holder) || holder.dotDotDotToken || !ts.isJsxElement(owner)) return
@@ -848,29 +906,34 @@ function analyzeRendererBindings(
     if ((tag !== "ul" && tag !== "ol") || propNames(owner.openingElement) !== [
       ...stringProp(owner.openingElement, "className") !== undefined ? ["className"] : [],
       ...stringProp(owner.openingElement, "role") === "list" ? ["role"] : []].join(" ") ||
-        owner.children.some(child => child !== holder && !(ts.isJsxText(child) && !child.text.trim())) ||
-        !inSection(owner)) return
+        owner.children.some(child => child !== holder && !(ts.isJsxText(child) && !child.text.trim()))) return
+    const outer = inSection(owner) ? undefined : rowAround(owner)
+    if (!outer && !inSection(owner)) return
+    const depth = outer ? outer.depth + 1 : 0
+    const names = callback.parameters.map(p => p.name.getText(file)).join(" ")
+    if (attrExpression(attribute(host, "key"))?.getText(file) !== fromCodeRowKey.replace(/\b(item|index)0\b/g, `$1${depth}`) ||
+        (outer && (names !== `item${depth} index${depth}` || outer.names !== `item${depth - 1} index${depth - 1}`))) return
+    // The map and its guard read the same list, directly from the row around them.
+    const receiver = call.expression.expression
+    const from = outer ? `item${depth - 1}` : "primary"
+    const read = receiver.getText(file)
+    const list = `${outer ? `${outer.list}[]` : from}.${read.slice(from.length + 1)}`
+    if (!read.startsWith(`${from}.`) || !/^\w+$/.test(read.slice(from.length + 1)) || origin(receiver) !== list ||
+        check.arguments[0]!.getText(file) !== read || origin(check.arguments[0]) !== list ||
+        definitionAt(`${list}.0`.replace(/\[\]/g, ".0"))?.kind !== "group") return
     // The row and index bindings, compared by lexical identity.
-    const names = environments.get(callback)!.bindings
-    const [row, index] = callback.parameters.map(p => names.get((p.name as ts.Identifier).text))
-    return { list, row, index }
+    const bindings = environments.get(callback)!.bindings
+    const [row, index] = callback.parameters.map(p => bindings.get((p.name as ts.Identifier).text))
+    return { list, depth, names, row, indexes: [...outer?.indexes ?? [], index] }
   }
   // A row anchor: literal wrappers up to its row, the four navigation reads of
   // one `blockLinkAttrs(<row>.linkM, ctx)`, and one Text label at the exact
-  // indexed sibling path. Returns the structural pattern `primary.L[].linkM`.
+  // sibling path, with the index of each row around it at its own place. Its
+  // icons are fields of the same row, read in the same way.
+  // Returns the structural pattern, `primary.L[].linkM` or `primary.L[].K[].linkM`.
   const rowAnchor = (node: ts.JsxOpeningLikeElement) => {
     const calls = navCalls(node, true)
-    if (!calls) return
-    let li = node.parent.parent
-    while (ts.isJsxElement(li) && li.openingElement.tagName.getText(file) !== "li") {
-      const host = li.openingElement
-      const tag = host.tagName.getText(file)
-      const props = stringProp(host, "className") ? ["className"] : []
-      if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
-      if (!containers.has(tag) || listTags.has(tag) || propNames(host) !== props.join(" ")) return
-      li = li.parent
-    }
-    const map = rowMap(li)
+    const map = calls && rowAround(node.parent)
     if (!map) return
     let link: string | undefined
     for (const call of calls) {
@@ -886,17 +949,20 @@ function analyzeRendererBindings(
     }
     const pattern = `${map.list}[].${link}`
     if (!link || !inventory.some(row => row.path === pattern && row.kind === "link" && row.status === "structural") ||
-        definitionAt(`${map.list}.0.${link}`)?.config.pairsWith !== `${link}Label` ||
-        definitionAt(`${map.list}.0.${link}Label`)?.kind !== "text") return
-    const label = (start: ts.JsxOpeningLikeElement) => {
+        definitionAt(pattern.replace(/\[\]/g, ".0"))?.config.pairsWith !== `${link}Label` ||
+        definitionAt(`${pattern}Label`.replace(/\[\]/g, ".0"))?.kind !== "text") return
+    const own = (start: ts.JsxOpeningLikeElement) => {
       const path = attrExpression(attribute(start, "fieldPath"))
-      if (!path || !ts.isTemplateExpression(path) || path.templateSpans.length !== 1) return false
-      const [span] = path.templateSpans
-      return path.head.text === `${map.list}[` && ts.isIdentifier(span!.expression) && !!map.index &&
-        lookup(span!.expression.text, span!.expression) === map.index &&
-        ts.isTemplateTail(span!.literal) && span!.literal.text === `].${link}Label`
+      const parts = map.list.split("[]")
+      if (!path || !ts.isTemplateExpression(path) || path.templateSpans.length !== map.indexes.length || path.head.text !== `${parts[0]}[` ||
+          !path.templateSpans.every(({ expression, literal }, i) => {
+            const index = map.indexes[i]
+            return ts.isIdentifier(expression) && !!index && lookup(expression.text, expression) === index &&
+              (ts.isTemplateTail(literal) || literal.text === `]${parts[i + 1]}[`)
+          })) return
+      return /^\]\.([\w$]+)$/.exec(path.templateSpans.at(-1)!.literal.text)?.[1]
     }
-    if (pairedContent(node.parent as ts.JsxElement, label, true)) return pattern
+    if (pairedContent(node.parent as ts.JsxElement, pattern, own, true)) return pattern
   }
   // Every wrapper through the content section has the emitter's literal
   // shape. A JSX expression (including a guard) interrupts this chain.
@@ -910,7 +976,7 @@ function analyzeRendererBindings(
       if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
       // From code keeps role="list" on a pasted list (emit.ts).
       if ((tag === "ul" || tag === "ol") && stringProp(host, "role") === "list") props.push("role")
-      if (!containers.has(tag) || propNames(host) !== props.join(" ")) return false
+      if (!holdsLinks(tag) || propNames(host) !== props.join(" ")) return false
       if (!ts.isJsxElement(root.parent)) break
       root = root.parent
     }
@@ -1037,7 +1103,6 @@ function analyzeRendererBindings(
   const structural =
     /^(?:key|id|className|role|tabIndex|hidden|dir|lang|href|download|target|rel|aria-[\w-]+|data-[\w-]+)$/
   const props: Record<string, readonly string[]> = {
-    PageHeading: ["ctx"],
     Text: ["fields", "fieldPath", "ctx", "as"],
     RichText: ["fields", "fieldPath", "ctx", "as", "host"],
     KitImage: [
@@ -1056,8 +1121,8 @@ function analyzeRendererBindings(
       "priority",
       "sizes",
     ],
-    KitIcon: ["fields", "fieldPath", "ctx", "place"],
-    Buttons: ["fields", "fieldPath", "ctx", "onBrand"],
+    KitIcon: ["fields", "fieldPath", "ctx", "place", "placeholderClassName"],
+    Buttons: ["fields", "fieldPath", "ctx", "onBrand", "buttonClassName"],
     Accordion: ["rows", "label"],
     Link: [],
     Decoration: [],
@@ -1079,14 +1144,14 @@ function analyzeRendererBindings(
     ContactFormClient: ["locale", "copy", "slots", "thankYouMessage", "heading", "preview", "labelledBy", "publicPath", "blockKey", "statusOnly"],
   }
   // The icon's place is the block's own design, written in its code as one of
-  // three string literals (owner D12/D13, seat S5). Left and right also fix
+  // these string literals (owner D12/D13, seat S5). Left and right also fix
   // the order inside the line: the icon sits before (left) or after (right)
-  // the text of the same parent element.
-  const ICON_PLACES = ["left", "right", "tile"]
+  // the text of the same parent element. `pasted` keeps the pasted place.
+  const ICON_PLACES = ["left", "right", "tile", "pasted"]
   const textHostIn = (node: ts.Node): boolean => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const helperName = kitName(node.tagName)
-      if (helperName && ["Text", "RichText", "PageHeading"].includes(helperName))
+      if (helperName && ["Text", "RichText"].includes(helperName))
         return true
       if (ts.isIdentifier(node.tagName) && /^(?:h[1-6]|p)$/.test(node.tagName.text))
         return true
@@ -1113,11 +1178,11 @@ function analyzeRendererBindings(
     }
     if (value === undefined || !ICON_PLACES.includes(value)) {
       fail(
-        `${path}: KitIcon place must be one of the three literal strings "left", "right" or "tile", not a computed or other value`
+        `${path}: KitIcon place must be one of the literal strings "left", "right", "tile" or "pasted", not a computed or other value`
       )
       return
     }
-    if (value === "tile") return
+    if (value === "tile" || value === "pasted") return
     // Left/right: the icon and its text share one parent element, in order.
     let child: ts.Node = ts.isJsxOpeningElement(node) ? node.parent : node
     while (
@@ -1252,10 +1317,10 @@ function analyzeRendererBindings(
         const valid = delegated.every(name => origin(inputs.get(name)) === `@contact-presentation.${name}`)
         if (!valid) fail("ContactFormClient must receive the unchanged contactFormPresentation(block, ctx) result")
         else {
-          for (const field of fieldCoverageInventory("contact-form", contactFormDef).filter((field) => field.kind === "text")) {
-            if (inventory.find((entry) => entry.path === field.path)?.kind !== "text")
-              fail(`${field.path}: contact engine requires a text descriptor`)
-            else bound.add(field.path)
+          for (const path of CONTACT_TEXT_PATHS) {
+            if (inventory.find((entry) => entry.path === path)?.kind !== "text")
+              fail(`${path}: contact engine requires a text descriptor`)
+            else bound.add(path)
           }
         }
         const heading = inputs.get("heading")
@@ -1328,7 +1393,7 @@ function analyzeRendererBindings(
             !["aspect", "cover"].includes(frameValue.text))
         if (
           native
-            ? expression && !literal(expression) && !structural.test(name)
+            ? expression && !literal(expression) && !structural.test(name) && !partProp(attr)
             : component &&
               !structural.test(name) &&
               (!props[component]?.includes(name) || invalidFrame)
@@ -1436,7 +1501,7 @@ function analyzeRendererBindings(
           if (
             expr &&
             (navigation ? !link && !literal(expr) : provenance(expr).length) &&
-            !/^(key|aria-|className)/.test(name)
+            !/^(key|aria-|className)/.test(name) && !partProp(attr)
           )
             fail(
               `authored value passed to unqualified ${node.tagName.getText(file)}.${attr.name.getText(file)}; use a kit host`
@@ -1494,6 +1559,45 @@ function analyzeRendererBindings(
     const list = row < 0 ? undefined : definitionAt(path.slice(0, row).replace(/\[\]/g, ".0"))
     return list !== undefined && isButtonDefinition(list)
   }
+  // An index or a list that changes while the block draws puts the label of one
+  // row on the address of another. So a block with a link in an inner list is
+  // the scaffold's component, with a content that passes the finite grammar.
+  const onlyDraws = () => {
+    const [component, ...others] = file.statements.filter(node => !ts.isImportDeclaration(node))
+    if (!component || !ts.isFunctionDeclaration(component) || !component.body || others.length ||
+        component.modifiers?.length !== 1 || component.asteriskToken) return false
+    const plain = (node: ts.Node) => node.getText(file).replace(/[\s;]/g, "")
+    // The text has no spaces or semicolons: the statements tell `return x` from `return; x`.
+    const [fields, block, drawn, result, ...more] = component.body.statements
+    if (more.length || ![fields, block].every(node => node && ts.isVariableStatement(node)) ||
+        !drawn || !ts.isVariableStatement(drawn) || !result || !ts.isReturnStatement(result) || !result.expression) return false
+    const content = drawn.declarationList.declarations[0]?.initializer
+    if (!content || !ts.isParenthesizedExpression(content) || component.parameters.length !== 1 ||
+        !/^\{block,ctx,?\}:[^=]*$/.test(plain(component.parameters[0]!)) ||
+        plain(component.body) !== `{constfields=bindBlockFields(${descriptorName},block)const{primary}=block` +
+          `constcontent=${plain(content)}returnctx.previewKitBlock?ctx.previewKitBlock(content):content}`) return false
+    // `{<Text … />}` is what normalizeRequiredFieldGuards leaves of a guard.
+    const written = (node: ts.Node): string => {
+      const inner = ts.isJsxExpression(node) && !ts.isJsxAttribute(node.parent) && node.expression && unwrap(node.expression)
+      if (inner && (ts.isJsxElement(inner) || ts.isJsxSelfClosingElement(inner))) return written(inner)
+      let text = ""
+      let at = node.getStart(file)
+      ts.forEachChild(node, child => {
+        text += source.slice(at, child.getStart(file)) + written(child)
+        at = child.end
+      })
+      return text + source.slice(at, node.end)
+    }
+    const declared = (group: Primitive): FromCodeFields => Object.fromEntries(
+      Object.entries(group.config.fields as Record<string, Primitive>).map(([name, { kind, config }]) => {
+        const item = kind === "list" ? config.item as Primitive : undefined
+        return [name, { kind, item: item && { kind: item.kind, fields: item.kind === "group" ? declared(item) : undefined } }]
+      }))
+    return !aiRendererResult(written(content.expression), declared(descriptor.primary), true).refused.length
+  }
+  if (factory) for (const [path, link] of linkTexts) if (hostsByPath.get(path)?.length !== 1)
+    fail(`${link}: ${path} is drawn more than once; a text in a link is drawn once in the whole block`)
+  let drawsOnly: boolean | undefined
   for (const field of inventory) {
     // Coverage exempts a button row's destination because Buttons draws it.
     // A new block proves that host: a label drawn as Text alone loses it.
@@ -1518,7 +1622,13 @@ function analyzeRendererBindings(
       if ((factory || value === undefined ||
           (value && typeof value === "object" && "type" in value && value.type === "none")) && !proven())
         fail(unproven)
-      // A row pair (one map level) is proven by its one row anchor, whatever the sample holds.
+      // A row pair is proven by its one row anchor, whatever the sample holds.
+    } else if (paired && /^primary(?:\.\w+\[\]){2,}\.link[1-9]\d*$/.test(field.path)) {
+      // The sample check of a registered block leaves an empty address to this proof.
+      const empty = descriptor.preview?.primary === undefined || field.path.replaceAll("[]", "").split(".").slice(1)
+        .reduce<unknown[]>((values, key) => values.flatMap(value => (value as Record<string, unknown>)[key] ?? []), [descriptor.preview.primary])
+        .some(value => (value as { type?: unknown }).type === "none")
+      if ((factory || empty) && !(proven() && (drawsOnly ??= onlyDraws()))) fail(unproven)
     } else if (paired && factory && !(/^primary\.\w+\[\]\.link[1-9]\d*$/.test(field.path) && proven())) fail(unproven)
     if (field.status === "bound" && !bound.has(field.path))
       fail(`${field.path}: missing kit binding (${field.kind})`)

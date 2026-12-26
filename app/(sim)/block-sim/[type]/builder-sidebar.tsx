@@ -48,22 +48,16 @@ export function BuilderSidebar({
   const locale = useLocale()
   const fr = locale === "fr"
   function partName(path: string) {
-    if (path === "page.heading") return fr ? "Titre de la page" : "Page heading"
     if (path === "items") return fr ? "Boutons" : "Buttons"
     const declared = adminBlockFieldLabel({ blockType: type, path }, locale)
-    const repeat = path.match(/(?:\[(\d+)\]|\.(\d+)(?=\.|$))/)
+    // One number per list level: the second link of the first person is "Link 1.2".
+    const positions = [...path.matchAll(/\[(\d+)\]|\.(\d+)(?=\.|$)/g)]
+      .map((match) => Number(match[1] ?? match[2]) + 1)
     const label = declared ?? humanize(path.split(".").at(-1) ?? path)
-    return repeat ? `${label} ${Number(repeat[1] ?? repeat[2]) + 1}` : label
+    return positions.length ? `${label} ${positions.join(".")}` : label
   }
   const listed = [...outline]
   const definition = readBlockDefinition(type)
-  if (definition?.opensPage)
-    listed.unshift({
-      path: "page.heading",
-      fieldLabel: "Page heading",
-      text: "",
-      kind: "richText",
-    })
   if (isButtonList(definition?.items))
     listed.push({
       path: "items",

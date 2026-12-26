@@ -28,7 +28,7 @@ vi.mock("node:fs", async (original) => {
     }) as typeof actual.renameSync,
   }
 })
-const source = `// keep this comment and whitespace\nconst previewPrimary = { eyebrow: "Hello", description: bodyDoc("Body") }\nconst previewItems = [{ label: "Go" }]\nexport const heroDef = { type: "hero", primary, preview: { primary: previewPrimary, items: previewItems, pageHeading: { en: titleDoc("Title"), fr: titleDoc("Titre") } }, localizedSample: { fr: { "primary.eyebrow": "Bonjour", "primary.description": bodyDoc("Corps"), "items[0].label": "Allez" } }, aiHint: "Hello" }\n`
+const source = `// keep this comment and whitespace\nconst previewPrimary = { eyebrow: "Hello", description: bodyDoc("Body") }\nconst previewItems = [{ label: "Go" }]\nexport const heroDef = { type: "hero", primary, preview: { primary: previewPrimary, items: previewItems }, localizedSample: { fr: { "primary.eyebrow": "Bonjour", "primary.description": bodyDoc("Corps"), "items[0].label": "Allez" } }, aiHint: "Hello" }\n`
 const edit = (locale = "en", path = "primary.eyebrow", value = "Changed") => ({
   locale,
   path,
@@ -46,7 +46,7 @@ test.each([
 ])("patches only the edited EN/FR literal %j", (input, before, after) => {
   expect(patchSampleValues(source, [input])).toBe(source.replace(before, after))
 })
-test("rich text and synthetic heading replace only the sample value expression", () => {
+test("rich text replaces only the sample value expression", () => {
   const value = JSON.stringify({
     type: "doc",
     content: [
@@ -61,9 +61,6 @@ test("rich text and synthetic heading replace only the sample value expression",
   expect(
     patchSampleValues(source, [edit("fr", "primary.description", value)])
   ).toBe(source.replace('bodyDoc("Corps")', JSON.stringify(value)))
-  expect(patchSampleValues(source, [edit("en", "page.heading", value)])).toBe(
-    source.replace('titleDoc("Title")', JSON.stringify(value))
-  )
 })
 test("refuses non-sample, absent locale and duplicate paths without changing source", () => {
   for (const inputs of [[edit("en", "aiHint")], [edit("de")], [edit(), edit()]])
@@ -304,12 +301,11 @@ test("a failed definition Undo rolls back both files and retains the checkpoint"
 
 test.each(["en", "fr"])("repair2 %s: every restored sample kind refuses changed source, preserves bytes and allows unrelated changes", async locale => {
   const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  const definition = source.replace("const previewPrimary", 'const bodyDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "full" })); const titleDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }));\nconst previewPrimary')
+  const definition = source.replace("const previewPrimary", 'const bodyDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "full" }));\nconst previewPrimary')
   const values = [
     ["primary.eyebrow", locale === "en" ? "Hello" : "Bonjour"],
     ["items.0.label", locale === "en" ? "Go" : "Allez"],
     ["primary.description", JSON.stringify(buildPMDocForContract(locale === "en" ? "Body" : "Corps", { contract: "full" }))],
-    ["page.heading", JSON.stringify(buildPMDocForContract(locale === "en" ? "Title" : "Titre", { contract: "title" }))],
   ]
   for (const [path, expected] of values) {
     const input = { locale, path, value: "Recovered", expected }

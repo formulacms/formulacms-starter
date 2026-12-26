@@ -255,7 +255,7 @@ export function createLiveFrameController(
   }
   function forget() {
     clearBridge()
-    callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+    callbacks.activeEditor?.(null, { contract: "inline" })
     callbacks.change(null)
   }
   function retire() {
@@ -275,7 +275,7 @@ export function createLiveFrameController(
         }
       }
     }
-    callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+    callbacks.activeEditor?.(null, { contract: "inline" })
     callbacks.change(null)
   }
   const handle: PreviewActiveEditHandle = {
@@ -285,7 +285,7 @@ export function createLiveFrameController(
       active = null
       composing = false
       echoesInvalidated = false
-      callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+      callbacks.activeEditor?.(null, { contract: "inline" })
       callbacks.change(null)
     },
     capture: () => active,
@@ -622,7 +622,7 @@ export function createLiveFrameController(
             echoesInvalidated = false
             // Session ownership ends before React unmounts its editor. Clear
             // parent chrome here too; a destroyed Editor is not reactive state.
-            callbacks.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+            callbacks.activeEditor?.(null, { contract: "inline" })
           }
           composing = commit?.composing ?? false
           callbacks.change(commit)

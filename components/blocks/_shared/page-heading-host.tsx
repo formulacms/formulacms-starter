@@ -1,5 +1,4 @@
 import { PageHeading } from "@/components/block-kit"
-import type { BlockFieldOutline } from "@/lib/blocks/page-outline"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
 /** Public wrapper classes for the standalone page Heading (design tokens). */
@@ -14,7 +13,7 @@ export function PageHeadingHost({
   pageHeading,
 }: {
   ctx: BlockRenderContext
-  pageHeading: BlockFieldOutline["pageHeading"]
+  pageHeading: string | undefined
 }) {
   return (
     <div className={PAGE_HEADING_HOST_CLASS}>

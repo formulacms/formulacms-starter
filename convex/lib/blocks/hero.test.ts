@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest"
 import { validate } from "convex-helpers/validators"
+import { blockValidator } from "../blocks"
+import { richTextToPlainText } from "../richtext/pmText"
 import { heroBlock, heroDef } from "./hero"
 import { button } from "./fields"
+import { createSampleBlock } from "./sample"
+import { storedTitleLevel } from "../richtext/shape"
 import {
   blockFieldGaps,
   blockOutputShape,
@@ -34,7 +38,7 @@ describe("Hero field gaps and output shape", () => {
       blockOutputShape(heroDef)
         .filter((field) => field.writable)
         .map((field) => field.path)
-    ).toEqual(["primary.eyebrow", "primary.description"])
+    ).toEqual(["primary.eyebrow", "primary.heading", "primary.description"])
   })
 })
 
@@ -65,6 +69,7 @@ describe("Hero's widen-only owner rule", () => {
     expect(isOptionalField(button.config.fields.link)).toBe(false)
     const value = structuredClone(preChangeSample)
     const primary = {
+      heading: "",
       description: value.primary.description,
       image: value.primary.image,
       eyebrowLink: { type: "none" },
@@ -99,5 +104,55 @@ describe("Hero's widen-only owner rule", () => {
       { code: "link_pair", path: "primary.eyebrowLink", kind: "link" },
       { code: "link_pair", path: "items.0.link", kind: "link" },
     ])
+  })
+})
+
+describe("Hero sample", () => {
+  test("fills text and rich-text content for previews", () => {
+    const hero = createSampleBlock("hero")
+    const primary = hero.primary as Record<string, unknown>
+    expect(primary.eyebrow).toBeTruthy()
+    expect(primary).not.toHaveProperty("title")
+    expect(primary.description).toContain("Powerful, self-serve")
+    expect((hero as { items: unknown[] }).items.length).toBeGreaterThan(0)
+  })
+
+  test("every generated button has a unique id", () => {
+    const ids = createSampleBlock("hero").items.map((button) => button.id)
+    expect(ids).toEqual(ids.map(() => expect.any(String)))
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  test("hero preview matches its committed design reference content", () => {
+    const hero = createSampleBlock("hero")
+
+    expect(hero.primary.eyebrow).toBe("We're hiring!")
+    expect(hero.primary.eyebrowLinkLabel).toBe("Join our remote team")
+    for (const [sample, title] of [
+      [hero, "Your morning starts here"],
+      [createSampleBlock("hero", { locale: "fr" }), "Votre matin commence ici"],
+    ] as const) {
+      expect(richTextToPlainText(sample.primary.heading)).toBe(title)
+      expect(storedTitleLevel(sample.primary.heading, 2)).toBe(1)
+    }
+    expect(richTextToPlainText(hero.primary.description)).toBe(
+      "Powerful, self-serve product and growth analytics to help you convert, engage, and retain more."
+    )
+    expect(hero.primary.image).toMatchObject({
+      url: "/block-samples/hero.webp",
+      width: 1500,
+      height: 1201,
+    })
+    expect(hero.items.map((button) => [button.label, button.variant])).toEqual([
+      ["Demo", "outline"],
+      ["Sign up", "primary"],
+    ])
+  })
+
+  test("keeps stored hero blocks valid without the new CTA label", () => {
+    const hero = createSampleBlock("hero")
+    delete hero.primary.eyebrowLinkLabel
+
+    expect(validate(blockValidator, hero, { throw: true })).toBe(true)
   })
 })

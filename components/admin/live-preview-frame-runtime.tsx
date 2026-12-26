@@ -150,7 +150,7 @@ function ConnectedLivePreviewFrame({
           draftRevision = revision
       },
       disconnect() {
-        callbacks.current?.activeEditor?.(null, { contract: "inline", headingFloor: 2 })
+        callbacks.current?.activeEditor?.(null, { contract: "inline" })
         if (!live) return
         callbacks.current = null
         inputRef.current = null
@@ -258,7 +258,11 @@ function ConnectedLivePreviewFrame({
               publicPath: ready ? (publicPath ?? null) : null,
             }}
           >
-            <ThemeProvider forcedTheme={input.mode}>
+            <ThemeProvider
+              forcedTheme={input.mode}
+              storageKey="page-preview-theme"
+              disableHotkey
+            >
               <div
                 onClickCapture={(event) => {
                   // Preview chrome is view-only; block interactions are intercepted below.
@@ -279,6 +283,7 @@ function ConnectedLivePreviewFrame({
               >
                 <PublicSiteShell {...shell}>
                   <PageLivePreviewCanvas
+                    pageType={page.pageType}
                     title={input.title}
                     heading={input.heading}
                     blocks={input.blocks}
@@ -357,7 +362,10 @@ function ConnectedLivePreviewFrame({
                               input.localizedFields
                             ),
                             title: input.title,
-                            heading: input.heading,
+                            // Only a type with a Heading declares this field.
+                            ...(input.heading === undefined
+                              ? {}
+                              : { heading: input.heading }),
                             blocks,
                           }}
                           blocks={blocks}

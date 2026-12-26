@@ -6,6 +6,7 @@ import {
 
 export type FieldContract = "title" | RichTextProfile
 export type HeadingRole = "blockTitle" | "itemTitle"
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 
 export interface FieldAddress {
   blockType: string
@@ -16,17 +17,16 @@ export type RichTextContractConfig = {
   contract?: FieldContract
   /** Compatibility alias for the three pre-existing profiles. */
   profile?: RichTextProfile
-  heading?: { role: HeadingRole; parent?: string }
-  headingFloor?: { parent: string }
+  /** `level` is the start level of a new title; a saved title keeps its own. */
+  heading?: { role: HeadingRole; parent?: string; level?: HeadingLevel }
 }
 
 export interface ResolvedFieldContract {
   contract: FieldContract
   profile?: RichTextProfile
   headingRole: HeadingRole
-  headingDefaultLevel: 2 | 3
+  headingDefaultLevel: HeadingLevel
   parent?: string
-  headingFloorParent?: string
   spec: ProfileSpec
 }
 
@@ -41,9 +41,13 @@ const TITLE_MARKS = [
 ] as const
 
 const TITLE_SPEC: ProfileSpec = {
-  nodes: new Set(["doc", "heading", "text"]),
+  nodes: new Set(["doc", "heading", "text", "hardBreak"]),
   marks: new Set(TITLE_MARKS),
   headingLevels: new Set([1, 2, 3, 4, 5, 6]),
+}
+
+export function isHeadingLevel(value: unknown): value is HeadingLevel {
+  return TITLE_SPEC.headingLevels.has(value as HeadingLevel)
 }
 
 export function contractSpec(contract: FieldContract): ProfileSpec {
@@ -71,9 +75,9 @@ export function resolveFieldContract(
     contract,
     profile: contract === "title" ? undefined : contract,
     headingRole,
-    headingDefaultLevel: headingRole === "itemTitle" ? 3 : 2,
+    headingDefaultLevel:
+      config.heading?.level ?? (headingRole === "itemTitle" ? 3 : 2),
     parent: config.heading?.parent,
-    headingFloorParent: config.headingFloor?.parent,
     spec: contractSpec(contract),
   }
 }

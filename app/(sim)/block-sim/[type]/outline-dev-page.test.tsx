@@ -1,5 +1,5 @@
 import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockSimDevPage } from "./dev-page"
 
@@ -27,43 +27,11 @@ it("scopes the gray surround and overridable page-background root to the editor 
   }
 })
 
-describe("RF3 simulator outline consumer", () => {
-  it.each(["thumb"])(
-    "owns one document h1 around its section zone in %s mode", blockProfile(["hero"]),
-    async (bare) => {
-      const element = await BlockSimDevPage({
-        params: Promise.resolve({ type: "hero" }),
-        searchParams: Promise.resolve({ bare }),
-      })
-      const container = document.createElement("div")
-      container.innerHTML = renderToStaticMarkup(element)
-      expect(container.querySelectorAll("h1")).toHaveLength(1)
-      expect(container.querySelector("h1")?.className).toBe("sr-only")
-      expect(container.querySelectorAll("h2")).toHaveLength(1)
-    }
-  )
-  for (const profileRow of ["hero", "rich-text"]) {
-    it.each([profileRow])("chooses the definition-driven outline for %s", blockProfile([profileRow]),
-      async (type) => {
-        const element = await BlockSimDevPage({
-          params: Promise.resolve({ type }),
-          searchParams: Promise.resolve({ bare: "1" }),
-        })
-        const container = document.createElement("div")
-        container.innerHTML = renderToStaticMarkup(element)
-        expect(container.querySelectorAll("h1")).toHaveLength(1)
-        expect(container.querySelector("h1")?.classList.contains("sr-only")).toBe(
-          type !== "hero"
-        )
-      }
-    )
+it.each(["1", "thumb"])("the preview prints only the tags of the block itself (bare=%s)", blockProfile(["hero", "rich-text"]), async (bare) => {
+  for (const [type, h1] of [["hero", ["Your morning starts here"]], ["rich-text", []]] as const) {
+    const element = await BlockSimDevPage({ params: Promise.resolve({ type }), searchParams: Promise.resolve({ bare }) })
+    const container = document.createElement("div")
+    container.innerHTML = renderToStaticMarkup(element)
+    expect([...container.querySelectorAll("h1")].map((node) => node.textContent)).toEqual(h1)
   }
-})
-
-it("12c Hero shows its editable page heading without an opening parameter", blockProfile(["hero"]), async () => {
-  const element = await BlockSimDevPage({ params: Promise.resolve({ type: "hero" }), searchParams: Promise.resolve({ bare: "1" }) })
-  const container = document.createElement("div")
-  container.innerHTML = renderToStaticMarkup(element)
-  expect(container.querySelectorAll("h1")).toHaveLength(1)
-  expect(container.querySelector("h1")).not.toHaveClass("sr-only")
 })

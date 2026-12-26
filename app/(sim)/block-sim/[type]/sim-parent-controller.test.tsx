@@ -1,3 +1,6 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
@@ -114,7 +117,7 @@ test.each([true, false])(
       error: "test stops after observing the request",
     })
     render(
-      <VisualTweakProvider type="hero" view="desktop">
+      <VisualTweakProvider type={bannerType} view="desktop">
         <SavedAbsenceHarness />
       </VisualTweakProvider>
     )
@@ -155,7 +158,7 @@ test.each([true, false])(
 test("parent keyboard and beforeinput share history, and operations require successful flush acknowledgement", blockProfile([]), () => {
   window.sessionStorage.clear()
   render(
-    <VisualTweakProvider type="hero" view="desktop">
+    <VisualTweakProvider type={bannerType} view="desktop">
       <Harness />
     </VisualTweakProvider>
   )
@@ -195,7 +198,7 @@ test("parent accepts only current editor revisions and sample undo never calls a
   const { applySpacingBatchAction, undoSpacingBatchAction } =
     await import("./read-renderer-source")
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId = () => "active"
   let callbacks: import("./sim-frame-bridge").SimFrameCallbacks | null = null
   bridge.connect = vi.fn((sessionId, next) => {
@@ -205,7 +208,7 @@ test("parent accepts only current editor revisions and sample undo never calls a
   vi.clearAllMocks()
   window.sessionStorage.clear()
   render(
-    <VisualTweakProvider type="hero" view="desktop">
+    <VisualTweakProvider type={bannerType} view="desktop">
       <SampleHarness />
     </VisualTweakProvider>
   )
@@ -271,7 +274,7 @@ test.each(["en", "fr"] as const)("an unresolved stored draft stays persisted and
     "tablet": {},
   }
   window.sessionStorage.setItem(
-    "nextcms:vt-batch:hero",
+    "nextcms:vt-batch:screen-banner",
     JSON.stringify(stored)
   )
   const reapply: unknown[] = []
@@ -285,7 +288,7 @@ test.each(["en", "fr"] as const)("an unresolved stored draft stays persisted and
   const fr = locale === "fr"
   try {
     render(
-      <VisualTweakProvider type="hero" view="desktop">
+      <VisualTweakProvider type={bannerType} view="desktop">
         <VisualTweakSaveBar /><VisualTweakStatus />
       </VisualTweakProvider>,
       locale
@@ -307,7 +310,7 @@ test.each(["en", "fr"] as const)("an unresolved stored draft stays persisted and
     expect(applySpacingBatchAction).not.toHaveBeenCalled()
     expect(reapply).toEqual(reapply.map(() => []))
     const persisted = JSON.parse(
-      window.sessionStorage.getItem("nextcms:vt-batch:hero")!
+      window.sessionStorage.getItem("nextcms:vt-batch:screen-banner")!
     )
     expect(Object.values(persisted.desktop)).toEqual([
       expect.objectContaining({
@@ -322,7 +325,7 @@ test.each(["en", "fr"] as const)("an unresolved stored draft stays persisted and
     fireEvent.click(screen.getByRole("button", { name: discard }))
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: discard }))
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
-    expect(window.sessionStorage.getItem("nextcms:vt-batch:hero")).toBeNull()
+    expect(window.sessionStorage.getItem("nextcms:vt-batch:screen-banner")).toBeNull()
   } finally {
     document.documentElement.lang = previousLocale
     window.removeEventListener(BLOCK_REAPPLY_EVENT, listener)
@@ -336,7 +339,7 @@ async function orderingHarness() {
   const { sampleFields } = await import("./sim-sample-state")
   const { createSampleBlock } = await import("@/lib/blocks/sample")
   const bridge = installSimTestBridge(window)
-  bridge.fields = sampleFields(createSampleBlock("hero"))
+  bridge.fields = sampleFields(createSampleBlock(bannerType))
   bridge.editorSessionId = () => "ordering-active"
   let callbacks: import("./sim-frame-bridge").SimFrameCallbacks | null = null
   bridge.connect = (session, next) => {
@@ -369,7 +372,7 @@ async function orderingHarness() {
     )
   }
   render(
-    <VisualTweakProvider type="hero" view="desktop">
+    <VisualTweakProvider type={bannerType} view="desktop">
       <OrderingHarness onValue={captureValue} />
     </VisualTweakProvider>
   )

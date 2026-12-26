@@ -135,6 +135,12 @@ const SOURCE_ONLY: SourceOnlyInventory = (Object.values(
 //   own reads, writes and schedules, one entry per call. Owner calls include
 //   the harness's constant `cmsOwner.by_key` fixture read.
 
+// A site always has a section that needs a module here: the Publish checklist then reads which modules are on.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { FIXTURE_FORM_TYPE, fixtureFormDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: { [FIXTURE_FORM_TYPE]: fixtureFormDef } })
+})
+
 const FIXTURE_URL = new URL(
   "../fixtures/m05-p1-module-off-baseline.json",
   import.meta.url
@@ -1142,6 +1148,12 @@ function allowedDeltas(key: string): AllowedDelta[] {
       reason:
         "Required fields design 3.4: the Publish checklist reads Home settings to exempt its empty address, independently of Multilingual",
     },
+    {
+      path: ["operations", "publish"],
+      addReads: [MODULE_STATE_READ],
+      reason:
+        "B1039: the Publish checklist reads which modules are on, so a contact form that visitors cannot see does not count in the H1 warning",
+    },
     ...(state === "S1" ? [{
       path: ["gates", "bootstrapInstallationResume"],
       addReads: [
@@ -1496,9 +1508,6 @@ async function expectedAfterC1(
     publicationClocks.aboutPublicationTimes
   )) {
     const page = operations.publicPageRead[locale]!.outcome.ok.page
-    for (const content of Object.values((page as unknown as { content: Record<string, { title: string; heading?: string }> }).content)) {
-      content.heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: content.title }] }] })
-    }
     expect(page.publishedAt).toBe(FIXED_NOW)
     expect(page.updatedAt).toBe(FIXED_NOW)
     page.publishedAt = now
@@ -1676,7 +1685,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/publication.ts#duplicatePage#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#publishLocaleInTransaction#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#restoreSnapshotAsDraft#assertOrdinaryLocale": 1,
-  "convex/cms/publication.ts#saveEditorDraft#assertOrdinaryLocale": 1,
+  "convex/cms/publication.ts#writeEditorDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#saveLocaleDraft#resolveDraftLocaleEligibility": 1,
   // B53: a parent move checks only the site's public languages.
   "convex/cms/publication.ts#readParentMoveLocales#.kind": 1,
@@ -3697,11 +3706,11 @@ const FRESHNESS_WRITER_INVENTORY: Record<string, string> = {
     SELECTOR_FRESHNESS,
   "convex/cms/publication.ts#selectFrozenPublication#patch#pageLocalePublicationStates":
     SELECTOR_FRESHNESS,
-  "convex/cms/publication.ts#saveEditorDraft#insert#pageLocalePublicationStates":
+  "convex/cms/publication.ts#writeEditorDraft#insert#pageLocalePublicationStates":
     RECORDS,
   "convex/cms/publication.ts#restoreSnapshotAsDraft#patch#pageLocalePublicationStates":
     RECORDS,
-  "convex/cms/publication.ts#saveEditorDraft#patch#pageLocalePublicationStates":
+  "convex/cms/publication.ts#writeEditorDraft#patch#pageLocalePublicationStates":
     RECORDS,
   "convex/cms/publication.ts#saveLocaleDraft#insert#pageLocalePublicationStates":
     RECORDS,
@@ -3740,8 +3749,6 @@ const RECORDING_CALL_SITES = [
   "convex/cms/aiSettings.ts#setAssistantLocalTool#recordPublicChange",
   "convex/cms/aiSettings.ts#setProductionAiConfiguration#recordPublicChange",
   "convex/cms/aiSettings.ts#setBlockCreator#recordPublicChange",
-  "convex/cms/blockLibrary.ts#cleanupDeletedBlockTypeArchive#recordPublicChange",
-  "convex/cms/blockLibrary.ts#setBlockArchived#recordPublicChange",
   "convex/cms/contentTypes.ts#setContentTypeArchived#recordPublicChange",
   "convex/cms/contentTypes.ts#setContentTypeTranslation#recordPublicChange",
   "convex/cms/menus.ts#createCanonical#recordPublicChange",
@@ -3759,7 +3766,7 @@ const RECORDING_CALL_SITES = [
   "convex/cms/publication.ts#selectFrozenPublication#recordPublicChange",
   "convex/lib/publishing/pagePurge.ts#drainRedirects#recordPublicChange",
   "convex/cms/publication.ts#restoreSnapshotAsDraft#recordPublicChange",
-  "convex/cms/publication.ts#saveEditorDraft#recordPublicChange",
+  "convex/cms/publication.ts#writeEditorDraft#recordPublicChange",
   "convex/cms/publication.ts#saveLocaleDraft#recordPublicChange",
   "convex/cms/publication.ts#transitionLifecycle#recordPublicChange",
   "convex/cms/publication.ts#withdrawLocale#recordPublicChange",

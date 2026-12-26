@@ -17,7 +17,10 @@ import { reportContainedModuleFailure } from "@/lib/modules/containment"
 import { isHomeAliasPath } from "@/lib/pages/home-aliases"
 import { SUPPORTED_LOCALES } from "@/lib/i18n/config"
 import { BLOCK_SIMULATOR_ROUTE } from "@/config/block-simulator"
+import { fixedSiteMode } from "@/lib/site-mode"
 import createMiddleware from "next-intl/middleware"
+import { AUTH_JWT_COOKIE } from "@convex-dev/auth/ssr"
+import type { ConvexAuthNextjsProxyCtx } from "@convex-dev/auth/ssr/nextjs"
 import { convexAuthNextjsProxy } from "@/lib/auth/convexAuth"
 
 // Onboarding state has exactly one source of truth: the Convex deployment,
@@ -75,17 +78,20 @@ function clearLegacyCookie(
   return response
 }
 
-function setupStatusUnavailableResponse(): NextResponse {
+function setupStatusUnavailableResponse(pathname: string): NextResponse {
+  // Admin, setup and sign-in follow the device; the public site has its own modes.
+  const colorScheme =
+    (isExcluded(pathname) ? null : fixedSiteMode()) ?? "light dark"
   return new NextResponse(
     `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light dark">
+    <meta name="color-scheme" content="${colorScheme}">
     <title>formulacms is reconnecting</title>
     <style>
-      :root { font-family: ui-sans-serif, system-ui, sans-serif; color-scheme: light dark; }
+      :root { font-family: ui-sans-serif, system-ui, sans-serif; color-scheme: ${colorScheme}; }
       * { box-sizing: border-box; }
       body { min-height: 100svh; margin: 0; display: grid; place-items: center; padding: 1.5rem; background: Canvas; color: CanvasText; }
       main { width: min(100%, 32rem); border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 1rem; padding: clamp(1.5rem, 5vw, 2.5rem); box-shadow: 0 1.25rem 3rem color-mix(in srgb, CanvasText 10%, transparent); }
@@ -156,13 +162,32 @@ function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/")
 }
 
-async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
+type GetToken = ConvexAuthNextjsProxyCtx["getToken"]
+
+// Next.js hides cookies renewed here from route handlers; remove when https://github.com/vercel/next.js/pull/102019 is in.
+async function passWithLogin(request: NextRequest, getToken: GetToken) {
+  const token = await getToken()
+  if (!token || token === request.cookies.get(AUTH_JWT_COOKIE)?.value) {
+    return NextResponse.next()
+  }
+  request.cookies.set(AUTH_JWT_COOKIE, token)
+  return NextResponse.next({ request })
+}
+
+async function handleProxy(
+  request: NextRequest,
+  getToken: GetToken,
+  mayRefreshVersion: boolean
+) {
   const { pathname } = request.nextUrl
-  if (isApiPath(pathname)) return NextResponse.next()
+  if (isApiPath(pathname)) return passWithLogin(request, getToken)
   const hasLegacyCookie = request.cookies.has(LEGACY_ONBOARDED_COOKIE)
   const siteConfigState = await getSiteConfigState()
   if (siteConfigState.status === "unavailable") {
-    return clearLegacyCookie(setupStatusUnavailableResponse(), hasLegacyCookie)
+    return clearLegacyCookie(
+      setupStatusUnavailableResponse(pathname),
+      hasLegacyCookie
+    )
   }
 
   const config = siteConfigState.value
@@ -204,7 +229,7 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
 
   // Admin / auth pages are not localized.
   if (isExcluded(pathname)) {
-    return NextResponse.next()
+    return passWithLogin(request, getToken)
   }
 
   const segments = pathname.split("/").filter(Boolean)
@@ -222,11 +247,11 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
       const refreshed = await refreshSiteConfigState()
       if (refreshed.status === "unavailable") {
         return clearLegacyCookie(
-          setupStatusUnavailableResponse(),
+          setupStatusUnavailableResponse(pathname),
           hasLegacyCookie
         )
       }
-      return handleProxy(request, false)
+      return handleProxy(request, getToken, false)
     }
     return NextResponse.next()
   }
@@ -277,10 +302,10 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
       if (mayRefreshVersion) {
         const refreshed = await refreshSiteConfigState()
         if (refreshed.status === "ready") {
-          return handleProxy(request, false)
+          return handleProxy(request, getToken, false)
         }
       }
-      return setupStatusUnavailableResponse()
+      return setupStatusUnavailableResponse(pathname)
     }
     publicationRoute = {
       authority: "snapshot_active",
@@ -324,10 +349,10 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
         if (mayRefreshVersion) {
           const refreshed = await refreshSiteConfigState()
           if (refreshed.status === "ready") {
-            return handleProxy(request, false)
+            return handleProxy(request, getToken, false)
           }
         }
-        return setupStatusUnavailableResponse()
+        return setupStatusUnavailableResponse(pathname)
       }
       throw error
     }
@@ -362,10 +387,10 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
         if (mayRefreshVersion) {
           const refreshed = await refreshSiteConfigState()
           if (refreshed.status === "ready") {
-            return handleProxy(request, false)
+            return handleProxy(request, getToken, false)
           }
         }
-        return setupStatusUnavailableResponse()
+        return setupStatusUnavailableResponse(pathname)
       }
       // Contained Redirects participation (recovery design B3, RG8): serve this
       // request through normal routing rather than a 5xx, and signal the
@@ -411,8 +436,8 @@ async function handleProxy(request: NextRequest, mayRefreshVersion: boolean) {
 // cookies onto whatever response `handleProxy` returns. A request without auth
 // cookies makes no backend call. Signed-out admin requests are redirected by
 // AuthenticatedAdminShell, not here.
-export const proxy = convexAuthNextjsProxy((request) =>
-  handleProxy(request, true)
+export const proxy = convexAuthNextjsProxy((request, { getToken }) =>
+  handleProxy(request, getToken, true)
 )
 
 export const config = {

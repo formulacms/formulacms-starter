@@ -1,6 +1,6 @@
-import { INSTALLED_BLOCK_TYPES, readBlockDefinition } from "@/convex/lib/blocks"
+import { readBlockDefinition } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { withCurrentBlockGaps, withCurrentHeading, withCurrentOpenerPlacement, withCurrentH1Warnings } from "./checklist"
+import { withCurrentBlockGaps, withCurrentHeading, withCurrentH1Warnings } from "./checklist"
 import { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives"
 import { blockFieldGaps } from "@/convex/lib/blocks/requiredFields"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -67,7 +67,6 @@ const knownCodes = [
   "missing_default_locale_title",
   "missing_default_locale_content",
   "missing_heading",
-  "opener_not_first",
   "missing_seo_description",
   "missing_enabled_locale_translation",
   "missing_required_block_field",
@@ -98,6 +97,15 @@ describe.each([
       expect(text.length).toBeGreaterThan(10)
     }
   )
+  it("names the field of an icon that is not chosen yet", () => {
+    const text = translateChecklistItem(
+      item({ code: "placeholder_icon", locales: [locale], params: { blockType: "steps", blockId: "s", fieldName: "steps[0].icon" } }),
+      t, { block: () => "Steps › Icon" }
+    )
+    expect(text).toBe(locale === "fr"
+      ? "Steps › Icon : icône manquante."
+      : "Steps › Icon: missing icon.")
+  })
   it("uses the compatibility message only for an unknown code", () => {
     expect(
       translateChecklistItem(
@@ -229,35 +237,6 @@ describe.each([
   })
 })
 
-const openerType = INSTALLED_BLOCK_TYPES.find((type) => readBlockDefinition(type)?.opensPage)
-it.runIf(Boolean(openerType)).each(["en", "fr"])("mirrors unsaved opener placement in %s", (locale) => {
-  const hero = createSampleBlock(openerType!),
-    section = createSampleBlock("rich-text")
-  const base = { canPublish: true, blockers: [], warnings: [] }
-  const warned = withCurrentOpenerPlacement(base, [section, hero], locale)
-  expect(warned.canPublish).toBe(true)
-  expect(warned.warnings).toEqual([
-    expect.objectContaining({ code: "opener_not_first", severity: "warning", locales: [locale] }),
-  ])
-  const messages = locale === "fr" ? fr : en
-  expect(translateChecklistItem(warned.warnings[0]!, createTranslator({
-    locale,
-    messages: messages.editor.prePublish.items,
-  }))).toBe(locale === "fr"
-    ? "La section d’ouverture n’est pas en première position."
-    : "The opening section is out of order.")
-  expect(
-    withCurrentOpenerPlacement(warned, [hero, section], locale).warnings
-  ).toEqual([])
-  expect(
-    withCurrentOpenerPlacement(
-      base,
-      [{ ...section, enabled: false }, hero],
-      locale
-    ).canPublish
-  ).toBe(true)
-})
-
 // Owner 2026-12-06: repair before Publish only; image/link-pair routing precedes
 // the generic resolved-field branch for both editor and Page creator.
 describe.each([["en", en], ["fr", fr]] as const)("P5 shared variant wording %s", (locale, messages) => {
@@ -373,6 +352,17 @@ describe("block gaps as readiness items", () => {
     expect(withCurrentBlockGaps(noHeading, [block], "en")).toMatchObject({ canPublish: true, blockers: [], warnings: [] })
   })
 
+  // Empty icons, case 5: the owner chooses an icon and has not saved yet.
+  it("clears the icon warning that the server reported once the block has no empty icon", blockProfile(["hero"]), () => {
+    const block = hero()
+    const server = { ...serverChecklist(block), warnings: [item({
+      code: "placeholder_icon", locales: ["en"], params: { blockType: "hero", blockId: block.id, fieldName: "mark" },
+      field: field(block, "primary.mark"),
+    })] }
+    expect(withCurrentBlockGaps(server, [block], "en").warnings).toEqual([])
+    expect(withCurrentBlockGaps(server, [block], "fr").warnings).toEqual(server.warnings)
+  })
+
   it("adds the gaps of unsaved edits after the page-level items", blockProfile(["hero"]), () => {
     const saved = hero()
     const edited = hero({ description: EMPTY_PM_DOC, image: { url: PLACEHOLDER_IMAGE_URL } })
@@ -450,43 +440,50 @@ describe("block gaps as readiness items", () => {
   })
 })
 
-describe("readiness follows the unsaved Heading", () => {
-  const heading = (locale: string) =>
-    item({ code: "missing_heading", severity: "blocker", message: `Add a heading for ${locale.toUpperCase()} before publishing.`, field: "content.heading", locales: [locale] })
-  const gap = item({ code: "missing_required_block_field", severity: "blocker", locales: ["en"], field: "content.en.blocks.hero.primary.description" })
-  const warning = item({ code: "missing_seo_description", locales: ["en"] })
-  const run = (blockers: PrePublishChecklistItem[], locale: string, text: string, addMissing = true) =>
-    withCurrentHeading({ canPublish: blockers.length === 0, blockers, warnings: [warning] }, { locale, defaultLocale: "en", heading: text, addMissing })
-
-  it("an emptied Heading adds the server's blocker first, before block gaps", () => {
-    expect(run([gap], "en", "  ")).toEqual({ canPublish: false, blockers: [heading("en"), gap], warnings: [warning] })
-    expect(run([], "en", "")).toMatchObject({ canPublish: false, blockers: [heading("en")] })
-  })
-
-  it("a secondary language's blocker follows the other Heading blockers", () => {
-    expect(run([heading("en"), gap], "fr", "").blockers).toEqual([heading("en"), heading("fr"), gap])
-    expect(run([gap], "fr", "").blockers).toEqual([heading("fr"), gap])
-  })
-
-  it("a filled Heading removes only its own language's blocker", () => {
-    expect(run([heading("en"), heading("fr"), gap], "fr", "Bonjour")).toEqual({
-      canPublish: false, blockers: [heading("en"), gap], warnings: [warning],
+describe("readiness follows the unsaved Page name", () => {
+  const noName = (locale: string) =>
+    item({
+      code: "missing_default_locale_title", severity: "blocker", field: "content.title", locales: [locale],
+      params: { contentType: "page", localeSpecific: locale !== "en" },
     })
-    expect(run([heading("en")], "en", "Hello")).toEqual({ canPublish: true, blockers: [], warnings: [warning] })
+  const gap = item({ code: "missing_required_block_field", severity: "blocker", locales: ["en"], field: "content.en.blocks.hero.primary.description" })
+  const untranslated = item({ code: "missing_locale", severity: "blocker", locales: ["fr"] })
+  const warning = item({ code: "missing_seo_description", locales: ["en"] })
+  const run = (blockers: PrePublishChecklistItem[], locale: string, name: string, addMissing = true) =>
+    withCurrentHeading({ canPublish: blockers.length === 0, blockers, warnings: [warning] }, { locale, defaultLocale: "en", pageType: "page", name, addMissing })
+
+  it("a name cleared in French blocks before Save and a typed one clears it again", () => {
+    const cleared = run([], "fr", "  ")
+    expect(cleared).toEqual({ canPublish: false, blockers: [noName("fr")], warnings: [warning] })
+    expect(run(cleared.blockers, "fr", "Accueil")).toEqual({ canPublish: true, blockers: [], warnings: [warning] })
   })
 
-  it("a blocker already there is not doubled, and nothing changes when the Heading is filled", () => {
-    const checklist = { canPublish: false, blockers: [heading("en"), gap], warnings: [warning] }
-    expect(withCurrentHeading(checklist, { locale: "en", defaultLocale: "en", heading: "", addMissing: true })).toBe(checklist)
-    expect(run([gap], "en", "Hello").blockers).toEqual([gap])
+  it.each([
+    ["en", "en", "Add a name for the default locale (EN) before publishing."],
+    ["en", "fr", "Give it a name before publishing."],
+    ["fr", "en", "Ajoutez un nom dans la langue par défaut (EN) avant de publier."],
+    ["fr", "fr", "Donnez-lui un nom avant de publier."],
+  ] as const)("the %s admin says it for content in %s", (admin, locale, words) => {
+    const t = createTranslator({ locale: admin, messages: (admin === "fr" ? fr : en).editor.prePublish.items })
+    expect(translateChecklistItem(run([], locale, "").blockers[0]!, t)).toBe(words)
   })
 
-  it("without addMissing an empty Heading adds nothing, but a filled one still clears its blocker", () => {
+  it("stands first for the default language, after the other names for a second one, and is not doubled", () => {
+    expect(run([gap], "en", "").blockers).toEqual([noName("en"), gap])
+    expect(run([noName("en"), gap], "fr", "").blockers).toEqual([noName("en"), noName("fr"), gap])
+    expect(run([noName("en"), gap], "en", "").blockers).toEqual([noName("en"), gap])
+  })
+
+  it("a typed name removes only its own language's blocker", () => {
+    expect(run([noName("en"), noName("fr"), gap], "fr", "Bonjour").blockers).toEqual([noName("en"), gap])
+    expect(run([gap, untranslated], "fr", "Bonjour").blockers).toEqual([gap, untranslated])
+  })
+
+  it("without addMissing an empty name adds nothing, but a typed one still clears its blocker", () => {
     expect(run([gap], "fr", "", false).blockers).toEqual([gap])
-    expect(run([heading("en"), gap], "en", "Hello", false).blockers).toEqual([gap])
+    expect(run([noName("en"), gap], "en", "Hello", false).blockers).toEqual([gap])
   })
 })
-
 
 describe.each([
   ["en", en, "EN has no H1. Choose H1 for one heading in the text toolbar.", "EN has 2 H1 headings. Keep H1 on one heading."],
@@ -505,12 +502,29 @@ it("mirrors the unsaved H1 choices only for the current language", blockProfile(
   block.primary.heading = heading("Section", 1)
   const other = item({ code: "h1_missing", locales: ["fr"] })
   const base = { canPublish: true, blockers: [], warnings: [item({ code: "h1_missing", locales: ["en"] }), other] }
-  const args = { blocks: [block], locale: "en", pageHeading: heading("Page", 2), pageType: "page" }
+  const peer = { ...block, id: "peer", primary: { ...block.primary, heading: heading("Peer", 1) } }
+  const args = { blocks: [block, peer], locale: "en", pageHeading: undefined, pageType: "page" }
   const result = withCurrentH1Warnings(base, args)
   expect(result.canPublish).toBe(true)
   expect(result.warnings).toEqual([other, expect.objectContaining({ code: "h1_multiple", locales: ["en"], params: { count: 2 } })])
   block.primary.heading = heading("Section", 2)
   expect(withCurrentH1Warnings(result, args).warnings).toEqual([other])
+  expect(withCurrentH1Warnings(result, { ...args, blocks: [block] }).warnings)
+    .toEqual([other, expect.objectContaining({ code: "h1_missing", locales: ["en"] })])
   expect(withCurrentH1Warnings(result, { ...args, blocks: [] }).warnings).toEqual([other])
   expect(withCurrentH1Warnings(result, { ...args, blocks: [{ ...block, enabled: false }] }).warnings).toEqual([other])
+})
+
+it("B1039 leaves out the heading of a contact form while its module is off", blockProfile(["rich-text", "contact-form"]), () => {
+  const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] }] })
+  const rich = createSampleBlock("rich-text")
+  rich.primary.heading = heading
+  const form = createSampleBlock("contact-form")
+  form.primary.heading = heading
+  const run = (availability: Record<string, boolean>) =>
+    withCurrentH1Warnings({ canPublish: true, blockers: [], warnings: [] }, {
+      blocks: [rich, form], locale: "en", pageType: "page", availability,
+    }).warnings
+  expect(run({ form: false })).toEqual([])
+  expect(run({ form: true })).toEqual([expect.objectContaining({ code: "h1_multiple", params: { count: 2 } })])
 })

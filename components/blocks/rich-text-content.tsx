@@ -1,4 +1,3 @@
-import { fieldHeadingLevel } from "@/lib/blocks/page-outline"
 import { type RichTextProfile } from "@/convex/lib/richtext/profiles"
 import { richTextToDocument } from "@/lib/rich-text/render"
 import { type BlockRenderContext } from "@/lib/blocks/links"
@@ -23,10 +22,6 @@ export function RichTextContent({
   fieldPath?: string
 }) {
   const document = richTextToDocument(value, profile, ctx)
-  const headingFloor =
-    profile !== "inline" && ctx?.outline
-      ? fieldHeadingLevel(ctx.outline, fieldPath ?? "primary.body")
-      : undefined
   const linkClasses =
     "[&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_a]:transition-colors [&_a]:hover:text-brand [&_a]:focus-visible:outline [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
 
@@ -42,11 +37,11 @@ export function RichTextContent({
   const rendered =
     profile === "inline" ? (
       <span className={classes}>
-        {renderStaticRichTextDocument(document, profile, { headingFloor })}
+        {renderStaticRichTextDocument(document, profile)}
       </span>
     ) : (
       <div className={classes}>
-        {renderStaticRichTextDocument(document, profile, { headingFloor })}
+        {renderStaticRichTextDocument(document, profile)}
       </div>
     )
   return fieldPath && ctx?.previewRichText

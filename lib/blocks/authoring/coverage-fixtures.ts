@@ -27,7 +27,6 @@ export type CoverageFixture = {
   /** Empty required text and rich text (not titles): the editor preview keeps
    * their hosts as slots; public renders hide them. */
   previewPaths?: string[]
-  pageHeading?: string
 }
 const canonical = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
 function put(
@@ -279,14 +278,16 @@ export function createCoverageFixtures(
           const buttonLabel = buttonLists.some(
             (list) => at.startsWith(`${list}[`) && at.endsWith(".label")
           )
-          // A required image that is still the placeholder keeps its grey box.
+          // A required image that is still the placeholder keeps its grey box,
+          // and so does a required icon that shows one.
           const greyBox =
-            field.kind === "image" && !isOptionalField(field) && isRequiredField(descriptor, at, block)
+            (field.kind === "image" || field.config.showsPlaceholder === true) && !isOptionalField(field) && isRequiredField(descriptor, at, block)
           const empty = isPrimitiveValueEmpty(field, actual)
           // An empty required text, rich text or icon keeps its place in preview.
           const slot =
             empty &&
             !buttonLabel &&
+            !greyBox &&
             (field.kind === "text" ||
               field.kind === "icon" ||
               (field.kind === "richText" &&
@@ -330,25 +331,20 @@ export function createCoverageFixtures(
       )
     inspect(descriptor.primary, block.primary, "primary")
     if (descriptor.items) inspect(descriptor.items, block.items, "items")
-    const pageHeading = descriptor.opensPage
-      ? descriptor.preview?.pageHeading?.en
-      : undefined
-    if (pageHeading) expectedPaths.push("page.heading")
     return {
       id,
       block,
       expectedPaths,
       previewPaths,
-      ...(pageHeading ? { pageHeading } : {}),
     }
   })
 }
 
 /**
  * The hosts the editor preview must render for a block: every active required
- * text, rich text and image field the renderer binds, filled or empty. An
- * empty title is the one exception: it never keeps a slot. Used by the empty
- * looks check in verify-block.
+ * text, rich text and image field the renderer binds, filled or empty. A title
+ * counts only when it is filled: an empty one never keeps a slot. Used by the
+ * empty looks check in verify-block.
  */
 export function requiredHostPaths(
   type: string,
@@ -367,7 +363,7 @@ export function requiredHostPaths(
             ?.status !== "bound" ||
           !["text", "richText", "image", "icon"].includes(field.kind) ||
           isButtonRowField(descriptor, at) ||
-          isOptionalField(field) || !isRequiredField(descriptor, at, block)
+          isOptionalField(field) || !isRequiredField(descriptor, at, block, { titles: true })
         )
           return
         if (

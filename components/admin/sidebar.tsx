@@ -10,9 +10,10 @@ import { useTranslations } from "next-intl"
 import { useSignOut } from "@/lib/auth/client"
 import { api } from "@/convex/_generated/api"
 import { ADMIN_FORMS_BROWSER_BINDING } from "./contributions/forms"
+import { useLeaveGuard } from "./leave-guard"
 import { ADMIN_NAVIGATION, type AdminNavItem } from "./navigation"
 import { LogOut } from "lucide-react"
-import type { ReactNode } from "react"
+import type { ReactNode, RefObject } from "react"
 import { cn } from "@/lib/utils"
 
 type AdminSidebarProps = {
@@ -22,6 +23,8 @@ type AdminSidebarProps = {
   headerAction?: ReactNode
   /** Called when a navigation link is chosen (closes the phone Sheet). */
   onNavigate?: () => void
+  /** Gets the focus when leaving by a link is cancelled: the link closed the phone Sheet. */
+  returnFocusRef?: RefObject<HTMLElement | null>
 }
 
 export function AdminSidebar(props: AdminSidebarProps) {
@@ -32,12 +35,14 @@ function AdminSidebarContent({
   variant = "fixed",
   headerAction,
   onNavigate,
+  returnFocusRef,
 }: AdminSidebarProps) {
   const pathname = usePathname()
   const router = useRouter()
   const t = useTranslations("sidebar")
   const owner = useQuery(api.cms.owner.getOwnerSession)
   const signOut = useSignOut()
+  const leaveGuard = useLeaveGuard()
   // The Submissions badge is a Forms (M08) sidebar status; the participant
   // owns its query, and without one the sidebar reads nothing optional.
   const formsBinding = ADMIN_FORMS_BROWSER_BINDING
@@ -55,7 +60,13 @@ function AdminSidebarContent({
       && (item.moduleId !== "inbox" || showsModuleEntry(inboxGate))
   )
 
+  async function leaveTo(href: string) {
+    const returnFocusTo = returnFocusRef?.current ?? undefined
+    if (await leaveGuard.confirmLeave(returnFocusTo)) router.push(href)
+  }
+
   async function handleLogout() {
+    if (!(await leaveGuard.confirmLeave())) return
     await signOut()
     router.push("/sign-in")
     router.refresh()
@@ -98,6 +109,11 @@ function AdminSidebarContent({
               <Link
                 href={item.href}
                 onClick={onNavigate}
+                onNavigate={(event) => {
+                  if (!leaveGuard.hasUnsavedChanges()) return
+                  event.preventDefault()
+                  void leaveTo(item.href)
+                }}
                 // The exact page is "page"; a parent section of it is "true"
                 // (WAI-ARIA 1.2 aria-current).
                 aria-current={

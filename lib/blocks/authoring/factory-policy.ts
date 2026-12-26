@@ -1,6 +1,5 @@
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import type { AdmissionCause } from "./admission-feedback"
-import type { PageOpenerSpec } from "./contracts"
 import { BLOCK_ADMISSION_RULES, type BlockAdmissionRule } from "./registration"
 import type { FieldContract } from "@/convex/lib/richtext/contracts"
 import {
@@ -70,30 +69,6 @@ export function assertFieldHasNoAs(
   }
 }
 
-export function assertOpenerTitleContract(
-  opensPage: boolean | undefined,
-  primary: FieldSpec,
-  item?: FieldSpec,
-  rendererSource?: string
-): void {
-  if (!opensPage) return
-  const locations: FieldLocation[] = []
-  collectFields(primary, "primary", locations)
-  if (item) collectFields(item, "items[]", locations)
-  if (locations.some(({ path, field }) =>
-    path === "primary.title" ||
-    fieldContract(field) === "title"
-  )) {
-    throw new BlockAdmissionError(
-      "title-contract",
-      rendererSource
-        ? `${rendererSource}: an opener cannot own a title field`
-        : "An opener cannot own a title field; render the page Heading with <PageHeading>.",
-      "opener-title"
-    )
-  }
-}
-
 function fieldContract(field: FieldSpec): FieldContract | undefined {
   if (field.kind !== "richText") return undefined
   return resolveFieldContract(field.config).contract
@@ -101,7 +76,7 @@ function fieldContract(field: FieldSpec): FieldContract | undefined {
 
 /** One admission policy for authored and registered block definitions. */
 export function admitBlockSpec(
-  spec: BlockSpec & PageOpenerSpec,
+  spec: BlockSpec,
   exemptions: readonly BlockAdmissionRule[] = []
 ): void {
   const exempt = new Set(exemptions)
@@ -121,8 +96,6 @@ export function admitBlockSpec(
     if (spec.items) assertFieldHasNoAs(spec.items, "items")
     for (const { field, path } of locations) assertFieldHasNoAs(field, path)
   }
-  if (!exempt.has("title-contract"))
-    assertOpenerTitleContract(spec.opensPage, spec.primary, spec.items?.item)
 
   const titlePaths = new Set(
     locations
@@ -144,32 +117,8 @@ export function admitBlockSpec(
       }
     }
 
-    if (!exempt.has("heading-floor-parent") && (contract === "basic" || contract === "full")) {
-      const floor = isRecord(config.headingFloor)
-        ? config.headingFloor.parent
-        : undefined
-      if (typeof floor !== "string" || floor.trim() === "") {
-        throw new BlockAdmissionError("heading-floor-parent",
-          `${path} uses the ${contract} body contract and must declare headingFloor.parent.`, "parent-missing"
-        )
-      }
-    }
-
-    if (!exempt.has("heading-floor-parent")) for (const parent of [
-      typeof heading?.parent === "string" ? heading.parent : undefined,
-      isRecord(config.headingFloor) &&
-      typeof config.headingFloor.parent === "string"
-        ? config.headingFloor.parent
-        : undefined,
-    ]) {
-      if (parent === undefined) continue
-      if (parent === "page.heading") {
-        if (!spec.opensPage || contract === "title")
-          throw new BlockAdmissionError("heading-floor-parent",
-            `${path}: page.heading is a body heading floor reserved for openers.`, "parent-page"
-          )
-        continue
-      }
+    const parent = heading?.parent
+    if (!exempt.has("heading-floor-parent") && typeof parent === "string") {
       if (!titlePaths.has(normalizedParent(parent))) {
         throw new BlockAdmissionError("heading-floor-parent",
           `${path} heading parent "${parent}" must resolve to a title field in this Block Type.`, "parent-invalid"
@@ -181,7 +130,7 @@ export function admitBlockSpec(
   const primary = specToPrimitive(spec.primary)
   if (!exempt.has("heading-outline")) {
     const items = spec.items ? specToPrimitive({ kind: "list", item: spec.items.item, config: { min: spec.items.min, max: spec.items.max } }) : undefined
-    const descriptor = deriveOutlineDescriptor({ type: spec.type, opensPage: spec.opensPage, primary, items })!
+    const descriptor = deriveOutlineDescriptor({ type: spec.type, primary, items })!
     const issues = validateOutlineIssues(descriptor)
     if (issues.length) throw new BlockAdmissionError("heading-outline", issues.map((issue) => issue.message).join("; "), issues[0].cause)
   }
@@ -189,7 +138,7 @@ export function admitBlockSpec(
 
 /** Exemptions preserve existing violations; they do not authorize new ones. */
 export function existingAdmissionExemptions(
-  previous: BlockSpec & PageOpenerSpec,
+  previous: BlockSpec,
   recorded: readonly BlockAdmissionRule[]
 ): BlockAdmissionRule[] {
   const active: BlockAdmissionRule[] = []
@@ -238,7 +187,7 @@ export function assertEditorialContent(spec: BlockSpec, previous?: BlockSpec): v
   if (spec.items) check(list(spec.items), "items", previous?.items && list(previous.items))
 }
 
-function readAt(value: unknown, path: string): unknown {
+export function readAt(value: unknown, path: string): unknown {
   for (const key of path.split(".")) {
     if (!value || typeof value !== "object") return undefined
     value = (value as Record<string, unknown>)[key]
@@ -246,27 +195,43 @@ function readAt(value: unknown, path: string): unknown {
   return value
 }
 
+/** Marks the links that had no name in the paste, as compareBlock found them (`unnamed`). For our
+ * server code only: a parse removes such a mark, and an update keeps the marks of the stored block. */
+export function withUnnamedLinks(spec: BlockSpec, paths: readonly string[]): BlockSpec {
+  return { ...spec, coverage: spec.coverage?.map(row => {
+    const unnamed = paths.filter(path => path.replace(/\[\d+\]/g, "[]") === row.path)
+    return unnamed.length ? { ...row, unnamed } : row
+  }) }
+}
+
 /** Block samples leave destinations and page joins to the page editor.
- * Keep paired labels required and only exempt the blank primitive defaults. */
+ * Keep titles and paired labels required and only exempt the blank primitive defaults,
+ * and the empty label of a link that had no name in the paste. */
 export function sampleFieldGaps(def: Parameters<typeof blockFieldGaps>[0] & {
-  coverage?: readonly { path: string; status: string }[]
+  coverage?: readonly { path: string; status: string; unnamed?: readonly string[] }[]
 }, sample: BlockStructure) {
-  return blockFieldGaps(def, sample).filter((gap) => {
-    if (gap.code === "placeholder_image") return false
+  return blockFieldGaps(def, sample, { titles: true }).filter((gap) => {
+    if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") return false
     if (gap.kind !== "link" && gap.kind !== "relation") return true
-    if (gap.emptyPaths?.some(path => path !== gap.path)) return true
+    const unnamed = gap.emptyPaths?.length === 2 && readAt(sample, gap.emptyPaths[1]!) === "" &&
+      def.coverage?.some(row => row.unnamed?.includes(gap.path.replace(/\.(\d+)/g, "[$1]")))
+    if (!unnamed && gap.emptyPaths?.some(path => path !== gap.path)) return true
     // A block link, or a row link named as From code names it (linkN; a button
     // row's "link" keeps the plain rule): each concrete row against its own
-    // sibling label and normalized coverage.
-    const pair = /^primary\.(?:(\w+)\.\d+\.(?=link[1-9]\d*$))?(\w+)$/.exec(gap.path)
-    const top = def.primary.config.fields as Record<string, Primitive>
-    const list = pair?.[1] === undefined ? undefined : top[pair[1]]
+    // sibling label and normalized coverage, in a list at any level. In an inner
+    // list the coverage is what asks the binding rule for its proof.
+    const pair = /^primary\.((?:\w+\.\d+\.)+(?=link[1-9]\d*$))?(\w+)$/.exec(gap.path)
     if (gap.code === "link_pair" && gap.kind === "link" && pair) {
       const pattern = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
-      if (gap.emptyPaths?.length !== 1 ||
-          (def.coverage && !def.coverage.some(row => row.path === pattern && row.status === "structural"))) return true
-      const item = list?.kind === "list" ? list.config.item as Primitive : undefined
-      const fields = !list ? top : item?.kind === "group" ? item.config.fields as Record<string, Primitive> : {}
+      if ((!unnamed && gap.emptyPaths?.length !== 1) ||
+          ((def.coverage || /\[\].*\[\]/.test(pattern)) &&
+            !def.coverage?.some(row => row.path === pattern && row.status === "structural"))) return true
+      let fields = def.primary.config.fields as Record<string, Primitive>
+      for (const [, name] of (pair[1] ?? "").matchAll(/(\w+)\.\d+\./g)) {
+        const list = fields[name!]
+        const item = list?.kind === "list" ? list.config.item as Primitive : undefined
+        fields = item?.kind === "group" ? item.config.fields as Record<string, Primitive> : {}
+      }
       const label = fields[pair[2]!]?.config.pairsWith
       if (typeof label !== "string" || fields[label]?.kind !== "text") return true
     }
@@ -278,8 +243,14 @@ export function sampleFieldGaps(def: Parameters<typeof blockFieldGaps>[0] & {
 }
 
 export function assertCompleteSample(spec: BlockSpec): void {
+  const [missing] = emptySampleFields(spec)
+  if (missing) throw new Error(missing)
+}
+
+/** The reason for each field of the sample that has no content. */
+export function emptySampleFields(spec: BlockSpec): string[] {
   const sample = resolveBlockSpecPreview(spec)
-  const [missing] = sampleFieldGaps({
+  return sampleFieldGaps({
     primary: specToPrimitive(spec.primary),
     coverage: spec.coverage,
     items: spec.items && specToPrimitive({
@@ -288,8 +259,7 @@ export function assertCompleteSample(spec: BlockSpec): void {
   }, {
     id: "preview", type: spec.type, enabled: true,
     primary: sample.primary as Record<string, unknown>, items: sample.items as unknown[],
-  })
-  if (missing) throw new Error(`Invalid BlockSpec: preview.${missing.path} needs content`)
+  }).map(({ path }) => `Invalid BlockSpec: preview.${path} needs content`)
 }
 
 /** Refuse incomplete proposals before spending a renderer call. Registered

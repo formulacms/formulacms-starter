@@ -169,6 +169,16 @@ describe("case 4: every creation entry point refuses, registered and update path
     expect(validateRendererBindings(inline, "sales-links", descriptor, false)).toEqual([])
   })
 
+  it("accepts the button classes that the block editor saves in a created block", () => {
+    const spec = withButtons()
+    const { rendererSource } = scaffoldBlock(spec, { customRendererBody: body })
+    const saved = rendererSource.replace("<Buttons ", '<Buttons buttonClassName="lg:[&&&]:text-[24px]" ')
+    expect(saved).not.toBe(rendererSource)
+    const descriptor = { primary: specToPrimitive(spec.primary), coverage: spec.coverage }
+    for (const newBlock of [true, false])
+      expect(validateRendererBindings(saved, spec.type, descriptor, newBlock)).toEqual(validateRendererBindings(rendererSource, spec.type, descriptor, newBlock))
+  })
+
   it("does not judge the same rows in an ordinary update parse or a registered inventory", () => {
     expect(parseBlockSpecJson(JSON.stringify(declaredInline("primary.actions"))).coverage?.map(row => row.path))
       .toEqual(["primary.link1", "primary.actions"])

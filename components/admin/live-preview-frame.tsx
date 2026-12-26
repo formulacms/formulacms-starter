@@ -11,6 +11,7 @@ import type { Editor } from "@tiptap/core"
 import { Toolbar, useRichTextHistoryAction, type PreviewToolbarInfo } from "./rich-text-editor"
 import { usePhoneViewport } from "./use-phone-viewport"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
+import { fixedSiteMode } from "@/lib/site-mode"
 import { useTheme } from "next-themes"
 import { useTranslations } from "next-intl"
 import { Monitor, Smartphone, Tablet } from "lucide-react"
@@ -205,7 +206,7 @@ function BoundLivePreviewFrame(
     // preview needs a reload.
     inlineEditingEnabled: !props.inlineEditingBlocked && status !== "updated",
     historyActionsPending: historyAction.disabled,
-    mode: resolvedTheme === "dark" ? "dark" : "light",
+    mode: fixedSiteMode() ?? (resolvedTheme === "dark" ? "dark" : "light"),
     ...(props.draftRevision !== undefined && props.getDraftRevision
       ? {
           ordering: {

@@ -99,11 +99,12 @@ vi.mock("@/convex/lib/blocks/presentations", () => ({
 
 import { getFunctionName } from "convex/server"
 import {
+  createBlockProposalDev,
   createBlockRendererProposalDev,
-  createTextBlockProposalDev,
 } from "./ai-actions"
 import { LOCAL_TOOL_REFUSED_MESSAGE } from "../pages/local-ai-routing"
 
+const PASTE = { brief: "", sourceMarkup: "<section>Pricing</section>" }
 const CODEX = { engine: "codex", model: "gpt-6.1-sol", effort: "high" } as const
 const SAVED = { choices: { anthropic: [], openrouter: [], openai: [{ model: "gpt-6.1-sol", name: "GPT-6.1 Sol", efforts: ["high"], providerDefault: "high" }] }, defaults: {}, catalog: [], instructions: "Keep it short.", tuple: { mode: "catalog", provider: "openai", model: "gpt-6.1-sol", reasoning: { kind: "effort", effort: "high" } } }
 
@@ -160,7 +161,7 @@ beforeEach(() => {
 describe("Block creator on a local tool", () => {
   test("runs the tool with the saved model and effort; no API engine, no accounting", async () => {
     await expect(
-      createTextBlockProposalDev({ brief: "A pricing table" })
+      createBlockProposalDev(PASTE)
     ).resolves.toEqual({
       proposal: "The proposal",
       specJson: null,
@@ -204,7 +205,7 @@ describe("Block creator on a local tool", () => {
       attempts: 1,
     })
     mocks.generate.mockRejectedValue(failure)
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toBe(failure)
+    await expect(createBlockProposalDev(PASTE)).rejects.toBe(failure)
     expect(auditRows()).toEqual([
       expect.objectContaining({
         kind: "block-spec",
@@ -220,7 +221,7 @@ describe("Block creator on a local tool", () => {
   test("another device is refused: no tool, no API engine", async () => {
     mocks.isLocalToolRequest.mockResolvedValue(false)
     mocks.keyPresence.mockReturnValue({ anthropic: true, openrouter: true, openai: true })
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow(
+    await expect(createBlockProposalDev(PASTE)).rejects.toThrow(
       LOCAL_TOOL_REFUSED_MESSAGE
     )
     expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
@@ -238,18 +239,18 @@ describe("Block creator on a local tool", () => {
     blockCreatorOn({ engine: "codex" })
     // Codex connected with a current list: the one action is choosing a model.
     mocks.localChecks = { connection: { status: "plan", checkedAt: 1, everConnected: true }, genuine: true, listCurrent: true, modelCheck: { result: "found", attemptedAt: 1, lastSuccessAt: 1 } }
-    const refusal = createTextBlockProposalDev({ brief: "A hero" })
+    const refusal = createBlockProposalDev(PASTE)
     await expect(refusal).rejects.toThrow(text)
     await expect(refusal).rejects.not.toThrow("AI_ASSISTANT_SETUP_REQUIRED")
     // Codex never checked: the one action is checking its connection.
     mocks.localChecks = {}
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow(check)
+    await expect(createBlockProposalDev(PASTE)).rejects.toThrow(check)
     mocks.localChecks = undefined
     // The API route of a provider saved without a model says the same.
     blockCreatorOn(null)
     mocks.fetchAuthQuery.mockResolvedValue({ ...SAVED, provider: "openai", tuple: undefined })
     mocks.keyPresence.mockReturnValue({ anthropic: false, openrouter: false, openai: true })
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow(text)
+    await expect(createBlockProposalDev(PASTE)).rejects.toThrow(text)
     expect(mocks.createEngine).not.toHaveBeenCalled()
     expect(mocks.generateWithLocalApi).not.toHaveBeenCalled()
     mocks.locale = "en"
@@ -257,7 +258,7 @@ describe("Block creator on a local tool", () => {
 
   test("anyone but the owner: no local read, no tool, no Convex AI call", async () => {
     mocks.requireInstallationOwner.mockRejectedValue(new Error("owner only"))
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow("owner only")
+    await expect(createBlockProposalDev(PASTE)).rejects.toThrow("owner only")
     expect(mocks.isLocalToolRequest).not.toHaveBeenCalled()
     expect(mocks.readDevAiSelection).not.toHaveBeenCalled()
     expect(mocks.createEngine).not.toHaveBeenCalled()
@@ -274,7 +275,7 @@ describe("Block creator on a local tool", () => {
       selected: { model: "gpt-x" },
     })
     await expect(
-      createTextBlockProposalDev({ brief: "A hero" })
+      createBlockProposalDev(PASTE)
     ).resolves.toMatchObject({ proposal: "API proposal", modelId: "gpt-x" })
     expect(mocks.generateWithLocalApi.mock.calls[0]![0]).toMatchObject({
       provider: "openai",
@@ -315,7 +316,7 @@ describe("audit after the session token expired during the run", () => {
   })
 
   test.each([
-    ["the spec step", () => createTextBlockProposalDev({ brief: "A hero" })],
+    ["the spec step", () => createBlockProposalDev(PASTE)],
     ["the renderer step", () => createBlockRendererProposalDev({ specJson: '{"type":"x"}' })],
   ])("%s still records its audit with the start-time authorization", async (_label, run) => {
     await expect(run()).resolves.toMatchObject({ proposal: "The proposal" })
@@ -335,7 +336,7 @@ describe("audit after the session token expired during the run", () => {
       mocks.requireInstallationOwner.mockRejectedValue(new Error("expired"))
       throw Object.assign(new Error("timeout"), { category: "TIMEOUT", attempts: 1 })
     })
-    await expect(createTextBlockProposalDev({ brief: "A hero" })).rejects.toThrow("timeout")
+    await expect(createBlockProposalDev(PASTE)).rejects.toThrow("timeout")
     expect(auditRows()).toEqual([
       expect.objectContaining({
         authId: "owner-auth",
@@ -358,7 +359,7 @@ describe("audit after the session token expired during the run", () => {
       usage: {},
       finishReason: "stop",
     })
-    await createTextBlockProposalDev({ brief: "A hero" })
+    await createBlockProposalDev(PASTE)
     await createBlockRendererProposalDev({ specJson: '{"type":"x"}' })
     const [first, second] = auditRows() as { attemptId: string }[]
     expect(first!.attemptId).not.toBe(second!.attemptId)
@@ -366,7 +367,7 @@ describe("audit after the session token expired during the run", () => {
 })
 
 // Review 12b: readiness and preparation must admit the same snapshot. Exercise
-// the private prepareBlockCreatorRun through both public step profiles; keep the
+// prepareBlockCreatorRun through both public step profiles; keep the
 // real route resolver and shared admission logic, replacing only local I/O.
 const ADMISSION_CASES = [
   { state: "connected and offered", ready: true, recovery: undefined },
@@ -417,7 +418,7 @@ test.each(admissionTable)("readiness/run agreement: $engine $locale $profile —
     await expect(ADMIN_AI_SETTINGS_SERVER_BINDING!.resolveBlockCreatorReady()).resolves.toBe(ready)
     expect(mocks.generate).not.toHaveBeenCalled()
     const run = profile === "vision-spec"
-      ? createTextBlockProposalDev({ brief: "A pricing table" })
+      ? createBlockProposalDev(PASTE)
       : createBlockRendererProposalDev({ specJson: '{"type":"x"}' })
     if (ready) {
       await expect(run).resolves.toMatchObject({ proposal: "The proposal", modelId: choice.model })

@@ -11,7 +11,7 @@ const page = {
   status: "published",
   createdAt: 0,
   updatedAt: 0,
-  content: { en: { title: "Page title", heading: "Page title", blocks: [] } },
+  content: { en: { title: "Page title", blocks: [] } },
 } as unknown as Doc<"pages">
 
 describe("PageRenderer", () => {
@@ -28,9 +28,8 @@ describe("PageRenderer", () => {
       />
     )
 
-    expect(
-      screen.getByRole("heading", { name: "Page title" })
-    ).toBeInTheDocument()
+    expect(screen.getByText("No content yet.")).toBeInTheDocument()
+    expect(screen.queryByRole("heading")).toBeNull()
   })
   it("forwards Home identity to the shared empty body", () => {
     render(<PageRenderer page={page as never} content={page.content!.en! as never}

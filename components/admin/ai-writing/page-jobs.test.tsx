@@ -1,3 +1,8 @@
+import { articleType, bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/lib/blocks/builder", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
 import { adminDateTimeFormats } from "@/lib/i18n/time-preferences"
 import {
   fireEvent,
@@ -12,7 +17,6 @@ import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
-import reviewImageFixture from "@/convex/lib/blocks/__fixtures__/pre-change-hero-sample.json"
 
 // The local job server actions are fakes: the screens decide the route.
 vi.mock("@/app/(core)/admin/(authenticated)/pages/local-ai-job-actions", () => ({
@@ -78,7 +82,7 @@ const unit = (
 ): PageJob["units"][number] => ({
   index,
   kind: "write",
-  blockType: "hero",
+  blockType: bannerType,
   purpose: `Purpose ${index + 1}`,
   state,
   reused,
@@ -119,7 +123,7 @@ const RESULT = {
   sections: [
     {
       index: 0,
-      blockType: "hero",
+      blockType: bannerType,
       purpose: "Open with who we are",
       fields: [
         { label: "Eyebrow", text: "A studio that sweats the details." },
@@ -128,13 +132,13 @@ const RESULT = {
     },
     {
       index: 2,
-      blockType: "rich-text",
+      blockType: articleType,
       purpose: "Answer common questions",
       fields: [{ label: "Body", text: "How long does a site take?" }],
     },
     {
       index: 5,
-      blockType: "rich-text",
+      blockType: articleType,
       purpose: "Close with an invitation",
       fields: [{ label: "Body", text: "Let’s talk about your site." }],
     },
@@ -331,7 +335,7 @@ describe("Review list", () => {
       "About us · Draft · English"
     )
     for (const box of screen.getAllByRole("checkbox")) expect(box).toBeChecked()
-    expect(screen.getByLabelText("Hero")).toBeChecked()
+    expect(screen.getByLabelText("Banner")).toBeChecked()
     expect(
       screen.getAllByTestId("review-text").map((p) => p.textContent)
     ).toEqual([
@@ -931,17 +935,17 @@ describe("R3 overflow refusal copy", () => {
   test.each(["en", "fr"] as const)("%s names the block and recovery without server codes or paths", async (locale) => {
     mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({
       code: "AI_JOB_REQUIRED_FIELDS_MISSING",
-      gaps: [{ code: "list_overflow", blockType: "hero", path: "items", field: "content.en.blocks.hero.items" }],
+      gaps: [{ code: "list_overflow", blockType: bannerType, path: "items", field: "content.en.blocks.screen-banner.items" }],
     }))
     renderCard(makeJob({ state: "done" }), { locale })
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
     fireEvent.click(screen.getByTestId("accept-chosen"))
     const error = await screen.findByTestId("save-error")
     expect(error).toHaveTextContent(locale === "en"
-      ? "The AI wrote more items than Hero allows. Untick this block or run Page creator again."
-      : "L’IA a écrit plus d’éléments que Bannière n’en permet. Décochez ce bloc ou relancez le Créateur de pages.")
+      ? "The AI wrote more items than Banner allows. Untick this block or run Page creator again."
+      : "L’IA a écrit plus d’éléments que Bandeau n’en permet. Décochez ce bloc ou relancez le Créateur de pages.")
     expect(error).toHaveAttribute("role", "alert")
-    for (const raw of ["AI_JOB_REQUIRED_FIELDS_MISSING", "list_overflow", "content.en.blocks", "hero"]) expect(error.textContent).not.toContain(raw)
+    for (const raw of ["AI_JOB_REQUIRED_FIELDS_MISSING", "list_overflow", "content.en.blocks", bannerType]) expect(error.textContent).not.toContain(raw)
     expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "true")).toBe(true)
     expect(mocks.push).not.toHaveBeenCalled()
   })
@@ -960,13 +964,12 @@ describe("R3 overflow refusal copy", () => {
   })
 })
 
-// The stored specimen carries its real prerequisite; generic review cases
-// remain runnable when this presentation is absent from a narrowed catalog.
 describe("P5 review gaps use the editor checklist", () => {
-  test.each(["en", "fr"] as const)("%s renders one shared, human-readable line per saved-block gap", blockProfile([reviewImageFixture.type]), async (locale) => {
+  test.each(["en", "fr"] as const)("%s renders one shared, human-readable line per saved-block gap", blockProfile([]), async (locale) => {
+    const { createSampleBlock } = await import("@/lib/blocks/sample")
     const { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } = await import("@/convex/lib/blocks/primitives")
     const { PrePublishChecklistContent } = await import("../page-editor/components/pre-publish-checklist")
-    const sample = structuredClone(reviewImageFixture)
+    const sample = createSampleBlock(bannerType)
     const eyebrow = "A studio for good ideas"
     // Owner 2026-12-06: isolate the description/image gaps with complete siblings and a list row.
     const block = { ...sample, primary: { ...sample.primary, eyebrow, eyebrowLinkLabel: "Learn more", eyebrowLink: { type: "external" as const, url: "https://owner.test/about" }, description: EMPTY_PM_DOC, image: { url: PLACEHOLDER_IMAGE_URL } }, items: sample.items }
@@ -976,7 +979,7 @@ describe("P5 review gaps use the editor checklist", () => {
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review blocks" : "Relire les blocs" }))
     const lines = screen.getAllByTestId("review-gap")
     expect(lines).toHaveLength(2)
-    const blockLabel = locale === "en" ? "Hero" : "Bannière"
+    const blockLabel = locale === "en" ? "Banner" : "Bandeau"
     expect(within(screen.getByTestId("review-row")).getByRole("checkbox")).toHaveAccessibleName(`${locale === "en" ? "Section 1: " : "Section 1 : "}${blockLabel}`)
     for (const line of lines) expect(line.textContent?.startsWith(`${blockLabel} › `)).toBe(true)
     expect(lines.every((line) => line.classList.contains("text-muted-foreground"))).toBe(true)
@@ -1006,7 +1009,7 @@ describe("P5 review gaps use the editor checklist", () => {
 
   test("an Accept refusal marks only the named review row without clearing choices", async () => {
     const { createSampleBlock } = await import("@/convex/lib/blocks/sample")
-    const block = createSampleBlock("hero")
+    const block = createSampleBlock(bannerType)
     mocks.data["cms/aiJobs:pageJobResult"] = { ...RESULT, sections: [{ ...RESULT.sections[0], block }, ...RESULT.sections.slice(1)] }
     mutation("cms/aiJobs:acceptPageJob").mockRejectedValue(new ConvexError({ code: "AI_JOB_REQUIRED_FIELDS_MISSING", gaps: [{ blockId: block.id, blockType: block.type, field: "private.path" }] }))
     renderCard(makeJob({ state: "done" }))
@@ -1080,18 +1083,19 @@ test("Fix4 local-route positional refusal uses the submitted numeric subset desp
   await expectSelectedRefusal({ locale: "fr", chosen: [0, 2], position: 1, idMode: "missing", overflow: true, order: [2, 0, 1], local: true })
 })
 
-test.each(["en", "fr"] as const)("Fix4 review emits exact canonical addresses %s", blockProfile([reviewImageFixture.type]), async (locale) => {
+test.each(["en", "fr"] as const)("Fix4 review emits exact canonical addresses %s", blockProfile([]), async (locale) => {
   const blocks = await import("@/convex/lib/blocks")
   const { group, list, text, image, PLACEHOLDER_IMAGE_URL } = await import("@/convex/lib/blocks/primitives")
   const { validate } = await import("convex-helpers/validators")
+  const { createSampleBlock } = await import("@/lib/blocks/sample")
   const targets = await import("../page-editor/lib/checklist-target-label")
   const resolve = vi.spyOn(targets, "resolveChecklistTarget")
-  const type = reviewImageFixture.type
+  const type = bannerType
   const original = blocks.readBlockDefinition(type)!
   const row = group({ body: text() })
   const primary = group({ title: text(), buttons: list(group({ label: text() })), cards: list(group({ rows: list(row) })), photo: image() })
   const items = list(group({ caption: text(), rows: list(row) }))
-  const block = { ...reviewImageFixture, primary: { title: "", buttons: [{ label: "" }], cards: [{ rows: [{ body: "Live" }, { body: "" }] }], photo: { url: PLACEHOLDER_IMAGE_URL } }, items: [{ caption: "", rows: [{ body: "Live" }, { body: "" }] }] }
+  const block = { ...createSampleBlock(type), primary: { title: "", buttons: [{ label: "" }], cards: [{ rows: [{ body: "Live" }, { body: "" }] }], photo: { url: PLACEHOLDER_IMAGE_URL } }, items: [{ caption: "", rows: [{ body: "Live" }, { body: "" }] }] }
   expect(validate(primary.validator, block.primary, { throw: true })).toBe(true)
   expect(validate(items.validator, block.items, { throw: true })).toBe(true)
   Reflect.set(blocks.blockDefs, type, { ...original, primary, items })

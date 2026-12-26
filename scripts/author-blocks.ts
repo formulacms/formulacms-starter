@@ -30,7 +30,6 @@ Also supported (same explicit target options):
   reactivate <type> --expected-revision <64hex>
   review-create <new-type> --spec-file <protected-spec-file>
   create <new-type> --spec-file <protected-spec-file> --expected-revision <catalog-64hex>
-  retry-cleanup <deleted-type>
 
 The spec file must be owned by you, permit no group/other access and stay
 under 1 MiB. Symlinks and hard links are refused.
@@ -58,11 +57,8 @@ counts do not establish how many renderings use it; alternative designs can
 resolve another renderer. Arbitrary renderer code is outside these commands.
 After a source change, recompile or push to the same local development backend
 before another command. Current contract equality remains a command precondition.
-If deletion reports cleanup_pending, recompile or push the changed source to the
-same ordinary local backend, then retry-cleanup with the same explicit targets.
-Retry requires the Type's local descriptor and renderer to be absent, exact
-current backend/local contract equality, and uses only the ordinary cleanup
-mutation. An absent archive marker reports already_clean without a mutation.
+Archive and reactivate change the blocks manifest and wait up to 30 seconds
+until the running Convex dev process has the change. Otherwise the files go back.
 Every command requires exact local/backend contract-state equality; it proves no
 semantic equivalence, renderer parity or authority to write source.
 The app config must map only @/* to ./* without extends or an external baseUrl.
@@ -122,7 +118,7 @@ async function main() {
       "result" in result &&
       result.result &&
       "status" in result.result &&
-      ["refused", "blocked", "cleanup_pending"].includes(result.result.status)
+      ["refused", "blocked"].includes(result.result.status)
     )
       process.exitCode = 1
   } catch (error) {

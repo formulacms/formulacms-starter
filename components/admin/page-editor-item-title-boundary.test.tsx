@@ -466,7 +466,8 @@ test.each(["en", "fr"] as const)("%s page preview saves and reloads an edited H1
 })
 
 
-test.each(["en", "fr"] as const)("%s preview saves and reopens the level after clearing a title", blockProfile([]), async (locale) => {
+// 60 full checks, 2026-12-24: median 6 s, 95% under 14 s, slowest 16 s beside other jobs.
+test.each(["en", "fr"] as const)("%s preview saves and reopens the level after clearing a title", { ...blockProfile([]), timeout: 60_000 }, async (locale) => {
   for (const level of [1, 2, 3] as const) {
     for (const action of ["Backspace", "Delete", "cut", "empty Backspace"] as const) {
       const path = level === 3 ? "items.0.title" : "primary.heading"

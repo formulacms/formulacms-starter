@@ -1,16 +1,3 @@
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -22,7 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import type { Page } from "./page-editor/lib/types"
 import { GO_TO_FIELD_RING } from "./page-editor/lib/readiness"
 
-// Mounted editor: Save accepts an empty Heading (owner 2026-11-28, B293) and
+// Mounted editor: Save accepts an empty Page name (owner 2026-11-28, B293) and
 // the Heading shows its Required line while it is empty; a blank address
 // still refuses Save with a toast.
 const mocks = vi.hoisted(() => ({
@@ -206,9 +193,9 @@ function mount(
     createdAt: 100,
     updatedAt: 100,
     content: {
-      en: { title: savedTitle, heading: headingDoc(savedTitle), blocks: [] },
+      en: { title: savedTitle, blocks: [] },
       ...(twoLocales ? { fr: {
-        title: frenchTitle, heading: headingDoc(frenchTitle), metaDescription: "Une page.", blocks: [],
+        title: frenchTitle, metaDescription: "Une page.", blocks: [],
       } } : {}),
     },
     createdBy: "owner-1",
@@ -238,7 +225,7 @@ function mount(
     copy: messages.editor.page,
     saveCopy: messages.editor.pageSave,
     input: view.getByRole("textbox", {
-      name: messages.editor.page.pageTitle,
+      name: messages.editor.page.pageName,
     }) as HTMLInputElement,
     save: view.getByRole("button", { name: messages.editor.page.save }),
   }
@@ -249,24 +236,24 @@ const saveCalls = () =>
     (n) => n.endsWith(":saveEditorDraft")
   )
 
-/** Type an address of the owner's own, so it no longer follows the Heading. */
+/** Type an address of the owner's own, so it no longer follows the Page name. */
 function typeAddress(view: ReturnType<typeof render>, copy: typeof en.editor.page, value = "typed-address") {
   fireEvent.click(view.getByTitle(copy.tabs.settings))
   fireEvent.change(view.getByTestId("address"), { target: { value } })
 }
 
 test.each(["en", "fr"] as const)(
-  "an empty Heading saves, shows its Required line while empty, and clears it on typing: %s",
+  "an empty Page name saves, shows its Required line while empty, and clears it on typing: %s",
   async (locale) => {
     const { view, input, save, saveCopy, copy } = mount(locale)
     expect(input).not.toHaveAttribute("aria-invalid")
-    expect(view.queryByText(saveCopy.titleRequired)).toBeNull()
+    expect(view.queryByText(saveCopy.nameRequired)).toBeNull()
     typeAddress(view, copy)
     fireEvent.change(input, { target: { value: "   " } })
 
     // The Required line shows at once, before any Save.
     expect(input).toHaveAttribute("aria-invalid", "true")
-    const message = view.getByText(saveCopy.titleRequired)
+    const message = view.getByText(saveCopy.nameRequired)
     expect(message.closest("[id]")).toHaveAttribute("id")
     expect(input.getAttribute("aria-describedby")).toBe(message.closest("[id]")!.id)
     // The slug line is replaced, not duplicated.
@@ -282,15 +269,15 @@ test.each(["en", "fr"] as const)(
     fireEvent.change(input, { target: { value: "Fresh title" } })
     expect(input).not.toHaveAttribute("aria-invalid")
     expect(input).not.toHaveAttribute("aria-describedby")
-    expect(view.queryByText(saveCopy.titleRequired)).toBeNull()
+    expect(view.queryByText(saveCopy.nameRequired)).toBeNull()
   }
 )
 
-test("a page saved with an empty Heading opens with its Required line shown", async () => {
+test("a page saved with an empty Page name opens with its Required line shown", async () => {
   const { view, input, saveCopy } = mount("en", "about-us", false, "")
   expect(input.value).toBe("")
   expect(input).toHaveAttribute("aria-invalid", "true")
-  expect(view.getByText(saveCopy.titleRequired)).toBeInTheDocument()
+  expect(view.getByText(saveCopy.nameRequired)).toBeInTheDocument()
 })
 
 test("clearing the address refuses with a toast and no title marking", async () => {
@@ -302,7 +289,7 @@ test("clearing the address refuses with a toast and no title marking", async () 
   })
 
   expect(toast.error).toHaveBeenCalledWith(saveCopy.slugRequired)
-  expect(toast.error).not.toHaveBeenCalledWith(saveCopy.titleRequired)
+  expect(toast.error).not.toHaveBeenCalledWith(saveCopy.nameRequired)
   expect(saveCalls()).toEqual([])
   expect(input).not.toHaveAttribute("aria-invalid")
 })
@@ -345,7 +332,7 @@ async function openCopyFrom(view: ReturnType<typeof mount>["view"], copy: typeof
   return view.findByRole("button", { name: /FR/ })
 }
 
-test("Copy from works with an empty Heading: it saves, then copies the other language", async () => {
+test("Copy from works with an empty Page name: it saves, then copies the other language", async () => {
   const { view, input, copy } = mount("en", "about-us", true)
   typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
@@ -372,11 +359,11 @@ test("Copy from: a refusal that is not about the title reopens a popover that cl
   })
 
   expect(toast.error).toHaveBeenCalledWith(saveCopy.slugRequired)
-  expect(toast.error).not.toHaveBeenCalledWith(saveCopy.titleRequired)
+  expect(toast.error).not.toHaveBeenCalledWith(saveCopy.nameRequired)
   expect(await view.findByText(fillFrom)).toBeInTheDocument()
 })
 
-test("Copy from with an empty Heading copies after a confirm that closed the popover; a later close returns focus to its trigger", async () => {
+test("Copy from with an empty Page name copies after a confirm that closed the popover; a later close returns focus to its trigger", async () => {
   const { view, input, copy } = mount("en", "about-us", true)
   typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
@@ -421,7 +408,7 @@ test("editor More duplicates once, directly above Archive, then opens the copy",
   expect(toast.success).toHaveBeenCalledWith("Copy created")
 })
 
-test("editor Duplicate with an empty Heading saves first, then duplicates", async () => {
+test("editor Duplicate with an empty Page name saves first, then duplicates", async () => {
   const { view, input, copy } = mount()
   typeAddress(view, copy)
   fireEvent.change(input, { target: { value: "" } })
@@ -489,16 +476,16 @@ test.each(["en", "fr"] as const)("Go to field for an empty address opens Setting
 })
 
 test.each(["en", "fr"] as const)(
-  "readiness and Publish follow the unsaved Heading before Save, both ways: %s admin",
+  "readiness and Publish follow the unsaved Page name before Save, both ways: %s admin",
   async (locale) => {
     const { view, input, copy } = mount(locale)
     const messages = locale === "fr" ? fr : en
-    const reason = messages.editor.prePublish.items.missingHeading
+    const reason = messages.editor.prePublish.items.missingDefaultName
       .replace("{locale}", "EN")
       .replace(/\.$/u, "")
     const publish = () => view.getAllByRole("button", { name: copy.publish })[0]
     typeAddress(view, copy)
-    // The saved Heading is filled, so the server reports no Heading blocker.
+    // The saved Page name is filled, so the server reports no name blocker.
     expect(document.body).not.toHaveTextContent(reason)
     expect(publish()).toBeEnabled()
 

@@ -1,3 +1,4 @@
+import { isMissingPageName } from "./checklist"
 import type { PrePublishChecklist } from "./types"
 import en from "@/messages/admin/en.json"
 import type { ChecklistTarget } from "./checklist-target"
@@ -30,7 +31,6 @@ export function languageNameInSentence(code: string, interfaceLocale: string): s
 }
 
 const CONTENT_ISSUE_CODES = new Set([
-  "opener_not_first",
   "h1_missing",
   "h1_multiple",
   "missing_required_block_field",
@@ -39,19 +39,27 @@ const CONTENT_ISSUE_CODES = new Set([
   "broken_internal_link",
   "archived_relation_target",
   "sample_link",
+  "missing_link_address",
   "placeholder_image",
+  "placeholder_icon",
 ])
 
 export function isChecklistHeading(item: PrePublishChecklistItem) {
   return item.code === "missing_heading" || item.code === "missing_default_locale_title"
 }
 
+/** The link warnings: "Edit text" leads to their field. */
+export function isLinkWarning(item: PrePublishChecklistItem) {
+  return item.code === "sample_link" || item.code === "missing_link_address"
+}
+
 export function hasChecklistBlockField(item: PrePublishChecklistItem) {
   return item.code === "missing_required_block_field" ||
     item.code === "broken_internal_link" ||
     item.code === "archived_relation_target" ||
-    item.code === "sample_link" ||
-    item.code === "placeholder_image"
+    isLinkWarning(item) ||
+    item.code === "placeholder_image" ||
+    item.code === "placeholder_icon"
 }
 
 export function buildPageReadinessSuggestions(
@@ -72,7 +80,9 @@ export function buildPageReadinessSuggestions(
   if (heading) {
     suggestions.push({
       id: "focus-title",
-      label: heading.code === "missing_heading" ? t("addHeading") : t("addTitle"),
+      label: heading.code === "missing_heading"
+        ? t("addHeading")
+        : t(isMissingPageName(heading) ? "addName" : "addTitle"),
       item: heading,
       locale: heading.locales?.[0],
     })
@@ -97,17 +107,17 @@ export function buildPageReadinessSuggestions(
   }
 
   const fieldBlocker = checklist.blockers.find((item) =>
-    item.code !== "opener_not_first" && item.code !== "h1_missing" && item.code !== "h1_multiple" && CONTENT_ISSUE_CODES.has(item.code)
+    item.code !== "h1_missing" && item.code !== "h1_multiple" && CONTENT_ISSUE_CODES.has(item.code)
   )
-  // One focus action: a blocker first, else the first sample-link or grey
-  // placeholder image warning's field.
+  // One focus action: a blocker first, else the first link or
+  // placeholder warning's field.
   const fieldWarning = checklist.warnings.find((item) =>
-    item.code === "sample_link" || item.code === "placeholder_image")
+    isLinkWarning(item) || item.code === "placeholder_image" || item.code === "placeholder_icon")
   if (!fieldBlocker && fieldWarning && resolveTarget) {
     const target = resolveTarget(fieldWarning)
     suggestions.push({
       id: "focus-field",
-      label: fieldWarning.code === "sample_link"
+      label: isLinkWarning(fieldWarning)
         ? t("editText")
         : target.blockId && target.fieldPath
           ? t("goToField", { label: target.label })

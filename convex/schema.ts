@@ -512,13 +512,9 @@ export const siteSettingsFields = {
    *  call. Empty/absent ⇒ no voice injection. Capped at 400 chars in the
    *  updater to keep prompt cost predictable. */
   brandVoice: v.optional(v.string()),
-  // Block types the owner has retired from the authoring picker + the catalog's
-  // "Active" view (curation, not deletion — ADR archive-vs-delete). The block
-  // code stays registered and existing pages keep rendering; an archived type
-  // just stops being offered for new placements. Toggled via
-  // cms/blocks.setBlockArchived (settings:update). Lenient: a stale entry for a
-  // later-deleted block simply matches nothing.
-  archivedBlockTypes: v.optional(v.array(v.string())),
+  /** What the site offers, for whom, and the facts AI may use (`lib/site-facts.ts`).
+   *  Data for AI, never instructions, and never public. Capped in the updater. */
+  aboutSite: v.optional(v.string()),
   // Presentation curation restricts new assignments without rewriting retained
   // Page occurrences or their source renderers. Missing means source defaults.
   archivedBlockPresentationsV1: v.optional(
@@ -1784,6 +1780,7 @@ export default defineSchema({
     systemPrompt: v.optional(v.string()),
     userPromptTemplate: v.optional(v.string()),
     brandVoice: v.optional(v.string()),
+    siteFacts: v.optional(v.string()),
     reservationKey: v.optional(v.string()),
     estimateMicros: v.number(),
     costMicros: v.number(),
@@ -1802,9 +1799,10 @@ export default defineSchema({
     // Also serves the active-job readers, which use only authId and state. The
     // module switch-off warning reads finished results that wait for review.
     .index("by_authId_and_state_and_reviewedAt", ["authId", "state", "reviewedAt"])
-    // The block usage check reads every account's unexpired copies, because an
-    // owner recovery leaves earlier jobs on the old account.
-    .index("by_state", ["state"]),
+    // The block usage check reads every account's copies that wait for review,
+    // because an owner recovery leaves earlier jobs on the old account. The
+    // module switch-off reads by state only.
+    .index("by_state_and_reviewedAt", ["state", "reviewedAt"]),
   aiJobUnits: defineTable({
     authId: v.string(),
     jobId: v.id("aiJobs"),

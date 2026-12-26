@@ -5,7 +5,7 @@ const doc = (text?: string) => JSON.stringify({ type: "doc", content: [{ type: "
 const fields: SampleField[] = [
   { path: "primary.eyebrow", contract: "plain", value: "Saved" },
   { path: "primary.body", contract: "full", value: doc("Saved body") },
-  { path: "page.heading", contract: "title", value: doc("Saved heading") },
+  { path: "primary.heading", contract: "title", value: doc("Saved heading") },
 ]
 test.each(fields)("H5 $path restores session-start draft for empty and whitespace", (field) => {
   const draft = field.contract === "plain" ? "Unsaved draft" : doc("Brouillon")

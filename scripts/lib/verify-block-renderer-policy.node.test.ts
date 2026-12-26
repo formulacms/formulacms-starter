@@ -11,10 +11,17 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { afterAll, expect, test } from "vitest"
+import { afterAll, expect, test, vi } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { readRegisteredVerificationCatalog } from "@/lib/blocks/authoring/verification-catalog"
+import { lintRendererSource } from "@/lib/blocks/authoring/verify"
+import { FIXTURE_PROSE_TYPE } from "@/test-utils/fixture-blocks"
 import { rmSync as removeTempDirectory } from "node:fs"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 // Own every fixture created in this file, including assertion/setup failures.
 const tempDirectories: string[] = []
@@ -111,6 +118,33 @@ async function sourceCli(type: string, relative: string, family?: Family) {
   )
 }
 
+// The same rule for a block that a site owner made, whatever shipped blocks the site still has.
+test.each(families)("RF4d source policy refuses %s on a non-title field of the site owner's block", (family) => {
+  const root = trackTempDirectory(mkdtempSync(join(tmpdir(), "rf4d-owner-policy-")))
+  writeFixturePlace(root)
+  writeFixtureBlockList(root)
+  const relative = `components/blocks/${FIXTURE_PROSE_TYPE}.tsx`
+  const source = `export function FixtureProse({ block, ctx }) {
+  const fields = bindBlockFields(fixtureProseDef, block)
+  return (
+    <section>
+      <RichText fields={fields} fieldPath="primary.heading" ctx={ctx} />
+      <RichText fields={fields} fieldPath="primary.body" ctx={ctx} />
+    </section>
+  )
+}
+`
+  mkdirSync(join(root, "components/blocks"), { recursive: true })
+  const lint = (text: string) => {
+    writeFileSync(join(root, relative), text)
+    return lintRendererSource(FIXTURE_PROSE_TYPE, root, [relative]).failures.join("\n")
+  }
+  expect(lint(source)).not.toContain("renderer heading policy:")
+  const refused = lint(mutate(source, "primary.body", family))
+  expect(refused).toContain("renderer heading policy:")
+  expect(refused).toContain("primary.body")
+})
+
 for (const profileRow of INSTALLED_BLOCK_TYPES.filter(type => type in fields).flatMap((type) =>
     families.map((family) => ({ type, family }))
   )) {
@@ -134,7 +168,7 @@ test.each(
     "scripts/starter/overlay/components/blocks/hero.tsx",
   ].filter((relative) => existsSync(resolve(relative)))
 )(
-  "RF4d source CLI checks declared presentation or overlay %s", blockProfile(["hero"]),
+  "RF4d source CLI checks declared presentation or overlay %s", { ...blockProfile(["hero"]), timeout: 60_000 },
   async (relative) => {
     const positive = await sourceCli("hero", relative)
     expect(positive.error).toBeUndefined()

@@ -35,10 +35,15 @@ vi.mock("next/cache", () => ({
 vi.mock("@/components/public/site-header", () => ({
   SiteHeader: ({
     cardsBySource,
+    homeLinks,
   }: {
     cardsBySource: Record<string, unknown>
+    homeLinks: { url: string }[]
   }) => (
     <div data-testid="header-sources">
+      <span data-testid="header-homes">
+        {homeLinks.map(({ url }) => url).join(" ")}
+      </span>
       {Object.keys(cardsBySource).join(",")}
       <span data-testid="header-cards">{JSON.stringify(cardsBySource)}</span>
     </div>
@@ -94,6 +99,12 @@ beforeEach(() => {
     }
     if (name === "cms/pages:listRecentPublicRelationCards") {
       return [{ pageId: "latest-1", pageType: "page", title: "Latest", excerpt: "Published excerpt", href: "/fr/latest" }]
+    }
+    if (name === "cms/pages:getPublicHomeLocaleAlternates") {
+      return [
+        { locale: "en", url: "/", indexable: true },
+        { locale: "fr", url: "/fr", indexable: true },
+      ]
     }
     if (name === "cms/settings:getBrandingUrls") {
       return { logo: null, favicon: null, og: null }
@@ -189,6 +200,39 @@ test("hydrates each unique dynamic source through a locale-and-limit cache key",
   const menuReads = mocks.cacheReads.filter(({ key }) => key[0] === "cms-menu")
   expect(menuReads).toHaveLength(2)
   expect(menuReads.every(({ tags }) => tags.join() === "cms:menus")).toBe(true)
+})
+
+test("B223: the header gets the published Homes from one cached read for every locale", async () => {
+  render(
+    await PublicLayout({
+      children: <div>Page</div>,
+      params: Promise.resolve({ locale: "fr" }),
+    })
+  )
+
+  expect(screen.getByTestId("header-homes")).toHaveTextContent("/ /fr")
+  expect(
+    mocks.cacheReads.filter(({ key }) => key[0] === "cms-home-alternates")
+  ).toEqual([{ key: ["cms-home-alternates", "7"], tags: ["cms:pages"] }])
+})
+
+test("B223: a site with one language makes no Home read", async () => {
+  const base = mocks.fetchQuery.getMockImplementation()!
+  mocks.fetchQuery.mockImplementation(async (reference, args) =>
+    getFunctionName(reference) === "cms/settings:getSiteConfig"
+      ? { defaultLocale: "en", enabledLocales: ["en"], languageVersion: 7 }
+      : base(reference, args)
+  )
+  render(
+    await PublicLayout({
+      children: <div>Page</div>,
+      params: Promise.resolve({ locale: "en" }),
+    })
+  )
+
+  expect(
+    mocks.fetchQuery.mock.calls.map(([reference]) => getFunctionName(reference))
+  ).not.toContain("cms/pages:getPublicHomeLocaleAlternates")
 })
 
 // M05 P21: `<html lang>`, the not-found copy and its home link are always the

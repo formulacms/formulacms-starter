@@ -8,8 +8,15 @@
     "app/(core)/admin/(authenticated)/blocks/[type]/page.tsx",
     "app/(core)/admin/(authenticated)/blocks/actions.ts",
     "app/(core)/admin/(authenticated)/blocks/ai-actions.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-creator-run.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-dark-round.ts",
     "app/(core)/admin/(authenticated)/blocks/ai-local-tool.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-paste-round.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-prompt-round.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-site-round.ts",
+    "app/(core)/admin/(authenticated)/blocks/ai-version-round.ts",
     "app/(core)/admin/(authenticated)/blocks/create/actions.ts",
+    "app/(core)/admin/(authenticated)/blocks/create/ai-paste/route.ts",
     "app/(core)/admin/(authenticated)/blocks/create/create-block-route.tsx",
     "app/(core)/admin/(authenticated)/blocks/create/page.tsx",
     "app/(core)/admin/(authenticated)/blocks/gate.ts",
@@ -131,6 +138,7 @@
     "components/admin/fields/field-utils.ts",
     "components/admin/fields/image-field-editor.tsx",
     "components/admin/fields/link-page-picker.tsx",
+    "components/admin/fields/move-arrows.tsx",
     "components/admin/fields/relation-picker.tsx",
     "components/admin/fields/required-mark.tsx",
     "components/admin/fields/system-icon-picker-dialog.tsx",
@@ -147,6 +155,7 @@
     "components/admin/languages/remove-language-dialog.tsx",
     "components/admin/languages/tokens.ts",
     "components/admin/languages/types.ts",
+    "components/admin/leave-guard.tsx",
     "components/admin/link-picker-dialog.tsx",
     "components/admin/list-row-text.tsx",
     "components/admin/live-preview-frame-bridge.ts",
@@ -217,14 +226,12 @@
     "components/admin/pinned-page-header.tsx",
     "components/admin/preview-inline-document.ts",
     "components/admin/preview-inline-editor.tsx",
-    "components/admin/preview-inline-headings.ts",
     "components/admin/preview-inline-session.ts",
     "components/admin/public-site-updates-row.tsx",
     "components/admin/relation-picker.tsx",
     "components/admin/revalidation-diagnostics.tsx",
     "components/admin/rich-text-caret.ts",
     "components/admin/rich-text-editor.tsx",
-    "components/admin/rich-text-heading-floor.tsx",
     "components/admin/search-list-picker.tsx",
     "components/admin/settings/account-preferences.tsx",
     "components/admin/settings/change-password.tsx",
@@ -272,6 +279,7 @@
     "components/public/presentation-locale.tsx",
     "components/public/preview-banner.tsx",
     "components/public/public-site-shell.tsx",
+    "components/public/site-header-fit.tsx",
     "components/public/site-header.tsx",
     "components/setup/setup-wizard.tsx",
     "components/ui/dialog.tsx",
@@ -922,6 +930,16 @@
       ],
       "paths": [
         "components/admin/ai-settings-model-picker.tsx"
+      ]
+    },
+    {
+      "literal": "BLOCK_USED_IN_CODE",
+      "reason": "Code for a refused delete; the screen shows its translated message with the file names.",
+      "categories": [
+        "validation-message"
+      ],
+      "paths": [
+        "app/(core)/admin/(authenticated)/blocks/actions.ts"
       ]
     }
   ]

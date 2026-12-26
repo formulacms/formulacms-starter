@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { posix, relative } from "node:path"
 import { englishBlockWrite } from "../../place"
 import {
-  blockModulePaths, LIBRARY_BLOCK_MANIFEST, MODULE_BLOCK_TYPES,
+  blockModulePaths, LIBRARY_BLOCK_MANIFEST,
   readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
 } from "../../site/list-source"
 
@@ -57,6 +57,8 @@ export type BlockManifestEntry = {
   admission: { exempt: readonly BlockAdmissionRule[] }
   /** False keeps the descriptor readable but removes it from authoring. */
   selected?: boolean
+  /** True stops new use. The code stays installed, so pages keep the block. */
+  archived?: boolean
 }
 
 export type BlockRegistration = BlockManifestEntry & {
@@ -210,7 +212,8 @@ export function isManifestEntry(value: unknown): value is BlockManifestEntry {
     (e.admission as { exempt: unknown[] }).exempt.every((rule) =>
       typeof rule === "string" && (BLOCK_RECORDABLE_EXEMPTIONS as readonly string[]).includes(rule)
     ) &&
-    (e.selected === undefined || typeof e.selected === "boolean")
+    (e.selected === undefined || typeof e.selected === "boolean") &&
+    (e.archived === undefined || typeof e.archived === "boolean")
   )
 }
 
@@ -301,24 +304,17 @@ function normalizeEntry(e: BlockManifestEntry): BlockManifestEntry {
     admission: { exempt: [...e.admission.exempt] },
     // Only carry the opt-out; the default installed profile stays diff-free.
     ...(e.selected === false ? { selected: false } : {}),
+    ...(e.archived ? { archived: true } : {}),
   }
 }
 
-export function resolveBlockManifest(source: ListSource, parsed: unknown, moduleManifest?: unknown): BlockManifestEntry[] {
-  const entries = validateManifestEntries(parsed, source.blocks).map(normalizeEntry)
-  if (source.blocks !== SITE_BLOCK_MANIFEST) return entries
-  const modules = validateManifestEntries(moduleManifest)
-    .filter((entry) => MODULE_BLOCK_TYPES.includes(entry.type))
-  for (const type of MODULE_BLOCK_TYPES)
-    if (!modules.some((entry) => entry.type === type)) throw new Error(`Missing module block: ${type}`)
-  return [...modules.map((entry) => ({ ...entry, selected: true })),
-    ...entries.filter((entry) => !MODULE_BLOCK_TYPES.includes(entry.type))]
+export function resolveBlockManifest(source: ListSource, parsed: unknown): BlockManifestEntry[] {
+  return validateManifestEntries(parsed, source.blocks).map(normalizeEntry)
 }
 
 export function readManifestSync(root = projectRoot()): BlockManifestEntry[] {
   const source = readListSource(root)
-  return resolveBlockManifest(source, readListFile(root, source.blocks, "blocks"),
-    source.blocks === SITE_BLOCK_MANIFEST ? readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") : undefined)
+  return resolveBlockManifest(source, readListFile(root, source.blocks, "blocks"))
 }
 
 export async function readManifest(root = projectRoot()): Promise<BlockManifestEntry[]> {
@@ -358,7 +354,7 @@ export async function writeManifest(
       const source = readListSource(root)
       const site = source.blocks === SITE_BLOCK_MANIFEST
       const next = site
-        ? `${JSON.stringify({ $format: 1, blocks: entries.filter((entry) => !MODULE_BLOCK_TYPES.includes(entry.type)).map(normalizeEntry) }, null, 2)}\n`
+        ? `${JSON.stringify({ $format: 1, blocks: entries.map(normalizeEntry) }, null, 2)}\n`
         : serializeManifest(entries)
       return writeIfChanged(root, rootFile(root, source.blocks), next)
     }
@@ -431,6 +427,17 @@ export function renderInstalledBlockDefs(regs: BlockRegistration[]): string {
     .map((r) => `  "${r.type}": ${r.camel}Def,`)
     .join("\n")
   return `export const installedBlockDefs = {\n${entries}\n} as const`
+}
+
+/** The whole archive list, in the one order that every reader compares. */
+export function archivedBlockTypes(
+  entries: readonly Pick<BlockManifestEntry, "type" | "archived">[]
+): string[] {
+  return entries.filter((entry) => entry.archived).map((entry) => entry.type).sort()
+}
+
+export function renderArchivedBlockTypes(regs: BlockRegistration[]): string {
+  return `export const ARCHIVED_BLOCK_TYPES: readonly string[] = ${JSON.stringify(archivedBlockTypes(regs))}`
 }
 
 export function renderLucideImport(regs: BlockRegistration[]): string {
@@ -534,6 +541,7 @@ const REGION_RENDERERS: Record<
     ["block-defs", renderBlockDefs],
     ["block-installed-validator", renderInstalledBlockValidator],
     ["block-installed-defs", renderInstalledBlockDefs],
+    ["block-archived", renderArchivedBlockTypes],
   ],
   builder: [
     [
@@ -591,7 +599,7 @@ function replaceRegion(source: string, name: string, body: string): string {
  * file is generated). Line 1 repeats the cascade-layer order of
  * app/globals.css: layer order is set by first appearance, so the index must
  * declare it identically even if a bundler places it first. Each block that has
- * a style file on disk (module blocks have none) is imported into layer
+ * a style file on disk is imported into layer
  * `site-blocks`. A missing file is never listed: one bad `@import` breaks the
  * CSS of every surface. `app/globals-layer-order.node.test.ts` guards the shape.
  */
@@ -601,7 +609,7 @@ export function renderBlockStyleIndex(
   exists: (stylePath: string) => boolean
 ): string {
   const imports = regs
-    .filter((r) => !MODULE_BLOCK_TYPES.includes(r.type) && exists(r.stylePath))
+    .filter((r) => exists(r.stylePath))
     .map((r) => {
       const href = posix.relative(posix.dirname(BLOCK_STYLES_PATH), r.stylePath)
       return `@import "${href.startsWith(".") ? href : `./${href}`}" layer(site-blocks);`

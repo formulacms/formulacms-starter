@@ -20,6 +20,10 @@ export function toCamel(type: string): string {
   )
 }
 
+/** The longest `toCamel` name of a new block. Convex takes 64 characters for the name of a file, with its ".js"; one more
+ * and no push of the site works (measured with convex 1.51.0). */
+export const CODE_NAME_LIMIT = 61
+
 /**
  * Every file a block owns by exact name: its descriptor, renderer, style file
  * and their tests. A release that does not ship the block drops them together
@@ -34,9 +38,6 @@ export function blockReleaseFilePaths(type: string): string[] {
     `components/blocks/${type}.tsx`,
     `components/blocks/${type}.custom.css`,
     `components/blocks/${type}.test.tsx`,
-    ...(type === "contact-form"
-      ? ["lib/forms/contact-presentation.tsx", "lib/forms/contact-presentation.test.tsx"]
-      : []),
   ]
 }
 

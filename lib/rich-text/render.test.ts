@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest"
-import { richTextToHtml } from "./render"
+import { getSchema } from "@tiptap/core"
+import { extensionsForProfile } from "./extensions"
+import { richTextToDocument, richTextToHtml } from "./render"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 
 /**
@@ -46,6 +48,19 @@ describe("richTextToHtml — link mark rendering", () => {
     )
     expect(html).toContain('target="_blank"')
     expect(html).toContain('rel="noopener noreferrer"')
+  })
+
+  test("a link opens in the same tab, unless the site owner chose a new one", () => {
+    // The link button of the editor makes its mark from these defaults.
+    const { attrs } = getSchema(extensionsForProfile("inline")).marks.link!.create({ href: "/story" })
+    expect(attrs).toMatchObject({ target: null, rel: null })
+    // Pasted text, in the editor and on the public page.
+    const pasted = '<p><a href="/story">same</a> <a href="/map" target="_blank">new</a></p>'
+    const links = richTextToDocument(pasted, "inline").content![0]!.content!.flatMap(({ marks }) => marks ?? [])
+    expect(links.map(({ attrs }) => [attrs!.target, attrs!.rel])).toEqual([[null, null], ["_blank", "noopener noreferrer"]])
+    const html = richTextToHtml(JSON.stringify(richTextToDocument(pasted, "inline")), "inline")
+    expect(html.match(/<a [^>]*>/g)!.map((tag) => [/target="[^"]*"/.exec(tag)?.[0], /rel="[^"]*"/.exec(tag)?.[0]]))
+      .toEqual([[undefined, undefined], ['target="_blank"', 'rel="noopener noreferrer"']])
   })
 
   test("nofollow + sponsored + ugc flags compose into rel", () => {

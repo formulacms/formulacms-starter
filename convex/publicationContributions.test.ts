@@ -2,6 +2,7 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { asFixtureProse, fixtureAsBlock, fixtureProseType } from "@/test-utils/fixture-blocks"
 import { api, internal } from "./_generated/api"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import type { Id } from "./_generated/dataModel"
@@ -27,6 +28,11 @@ const slots = vi.hoisted(() => ({
   history: null as ContributionRun | null,
   index: null as ContributionRun | null,
 }))
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 vi.mock("./lib/publishing/publicationContributions", async (importOriginal) => {
   const actual =
@@ -444,10 +450,10 @@ describe("F08b publication contribution transaction boundary", () => {
     for (const slug of ["first", "second"]) {
       const child = await owner.mutation(api.cms.pages.create, {
         pageType: "page", status: "draft", slug, title: slug,
-        content: { en: { title: slug, blocks: [{ id: "body", type: "rich-text", enabled: true,
+        content: { en: { title: slug, blocks: [fixtureAsBlock({ id: "body", type: "fixture-prose", enabled: true,
           primary: { // Owner 2026-12-06: publication fixtures fill every required content field.
- heading: createSampleBlock("rich-text").primary.heading, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Visit", marks: [{ type: "link", attrs: { href: "/cafe", pageId, target: null, rel: null } }] }] }] }) },
-        }] } },
+ heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Visit", marks: [{ type: "link", attrs: { href: "/cafe", pageId, target: null, rel: null } }] }] }] }) },
+        })] } },
       })
       await owner.mutation(api.cms.publication.saveEditorDraft, {
         pageId: child, expectedLifecycleGeneration: 1,

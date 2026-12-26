@@ -1,3 +1,6 @@
+import { bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("./actions", () => ({ captureBlockThumbnail: vi.fn(async () => ({ ok: true, before: {desktop:true,mobile:true}, version:1 })) }))
 import { NextIntlClientProvider } from "next-intl"
 import englishMessages from "@/messages/admin/en.json"
@@ -77,7 +80,7 @@ test.each(
           },
         },
       }
-      const storageKey = "nextcms:vt-batch:hero"
+      const storageKey = "nextcms:vt-batch:screen-banner"
       window.sessionStorage.clear()
       window.sessionStorage.setItem(storageKey, JSON.stringify(stored))
       const before = Object.getOwnPropertyDescriptor(
@@ -107,7 +110,7 @@ test.each(
             window.history.replaceState(null, "", `/admin/blocks/replay-${crypto.randomUUID()}`)
           const start = batches.length
           mounted = render(
-            <VisualTweakProvider type="hero" view="desktop">
+            <VisualTweakProvider type={bannerType} view="desktop">
               <VisualTweakSaveBar /><VisualTweakStatus />
             </VisualTweakProvider>
           )

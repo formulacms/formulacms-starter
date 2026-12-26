@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { toCamel } from "../lib/blocks/authoring/naming"
 import { v, type GenericValidator, type VObject } from "convex/values"
 import { vi } from "vitest"
@@ -10,7 +11,7 @@ import type { BlockMetadata } from "@/lib/blocks/builder"
 import { withFixtureBlocks } from "./fixture-blocks"
 
 /**
- * Owner-style copies of the shipped blocks, for tests that prove a reader
+ * Owner-style copies of the shipped blocks that the site still has, for tests that prove a reader
  * treats a copy exactly like the shipped block. The names are letter-only:
  * the block factory refuses a name part that starts with a digit.
  */
@@ -67,15 +68,21 @@ function renamed(
  */
 export async function loadRenamedCopyDefs(): Promise<RenamedCopyDefs> {
   vi.resetModules()
-  const [{ heroDef }, { richTextDef }] = await Promise.all([
-    import("@/convex/lib/blocks/hero"),
-    import("@/convex/lib/blocks/richText"),
+  // Only the files that exist: the site owner can delete a shipped block.
+  const modules = import.meta.glob<Record<string, BlockDescriptorStructure>>([
+    "../convex/lib/blocks/hero.ts",
+    "../convex/lib/blocks/richText.ts",
   ])
+  const copies = await Promise.all(
+    RENAMED_COPY_TYPES.map(async (type) => {
+      const name = toCamel(RENAMED_COPY_SOURCES[type])
+      const load = modules[`../convex/lib/blocks/${name}.ts`]
+      return load ? [[type, renamed((await load())[`${name}Def`]!, type)]] : []
+    })
+  )
   vi.resetModules()
-  return {
-    "hero-copy": renamed(heroDef, "hero-copy"),
-    "rich-text-copy": renamed(richTextDef, "rich-text-copy"),
-  }
+  // A case that needs a copy names its source in `blockProfile`.
+  return Object.fromEntries(copies.flat()) as RenamedCopyDefs
 }
 
 type Registry = typeof BlockRegistry
@@ -90,6 +97,7 @@ export function withRenamedCopies<T extends Registry>(
   copies: RenamedCopyDefs
 ): T {
   const base = withFixtureBlocks(actual)
+  const types = Object.keys(copies) as RenamedCopyType[]
   const occurrences = Object.values(copies).map((def) =>
     withBlockOccurrencePresentation(def.validator)
   )
@@ -104,7 +112,7 @@ export function withRenamedCopies<T extends Registry>(
     blockDefs
   const authorable: Readonly<Partial<Record<string, BlockDescriptorStructure>>> =
     installedBlockDefs
-  const installedTypes = [...base.INSTALLED_BLOCK_TYPES, ...RENAMED_COPY_TYPES]
+  const installedTypes = [...base.INSTALLED_BLOCK_TYPES, ...types]
   return {
     ...base,
     blockDefs,
@@ -126,12 +134,12 @@ export function withRenamedCopies<T extends Registry>(
     },
     BLOCK_SOURCE_PATHS: {
       ...base.BLOCK_SOURCE_PATHS,
-      ...Object.fromEntries(RENAMED_COPY_TYPES.map((type) => [type, {
+      ...Object.fromEntries(types.map((type) => [type, {
         descriptor: `convex/lib/blocks/${toCamel(type)}.ts`,
         renderer: `components/blocks/${type}.tsx`,
       }])),
     },
-    REGISTERED_BLOCK_TYPES: [...base.REGISTERED_BLOCK_TYPES, ...RENAMED_COPY_TYPES],
+    REGISTERED_BLOCK_TYPES: [...base.REGISTERED_BLOCK_TYPES, ...types],
     INSTALLED_BLOCK_TYPES: installedTypes,
     BLOCK_TYPES: installedTypes,
     activeBlockTypes: (archived: readonly string[]) =>
@@ -151,7 +159,7 @@ export function withRenamedCopyMetadata<T extends typeof BlockBuilder>(
   const metadata: Readonly<Partial<Record<string, BlockMetadata>>> = {
     ...shipped,
     ...Object.fromEntries(
-      RENAMED_COPY_TYPES.map((type) => [
+      RENAMED_COPY_TYPES.filter((type) => shipped[RENAMED_COPY_SOURCES[type]]).map((type) => [
         type,
         { ...shipped[RENAMED_COPY_SOURCES[type]]!, origin: "user" as const },
       ])

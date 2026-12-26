@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { useSearchParams } from "next/navigation"
 import { ThemeProvider } from "@/components/theme-provider"
+import { fixedSiteMode } from "@/lib/site-mode"
 import { currentSimBridge, simMessageMatches } from "./block-sim/[type]/sim-frame-bridge"
 import { NextIntlClientProvider } from "next-intl"
 import type englishMessages from "@/messages/admin/en.json"
@@ -11,7 +12,11 @@ import type englishMessages from "@/messages/admin/en.json"
 // so next-themes can also emit the forced theme in the initial document.
 export function SimThemeProvider({ children }: { children: ReactNode }) {
   const params = useSearchParams()
-  const initial = params.get("bare") === "1" ? params.get("theme") : null
+  const bare = params.get("bare")
+  // A preview never shows a mode that the site does not have. Without `bare`
+  // this is the editor around the frame, which keeps the admin's mode.
+  const initial =
+    (bare && fixedSiteMode()) || (bare === "1" ? params.get("theme") : null)
   if (initial !== "light" && initial !== "dark")
     return <ThemeProvider>{children}</ThemeProvider>
 
@@ -44,7 +49,11 @@ function PreviewTheme({
 
   // next-themes initializes its stored preference even with forcedTheme.
   return (
-    <ThemeProvider forcedTheme={theme} storageKey="block-preview-theme" disableHotkey>
+    <ThemeProvider
+      forcedTheme={fixedSiteMode() ?? theme}
+      storageKey="block-preview-theme"
+      disableHotkey
+    >
       {children}
     </ThemeProvider>
   )
@@ -54,7 +63,7 @@ export type SimMessages = Pick<
   typeof englishMessages,
   "accessibility" | "caughtErrors"
 > & {
-  blocks: Pick<(typeof englishMessages)["blocks"], "design" | "corners">
+  blocks: Pick<(typeof englishMessages)["blocks"], "design" | "corners" | "colours" | "typography">
 }
 
 export function SimIntlProvider({

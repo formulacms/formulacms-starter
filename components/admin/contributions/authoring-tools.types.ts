@@ -23,7 +23,7 @@ export type AdminAuthoringToolsBrowserBinding = Readonly<{
 
 /** Local block-verification scenario requested by the editor route's `?verify=`. */
 export type AdminAuthoringToolsVerificationScenario =
-  "proposal" | "decomposition" | "renderer-failure" | "archive-read-failure"
+  "proposal" | "decomposition" | "renderer-failure" | "archive-read-failure" | "frozen-answer"
 
 export type AdminAuthoringToolsServerBinding = Readonly<{
   resolveVerificationScenario: (

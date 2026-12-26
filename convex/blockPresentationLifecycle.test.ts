@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { blockProfile } from "@/test-utils/block-profile"
+import { fixtureHeroType } from "@/test-utils/fixture-blocks"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { convexTest, seedCommunityOwner } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
@@ -17,19 +17,23 @@ const source = vi.hoisted(() => ({
   incompatible: false,
   missingRenderer: "" as string,
 }))
-// Synthetic choices exercise generic assignment policy; no Hero style ships.
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
+// Synthetic choices exercise generic assignment policy on a test block.
 vi.mock("./lib/blocks/presentations", async (original) => {
   const actual = await original<typeof import("./lib/blocks/presentations")>()
   async function readCatalog() {
     const base = await actual.readBlockPresentationCatalog()
     const entry = base.entries.find(
-      (entry) => entry.type === "hero"
+      (entry) => entry.type === fixtureHeroType
     )!
     const catalog = {
       ...base,
       entries: [
         ...base.entries.map((entry) =>
-          entry.type === "hero" && entry.id === "default"
+          entry.type === fixtureHeroType && entry.id === "default"
             ? { ...entry, state: source.defaultState }
             : entry
         ),
@@ -77,9 +81,9 @@ vi.mock("./lib/blocks/presentationRendererInventory", async (original) => {
     ...actual,
     hasOwnedBlockPresentationRenderer(type: string, id: string) {
       return (
-        !(type === "hero" && id === source.missingRenderer) &&
+        !(type === fixtureHeroType && id === source.missingRenderer) &&
         (actual.hasOwnedBlockPresentationRenderer(type, id) ||
-          (type === "hero" && id === "centered"))
+          (type === fixtureHeroType && id === "centered"))
       )
     },
   }
@@ -94,7 +98,7 @@ const STRANGER = {
   subject: "presentation-lifecycle-stranger",
   tokenIdentifier: "presentation-lifecycle-stranger",
 }
-const TARGET = { type: "hero", presentationId: "centered" }
+const TARGET = { type: fixtureHeroType, presentationId: "centered" }
 type T = ReturnType<typeof convexTest>
 type Actor = ReturnType<T["withIdentity"]>
 
@@ -182,7 +186,7 @@ describe("owner presentation lifecycle", () => {
     ).toEqual(await readBlockPresentationCatalog())
   })
 
-  test("archive and restore change only membership and settings timestamp", blockProfile(["hero"]), async () => {
+  test("archive and restore change only membership and settings timestamp", async () => {
     const { t, owner } = await fixture()
     const initial = await owner.query(api.cms.blocks.getPresentationCatalog, {})
     const row = (await settings(t))!
@@ -218,7 +222,6 @@ describe("owner presentation lifecycle", () => {
       ctx.db.patch("siteSettings", row._id, {
         siteDescription: "Preserved metadata",
         brandVoice: "Preserved voice",
-        archivedBlockTypes: ["unrelated-retired-type"],
         archivedContentTypes: ["unrelated-retired-content-type"],
       })
     )
@@ -270,7 +273,7 @@ describe("owner presentation lifecycle", () => {
   })
 
   test.each([false, true])(
-    "current archived=%s no-op writes nothing; stale no-op refuses", blockProfile(["hero"]),
+    "current archived=%s no-op writes nothing; stale no-op refuses",
     async (archived) => {
       const { t, owner } = await fixture()
       if (archived) await setArchived(owner, true)
@@ -291,7 +294,7 @@ describe("owner presentation lifecycle", () => {
   )
 
   test.each(["unauthenticated", "non-owner", "legacy-admin"])(
-    "%s cannot read or mutate the catalog and leaves all state unchanged", blockProfile([]),
+    "%s cannot read or mutate the catalog and leaves all state unchanged",
     async (actorKind) => {
       const { t } = await fixture()
       const actor =
@@ -309,7 +312,7 @@ describe("owner presentation lifecycle", () => {
     }
   )
 
-  test("an authenticated caller without any owner binding cannot bootstrap authority", blockProfile([]), async () => {
+  test("an authenticated caller without any owner binding cannot bootstrap authority", async () => {
     const t = convexTest({ schema, modules, publicationAuthority: "missing" })
     await refusesWithoutWrites(t, () =>
       t
@@ -323,7 +326,7 @@ describe("owner presentation lifecycle", () => {
   })
 
   test.each(["missing", "incomplete", "duplicate"])(
-    "%s setup refuses without provisioning or repairing settings", blockProfile([]),
+    "%s setup refuses without provisioning or repairing settings",
     async (kind) => {
       const { t, owner } = await fixture(kind === "duplicate")
       await t.run(async (ctx) => {
@@ -351,7 +354,7 @@ describe("owner presentation lifecycle", () => {
   )
 
   test.each([true, false])(
-    "Default archived=%s always refuses", blockProfile([]),
+    "Default archived=%s always refuses",
     async (archived) => {
       const { t, owner } = await fixture()
       const catalog = await owner.query(
@@ -372,7 +375,7 @@ describe("owner presentation lifecycle", () => {
   test.each([
     { type: TARGET.type, presentationId: "missing-choice" },
     { type: "missing-type", presentationId: "centered" },
-  ])("unknown target $type/$presentationId refuses", blockProfile([]), async (target) => {
+  ])("unknown target $type/$presentationId refuses", async (target) => {
     const { t, owner } = await fixture()
     const catalog = await owner.query(api.cms.blocks.getPresentationCatalog, {})
     await refusesWithoutWrites(t, () =>
@@ -385,7 +388,7 @@ describe("owner presentation lifecycle", () => {
   })
 
   test.each(["unknown", "duplicate"])(
-    "%s stored membership refuses mutation without normalization writes", blockProfile([]),
+    "%s stored membership refuses mutation without normalization writes",
     async (kind) => {
       const { t, owner } = await fixture()
       const row = (await settings(t))!
@@ -407,7 +410,7 @@ describe("owner presentation lifecycle", () => {
     }
   )
 
-  test("effective reads filter unknown membership and retain source flags", blockProfile([]), async () => {
+  test("effective reads filter unknown membership and retain source flags", async () => {
     const { t, owner } = await fixture()
     const row = (await settings(t))!
     await t.run((ctx) =>
@@ -441,7 +444,7 @@ describe("owner presentation lifecycle", () => {
     "target-renderer-missing",
     "default-renderer-missing",
     "default-unavailable",
-  ])("%s cannot be archived or restored", blockProfile([]), async (kind) => {
+  ])("%s cannot be archived or restored", async (kind) => {
     const { t, owner } = await fixture()
     const row = (await settings(t))!
     if (kind === "source-archived") source.centeredState = "archived"

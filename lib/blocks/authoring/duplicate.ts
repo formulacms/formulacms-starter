@@ -6,11 +6,12 @@ import { readBlockDefinition } from "@/convex/lib/blocks"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
-import { LIBRARY_BLOCK_MANIFEST, MODULE_BLOCK_TYPES, readListFile, readListSource } from "../../site/list-source"
+import { LIBRARY_BLOCK_MANIFEST, readListFile, readListSource } from "../../site/list-source"
 import { assertSiteBlockWritable, blockPaths } from "../../site/paths"
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
-import { rendererComponentName, toCamel, toPascal } from "./naming"
+import { CODE_NAME_LIMIT, rendererComponentName, toCamel, toPascal } from "./naming"
 import { rootFile } from "./paths"
 import { persistCreation, type BlockPersistenceStage } from "./persist"
 import { findBlockCreationReferenceConflicts } from "./create"
@@ -33,7 +34,7 @@ class Refusal extends Error {
 function refuse(code: DuplicateError): never { throw new Refusal(code) }
 
 async function snapshot(type: string, root: string) {
-  if (typeof type !== "string" || MODULE_BLOCK_TYPES.includes(type)) refuse("source")
+  if (typeof type !== "string" || readBlockDefinition(type)?.requiresModule) refuse("source")
   const paths = blockPaths(type, root)
   const source = readListSource(root)
   rootFile(root, source.blocks)
@@ -50,7 +51,7 @@ async function snapshot(type: string, root: string) {
     existsSync(style) ? readFile(style, "utf8") : null,
   ])
   const revision = createHash("sha256")
-    .update(JSON.stringify([paths, entry, descriptor, renderer, css])).digest("hex")
+    .update(JSON.stringify([paths, { ...entry, archived: undefined }, descriptor, renderer, css])).digest("hex")
   return { entry, entries, paths, descriptor, renderer, css, revision }
 }
 
@@ -74,7 +75,7 @@ function scopedCss(css: string, from: string, to: string) {
     if (node.kind === "declaration" && parents.length === 1) return
     if (node.kind !== "rule" || parents.length) refuse("source")
     const scope = `[data-block="${from}"]`
-    if (![scope, `.dark ${scope}`, `${scope}:not(:where(.dark *))`].includes(node.selector)) refuse("source")
+    if (![scope, `.dark ${scope}`, `${scope}:not(:where(.dark *))`, `${scope} .prose`].includes(node.selector)) refuse("source")
     edits.push({ start: node.selectorStart, end: node.selectorEnd,
       value: node.selector.replace(scope, `[data-block="${to}"]`) })
   })
@@ -228,7 +229,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
     const label = name.trim()
     if (!label) refuse("empty")
     const type = label.toLowerCase().replace(/\s+/g, "-")
-    if (label.length > 80 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(type)
+    if (toCamel(type).length > CODE_NAME_LIMIT || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(type)
       || toCamel(type).includes("-")
       || ["constructor", "prototype", "index", "new", "create", "verify"].includes(type)) refuse("invalid")
     return await withBlockWrite(root, { block: type, source: "duplicate" }, async () => {
@@ -277,7 +278,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       const requireHeading = heading?.kind === "richText" && heading.optional === true
         && heading.config.contract === "title" && heading.config.heading?.role === "blockTitle"
         && body?.kind === "richText"
-        && body.config.headingFloor?.parent === "primary.heading"
+        && ["basic", "full"].includes(resolveFieldContract(body.config).contract)
       const descriptorSource = bindDescriptor(requireHeading)
       const rendererSource = bindRenderer(requireHeading)
       if (requireHeading) delete heading.optional

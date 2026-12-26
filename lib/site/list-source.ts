@@ -8,9 +8,6 @@ export const LIBRARY_CONTENT_TYPE_MANIFEST = "convex/lib/contentTypes/content-ty
 export const SITE_BLOCK_MANIFEST = "site/blocks.manifest.json"
 export const SITE_CONTENT_TYPE_MANIFEST = "site/content-types.manifest.json"
 
-/** Module state is database-owned; these blocks are always statically registered. */
-export const MODULE_BLOCK_TYPES: readonly string[] = ["contact-form"]
-
 export type ListSource = Readonly<{
   blocks: string
   contentTypes: string
@@ -53,7 +50,7 @@ export function readListFile(root: string, path: string, kind: "blocks" | "conte
 
 /** Tooling paths only. Generated registries carry their own plain path map. */
 export function blockModulePaths(type: string, source?: ListSource) {
-  const site = source?.blocks === SITE_BLOCK_MANIFEST && !MODULE_BLOCK_TYPES.includes(type)
+  const site = source?.blocks === SITE_BLOCK_MANIFEST
   const camel = toCamel(type)
   return site
     ? {

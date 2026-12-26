@@ -15,6 +15,9 @@ type SessionLabel = { name: string | null } | null;
 // (ADR-0056 rule 8: the display name only, never the username).
 const SESSION_LABEL_ROUTE = "/api/session-label";
 const SIGN_OUT_ROUTE = "/auth/signout";
+// The header and the phone menu each show the account: a sign-out in one of
+// them tells the other (B955). `router.refresh()` keeps their state.
+const SIGNED_OUT_EVENT = "formulacms:signed-out";
 
 async function readSessionLabel(): Promise<SessionLabel> {
   try {
@@ -47,8 +50,14 @@ export function HeaderAuthControls({
     void readSessionLabel().then((label) => {
       if (active) setUser(label);
     });
+    const showSignedOut = () => {
+      active = false; // A label still on its way is the old account.
+      setUser(null);
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, showSignedOut);
     return () => {
       active = false;
+      window.removeEventListener(SIGNED_OUT_EVENT, showSignedOut);
     };
   }, []);
 
@@ -61,7 +70,7 @@ export function HeaderAuthControls({
       body: "{}",
     })
       .then(() => {
-        setUser(null);
+        window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
         onNavigate?.();
         router.refresh();
       })
@@ -72,15 +81,21 @@ export function HeaderAuthControls({
   }
 
   if (user === undefined) {
-    return (
+    return isMobile ? (
       <output
         aria-label={messages.checkingSession}
-        className={
-          isMobile
-            ? "block h-9 w-full rounded-md bg-surface-2"
-            : "block h-8 w-24 rounded-md bg-surface-2"
-        }
+        className="block h-9 w-full rounded-md bg-surface-2"
       />
+    ) : (
+      // As wide as "Sign in": a signed-out visitor sees no change of width.
+      <output
+        aria-label={messages.checkingSession}
+        className="flex rounded-md bg-surface-2"
+      >
+        <Button asChild size="sm" variant="outline" className="invisible">
+          <span>{messages.signIn}</span>
+        </Button>
+      </output>
     );
   }
 
@@ -132,10 +147,11 @@ export function HeaderAuthControls({
 
   return (
     <div className="flex items-center gap-2">
-      <Button asChild size="sm" variant="ghost" className="max-w-44 px-2">
+      <Button asChild size="sm" variant="ghost" className="max-w-32 shrink xl:max-w-44 px-2">
         <Link href="/admin" title={displayName}>
           <UserCircle className="size-4" />
-          <span className="truncate">{displayName}</span>
+          {/* Not `truncate`: its unbroken line would keep the row from shrinking. */}
+          <span className="line-clamp-1 break-all whitespace-normal">{displayName}</span>
         </Link>
       </Button>
       <Button

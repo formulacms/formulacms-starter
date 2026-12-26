@@ -15,5 +15,5 @@ export default async function PreviewPage({ params, searchParams }: {
     notFound()
   }
   const { renderPreview } = await import("../render")
-  return renderPreview((await params).nonce, theme)
+  return renderPreview((await params).nonce)
 }

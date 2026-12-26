@@ -21,7 +21,6 @@
     "rendererExport": "PageRenderer",
     "sharedFieldKeys": [],
     "localizedFieldKeys": [
-      "heading",
       "title",
       "metaTitle",
       "metaDescription"

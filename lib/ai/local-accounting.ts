@@ -1,6 +1,7 @@
 import { accountingOperation } from "./accounting-contract"
 import "server-only"
 import { fetchAuthMutation } from "@/lib/auth/server"
+import { convexConnectionFailed } from "@/lib/convex-connection"
 import { api } from "@/convex/_generated/api"
 import {
   LOCAL_AI_SETTLE_PROOF,
@@ -33,15 +34,26 @@ export function createLocalAccounting(): GenerationAccounting {
         admitted.add(request.attemptKey)
       return admission
     },
-    settle: async (request) =>
-      fetchAuthMutation(
-        api.cms.ai.settleLocalAttempt,
-        admitted.has(request.attemptKey)
-          ? await withSettleProof(request)
-          : request
-      ),
+    settle: async (request) => {
+      const settlement = admitted.has(request.attemptKey)
+        ? await withSettleProof(request)
+        : request
+      for (const delay of SETTLE_RETRY_DELAYS_MS) {
+        try {
+          return await fetchAuthMutation(api.cms.ai.settleLocalAttempt, settlement)
+        } catch (error) {
+          if (!convexConnectionFailed(error)) throw error
+          await new Promise((done) => setTimeout(done, delay))
+        }
+      }
+      return fetchAuthMutation(api.cms.ai.settleLocalAttempt, settlement)
+    },
   })
 }
+
+/** One lost connection must not lose a paid answer. To send a settlement again
+ * is safe: the first receipt wins (`settleAttempt`). An admission is sent once. */
+const SETTLE_RETRY_DELAYS_MS = [250, 1_000]
 
 async function withSettleProof(request: AttemptSettlement) {
   try {

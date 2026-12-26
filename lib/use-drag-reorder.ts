@@ -92,6 +92,14 @@ export function useDragReorder(
       draggable: true,
       onDragStart: (event?: React.DragEvent) => {
         if (keyboard) event?.stopPropagation()
+        // dragstart bubbles: a row of an inner list must not grab this row, but
+        // a photo inside this row still does.
+        else if (
+          event &&
+          (!(event.target instanceof Element) ||
+            event.target.closest('[draggable="true"]') !== event.currentTarget)
+        )
+          return
         setDragIndex(index)
       },
       onDragEnter: (event?: React.DragEvent) => {

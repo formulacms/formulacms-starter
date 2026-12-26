@@ -1,10 +1,13 @@
 import { toCamel } from "../lib/blocks/authoring/naming"
 import { v, type GenericValidator, type Infer } from "convex/values"
-import { group, image, list, richText, text } from "@/convex/lib/blocks/primitives"
+import { group, image, link, list, richText, text } from "@/convex/lib/blocks/primitives"
+import { LayoutGrid } from "lucide-react"
 import { button } from "@/convex/lib/blocks/fields"
 import { withBlockOccurrencePresentation } from "@/convex/lib/blocks/occurrencePresentation"
 import type * as BlockRegistry from "@/convex/lib/blocks"
+import type * as BlockBuilder from "@/lib/blocks/builder"
 import type { BlockDescriptorStructure } from "@/convex/lib/blocks/identity"
+import type { BlockRenderContext } from "@/lib/blocks/links"
 import type { BlockOutlineDescriptor } from "@/lib/blocks/page-outline"
 
 /**
@@ -28,7 +31,6 @@ const primary = group({
   }),
   intro: richText({
     contract: "basic",
-    headingFloor: { parent: "primary.heading" },
     placeholder: "Spend less time configuring and more time creating.",
   }).optional(),
 })
@@ -43,7 +45,6 @@ const items = list(
     }),
     body: richText({
       contract: "basic",
-      headingFloor: { parent: "items.title" },
       placeholder:
         "Optimized for speed with minimal loading times and instant interactions.",
     }),
@@ -98,37 +99,126 @@ export const fixtureButtonsDef = {
   },
 } satisfies BlockDescriptorStructure
 
-/** A small opener for simulator tests: inline copy, one image and actions. */
-export const FIXTURE_OPENER_TYPE = "fixture-opener" as const
-const openerPrimary = group({
+/** A small hero for simulator tests: a title that starts at H1, inline copy, one image and actions. */
+export const FIXTURE_HERO_TYPE = "fixture-hero" as const
+const heroPrimary = group({
+  heading: richText({ contract: "title", heading: { role: "blockTitle", level: 1 } }),
   eyebrow: text().optional(),
   eyebrowLinkLabel: text().optional(),
   description: richText({ contract: "inline" }),
   image: image(),
 })
-const openerItems = list(button, { max: 2 })
+const heroItems = list(button, { max: 2 })
 const heading = (value: string) => JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: value }] }] })
-export const fixtureOpenerDef = {
-  type: FIXTURE_OPENER_TYPE,
-  opensPage: true,
-  primary: openerPrimary,
-  items: openerItems,
-  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_OPENER_TYPE), enabled: v.boolean(), primary: openerPrimary.validator, items: openerItems.validator }),
-  preview: { pageHeading: { en: heading("Fixture page"), fr: heading("Page exemple") } },
-  localizedSample: { fr: { "primary.description": JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Texte exemple" }] }] }), "items[0].label": "Continuer" } },
-  aiHint: { purpose: "A test opener.", fields: "[description]Copy[/description]" },
+export const fixtureHeroDef = {
+  type: FIXTURE_HERO_TYPE,
+  primary: heroPrimary,
+  items: heroItems,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_HERO_TYPE), enabled: v.boolean(), primary: heroPrimary.validator, items: heroItems.validator }),
+  localizedSample: { fr: { "primary.heading": heading("Page exemple"), "primary.description": JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Texte exemple" }] }] }), "items[0].label": "Continuer" } },
+  aiHint: { purpose: "A test hero.", fields: "[heading]Heading[/heading]\n\n[description]Copy[/description]" },
+} satisfies BlockDescriptorStructure
+
+/** A section of an optional module: with Forms off, no page may offer, take or print it. Its button label
+ * belongs to the site owner. Not in the list below: a test registers it by name. */
+export const FIXTURE_FORM_TYPE = "fixture-form" as const
+const formPrimary = group({
+  heading: richText({ contract: "title", heading: { role: "blockTitle" }, placeholder: "Write to us" }),
+  actionLabel: text({ ownerOnly: true, placeholder: "Go" }).optional(),
+  note: text({ placeholder: "We read every message." }).optional(),
+})
+export const fixtureFormDef = {
+  type: FIXTURE_FORM_TYPE,
+  requiresModule: "form",
+  primary: formPrimary,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_FORM_TYPE), enabled: v.boolean(), primary: formPrimary.validator }),
+  aiHint: { purpose: "Test-only section of the Forms module.", fields: "[heading]\nHeading.\n[/heading]\n\n[note]\nOne sentence.\n[/note]" },
+} satisfies BlockDescriptorStructure
+
+/** A section with everything that Publish asks the site owner to complete: a text, a label with its own link, an
+ * image and buttons. Not in the list below: a test registers it by name. */
+export const FIXTURE_OFFER_TYPE = "fixture-offer" as const
+const offerPrimary = group({
+  text: richText({ contract: "inline" }),
+  linkLabel: text({ ownerOnly: true, shownWith: ["link"] }).optional(),
+  link: link({ pairsWith: "linkLabel" }),
+  image: image(),
+})
+const offerItems = list(button, { max: 2 })
+export const fixtureOfferDef = {
+  type: FIXTURE_OFFER_TYPE,
+  primary: offerPrimary,
+  items: offerItems,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_OFFER_TYPE), enabled: v.boolean(), primary: offerPrimary.validator, items: offerItems.validator }),
+  labels: {
+    en: { label: "Offer", description: "A text with an image and buttons." },
+    fr: { label: "Offre", description: "Un texte avec une image et des boutons." },
+  },
+  fieldLabels: { "primary.linkLabel": { en: "Link name", fr: "Nom du lien" }, "items[].link": { en: "Link", fr: "Lien" } },
+  aiHint: { purpose: "Test-only text with an image and buttons.", fields: "[text]\nOne sentence.\n[/text]" },
+} satisfies BlockDescriptorStructure
+
+/** A section that shows the form of the Forms module, as a site owner can create one: its texts have the names that the
+ * module reads. Not in any list: a test registers it by name and draws it with `fixtureContactRenderer`. */
+export const FIXTURE_CONTACT_TYPE = "fixture-contact" as const
+const contactPrimary = group({
+  heading: richText({ contract: "title", heading: { role: "blockTitle" }, placeholder: "Write to us" }),
+  submitLabel: text({ ownerOnly: true, placeholder: "Post it" }).optional(),
+  thankYouMessage: text({ placeholder: "We write back soon." }).optional(),
+})
+export const fixtureContactDef = {
+  type: FIXTURE_CONTACT_TYPE,
+  requiresModule: "form",
+  primary: contactPrimary,
+  coverage: [{ path: "primary.thankYouMessage", status: "unsupported" as const, reason: "Shown only after a message is sent." }],
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_CONTACT_TYPE), enabled: v.boolean(), primary: contactPrimary.validator }),
+  aiHint: { purpose: "Test-only form section.", fields: "[heading]\nHeading.\n[/heading]" },
+} satisfies BlockDescriptorStructure
+
+/** A section of long text with its own headings, lists and links. Not in the list below: a test registers it by name. */
+export const FIXTURE_PROSE_TYPE = "fixture-prose" as const
+const prosePrimary = group({
+  heading: richText({ contract: "title", heading: { role: "blockTitle" } }).optional(),
+  body: richText({ profile: "full" }),
+})
+export const fixtureProseDef = {
+  type: FIXTURE_PROSE_TYPE,
+  primary: prosePrimary,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_PROSE_TYPE), enabled: v.boolean(), primary: prosePrimary.validator }),
+  aiHint: { purpose: "Test-only long text.", fields: "[heading]\nHeading.\n[/heading]\n\n[body]\nText.\n[/body]" },
+} satisfies BlockDescriptorStructure
+
+/** A section that is only a heading. Not in the list below: a test registers it by name. */
+const headingPrimary = group({ heading: richText({ contract: "title", heading: { role: "blockTitle" } }) })
+export const fixtureHeadingDef = {
+  type: "fixture-heading" as const,
+  primary: headingPrimary,
+  validator: v.object({ id: v.string(), type: v.literal("fixture-heading"), enabled: v.boolean(), primary: headingPrimary.validator }),
+  aiHint: { purpose: "Test-only heading.", fields: "[heading]\nSection heading.\n[/heading]" },
 } satisfies BlockDescriptorStructure
 
 /** Every test-only descriptor, keyed by type like `blockDefs`. */
 export const FIXTURE_BLOCK_DEFS: Readonly<Record<string, BlockDescriptorStructure>> = {
   [FIXTURE_CARDS_TYPE]: fixtureCardsDef,
   [FIXTURE_BUTTONS_TYPE]: fixtureButtonsDef,
-  [FIXTURE_OPENER_TYPE]: fixtureOpenerDef,
+  [FIXTURE_HERO_TYPE]: fixtureHeroDef,
 }
 
-export type FixtureCardsBlock = Infer<typeof fixtureCardsDef.validator> & {
-  presentationIdV1?: string
+/** The list above plus the sections that a test registers by name. */
+export const ALL_FIXTURE_BLOCK_DEFS: Readonly<Record<string, BlockDescriptorStructure>> = {
+  ...FIXTURE_BLOCK_DEFS,
+  [FIXTURE_FORM_TYPE]: fixtureFormDef,
+  [FIXTURE_OFFER_TYPE]: fixtureOfferDef,
+  [FIXTURE_PROSE_TYPE]: fixtureProseDef,
+  [fixtureHeadingDef.type]: fixtureHeadingDef,
 }
+
+type Stored<T> = T & { presentationIdV1?: string }
+export type FixtureCardsBlock = Stored<Infer<typeof fixtureCardsDef.validator>>
+export type FixtureHeroBlock = Stored<Infer<typeof fixtureHeroDef.validator>>
+export type FixtureFormBlock = Stored<Infer<typeof fixtureFormDef.validator>>
+export type FixtureOfferBlock = Stored<Infer<typeof fixtureOfferDef.validator>>
+export type FixtureProseBlock = Stored<Infer<typeof fixtureProseDef.validator>>
 
 /**
  * The fixture type for registry-typed helpers (`createSampleBlock`,
@@ -139,6 +229,28 @@ export const fixtureCardsType =
   FIXTURE_CARDS_TYPE as unknown as BlockRegistry.InstalledBlockType
 export const fixtureButtonsType =
   FIXTURE_BUTTONS_TYPE as unknown as BlockRegistry.InstalledBlockType
+export const fixtureHeroType =
+  FIXTURE_HERO_TYPE as unknown as BlockRegistry.InstalledBlockType
+export const fixtureFormType =
+  FIXTURE_FORM_TYPE as unknown as BlockRegistry.InstalledBlockType
+export const fixtureOfferType =
+  FIXTURE_OFFER_TYPE as unknown as BlockRegistry.InstalledBlockType
+export const fixtureProseType =
+  FIXTURE_PROSE_TYPE as unknown as BlockRegistry.InstalledBlockType
+
+/** The renderer of `fixture-contact`. It imports on call: the registry mock loads this file while it builds the registry. */
+export async function fixtureContactRenderer() {
+  const { createElement } = await import("react")
+  const { bindBlockFields, RichText } = await import("@/components/block-kit")
+  const { contactFormPresentation } = await import("@/lib/forms/contact-presentation")
+  const { ContactFormClient } = await import("@/lib/forms/contact-form-client")
+  return (block: Infer<typeof fixtureContactDef.validator>, ctx: BlockRenderContext) => {
+    const { copy, slots, thankYouMessage, preview, labelledBy, publicPath, blockKey } = contactFormPresentation(block, ctx)
+    const heading = RichText({ fields: bindBlockFields(fixtureContactDef, block), fieldPath: "primary.heading", id: `${block.id}-heading`, ctx })
+    return createElement("section", null, createElement(ContactFormClient,
+      { locale: ctx.locale, copy, slots, thankYouMessage, preview, labelledBy, publicPath, blockKey, heading }))
+  }
+}
 
 /** Narrow a registry result to the fixture shape (fails on any other type). */
 export function asFixtureCards(value: unknown): FixtureCardsBlock {
@@ -147,21 +259,43 @@ export function asFixtureCards(value: unknown): FixtureCardsBlock {
   return value as FixtureCardsBlock
 }
 
+function asFixture<T>(value: unknown, type: string): T {
+  if ((value as { type?: unknown } | null)?.type !== type) throw new Error(`Expected a ${type} block`)
+  return value as T
+}
+export const asFixtureHero = (value: unknown) => asFixture<FixtureHeroBlock>(value, FIXTURE_HERO_TYPE)
+export const asFixtureForm = (value: unknown) => asFixture<FixtureFormBlock>(value, FIXTURE_FORM_TYPE)
+export const asFixtureOffer = (value: unknown) => asFixture<FixtureOfferBlock>(value, FIXTURE_OFFER_TYPE)
+export const asFixtureProse = (value: unknown) => asFixture<FixtureProseBlock>(value, FIXTURE_PROSE_TYPE)
+
 /** A fixture block where a registry-typed consumer wants a shipped Block. */
-export function fixtureAsBlock(value: FixtureCardsBlock): BlockRegistry.Block {
+export function fixtureAsBlock(
+  value: { id: string; type: string; enabled: boolean; primary: object; items?: readonly unknown[]; presentationIdV1?: string }
+): BlockRegistry.Block {
   return value as unknown as BlockRegistry.Block
 }
 
 /** Outline display metadata (the hand-written table lists shipped blocks only). */
 export const fixtureCardsOutline: BlockOutlineDescriptor = {
-  opensPage: false,
   blockTitle: "primary.heading",
   fields: {
-    "primary.heading": {},
-    "primary.intro": { parent: "primary.heading", kind: "body", profile: "basic" },
-    "items.title": { parent: "primary.heading" },
-    "items.body": { parent: "items.title", kind: "body", profile: "basic" },
+    "primary.heading": { level: 2 },
+    "primary.intro": { kind: "body", profile: "basic" },
+    "items.title": { level: 3, parent: "primary.heading" },
+    "items.body": { kind: "body", profile: "basic" },
   },
+}
+
+/** The names that the admin shows for `fixture-offer`, as `lib/blocks/builder` holds them for an installed block:
+ * `vi.mock("@/lib/blocks/builder", async (importOriginal) => (await import("@/test-utils/fixture-blocks")).withFixtureNames(await importOriginal()))` */
+export function withFixtureNames<T extends typeof BlockBuilder>(actual: T): T {
+  const icon = LayoutGrid
+  return {
+    ...actual,
+    readBlockMetadata: (type: string) => type === FIXTURE_OFFER_TYPE
+      ? { ...fixtureOfferDef.labels.en, icon, group: "misc", origin: "system" as const }
+      : actual.readBlockMetadata(type),
+  }
 }
 
 type Registry = typeof BlockRegistry
@@ -182,12 +316,12 @@ type UnionWithMembers = { members: readonly GenericValidator[] }
  */
 export function withFixtureBlocks<T extends Registry>(
   actual: T,
-  options: { installed?: boolean; opener?: boolean; definitions?: Readonly<Record<string, BlockDescriptorStructure>> } = {}
+  options: { installed?: boolean; hero?: boolean; definitions?: Readonly<Record<string, BlockDescriptorStructure>> } = {}
 ): T {
   const installed = options.installed ?? true
   const definitions = options.definitions ?? FIXTURE_BLOCK_DEFS
   const fixtureTypes = Object.keys(definitions).filter(
-    (type) => type !== FIXTURE_OPENER_TYPE || options.opener
+    (type) => type !== FIXTURE_HERO_TYPE || options.hero
   )
   const fixtures = Object.fromEntries(fixtureTypes.map((type) => [type, definitions[type]!]))
   const occurrences = Object.values(fixtures).map((def) =>

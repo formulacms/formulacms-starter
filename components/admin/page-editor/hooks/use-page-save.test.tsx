@@ -1,7 +1,9 @@
+import { bannerType, formType } from "@/test-utils/screen-blocks"
 import { fixtureAsBlock, asFixtureCards, fixtureCardsType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
-  return withFixtureBlocks(await importOriginal())
+  const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
+  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
 })
 import { readFileSync } from "node:fs"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
@@ -248,6 +250,26 @@ test("Save normalizes a newly typed identifier before persistence", async () => 
     expect.objectContaining({ localized: expect.objectContaining({ slug: "a-propos" }) }),
     expect.any(Function)
   )
+  hook.unmount()
+})
+
+test("Save writes a Contact Form title that changed only from H2 to H4, and nothing when H4 stays", blockProfile([]), async () => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  const sample = createSampleBlock(formType)
+  const blocks = (level: number) => [{ ...sample, primary: { ...sample.primary, heading: JSON.stringify({
+    type: "doc", content: [{ type: "heading", attrs: { level }, content: [{ type: "text", text: "Ask about this service" }] }],
+  }) } }]
+  const hook = renderSaveHook({ initialDraft: makeDraft({ blocks: blocks(2) }) })
+  hook.rerender({ draft: makeDraft({ blocks: blocks(4) }) })
+  await waitFor(() => expect(hook.result.current.hasUnsaved).toBe(true))
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce()
+  expect(hook.saveSnapshotDraft.mock.calls[0]![0]).toMatchObject({ localized: { draft: { blocks: blocks(4) } } })
+  hook.rerender({ draft: makeDraft({ blocks: blocks(4) }) })
+  await act(async () => { await hook.result.current.save() })
+  expect(hook.saveSnapshotDraft).toHaveBeenCalledOnce()
+  expect(hook.result.current.hasUnsaved).toBe(false)
   hook.unmount()
 })
 
@@ -1184,7 +1206,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
   })
 
   it(
-    "captures the presentation revision with the draft before lock renewal", blockProfile(["hero"]),
+    "captures the presentation revision with the draft before lock renewal", blockProfile([]),
     async () => {
       const lock = deferred<boolean>()
       const saveSnapshotDraft = vi.fn<SaveSnapshotEditorDraft>(async () => ({
@@ -1197,7 +1219,7 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
         saveSnapshotDraft,
       })
       const block = {
-        ...createInstalledDefaultBlock("hero"),
+        ...createInstalledDefaultBlock(bannerType),
         presentationIdV1: "centered",
       }
       const submitted = makeDraft({ blocks: [block] })
@@ -2957,7 +2979,8 @@ describe("D2 actual-consumer adoption", () => {
             attrs: { level: 2 },
             content: [
               { type: "text", marks: [{ type: "bold" }], text: "Hello" },
-              { type: "text", text: " World" },
+              { type: "hardBreak" },
+              { type: "text", text: "World" },
             ],
           },
         ],
@@ -3013,7 +3036,7 @@ describe("D2 actual-consumer adoption", () => {
 
 test("D2 failed HTML adoption refuses Save before any durable write", blockProfile([]), () => {
   window.sessionStorage.clear()
-  const source = createSampleBlock("contact-form")
+  const source = createSampleBlock(formType)
   source.primary.heading = "<p><strong>Do not lose this</strong></p>"
   const before = JSON.stringify(source)
   const hook = renderSaveHook()
@@ -3043,7 +3066,7 @@ test.each(["lifecycle flush", "pending scope"] as const)(
     window.localStorage.clear()
     vi.useFakeTimers()
     const blocks = ["first", "second"].map((id) => ({
-      ...createSampleBlock("contact-form"),
+      ...createSampleBlock(formType),
       id,
     }))
     const reports = blocks.map((block) => ({

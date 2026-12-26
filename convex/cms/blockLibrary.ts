@@ -1,13 +1,13 @@
 import { ConvexError, v } from "convex/values"
-import { nextUpdatedAt } from "../lib/versions"
 import { customCtx, customQuery } from "convex-helpers/server/customFunctions"
 import { mutation, query, type QueryCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { requireOperationAccess } from "../lib/access/policy"
-import { recordPublicChange } from "../lib/language/freshness"
-import { REGISTERED_BLOCK_TYPES } from "../lib/blocks"
-import { blockAuthoringContractState } from "../lib/blocks/authoringState"
+import { readOwnerState } from "../lib/access/owner"
+import { pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
+import { ARCHIVED_BLOCK_TYPES, INSTALLED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES } from "../lib/blocks"
 import { requireBlockTypeRetirementPermission } from "../lib/blocks/permissions"
+import { BLOCK_DELETE_PROOF, verifyLocalAiAuditProof } from "../lib/localAiAuditProof"
 import { readPagePurgeMarker } from "../lib/publishing/pagePurge"
 import {
   readBlockOccurrenceCounter,
@@ -75,88 +75,11 @@ export const getBlockPresentationUsageSummary = occurrenceOwnerQuery({
 })
 
 /**
- * Block library authoring: archive curation and the block-usage report behind
- * retirement. The local developer CLI and excluded block-library tools call it;
+ * Block library authoring: the block-usage report behind retirement. The local
+ * developer CLI and excluded block-library tools call it;
  * `getArchivedBlockTypes` stays core in `./blocks` for the editor picker.
  * This module imports `./pages`; `./pages` never imports it.
  */
-
-export const setBlockArchived = mutation({
-  args: {
-    type: v.string(),
-    archived: v.boolean(),
-    /** Optional for retained UI callers; developer CLI binds both values. */
-    expectedState: v.optional(
-      v.object({ contracts: v.string(), archived: v.boolean() })
-    ),
-  },
-  returns: v.array(v.string()),
-  handler: async (ctx, { type, archived, expectedState }) => {
-    await requireOperationAccess(ctx)
-    const settings = await ctx.db.query("siteSettings").first()
-    if (!settings) {
-      throw new ConvexError("Site settings are not initialized yet.")
-    }
-    const registeredTypes = new Set<string>(REGISTERED_BLOCK_TYPES)
-    if (!registeredTypes.has(type)) {
-      throw new ConvexError(`Unknown Block Type "${type}".`)
-    }
-    if (
-      expectedState &&
-      (expectedState.contracts !== blockAuthoringContractState().contracts ||
-        expectedState.archived !==
-          (settings.archivedBlockTypes ?? []).includes(type))
-    )
-      throw new ConvexError("BLOCK_AUTHORING_STATE_CHANGED")
-    const set = new Set(
-      (settings.archivedBlockTypes ?? []).filter((storedType) =>
-        registeredTypes.has(storedType)
-      )
-    )
-    if (archived) set.add(type)
-    else set.delete(type)
-    const next = [...set].sort()
-    await ctx.db.patch("siteSettings", settings._id, {
-      archivedBlockTypes: next,
-      updatedAt: nextUpdatedAt(settings.updatedAt, Date.now()),
-    })
-    await recordPublicChange(ctx, { scopes: [] })
-    return next
-  },
-})
-
-/**
- * Remove the archive marker after local source deletion. This deliberately
- * does not validate against `REGISTERED_BLOCK_TYPES`: the successful filesystem step has
- * already removed the type from the generated registry, and a retry must still
- * be able to clean the stale curation value.
- */
-export const cleanupDeletedBlockTypeArchive = mutation({
-  args: { type: v.string() },
-  returns: v.array(v.string()),
-  handler: async (ctx, { type }) => {
-    await requireOperationAccess(ctx)
-    const settings = await ctx.db.query("siteSettings").first()
-    if (!settings) {
-      throw new ConvexError("Site settings are not initialized yet.")
-    }
-    const current = settings.archivedBlockTypes ?? []
-    const next = [
-      ...new Set(current.filter((storedType) => storedType !== type)),
-    ].sort()
-    if (
-      next.length !== current.length ||
-      next.some((storedType, index) => storedType !== current[index])
-    ) {
-      await ctx.db.patch("siteSettings", settings._id, {
-        archivedBlockTypes: next,
-        updatedAt: nextUpdatedAt(settings.updatedAt, Date.now()),
-      })
-      await recordPublicChange(ctx, { scopes: [] })
-    }
-    return next
-  },
-})
 
 // ─── Live block usage (LEGACY-REMOVE L5) ────────────────────────────────────
 //
@@ -168,7 +91,8 @@ export const cleanupDeletedBlockTypeArchive = mutation({
 //   - the current published version (`current_public` rows);
 //   - the draft base of a language with no current version (a withdrawn
 //     language: its base is the working copy);
-//   - unexpired AI job copies (typed `aiJobs` / `aiJobUnits` fields).
+//   - AI jobs that wait for review: their copies (typed `aiJobs` / `aiJobUnits`
+//     fields) and the sections that they still have to write.
 // Superseded publishes are stored as JSON text and never block a schema push, so
 // they do not count for Delete (ADR-0045 amendment, 2026-11-22). Pages in Trash
 // and pages queued for permanent delete still count until the purge removes them.
@@ -204,12 +128,13 @@ export const blockUseStatusValidator = v.union(
   v.literal("being_erased"),
   v.literal("language_off"),
   v.literal("ai_job_running"),
-  v.literal("ai_suggestion")
+  v.literal("ai_suggestion"),
+  v.literal("ai_section_open")
 )
 type BlockUseStatus = typeof blockUseStatusValidator.type
 
 type LiveUseKind =
-  "draft" | "published" | "withdrawn" | "ai_running" | "ai_copy"
+  "draft" | "published" | "withdrawn" | "ai_running" | "ai_copy" | "ai_open"
 type LiveUse = {
   pageId: Id<"pages">
   locale: string
@@ -232,6 +157,31 @@ function blocksOfType(value: unknown, type: string): number {
   ).length
 }
 
+/**
+ * Whether a job can still write its open sections, now or later. Only what can
+ * never come back says no: a page that is gone or has a purge request (its
+ * restore is refused), another owner after a recovery, an old output contract.
+ * An archived page, Trash and a language that is off can come back. A running
+ * job goes on without its owner. `expireJob` takes an expired job out of the scan.
+ */
+async function jobCanGoOn(
+  ctx: QueryCtx,
+  job: Doc<"aiJobs">
+): Promise<boolean> {
+  if (!pageJobOutputContractSupported(job)) return false
+  const state = await readOwnerState(ctx)
+  if (
+    job.state !== "running" &&
+    state.status === "ready" &&
+    state.owner.authId !== job.authId
+  )
+    return false
+  return (
+    (await ctx.db.get("pages", job.pageId)) !== null &&
+    (await readPagePurgeMarker(ctx, job.pageId)) === null
+  )
+}
+
 async function scanAiCopies(
   ctx: QueryCtx,
   type: string,
@@ -241,7 +191,10 @@ async function scanAiCopies(
   for (const state of AI_COPY_STATES) {
     const jobs = await ctx.db
       .query("aiJobs")
-      .withIndex("by_state", (q) => q.eq("state", state))
+      .withIndex("by_state_and_reviewedAt", (q) =>
+        // Accept and Dismiss clear the copies of a job, then set `reviewedAt`.
+        q.eq("state", state).eq("reviewedAt", undefined)
+      )
       .take(AI_JOB_SCAN_CAP + 1)
     if (jobs.length > AI_JOB_SCAN_CAP) complete = false
     for (const job of jobs.slice(0, AI_JOB_SCAN_CAP)) {
@@ -250,18 +203,24 @@ async function scanAiCopies(
         blocksOfType(job.suggestion, type) +
         blocksOfType(job.sourcePage?.draft, type) +
         blocksOfType(job.suggestion?.draft, type)
+      // No text of this type exists yet, so there is nothing to review.
+      let onlyOpen = false
       if (count === 0) {
         const units = await ctx.db
           .query("aiJobUnits")
           .withIndex("by_jobId_and_index", (q) => q.eq("jobId", job._id))
           .take(AI_UNIT_SCAN_CAP + 1)
         if (units.length > AI_UNIT_SCAN_CAP) complete = false
-        count = units
-          .slice(0, AI_UNIT_SCAN_CAP)
-          .filter(
-            (unit) =>
-              typeof unit.output === "object" && unit.output.type === type
-          ).length
+        let open = 0
+        for (const unit of units.slice(0, AI_UNIT_SCAN_CAP))
+          if (typeof unit.output === "object")
+            count += unit.output.type === type ? 1 : 0
+          else if (unit.kind === "write" && unit.blockType === type) open++
+        // Still to write: a stopped job can be resumed.
+        if (open && state !== "done" && (await jobCanGoOn(ctx, job))) {
+          onlyOpen = count === 0
+          count += open
+        }
       }
       if (count === 0) continue
       const stop = push({
@@ -270,7 +229,9 @@ async function scanAiCopies(
         kind:
           state === "running" || state === "canceling"
             ? "ai_running"
-            : "ai_copy",
+            : onlyOpen
+              ? "ai_open"
+              : "ai_copy",
         count,
       })
       if (stop) return complete
@@ -390,7 +351,7 @@ async function scanLiveBlockUsage(
       return { uses: [...uses.values()], complete }
   }
 
-  // 4. Unexpired AI job copies.
+  // 4. AI jobs that wait for review.
   const aiComplete = await scanAiCopies(ctx, type, (use) =>
     add(`ai|${uses.size}|${use.pageId}`, use)
   )
@@ -398,13 +359,18 @@ async function scanLiveBlockUsage(
   return { uses: [...uses.values()], complete }
 }
 
-async function assertRetirementAllowed(ctx: QueryCtx, type: string) {
+/** Returns its scan: it found no use and is complete, so it equals the full scan. */
+async function assertRetirementAllowed(
+  ctx: QueryCtx,
+  type: string
+): Promise<LiveScan> {
   await requireBlockTypeRetirementPermission(ctx, type)
   const scan = await scanLiveBlockUsage(ctx, type, { stopAtFirst: true })
   if (scan.uses.length > 0) {
     throw new ConvexError("BLOCK_TYPE_REFERENCED_BY_PUBLICATION")
   }
   if (!scan.complete) throw new ConvexError("BLOCK_USAGE_CHECK_INCOMPLETE")
+  return scan
 }
 
 export const assertBlockTypeRetirementAllowed = query({
@@ -413,6 +379,39 @@ export const assertBlockTypeRetirementAllowed = query({
   handler: async (ctx, { type }) => {
     await assertRetirementAllowed(ctx, type)
     return null
+  },
+})
+
+/**
+ * What a delete still has to know after its type check, which can outlive the
+ * owner's 60-second login. The Next server signed this right for this one delete
+ * when it checked the owner. A mutation that only reads: the right has an end,
+ * and a query must not read the clock.
+ */
+export const readBlockDeleteState = mutation({
+  args: {
+    type: v.string(),
+    authId: v.string(),
+    deleteId: v.string(),
+    auditProofExpiresAt: v.number(),
+    auditProofSignature: v.string(),
+  },
+  returns: v.object({ complete: v.boolean(), used: v.boolean(), installed: v.boolean() }),
+  handler: async (ctx, { auditProofExpiresAt, auditProofSignature, ...right }) => {
+    const valid = await verifyLocalAiAuditProof(
+      { proof: BLOCK_DELETE_PROOF, ...right },
+      { auditProofExpiresAt, auditProofSignature }
+    )
+    const state = valid ? await readOwnerState(ctx) : null
+    // One refusal for every reason: it never says which condition failed.
+    if (state?.status !== "ready" || state.owner.authId !== right.authId)
+      throw new ConvexError("BLOCK_DELETE_RIGHT_REFUSED")
+    const scan = await scanLiveBlockUsage(ctx, right.type, { stopAtFirst: true })
+    return {
+      complete: scan.complete,
+      used: scan.uses.length > 0,
+      installed: (INSTALLED_BLOCK_TYPES as readonly string[]).includes(right.type),
+    }
   },
 })
 
@@ -478,6 +477,7 @@ async function statusOf(
 ): Promise<BlockUseStatus> {
   if (use.kind === "ai_running") return "ai_job_running"
   if (use.kind === "ai_copy") return "ai_suggestion"
+  if (use.kind === "ai_open") return "ai_section_open"
   if (context.marker) return "being_erased"
   if (!context.page || context.lifecycle === "trashed") return "in_trash"
   if (context.lifecycle === "archived") return "archived"
@@ -608,10 +608,12 @@ export const getBlockUsageSummary = query({
   handler: async (ctx, { type, forRetirement }): Promise<BlockUsageSummary> => {
     // Block-usage report is an owner-only settings surface.
     await requireOperationAccess(ctx)
-    if (forRetirement) await assertRetirementAllowed(ctx, type)
+    const retirementScan = forRetirement
+      ? await assertRetirementAllowed(ctx, type)
+      : undefined
     const [firstUse, scan, settings, history] = await Promise.all([
       ctx.db.query("blockTypeFirstUses").withIndex("by_type", (q) => q.eq("type", type)).unique(),
-      scanLiveBlockUsage(ctx, type, { stopAtFirst: false }),
+      retirementScan ?? scanLiveBlockUsage(ctx, type, { stopAtFirst: false }),
       ctx.db.query("siteSettings").first(),
       ctx.db
         .query("pagePublicationBlockReferences")
@@ -642,7 +644,10 @@ export const getBlockUsageSummary = query({
         (context.marker !== null ||
           !context.page ||
           context.lifecycle === "trashed") &&
-        pageUses.some(({ kind }) => kind !== "ai_running" && kind !== "ai_copy")
+        pageUses.some(
+          ({ kind }) =>
+            kind !== "ai_running" && kind !== "ai_copy" && kind !== "ai_open"
+        )
       if (deleted) deletedPageCount++
       if (pages.length >= BLOCK_USAGE_DETAIL_LIMIT) continue
       const rows = await Promise.all(
@@ -663,7 +668,7 @@ export const getBlockUsageSummary = query({
       })
     }
     return {
-      archived: (settings?.archivedBlockTypes ?? []).includes(type),
+      archived: ARCHIVED_BLOCK_TYPES.includes(type),
       complete: scan.complete,
       hasHistory: history !== null || firstUse !== null,
       pageCount: byPage.size,

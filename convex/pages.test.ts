@@ -3,12 +3,15 @@ import { mergeLocale, projectLocale, withAuthoredAlt } from "@/lib/admin/menu/lo
 import type { NavItem } from "./lib/menu"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 /// <reference types="vite/client" />
-import { blockProfile } from "@/test-utils/block-profile"
+import {
+  FIXTURE_HERO_TYPE, FIXTURE_PROSE_TYPE, asFixtureHero, asFixtureOffer, asFixtureProse, fixtureAsBlock,
+  fixtureHeroType, fixtureOfferType, fixtureProseType, type FixtureOfferBlock,
+} from "@/test-utils/fixture-blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { expect, test, describe, vi } from "vitest"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
-import type { Block, HeroBlock } from "./lib/blocks"
+import type { Block } from "./lib/blocks"
 import { CONTENT_TYPES } from "./lib/contentTypes"
 import schema from "./schema"
 
@@ -24,6 +27,11 @@ const canonicalBody = (text: string) =>
       },
     ],
   })
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 
@@ -167,7 +175,7 @@ async function insertPilotFixturePages(
 }
 
 describe("pages — bounded pilot envelope", () => {
-  test("signals the 80% capacity warning before the 499-page maximum", blockProfile([]), async () => {
+  test("signals the 80% capacity warning before the 499-page maximum", async () => {
     const t = pageTest()
     await insertPilotFixturePages(t, {
       start: 0,
@@ -202,7 +210,7 @@ describe("pages — bounded pilot envelope", () => {
     })
   })
 
-  test("reports the exact 500-row sentinel without exposing catalog counts", blockProfile([]), async () => {
+  test("reports the exact 500-row sentinel without exposing catalog counts", async () => {
     const t = pageTest()
     await insertPilotFixturePages(t, {
       start: 0,
@@ -236,7 +244,7 @@ describe("pages — bounded pilot envelope", () => {
     })
   })
 
-  test("ordinary creation cannot make a bounded read reach 500 rows", blockProfile([]), async () => {
+  test("ordinary creation cannot make a bounded read reach 500 rows", async () => {
     const t = pageTest()
     const asUser = t.withIdentity(TEST_USER)
     // The Home page the installation creates is the 498th row.
@@ -277,7 +285,7 @@ describe("pages — bounded pilot envelope", () => {
 })
 
 describe("pages — public read boundaries", () => {
-  test("public page projection is exact, locale-strict, and excludes private system fields", blockProfile([]), async () => {
+  test("public page projection is exact, locale-strict, and excludes private system fields", async () => {
     const t = pageTest()
     const asUser = t.withIdentity(TEST_USER)
     await asUser.mutation(api.cms.settings.bootstrapInstallation, {
@@ -367,7 +375,7 @@ describe("pages — public read boundaries", () => {
 })
 
 describe("pages — relation cards", () => {
-  test("projects published pages and hides drafts unless preview is enabled", blockProfile(["hero"]), async () => {
+  test("projects published pages and hides drafts unless preview is enabled", async () => {
     const { t, owner, languageVersion } = await bootstrappedSite()
 
     const publishedId = await owner.mutation(api.cms.pages.create, {
@@ -379,7 +387,7 @@ describe("pages — relation cards", () => {
       content: {
         en: {
           title: "Published Post",
-          blocks: [createSampleBlock("hero")],
+          blocks: [createSampleBlock(fixtureHeroType)],
         },
       },
     })
@@ -425,7 +433,7 @@ describe("pages — relation cards", () => {
     })
   })
 
-  test("recent public relation cards are bounded, newest-first, and locale-strict", blockProfile([]), async () => {
+  test("recent public relation cards are bounded, newest-first, and locale-strict", async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(1_000_000)
@@ -441,7 +449,7 @@ describe("pages — relation cards", () => {
           pageType: "page",
           status: "draft",
           title: page.en,
-          content: { en: { title: page.en, blocks: [createSampleBlock("rich-text")] } },
+          content: { en: { title: page.en, blocks: [createSampleBlock(fixtureProseType)] } },
         })
         if (page.fr)
           await owner.mutation(api.cms.publication.saveLocaleDraft, {
@@ -453,7 +461,7 @@ describe("pages — relation cards", () => {
             draft: {
               pageType: "page",
               localized: { title: page.fr },
-              blocks: [createSampleBlock("rich-text")],
+              blocks: [createSampleBlock(fixtureProseType)],
             },
           })
         clock += 1000
@@ -486,7 +494,7 @@ describe("pages — relation cards", () => {
 })
 
 describe("pages — localized ancestry", () => {
-  test("changing a parent's FR slug moves only its French descendants through the scheduled worker", blockProfile([]), async () => {
+  test("changing a parent's FR slug moves only its French descendants through the scheduled worker", async () => {
     vi.useFakeTimers()
     const { t, owner, languageVersion } = await bootstrappedSite("en", "fr")
 
@@ -564,32 +572,16 @@ describe("pages — localized ancestry", () => {
 })
 
 describe("pages — pre-publish checklist", () => {
-  // The copy fills the Hero's required description; "" leaves it empty.
-  const heroBlock = (copy: string, enabled = true): Block => ({
-    id: "hero-1",
-    type: "hero",
-    enabled,
+  // The copy fills the section's required text; "" leaves it empty.
+  const offer = (copy: string, alt = "A picture"): FixtureOfferBlock => ({
+    ...asFixtureOffer(createSampleBlock(fixtureOfferType)),
+    id: "offer-1",
     primary: {
-      eyebrow: "Launch",
-      eyebrowLinkLabel: "Learn more",
-      eyebrowLink: { type: "external", url: "https://owner.test/about" },
-      description: canonicalBody(copy),
-      image: { url: "https://example.com/image.jpg", width: 1200, height: 800, alt: "Hero" },
+      text: canonicalBody(copy),
+      linkLabel: "Learn more",
+      link: { type: "external", url: "https://owner.test/about" },
+      image: { url: "https://example.com/image.jpg", width: 1200, height: 800, alt },
     },
-    items: createSampleBlock("hero").items,
-  })
-  const hero = (alt: string): HeroBlock => ({
-    id: "hero-1",
-    type: "hero",
-    enabled: true,
-    primary: {
-      eyebrow: "Launch",
-      eyebrowLinkLabel: "About us",
-      eyebrowLink: { type: "external", url: "https://example.test/about" },
-      description: canonicalBody("Copy"),
-      image: { url: "https://example.com/image.jpg", alt },
-    },
-    items: createSampleBlock("hero").items,
   })
   async function checklistFor(
     pageType: "page",
@@ -608,29 +600,28 @@ describe("pages — pre-publish checklist", () => {
   }
   const codes = (items: { code: string }[]) => items.map((item) => item.code)
 
-  test.each(["", undefined])("2026-12-06: every content field is required at Publish, including stored-optional eyebrow %s", blockProfile(["hero"]), async (eyebrow) => {
-    const block = hero("Image")
+  test.each(["", undefined])("2026-12-06: every content field is required at Publish, including stored-optional eyebrow %s", async (eyebrow) => {
+    const block = asFixtureHero(createSampleBlock(fixtureHeroType))
     block.primary.eyebrow = eyebrow
     block.primary.description = canonicalBody("")
     block.primary.image = { url: "/block-placeholders/placeholder.png" }
-    const checklist = await checklistFor("page", "Incomplete", [block])
+    const checklist = await checklistFor("page", "Incomplete", [fixtureAsBlock(block)])
     // 2026-12-06: storage optionality does not waive required editorial content.
     const blockers = checklist.blockers.filter((item) => item.code === "missing_required_block_field")
     expect(blockers.map((item) => item.params)).toEqual([
-      { blockType: "hero", blockId: block.id, fieldName: "eyebrow" },
-      { blockType: "hero", blockId: block.id, fieldName: "description" },
+      { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "eyebrow" },
+      { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "description" },
     ])
     expect(checklist.warnings.filter((item) => item.code === "placeholder_image").map((item) => item.params)).toEqual([
-      { blockType: "hero", blockId: block.id, fieldName: "image", variant: "image" },
+      { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "image", variant: "image" },
     ])
     expect(blockers.some((item) => item.params?.fieldName === "eyebrow")).toBe(true)
   })
 
-  // Each case: the blocks a page carries, the profile they need, and the
+  // Each case: the blocks a page carries and the
   // codes the checklist must report.
   const pageCases: {
     name: string
-    types: string[]
     title: string
     blocks: () => Block[]
     blockers?: string[]
@@ -641,7 +632,6 @@ describe("pages — pre-publish checklist", () => {
   }[] = [
     {
       name: "a title with no content sections only warns about content and search metadata",
-      types: [],
       title: "Title only",
       blocks: (): Block[] => [],
       blockers: [],
@@ -652,30 +642,27 @@ describe("pages — pre-publish checklist", () => {
     },
     {
       name: "a content section removes the missing-content warning",
-      types: ["hero"],
       title: "With content",
-      blocks: (): Block[] => [heroBlock("With content")],
+      blocks: (): Block[] => [fixtureAsBlock(offer("With content"))],
       blockers: [],
       warningsExclude: ["missing_default_locale_content"],
     },
     {
       name: "an enabled block with a missing required field blocks",
-      types: ["hero"],
       title: "Incomplete block",
-      blocks: (): Block[] => [heroBlock("")],
+      blocks: (): Block[] => [fixtureAsBlock(offer(""))],
       blockersInclude: ["missing_required_block_field"],
     },
     {
       name: "a real block image without alt text warns",
-      types: ["hero"],
       title: "Image page",
-      blocks: (): Block[] => [hero("")],
+      blocks: (): Block[] => [fixtureAsBlock(offer("Copy", ""))],
       blockers: [],
       warningsInclude: ["missing_image_alt_text"],
     },
   ]
   for (const c of pageCases) {
-    test(`page: ${c.name}`, blockProfile(c.types), async () => {
+    test(`page: ${c.name}`, async () => {
       const checklist = await checklistFor("page", c.title, c.blocks())
       if (c.blockers) expect(codes(checklist.blockers)).toEqual(c.blockers)
       if (c.blockersInclude)
@@ -692,7 +679,7 @@ describe("pages — pre-publish checklist", () => {
     })
   }
 
-  test("a block link to a page that is not published blocks", blockProfile(["hero"]), async () => {
+  test("a block link to a page that is not published blocks", async () => {
     const { owner } = await bootstrappedSite()
     const targetId = await owner.mutation(api.cms.pages.create, {
       pageType: "page",
@@ -701,8 +688,7 @@ describe("pages — pre-publish checklist", () => {
       title: "Draft target",
       content: { en: { title: "Draft target", blocks: [] } },
     })
-    const block = heroBlock("Linked page")
-    if (block.type !== "hero") throw new Error("Expected Hero")
+    const block = offer("Linked page")
     block.items = [
       {
         label: "Read more",
@@ -716,7 +702,7 @@ describe("pages — pre-publish checklist", () => {
       status: "draft",
       slug: "linked-page",
       title: "Linked page",
-      content: { en: { title: "Linked page", blocks: [block] } },
+      content: { en: { title: "Linked page", blocks: [fixtureAsBlock(block)] } },
     })
     const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, {
       pageId,
@@ -725,7 +711,7 @@ describe("pages — pre-publish checklist", () => {
     expect(codes(checklist.blockers)).toContain("archived_relation_target")
   })
 
-  test("a language with no draft yet has no checklist", blockProfile([]), async () => {
+  test("a language with no draft yet has no checklist", async () => {
     const { owner } = await bootstrappedSite("en", "fr")
     const pageId = await owner.mutation(api.cms.pages.create, {
       pageType: "page",
@@ -742,7 +728,7 @@ describe("pages — pre-publish checklist", () => {
     ).rejects.toThrow("PAGE_LOCALE_DRAFT_REQUIRED")
   })
 
-  test("checks the unpublished working draft of a published page", blockProfile(["hero"]), async () => {
+  test("checks the unpublished working draft of a published page", async () => {
     const { t, owner } = await bootstrappedSite()
     const pageId = await owner.mutation(api.cms.pages.create, {
       pageType: "page",
@@ -750,7 +736,7 @@ describe("pages — pre-publish checklist", () => {
       slug: "published-title",
       title: "Published title",
       content: {
-        en: { title: "Published title", blocks: [heroBlock("Published title")] },
+        en: { title: "Published title", blocks: [fixtureAsBlock(offer("Published title"))] },
       },
     })
     await publishNow(t, owner, pageId, "en")
@@ -775,7 +761,7 @@ describe("pages — pre-publish checklist", () => {
     const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, {
       pageId,
     })
-    expect(codes(checklist.blockers)).toContain("missing_heading")
+    expect(codes(checklist.blockers)).toContain("missing_default_locale_title")
     // The public page is still the published title until Publish runs.
     const { languageVersion } = await t.query(api.cms.settings.getSiteConfig, {})
     await expect(
@@ -806,7 +792,7 @@ describe("pages — pre-publish checklist", () => {
 })
 
 describe("pages — owner presence and locks", () => {
-  test("heartbeat refreshes one row per user", blockProfile([]), async () => {
+  test("heartbeat refreshes one row per user", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -827,7 +813,7 @@ describe("pages — owner presence and locks", () => {
     expect(editors[0].email).toBeUndefined()
   })
 
-  test("active editors expire quickly by heartbeat age", blockProfile([]), async () => {
+  test("active editors expire quickly by heartbeat age", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -855,7 +841,7 @@ describe("pages — owner presence and locks", () => {
     ["lock", api.cms.pages.releasePageEditorLock],
   ] as const)(
     "signed-out %s cleanup is a no-op; authenticated cleanup stays owner-scoped",
-    blockProfile([]),
+   
     async (_kind, cleanup) => {
       const t = pageTest()
       const owner = t.withIdentity(TEST_USER)
@@ -915,7 +901,7 @@ describe("pages — owner presence and locks", () => {
     }
   )
 
-  test("leaving the editor removes the user's presence", blockProfile([]), async () => {
+  test("leaving the editor removes the user's presence", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -937,7 +923,7 @@ describe("pages — owner presence and locks", () => {
   // document to permission-check, and `pages` rows carry every block body for
   // every locale — so merging halves the database I/O of an open editor tab,
   // which is the tightest Convex free-plan limit.
-  test("one heartbeat establishes both presence and the lock", blockProfile([]), async () => {
+  test("one heartbeat establishes both presence and the lock", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -964,7 +950,7 @@ describe("pages — owner presence and locks", () => {
     ).resolves.toMatchObject({ status: "locked", isMine: true })
   })
 
-  test("soft lock can be acquired and refreshed by the owner", blockProfile([]), async () => {
+  test("soft lock can be acquired and refreshed by the owner", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -996,7 +982,7 @@ describe("pages — owner presence and locks", () => {
     expect(lock.lock?.email).toBeUndefined()
   })
 
-  test("soft lock expires by last active time", blockProfile([]), async () => {
+  test("soft lock expires by last active time", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -1019,7 +1005,7 @@ describe("pages — owner presence and locks", () => {
     ).toEqual({ status: "available", lock: null, isMine: false })
   })
 
-  test("releasing a soft lock clears only the owner lock", blockProfile([]), async () => {
+  test("releasing a soft lock clears only the owner lock", async () => {
     const t = pageTest()
     const asOwner = t.withIdentity(TEST_USER)
 
@@ -1037,27 +1023,19 @@ describe("pages — owner presence and locks", () => {
   })
 })
 
-function legacyIdentityHeroBlock(id: string, title: string): Block {
-  return {
+function identityBlock(id: string, title: string): Block {
+  return fixtureAsBlock({
     id,
-    type: "hero",
+    type: FIXTURE_HERO_TYPE,
     enabled: true,
     primary: {
+      heading: "",
       eyebrow: title,
-      eyebrowLink: { type: "none" },
       description: canonicalBody("Copy"),
       image: { url: "https://example.com/image.jpg", width: 1200, height: 800, alt: "Hero" },
     },
     items: [],
-  }
-}
-
-function identityHeroBlock(id: string, title: string): Block {
-  const raw = legacyIdentityHeroBlock(id, title)
-  return {
-    ...raw,
-    primary: { ...raw.primary, description: canonicalBody("Copy") },
-  } as Block
+  })
 }
 
 const INVALID_BLOCK_IDENTITY_ERROR =
@@ -1093,9 +1071,9 @@ describe("pages — sibling Block identity", () => {
       },
     })
 
-  test("allows the same Block ID in independent locale lists", blockProfile(["hero"]), async () => {
+  test("allows the same Block ID in independent locale lists", async () => {
     const site = await bootstrappedSite("en", "fr")
-    const localizedBlock = identityHeroBlock("locale-local", "Localized")
+    const localizedBlock = identityBlock("locale-local", "Localized")
     const pageId = await draftPage(site)
     await saveEnglish(site, pageId, [localizedBlock])
 
@@ -1115,9 +1093,9 @@ describe("pages — sibling Block identity", () => {
     ).resolves.toBeDefined()
   })
 
-  test("rejects duplicate sibling Block IDs on create and on save", blockProfile(["hero"]), async () => {
+  test("rejects duplicate sibling Block IDs on create and on save", async () => {
     const site = await bootstrappedSite()
-    const duplicateBlock = identityHeroBlock("duplicate-block", "Duplicate")
+    const duplicateBlock = identityBlock("duplicate-block", "Duplicate")
 
     await expect(
       site.owner.mutation(api.cms.pages.create, {
@@ -1139,12 +1117,12 @@ describe("pages — sibling Block identity", () => {
     ).rejects.toThrow(INVALID_BLOCK_IDENTITY_ERROR)
   })
 
-  test("rejects empty sibling Block IDs on the live editor save path", blockProfile(["hero"]), async () => {
+  test("rejects empty sibling Block IDs on the live editor save path", async () => {
     const site = await bootstrappedSite()
     const pageId = await draftPage(site)
 
     await expect(
-      saveEnglish(site, pageId, [identityHeroBlock("   ", "Editor identity")])
+      saveEnglish(site, pageId, [identityBlock("   ", "Editor identity")])
     ).rejects.toThrow(INVALID_BLOCK_IDENTITY_ERROR)
   })
 })
@@ -1171,7 +1149,7 @@ describe("pages — descriptor-shaped save (C8)", () => {
     })
   }
 
-  test("a shared field the page type does not have is refused", blockProfile([]), async () => {
+  test("a shared field the page type does not have is refused", async () => {
     const site = await bootstrappedSite()
     const pageId = await site.owner.mutation(api.cms.pages.create, {
       pageType: "page",
@@ -1196,7 +1174,7 @@ describe("pages — descriptor-shaped save (C8)", () => {
  * field absent restore safely.
  */
 
-test.each([0, -1, 13, 1.5])("snapshot recent cards reject invalid limit %s before index reads", blockProfile([]), async (limit) => {
+test.each([0, -1, 13, 1.5])("snapshot recent cards reject invalid limit %s before index reads", async (limit) => {
   const t = pageTest()
   await t.run(async (ctx) => {
     const authority = await ctx.db.query("pagePublicationCutover").unique()
@@ -1207,7 +1185,7 @@ test.each([0, -1, 13, 1.5])("snapshot recent cards reject invalid limit %s befor
   })).rejects.toThrow("integer from 1 to 12")
 })
 
-test("a menu link to the home page renders / and /fr", blockProfile([]), async () => {
+test("a menu link to the home page renders / and /fr", async () => {
   const { t, owner, languageVersion } = await bootstrappedSite("en", "fr")
   const config = await owner.query(api.cms.settings.getSiteConfig, {})
   const homeId = config.homePageId!
@@ -1272,7 +1250,7 @@ test("a menu link to the home page renders / and /fr", blockProfile([]), async (
   }
 })
 
-test("a French-default site menu links home to / and English home to /en", blockProfile([]), async () => {
+test("a French-default site menu links home to / and English home to /en", async () => {
   const { t, owner, languageVersion } = await bootstrappedSite("fr", "en")
   const config = await owner.query(api.cms.settings.getSiteConfig, {})
   const homeId = config.homePageId!
@@ -2300,9 +2278,9 @@ describe("B108 — Markdown body is created with its page", () => {
   const text = (value: string) => ({ type: "text", text: value })
   const paragraph = (...content: unknown[]) => ({ type: "paragraph", content })
   const document = (...content: unknown[]) => JSON.stringify({ type: "doc", content })
-  const imported = (body: string, id = "imported-body"): Block => ({
+  const imported = (body: string, id = "imported-body"): Block => fixtureAsBlock({
     // 2026-12-06: publish fixtures need the required heading as well as body.
-    id, type: "rich-text", enabled: true, primary: { heading: createSampleBlock("rich-text").primary.heading, body },
+    id, type: FIXTURE_PROSE_TYPE, enabled: true, primary: { heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading, body },
   })
   // These are normalized PM-JSON values entering pages.create, not tests of
   // marked/TipTap parsing or Word/Google Docs internals (unchanged by B108).
@@ -2373,7 +2351,7 @@ describe("B108 — Markdown body is created with its page", () => {
     }))
   }
 
-  test.each(shapes)("fresh editor read preserves $name byte for byte and every token in order", blockProfile(["rich-text"]), async ({ body, words }) => {
+  test.each(shapes)("fresh editor read preserves $name byte for byte and every token in order", async ({ body, words }) => {
     const { owner } = await bootstrappedSite()
     const block = imported(body)
     const id = await owner.mutation(api.cms.pages.create, {
@@ -2384,16 +2362,16 @@ describe("B108 — Markdown body is created with its page", () => {
     expect(saved).toMatchObject({ page: { status: "draft", content: { en: { blocks: [block] } } } })
     const savedBody = (saved!.page.content!.en as { blocks: Block[] }).blocks[0]
     expect(savedBody).toEqual(block)
-    if (savedBody.type !== "rich-text") throw new Error("Wrong body fixture")
-    expect(savedBody.primary.body).toBe(body)
-    expect(bodyTokens(savedBody.primary.body)).toEqual(tokens(words))
+    const stored = asFixtureProse(savedBody).primary.body
+    expect(stored).toBe(body)
+    expect(bodyTokens(stored)).toEqual(tokens(words))
   })
 
   test.each([
     { name: "malformed rich-text JSON", block: imported("not JSON"), error: /Invalid rich-text content/ },
     { name: "unsupported rich-text node", block: imported(document({ type: "unsupported", content: [text("Do not drop me")] })), error: /Invalid rich-text content/ },
     { name: "missing block ID", block: imported(canonicalBody("Body"), ""), error: /non-empty ID/ },
-  ])("$name is refused without any creation rows or changes to existing data", blockProfile(["rich-text"]), async ({ block, error }) => {
+  ])("$name is refused without any creation rows or changes to existing data", async ({ block, error }) => {
     const { t, owner } = await bootstrappedSite()
     const before = await creationRows(t)
     await expect(owner.mutation(api.cms.pages.create, {
@@ -2407,7 +2385,7 @@ describe("B108 — Markdown body is created with its page", () => {
   test.each([
     { name: "omitted", blocks: undefined },
     { name: "empty", blocks: [] as Block[] },
-  ])("$name block arrays still create an empty saved draft", blockProfile([]), async ({ blocks }) => {
+  ])("$name block arrays still create an empty saved draft", async ({ blocks }) => {
     const { owner } = await bootstrappedSite()
     const id = await owner.mutation(api.cms.pages.create, {
       pageType: "page", status: "draft", title: "Empty",
@@ -2416,7 +2394,7 @@ describe("B108 — Markdown body is created with its page", () => {
     expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks: [] } } } })
   })
 
-  test("import leaves an existing legacy ID-less row untouched", blockProfile(["rich-text"]), async () => {
+  test("import leaves an existing legacy ID-less row untouched", async () => {
     const { t, owner } = await bootstrappedSite()
     const legacyId = await t.run((ctx) => ctx.db.insert("pages", {
       pageType: "page", status: "draft", slug: "legacy-import", createdAt: 1, updatedAt: 1,
@@ -2432,7 +2410,7 @@ describe("B108 — Markdown body is created with its page", () => {
     expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks: [block] } } } })
   })
 
-  test("same words with different marks, link targets, attributes and edge paragraphs stay distinct", blockProfile(["rich-text"]), async () => {
+  test("same words with different marks, link targets, attributes and edge paragraphs stay distinct", async () => {
     const { owner } = await bootstrappedSite()
     const bodies = [
       document(paragraph(), paragraph({ ...text("Read this"), marks: [{ type: "link", attrs: { href: "https://example.com/first" } }] }), paragraph()),
@@ -2450,7 +2428,7 @@ describe("B108 — Markdown body is created with its page", () => {
     }
   })
 
-  test("load-save-load preserves block IDs, order, an empty body and structured-looking text", blockProfile(["rich-text"]), async () => {
+  test("load-save-load preserves block IDs, order, an empty body and structured-looking text", async () => {
     const { owner } = await bootstrappedSite()
     const blocks = [imported(shapes[7].body, "first"), imported(canonicalBody(""), "empty"), imported(shapes[1].body, "last")]
     const id = await owner.mutation(api.cms.pages.create, {
@@ -2466,7 +2444,7 @@ describe("B108 — Markdown body is created with its page", () => {
     expect(await owner.query(api.cms.pages.getForEdit, { id })).toMatchObject({ page: { content: { en: { blocks } } } })
   })
 
-  test.each(["en", "fr"])("only the creation language %s is stored and existing published content stays unchanged", blockProfile(["rich-text"]), async (locale) => {
+  test.each(["en", "fr"])("only the creation language %s is stored and existing published content stays unchanged", async (locale) => {
     const { t, owner } = await bootstrappedSite("en", "fr")
     const previous = await owner.mutation(api.cms.pages.create, {
       pageType: "page", status: "draft", title: "Existing",
@@ -2494,16 +2472,16 @@ describe("B108 — Markdown body is created with its page", () => {
 // Owner 2026-11-28: Save stays open for incomplete drafts; Publish is the gate.
 test.each(["en", "fr"].flatMap(locale => [false, true].map(editor => ({ locale, editor }))))(
   "incomplete draft saves and reloads without losing content ($locale, editor=$editor)",
-  blockProfile(["hero"]), async ({ locale, editor }) => {
+  async ({ locale, editor }) => {
     vi.useFakeTimers()
     try {
       const { t, owner } = await bootstrappedSite(locale)
-      const block = createSampleBlock("hero")
+      const block = createSampleBlock(fixtureHeroType)
       const pageId = await owner.mutation(api.cms.pages.create, {
         pageType: "page", status: "draft", slug: "incomplete", title: "Draft",
         content: { [locale]: { title: "Draft", blocks: [block] } },
       })
-      block.primary.description = canonicalBody("")
+      asFixtureHero(block).primary.description = canonicalBody("")
       const draft = { pageType: "page" as const, localized: { title: "Keep my title" }, blocks: [block] }
       if (editor) await owner.mutation(api.cms.publication.saveEditorDraft, {
         pageId, expectedLifecycleGeneration: 1,
@@ -2517,7 +2495,7 @@ test.each(["en", "fr"].flatMap(locale => [false, true].map(editor => ({ locale, 
       expect(saved).toMatchObject({ generation: 2, content: { title: "Keep my title", blocks: [block] } })
       const reloaded = await owner.query(api.cms.pages.getForEdit, { id: pageId })
       expect(reloaded?.page.content?.[locale]).toMatchObject({ title: "Keep my title", blocks: [block] })
-      expect(await owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: "hero" })).toMatchObject({ hasHistory: true })
+      expect(await owner.query(api.cms.blockLibrary.getBlockUsageSummary, { type: FIXTURE_HERO_TYPE })).toMatchObject({ hasHistory: true })
       await expect(publishNow(t, owner, pageId, locale)).rejects.toThrow("PAGE_PUBLISH_BLOCKED")
       await t.finishAllScheduledFunctions(vi.runAllTimers)
     } finally { vi.useRealTimers() }

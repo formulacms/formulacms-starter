@@ -1,3 +1,8 @@
+import { articleType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
+vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 const titleDoc = (text: string, level = 2) =>
   JSON.stringify({
     type: "doc",
@@ -111,11 +116,10 @@ async function setup() {
     defaultLocale: "en",
     languageVersion: 3,
     title: "Preview",
-    heading: titleDoc("Page Heading"),
     blocks: [
       {
-        id: "hero",
-        type: "rich-text",
+        id: "block",
+        type: articleType,
         enabled: true,
         primary: {
 
@@ -262,15 +266,14 @@ async function setup() {
   }
 }
 
-it("renders the block title below the page Heading", blockProfile(["contact-form"]), async () => {
+it("prints no H1 of its own; the block title keeps its level", blockProfile([]), async () => {
   const frame = await setup()
   expect(titleField(frame.view.container)?.closest("h2")).not.toBeNull()
-  expect(frame.view.container.querySelectorAll("h1")).toHaveLength(1)
-  expect(frame.view.container.querySelector("h1")).toHaveTextContent("Page Heading")
+  expect(frame.view.container.querySelectorAll("h1")).toHaveLength(0)
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile(["contact-form"]),
+  "NEW R1 actual runtime drops late %s snapshots after Escape without restoring write authority", blockProfile([]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -296,7 +299,7 @@ it.each(["child", "parent"] as const)(
   }
 )
 
-it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile(["contact-form"]), async () => {
+it("NEW R1 acknowledgment rejects the earliest queued echo before any own input was applied", blockProfile([]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -312,7 +315,7 @@ it("NEW R1 acknowledgment rejects the earliest queued echo before any own input 
 })
 
 it.each(["child", "parent"] as const)(
-  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile(["contact-form"]),
+  "NEW R1 preserves authoritative external and unrelated changes against late %s snapshots", blockProfile([]),
   async (channel) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -356,7 +359,7 @@ it.each(["child", "parent"] as const)(
 )
 
 it.each(["epoch", "disabled", "removed"] as const)(
-  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile(["contact-form"]),
+  "NEW R1 late snapshots cannot undo an authoritative %s invalidation", blockProfile([]),
   async (kind) => {
     const frame = await setup()
     const { host, editor } = await frame.begin()
@@ -387,7 +390,7 @@ it.each(["epoch", "disabled", "removed"] as const)(
   }
 )
 
-it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile(["contact-form"]), async () => {
+it("NEW R1 same-draft context inputs advance transport ordering without rolling back content", blockProfile([]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -417,7 +420,7 @@ it("NEW R1 same-draft context inputs advance transport ordering without rolling 
   expect(frame.conflict).not.toHaveBeenCalled()
 })
 
-it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile(["contact-form"]), async () => {
+it("NEW R1 authorized new generation admits lower ordering while old-generation inputs stay refused", blockProfile([]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -471,7 +474,7 @@ it("NEW R1 authorized new generation admits lower ordering while old-generation 
   expect(titleField(fresh.container)?.textContent).toBe("New generation")
 })
 
-it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile(["contact-form"]), async () => {
+it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered input", blockProfile([]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   act(() => editor.commands.insertContent("a"))
@@ -506,7 +509,7 @@ it("NEW R1 same-bridge reconnect cannot reset watermarks or downgrade ordered in
   expect(callbacks.commit).not.toHaveBeenCalled()
 })
 
-it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile(["contact-form"]), async () => {
+it("NEW R1 a new authoritative historical array remains an external conflict while active", blockProfile([]), async () => {
   const frame = await setup()
   const { host, editor } = await frame.begin()
   for (const char of ["a", "b", "c"]) {
@@ -537,7 +540,7 @@ const withTitle = (frame: Awaited<ReturnType<typeof setup>>, text: string) =>
     primary: { ...block.primary, heading: titleDoc(text) },
   })) as Block[]
 
-it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile(["contact-form"]), async () => {
+it("an open, unedited preview title session yields to a same-field form edit without a conflict", blockProfile([]), async () => {
   const frame = await setup()
   await frame.echo(frame.external({ blocks: withTitle(frame, W64) }))
   await frame.deliver(-1)

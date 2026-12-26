@@ -9,6 +9,8 @@ import { toast } from "@/lib/toast"
 import { Check, X } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import { Button } from "@/components/ui/button"
+import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
+import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import type { Locale } from "@/lib/i18n/config"
 import type { PageJob } from "../ai-writing/page-jobs"
 import type { AdminAiTranslationHostInput } from "../contributions/ai-translation"
@@ -43,12 +45,14 @@ const isCode = (error: unknown, code: string) =>
  * page into the target language's draft; nothing is published.
  */
 export function TranslationReview({
+  pageType,
   job,
   dismiss,
   hasUnsavedTarget,
   ensureSaved,
   beginSavedLanguage,
 }: {
+  pageType: ContentType
   job: PageJob
   dismiss: () => Promise<void>
   hasUnsavedTarget: (locale: Locale) => boolean
@@ -76,7 +80,7 @@ export function TranslationReview({
   const targetName = languageName(target)
   const sourceName = languageName(source)
   const knownLabels: Record<string, string> = {
-    Title: t("title"),
+    Title: t(pageNameKind(contentTypeDefs[pageType]) === "name" ? "name" : "title"),
     "Meta title": t("metaTitle"),
     "Meta description": t("metaDescription"),
   }

@@ -1,18 +1,5 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { blockProfile } from "@/test-utils/block-profile"
-import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
-vi.mock("./page-editor/components/heading-input", async () => {
-  const { readPageHeading } = await import("@/convex/lib/contentTypes/pageHeading")
-  const { buildPMDocForContract } = await import("@/convex/lib/richtext/build")
-  // Orchestration seam; heading-batch and header-layout exercise the real island.
-  return { HeadingInput: ({ id = "page-title", value, label, disabled, invalid, describedBy, onChange }: Parameters<typeof import("./page-editor/components/heading-input").HeadingInput>[0]) => (
-    <input id={id} aria-label={label} aria-invalid={invalid || undefined}
-      aria-describedby={describedBy} disabled={disabled}
-      value={readPageHeading({ heading: value })}
-      onChange={(event) => onChange(JSON.stringify(buildPMDocForContract(event.target.value, { contract: "title" })))} />
-  ) }
-})
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -139,7 +126,7 @@ function page(): Page {
     content: Object.fromEntries(
       Object.entries(TITLES).map(([locale, title]) => [
         locale,
-        { title, heading: headingDoc(title), blocks: [] },
+        { title, blocks: [] },
       ])
     ),
     createdBy: "owner-1",
@@ -192,7 +179,7 @@ function editor({ entries, draftLocales, sharedPendingLocales, sharedDraftGenera
             const block = createSampleBlock("rich-text")
             block.primary.heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Section" }] }] })
             const content = result.content!.en! as NonNullable<Extract<Page, { pageType: "page" }>["content"]>[string]
-            content.blocks = [block]
+            content.blocks = [block, { ...structuredClone(block), id: "second-section" }]
           }
           return result
         })()}
@@ -235,7 +222,7 @@ function mount(setup: Setup, adminLocale: AdminLocale = "en") {
 const badge = () => screen.queryByText(copy().unpublishedChanges)
 const publishButton = () => screen.getByRole("button", { name: copy().publish }) as HTMLButtonElement
 const tab = (locale: string) => fireEvent.click(screen.getByRole("tab", { name: new RegExp("^" + locale.toUpperCase()) }))
-const titleBox = () => screen.getByRole("textbox", { name: copy().pageTitle })
+const titleBox = () => screen.getByRole("textbox", { name: copy().pageName })
 const tick = () => new Promise((resolve) => setTimeout(resolve, 100))
 const settled = () => waitFor(() => expect(publishButton().title).toMatch(/Publish|Nothing to publish|Publier|Rien à publier/))
 

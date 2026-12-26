@@ -1,5 +1,4 @@
 import { getPublicMessages } from "@/lib/i18n/public-messages"
-import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import { blockProfile } from "@/test-utils/block-profile"
 import { render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
@@ -116,8 +115,8 @@ const page = {
   status: "published",
   pageType: "page",
   content: {
-    en: { title: "Private English fallback", heading: "Private English fallback", blocks: [] },
-  } as Record<string, PageHeadingContent & { title: string; blocks: never[] }>,
+    en: { title: "Private English fallback", blocks: [] },
+  } as Record<string, { title: string; blocks: never[] }>,
   createdAt: 1,
   updatedAt: 1,
 }
@@ -727,16 +726,14 @@ describe("public localized Page route", () => {
       mocks.isPreview = true
       mocks.realConsumers = true
       const originalEnglish = page.content.en
-      page.content.en = { title: "Private English fallback", heading: "Private English fallback", blocks: [] }
+      page.content.en = { title: "Private English fallback", blocks: [] }
       try {
         render(
           await CmsPage({
             params: Promise.resolve({ locale: "fr", path: ["english-only"] }),
           })
         )
-        expect(
-          screen.getByRole("heading", { name: "Private English fallback" })
-        ).toBeVisible()
+        expect(screen.queryByRole("heading", { level: 1 })).toBeNull()
         expect(
           screen.getByText(
             "Cette page n’est pas disponible en français. La version en anglais s’affiche."
@@ -751,7 +748,7 @@ describe("public localized Page route", () => {
       mocks.isPreview = true
       mocks.realConsumers = true
       config.defaultLocale = "fr"
-      page.content.fr = { title: "Owner French fallback", heading: "Owner French fallback", blocks: [] }
+      page.content.fr = { title: "Owner French fallback", blocks: [] }
       const originalEnglish = page.content.en
       delete page.content.en
       try {
@@ -760,9 +757,7 @@ describe("public localized Page route", () => {
             params: Promise.resolve({ locale: "en", path: ["english-only"] }),
           })
         )
-        expect(
-          screen.getByRole("heading", { name: "Owner French fallback" })
-        ).toBeVisible()
+        expect(screen.queryByRole("heading", { level: 1 })).toBeNull()
         expect(screen.getByText("No content yet.")).toBeVisible()
       } finally {
         page.content.en = originalEnglish
@@ -782,7 +777,7 @@ describe("public localized Page route", () => {
       const stagedPage = {
         ...page,
         content: {
-          [renderLocale]: { title: "Owner staged title", heading: "Owner staged title", blocks },
+          [renderLocale]: { title: "Owner staged title", blocks },
         },
       }
       mocks.fetchAuthQuery.mockResolvedValue({
@@ -813,8 +808,8 @@ describe("public localized Page route", () => {
       expect(mocks.buildBlockRenderContext).not.toHaveBeenCalled()
       expect(screen.getByText("Admin title")).toBeVisible()
       expect(
-        screen.getByRole("heading", { name: "Owner staged title" })
-      ).toBeInTheDocument()
+        screen.queryByRole("heading", { name: "Owner staged title" })
+      ).toBeNull()
     }
 
     for (const [locale, renderLocale, emptyCopy] of [
@@ -874,13 +869,13 @@ describe("public localized Page route", () => {
   })
 
   describe("site description fallback (M05 A5)", () => {
-    type Content = PageHeadingContent & { title: string; blocks: never[]; metaTitle?: string; metaDescription?: string }
+    type Content = { title: string; blocks: never[]; metaTitle?: string; metaDescription?: string }
 
     function setContent(locale: string, content: Content) {
       page.content[locale] = content
     }
 
-    test.each([undefined, "", "   ", "Custom tab title"])("Title fallback uses Heading and site name for %s", async metaTitle => {
+    test.each([undefined, "", "   ", "Custom tab title"])("Title fallback uses the page name and site name for %s", async metaTitle => {
       setContent("fr", {title:"Bonjour", blocks:[], metaTitle})
       const metadata = await generateMetadata({params:Promise.resolve({locale:"fr", path:["english-only"]})})
       expect(metadata.title).toBe(metaTitle?.trim() || "Bonjour | Example site")
@@ -911,7 +906,7 @@ describe("public localized Page route", () => {
     }
 
     beforeEach(() => {
-      setContent("en", { title: "Private English fallback", heading: "Private English fallback", blocks: [] })
+      setContent("en", { title: "Private English fallback", blocks: [] })
       setContent("fr", { title: "Contenu français", blocks: [] })
     })
 

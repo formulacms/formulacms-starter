@@ -3,7 +3,7 @@ import { createElement, type ComponentType } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import { v } from "convex/values"
-import { beforeAll, describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import * as primitives from "@/convex/lib/blocks/primitives"
 import * as perLanguageFields from "@/convex/lib/contentTypes/perLanguageFields"
 import * as exposure from "@/convex/lib/contentTypes/exposure"
@@ -13,18 +13,32 @@ import {
   writePageHeading,
 } from "@/convex/lib/contentTypes/pageHeading"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import {
-  readBlockPresentationCatalog,
-  type BlockPresentationCatalog,
-} from "@/convex/lib/blocks/presentations"
-import { INSTALLED_BLOCK_TYPES, readBlockDefinition, type Block } from "@/convex/lib/blocks"
+import type { Block } from "@/convex/lib/blocks"
 import * as blockList from "@/components/blocks/block-list"
 import * as outline from "@/lib/blocks/page-outline"
-import { PageHeading } from "@/components/block-kit"
+import { bindBlockFields, PageHeading, RichText } from "@/components/block-kit"
+import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
+import type { BlockRenderContext } from "@/lib/blocks/links"
+import { asFixtureProse, fixtureProseDef, fixtureProseType } from "@/test-utils/fixture-blocks"
 import { DefaultBlockBodyRenderer } from "@/components/blocks/_shared/default-block-body"
 import type { BlockBodyRendererProps } from "@/components/content-types/types"
 import { scaffoldContentType } from "./scaffold"
 import { parseContentTypeSpecJson } from "./spec"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
+
+Reflect.set(BLOCK_COMPONENTS, fixtureProseType, (block: Block, ctx: BlockRenderContext) => {
+  const fields = bindBlockFields(fixtureProseDef, asFixtureProse(block))
+  return (
+    <section>
+      <RichText fields={fields} fieldPath="primary.heading" ctx={ctx} />
+      <RichText fields={fields} fieldPath="primary.body" ctx={ctx} />
+    </section>
+  )
+})
 
 function sampleSpec(overrides: Record<string, unknown> = {}) {
   return parseContentTypeSpecJson(
@@ -76,12 +90,6 @@ function load<T>(source: string, modules: Record<string, unknown>): T {
   )
   return exported as T
 }
-
-const openerType = INSTALLED_BLOCK_TYPES.find((type) => readBlockDefinition(type)?.opensPage)
-let catalog: BlockPresentationCatalog
-beforeAll(async () => {
-  catalog = await readBlockPresentationCatalog()
-})
 
 describe("factory page-owned Heading", () => {
   test("defaults routable specs and derives descriptor fields from the shared declaration", () => {
@@ -196,7 +204,7 @@ describe("factory page-owned Heading", () => {
           expect(card.title).toBe(readPageHeading({ heading }))
           expect(localized.metaTitle).toBe("Browser Title")
           const GeneratedRenderer = generated.rendererSource
-            ? load<{ EventRenderer: ComponentType<Record<string, unknown>> }>(
+            ? load<{ EventRenderer: ComponentType<BlockBodyRendererProps> }>(
                 generated.rendererSource,
                 {
                   "@/components/blocks/block-list": blockList,
@@ -209,31 +217,14 @@ describe("factory page-owned Heading", () => {
                 }
               ).EventRenderer
             : null
-          const opener = openerType ? {
-            ...createSampleBlock(openerType),
-            id: "opener",
-          } : undefined
           const section = {
-            ...createSampleBlock("rich-text"),
+            ...createSampleBlock(fixtureProseType),
             id: "section",
           }
-          const scenarios: { blocks: Block[]; uninstalled?: boolean }[] =
+          const scenarios: { blocks: Block[] }[] =
             renderer === "pure-form"
               ? [{ blocks: [] }]
-              : !opener
-                ? [{ blocks: [] }, { blocks: [section] }, { blocks: [{ ...section, enabled: false }] }]
-              : [
-                  { blocks: [] },
-                  { blocks: [opener, section] },
-                  { blocks: [section, opener] },
-                  {
-                    blocks: [
-                      { ...opener, enabled: false },
-                      { ...section, enabled: false },
-                    ],
-                  },
-                  { blocks: [opener, section], uninstalled: true },
-                ]
+              : [{ blocks: [] }, { blocks: [section] }, { blocks: [{ ...section, enabled: false }] }]
           if (typeof localized.title !== "string" || typeof localized.heading !== "string")
             throw new Error("Expected the writer's typed Heading and plain title")
           for (const scenario of scenarios) {
@@ -259,25 +250,13 @@ describe("factory page-owned Heading", () => {
                 locale,
                 defaultLocale: "en",
                 pagePaths: {},
-                ...(scenario.uninstalled
-                  ? {
-                      presentationCatalog: {
-                        ...catalog,
-                        installedTypes: catalog.installedTypes.filter(
-                          (type) => type !== openerType
-                        ),
-                      },
-                    }
-                  : {}),
               },
             }
             const html = renderToStaticMarkup(
-              GeneratedRenderer
-                ? createElement(GeneratedRenderer, {
-                    ...props,
-                    page: { ...props.page, pageType: "event" },
-                  })
-                : createElement(DefaultBlockBodyRenderer, props)
+              createElement(GeneratedRenderer ?? DefaultBlockBodyRenderer, {
+                ...props,
+                page: { ...props.page, pageType: "event" as "page" },
+              })
             )
             const doc = new DOMParser().parseFromString(html, "text/html")
             const headings = doc.querySelectorAll("h1")

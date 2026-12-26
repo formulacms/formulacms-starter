@@ -38,6 +38,7 @@
     }
   ],
   "primary": {
+    "heading": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"Your morning starts here\"}]}]}",
     "description": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Meet the new Acme product. Explore what it has to offer.\"}]}]}",
     "eyebrow": "Introducing Acme",
     "eyebrowLink": {

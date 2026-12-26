@@ -181,14 +181,39 @@ async function firstExistingLocalReference(
   return null
 }
 
-export type PersistBlockReferenceInput = {
-  type: string
+export type ReferenceImage = {
   variant: BlockReferenceVariant
   /** The uploaded design exactly as it arrived. */
   source: Buffer
   mediaType: string
   /** The CSS width the design was made for; captures replay at this width. */
   cssWidth: number
+}
+
+/** Every check that Save has for the image itself, and what it stores. A preview runs it too, so no image fails only at Save. */
+export async function admitReferenceImage({ variant, source, mediaType, cssWidth }: ReferenceImage) {
+  if (variant !== "desktop" && variant !== "mobile") {
+    throw new Error("Pick either the desktop or the mobile design.")
+  }
+  const sourceExt = extensionFor(mediaType)
+  if (!isDesignWidth(cssWidth)) throw new Error(DESIGN_WIDTH_REQUIRED)
+  if (source.byteLength === 0) {
+    throw new Error("Reference snapshot is empty.")
+  }
+  if (source.byteLength > MAX_REFERENCE_BYTES) {
+    throw new Error("Reference snapshot is too large.")
+  }
+  const image = await normalizeReferenceImage(source)
+  if (image.png.byteLength > MAX_REFERENCE_BYTES) {
+    throw new Error(
+      "That design is too large to store as a comparison baseline. Crop it to the section it shows."
+    )
+  }
+  return { sourceExt, image }
+}
+
+export type PersistBlockReferenceInput = ReferenceImage & {
+  type: string
   provenance: ReferenceProvenance
   sectionCropAccepted: boolean
   root?: string
@@ -243,36 +268,19 @@ export async function persistBlockReference({
       if (!BLOCK_TYPE.test(type)) {
         throw new Error("Block type must be kebab-case.")
       }
-      if (variant !== "desktop" && variant !== "mobile") {
-        throw new Error("Pick either the desktop or the mobile design.")
-      }
-      const sourceExt = extensionFor(mediaType)
-      if (!isDesignWidth(cssWidth)) throw new Error(DESIGN_WIDTH_REQUIRED)
-      if (source.byteLength === 0) {
-        throw new Error("Reference snapshot is empty.")
-      }
-      if (source.byteLength > MAX_REFERENCE_BYTES) {
-        throw new Error("Reference snapshot is too large.")
-      }
+      const { sourceExt, image: normalized } = await admitReferenceImage({ variant, source, mediaType, cssWidth })
 
       const basename = basenameFor(type, variant)
       const originals = originalsDirectory(root)
       const referencePath = `${REFERENCE_DIR}/${basename}.${NORMALIZED_REFERENCE_EXTENSION}`
       const originalPath = `${originals}/${basename}.${sourceExt}`
 
-      const { image: normalized, written } = await withFileRollback(
+      const written = await withFileRollback(
         root,
         variantPersistencePaths(type, variant, originals, root),
         async () => {
-          const image = await normalizeReferenceImage(source)
-          if (image.png.byteLength > MAX_REFERENCE_BYTES) {
-            throw new Error(
-              "That design is too large to store as a comparison baseline. Crop it to the section it shows."
-            )
-          }
-
-          recordBlockFile(root, referencePath, image.png)
-          await writeFileAtomically(join(root, referencePath), image.png)
+          recordBlockFile(root, referencePath, normalized.png)
+          await writeFileAtomically(join(root, referencePath), normalized.png)
           await removeSiblingReferences(
             root,
             REFERENCE_DIR,
@@ -284,19 +292,18 @@ export async function persistBlockReference({
           await writeFileAtomically(join(root, originalPath), source)
           await removeSiblingReferences(root, originals, basename, sourceExt)
 
-          const written = await writeReferenceContractEntry({
+          return writeReferenceContractEntry({
             type,
             variant,
             entry: {
               cssWidth,
               sectionCropAccepted,
               provenance,
-              sha256: image.sha256,
+              sha256: normalized.sha256,
             },
             root,
             additionalBlockTypes,
           })
-          return { image, written }
         }
       )
 

@@ -3,6 +3,8 @@
  * typing writes custom px. Named tokens remain valid source utilities.
  */
 
+import type { TextAxis } from "./map-target"
+
 /** Nominal rem for the named `--spacing-*` tokens (Tailwind v4 → `*-section`,
  *  `*-stack` utilities). `section` is a clamp; we pin its nominal to
  *  the midpoint purely so stepping resolves a sensible neighbour. */
@@ -118,6 +120,21 @@ export function snapRemToSpacingSuffix(rem: number): string {
     }
   }
   return best
+}
+
+/** Arrow steps of one block's own font size (px) and line height (a ratio). */
+const TEXT_STEPS: Record<TextAxis, readonly number[]> = {
+  text: [12, 13, 14, 16, 18, 20, 24, 30, 32, 36, 48, 60, 72],
+  leading: [1, 1.1, 1.25, 1.375, 1.43, 1.5, 1.625, 2],
+}
+
+/** The next step from any value, `null` at the ends. A measured 20px / 14px
+ *  (1.4286) counts as the step 1.43, so every press changes what is shown. */
+export function nextTextStep(axis: TextAxis, current: number, direction: StepDirection): number | null {
+  const steps = TEXT_STEPS[axis]
+  return (direction === "up"
+    ? steps.find((step) => step > current + 0.002)
+    : steps.filter((step) => step < current - 0.002).at(-1)) ?? null
 }
 
 /** Line-height scale (unitless). Typography leading is a role token

@@ -1,9 +1,11 @@
+import { articleType, bannerType } from "@/test-utils/screen-blocks"
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-import { act, cleanup, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
-import type { Editor } from "@tiptap/core"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -86,7 +88,7 @@ beforeEach(() => {
 })
 
 test.each(["en", "fr"] as const)(
-  "%s typing one letter in the Heading and undoing it leaves no unsaved state",
+  "%s typing one letter in the Page name and taking it out leaves no unsaved state",
   async (locale) => {
     const title = locale === "en" ? "About us" : "À propos"
     const view = render(
@@ -95,7 +97,7 @@ test.each(["en", "fr"] as const)(
           _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
           localizedSlugs: {}, pageType: "page", status: "draft",
           createdAt: 100, updatedAt: 100,
-          content: { [locale]: { title, heading: headingDoc(title), blocks: [] } },
+          content: { [locale]: { title, blocks: [] } },
           createdBy: "owner-1",
         } as Page}
         requestedLocale={locale}
@@ -110,23 +112,18 @@ test.each(["en", "fr"] as const)(
     )
     const copy = (locale === "fr" ? fr : en).editor.page
     const header = view.container.querySelector("header")!
-    const host = (await within(header).findByRole("textbox", { name: copy.pageTitle })) as HTMLElement & { editor: Editor }
+    const input = within(header).getByRole("textbox", { name: copy.pageName })
     const save = header.querySelector<HTMLButtonElement>("[data-preview-save-control]")!
     const banner = () => within(view.container).queryByText(copy.unsavedChanges)
     expect(save).toBeDisabled()
 
-    act(() => host.editor.commands.setTextSelection(3))
-    act(() => host.editor.view.dispatch(host.editor.state.tr.insertText("X")))
+    fireEvent.change(input, { target: { value: `${title}X` } })
     await waitFor(() => expect(save).toBeEnabled())
     expect(banner()).not.toBeNull()
     // The dirty draft has its browser recovery copy before the undo.
     await waitFor(() => expect(window.sessionStorage.length).toBe(1))
 
-    // TipTap's own history, as Cmd+Z runs it.
-    act(() => {
-      host.editor.commands.undo()
-    })
-    expect(host.editor.getText()).toBe(title)
+    fireEvent.change(input, { target: { value: title } })
     await waitFor(() => expect(save).toBeDisabled())
     expect(banner()).toBeNull()
 
@@ -142,7 +139,7 @@ test.each(["en", "fr"] as const)(
 test("a real Heading change still counts; only the encoding is ignored", async () => {
   const { sameDraftSnapshot } = await import("./page-editor/lib/recovery")
   const snapshot = (heading: string) =>
-    JSON.stringify({ title: "About", pageType: "page", blocks: [], localizedFieldValues: { heading } })
+    JSON.stringify({ title: "About", pageType: "page", blocks: [{ id: "b1", type: articleType, enabled: true, primary: { heading } }] })
   const paragraph = (text: string, marks?: unknown[]) =>
     JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", ...(marks ? { marks } : {}), text }] }] })
   expect(sameDraftSnapshot(snapshot(headingDoc("About")), snapshot(paragraph("About")))).toBe(true)
@@ -154,8 +151,8 @@ test("only the Heading's root encoding is ignored; links, mark attributes and ed
   const { sameDraftSnapshot } = await import("./page-editor/lib/recovery")
   const snapshot = (heading: string, body?: string) =>
     JSON.stringify({
-      title: "About", pageType: "page", localizedFieldValues: { heading },
-      blocks: body === undefined ? [] : [{ id: "b1", type: "rich-text", enabled: true, primary: { body } }],
+      title: "About", pageType: "page",
+      blocks: [{ id: "b1", type: articleType, enabled: true, primary: { heading, ...(body === undefined ? {} : { body }) } }],
     })
   const text = (value: string, marks?: unknown[]) => ({ type: "text", text: value, ...(marks ? { marks } : {}) })
   const docOf = (...content: unknown[]) => JSON.stringify({ type: "doc", content })
@@ -186,9 +183,9 @@ test("only the Heading's root encoding is ignored; links, mark attributes and ed
 // the unchanged dirty flag must not schedule a second render per key.
 test.each(["en", "fr"] as const)(
   "%s a fast preview burst renders the editor once per keystroke",
-  blockProfile(["hero"]),
+  blockProfile([]),
   async (locale) => {
-    const hero = { ...createSampleBlock("hero"), id: "hero-1" }
+    const hero = { ...createSampleBlock(bannerType), id: "hero-1" }
     const title = locale === "en" ? "About us" : "À propos"
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     const renders = vi.spyOn(pageSaveHook, "usePageSave")
@@ -199,7 +196,7 @@ test.each(["en", "fr"] as const)(
             _id: "page-1" as Id<"pages">, _creationTime: 1, slug: "about",
             localizedSlugs: {}, pageType: "page", status: "draft",
             createdAt: 100, updatedAt: 100,
-            content: { [locale]: { title, heading: headingDoc(title), blocks: [hero] } },
+            content: { [locale]: { title, blocks: [hero] } },
             createdBy: "owner-1",
           } as Page}
           requestedLocale={locale}

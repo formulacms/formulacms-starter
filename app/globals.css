@@ -11,16 +11,36 @@
 @source not "../.nextcms";
 @source not "../.convex";
 @source not "../site/.formulacms";
-/* Documents and agent work files are not class sources. */
+/* Documents, agent work files and the text for AI are not class sources. */
 @source not "../docs";
 @source not "../archive";
 @source not "../.agents";
 @source not "../.handoffs";
 @source not "../CHANGELOG.md";
+@source not "../lib/blocks/authoring/paste-prompts.ts";
+/* Nor are tests and what only tests read: a test word must never become a style of a site.
+ * No line may match a name that a site owner can give to a block or a content type. */
+@source not "../**/*.{test,spec,testFixtures}.*";
+@source not "../*TestHelpers.*";
+@source not "../app/**/sim-frame-test-support.ts";
+@source not "../**/__fixtures__";
+@source not "../components/admin/page-editor/test-helpers";
+@source not "../{e2e,fixtures,test-utils}";
+@source not "../lib/blocks/authoring/code/fixtures";
 
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
+
+/* A pasted icon in a text line keeps its size (KitIcon, place="pasted"). An svg
+ * is a replaced element; the span that holds ours is not, so `width` would not
+ * apply to it (https://developer.mozilla.org/en-US/docs/Web/CSS/width). This
+ * adds to Tailwind's own `inline`, so it follows every variant of it. */
+@utility inline {
+  &:where([data-icon-place="pasted"]) {
+    display: inline-block;
+  }
+}
 
 /* ADR-0025 §3 — cascade-layer order so admin-only and public-only token edits
  * cannot reach across surfaces. `base-tokens` holds shadcn neutrals that the
@@ -52,6 +72,39 @@
   }
 }
 /* rich-text-empty-paragraph:end */
+
+/* rich-text-small-headings:start */
+/* Typography styles h1 to h4 only. Inside a text, h5 and h6 look like h4 on
+ * the public page, in both previews and in the form editor (`prose-sm`).
+ * Source: node_modules/@tailwindcss/typography/src/styles.js, `h4`, `h4 + *`,
+ * `h4 strong`, `h4 code`. The heading rules weigh nothing, so Typography's
+ * first-child and last-child margins still win, as over h4; a paragraph after
+ * the heading keeps the gap of `prose-p`. */
+@layer utilities {
+  :where(.prose) :where(h5, h6):not(:where(.not-prose, .not-prose *)) {
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+    color: var(--tw-prose-headings);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  :where(.prose-sm) :where(h5, h6):not(:where(.not-prose, .not-prose *)) {
+    margin-top: 1.4285714em;
+    margin-bottom: 0.5714286em;
+    line-height: 1.4285714;
+  }
+  .prose :where(h5 + *, h6 + *):not(:where(p, .not-prose, .not-prose *)) {
+    margin-top: 0;
+  }
+  .prose :where(h5 strong, h6 strong):not(:where(.not-prose, .not-prose *)) {
+    color: inherit;
+    font-weight: 700;
+  }
+  .prose :where(h5 code, h6 code):not(:where(.not-prose, .not-prose *)) {
+    color: inherit;
+  }
+}
+/* rich-text-small-headings:end */
 
 @theme inline {
   --font-heading: var(--font-inter);
@@ -353,6 +406,11 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Tailwind's reset gives an svg this alignment; the span that holds ours needs
+   * it too. In base, so a class of the paste such as `align-top` wins. */
+  [data-icon-place="pasted"] {
+    vertical-align: middle;
+  }
 }
 
 @layer admin-base {
@@ -436,6 +494,15 @@
   }
 }
 
+/* The one style of every title of a block or page, also in the editors
+ * (ADR-0055, owner 2026-12-25): a line ends only between two words. Unlayered,
+ * so that no class and no ProseMirror style cuts a word. */
+:is([data-title-lines], [data-title-lines] .ProseMirror) {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
 /* Unlayered on purpose: beats unlayered library CSS (Sonner) */
 [data-sonner-toaster] [data-sonner-toast] button[data-close-button] {
   width: 24px;
@@ -486,10 +553,10 @@
  * While the button is on screen, the admin <main> gets 6rem of bottom space so
  * a screen's last control can scroll clear of it (button: 1.5rem from the
  * bottom, 3rem tall). Without the button the layout is unchanged. Unlayered,
- * so it wins over `p-6 lg:p-8`. Full-height screens (the page editor's
- * `h-screen` root) keep their layout: there the space would only add outer
+ * so it wins over `p-6 lg:p-8`. The page editor (`data-preview-scroller`)
+ * fills the window and keeps its layout: there the space would only add outer
  * scrolling. */
-body:has([data-help-launcher]) main[data-admin-main]:not(:has(.h-screen)) {
+body:has([data-help-launcher]) main[data-admin-main]:not(:has([data-preview-scroller])) {
   padding-bottom: 6rem;
 }
 body:has([data-help-launcher]) [data-help-clearance] {

@@ -42,6 +42,8 @@ export type TweakLocationEntry = {
   contentPath?: string
   /** Qualified runtime block.items.map index from an explicit helper path. */
   contentPathExpression?: string
+  /** The attribute that holds the classes. */
+  attribute: "className" | "buttonClassName"
   className: TweakClassNameShape
 }
 

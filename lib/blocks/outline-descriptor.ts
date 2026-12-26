@@ -8,11 +8,12 @@ import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 
 export type OutlineField = {
   parent?: string
+  /** The start level of a title field. */
+  level?: number
   kind?: "text" | "body"
   profile?: RichTextProfile
 }
 export type BlockOutlineDescriptor = {
-  opensPage: boolean
   blockTitle?: string
   repeatedPaths?: string[]
   fields: Record<string, OutlineField>
@@ -21,15 +22,14 @@ export type BlockOutlineDescriptor = {
 /** The parts of a block definition the outline reads. */
 export type OutlineDefinition = {
   type?: string
-  opensPage?: boolean
   primary?: Primitive
   items?: Primitive
 }
 
 /**
  * Outline entries come from the field primitives, so an owner's copy outlines
- * like the shipped block: title fields with their heading parent, fields with
- * a heading floor, and plain bodies that can hold headings (with their profile).
+ * like the shipped block: title fields with their start level and heading
+ * parent, and bodies that can hold headings (with their profile).
  * The first unrepeated `blockTitle` title names the block region.
  */
 export function deriveOutlineDescriptor(
@@ -57,6 +57,7 @@ export function deriveOutlineDescriptor(
         const literal =
           blockType && transitionForField({ blockType, fieldPath: path })
         fields[path] = {
+          level: contract.headingDefaultLevel,
           ...(contract.parent ? { parent: contract.parent } : {}),
           ...(literal ? { kind: "text" as const } : {}),
         }
@@ -67,20 +68,13 @@ export function deriveOutlineDescriptor(
           contract.headingRole === "blockTitle"
         )
           blockTitle = path
-      } else if (contract.headingFloorParent)
-        fields[path] = {
-          parent: contract.headingFloorParent,
-          kind: "body",
-          profile: contract.profile,
-        }
-      else if (contract.profile !== "inline")
+      } else if (contract.profile !== "inline")
         fields[path] = { kind: "body", profile: contract.profile }
     }
   }
   walk(definition.primary, "primary", false)
   walk(definition.items, "items", true)
   return {
-    opensPage: definition.opensPage === true,
     ...(blockTitle ? { blockTitle } : {}),
     ...(repeatedPaths.length ? { repeatedPaths } : {}),
     fields,
@@ -96,7 +90,7 @@ export function validateOutlineDescriptor(descriptor: BlockOutlineDescriptor): s
 }
 
 export function validateOutlineIssues(descriptor: BlockOutlineDescriptor): {
-  cause: "outline-parent" | "outline-item" | "outline-cycle" | "outline-overflow"
+  cause: "outline-parent" | "outline-item" | "outline-cycle"
   message: string
 }[] {
   const errors: ReturnType<typeof validateOutlineIssues> = []
@@ -105,7 +99,6 @@ export function validateOutlineIssues(descriptor: BlockOutlineDescriptor): {
     let cursor = path
     let parent = field.parent
     while (parent) {
-      if (parent === "page.heading" && descriptor.opensPage) break
       if (
         !descriptor.fields[parent] ||
         descriptor.fields[parent].kind === "body"
@@ -129,10 +122,6 @@ export function validateOutlineIssues(descriptor: BlockOutlineDescriptor): {
         break
       }
       seen.add(parent)
-      if (seen.size > 5) {
-        errors.push({ cause: "outline-overflow", message: `${path}: outline-overflow at section base 2` })
-        break
-      }
       cursor = parent
       parent = descriptor.fields[parent].parent
     }

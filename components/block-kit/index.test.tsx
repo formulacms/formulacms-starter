@@ -325,6 +325,66 @@ describe("KitIcon draws a system icon field", () => {
     expect(draw({ badge: { storageId: "storage-1" } }, publicCtx)).toBe("")
   })
 
+  // Empty icons (0.5.5, step 4.1): the D3 circle, w-5 h-5 in a coloured disc.
+  const steps = {
+    primary: group({
+      steps: list(group({ icon: icon({ showsPlaceholder: true }) })),
+      extra: icon({ showsPlaceholder: true }).optional(),
+    }),
+  }
+  const step = (
+    value: unknown,
+    ctx: BlockRenderContext = publicCtx,
+    place: "tile" | "pasted" = "pasted",
+    path: "primary.steps[0].icon" | "primary.extra" = "primary.steps[0].icon"
+  ) =>
+    renderToStaticMarkup(
+      <KitIcon
+        fields={bindBlockFields(steps, { primary: { steps: [{ icon: value }], extra: value } })}
+        fieldPath={path}
+        place={place}
+        className="h-5 w-5"
+        placeholderClassName="rounded-full bg-neutral-200"
+        ctx={ctx}
+      />
+    )
+
+  it("keeps the place of an empty icon on the public page, in the host that a chosen icon gets", () => {
+    const host = (html: string) => /<span[^>]*>/.exec(html)![0]
+    for (const place of ["pasted", "tile"] as const) {
+      const empty = step("", publicCtx, place)
+      expect(empty).toMatch(/<span aria-hidden="true" data-icon-placeholder="" class="[^"]*"><\/span><\/span>$/)
+      expect(empty).toContain("rounded-full bg-neutral-200")
+      expect(empty).not.toContain("#a3a3a3")
+      expect(host(empty)).toMatch(/h-5 w-5/)
+      expect(host(step("Mail", publicCtx, place))).toBe(host(empty))
+      expect(host(step({ storageId: "s", url: "/i.png", width: 10, height: 10 }, publicCtx, place))).toBe(host(empty))
+    }
+  })
+
+  it("keeps the display class of the block, empty and with an icon, so the stylesheet can size it", () => {
+    const host = (value: string, classes?: string) => / data-icon-place="pasted" class="([^"]*)"/.exec(renderToStaticMarkup(
+      <KitIcon fields={bindBlockFields(steps, { primary: { steps: [{ icon: value }] } })} fieldPath="primary.steps[0].icon" place="pasted" className={classes} ctx={publicCtx} />))![1]
+    for (const [classes, drawn] of [["inline size-4", "inline size-4"], ["md:inline size-4", "block md:inline size-4"], ["block w-5 h-5", "block w-5 h-5"], [undefined, "block"]] as const) {
+      expect(host("", classes)).toBe(drawn)
+      expect(host("Mail", classes)).toBe(drawn)
+    }
+  })
+
+  it("draws the grey of the empty picture when the block names no other grey", () => {
+    const html = renderToStaticMarkup(
+      <KitIcon fields={bindBlockFields(steps, { primary: { steps: [{ icon: "" }] } })} fieldPath="primary.steps[0].icon" place="tile" ctx={publicCtx} />
+    )
+    expect(html).toContain('class="block bg-[#a3a3a3] size-6 rounded-md"')
+  })
+
+  it("an empty optional icon shows its placeholder in the editor only, and an unknown name none", () => {
+    expect(step("", publicCtx, "pasted", "primary.extra")).toBe("")
+    expect(step("", { ...publicCtx, isPreview: true }, "pasted", "primary.extra")).toContain("data-icon-placeholder")
+    expect(step(undefined, { ...publicCtx, isPreview: true }, "pasted", "primary.extra")).toBe("")
+    expect(step("OldIconName")).toBe("")
+  })
+
   it("draws the picked system icon on the public render", () => {
     const html = draw({ badge: "Mail" }, publicCtx)
     expect(html).toMatch(/^<span data-icon-place="left"[^>]*><svg/)
@@ -489,8 +549,10 @@ describe("KitIcon draws a system icon field", () => {
     )
     expect(html).toMatch(/^<span data-icon-place="left" class="[^"]*"><\/span>$/)
     expect(calls).toEqual([{ fieldPath: "primary.badge", emptyRequired: true }])
-    // The public page, and an optional empty icon in the editor, draw nothing.
+    // The public page, the Block editor (it draws the sample as it is), and an
+    // optional empty icon in the editor, draw nothing.
     expect(draw({ badge: "" }, publicCtx)).toBe("")
+    expect(draw({ badge: "" }, { ...publicCtx, previewKitBlock: (r) => r, previewField, previewLinklessButtons: true })).toBe("")
     const optional = renderToStaticMarkup(
       <KitIcon
         fields={bindBlockFields(descriptor, { primary: { badge: "Star", mark: "" } })}

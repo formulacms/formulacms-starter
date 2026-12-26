@@ -7,10 +7,12 @@ import { useLocale, useTranslations } from "next-intl"
 import { useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { FileDown, GripVertical, Plus, Trash2 } from "lucide-react"
+import { markStructuralListOperation } from "@/lib/editor-structure"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import type { ButtonField, CMSLinkField } from "@/convex/lib/blocks"
 import type { Id } from "@/convex/_generated/dataModel"
 import { hasSelectedIcon, IconWidget } from "./field-editor"
+import { MoveArrows, useMoveArrowFocus } from "./move-arrows"
 import { Button } from "@/components/ui/button"
 import { MediaPicker } from "../media-picker"
 import { isSiteRelativeAddress } from "@/lib/blocks/links"
@@ -106,9 +108,15 @@ export function ButtonsEditor({
     }) ?? []
   const siteConfig = useResilientQuery(api.cms.settings.getSiteConfig, {}).data
   const defaultLocale = siteConfig?.defaultLocale ?? "en"
-  const { dragHandlers } = useDragReorder((from, to) =>
-    onChange(moveItem(normalizeButtonIds(buttons), from, to))
-  )
+  function moveButton(from: number, to: number) {
+    onChange(
+      markStructuralListOperation(
+        moveItem(normalizeButtonIds(buttons), from, to)
+      )
+    )
+  }
+  const { dragHandlers } = useDragReorder(moveButton)
+  const { listRef, moveByArrow } = useMoveArrowFocus(buttons, moveButton)
 
   function update(index: number, patch: Partial<ButtonField>) {
     const normalized = normalizeButtonIds(buttons)
@@ -156,12 +164,12 @@ export function ButtonsEditor({
         <p className="text-xs text-muted-foreground">{t("empty")}</p>
       )}
 
-      <div className="space-y-2">
+      <div ref={listRef} className="space-y-2">
         {buttons.map((button, i) => (
           <div
             key={renderKeys[i]}
             {...dragHandlers(i)}
-            className="space-y-2 rounded-md border bg-card p-3"
+            className="scroll-mb-8 space-y-2 rounded-md border bg-card p-3"
           >
             <div className="flex flex-wrap items-center gap-2">
               <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground" />
@@ -174,7 +182,7 @@ export function ButtonsEditor({
                 data-block-field-path={`${basePath}.${i}.label`}
                 className="min-w-[120px] flex-1 rounded border bg-background px-2 py-1 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
               />
-              <div className="ml-auto flex shrink-0 items-center gap-2">
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <select
                   value={button.variant ?? "primary"}
                   aria-label={t("variant", { index: i + 1 })}
@@ -191,14 +199,23 @@ export function ButtonsEditor({
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={() => removeButton(i)}
-                  title={t("remove")}
-                  className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
-                >
-                  <Trash2 className="size-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <MoveArrows
+                    index={i}
+                    count={buttons.length}
+                    upLabel={t("moveUp", { index: i + 1 })}
+                    downLabel={t("moveDown", { index: i + 1 })}
+                    onMove={moveByArrow}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeButton(i)}
+                    title={t("remove")}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
               </div>
             </div>
 

@@ -293,6 +293,27 @@ describe("registered site description validation", () => {
     )
     expect(saved?.siteUrl).toBe("https://example.test")
   })
+  it("B905: translates an empty site name without saving it", async () => {
+    const caller = app()
+    await caller.run((ctx) =>
+      ctx.db.insert("siteSettings", {
+        siteName: "Test site",
+        siteUrl: "https://example.test",
+        defaultLocale: "en",
+        enabledLocales: ["en"],
+        updatedAt: 1,
+      })
+    )
+    await assertTranslated(
+      caller.mutation(api.cms.settings.updateSettings, { siteName: "" }),
+      "SITE_NAME_REQUIRED",
+      "siteNameRequired"
+    )
+    const saved = await caller.run((ctx) =>
+      ctx.db.query("siteSettings").first()
+    )
+    expect(saved?.siteName).toBe("Test site")
+  })
 })
 
 describe("address admission errors reach translated toasts", () => {

@@ -1,15 +1,15 @@
 import "server-only"
 
-import { pageContentType } from "@/convex/lib/contentTypes/page"
-import { writePageHeading } from "@/convex/lib/contentTypes/pageHeading"
 import {
   localePublicationBytes, MAX_LOCALE_PUBLICATION_CANDIDATE_BYTES, type LocalePublicationCandidatePayload,
 } from "@/convex/lib/publishing/localeCandidate"
 import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
 import { parseBlockSpecJson } from "../persist"
-import { checkBlockName, emitBlockForCreate } from "./emit"
+import { checkBlockName, emitBlockForCreate, pasteRefusals, refusedBlock } from "./emit"
 import { parseBlockHtml } from "./parse-html"
 import { parseBlockTsx } from "./parse-tsx"
+import { pasteRefusal } from "./paste-refusal"
+import { insideBody } from "./take-out"
 import type { BlockTree } from "./tree"
 
 type Look = "as-pasted" | "site-styles"
@@ -37,10 +37,10 @@ function parseSection(code: string, language: "html" | "tsx"): BlockTree {
     roots: [], stylesheets: [],
     warnings: [{ code: "paste-over-budget", range: { start: 0, end: code.length } }],
   }
-  return language === "html" ? parseBlockHtml(code) : parseBlockTsx(code)
+  return language === "html" ? parseBlockHtml(insideBody(code)) : parseBlockTsx(code)
 }
 
-const tooLargeToPublish = "This section has too much text for one page: a page that contains it could never be published. Paste a smaller section."
+export const tooLargeToPublish = "This section has too much text for one page: a page that contains it could never be published. Paste a smaller section."
 
 /**
  * The sample is copied into a page as stored (settled rich text, with a block id), so
@@ -66,23 +66,28 @@ export function sampleFitsPublication(spec: Awaited<ReturnType<typeof emitBlockF
   const payload: LocalePublicationCandidatePayload = {
     page: { id: "k".repeat(32), pageType: "page" },
     locale: "en",
-    localized: { slug: "h", content: { ...writePageHeading(pageContentType, { title: "H" }), blocks: [block] } },
+    localized: { slug: "h", content: { title: "H", blocks: [block] } },
     shared: { system: {}, descriptor: {} },
     route: { kind: "routable", canonicalPath: "/", ancestry: [] },
   }
   return localePublicationBytes(payload) <= MAX_LOCALE_PUBLICATION_CANDIDATE_BYTES
 }
 
+const refusedPreview = ({ spec, warnings, reason }: ReturnType<typeof refusedBlock>) => ({
+  spec, rendererBody: "", styleSource: "", fields: [], replacements: [],
+  summaries: [] as (typeof summaryOf)[SummaryCode][],
+  warnings: warnings.map(warning => ({ ...warning, message: reason, line: 1, messageKey: undefined })),
+  creatable: false, reason, reasonInfo: warnings[0].reasonInfo,
+})
+
 /** Server action input is always the original paste, never a client renderer or stylesheet. */
 export async function previewFromCode(code: string, language: "html" | "tsx", name: string, look: Look) {
   const identity = checkBlockName(name)
-  if ("reason" in identity) return {
-    spec: identity.spec, rendererBody: "", styleSource: "", fields: [], replacements: [],
-    summaries: [] as (typeof summaryOf)[SummaryCode][],
-    warnings: identity.warnings.map(warning => ({ ...warning, message: identity.reason, line: 1, messageKey: undefined })),
-    creatable: false, reason: identity.reason, reasonInfo: identity.warnings[0].reasonInfo,
-  }
-  const result = await emitBlockForCreate(parseSection(code, language), identity)
+  if ("reason" in identity) return refusedPreview(identity)
+  const tree = parseSection(code, language)
+  const refusal = language === "html" && await pasteRefusal(code, tree)
+  if (refusal) return refusedPreview(refusedBlock("cannot-adapt", pasteRefusals[refusal], { key: refusal }))
+  const result = await emitBlockForCreate(tree, identity)
   const { spec, rendererBody, replacements } = result
   let { creatable, reason } = result
   // Never shortened: a block whose sample alone is over the publication ceiling is refused.
@@ -127,8 +132,7 @@ export async function previewFromCode(code: string, language: "html" | "tsx", na
     const message = warning.message ?? (image
       ? "The image address was not copied. Choose an image on the page."
       : "This part of the section could not be copied.")
-    const messageKey = warning.code === "title-line-breaks" ? "code.titleLineBreaks" as const
-      : warning.message !== undefined ? undefined
+    const messageKey = warning.message !== undefined ? undefined
       : warning.code === "dynamic-class" ? "code.dynamicClass" as const
       : image ? "code.imageAddressNotCopied" as const
       : "code.partNotCopied" as const

@@ -3,9 +3,11 @@ vi.mock("./admin-module-state-provider", () => ({
   useModuleGate: () => ({ state: moduleTestGate.state }),
 }))
 import {
+  act,
   fireEvent,
   render as renderWithTestingLibrary,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
@@ -13,6 +15,8 @@ import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime"
+import { LeaveGuardProvider, useRegisterLeaveGuard } from "./leave-guard"
 import { AdminSidebar } from "./sidebar"
 
 const mocks = vi.hoisted(() => ({
@@ -241,4 +245,80 @@ test("the fixed sidebar hides below md; the Sheet variant is content-fit and rep
   content.addEventListener("click", (event) => event.preventDefault())
   fireEvent.click(content)
   expect(onNavigate).toHaveBeenCalledTimes(1)
+})
+
+describe("B902: leaving an editor with unsaved changes", () => {
+  const confirm = vi.fn()
+  // What the Next `Link` itself calls when nothing stops it.
+  const linkPush = vi.fn()
+
+  function Editor({ unsaved }: { unsaved: boolean }) {
+    useRegisterLeaveGuard(unsaved, confirm)
+    return null
+  }
+
+  function renderBesideEditor(unsaved: boolean) {
+    const router = { push: linkPush, prefetch: vi.fn() }
+    renderWithTestingLibrary(
+      <RouterContext.Provider value={router as never}>
+        <NextIntlClientProvider locale="en" messages={en}>
+          <LeaveGuardProvider>
+            <AdminSidebar />
+            <Editor unsaved={unsaved} />
+          </LeaveGuardProvider>
+        </NextIntlClientProvider>
+      </RouterContext.Provider>
+    )
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    linkPush.mockResolvedValue(true)
+    mocks.signOut.mockResolvedValue(undefined)
+  })
+
+  test("a side-menu link asks first: Cancel stays, Confirm navigates", async () => {
+    renderBesideEditor(true)
+    const media = screen.getByRole("link", { name: "Media" })
+
+    confirm.mockResolvedValueOnce(false)
+    fireEvent.click(media)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    // Let the click handler finish before looking for what it must not do.
+    await act(async () => {})
+    expect(linkPush).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce(true)
+    fireEvent.click(media)
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/admin/media"))
+    expect(linkPush).not.toHaveBeenCalled()
+  })
+
+  test("Sign out asks first: Cancel neither signs out nor navigates, Confirm does both", async () => {
+    renderBesideEditor(true)
+    const signOut = screen.getByRole("button", { name: "Sign out" })
+
+    confirm.mockResolvedValueOnce(false)
+    fireEvent.click(signOut)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    // Let the click handler finish before looking for what it must not do.
+    await act(async () => {})
+    expect(mocks.signOut).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce(true)
+    fireEvent.click(signOut)
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/sign-in"))
+    expect(mocks.signOut).toHaveBeenCalledTimes(1)
+  })
+
+  test("with nothing unsaved a link and Sign out ask no question", async () => {
+    renderBesideEditor(false)
+    fireEvent.click(screen.getByRole("link", { name: "Media" }))
+    expect(linkPush).toHaveBeenCalledWith("/admin/media", expect.anything())
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }))
+    await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1))
+    expect(confirm).not.toHaveBeenCalled()
+  })
 })

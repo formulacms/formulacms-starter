@@ -190,13 +190,13 @@ describe("Markdown import saved draft", () => {
         content: {
           en: {
             title: "Imported page",
-            heading: expect.stringContaining("Imported page"),
             blocks: [expect.objectContaining({
               type: "rich-text",
               // The optional section heading keeps its empty default.
               primary: {
                 heading: expect.not.stringContaining('"text"'),
-                body: expect.stringContaining("Imported body survives"),
+                // The # line stays in the text: a page prints no H1 of its own.
+                body: expect.stringMatching(/"level":1.*Imported page.*Imported body survives/),
               },
             })],
           },

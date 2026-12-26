@@ -328,6 +328,34 @@ async function waitForSitemap(path: string, listed: boolean) {
 }
 
 /**
+ * The preview tab must show the draft at `path`. No page prints its own name,
+ * and the tab title comes from published content only, so neither can prove
+ * it. The preview bar can: only a page that was found prints it, its exit link
+ * holds that page's address, and it says that the content is a draft. "Page
+ * not found", an error and the sign-in page have no such bar.
+ */
+async function assertDraftPreview(preview: Page, path: string) {
+  try {
+    await preview
+      .locator(`a[href="/api/preview/exit?path=${encodeURIComponent(path)}"]`)
+      .waitFor()
+    const { chrome } = getPublicMessages(await pageLocale(preview))
+    await preview
+      .getByText(chrome.previewShowing.replace("{status}", chrome.draft), {
+        exact: true,
+      })
+      .waitFor({ timeout: 5_000 })
+    if (new URL(preview.url()).pathname !== path) throw new Error()
+  } catch {
+    const address = new URL(preview.url()).pathname
+    const tab = await preview.title().catch(() => "")
+    throw new Error(
+      `The owner's preview did not show the draft page ${path}. It shows ${address} with the tab title "${tab}".`
+    )
+  }
+}
+
+/**
  * The page's life cycle, as a signed-out visitor sees it: a draft is private,
  * preview is owner-only, publish makes it public and listed, a later draft
  * stays private, and Unpublish removes it. Public checks use cookie-less
@@ -341,7 +369,7 @@ async function runPagePublication(page: Page) {
   const { editor } = messages
   const type = messages.sidebar.contentType.page.singular.toLowerCase()
   const title = `Starter E2E page ${unique}`
-  await page.getByLabel(messages.pages.newForm.headingLabel).fill(title)
+  await page.getByLabel(messages.pages.newForm.nameLabel).fill(title)
   await page.getByRole("button", {
     name: messages.pages.newForm.create.replace("{type}", type),
     exact: true,
@@ -362,10 +390,7 @@ async function runPagePublication(page: Page) {
     page.waitForEvent("popup"),
     page.getByRole("button", { name: editor.page.preview, exact: true }).click(),
   ])
-  await assertVisible(
-    preview.getByRole("heading", { name: title, exact: true }),
-    "The owner's preview did not show the draft page."
-  )
+  await assertDraftPreview(preview, path)
   await preview.close()
   const signedOut = await fetch((await previewRequest).url(), {
     redirect: "manual",
@@ -390,12 +415,12 @@ async function runPagePublication(page: Page) {
   )
   await waitForSitemap(path, true)
 
-  // A later draft stays private: the public page keeps the published heading.
-  const draftHeading = `Draft heading ${unique}`
+  // A later draft stays private: the public page keeps the published name.
+  const draftName = `Draft name ${unique}`
   await page
-    .getByLabel(editor.page.pageTitle, { exact: true })
+    .getByLabel(editor.page.pageName, { exact: true })
     .first()
-    .fill(draftHeading)
+    .fill(draftName)
   await page.getByRole("button", { name: editor.page.save, exact: true }).click()
   await assertVisible(
     page.getByText(editor.pageSave.saved, { exact: true }).first(),
@@ -406,8 +431,8 @@ async function runPagePublication(page: Page) {
       ? `returned ${status}; expected 200`
       : !body.includes(title)
         ? "lost the published title"
-        : body.includes(draftHeading)
-          ? "shows the unpublished draft heading"
+        : body.includes(draftName)
+          ? "shows the unpublished draft name"
           : null
   )
 

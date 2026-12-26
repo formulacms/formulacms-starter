@@ -747,6 +747,13 @@ export const getPublicPageById = query({
       const cfg = await getLocaleConfig(ctx)
       if (!cfg.enabledLocales.includes(locale)) return null
       const projection = await readCurrentSnapshotProjection(ctx, id, locale)
+      // Logged here and not in the reader: menus and lists use the reader too.
+      if (projection?.unknownBlockTypes)
+        console.warn("Public page without blocks that the code does not have", {
+          pageId: id,
+          locale,
+          types: projection.unknownBlockTypes,
+        })
       return projection?.publicPage ?? null
     }
     if (authority === "invalid") return null

@@ -9,7 +9,7 @@ import {
   BLOCK_AUTHORING_STATE_VERSION,
   blockAuthoringContractState,
 } from "../lib/blocks/authoringState"
-import { REGISTERED_BLOCK_TYPES } from "../lib/blocks"
+import { ARCHIVED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES } from "../lib/blocks"
 import {
   readEffectiveBlockPresentationCatalog,
   readBlockPresentationCatalog,
@@ -153,23 +153,17 @@ export const setPresentationArchived = mutation({
 })
 
 /**
- * Server-side curation state for the block catalog (ADR archive-vs-delete).
- *
- * Archiving is deliberately NOT the dev-only, typecheck-gated file rewrite that
- * deletion is: it's a flag on the `siteSettings` singleton, so it's instant,
- * reversible, and works on a deployed (production) install. The block code stays
- * registered — existing pages keep rendering — the type just leaves the
+ * The archived block types (ADR-0045, amendment of 2026-12-24). The mark is in
+ * the blocks manifest and reaches a site with its code. The block code stays
+ * registered, so existing pages keep rendering; the type just leaves the
  * authoring picker and the catalog's "Active" view.
  */
-
-// Single-tenant: exactly one siteSettings row (mirrors cms/settings.ts).
 export const getArchivedBlockTypes = query({
   args: {},
   returns: v.array(v.string()),
   handler: async (ctx) => {
     await requireOperationAccess(ctx)
-    const settings = await ctx.db.query("siteSettings").first()
-    return settings?.archivedBlockTypes ?? []
+    return [...ARCHIVED_BLOCK_TYPES]
   },
 })
 
@@ -194,7 +188,7 @@ export const getBlockAuthoringState = query({
     return {
       ...blockAuthoringContractState(),
       settingsId: settings._id,
-      archivedTypes: settings.archivedBlockTypes ?? [],
+      archivedTypes: [...ARCHIVED_BLOCK_TYPES],
     }
   },
 })

@@ -1,25 +1,38 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { image, link } from "@/convex/lib/blocks/primitives"
-import { buildFieldDoc } from "@/convex/lib/richtext/build"
+import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
+import { toFieldShape } from "@/convex/lib/richtext/shape"
+import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { assertSiteBlockWritable } from "@/lib/site/paths"
 import { findBlockCreationReferenceConflicts } from "../create"
 import { BlockAdmissionError } from "../factory-policy"
+import { CODE_NAME_LIMIT, toCamel } from "../naming"
 import { parseBlockSpecJson, previewBlockSpecPersistence } from "../persist"
+import type { PromptRefusal } from "../paste-prompts"
 import { fromCodeCannotAdapt, fromCodeRendererFailure, fromCodeRowKey } from "../renderer-expression-rule"
 import { isPlainArbitraryClass, lintRendererSourceText } from "../renderer-source-lint"
 import { scaffoldBlock, settleBlockSpecPreview, type BlockSpec, type FieldSpec } from "../scaffold"
 import { undefinedRendererNames } from "../style-values"
+import { blockWriteProblem } from "../write-messages"
+import type { Mark } from "./check-types"
+import { classesOf, marksOf } from "./content-list"
 import { darkDesign } from "./dark-twins"
 import {
   compareRows, differingDrawings, isList, listItems, refusedList, visibleSeparators, withoutDifferingDrawings,
   type FixedListReason, type ListPlan, type ListRow,
 } from "./fold-lists"
+import { displayClasses, holdsPaintContainment, pseudoElements } from "./paint-containment"
 import { visibleText } from "./parts"
-import { containers, isSyntaxError, linkWrappers, wrapperAttribute, type BlockTree, type Span, type TreeNode } from "./tree"
+import { containers, hidesWords, isSyntaxError, linkWrappers, wrapperAttribute, type BlockTree, type Span, type TreeNode } from "./tree"
 
 type Element = Extract<TreeNode, { kind: "element" }>
+type TitleNode = { type: string; text?: string; marks?: { type: string }[] }
+const titleMarkTag = /^(?:strong|b|em|i|u|ins|s|del|mark|sub|sup|span)$/
+/** The marks of the comparison, by the names of the editor. */
+const titleMarks: Readonly<Record<Mark, string>> = { bold: "bold", italic: "italic", underline: "underline", strike: "strike",
+  highlight: "highlight", sub: "subscript", sup: "superscript" }
 type Replacement = {
   pastedClass: string
   name: string
@@ -54,39 +67,9 @@ const lightColours = `
 `.trim().split(/\s+/)
 
 const headingTag = /^h[1-6]$/
-const displayClasses = new Set([
-  "block", "inline-block", "inline", "flex", "inline-flex", "grid", "inline-grid", "hidden", "contents",
-  "flow-root", "list-item", "table", "inline-table", "table-caption", "table-cell", "table-column",
-  "table-column-group", "table-footer-group", "table-header-group", "table-row-group", "table-row",
-])
-
 const flowTags = new Set(["div", "p", "section", "article", "aside", "header", "footer", "main", "nav", "ul", "ol",
   "li", "figure", "figcaption", "pre", "dl", "dt", "dd", "blockquote", "address", "h1", "h2", "h3", "h4", "h5", "h6", "img"])
 const flowChild = (node: TreeNode) => node.kind === "element" && flowTags.has(node.tag)
-
-// Paint containment has no effect on a non-atomic inline box or an internal table box
-// (CSS Containment), and a `contents` box does not exist. A pasted section root keeps
-// only these displays, under any variant; `hidden` paints nothing to contain.
-const paintBoxes = new Set([
-  "block", "flex", "grid", "flow-root", "inline-block", "inline-flex", "inline-grid",
-  "list-item", "table", "table-cell", "table-caption", "hidden",
-])
-// Each of these sets a `contain` value that keeps paint containment.
-const paintContainment = new Set(["contain-paint", "contain-content", "contain-strict"])
-const pseudoElements = "before|after|backdrop|placeholder|file|marker|selection|first-letter|first-line"
-const pseudoElement = new RegExp(`^(?:${pseudoElements})$`)
-
-// Judge the classes the emitter writes on the root, not the pasted text. A utility behind
-// a pseudo-element variant (`before:inline`) styles the decoration, not the section.
-function holdsPaintContainment(className: string) {
-  return className.split(/\s+/).filter(Boolean).every(token => {
-    const variants = token.replace(/^!/, "").split(":")
-    const utility = variants.pop()!.replace(/^!|!$/g, "")
-    if (variants.some(variant => pseudoElement.test(variant))) return true
-    if (displayClasses.has(utility)) return paintBoxes.has(utility)
-    return !utility.startsWith("contain-") || paintContainment.has(utility)
-  })
-}
 
 function isDisplayClass(token: string) {
   return !token.includes(":") && displayClasses.has(token.replace(/^!|!$/g, ""))
@@ -107,17 +90,20 @@ function preservesSpace(tag: string, tokens: string[], inherited: boolean) {
   return tag === "pre" || inherited
 }
 
-type Reason = {
+export type Reason = {
   key: "code.referenceExists" | "code.missingPasted" | "code.missingSite"
     | "code.checkFailed" | "code.checkName" | "code.labelLimit" | "code.nameLimit"
     | "code.pasteLimit" | "code.syntax" | "code.cannotAdapt" | "code.invalidType" | "code.emptyLabel"
-    | "code.protectedBlock" | "code.registered" | "code.outOfFlow" | "code.mostlyForm" | "code.formField" | "code.descriptorExists"
+    | "code.protectedBlock" | "code.registered" | "code.outOfFlow" | keyof typeof pasteRefusals | "code.formField" | "code.noAnswer" | "code.descriptorExists"
     | "code.rendererExists" | "code.styleExists" | "code.tooLargeToPublish" | "code.nestedList" | "code.mixedList"
+    | `prompt.refused.${PromptRefusal | "notCreated"}`
   values?: Record<string, string | number>
 } | { key: "code.diagnostic"; values: { detail: string } }
+  /** Of `blocks`, not of `blocks.create`: what every write to a block says about a change that stopped before its end. */
+  | { key: "write.pending"; values: { block: string } }
 
 // Adapt the plain diagnostics from persistence and style checks at the converter boundary.
-function diagnostic(detail: string): Reason {
+export function diagnostic(detail: string): Reason {
   if (detail === "Invalid BlockSpec: type must be kebab-case") return { key: "code.invalidType" }
   if (detail === "Invalid BlockSpec: label must be a non-empty string") return { key: "code.emptyLabel" }
   const protectedBlock = /^Block "([^"]+)" cannot be changed: its files belong to formulacms\.$/.exec(detail)
@@ -132,6 +118,11 @@ function diagnostic(detail: string): Reason {
     if (detail.startsWith(prefix)) return { key, values: { path: detail.slice(prefix.length) } }
   }
   return { key: "code.diagnostic", values: { detail } }
+}
+/** The reason of an error that was thrown. */
+export function reasonOf(error: Error): Reason {
+  const problem = blockWriteProblem(error)
+  return problem?.kind === "pending" && problem.block ? { key: "write.pending", values: { block: problem.block } } : diagnostic(error.message)
 }
 
 type Warning = { reasonInfo?: Reason; code: string; range: Span; className?: string; message?: string }
@@ -160,7 +151,7 @@ function containmentRoot(roots: TreeNode[]) {
 // The scaffold's row key (scaffold.ts emitFieldJsx), at the first list depth.
 const rowKey = fromCodeRowKey
 
-const linkReason = "Link destination with a separately bound text label."
+export const linkReason = "Link destination with a separately bound text label."
 const anchors = (node: TreeNode): number => node.kind === "text" ? 0
   : (node.tag === "a" ? 1 : 0) + node.children.reduce((count, child) => count + anchors(child), 0)
 
@@ -326,27 +317,37 @@ function assemble(tree: BlockTree, identity: Pick<BlockSpec, "label" | "type">) 
     return nodes.every(collect) ? labels[0] : undefined
   }
 
-  // The title contract is single-line. Only fold breaks when every other
-  // child is literal text, so mixed headings still take the warned fallback.
-  function titleWithBreaks(children: TreeNode[], range: Span): TreeNode | undefined {
-    const lines = [""]
-    const breaks: Element[] = []
+  // The words of a heading with its line breaks and the marks that a title holds.
+  // Any other child, or a class that is no mark, takes the warned fallback.
+  function titleWords(children: TreeNode[], preserve: boolean, around: string[] = []): TitleNode[] | undefined {
+    const words: TitleNode[] = []
     for (const child of children) {
-      if (child.kind === "text" && !child.read) lines[lines.length - 1] += child.value
-      else if (child.kind === "element" && child.tag === "br" && !child.children.length) {
-        breaks.push(child)
-        lines.push("")
-      } else return
-    }
-    if (!breaks.length) return
-    const value = lines.map(line => line.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "")).join(" ")
-    if (!value.trim()) return
-    for (const br of breaks) {
-      for (const attr of br.attrs) {
-        if (attr.name !== "class") warn("unsupported-attribute", attr.range)
+      if (child.kind === "text") {
+        if (child.read) return
+        // A line end in the code is a line break only where the paste shows it.
+        const text = preserve ? child.value : child.value.replace(/[\t\n\f\r ]+/g, " ")
+        if (text) words.push({ type: "text", text, ...(around.length && { marks: around.map(type => ({ type })) }) })
+        continue
+      }
+      const names = classesOf(child)
+      if (child.tag === "br" && !child.children.length) {
+        words.push(hidesWords(names) ? { type: "text", text: " " } : { type: "hardBreak" })
+      } else {
+        const marks = titleMarkTag.test(child.tag) ? marksOf(child.tag, names) : []
+        if (!marks.length || names.some(name => !marksOf("", [name]).length)) return
+        const inside = titleWords(textRuns(child.children), preserve, [...new Set([...around, ...marks.map(mark => titleMarks[mark])])])
+        if (!inside) return
+        words.push(...inside)
       }
     }
-    return { kind: "text", value, range }
+    return words
+  }
+
+  function warnAttributes(nodes: TreeNode[]) {
+    for (const node of nodes) if (node.kind === "element") {
+      for (const attr of node.attrs) if (attr.name !== "class") warn(attr.warning ?? "unsupported-attribute", attr.range)
+      warnAttributes(node.children)
+    }
   }
 
   // Standalone anchors require every ancestor to be an admitted container.
@@ -463,32 +464,33 @@ function assemble(tree: BlockTree, identity: Pick<BlockSpec, "label" | "type">) 
       const imageStyle = attributes + natural + style
       return bind(name, { kind: "image" }, { ...image().default, alt }, imageStyle)
     }
-    const joined = heading && children.length > 1 ? titleWithBreaks(children, range) : undefined
-    const child = joined ?? (children.length === 1 ? children[0] : undefined)
-    if (child?.kind === "text" && child.value.trim() && !child.read) {
-      if (heading) {
-        if (joined || (preserve && /[\r\n]/.test(child.value))) warnings.push({
-          code: "title-line-breaks", range: child.range,
-          message: "Titles use one line. Line breaks in this heading will be lost.",
-        })
-        const first = !scope.row && !blockTitle && !lists
-        if (first) blockTitle = range
-        const item: ItemHeading = { role: "itemTitle" }
-        if (!first) (scope.row ? rowHeadings : itemHeadings).push(item)
-        const name = first ? "heading" : !scope.row ? `item${++itemTitles}Title`
-          : ++scope.titles > 1 ? `title${scope.titles}` : "title"
-        const field: FieldSpec = {
-          kind: "richText",
-          config: { contract: "title", heading: first ? { role: "blockTitle" } : item },
-        }
-        // Settlement treats these prefixes as serialized documents, even in literal pasted text.
-        const start = child.value.trimStart()
-        if (start.startsWith("[") || start.startsWith("{")) {
-          scope.display[name] = child.value
-          return bind(name, field, JSON.stringify(buildFieldDoc(child.value, field.config)), style)
-        }
-        return bind(name, field, child.value, style)
+    const words = heading ? titleWords(children, preserve) : undefined
+    if (words?.some(word => word.text?.trim())) {
+      warnAttributes(children)
+      const first = !scope.row && !blockTitle && !lists
+      if (first) blockTitle = range
+      const item: ItemHeading = { role: "itemTitle" }
+      if (!first) (scope.row ? rowHeadings : itemHeadings).push(item)
+      const name = first ? "heading" : !scope.row ? `item${++itemTitles}Title`
+        : ++scope.titles > 1 ? `title${scope.titles}` : "title"
+      const field: FieldSpec = {
+        kind: "richText",
+        config: { contract: "title", heading: first ? { role: "blockTitle" } : item },
       }
+      const plain = children.length === 1 && children[0]!.kind === "text" ? children[0].value : undefined
+      // Settlement can take these prefixes for a serialized document, even in literal pasted text.
+      if (plain !== undefined && !/^\s*[[{]/.test(plain) && !words.some(({ text }) => /[\r\n]/.test(text ?? ""))) return bind(name, field, plain, style)
+      // The spaces at the ends of a heading in the code are not seen.
+      const filled = words.filter(word => word.text?.trim())
+      filled[0]!.text = filled[0]!.text!.trimStart()
+      filled.at(-1)!.text = filled.at(-1)!.text!.trimEnd()
+      const seen = words.slice(words.indexOf(filled[0]!), words.lastIndexOf(filled.at(-1)!) + 1)
+      const value = toFieldShape(resolveFieldContract(field.config), JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: seen }] })).value
+      scope.display[name] = readFieldText(undefined, value, "title")
+      return bind(name, field, value, style)
+    }
+    const child = children.length === 1 ? children[0] : undefined
+    if (child?.kind === "text" && child.value.trim() && !child.read) {
       if (tag === "p" || tag === "span" || tag === "div") return text(child.value, style, tag)
     }
     if (heading) warn("unsupported-heading", range)
@@ -667,7 +669,16 @@ function assemble(tree: BlockTree, identity: Pick<BlockSpec, "label" | "type">) 
 }
 
 const cannotAdapt = fromCodeCannotAdapt
-const mostlyForm = "This section is mostly a form. From code cannot make forms yet."
+/** The refusals of an HTML paste before its conversion (paste-refusal.ts). */
+export const pasteRefusals = {
+  "code.siteHeaderOrFooter": "This is a site header or footer, not a block. Paste or describe one page section.",
+  "code.onlyTable": "Tables can't be copied yet.",
+  "code.mostlyForm": "Forms can't be copied yet.",
+  "code.severalBlocks": "Please paste one block at a time.",
+  "code.noTailwind": "This section can't be copied. Use Snapshot instead.",
+} as const
+/** AI failed or took too long. The paste is kept. */
+export const noAnswer = "AI did not answer. Try again."
 const formField = "This section has a form field. From code cannot make forms yet."
 // A pasted ul or ol that does not fold refuses the whole paste (owner 2026-12-21), by cause.
 const listRefusal = {
@@ -678,30 +689,40 @@ const listRefusal = {
 } as const
 const outOfFlow = "The outer element of this section is fixed or absolute, so the block would have no height. Remove that position and paste again."
 // The only paste ceiling is what the server can receive (lib/server-action-body-limit.ts).
-const sizeWarning = "This section is too large to send to the server. Paste a smaller section."
+export const syntaxWarning = "Check the syntax of this section before creating the block."
+export const sizeWarning = "This section is too large to send to the server. Paste a smaller section."
 
-// Mirror the trimmed label limit in persist.ts. Code names are repeated in generated styles.
+// Mirror the trimmed label limit in persist.ts.
 const labelLimit = 80
-const codeNameLimit = 80
+const slugOf = (name: string) => name.normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+/** Whether a name gives its block a code name. One in Japanese, Arabic, Russian or Greek has no letter for it. */
+export const hasCodeName = (name: string) => /[a-z]/.test(slugOf(name))
+/** Without such a letter it is `section`, with the numbers of the name: `section-2`. */
+const codeName = (name: string) => hasCodeName(name) ? slugOf(name) : `section-${slugOf(name)}`.replace(/-$/, "")
 export function checkBlockName(input: string, suppliedType?: string) {
   const label = input.trim()
   if (label.length > labelLimit)
     return invalidName(`Invalid block operation: label must be ${labelLimit} characters or less`,
       { key: "code.labelLimit", values: { limit: labelLimit } })
-  const type = suppliedType ?? (label.normalize("NFD").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "section")
-  if (type.length > codeNameLimit)
-    return invalidName(`Invalid block operation: code name must be ${codeNameLimit} characters or less`,
-      { key: "code.nameLimit", values: { limit: codeNameLimit } })
+  const type = suppliedType ?? codeName(label)
+  if (toCamel(type).length > CODE_NAME_LIMIT)
+    return invalidName(`Invalid block operation: code name must be ${CODE_NAME_LIMIT} characters or less`,
+      { key: "code.nameLimit", values: { limit: CODE_NAME_LIMIT } })
   return { label, type: type.trim() }
 }
 
 function invalidName(reason: string, reasonInfo: Reason) {
+  return refusedBlock("invalid-spec", reason, reasonInfo)
+}
+
+/** A refusal before any conversion: no code, no fields and no sample. */
+export function refusedBlock(code: string, reason: string, reasonInfo: Reason) {
   const spec: BlockSpec = {
     type: "", label: "", description: "", icon: "Layers", group: "misc",
     primary: { kind: "group", fields: {} }, preview: { primary: {} },
   }
-  const warnings: Warning[] = [{ code: "invalid-spec", range: { start: 0, end: 0 }, message: reason, reasonInfo }]
+  const warnings: (Warning & { reasonInfo: Reason })[] = [{ code, range: { start: 0, end: 0 }, message: reason, reasonInfo }]
   return { spec, rendererBody: "", asPasted: "", siteStyles: "", replacements: [], warnings, creatable: false, reason }
 }
 
@@ -746,14 +767,14 @@ export async function emitBlockForCreate(
     tokens(section).some(token => /^(?:[^:\s]+:)*!?\[contain:[^\]]*\]!?$/.test(token)))
   const empty = !Object.keys(output.spec.primary.fields).length &&
     !rendererBody.replace(/^<section[^>]*>|<\/section>$/g, "").trim()
-  const formMessage = form?.code === "form-loose" ? formField : mostlyForm
+  const formMessage = form?.code === "form-loose" ? formField : pasteRefusals["code.mostlyForm"]
   // The one place the list rule is checked: no pasted ul or ol reaches the block unless it was folded.
   const list = refusedList(tree.roots, output.analysis.lists)
   const listText = list && listRefusal[list.cause]
   if (oversized || syntax || unsupported || form || list || floating || escaping || empty) {
     const at = oversized ?? syntax ?? unsupported ?? form ?? list?.node ?? tree.warnings[0]
     const message = oversized ? sizeWarning
-      : syntax ? "Check the syntax of this section before creating the block."
+      : syntax ? syntaxWarning
       : unsupported ? cannotAdapt : form ? formMessage : listText ? listText.message : floating ? outOfFlow : cannotAdapt
     const reasonInfo: Reason = oversized ? { key: "code.pasteLimit" }
       : { key: syntax ? "code.syntax" : unsupported ? "code.cannotAdapt"

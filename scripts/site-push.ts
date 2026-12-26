@@ -1,4 +1,5 @@
 import nextEnv from "@next/env"
+import { failureLine } from "./lib/site-push/block-uses"
 import { withShellProvenance } from "./lib/site-push/process"
 import { pushSite } from "./lib/site-push/push"
 
@@ -10,7 +11,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
 if (process.argv[1]?.replaceAll("\\", "/").endsWith("/scripts/site-push.ts")) {
   main().catch((error: unknown) => {
-    console.error(`Push failed: ${error instanceof Error ? error.message : "The command did not finish."}`)
+    console.error(failureLine("Push", error))
     process.exitCode = 1
   })
 }

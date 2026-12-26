@@ -2,7 +2,9 @@
 
 
 import type { UseBlockTweak } from "./use-block-tweak"
-import { CORNER_AXES, type CornerAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { CORNER_AXES, TEXT_AXES, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { nextTextStep } from "@/lib/blocks/visual-tweak/scale"
+import { isText, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { useLocale, useTranslations } from "next-intl"
 
 /** Token spacing controls for the approved simulator inspector. */
@@ -24,6 +26,7 @@ import {
 
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { SIM_ACCENT } from "./sim-accent"
 import { canAxisGoNegative } from "@/lib/blocks/visual-tweak/capabilities"
 import { cn } from "@/lib/utils"
 
@@ -74,23 +77,30 @@ function SideIcon({ side, active }: { side: Marker; active: boolean }) {
   )
 }
 
-/** Whether typed text is a value the field would commit as a change: a finite
- *  number the axis accepts (as `commit` rounds it) that differs from the value
- *  shown now. Used only to enable Save early; it never writes an edit. */
-function typedWouldChange(
-  text: string,
-  shown: string,
-  allowNegative: boolean
-): boolean {
-  const n = Math.round(Number.parseFloat(text))
-  if (!Number.isFinite(n) || (n < 0 && !allowNegative)) return false
-  return n !== Number.parseFloat(shown)
+type CellAxis = ToolbarSpacingAxis | CornerAxis | TextAxis
+
+/** The number the field commits for a typed text, or null when it takes none.
+ *  Tailwind's numeric spacing has quarter steps, so whole px only. Margins
+ *  accept a negative value (`-mt-4`); padding, gap and corners do not. */
+function readTyped(axis: CellAxis, typed: string): number | null {
+  if (isText(axis)) {
+    // The whole text must be the number: the 143 of "143%" would be a wrong ratio.
+    // A French keyboard types 1,43; a design file gives 24px.
+    const number = (axis === "text" ? /^(\d*[.,]?\d+)\s*(?:px)?$/ : /^(\d*[.,]?\d+)$/).exec(typed.trim())?.[1]
+    if (!number) return null
+    const suffix = textSuffix(axis, Number(number.replace(",", ".")))
+    return suffix === null ? null : Number(suffix)
+  }
+  const n = Math.round(Number.parseFloat(typed))
+  return Number.isFinite(n) && (n >= 0 || canAxisGoNegative(axis)) ? n : null
 }
 
-interface SideInputProps<A extends ToolbarSpacingAxis | CornerAxis> {
+interface SideInputProps<A extends CellAxis> {
   axis: A
   label: string
-  side: Marker
+  side?: Marker
+  /** Text cells: the number their class holds now, null when only measured. A corner: null while the site's corner is on. */
+  own?: string | null
   active?: boolean
   onActive?: (active: boolean) => void
   value: string
@@ -108,10 +118,11 @@ interface SideInputProps<A extends ToolbarSpacingAxis | CornerAxis> {
  *  `draft` so partial typing survives external re-renders — but when the value
  *  changes and the input is NOT being typed into (unfocused, or the change came
  *  from an arrow-key step), the draft resyncs from the new value. */
-function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
+function SideInput<A extends CellAxis>({
   axis,
   label,
   side,
+  own,
   active = false,
   onActive,
   value,
@@ -147,11 +158,12 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
     if (!typingRef.current) setDraft(value)
   }, [value])
 
-  // Margins accept a negative typed value (`-mt-4`); padding/gap clamp at 0, so
-  // a negative there is rejected locally (draft reverts). The hook re-checks the
-  // same axis policy, but reverting here keeps a bad padding entry from lingering
-  // in the field.
-  const allowNegative = canAxisGoNegative(axis)
+  /** Whether typed text would commit as a change; it only enables Save early.
+   *  A text number changes nothing only when its class already holds it. */
+  function typedWouldChange(typed: string): boolean {
+    const n = readTyped(axis, typed)
+    return n !== null && (isText(axis) || own === null ? String(n) !== own : n !== Number.parseFloat(value))
+  }
 
   function commit(el: HTMLInputElement) {
     // The field shows a shortened value (51.25 shows 51.3), so leaving it
@@ -162,30 +174,42 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
     }
     typingRef.current = false
     setPending(false)
-    const typed = Number.parseFloat(el.value)
-    // Tailwind's numeric spacing has quarter steps, so whole px only.
-    const n = Math.round(typed)
-    if (Number.isFinite(n) && (n >= 0 || allowNegative)) {
-      if (n !== typed) setDraft(String(n))
-      onSet(axis, n / 16)
-    } else {
+    // A bad entry puts the old value back instead of lingering in the field.
+    const n = readTyped(axis, el.value)
+    setDraft(n === null ? value : String(n))
+    if (n !== null) onSet(axis, isText(axis) ? n : n / 16)
+  }
+
+  /** One arrow press. A text cell steps from the number typed in it, as one edit. */
+  function step(direction: "up" | "down") {
+    if (isText(axis) && typingRef.current) {
+      const typed = readTyped(axis, draft)
+      if (typed !== null) {
+        const next = nextTextStep(axis, typed, direction)
+        // Past the last step the typed number stays and waits for Enter or blur.
+        if (next === null) return
+        typingRef.current = false
+        setPending(false)
+        setDraft(String(next))
+        onSet(axis, next)
+        return
+      }
       setDraft(value)
     }
+    typingRef.current = false
+    setPending(false)
+    onStep(axis, direction)
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     switch (event.key) {
       case "ArrowUp":
         event.preventDefault()
-        typingRef.current = false
-        setPending(false)
-        onStep(axis, "up")
+        step("up")
         return
       case "ArrowDown":
         event.preventDefault()
-        typingRef.current = false
-        setPending(false)
-        onStep(axis, "down")
+        step("down")
         return
       case "Enter":
         event.preventDefault()
@@ -210,7 +234,7 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
         disabled && "opacity-60"
       )}
     >
-      <SideIcon side={side} active={active} />
+      {side && <SideIcon side={side} active={active} />}
       <input
         type="text"
         inputMode="decimal"
@@ -218,7 +242,7 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
         onChange={(event) => {
           typingRef.current = true
           setDraft(event.target.value)
-          setPending(typedWouldChange(event.target.value, value, allowNegative))
+          setPending(typedWouldChange(event.target.value))
         }}
         onBlur={(event) => {
           onActive?.(false)
@@ -235,7 +259,7 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
         className="w-full min-w-0 bg-transparent text-[11px] tabular-nums text-foreground outline-none disabled:cursor-not-allowed"
       />
       <span aria-hidden className="text-[10px] text-muted-foreground">
-        {value === "auto" ? "" : "px"}
+        {value === "auto" || axis === "leading" ? "" : "px"}
       </span>
       <span className="flex shrink-0 flex-col opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
         <Button
@@ -246,11 +270,7 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
           aria-label={fr ? `Augmenter ${label}` : `Increase ${label}`}
           title={fr ? `Augmenter ${label}` : `Increase ${label}`}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            typingRef.current = false
-            setPending(false)
-            onStep(axis, "up")
-          }}
+          onClick={() => step("up")}
         >
           <ChevronUp />
         </Button>
@@ -262,11 +282,7 @@ function SideInput<A extends ToolbarSpacingAxis | CornerAxis>({
           aria-label={fr ? `Réduire ${label}` : `Decrease ${label}`}
           title={fr ? `Réduire ${label}` : `Decrease ${label}`}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            typingRef.current = false
-            setPending(false)
-            onStep(axis, "down")
-          }}
+          onClick={() => step("down")}
         >
           <ChevronDown />
         </Button>
@@ -422,8 +438,8 @@ export function BlockTweakToolbar({
 
 
 export function CornerToolbar({
-  linked, onLinkedChange, values, busy, onSpacingStep, onSpacingSet, onTypedPending,
-}: Pick<UseBlockTweak, "values" | "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
+  linked, onLinkedChange, siteCorner, onSiteCorner, values, busy, onSpacingStep, onSpacingSet, onTypedPending,
+}: Pick<UseBlockTweak, "siteCorner" | "onSiteCorner" | "values" | "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
   linked: boolean
   onLinkedChange: (linked: boolean) => void
 }) {
@@ -431,24 +447,51 @@ export function CornerToolbar({
   const [focused, setFocused] = useState<CornerAxis | null>(null)
   return (
     <div className="flex flex-col gap-2">
-      <ToggleGroup type="single" size="sm" className="self-end" aria-label={t("title")}
-        value={linked ? "all" : "none"} onValueChange={(mode) => { if (mode) onLinkedChange(mode === "all") }}>
-        {LINKS.map(({ value, icon: Icon }) => (value === "all" || value === "none") && (
-          <ToggleGroupItem key={value} value={value} disabled={busy} title={t(value)} aria-label={t(value)}>
-            <Icon />
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+      <div className="flex items-center justify-between gap-2">
+        {/* A press while it is on does nothing: a typed number takes its place. */}
+        <Button type="button" variant="secondary" size="sm" className={cn("px-2 text-xs", SIM_ACCENT.pressedTool)}
+          aria-pressed={siteCorner} data-state={siteCorner ? "on" : "off"} onClick={onSiteCorner} disabled={busy}>
+          {t("site")}
+        </Button>
+        <ToggleGroup type="single" size="sm" aria-label={t("title")}
+          value={linked ? "all" : "none"} onValueChange={(mode) => { if (mode) onLinkedChange(mode === "all") }}>
+          {LINKS.map(({ value, icon: Icon }) => (value === "all" || value === "none") && (
+            <ToggleGroupItem key={value} value={value} disabled={busy} title={t(value)} aria-label={t(value)}>
+              <Icon />
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
       <div className="relative grid grid-cols-2 gap-x-3 gap-y-5">
         {linked && <span aria-hidden className="pointer-events-none absolute inset-x-1/4 inset-y-3 rounded border border-primary/40" />}
         {CORNER_AXES.map((axis) => (
           <SideInput key={axis} axis={axis} side={axis} label={t(axis)}
             active={focused !== null && (linked || focused === axis)}
             onActive={(active) => setFocused(active ? axis : null)}
-            disabled={busy} value={values[axis] ?? "0"}
+            disabled={busy} value={values[axis] ?? "0"} own={siteCorner ? null : undefined}
             onStep={onSpacingStep} onSet={onSpacingSet} onTypedPending={onTypedPending} />
         ))}
       </div>
+    </div>
+  )
+}
+
+/** Font size and line height of the selected text, on the chosen screen size. */
+export function TextToolbar({
+  text, busy, onSpacingStep, onSpacingSet, onTypedPending,
+}: Pick<UseBlockTweak, "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
+  text: NonNullable<UseBlockTweak["text"]>
+}) {
+  const t = useTranslations("blocks.typography")
+  return (
+    <div className="grid grid-cols-2 gap-x-3">
+      {TEXT_AXES.map((axis) => (
+        <div key={axis} className="flex min-w-0 flex-col gap-1">
+          <span aria-hidden className="text-xs text-muted-foreground">{t(axis)}</span>
+          <SideInput axis={axis} label={t(axis)} value={text[axis].shown} own={text[axis].own} disabled={busy}
+            onStep={onSpacingStep} onSet={onSpacingSet} onTypedPending={onTypedPending} />
+        </div>
+      ))}
     </div>
   )
 }

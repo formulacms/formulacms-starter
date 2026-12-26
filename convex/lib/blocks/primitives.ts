@@ -362,12 +362,22 @@ export function isUploadedIconValue(value: unknown): value is UploadedIconValue 
     value.storageId.length > 0
 }
 
+/** The explicit empty value of an icon that shows a placeholder: a warning
+ * before publishing, never a blocker. Any other unusable value keeps its rule. */
+export function isIconPlaceholder(def: Primitive, value: unknown): boolean {
+  return def.kind === "icon" && def.config.showsPlaceholder === true && value === ""
+}
+
 /** System names remain strings; uploaded icons reuse the exact image shape.
  * The write gate owns name/Media validity, including stored-value preservation.
  */
 export function icon(config: {
   /** Internal button compatibility policy; omitted from authoring specs and UI. */
   acceptLegacyImages?: boolean
+  /** An empty icon keeps its place as a grey placeholder, as a picture does.
+   *  Set on new icon fields only: without it, stored content keeps its look
+   *  and its publishing rules. */
+  showsPlaceholder?: boolean
 } = {}) {
   return makePrimitive("icon", config, v.union(v.string(), imageValueValidator), "")
 }

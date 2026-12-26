@@ -9,7 +9,7 @@ export function assertRequiredBlockContent(locale: string, content: Record<strin
   const blockers = blocks.flatMap((block) => {
     const def = readBlockDefinition(block.type)
     if (!def) throw new ConvexError("UNKNOWN_BLOCK_TYPE")
-    return blockFieldGaps(def, block).filter((gap) => gap.code !== "placeholder_image")
+    return blockFieldGaps(def, block).filter((gap) => gap.code !== "placeholder_image" && gap.code !== "placeholder_icon")
       .map((gap) => ({
         code: "missing_required_block_field",
         params: {

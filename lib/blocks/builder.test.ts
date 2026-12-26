@@ -17,6 +17,7 @@ describe("createDefaultBlock", () => {
   test("defaults include every registered primary field", blockProfile(["hero"]), () => {
     const hero = createInstalledDefaultBlock("hero")
     expect(hero.primary).toEqual({
+      heading: '{"type":"doc","content":[{"type":"heading","attrs":{"level":1}}]}',
       eyebrow: "",
       eyebrowLinkLabel: "",
       eyebrowLink: { type: "none" },

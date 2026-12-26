@@ -27,10 +27,10 @@ import {
 import type { Block } from "@/convex/lib/blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import {
-  fieldHeadingLevel,
   resolvePageOutline,
 } from "@/lib/blocks/page-outline"
 import { flattenBlockContent } from "@/lib/blocks/flatten-content"
+import { drawParts } from "@/lib/blocks/open-parts"
 import type { TweakTargetMetadata } from "./tweak-target"
 import type { SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { BlockTargetLayer } from "./block-target-layer"
@@ -331,7 +331,6 @@ export function SimSampleFrame({
 
   const projected = projectSamples(seed, values)
   const entries = flattenBlockContent(projected)
-  if (targets.some((target) => target.tag === "PageHeading")) entries.push({ path: "page.heading", fieldLabel: "Page heading", kind: "richText", text: outline.pageHeading ?? "" })
   if (targets.some((target) => target.tag === "Buttons")) entries.push({ path: "items", fieldLabel: "Buttons", kind: "text", text: "" })
   // The active native field keeps its existing render seed until it finishes.
   const editedBlock = projectSamples(
@@ -339,12 +338,6 @@ export function SimSampleFrame({
     active ? { [active.field.path]: active.value } : {}
   )
   function intercept(path: string, rendered: ReactNode, kind?: string) {
-    if (path === "page.heading" && isValidElement<Record<string, unknown>>(rendered)) {
-      return cloneElement(rendered, {
-        "data-sim-field": path,
-        "aria-description": context.locale === "fr" ? "En lecture seule" : "Read only",
-      })
-    }
     // Images are selectable parts, but never editable sample text.
     if (kind === "image" && isValidElement<Record<string, unknown>>(rendered))
       return cloneElement(rendered, { "data-sim-field": canonicalSamplePath(path) })
@@ -377,10 +370,6 @@ export function SimSampleFrame({
           simulator={{
             block,
             plain: field.contract === "plain",
-            headingFloor: fieldHeadingLevel(
-              outline.fieldsByBlockId[seed.id],
-              path
-            ),
             onController(next) {
               const current = activeRef.current
               if (current?.id !== active.id) return
@@ -466,11 +455,16 @@ export function SimSampleFrame({
     previewRichText: ({ fieldPath, rendered }) =>
       intercept(fieldPath, rendered),
     previewField: ({ fieldPath, kind, rendered }) => intercept(fieldPath, rendered, kind),
+    // Edit: every part stands open. The key of its own draws the parts anew
+    // when the mode changes, so what a visitor action opened is forgotten.
+    previewKitBlock: (rendered) =>
+      mode === "edit"
+        ? drawParts(rendered, (key) => ({ key: `${key}:edit`, open: true, name: undefined }))
+        : rendered,
   }
   return (
     <>
       <style>{`
-        [data-public-simulator] [data-sim-field="page.heading"] { cursor: default; user-select: none; }
         html[data-sim-mode="preview"] [data-public-simulator],
         html[data-sim-mode="preview"] [data-public-simulator] * { cursor: default; }
         html[data-sim-mode="preview"] [data-public-simulator] a,

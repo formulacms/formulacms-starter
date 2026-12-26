@@ -20,8 +20,7 @@ import {
 } from "../support"
 
 /**
- * Page editor live preview: opening the page Heading in place (the first
- * block, a block that opens the page, renders it). Editing in the preview is always on (owner, 2026-11-21). Two
+ * Page editor live preview: opening the title of the first block in place. Editing in the preview is always on (owner, 2026-11-21). Two
  * variables, four combinations: the in-place editor's code is cold (every
  * script held back 800 ms from before the page loads, so its preload is
  * late) or warm (already loaded), and the page is fresh (no block selected,
@@ -42,7 +41,7 @@ import {
  *
  * The seeded blocks come from the block registry by capability
  * (`clickTimingSeeds` in `e2e/support.ts`), so the spec names no block type
- * and fits any starter: block 1 opens the page and has a one-line plain text
+ * and fits any starter: block 1 has a title and a one-line plain text
  * field, block 2 has a rich text field that holds several paragraphs (the
  * seed adds a second paragraph to it). A starter without such a block skips
  * the cases that need it, with the reason.
@@ -51,9 +50,9 @@ import {
  *
  * Preconditions: built English owner app; FR6_E2E_OWNER_USERNAME and
  * FR6_E2E_OWNER_PASSWORD name its owner. FR6_E2E_CLICK_PAGE_PATH is optional:
- * set, it names the editor of a page whose first block is the opener block
- * with its one-line text field, the rich text field below the Heading and a
- * Heading of at least two words each, and whose second block is the body
+ * set, it names the editor of a page whose first block is the titled block
+ * with its one-line text field, the rich text field below the title and a
+ * title of at least two words each, and whose second block is the body
  * block with at least two paragraphs, with no recovered browser draft (the release kit sets it). Unset, the spec
  * creates that page once per run. The cases edit nothing: Escape closes
  * each field unchanged. Server: as every non-disposable spec (see
@@ -64,9 +63,9 @@ import {
  */
 
 /** The seeded blocks, read from the registry by capability. */
-const { opener, body } = clickTimingSeeds()
-const NO_OPENER =
-  "this starter has no block that opens the page with a one-line plain text field in its example"
+const { titled, body } = clickTimingSeeds()
+const NO_TITLED =
+  "this starter has no block with a title and a one-line plain text field in its example"
 const NO_BODY =
   "this starter has no block with a rich text field that holds several paragraphs"
 const SEED_TITLE = "Click timing page"
@@ -74,7 +73,7 @@ const SEED_TITLE = "Click timing page"
 const LIVE_FRAME = 'iframe[src*="/live-frame/"]'
 const previewField = (path = "") =>
   `[data-preview-block-occurrence] [data-preview-field="${path}"]`
-const HEADING = previewField("page.heading")
+const HEADING = previewField(titled?.title)
 const BODY = previewField(body?.field)
 
 /**
@@ -88,10 +87,10 @@ type FieldTarget = {
 }
 const HEADING_FIELD: FieldTarget = {
   host: HEADING,
-  below: opener?.below && previewField(opener.below),
+  below: titled?.below && previewField(titled.below),
 }
 const EYEBROW_FIELD: FieldTarget = {
-  host: previewField(opener?.field),
+  host: previewField(titled?.field),
   below: HEADING,
 }
 const BODY_FIELD: FieldTarget = {
@@ -138,8 +137,8 @@ async function openEditor(page: Page) {
     )
     .toBe(true)
   const frame = liveFrame(page)
-  // Without an opener only the body cases run: its body shows the page.
-  await expect(frame.locator(opener ? HEADING : BODY).first()).toBeVisible()
+  // Without a titled block only the body cases run: its body shows the page.
+  await expect(frame.locator(titled ? HEADING : BODY).first()).toBeVisible()
   return frame
 }
 
@@ -635,7 +634,7 @@ const B398_REASON =
 test.describe("page preview: opening a field in place", () => {
   test.setTimeout(240_000)
   // Nothing to seed: skip before the sign-in.
-  test.skip(!opener && !body, `${NO_OPENER}, and ${NO_BODY}`)
+  test.skip(!titled && !body, `${NO_TITLED}, and ${NO_BODY}`)
 
   // Sign in through the real UI once per run, and create the page unless
   // FR6_E2E_CLICK_PAGE_PATH names one. Pass the latest cookies along one
@@ -699,7 +698,7 @@ test.describe("page preview: opening a field in place", () => {
     interaction: Interaction,
     target: FieldTarget = HEADING_FIELD,
     known?: "fail" | "fixme",
-    missing = opener ? undefined : NO_OPENER
+    missing = titled ? undefined : NO_TITLED
   ) {
     const b398 = known === "fail"
     const declare = known === "fixme" ? test.fixme : test
@@ -753,7 +752,7 @@ test.describe("page preview: opening a field in place", () => {
       interaction,
       HEADING_FIELD,
       undefined,
-      opener ? (body ? undefined : NO_BODY) : NO_OPENER
+      titled ? (body ? undefined : NO_BODY) : NO_TITLED
     )
 
   for (const interaction of INTERACTIONS)
@@ -778,7 +777,7 @@ test.describe("page preview: opening a field in place", () => {
 })
 
 /**
- * Creates the page the cases open: a new page, "Add example" for the opener
+ * Creates the page the cases open: a new page, "Add example" for the titled block
  * then the body block (each one this starter has), its body field replaced
  * in the form with two paragraphs, saved (the Save button turns disabled: nothing
  * left to save, so no browser draft for a case to recover). Returns its
@@ -788,7 +787,7 @@ async function seedPage(page: Page): Promise<string> {
   const locale = await adminLocale(page)
   const messages = adminMessages(locale)
   await page.goto("/admin/pages/new?type=page")
-  await page.getByLabel(messages.pages.newForm.headingLabel).fill(SEED_TITLE)
+  await page.getByLabel(messages.pages.newForm.nameLabel).fill(SEED_TITLE)
   const type = messages.sidebar.contentType.page.singular.toLowerCase()
   await page
     .getByRole("button", {
@@ -809,7 +808,7 @@ async function seedPage(page: Page): Promise<string> {
     name: messages.editor.blockBuilder.add,
     exact: true,
   })
-  const seeds = [opener, body].filter((seed) => seed !== undefined)
+  const seeds = [titled, body].filter((seed) => seed !== undefined)
   const blockLabel = (type: string) =>
     readInstalledBlockDefinition(type)!.labels![locale].label
   for (const [index, { type: blockType }] of seeds.entries()) {

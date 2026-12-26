@@ -210,6 +210,29 @@ describe("PageReadinessTrigger responsive labels", () => {
       screen.getByRole("dialog", { name: locale === "fr" ? "Préparation de la page" : "Page readiness" }),
     ).toBeInTheDocument()
   })
+
+  // Real case: two pasted blocks with empty icons give 28 warnings, a list
+  // higher than the window. jsdom has no layout, so the classes are the proof.
+  it("keeps a long list and its buttons in one box that scrolls inside the window", () => {
+    const warnings = Array.from({ length: 28 }, (_, index) => ({
+      code: "placeholder_icon", severity: "warning" as const, message: "raw", locales: ["en"],
+      field: `content.en.blocks.steps.primary.steps.${index}.icon`,
+      params: { blockId: "s", blockType: "steps", fieldName: `steps[${index}].icon` },
+    }))
+    render(
+      <PageReadinessTrigger
+        checklist={checklist({ canPublish: true, warnings })}
+        warningsAcknowledged={false}
+        canGenerateMeta={false}
+        onAction={vi.fn()}
+      />
+    )
+    fireEvent.click(screen.getByRole("button"))
+    const report = screen.getByRole("dialog")
+    expect(report).toHaveClass("max-h-(--radix-popover-content-available-height)", "overflow-y-auto")
+    expect(within(report).getAllByText(/missing icon\.$/)).toHaveLength(28)
+    expect(within(report).getAllByRole("button").length).toBeGreaterThan(0)
+  })
 })
 
 it("offers the localized field repair action with the occurrence target", blockProfile(["hero"]), () => {

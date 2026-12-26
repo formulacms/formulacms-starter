@@ -190,13 +190,12 @@ describe("buildFieldDoc", () => {
     }
   });
 
-  test("keeps empty input and turns every title newline into one space in the canonical heading", () => {
+  test("B770: keeps empty input and turns the newlines of a title into one line break", () => {
     const empty = buildFieldDoc("", blockTitle);
     expect(validateStrict(resolveFieldContract(blockTitle), JSON.stringify(empty))).toEqual({ ok: true });
     const multiline = buildFieldDoc("one\n\ntwo\n", blockTitle);
     const content = (multiline as { content: Array<{ content?: Array<{ type: string }> }> }).content[0]?.content ?? [];
-    expect(content.filter((node) => node.type === "hardBreak")).toHaveLength(0);
-    expect(content).toEqual([{ type: "text", text: "one two" }]);
+    expect(content).toEqual([{ type: "text", text: "one" }, { type: "hardBreak" }, { type: "text", text: "two" }]);
     expect(validateStrict(resolveFieldContract(blockTitle), JSON.stringify(multiline))).toEqual({ ok: true });
   });
 
@@ -214,7 +213,7 @@ describe("buildFieldDoc", () => {
     // Review r2 P2 (2026-11-04): an end-anchored regex took 136 s on 1,000 newlines.
     const output = buildFieldDoc(`a${"\n".repeat(5000)} \n b${" \n".repeat(5000)}`, blockTitle);
     // The suite timeout still catches a regex blow-up.
-    expect((output as { content: Array<{ content?: unknown[] }> }).content[0]?.content).toEqual([{ type: "text", text: "a b" }]);
+    expect((output as { content: Array<{ content?: unknown[] }> }).content[0]?.content).toEqual([{ type: "text", text: "a" }, { type: "hardBreak" }, { type: "text", text: "b" }]);
   });
 
   test("parses emphasis while treating JSON and HTML-looking inputs as literal text", () => {
@@ -228,7 +227,7 @@ describe("buildFieldDoc", () => {
   });
 
   test("matches the frozen compatibility oracle byte for byte", () => {
-    const oracle = {"titleBlock":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Hero title"}]}]},"titleItem":{"type":"doc","content":[{"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"First line Second "},{"type":"text","text":"line","marks":[{"type":"bold"}]}]}]},"titleEmpty":{"type":"doc","content":[{"type":"heading","attrs":{"level":2}}]},"titleMultiline":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"one two"}]}]},"titleEmphasis":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"A "},{"type":"text","text":"bold","marks":[{"type":"bold"}]},{"type":"text","text":" and "},{"type":"text","text":"italic","marks":[{"type":"italic"}]},{"type":"text","text":" title"}]}]},"titleLiteralJson":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"{\"type\":\"doc\",\"content\":[]}"}]}]},"titleLiteralHtml":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"<h2>literal</h2>"}]}]},"legacyInline":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]},"legacyBasic":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]},"legacyFull":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]}} as const;
+    const oracle = {"titleBlock":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Hero title"}]}]},"titleItem":{"type":"doc","content":[{"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"First line"},{"type":"hardBreak"},{"type":"text","text":"Second "},{"type":"text","text":"line","marks":[{"type":"bold"}]}]}]},"titleEmpty":{"type":"doc","content":[{"type":"heading","attrs":{"level":2}}]},"titleMultiline":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"one"},{"type":"hardBreak"},{"type":"text","text":"two"}]}]},"titleEmphasis":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"A "},{"type":"text","text":"bold","marks":[{"type":"bold"}]},{"type":"text","text":" and "},{"type":"text","text":"italic","marks":[{"type":"italic"}]},{"type":"text","text":" title"}]}]},"titleLiteralJson":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"{\"type\":\"doc\",\"content\":[]}"}]}]},"titleLiteralHtml":{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"<h2>literal</h2>"}]}]},"legacyInline":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]},"legacyBasic":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]},"legacyFull":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"one two"}]},{"type":"paragraph","content":[{"type":"text","text":"three"}]}]}} as const;
     const cases: Array<[keyof typeof oracle, string, FieldContract | RichTextContractConfig, role?: Parameters<typeof buildFieldDoc>[2], options?: Parameters<typeof buildFieldDoc>[3]]> = [
       ["titleBlock", "Hero title", { contract: "title", heading: { role: "blockTitle" } }],
       ["titleItem", "First line\nSecond **line**", { contract: "title", heading: { role: "itemTitle" } }, undefined, { emphasis: true }],
@@ -267,10 +266,10 @@ describe("buildFieldDoc markdown option", () => {
     expect(validateStrict("full", JSON.stringify(doc))).toEqual({ ok: true });
   });
 
-  test("clamps a heading level into the contract's allowed levels", () => {
+  test("a heading has the level that the answer gives", () => {
     const doc = buildFieldDoc("# Top\n\n###### Deep", "basic", undefined, { markdown: true });
     expect(doc.content.map((node) => node.type)).toEqual(["heading", "heading"]);
-    expect(doc.content.map((node) => (node as { attrs: { level: number } }).attrs.level)).toEqual([2, 3]);
+    expect(doc.content.map((node) => (node as { attrs: { level: number } }).attrs.level)).toEqual([1, 6]);
     expect(validateStrict("basic", JSON.stringify(doc))).toEqual({ ok: true });
   });
 

@@ -1,12 +1,10 @@
 import { PLACEHOLDER_IMAGE_URL } from "./lib/blocks/primitives"
-import type { Block } from "./lib/blocks"
 import type { Doc } from "./_generated/dataModel"
-import { buildPMDocForContract } from "./lib/richtext/build"
 import { createSampleBlock } from "./lib/blocks/sample"
 import { buildPrePublishChecklist } from "./lib/publishing/checklist"
 /// <reference types="vite/client" />
-import { blockProfile } from "@/test-utils/block-profile"
-import { describe, expect, test } from "vitest"
+import { asFixtureHero, fixtureAsBlock, fixtureHeroType, fixtureProseType } from "@/test-utils/fixture-blocks"
+import { describe, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import schema from "./schema"
@@ -19,10 +17,15 @@ const canonicalBody = (text: string) =>
     content: [
       {
         type: "paragraph",
-        ...(text ? { content: [{ type: "text", text }] } : {}),
+        ...(text ? { content: [{ type: "description", text }] } : {}),
       },
     ],
   })
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS, hero: true })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const owner = { subject: "checklist-owner", tokenIdentifier: "checklist-owner" }
@@ -44,20 +47,19 @@ async function setup(defaultLocale: "en" | "fr" = "en") {
 describe("live checklist translation inputs and revision compatibility", () => {
   test.each(["en", "fr"] as const)(
     "block field, image, and missing-link variants survive the readiness validator in %s",
-    blockProfile(["hero"]),
     async (locale) => {
       const { actor } = await setup(locale)
-      const hero = (image: { url: string; alt: string }) => ({
+      const hero = (image: { url: string; alt: string }) => fixtureAsBlock({
         id: "hero",
-        type: "hero" as const,
+        type: "fixture-hero",
         enabled: true,
         primary: {
+          heading: "",
           eyebrow: "",
-          eyebrowLink: { type: "internal" as const },
           description: canonicalBody(""),
           image,
         },
-        items: [],
+        items: [{ label: "Go on", link: { type: "internal" }, withIcon: false, enabled: true }],
       })
       const pageId = await actor.mutation(api.cms.pages.create, {
         status: "draft",
@@ -79,7 +81,7 @@ describe("live checklist translation inputs and revision compatibility", () => {
           (item) => item.code === "missing_required_block_field" && item.params?.fieldName === "description"
         )
       ).toMatchObject({
-        params: { blockType: "hero", fieldName: "description" },
+        params: { blockType: "fixture-hero", fieldName: "description" },
         locales: [locale],
       })
       expect(
@@ -91,13 +93,13 @@ describe("live checklist translation inputs and revision compatibility", () => {
         checklist.warnings.find(
           (item) => item.code === "missing_image_alt_text"
         )
-      ).toMatchObject({ params: { blockType: "hero" } })
+      ).toMatchObject({ params: { blockType: "fixture-hero" } })
       expect(
         checklist.blockers.find((item) => item.code === "broken_internal_link")
       ).toMatchObject({
         params: {
           variant: "missing_link_target",
-          blockType: "hero",
+          blockType: "fixture-hero",
         },
       })
       await actor.mutation(api.cms.publication.saveEditorDraft, {
@@ -122,7 +124,7 @@ describe("live checklist translation inputs and revision compatibility", () => {
       ).toMatchObject({
         code: "placeholder_image",
         severity: "warning",
-        params: { variant: "image", blockType: "hero", blockId: "hero", fieldName: "image" },
+        params: { variant: "image", blockType: "fixture-hero", blockId: "hero", fieldName: "image" },
         locales: [locale],
       })
       expect(checklist.blockers.some((item) => item.params?.variant === "image")).toBe(false)
@@ -139,68 +141,38 @@ describe("live checklist translation inputs and revision compatibility", () => {
   )
 })
 
-// A Heading is mandatory independently for each language being published.
-test("Heading blockers are per locale and Title is an optional override", async () => {
-  const { buildPrePublishChecklist } =
-    await import("./lib/publishing/checklist")
-  const { buildPMDocForContract } = await import("./lib/richtext/build")
-  const heading = (value: string) =>
-    JSON.stringify(buildPMDocForContract(value, { contract: "title" }))
+// A name is mandatory independently for each language being published.
+test("a page without a name in one language is stopped for that language only", () => {
   const page = {
-    _id: "pages:heading",
     pageType: "page",
     content: {
-      en: { title: "English", heading: heading("English"), blocks: [] },
-      fr: { title: "Stale plain title", heading: heading(" "), blocks: [] },
+      en: { title: "English", blocks: [] },
+      fr: { title: " ", blocks: [] },
     },
-  } as unknown as import("./_generated/dataModel").Doc<"pages">
-  const checklist = buildPrePublishChecklist(page, {
-    defaultLocale: "en",
-    enabledLocales: ["en", "fr"],
-  })
-  expect(checklist.blockers).toEqual([
-    expect.objectContaining({ code: "missing_heading", locales: ["fr"] }),
+  } as unknown as Doc<"pages">
+  // Publish builds the checklist with the language it publishes as the default.
+  const blockers = (locale: string) => buildPrePublishChecklist(page, { defaultLocale: locale, enabledLocales: [locale] }).blockers
+  expect(blockers("en")).toEqual([])
+  expect(blockers("fr")).toEqual([
+    expect.objectContaining({ code: "missing_default_locale_title", locales: ["fr"] }),
   ])
-  expect(checklist.warnings.map((item) => item.code)).not.toContain(
-    "missing_seo_title"
-  )
 })
 
-test.each(["en", "fr"])(
-  "misplaced openers warn before publishing in %s",
-  (locale) => {
-    const hero = createSampleBlock("hero")
-    const body = createSampleBlock("rich-text")
-    const page = {
+// Owner 2026-12-23: a hero section is a normal block, anywhere on the page, any number of times.
+test.each(["en", "fr"])("two hero sections after a text publish in %s; only the H1 count is reported", (locale) => {
+  const page = (level: number) => {
+    const second = asFixtureHero(createSampleBlock(fixtureHeroType, { locale }))
+    second.primary.heading = second.primary.heading.replace('"level":1', `"level":${level}`)
+    return {
       pageType: "page",
-      content: {
-        [locale]: {
-          title: "Heading",
-          heading: JSON.stringify(
-            buildPMDocForContract("Heading", { contract: "title" })
-          ),
-          blocks: [body, hero],
-        },
-      },
+      content: { [locale]: { title: "Page", blocks: [createSampleBlock(fixtureProseType), createSampleBlock(fixtureHeroType, { locale }), second] } },
     } as unknown as Doc<"pages">
-    const localized = page.content![locale] as { blocks: Block[] }
-    const config = { defaultLocale: locale, enabledLocales: [locale] }
-    const checklist = buildPrePublishChecklist(page, config)
-    expect(checklist.canPublish).toBe(true)
-    expect(checklist.warnings).toContainEqual(
-      expect.objectContaining({ code: "opener_not_first", severity: "warning", locales: [locale] })
-    )
-    localized.blocks = [hero, body]
-    expect(
-      buildPrePublishChecklist(page, config).warnings.some(
-        (item) => item.code === "opener_not_first"
-      )
-    ).toBe(false)
-    localized.blocks = [{ ...body, enabled: false }, hero]
-    expect(
-      buildPrePublishChecklist(page, config).warnings.some(
-        (item) => item.code === "opener_not_first"
-      )
-    ).toBe(false)
   }
-)
+  const config = { defaultLocale: locale, enabledLocales: [locale] }
+  const h1 = (level: number) => {
+    const { canPublish, warnings } = buildPrePublishChecklist(page(level), config)
+    return [canPublish, ...warnings.filter(({ code }) => code.startsWith("h1_")).map(({ code, params }) => [code, params?.count])]
+  }
+  expect(h1(1)).toEqual([true, ["h1_multiple", 2]])
+  expect(h1(2)).toEqual([true])
+})

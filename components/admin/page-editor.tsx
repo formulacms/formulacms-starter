@@ -23,7 +23,7 @@ import {
 } from "./page-editor/lib/checklist-target"
 import { focusPageHeading } from "./page-editor/lib/page-heading-focus"
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
-import { readPageHeading } from "@/convex/lib/contentTypes/pageHeading"
+import { pageNameKind, readPageHeading, storedPageHeading } from "@/convex/lib/contentTypes/pageHeading"
 import { readBlock } from "@/convex/lib/blocks/identity"
 
 import {
@@ -185,6 +185,7 @@ import { PageHeaderMeta } from "./page-editor/components/page-header-meta"
 import { SettingsPanel } from "./page-editor/components/settings-panel"
 import { BlocksPanel } from "./page-editor/components/blocks-panel"
 import { RichTextHistoryGuard } from "./rich-text-editor"
+import { useBlockModuleAvailability, useModuleStateFailure } from "./admin-module-state-provider"
 import { SnapshotHistoryPanelSlot } from "./page-editor/components/snapshot-history-panel"
 import {
   usePageSave,
@@ -213,7 +214,6 @@ import {
   publishBlockerMessage,
   withCurrentBlockGaps,
   withCurrentHeading,
-  withCurrentOpenerPlacement,
   withCurrentH1Warnings,
 } from "./page-editor/lib/checklist"
 import {
@@ -234,6 +234,7 @@ import {
 import {
   hasChecklistBlockField,
   isChecklistHeading,
+  isLinkWarning,
   languageNameInSentence,
   ringNextFocusedTarget,
   type PageReadinessSuggestion,
@@ -295,11 +296,11 @@ const asBlockBodyLocaleBag = (value: unknown): BlockBodyLocaleReadBag =>
 
 const headingContract = resolveFieldContract("title")
 
-/** The checklist items a field action may focus: blockers and sample-link warnings. */
+/** The checklist items a field action may focus: blockers and link warnings. */
 function focusableChecklistKey(checklist: PrePublishChecklist) {
   return checklistItemsKey([
     ...checklist.blockers,
-    ...checklist.warnings.filter((item) => item.code === "sample_link"),
+    ...checklist.warnings.filter(isLinkWarning),
   ])
 }
 
@@ -711,8 +712,13 @@ function PageEditorSession({
   const adminLocale = useLocale()
   const format = useFormatter()
   const t = useTranslations("editor.page")
-  const ownsPageHeading =
-    contentTypeDefs[page.pageType].capabilities.pageHeading
+  const moduleAvailability = useBlockModuleAvailability()
+  const moduleStateFailed = useModuleStateFailure()
+  const nameKind = pageNameKind(contentTypeDefs[page.pageType])
+  const ownsPageHeading = nameKind === "heading"
+  const nameLabel = t(
+    nameKind === "name" ? "pageName" : ownsPageHeading ? "pageTitle" : "plainPageTitle"
+  )
   const tPageSave = useTranslations("editor.pageSave")
   const tLanguageChange = useTranslations("editor.page.languageChange")
   const readinessCopy = usePrePublishReadinessCopy()
@@ -1449,24 +1455,26 @@ function PageEditorSession({
   const [seoOgImage, setSeoOgImageState] = useState(
     retainedSharedDraft?.values.seoOgImage ?? page.seo?.ogImage ?? ""
   )
+  const headingValue =
+    storedPageHeading(localizedFieldValues) ??
+    JSON.stringify(buildPMDocForContract(title, { contract: "title" }))
   const visiblePrePublishChecklist = (() => {
     if (!prePublishChecklist || prePublishChecklistError) return undefined
 
-    // Opener order and block gaps follow the unsaved blocks of this language,
-    // and its Heading blocker follows the unsaved Heading. A language with no
-    // saved version gets no added Heading blocker: its tab names the missing
-    // language instead.
+    // Heading counts and block gaps follow the unsaved blocks of this language,
+    // and its name blocker follows the unsaved name. A language with no saved
+    // version gets no added blocker: its tab names the missing language instead.
     const currentChecklist = withCurrentHeading(
       withCurrentBlockGaps(
         withCurrentH1Warnings(
-          withCurrentOpenerPlacement(prePublishChecklist, blocks, currentLocale),
+          prePublishChecklist,
           {
             blocks,
             locale: currentLocale,
-            pageHeading: typeof localizedFieldValues.heading === "string"
-              ? localizedFieldValues.heading
-              : JSON.stringify(buildPMDocForContract(title, { contract: "title" })),
+            pageHeading: ownsPageHeading ? headingValue : undefined,
             pageType,
+            // As the server: an unreadable module state counts every heading.
+            availability: moduleStateFailed ? undefined : moduleAvailability,
           }
         ),
         blocks,
@@ -1475,9 +1483,9 @@ function PageEditorSession({
       {
         locale: currentLocale,
         defaultLocale,
-        heading: title,
-        addMissing:
-          ownsPageHeading && page.content?.[currentLocale] !== undefined,
+        pageType: page.pageType,
+        name: title,
+        addMissing: page.content?.[currentLocale] !== undefined,
       }
     )
 
@@ -1542,14 +1550,10 @@ function PageEditorSession({
       }
     }
 
-    const titleIsPresent = title.trim().length > 0
     const seoDescriptionIsPresent =
       metaDescription.trim().length > 0 || !!page.seo?.metaDescription?.trim()
     const hasContentSections = blocks.length > 0
     const blockers = currentChecklist.blockers.filter((item) => {
-      if (item.code === "missing_default_locale_title") {
-        return item.locales?.[0] === currentLocale ? !titleIsPresent : true
-      }
       if (!descriptorFieldContentPresent(item)) return false
       return true
     })
@@ -3620,10 +3624,6 @@ function PageEditorSession({
     setLocalizedFieldValues({ ...localizedFieldValues, heading })
     updateHeadingText(readPageHeading({ heading }))
   }
-  const headingValue =
-    typeof localizedFieldValues.heading === "string"
-      ? localizedFieldValues.heading
-      : JSON.stringify(buildPMDocForContract(title, { contract: "title" }))
   // A plain title writer: only types without a page Heading reach it.
   function handleTitleChange(val: string) {
     if (transferPendingRef.current) return
@@ -4058,7 +4058,9 @@ function PageEditorSession({
         recoveryDraft.locale !== currentLocale
           ? t("recovery.locale", { locale: recoveryDraft.locale.toUpperCase() })
           : null,
-        recoveryDraft.title !== title ? t("recovery.titleDiffers") : null,
+        recoveryDraft.title !== title
+          ? t(nameKind === "name" ? "recovery.nameDiffers" : "recovery.titleDiffers")
+          : null,
         recoveryDraft.blocks.length !== blocks.length
           ? t("recovery.blockCount", {
               count: recoveryDraft.blocks.length,
@@ -4118,8 +4120,8 @@ function PageEditorSession({
   ) {
     const accepted = acceptedChecklistSaves.current.get(locale)
     if (!accepted) return true
-    // The sample-link warning's "Edit text" focuses like a blocker's Go to field.
-    const candidates = item.code === "sample_link"
+    // A link warning's "Edit text" focuses like a blocker's Go to field.
+    const candidates = isLinkWarning(item)
       ? accepted.checklist?.warnings
       : accepted.checklist?.blockers
     if (
@@ -4364,7 +4366,10 @@ function PageEditorSession({
 
     return (
       <RichTextHistoryGuard disabled={isSaveOrPublishPending()} isPending={isSaveOrPublishPending}>
-      <div className="flex h-screen flex-col max-md:-mx-2">
+      {/* The height is the window minus the top padding of <main> (admin-shell.tsx);
+          the negative margin takes away its bottom padding. So the document has
+          no room to scroll. */}
+      <div className="flex h-[calc(100vh-3.5rem)] -mb-6 md:h-[calc(100vh-1.5rem)] lg:h-[calc(100vh-2rem)] lg:-mb-8 flex-col max-md:-mx-2">
         <PageEditorContributionCommands commands={contributionCommands} />
         {/* Unsaved banner — suppressed while a save is in flight so it doesn't
           briefly reappear alongside the "Saved" toast (Friction E). */}
@@ -4496,7 +4501,7 @@ function PageEditorSession({
           Desktop: identity owns the full first row; actions wrap below it. */}
         <header className="relative -mx-4 mb-3 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1 gap-y-2 border-b bg-background px-3 pt-6 pb-2 sm:mx-0 sm:flex sm:flex-col sm:items-stretch sm:gap-3 sm:px-4 sm:py-3">
           <h1 className="sr-only">
-            {title || t(ownsPageHeading ? "pageTitle" : "plainPageTitle")}
+            {title || nameLabel}
           </h1>
           {/* Identity + attention indicators */}
           <div className="contents sm:flex sm:w-full sm:min-w-0 sm:items-center sm:gap-3">
@@ -4524,7 +4529,7 @@ function PageEditorSession({
                   <HeadingInput
                     key={currentLocale}
                     value={headingValue}
-                    label={t("pageTitle")}
+                    label={nameLabel}
                     locale={currentLocale}
                     disabled={workflow.editingLocked || transferPending}
                     invalid={titleMissing}
@@ -4535,15 +4540,11 @@ function PageEditorSession({
                   <input
                     id="page-title"
                     type="text"
-                    aria-label={t(
-                      ownsPageHeading ? "pageTitle" : "plainPageTitle"
-                    )}
+                    aria-label={nameLabel}
                     value={title}
                     onChange={(e) => handleTitleChange(e.target.value)}
                     disabled={workflow.editingLocked || transferPending}
-                    placeholder={t(
-                      ownsPageHeading ? "pageTitle" : "plainPageTitle"
-                    )}
+                    placeholder={nameLabel}
                     aria-invalid={titleMissing || undefined}
                     aria-describedby={titleMissing ? titleRequiredId : undefined}
                     className="w-full border-none bg-transparent text-base font-semibold outline-none placeholder:text-muted-foreground/50 focus:ring-0 aria-invalid:ring-3 aria-invalid:ring-destructive/20 sm:rounded-sm sm:focus-visible:ring-3 sm:focus-visible:ring-ring/50 sm:aria-invalid:focus-visible:ring-destructive/40 dark:aria-invalid:ring-destructive/40"
@@ -4557,7 +4558,11 @@ function PageEditorSession({
                     >
                       <CircleAlert className="size-3.5 shrink-0" />
                       <span className="min-w-0 truncate">
-                        {tPageSave(ownsPageHeading ? "titleRequired" : "plainTitleRequired")}
+                        {tPageSave(
+                          nameKind === "name"
+                            ? "nameRequired"
+                            : ownsPageHeading ? "titleRequired" : "plainTitleRequired"
+                        )}
                       </span>
                     </span>
                   ) : null}
@@ -5245,10 +5250,12 @@ function PageEditorSession({
           {/* The preview's sticky bar publishes its height here (live-preview-frame).
               It sticks below this scroller's top padding (1rem, md 1.5rem), so
               scrolling stops at padding + bar height + 0.5rem for the outline. */}
+          {/* `relative` holds the hidden (sr-only) labels of the open form; without
+              it they make the document higher than the window. */}
           <div
             data-preview-scroller=""
             data-help-clearance
-            className="flex-1 overflow-y-auto p-4 max-md:px-0 md:p-6 motion-safe:scroll-smooth scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)] md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]"
+            className="relative flex-1 overflow-y-auto p-4 max-md:px-0 md:p-6 motion-safe:scroll-smooth scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)] md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]"
           >
             <fieldset
               disabled={workflow.editingLocked || transferPending}
@@ -5357,6 +5364,7 @@ function PageEditorSession({
 
               {activePanel === "seo" && (
                 <SeoPanel
+                  pageType={pageType}
                   currentLocale={currentLocale}
                   title={title}
                   blocks={blocks}

@@ -1,4 +1,5 @@
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { asFixtureProse, fixtureAsBlock, fixtureProseType } from "@/test-utils/fixture-blocks"
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
@@ -13,6 +14,11 @@ import {
   createPublicSnapshotProjectionReader,
   readCurrentSnapshotProjection,
 } from "./lib/publishing/snapshots"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { ALL_FIXTURE_BLOCK_DEFS, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: ALL_FIXTURE_BLOCK_DEFS })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const identity = {
@@ -267,14 +273,14 @@ describe("published descendant worker", () => {
         pageType: "page",
         localized: { title: "Frozen title" },
         blocks: [
-          {
+          fixtureAsBlock({
             id: "body",
-            type: "rich-text",
+            type: "fixture-prose",
             enabled: true,
             primary: {
               // Owner 2026-12-06: publication fixtures fill every required content field.
 
-              heading: createSampleBlock("rich-text").primary.heading,
+              heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading,
               body: JSON.stringify({
                 type: "doc",
                 content: [
@@ -306,7 +312,7 @@ describe("published descendant worker", () => {
                 ],
               }),
             },
-          },
+          }),
         ],
       },
     })
@@ -929,15 +935,15 @@ describe("published descendant worker", () => {
     await f.owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: child, locale: "en", slug: "a-child", expectedDraftGeneration: state.draftGeneration,
       expectedLifecycleGeneration: 1,
-      draft: { pageType: "page", localized: { title: "Frozen links" }, blocks: [{
-        id: "linked-body", type: "rich-text", enabled: true,
+      draft: { pageType: "page", localized: { title: "Frozen links" }, blocks: [fixtureAsBlock({
+        id: "linked-body", type: "fixture-prose", enabled: true,
         primary: { // Owner 2026-12-06: publication fixtures fill every required content field.
- heading: createSampleBlock("rich-text").primary.heading, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{
+ heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{
           type: "text", text: "Published target", marks: [{ type: "link", attrs: {
             href: "/target", pageId: target, target: null, rel: null,
           } }],
         }] }] }) },
-      }] },
+      })] },
     })
     await f.publish(child)
     const sibling = await f.create("z-sibling", f.root)

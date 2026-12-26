@@ -171,7 +171,7 @@ export function isPrimaryListPath(primary: Primitive, fieldPath: string) {
   }
   return false
 }
-function descriptorAt(block: Block, path: string[]): Primitive | undefined {
+export function descriptorAt(block: Block, path: string[]): Primitive | undefined {
   const def = readBlockDefinition(readBlock(block).type)
   if (!def) return undefined
   let descriptor: Primitive | undefined =

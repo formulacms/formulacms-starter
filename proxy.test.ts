@@ -1,15 +1,18 @@
 import { NextRequest } from "next/server"
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server"
+import { AUTH_JWT_COOKIE } from "@convex-dev/auth/ssr"
 import { ConvexError } from "convex/values"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  getToken: vi.fn(async (): Promise<string | null> => null),
   getCachedSiteConfig: vi.fn(),
   getSiteConfigState: vi.fn(),
   refreshSiteConfigState: vi.fn(),
   getCachedRedirectKeySet: vi.fn(),
   fetchQuery: vi.fn(),
   upstreamVary: { value: null as string | null },
+  siteModes: "light",
   intlOptions: [] as Array<{
     localeCookie?: unknown
     localeDetection?: unknown
@@ -22,7 +25,7 @@ vi.mock("@/lib/auth/convexAuth", () => ({
   convexAuthNextjsProxy:
     (handler: (request: unknown, ctx: unknown) => unknown) =>
     (request: unknown) =>
-      handler(request, {}),
+      handler(request, { getToken: mocks.getToken }),
 }))
 vi.mock("@/lib/i18n/site-config", () => ({
   getCachedSiteConfig: mocks.getCachedSiteConfig,
@@ -56,6 +59,7 @@ vi.mock("next-intl/middleware", async (importOriginal) => {
 // The starter ships no block simulator: its overlay twin of this seam is null
 // (FR2.0 rev3 S-j). Source-only simulator cases live in
 // proxy.block-simulator.test.ts.
+vi.mock("@/config/site-modes", () => ({ get SITE_MODES() { return mocks.siteModes } }))
 vi.mock("@/config/block-simulator", () => ({ BLOCK_SIMULATOR_ROUTE: null }))
 vi.mock("@/convex/_generated/api", () => ({
   api: {
@@ -118,6 +122,36 @@ describe("public locale proxy", () => {
       expect(mocks.fetchQuery).not.toHaveBeenCalled()
     }
   )
+
+  // Real case: walk-055, 1 of 13 presses on Preview refused for a signed-in owner.
+  describe.each([
+    ["POST", "/admin/blocks/create/ai-paste"],
+    ["GET", "/api/preview"],
+  ])("login passed on to the route handler of %s %s", (method, path) => {
+    const pass = (token: string | null) => {
+      mocks.getToken.mockResolvedValueOnce(token)
+      return proxy(
+        new NextRequest(`https://example.test${path}`, {
+          method,
+          headers: { cookie: `${AUTH_JWT_COOKIE}=old; other=kept` },
+        })
+      )
+    }
+
+    test("a renewed login replaces the old one, another cookie stays", async () => {
+      const response = await pass("renewed")
+      expect(response.headers.get("x-middleware-next")).toBe("1")
+      expect(
+        response.headers.get("x-middleware-request-cookie")?.split("; ")
+      ).toEqual([`${AUTH_JWT_COOKIE}=renewed`, "other=kept"])
+    })
+
+    test("signed out: no login is added", async () => {
+      const response = await pass(null)
+      expect(response.headers.get("x-middleware-next")).toBe("1")
+      expect(response.headers.get("x-middleware-override-headers")).toBeNull()
+    })
+  })
 
   test.each(["/authors", "/author/x"])(
     "exported matcher admits public path %s",
@@ -248,6 +282,27 @@ describe("public locale proxy", () => {
     await expect(response.text()).resolves.toMatch(
       /formulacms is reconnecting[\s\S]*formulacms couldn’t reach its backend[\s\S]*Nothing has been reset/
     )
+  })
+
+  test.each([
+    ["light", "light"],
+    ["dark", "dark"],
+    ["both", "light dark"],
+  ])("a site that shows %s reconnects in %s, and the admin in the mode of the device", async (modes, colorScheme) => {
+    mocks.siteModes = modes
+    try {
+      for (const [path, expected] of [
+        ["/", colorScheme], ["/fr/services", colorScheme],
+        ["/admin/pages", "light dark"], ["/setup", "light dark"], ["/sign-in", "light dark"],
+      ]) {
+        mocks.getSiteConfigState.mockResolvedValueOnce({ status: "unavailable" })
+        const html = await (await proxy(new NextRequest(`http://localhost:3000${path}`))).text()
+        expect(html).toContain(`<meta name="color-scheme" content="${expected}">`)
+        expect(html).toContain(`color-scheme: ${expected}; }`)
+      }
+    } finally {
+      mocks.siteModes = "light"
+    }
   })
 
   describe("first-run gate", () => {
