@@ -1,12 +1,15 @@
-import type { CompareResult, LossId } from "./check-types"
+import type { CompareResult, LossId, Place } from "./check-types"
 import { classParts } from "./paint-containment"
 
-type Key = "form" | "table" | "video" | "audio" | "map" | "embedded-page" | "colour" | "font" | "style" |
+type Key = "form" | "table" | "video" | "audio" | "map" | "embedded-page" | "colour" | "font" | "style" | "picture-part" |
   Exclude<LossId, "page-overlay" | "first-tag-outside" | "separate-paragraphs" | "identifier" | "hidden-words" | "refused-class" | "style-attribute">
-/** What a block could not take over, in the order of the paste: each key with its value once. The screen has the words for a key. */
+/** What a block could not take over, in the order of the paste: each key with its value once. The screen has the words for a key.
+ * `picture-part`: a part of a React paste whose code is not in the paste, taken as a picture. */
 export type NotCopied = { key: Key; value?: string }[]
 /** One such thing, and where it stands in the paste. */
 export type Lost = NotCopied[number] & { at: number }
+/** The same for what the reader of React left out. `click`: what a click does on a tag that is no button. */
+export type ReactLost = { key: Key | "click"; value?: string; at: number; place: Place }
 
 const longest = 40
 /** A text on one line, with 40 characters at most. */

@@ -137,7 +137,12 @@ function firstFormControl(row: HTMLElement): HTMLElement | "loading" | null {
  * their code arrives, which can take longer than any fixed delay. Wait for it
  * to appear instead, but give up after a cap or as soon as the user interacts,
  * so focus never jumps away from what they chose. */
-function focusWhenReady(row: HTMLElement, focus: (late: boolean) => boolean) {
+function focusWhenReady(
+  row: HTMLElement,
+  focus: (late: boolean) => boolean,
+  atOnce = false
+) {
+  let cancelled = false
   let observer: MutationObserver | null = null
   let giveUp: number | undefined
   function stopWaiting() {
@@ -169,7 +174,15 @@ function focusWhenReady(row: HTMLElement, focus: (late: boolean) => boolean) {
       passive: true,
     })
   })
+  // The letter typed right after a click in the preview is the next event, so
+  // the cursor is tried before it (B1162): after React's work, not inside it,
+  // because the focus may end an edit in the preview, which flushes too.
+  if (atOnce)
+    queueMicrotask(() => {
+      if (!cancelled && focus(true)) cancelAnimationFrame(frame)
+    })
   return () => {
+    cancelled = true
     cancelAnimationFrame(frame)
     stopWaiting()
   }
@@ -635,7 +648,7 @@ export function BlockBuilder({
       return Boolean(focusable) && document.activeElement === focusable
     }
 
-    const stopWaiting = focusWhenReady(rowNode, focusField)
+    const stopWaiting = focusWhenReady(rowNode, focusField, target.atOnce)
     return () => {
       stopWaiting()
       stopReveal()

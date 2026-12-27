@@ -5,6 +5,7 @@ import { isReactPaste, REACT_PASTE_REFUSAL } from "@/lib/blocks/authoring/code/i
 import { previewFromCode } from "@/lib/blocks/authoring/code/server"
 import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
 import { aiBlockFrom } from "@/lib/blocks/authoring/code/answer-block"
+import { pastedHtml } from "@/lib/blocks/authoring/code/react-paste"
 import { frozenAnswer } from "@/lib/blocks/frozen-answers"
 import { dropAnswer, holdAnswer } from "./held"
 import { requirePreviewOwner } from "./owner"
@@ -33,12 +34,14 @@ export async function previewAnswerAction(scenario: string, ...input: Paste) {
   const [code, name, look] = input
   const answer = frozenAnswer(scenario, code)
   if (!answer) return null
-  const block = await aiBlockFrom(code, name, answer)
+  const given = pastedHtml(code)
+  const html = given.ok ? given.html : code
+  const block = given.ok ? await aiBlockFrom(html, name, answer, undefined, given.react) : given
   if (!block.ok) {
     const { reason, reasonInfo, details } = block
     return { creatable: false as const, reason, reasonInfo, details, nonce: null }
   }
-  return { creatable: true as const, ...holdAnswer([code, name.trim(), look], answer, block) }
+  return { creatable: true as const, ...holdAnswer([html, name.trim(), look], answer, block) }
 }
 
 export async function clearCodePreviewAction(nonce: string) {

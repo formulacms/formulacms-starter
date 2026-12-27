@@ -142,8 +142,8 @@ type Part = NonNullable<ContentItem["parts"]>[number]
 
 const split = (value = "") => value.split(/\s+/).filter(Boolean)
 export const classesOf = (node: Element) => split(node.attrs.find(attr => attr.name === "class")?.value)
-const plain = (text: string) => text.trim().replace(/\s+/g, " ")
-const wordsIn = (node: TreeNode): string => node.kind === "text" ? node.value : node.tag === "br" ? " " : node.children.map(wordsIn).join("")
+export const plain = (text: string) => text.trim().replace(/\s+/g, " ")
+export const wordsIn = (node: TreeNode): string => node.kind === "text" ? node.value : node.tag === "br" ? " " : node.children.map(wordsIn).join("")
 export const hasWords = (node: TreeNode) => /\S/.test(wordsIn(node))
 const isWord = (text: string) => /[\p{L}\p{N}]/u.test(text)
 const wordsInSight = (node: TreeNode): string => node.kind === "text" ? node.value : hidesWords(classesOf(node)) ? "" : node.children.map(wordsInSight).join("")
@@ -173,7 +173,7 @@ export const hasPlace = (node: Element) => /^(?:a|button|img|svg)$/.test(node.ta
   classesOf(node).some(name => iconFont.test(name))
 const inSentence = (node: Element) => inlineTags.has(node.tag) && !classesOf(node).some(name => iconFont.test(name))
 /** Nothing but links and buttons. */
-const onlyLinks = (node: TreeNode): boolean => node.kind === "text" ? !/\S/.test(node.value) : /^(?:a|button)$/.test(node.tag) || node.children.every(onlyLinks)
+export const onlyLinks = (node: TreeNode): boolean => node.kind === "text" ? !/\S/.test(node.value) : /^(?:a|button)$/.test(node.tag) || node.children.every(onlyLinks)
 /** A paragraph or a heading of styled words alone, such as a bold start and a link: one text, as if words of its own stood there. */
 function isSentence(nodes: TreeNode[], { tag, classes }: Box) {
   const inner = nodes.filter(node => node.kind === "element")
@@ -486,7 +486,8 @@ function joinParagraphs({ children }: Node, items: Map<string, ContentItem>) {
 }
 
 type Content = { key: string; item: string }
-type Row = { nodes: Node[]; items: string[]; contents: Content[] }
+/** `texts`: the contents, where a paragraph that belongs to the one before it is no content of its own. */
+type Row = { nodes: Node[]; items: string[]; contents: Content[]; texts: Content[] }
 
 const within = (part: Content[], whole: Content[]) => {
   let at = 0
@@ -508,19 +509,19 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
   const cost = (amount: number) => spend(amount, around)
 
   // An inner group counts as one content. Hidden words in a link are compared apart.
-  const contentsOf = (ids: string[]): Content[] => {
+  const contentsOf = (ids: string[], joined = false): Content[] => {
     const seen = new Set<ContentGroup>()
-    return ids.flatMap((id): Content[] => {
+    return ids.flatMap((id, i): Content[] => {
       const inner = inGroup.get(id)
       if (inner) return seen.has(inner.group) ? [] : (seen.add(inner.group), [{ key: `group ${inner.tag}`, item: id }])
-      const { kind, level, linkForm, screenReaderOnly, inLink } = byId.get(id)!
-      if (screenReaderOnly && inLink) return []
+      const { kind, level, linkForm, screenReaderOnly, inLink, follows } = byId.get(id)!
+      if ((screenReaderOnly && inLink) || (joined && follows && i)) return []
       return [{ key: `${kind} ${level ?? linkForm ?? tagOf.get(byId.get(id)!.element)}`, item: id }, ...(units.has(id) ? [{ key: "unit", item: id }] : [])]
     })
   }
   const rowOf = (nodes: Node[]): Row => {
     const ids = nodes.flatMap(node => node.element.holds)
-    return { nodes, items: ids, contents: contentsOf(ids) }
+    return { nodes, items: ids, contents: contentsOf(ids), texts: contentsOf(ids, true) }
   }
   // A link with its label and its icon is one content.
   const amount = ({ contents }: Row) => contents.filter(({ key, item }) => {
@@ -546,7 +547,7 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
         const row = rowOf([node])
         cost(1 + row.contents.length)
         const last = run.at(-1)!.nodes[0]!
-        const fits = equal(row.contents, widest.contents) || (akin(node.classes, last.classes) &&
+        const fits = equal(row.contents, widest.contents) || equal(row.texts, widest.texts) || (akin(node.classes, last.classes) &&
           (within(row.contents, widest.contents) || within(widest.contents, row.contents)))
         if (!row.contents.length || !widest.contents.length || node.element.tag !== last.element.tag || !fits) break
         run.push(row)
@@ -589,8 +590,12 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
     const differences: RowDifference[] = []
     const note = (kind: RowDifference["kind"], detail: string, elementsAt: (string | undefined)[], has: boolean[]) =>
       differences.push({ kind, detail, rows: has.map((value, row) => ({ row, ...(elementsAt[row] && { element: elementsAt[row] }), has: value })) })
-    const kinds = (row: Row) => row.contents.map(({ key }) => key).sort().join()
-    const sameContents = rows.every(row => kinds(row) === kinds(rows[0]!))
+    const same = (all: Content[][]) => new Set(all.map(contents => contents.map(({ key }) => key).sort().join())).size === 1
+    // Rows that differ only in how many paragraphs one text has are the same.
+    const joined = !same(rows.map(({ contents }) => contents))
+    const contents = rows.map(row => joined ? row.texts : row.contents)
+    const sameContents = same(contents)
+    const isMore = ({ element }: Node) => joined && element.tag === "p" && !!byId.get(element.holds[0] ?? "")?.follows
     const walk = (lists: (Node[] | undefined)[]) => {
       for (const slot of slotsOf(lists)) {
         const ids = slot.map(node => node?.element.id)
@@ -613,13 +618,13 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
         const hidden = slot.map(node => !!node?.hiddenIn)
         if (hidden.includes(true) && slot.some(node => node && !node.hiddenIn))
           note("hidden-words", slot.find(node => node?.hiddenIn)!.hiddenIn!, ids, hidden)
-        walk(slot.map(node => node?.children))
+        walk(slot.map(node => node?.children.filter(child => !isMore(child))))
       }
     }
     walk(rows.map(row => row.nodes))
     // Each content that not every row has: the first of its kind in a row, the second, and so on.
-    cost(rows.reduce((sum, { contents }) => sum + contents.length * (rows.length + contents.length), 0))
-    const named = rows.map(({ contents }) => new Map(contents.map(({ key, item }, i) =>
+    cost(contents.reduce((sum, contents) => sum + contents.length * (rows.length + contents.length), 0))
+    const named = contents.map(contents => new Map(contents.map(({ key, item }, i) =>
       [`${key} ${contents.slice(0, i).filter(other => other.key === key).length}`, item])))
     for (const name of new Set(named.flatMap(row => [...row.keys()]))) {
       const held = named.map(row => row.get(name))

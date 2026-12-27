@@ -1,4 +1,4 @@
-// Release 0.5.6 (B1156): a new block is "ready" only when Convex has it. FormulaCMS brings it itself, and every
+// Release 0.5.6: a new block is "ready" only when Convex has it. FormulaCMS brings it itself, and every
 // screen reads the same state from the server.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { hostname } from "node:os"

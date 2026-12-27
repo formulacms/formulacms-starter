@@ -7,7 +7,7 @@ import dynamic from "next/dynamic"
 import { useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
-import { useId, useLayoutEffect, useRef, useState } from "react"
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import {
@@ -148,8 +148,17 @@ export interface FieldGenerate {
  * keep their bespoke editor; other bounded group lists use `ListItemsEditor`.
  */
 
+type RichTextEditorComponent =
+  typeof import("../rich-text-editor").RichTextEditor
+let loadedRichTextEditor: RichTextEditorComponent | null = null
+
+/** Brings the text editor's code before the first field needs it. */
+export async function loadRichTextEditor() {
+  loadedRichTextEditor = (await import("../rich-text-editor")).RichTextEditor
+}
+
 // TipTap is client-only — never SSR it.
-const RichTextEditor = dynamic(
+const LazyRichTextEditor = dynamic(
   () => import("../rich-text-editor").then((m) => m.RichTextEditor),
   {
     ssr: false,
@@ -161,6 +170,14 @@ const RichTextEditor = dynamic(
     ),
   }
 )
+
+/** Code that is there already is drawn directly: through `dynamic` its first
+ * draw is a placeholder that React keeps for 300 ms (B1162). A field keeps the
+ * way it started with, so its editor is never made anew. */
+function RichTextEditor(props: ComponentProps<RichTextEditorComponent>) {
+  const [Editor] = useState(() => loadedRichTextEditor ?? LazyRichTextEditor)
+  return <Editor {...props} />
+}
 
 export function Field({
   label,

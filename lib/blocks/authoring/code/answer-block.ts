@@ -20,6 +20,7 @@ import { isReactPaste } from "./is-react-paste"
 import { notCopied, type Lost, type NotCopied } from "./not-copied"
 import { parseBlockHtml } from "./parse-html"
 import { pasteRefusal, undrawnNames } from "./paste-refusal"
+import { differences, type FromReact } from "./react-paste"
 import { readRichText } from "./read-block"
 import { codeFaults, pasteFaults, repairFault, type RepairFault } from "./repair"
 import { reachedButtons } from "./script-reach"
@@ -147,9 +148,10 @@ export function beforeDescription(name: string, root = process.cwd()): Refused |
 }
 
 /** Reads a paste and the name for its block. Whatever it refuses, no answer of AI can repair: ask it before a paid call.
- * `code`: the prepared paste. `lost`: what a block of this site cannot have of the paste, whatever AI answers. */
+ * `code`: the prepared paste. `lost`: what a block of this site cannot have of the paste, whatever AI answers.
+ * `react`: what the reader saw when `paste` was written from React (`pastedHtml`). */
 export async function readPaste(
-  paste: string, name: string, root = process.cwd(),
+  paste: string, name: string, root = process.cwd(), react?: FromReact,
 ): Promise<{ ok: true; type: string; label: string; code: string; lost: Lost[]; list: ContentList } | Refused> {
   const identity = readName(name)
   if (!identity.ok) return identity
@@ -167,11 +169,13 @@ export async function readPaste(
     const refusal = await pasteRefusal(paste, { ...tree, warnings }) ?? (nothing && (nothing === "form" ? "code.mostlyForm" : "code.onlyTable"))
     if (refusal) return refused(pasteRefusals[refusal], { key: refusal })
     if (!read.ok || isReactPaste(inside)) return cannotAdapt([`the paste: ${read.ok ? "react" : read.refused.code}`])
+    const other = react ? differences(react.list, read.list) : []
+    if (other.length) return cannotAdapt([`the HTML that was written from the React paste differs in: ${other.join(", ")}`])
     const { type } = identity
     if ((await readManifest(root)).some(entry => entry.type === type)) return thrown(`Block "${type}" is already registered.`)
     // The check of the finished block says the same, but only after a paid answer.
     assertBlockWritesReady(root)
-    return await takenName(type, root) ?? { ...identity, code, lost: [...lost, ...await undrawnNames(paste, code)], list: read.list }
+    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...await undrawnNames(paste, code)], list: read.list }
   } catch (error) {
     return thrown(error)
   }
@@ -180,11 +184,11 @@ export async function readPaste(
 /** Makes the block of an AI answer for a paste. `faults`: everything that AI can repair, all at once; the differences from
  * the paste are those of the answer as AI gave it. A block can be made and still have such differences. A refusal without
  * faults is final. `notCopied`: what the block could not take over. */
-export async function aiBlockFrom(paste: string, name: string, answer: AiAnswer, root = process.cwd()): Promise<
+export async function aiBlockFrom(paste: string, name: string, answer: AiAnswer, root = process.cwd(), react?: FromReact): Promise<
   ({ ok: true; faults: RepairFault[]; notCopied: NotCopied } & AiBlock) | Refused & { faults: RepairFault[] }
 > {
   const final = (block: Refused) => ({ ...block, faults: [] })
-  const read = await readPaste(paste, name, root)
+  const read = await readPaste(paste, name, root, react)
   if (!read.ok) return final(read)
   const { type, label, lost, list } = read
   const unsaved = (block: Refused) => block.reason.split("\n").map(sentence =>

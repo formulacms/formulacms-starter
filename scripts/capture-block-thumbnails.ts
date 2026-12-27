@@ -54,13 +54,17 @@ async function captureForViewport(
         waitUntil: "networkidle",
       }
     )
+    // A lazy picture without a box, such as one that phones do not show, never loads.
     await page
       .waitForFunction(
         () =>
           Array.from(document.images).every(
-            (img) => img.complete && img.naturalWidth > 0
+            (img) =>
+              (img.complete && img.naturalWidth > 0) ||
+              (img.loading === "lazy" && !img.getClientRects().length)
           ),
-        { timeout: 5000 }
+        undefined,
+        { timeout: 30_000 }
       )
       .catch(() => undefined)
     await page.addStyleTag({ content: HIDE_DEV_OVERLAY })

@@ -7,6 +7,109 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.7
+
+0.5.7 supports fresh installs only; there is no upgrade path from 0.5.6.
+Start a new site and a new Convex deployment from v0.5.7. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.6 to 0.5.7 hop as
+unsupported and exits 1.
+
+### Added
+
+- From code takes a pasted React section (JSX or TSX), not only HTML.
+  Preview, Create and the corrections in the Block editor are the same as for
+  HTML. formulacms reads the code and never runs it. In 0.5.6 the answer was
+  "JSX and TSX conversion is not supported yet." <!-- #412 -->
+- When a React section takes texts, links or lists through its props from
+  another file, the message names the missing values and the lines to copy.
+  Copy those lines and press Paste: they are added below the section. Then
+  press Preview. <!-- #412 -->
+- An icon of a React section becomes an icon field that you fill. This holds
+  for an icon that is drawn in the pasted code and for an icon of Heroicons or
+  Lucide. The field has the size of the pasted icon. A sign that the code swaps
+  for another when a part opens, such as plus for minus, can keep both icons.
+  This needs two different icons in the same place, in the same tags, without a
+  Tailwind display class that has a condition, such as `md:block` or
+  `dark:hidden`. Otherwise the block keeps only the icon that shows at the
+  start, if there is one. When an icon is left out, "Not copied" says "Hidden
+  part", without its name. An icon that only turns keeps its look of the start,
+  and no message says so. <!-- #412 -->
+- "Not copied" also covers React code that was left out, for example: Code of
+  "Photo" (replaced by an image field). For a part that shows only after a
+  click it says "Hidden part", without a name. <!-- #412 -->
+
+### Fixed
+
+- Page preview: click a list item of your own block, type at once, and every
+  letter is kept. In 0.5.6 the first letters could be lost, and no message said
+  so. For phones and tablets, see Known limits. <!-- #411 -->
+- From code: rows that repeat, such as questions and answers, stay one
+  list also when some rows have a second paragraph and are otherwise alike.
+  This is true for HTML and for React. In 0.5.6 such rows became separate
+  fields, and you could not add, remove or move a row. <!-- #412 -->
+- Block editor: Save no longer waits about a minute for a picture that
+  phones do not show. <!-- #412 -->
+
+### Known limits
+
+- From code: colours and fonts that are written in `style={{...}}` are
+  not copied. "Not copied" names them, without their value. <!-- #412 -->
+- From code cannot open your other files. When the message names missing
+  values, copy the lines that it names and press Paste. Paste adds them below
+  only while that message is shown. If you change the name of the component by
+  hand, or press Paste a second time before the next Preview, Paste replaces
+  the whole text. <!-- #412 -->
+- From code: a value that the section imports itself, such as
+  `import { heading } from "./copy"`, is not asked for by name. The message
+  names only the line that uses it: "FormulaCMS can't read the code on line 3.
+  Paste the HTML version of this section instead." Write the value in the
+  pasted text, directly below the section: `const heading = "Spring"`. Lines
+  that use the section come after it. <!-- #412 -->
+- From code refuses React code that has no certain result, and names
+  the line: "FormulaCMS can't read the code on line 12. Paste the HTML version
+  of this section instead." This also happens for an icon that comes from your
+  own files or from a package other than Heroicons and Lucide. No AI is paid for
+  this answer. <!-- #412 -->
+- A React component without clear signs of React is read as HTML.
+  <!-- #412 -->
+- From code: rows stay separate fields when only some of them have
+  three or more paragraphs, when a second paragraph has another look than the
+  first, when the words above it do not end as a sentence, or when the rows are
+  not otherwise alike. You can change each row, but not add, remove or move
+  one. <!-- #412 -->
+- From code can refuse an HTML section with questions that a script opens, when
+  its buttons have only `aria-expanded`. The message is "This section can't be
+  copied. Use Snapshot instead." and comes after a paid AI call. When the
+  section is accepted, the questions do not open in the block: visitors read
+  only the answers that were open in the paste. Paste the React version of the
+  section if you have it: its questions can open, see the next line.
+  <!-- #412 -->
+- From code: a part of a React section, such as an answer, opens in the block
+  only when it is a `details` tag, or when a `button` with `aria-expanded`
+  opens it and the click does nothing else. In other cases it does not open, or
+  the paste is refused with its line. <!-- #412 -->
+- From code refuses an HTML section with a long form beside a heading.
+  The same section in React is accepted, without the form. <!-- #412 -->
+- An icon field of a new block starts empty. Until you choose the icon, visitors
+  see a grey shape, or nothing when the icon is part of a button. The check
+  before publishing names each icon that still shows the grey shape, and you can
+  still publish.
+- Page editor: every part of a block that opens and closes stands open there,
+  so the preview shows only the icon of the open part. The icon of the closed
+  part shows in the form and on the page.
+- From code: a formatted text, such as an answer, can have another size than in
+  the pasted code (seen: 16 pixels, not 14), and no message says so.
+- From code: a part that stays in view while the page scrolls (`sticky`)
+  scrolls with the page in the block, and no message says so.
+- Page preview, seen at 390 and 820 pixels wide: a click on a list item of your
+  own block takes no letters, because the form is hidden there. Use a wider
+  window. <!-- #411 -->
+- Page preview: after a click on a list item, the page scrolls to its field in
+  the form, and the preview can leave the screen. <!-- #411 -->
+- The other known limits of 0.5.6 and 0.5.5 still apply, except where a line
+  under Added or Fixed names the change.
+
 ## 0.5.6
 
 0.5.6 supports fresh installs only; there is no upgrade path from 0.5.5.

@@ -110,6 +110,15 @@ it("holds the text that Save writes, and the answer as AI gave it", async () => 
     .toMatchObject({ rendererBody: held.body, savedBody: held.body, canonicalized: [], conflicts: [] })
 })
 
+it("holds and draws the block of a React paste, which is judged again as its HTML", async () => {
+  const answer = answers.get(team("Our crew"))!
+  const react = `export default function Team() {\n  return <section className="bg-slate-50 min-h-[10rem]">${svg.replace('class=', "className=")}<p className="text-slate-900">Our crew</p></section>\n}\n`
+  answers.set(react, answer)
+  const id = await hold(react)
+  expect(heldAnswer(id)!.paste).toMatch(/^<section class="bg-slate-50/)
+  expect(await draw(id)).toContain("Our crew")
+})
+
 it("refuses a name that Create refuses, and holds nothing", async () => {
   const paste = team("Our crew")
   for (const [name, reason] of [["Hero", /hero/i], ["123 Team", /invalid/i], ["", /label/]] as const) {

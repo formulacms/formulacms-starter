@@ -94,7 +94,7 @@ export type Reason = {
   key: "code.referenceExists" | "code.missingPasted" | "code.missingSite"
     | "code.checkFailed" | "code.checkName" | "code.labelLimit" | "code.nameLimit"
     | "code.pasteLimit" | "code.syntax" | "code.cannotAdapt" | "code.invalidType" | "code.emptyLabel"
-    | "code.protectedBlock" | "code.registered" | "code.outOfFlow" | keyof typeof pasteRefusals | "code.formField" | "code.noAnswer" | "code.descriptorExists"
+    | "code.protectedBlock" | "code.registered" | "code.outOfFlow" | keyof typeof pasteRefusals | "code.formField" | "code.noAnswer" | "code.valuesElsewhere" | "code.unreadLine" | "code.descriptorExists"
     | "code.rendererExists" | "code.styleExists" | "code.tooLargeToPublish" | "code.nestedList" | "code.mixedList"
     | `prompt.refused.${PromptRefusal | "notCreated"}`
   values?: Record<string, string | number>

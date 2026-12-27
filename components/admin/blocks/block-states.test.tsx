@@ -1,4 +1,4 @@
-// Release 0.5.6 (B1156): every screen shows the state that the server says, and asks again while a block is not ready.
+// Release 0.5.6: every screen shows the state that the server says, and asks again while a block is not ready.
 import { act, cleanup, fireEvent, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { render } from "@/test-utils/admin-i18n"

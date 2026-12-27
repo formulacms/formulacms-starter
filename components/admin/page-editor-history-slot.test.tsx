@@ -3,7 +3,7 @@ vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 vi.mock("@/lib/blocks/builder", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
-import { asFixtureCards, fixtureCardsType, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+import { asFixtureCards, fixtureButtonsType, fixtureCardsType, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
   const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
@@ -1548,6 +1548,55 @@ describe("ED10 R1 parent publication", () => {
     })).find((element) => element.closest('[data-block-field-path="primary.body"]')) as HTMLElement & { editor: Editor }
     return { view, sidebar, editor: sidebar.editor, commits }
   }
+  // Input that caused it: a click on a list item of an own block in the page
+  // preview, then typing at once. The letter is the next event after the click,
+  // so no frame, timer or act() stands between the click and the check.
+  test.each([
+    ["one line", fixtureButtonsType, "items.1.label"],
+    ["formatted text", fixtureCardsType, "items.1.body"],
+  ] as const)(
+    "B1162: the cursor is in the clicked list item before the next letter (%s)",
+    blockProfile([]),
+    async (_kind, type, fieldPath) => {
+      mocks.realSidebar = true
+      try {
+        const other = { ...createSampleBlock(formType), id: "b1162-other" }
+        const block = { ...createSampleBlock(type), id: "b1162" }
+        const withBlocks = page()
+        withBlocks.content = { en: { title: "About", blocks: [other, block] } }
+        const view = render(
+          <PageEditor
+            page={withBlocks}
+            hasStaging={false}
+            stagingUpdatedAt={undefined}
+            publication={publication()}
+          />
+        )
+        // The page is open: the code of the text editor has arrived.
+        await act(async () => { await import("./rich-text-editor") })
+        const at = () =>
+          document.activeElement?.closest<HTMLElement>("[data-block-field-path]")
+            ?.dataset.blockFieldPath
+        expect(view.container.querySelector(`[data-block-field-path="${fieldPath}"]`)).toBeNull()
+
+        mocks.blockProps.at(-1)!.onPreviewSelectField(
+          { blockId: block.id, fieldPath },
+          { status: "refused", reason: "unsupported" }
+        )
+        await Promise.resolve()
+
+        expect(at()).toBe(fieldPath)
+        expect(document.activeElement).toBeInstanceOf(HTMLElement)
+        expect(
+          document.activeElement!.matches("input, [contenteditable='true']")
+        ).toBe(true)
+        await act(async () => {})
+      } finally {
+        mocks.realSidebar = false
+      }
+    }
+  )
+
   async function island() {
     const snapshot = current()
     const input: LiveFrameInput = {

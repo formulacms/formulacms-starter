@@ -9,6 +9,8 @@ export type BlockFieldFocusTarget = {
   textOffset?: number
   /** 2 selects the clicked word, 3 the clicked paragraph; absent is one click. */
   clickCount?: 2 | 3
+  /** A click in the preview: the owner may type at once, so no frame is waited. */
+  atOnce?: boolean
 }
 
 export type PreviewFieldSelection = {

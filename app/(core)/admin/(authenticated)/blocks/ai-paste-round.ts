@@ -16,6 +16,7 @@ import { fetchAuthQuery } from "@/lib/auth/server"
 import { aiBlockFrom, readPaste } from "@/lib/blocks/authoring/code/answer-block"
 import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeWarning, type Reason } from "@/lib/blocks/authoring/code/emit"
 import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
+import { pastedHtml, type FromReact } from "@/lib/blocks/authoring/code/react-paste"
 import { readAiAnswer } from "@/lib/blocks/authoring/code/read-answer"
 import type { RepairFault } from "@/lib/blocks/authoring/code/repair"
 import { findBlockCreationReferenceConflicts } from "@/lib/blocks/authoring/create"
@@ -43,7 +44,8 @@ export const HOUR = 3600000
 const MAX_ROUNDS = 3
 /** What a next round needs. Its kind is kept with it: the id of a description starts no round of a paste, or the reverse. */
 type Waiting = { answer: string; rounds: number; until: number } & (
-  | { kind: "paste"; pasted: Paste; faults: RepairFault[] }
+  /** `pasted`: always HTML. `react`: what the reader saw, when it was written from a React paste. */
+  | { kind: "paste"; pasted: Paste; react?: FromReact; faults: RepairFault[] }
   /** Without `faults` the answer is paid and read, and only its name is not checked yet. */
   | { kind: "description"; described: string; name: string; faults?: string[]; designOnly?: true })
 const WAITING = Symbol.for("formulacms.pasteRounds")
@@ -75,6 +77,7 @@ export const refused = (reason: string, reasonInfo: Reason, details = [reason], 
 export const nameRefused = ({ message, key, type }: BlockNameReservedError | BlockNameUnverifiedError) =>
   refused(message, diagnostic(message), undefined, { key, name: type })
 export const notAnswered = () => refused(noAnswer, { key: "code.noAnswer" })
+const tooLong = () => refused(sizeWarning, { key: "code.pasteLimit" })
 /** The text of the error stays in the log of the server. */
 function failed(error: unknown) {
   console.error("[block-creator] no answer for a paste: " + (error instanceof Error ? error.message : String(error)))
@@ -111,16 +114,21 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   const pasted = "id" in input ? last!.pasted : input.pasted
   validate(pasted)
   if ("press" in input && !firstTime(input.press)) return notAnswered()
-  const [code, , look] = pasted
+  const [field, , look] = pasted
   let [, name] = pasted
+  if (field.trim().length > MAX_MARKUP_CHARS) return tooLong()
+  // From here a React paste is an HTML paste: for AI, the repair, the held block and its other versions.
+  const given = last ? { ok: true as const, html: field, react: last.react } : pastedHtml(field)
+  if (!given.ok) return refused(given.reason, given.reasonInfo, given.details)
+  const { html: code, react } = given
   // Trimmed once, for AI and for the comparison: the faults name lines of the text that AI got.
   const paste = code.trim()
-  if (paste.length > MAX_MARKUP_CHARS) return refused(sizeWarning, { key: "code.pasteLimit" })
+  if (paste.length > MAX_MARKUP_CHARS) return tooLong()
   let read: Awaited<ReturnType<typeof readPaste>>
   try {
     // All such names have one code name, so another name does not help the site owner. A number does.
     if (!last && !hasCodeName(name)) name = await freeName(name)
-    read = await readPaste(paste, name)
+    read = await readPaste(paste, name, undefined, react)
     if (!read.ok) return refused(read.reason, read.reasonInfo, read.details)
     // A name that Create would refuse pays for nothing. Create asks again: the answer can change.
     if (!last) await assertNameUnused(read.type, type => fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }))
@@ -155,7 +163,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   let faults: RepairFault[]
   const answer = readAiAnswer(text)
   if (answer.ok) {
-    const block = await aiBlockFrom(paste, name, answer.answer)
+    const block = await aiBlockFrom(paste, name, answer.answer, undefined, react)
     signal.throwIfAborted()
     faults = block.faults
     // A line without `same` is a wish: it goes with the faults, and starts no round alone.
@@ -168,6 +176,6 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   const again = last?.faults.some(({ same }) => same !== undefined && faults.some(fault => fault.same === same))
   if (rounds === MAX_ROUNDS || again) return refused(pasteRefusals["code.noTailwind"], { key: "code.noTailwind" })
   const id = randomUUID()
-  waiting().set(id, { kind: "paste", pasted: [code, name, look], answer: text, faults, rounds, until: Date.now() + HOUR })
+  waiting().set(id, { kind: "paste", pasted: [code, name, look], react, answer: text, faults, rounds, until: Date.now() + HOUR })
   return { status: "next", id }
 }

@@ -133,7 +133,7 @@ export function insideBody(code: string) {
 }
 
 /** What a page inside the paste shows, told by its address. */
-function pageKey(address = ""): Lost["key"] {
+export function pageKey(address = ""): Lost["key"] {
   const [place = ""] = address.split("?")
   return /\bmaps?\b|openstreetmap|mapbox/i.test(place) ? "map" : /youtu\.?be|vimeo|dailymotion|wistia|loom\.com|video/i.test(place) ? "video" : "embedded-page"
 }

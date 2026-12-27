@@ -1,4 +1,4 @@
-// Release 0.5.6 (B1156): Delete changes the generated block files. When that change reaches a client file that a
+// Release 0.5.6: Delete changes the generated block files. When that change reaches a client file that a
 // server file imports, Next.js loads the page again, unless a file on the way exports only components
 // (https://nextjs.org/docs/architecture/fast-refresh). The window "Deleting ..." was lost that way.
 import { existsSync, readFileSync } from "node:fs"

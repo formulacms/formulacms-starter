@@ -3867,7 +3867,7 @@
         "upload": "Importer"
       },
       "code": {
-        "title": "Créer un bloc à partir de HTML",
+        "title": "Créer un bloc à partir de code",
         "paste": "Coller",
         "shortcut": "Appuyez sur Ctrl+V ou Cmd+V dans la zone.",
         "create": "Créer",
@@ -3898,6 +3898,8 @@
         "nameLimit": "Le nom du bloc dans le code ne doit pas dépasser {limit} caractères.",
         "pasteLimit": "Cette section est trop grande pour être envoyée au serveur. Collez une section plus petite.",
         "reactNotSupported": "La conversion JSX et TSX n'est pas prise en charge pour le moment.",
+        "valuesElsewhere": "Les valeurs suivantes de {section} viennent d’un autre fichier : {names}. Copiez-y les lignes {tag}, puis appuyez sur Coller pour les ajouter dessous.",
+        "unreadLine": "FormulaCMS ne peut pas lire le code à la ligne {line}. Collez plutôt la version HTML de cette section.",
         "syntax": "Vérifiez la syntaxe de cette section avant de créer le bloc.",
         "cannotAdapt": "Impossible d'adapter cette section. Collez une section statique avec du texte ou des images.",
         "emptyLabel": "Impossible de créer ce bloc. Saisissez un nom de bloc.",
@@ -3941,7 +3943,8 @@
             "colour": "Couleur « {value} »",
             "font": "Police « {value} »",
             "style": "Style « {value} »",
-            "script-button": "Bouton « {value} »"
+            "script-button": "Bouton « {value} »",
+            "picture-part": "Code de « {value} » (remplacé par un champ d’image)"
           }
         },
         "formField": "Cette section contient un champ de formulaire. « Depuis le code » ne sait pas encore créer de formulaires.",

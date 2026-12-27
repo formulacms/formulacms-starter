@@ -1,7 +1,7 @@
-// From code converts HTML only. The screen, Preview, a stored preview and Create
+// The one way in for a paste (react-paste.ts), the old converter and the reader of HTML
 // all ask this one function, so they can never disagree about a paste.
 
-/** The one refusal for a React paste: the screen shows `blocks.create.<key>`. */
+/** The refusal of the old converter for a React paste: it converts HTML only. */
 export const REACT_PASTE_REFUSAL = { status: "refused", reason: "react", key: "code.reactNotSupported" } as const
 export type ReactPasteRefusal = typeof REACT_PASTE_REFUSAL
 

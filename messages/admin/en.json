@@ -3867,7 +3867,7 @@
         "upload": "Upload"
       },
       "code": {
-        "title": "Create block from HTML",
+        "title": "Create block from code",
         "paste": "Paste",
         "shortcut": "Press Ctrl+V or Cmd+V in the box.",
         "create": "Create",
@@ -3898,6 +3898,8 @@
         "nameLimit": "Invalid block operation: code name must be {limit} characters or less",
         "pasteLimit": "This section is too large to send to the server. Paste a smaller section.",
         "reactNotSupported": "JSX and TSX conversion is not supported yet.",
+        "valuesElsewhere": "The following values of {section} come from another file: {names}. Copy the lines {tag} from that file, then press Paste to add them below.",
+        "unreadLine": "FormulaCMS can't read the code on line {line}. Paste the HTML version of this section instead.",
         "syntax": "Check the syntax of this section before creating the block.",
         "cannotAdapt": "This section could not be adapted. Paste a static section with text or images.",
         "emptyLabel": "Invalid BlockSpec: label must be a non-empty string",
@@ -3941,7 +3943,8 @@
             "colour": "Colour “{value}”",
             "font": "Font “{value}”",
             "style": "Style “{value}”",
-            "script-button": "Button “{value}”"
+            "script-button": "Button “{value}”",
+            "picture-part": "Code of “{value}” (replaced by an image field)"
           }
         },
         "formField": "This section has a form field. From code cannot make forms yet.",

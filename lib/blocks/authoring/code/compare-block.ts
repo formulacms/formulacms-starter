@@ -330,6 +330,8 @@ function standsAlone(classes: readonly string[], colors: readonly string[]) {
     sizeIsFixed(classes.filter(name => name !== "[&>svg]:size-full")) && !classes.some(name => /[\d.](?:em|ex|ch|cap|ic|lh)\b/.test(name)) &&
     colors.every(color => !classes.some(name => /(?:^|:)!?text-(?:inherit|current)!?$/.test(name)) && classes.some(name => weightOrColor.exec(name)?.[2] && weightOrColor.exec(name)![1] === weightOrColor.exec(color)![1]))
 }
+/** Lucide writes these classes on every icon that it draws. They name the drawing, and no style of Tailwind belongs to them. */
+const lucideName = /^lucide(?:-|$)/
 /** What KitIcon draws by itself (ICON_HOST_CLASS in components/block-kit/index.tsx). A test compares this with the kit. */
 const inLine = { host: "inline-grid size-[1em] shrink-0 place-items-center align-middle", drawing: "size-full" }
 export const iconLooks: Readonly<Record<string, typeof inLine>> = { left: inLine, right: inLine,
@@ -1035,16 +1037,18 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     twins.set(tag, there)
     if (runsIn(tag, there)) say("wrong-html", `as="${/^h/.test(tag.tag) ? "p" : tag.tag}", a block as in the paste`, "a span in the line", { ...where, path: ofLine.get(there.id) })
     const zeros = zeroMargins(tag, there)
+    const namesDrawing = (name: string) => tag.tag === "svg" && there.tag === "KitIcon" && lucideName.test(name)
     for (const name of tag.classes) if (!there.classes.includes(name) && !zeros.some(zero => cn(endClass(name, true).name, zero) === zero)) {
       if (there.tag === "KitIcon" && tag.tag !== "svg" && !pasted.get(tag.id)?.holds.some(id => itemOf.get(id)?.kind === "text"))
         open(`${name} on ${tag.tag}`, "the class may only name the drawing of an icon font", tag.place, path)
+      else if (namesDrawing(name)) open(`${name} on ${tag.tag}`, "the class only names the drawing", tag.place, path)
       else lose([name], tag, `not on ${there.tag}`, where)
     }
     // The words are there, but nobody sees them until a script takes the class away, and a block has no script.
     if (tag.holds.length && [tag, there].every(({ classes }) => classes.includes("opacity-0") && !classes.some(name => /:opacity-/.test(name))))
       say("lost", `${label(tag)}, in sight`, "still hidden by opacity-0", { ...where, loss: "script-reveal" })
     for (const name of there.classes) {
-      if (tag.classes.includes(name) || gone.includes(name) || zeros.includes(name) || mayHave(name, there) || (!there.parent && name === "contain-paint") || (overs.get(there.id)?.has(name) && isReset(name, name === "block" && showsEnd(there) ? "div" : there.tag, tag))) continue
+      if (tag.classes.includes(name) || gone.includes(name) || zeros.includes(name) || namesDrawing(name) || mayHave(name, there) || (!there.parent && name === "contain-paint") || (overs.get(there.id)?.has(name) && isReset(name, name === "block" && showsEnd(there) ? "div" : there.tag, tag))) continue
       const may = there.tag === "KitIcon" ? iconMay(name, tag, there, boxes) : false
       if (tag.attrs.some(attr => attr.name === "style") && name.includes("[") && !may) {
         styled.add(tag)

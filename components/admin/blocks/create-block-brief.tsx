@@ -21,7 +21,6 @@ import { FromCodeSplit } from "./from-code-split"
 import { clearCodePreviewAction, previewAnswerAction } from "@/app/(sim)/block-sim/from-code/actions"
 import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
 import { fixedSiteMode } from "@/lib/site-mode"
-import { isReactPaste, REACT_PASTE_REFUSAL } from "@/lib/blocks/authoring/code/is-react-paste"
 import { bringsDark } from "@/lib/blocks/authoring/code/take-out"
 import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import type { PlaceName, PlaceNames } from "@/lib/blocks/authoring/code/place-names"
@@ -302,6 +301,10 @@ export function CreateBlockBrief({
   // A copy that was refused has no version: its reason is shown for each choice.
   const made = answers[activeMode][wanted] ?? (exact?.creatable === false ? exact : null)
   const preview = putAway ? null : made
+  /** The section of a React paste that the message on the screen asks values for. */
+  const askedSection = preview?.reasonInfo?.key === "code.valuesElsewhere" ? String(preview.reasonInfo.values?.section) : null
+  /** What Paste made of the text: the first text word for word, and all of it with the added lines below. */
+  const addedRef = useRef({ first: "", all: "" })
   // The held blocks whose preview has loaded: Create waits for the first load, and stays ready after it.
   const [loaded, setLoaded] = useState<readonly string[]>([])
   const [theme, setTheme] = useState<"light" | "dark">(fixedSiteMode() ?? "light")
@@ -430,6 +433,9 @@ export function CreateBlockBrief({
     const next = { ...inputs[mode], ...change }
     if (mode === activeMode && next.text === text && next.name === name) return leavePreview()
     deleteAnswers(mode)
+    // The site owner changes the section or the name while the message asks for its values: it stays, so that Paste adds below and
+    // does not replace what was written.
+    if (askedSection && next.text.includes(askedSection)) keepAnswers(mode, { exact: preview })
     setInputs((all) => ({ ...all, [mode]: next }))
     stopWork()
   }
@@ -780,8 +786,6 @@ export function CreateBlockBrief({
       if (tooOld(preview)) throw new Error(t("code.expired"))
       // A text the server cannot receive gets its message, not a request error.
       if (exceedsServerActionBody([text, name, "as-pasted"])) throw new Error(t(mode === "code" ? "code.pasteLimit" : "prompt.refused.notCreated"))
-      // From code reads HTML only: a React paste is refused here and sends nothing.
-      if (mode === "code" && isReactPaste(text)) throw new Error(t(REACT_PASTE_REFUSAL.key))
       if (!preview?.creatable) {
         keepAnswers(mode, { putAway: false })
         // Only what is missing is made. A finished one that was put away is back at once, when its hour has not ended.
@@ -1025,13 +1029,25 @@ export function CreateBlockBrief({
     setShortcut(false)
   }
 
+  /** The lines that give a section its values, one empty line below it. Wrong ones of the Paste before go, but nothing that was written by hand. */
+  function addBelow(pasted: string) {
+    const first = addedRef.current.all === text ? addedRef.current.first : text
+    const breaks = /\s*$/.exec(first)![0].split("\n").length - 1
+    const all = first + "\n".repeat(Math.max(0, 2 - breaks)) + pasted.replace(/^(?:[^\S\n]*\n)+/, "")
+    addedRef.current = { first, all }
+    changeCode(all)
+    // The message has its answer. The next Preview says if it was the right one.
+    keepAnswers("code", NO_ANSWERS)
+  }
+
   async function pasteCode() {
     const epoch = requestEpochRef.current
     try {
-      const text = await navigator.clipboard.readText()
+      const pasted = await navigator.clipboard.readText()
       if (epoch !== requestEpochRef.current) return
-      if (text) changeCode(text)
-      else setShortcut(true)
+      if (!pasted) setShortcut(true)
+      else if (askedSection) addBelow(pasted)
+      else changeCode(pasted)
     } catch {
       if (epoch !== requestEpochRef.current) return
       setShortcut(true)
@@ -1600,7 +1616,8 @@ function ProposalFieldGroup({
 
 /** The word for a part of the paste that the block does not have. The types ask for one for each key. */
 const partWord = ({ key, value }: NotCopied[number], t: Translate) =>
-  value && (key === "colour" || key === "font" || key === "style" || key === "script-button") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
+  key === "picture-part" ? t("code.notCopied.named.picture-part", { value: value ?? "" })
+  : value && (key === "colour" || key === "font" || key === "style" || key === "script-button") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
 const placeWords = (places: PlaceName[], t: Translate) =>
   places.map((place) => "text" in place ? place.text : partWord({ key: "colour", value: place.colour }, t))
 

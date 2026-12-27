@@ -185,6 +185,7 @@ import { PageHeaderMeta } from "./page-editor/components/page-header-meta"
 import { SettingsPanel } from "./page-editor/components/settings-panel"
 import { BlocksPanel } from "./page-editor/components/blocks-panel"
 import { RichTextHistoryGuard } from "./rich-text-editor"
+import { loadRichTextEditor } from "./fields/field-editor"
 import { useBlockModuleAvailability, useModuleStateFailure } from "./admin-module-state-provider"
 import { SnapshotHistoryPanelSlot } from "./page-editor/components/snapshot-history-panel"
 import {
@@ -1159,6 +1160,8 @@ function PageEditorSession({
   const [focusedFieldTarget, setFocusedFieldTarget] =
     useState<(BlockFieldFocusTarget & { checklistEpoch?: number; isStillCurrent?: () => boolean }) | null>(null)
   const pendingChecklistFocus = useRef<(() => void) | null>(null)
+  // The form's text editor is ready before the first click on a list item.
+  useEffect(() => void loadRichTextEditor(), [])
   // Cancels the accent ring a "Go to field" jump put on its target.
   const goToFieldRing = useRef<(() => void) | null>(null)
   useEffect(() => () => goToFieldRing.current?.(), [])
@@ -4070,7 +4073,7 @@ function PageEditorSession({
     : []
 
   function focusPreviewField(
-    target: PreviewFieldSelection,
+    target: PreviewFieldSelection & { atOnce?: boolean },
     result?: PreviewInlineActivationResult,
     checklistEpoch?: number,
   ) {
@@ -5340,7 +5343,14 @@ function PageEditorSession({
                           setFocusedFieldTarget(null)
                         }}
                         onPreviewSelectBlockFallback={focusPreviewBlockForm}
-                        onPreviewSelectField={focusPreviewField}
+                        onPreviewSelectField={(target, result) => {
+                          if (result?.status === "activated")
+                            return focusPreviewField(target, result)
+                          // The form is drawn before the next letter (B1162).
+                          flushSync(() =>
+                            focusPreviewField({ ...target, atOnce: true }, result)
+                          )
+                        }}
                         onPreviewInlineEditCommit={handlePreviewInlineEdit}
                         onPreviewActiveEditHandleChange={
                           handlePreviewActiveEditHandleChange

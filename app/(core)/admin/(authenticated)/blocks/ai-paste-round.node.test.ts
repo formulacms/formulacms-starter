@@ -13,6 +13,7 @@ import type { AdapterGenerationRequest } from "@/lib/ai/execution-contract"
 import { bound, words } from "@/test-utils/link-blocks"
 import { SERVER_ACTION_BODY_LIMIT_BYTES } from "@/lib/server-action-body-limit"
 import { runSubscriptionCliProcess, type SpawnSubscriptionCli } from "@/scripts/lib/subscription-cli-process"
+import { writeHtml } from "@/lib/blocks/authoring/code/react-html"
 import * as siteStyles from "@/lib/blocks/authoring/code/site-styles"
 import * as persist from "@/lib/blocks/authoring/persist"
 import * as creatorRun from "./ai-creator-run"
@@ -54,6 +55,11 @@ vi.mock("@/scripts/lib/ai-engine", async importOriginal => {
 vi.mock("@/app/(sim)/block-sim/from-code/held", async importOriginal => {
   const held = await importOriginal<typeof import("@/app/(sim)/block-sim/from-code/held")>()
   return { ...held, holdAnswer: vi.fn(held.holdAnswer) }
+})
+// The HTML that is written from a React paste, so that a test can make a fault in it.
+vi.mock("@/lib/blocks/authoring/code/react-html", async importOriginal => {
+  const html = await importOriginal<typeof import("@/lib/blocks/authoring/code/react-html")>()
+  return { ...html, writeHtml: vi.fn(html.writeHtml) }
 })
 vi.mock("@/lib/local-api-keys-file", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/local-api-keys-file")>()),
@@ -332,6 +338,77 @@ it.each<[string, () => unknown, string]>([
   // Another name, or a connection that is back: the next press gets its block.
   mocks.usage.mockResolvedValue(unused)
   expect(await first()).toMatchObject({ status: "held" })
+})
+
+describe("a paste from React", () => {
+  const nothingPaid = () => expect([mocks.generate, mocks.settings, mocks.mutation].map(({ mock }) => mock.calls.length)).toEqual([0, 0, 0])
+  // Real case: a section that takes its words from the page that uses it, and that page below it in the same field.
+  const section = `import { useState } from "react"
+export function CrewSlice({ heading, copy }: { heading: string; copy: string }) {
+  const [sent, setSent] = useState(false)
+  return (
+    <section className="bg-slate-50 p-4" onClick={() => setSent(true)}>
+      <svg className="size-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4h9" /></svg>
+      <p className="text-slate-900">{heading}</p>
+      <form className="p-2"><input name="mail" /></form>
+      {sent && <p className="text-sm">Thank you</p>}
+      <p className="text-sm">{copy}</p>
+    </section>
+  )
+}
+`
+  const use = '<CrewSlice heading="Our crew" copy="Open daily" />\n'
+
+  it("is an HTML paste for AI, the repair, the held block and its dark version, and what the reader left out is named", async () => {
+    mocks.generate.mockResolvedValueOnce(says(answer({ copy: "Open today" }))).mockResolvedValueOnce(says(answer()))
+    const round = await again(await first(`\n${section}\n${use}`))
+    const left = [{ key: "script-reveal" }, { key: "form" }, { key: "hidden-part" }]
+    expect(round).toMatchObject({ status: "held", notCopied: left })
+    if (round.status !== "held") return
+    const { paste: html } = heldAnswer(round.nonce)!
+    expect(html).toMatch(/<p class="text-slate-900"\s*>Our crew<\/p>/)
+    expect(html).not.toMatch(/className|import|CrewSlice|form/)
+    for (const call of [0, 1]) expect(prompt(call)).toContain(`<code>\n${html.trim()}\n</code>`)
+    mocks.generate.mockResolvedValueOnce(says('{ "1": "dark:bg-slate-900", "3": "dark:text-white" }'))
+    expect(await runDarkRound({ dark: round.nonce, again: false }, new AbortController().signal)).toMatchObject({ status: "held", notCopied: left })
+    expect(mocks.generate).toHaveBeenCalledTimes(3)
+  }, 20_000)
+
+  it.each<[string, string, object]>([
+    ["values of another file", `\n\n${section}`, { key: "code.valuesElsewhere", values: { section: "CrewSlice", names: "heading, copy", tag: "<CrewSlice … />" } }],
+    ["lines that do not use the section", `${section}\n<Other heading="Our crew" />`, { key: "code.valuesElsewhere", values: { section: "CrewSlice", names: "heading, copy", tag: "<CrewSlice … />" } }],
+    ["code that cannot be read below three empty lines", `\n\n\n${section.replace("{heading}", "{translate(heading)}")}\n${use}`, { key: "code.unreadLine", values: { line: 10 } }],
+    ["code that cannot be read in the added lines", `\n\n${section}\n${use.replace('"Open daily"', "{load()}")}`, { key: "code.unreadLine", values: { line: 17 } }],
+    ["two sections", `${section}\nexport default function Boats() {\n  return <p className="p-4">Boats</p>\n}\n`, { key: "code.severalBlocks" }],
+    ["only a form", 'export default function Mail() {\n  return <form className="p-4"><label>Mail <input name="mail" /></label><button className="p-2">Send</button></form>\n}\n', { key: "code.mostlyForm" }],
+  ])("pays nothing for %s", async (_what, code, reasonInfo) => {
+    expect(await first(code)).toMatchObject({ status: "refused", reasonInfo })
+    nothingPaid()
+  })
+
+  const crew = `export default () => <section className="p-4">
+  <h2 className="text-lg">Our crew</h2><img src="/pier.jpg" alt="At the pier" className="w-10" />
+  <a href="/tours" className="p-2">Tours <svg viewBox="0 0 9 9"><path d="M1 1h2" /></svg></a>
+  <ul className="grid"><li className="p-2">Ann</li><li className="p-2">Bo</li></ul>
+  ${["a", "a", "b", "b"].map((name, i) => `<details name="${name}"><summary>Question ${i}</summary><p>Answer ${i}</p></details>`).join("\n  ")}
+</section>`
+  it.each<[string, string, (html: string) => string]>([
+    ["words", "a word that is gone", html => html.replace("Ann", "An")],
+    ["media", "a picture with another text", html => html.replace("At the pier", "At sea")],
+    ["links", "an icon that left its link", html => html.replace(/(<svg[^]*?<\/svg>)<\/a>/, "</a>$1")],
+    ["rows", "a row that joined the one before it", html => html.replace(/Ann<\/li>\s*<li[^>]*>Bo/, "<p>Ann</p><p>Bo</p>")],
+    ["answers", "an answer that is open", html => html.replace("<details", "<details open")],
+    // AABB against ABAB: other answers close each other.
+    ["answers", "answers in other groups", html => { let i = 0; return html.replace(/ name="[ab]"/g, () => ` name="${"abab"[i++]}"`) }],
+  ])("pays nothing when the written HTML differs in its %s: %s", async (what, _case, change) => {
+    const { writeHtml: write } = await vi.importActual<typeof import("@/lib/blocks/authoring/code/react-html")>("@/lib/blocks/authoring/code/react-html")
+    let made = false
+    vi.mocked(writeHtml).mockImplementationOnce((...tree) => { const html = write(...tree); made = change(html) !== html; return change(html) })
+    const round = await first(crew)
+    expect(made).toBe(true)
+    expect(round).toMatchObject({ status: "refused", reasonInfo: { key: "code.cannotAdapt" }, details: [expect.stringMatching(new RegExp(`differs in: .*${what}`))] })
+    nothingPaid()
+  })
 })
 
 describe("the dark version of a held copy", () => {

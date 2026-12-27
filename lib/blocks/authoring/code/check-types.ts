@@ -2,7 +2,7 @@ import type { FieldSpec } from "../scaffold"
 
 // The answers of the checks for a block that AI writes. All of it is plain JSON.
 
-export type Place = { line: number; start: number; end: number }   // in the paste, line from 1; it only points
+export type Place = { line: number; start: number; end: number; use?: true } // in the paste, line from 1; it only points. use: in the page that uses the section
 export type RowRef = { group: string; row: number }                // row from 0
 /** The styled words that a rich text can keep, by one name for the tags of a paste and the marks of the editor. */
 export type Mark = "bold" | "italic" | "underline" | "strike" | "highlight" | "sub" | "sup"
@@ -42,9 +42,13 @@ export type ContentGroup = {
 }
 export type LeftOut = { code: "form" | "hidden-part" | "no-content" | "unresolved"; detail: string; place: Place; button?: string } // button: the name of a button without visible words that only a script serves, or ""
 export type ContentList = { items: ContentItem[]; elements: ContentElement[]; groups: ContentGroup[]; leftOut: LeftOut[]; hasForm: boolean; mainTitle?: "one" | "none" } // mainTitle: hand-written lists only
-export type ContentListResult = { ok: true; list: ContentList } | { ok: false; refused: { code: "table" | "syntax" | "react" | "empty"; place?: Place } | Unread }
+export type ContentListResult = { ok: true; list: ContentList } | { ok: false; refused: { code: "table" | "syntax" | "react" | "empty" | "several"; place?: Place } | Unread | Asked | PartAsked }
 /** The first form of a React paste that cannot be read: ".map", "&&", a component, a package. "#depth", "#rows" and "#tags": more than the reader's limits. */
 export type Unread = { code: "unread"; name: string; place: Place }
+/** A part that is imported and gets more than a picture: its code is needed. */
+export type PartAsked = { code: "part"; name: string; place: Place }
+/** What the section `name` needs from the page that uses it: each value that it draws and does not have, or which of several uses is meant. No `places`: the page has no use of it that is certain. */
+export type Asked = { code: "values"; name: string; values: { name: string; place: Place }[]; place: Place } | { code: "uses"; name: string; places: Place[]; place: Place }
 
 export type AllowedCodeResult = {                                  // 8a
   refused: { code: "syntax" | "form" | "class" | "complex-drawing" | "containment"; what: string; offset: number }[]
