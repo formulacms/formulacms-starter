@@ -226,6 +226,11 @@ async function begin(
   const host = await view.findByRole("textbox")
   return { host, editor: (host as HTMLElement & { editor: Editor }).editor }
 }
+/** TipTap focuses an opened field again one frame later; a field left before that takes the cursor back. */
+async function tiptapLateFocus(editor: Editor) {
+  await waitFor(() => expect(editor.isFocused).toBe(true))
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+}
 
 // Real controller + mounted Canvas/TipTap, with separate asynchronous parent
 // render and bridge delivery queues. The transport delays; it never reconciles.
@@ -505,7 +510,7 @@ describe("async inline echo source contract", () => {
     expect(frame.view.onConflict).not.toHaveBeenCalled()
   })
 
-  it.each(["epoch", "presentation", "catalog", "disabled", "removed"] as const)(
+  it.each(["epoch", "presentation", "disabled", "removed"] as const)(
     "NEW invalidates an accepted echo after %s changes without authorizing more writes", blockProfile([]),
     async (kind) => {
       const frame = await asyncFrame()
@@ -514,7 +519,6 @@ describe("async inline echo source contract", () => {
       const changed: LiveFrameInput = {
         ...old,
         ...(kind === "epoch" ? { contentEpoch: 1 } : {}),
-        ...(kind === "catalog" ? { catalogRevision: "changed" } : {}),
         blocks:
           kind === "removed"
             ? []
@@ -536,6 +540,21 @@ describe("async inline echo source contract", () => {
       }
     }
   )
+
+  it("keeps typing when only the list of all blocks changes in the editor and the preview", blockProfile([]), async () => {
+    const frame = await asyncFrame()
+    act(() => frame.editor.commands.insertContent("a"))
+    frame.setParent({ ...frame.snapshots[0], catalogRevision: "changed" })
+    await frame.echo(frame.parent())
+    await frame.deliver(-1)
+    act(() => frame.editor.commands.insertContent("b"))
+    expect(frame.accepted).toHaveBeenCalledTimes(2)
+    expect(frame.parent().blocks[0].primary).toMatchObject({
+      heading: titleDoc("Firstab"),
+    })
+    expect(frame.view.onConflict).not.toHaveBeenCalled()
+    expect(frame.view.getByRole("textbox")).toBe(frame.host)
+  })
 
   it("NEW cannot reuse an earlier activation's receipt after discard and re-entry", blockProfile([]), async () => {
     const frame = await asyncFrame()
@@ -688,7 +707,7 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     })
   })
 
-  it.each(["same-field", "epoch", "presentation", "catalog"] as const)(
+  it.each(["same-field", "epoch", "presentation"] as const)(
     "NEW still refuses a changed %s parent input after locally accepted typing", blockProfile([]),
     async (kind) => {
       const catalog = await readBlockPresentationCatalog()
@@ -724,14 +743,6 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
           ...block,
           presentationIdV1: "centered",
         }))
-      if (kind === "catalog")
-        view.baseProps.renderContext = {
-          locale: "en",
-          defaultLocale: "en",
-          pagePaths: {},
-          moduleAvailability: { form: false },
-          presentationCatalog: { ...catalog, revision: "changed" },
-        }
       const before = JSON.stringify(view.baseProps.blocks)
       view.rerender(<PageLivePreview {...view.baseProps} />)
       expect(view.onConflict).toHaveBeenCalled()
@@ -3907,7 +3918,7 @@ describe("an empty required field keeps a marked slot in the preview (Required f
     it(`brings the Required box back when a field emptied by ${how} loses the focus`, blockProfile([]), async () => {
       const view = setup([emptied(bannerType, "description")])
       const { host, editor } = await begin(view, "primary.description")
-      await waitFor(() => expect(editor.isFocused).toBe(true))
+      await tiptapLateFocus(editor)
       act(() => { editor.commands.insertContent("Fresh copy") })
       act(() => { editor.view.dispatch(closeHistory(editor.state.tr)) })
       if (how === "undo") act(() => { editor.commands.undo() })
@@ -3941,7 +3952,7 @@ describe("an empty required field keeps a marked slot in the preview (Required f
     const block = { ...sample, id: "hero-1", primary: { ...(sample.primary as object), description: pm("Existing copy") } } as Block
     const view = setup([block])
     const { host, editor } = await begin(view, "primary.description")
-    await waitFor(() => expect(editor.isFocused).toBe(true))
+    await tiptapLateFocus(editor)
     act(() => { editor.chain().selectAll().deleteSelection().run() })
     expect(editor.getText()).toBe("")
     const elsewhere = document.createElement("button")

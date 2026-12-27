@@ -556,3 +556,50 @@ it("an open, unedited preview title session yields to a same-field form edit wit
   expect(frame.actual.hasActiveSession()).toBe(false)
   expect(frame.controller.handle.capture()).toBeNull()
 })
+
+// The owner types in one field, goes to another and types at once: the frame
+// has taken the editor's input, but React draws it only after the new letter.
+it.each(["another field", "another block"] as const)(
+  "a letter typed in %s before the frame draws an older input is kept, and a real change is still refused", blockProfile([]),
+  async (target) => {
+    const frame = await setup()
+    const [first] = frame.parent().blocks
+    await frame.echo(
+      frame.external({ blocks: [first, { ...first, id: "second" }] as Block[] })
+    )
+    await frame.deliver(-1)
+    const { editor } = await frame.begin()
+    act(() => editor.commands.insertContent("a"))
+    await frame.echo(frame.snapshots.at(-1)!)
+    await frame.deliver(-1)
+
+    const path = target === "another field" ? "primary.body" : "primary.heading"
+    const hosts = frame.view.container.querySelectorAll(`[data-preview-field="${path}"]`)
+    fireEvent.click(hosts[target === "another field" ? 0 : 1]!)
+    const next = (await frame.view.findByRole("textbox")) as HTMLElement & { editor: Editor }
+    expect(next.editor).not.toBe(editor)
+    // The click changes the editor too: an input without the letter that follows.
+    await frame.echo(frame.external({ mode: "dark" }, false))
+    await turn(() => {
+      frame.actual.replaceInput(frame.queued.at(-1)!)
+      next.editor.commands.insertContent("x")
+    })
+    expect(frame.conflict).not.toHaveBeenCalled()
+    await frame.echo(frame.snapshots.at(-1)!)
+    await frame.deliver(-1)
+    act(() => next.editor.commands.insertContent("y"))
+    expect(frame.conflict).not.toHaveBeenCalled()
+    expect(frame.accepted).toHaveBeenCalledTimes(3)
+    const text = JSON.stringify(frame.parent().blocks)
+    expect(text).toContain("Firsta")
+    expect(text).toMatch(/xy/)
+
+    const changed = frame.parent().blocks.map((block) => ({
+      ...block,
+      primary: { ...block.primary, heading: titleDoc("Elsewhere"), body: pm("Elsewhere") },
+    })) as Block[]
+    await frame.echo(frame.external({ blocks: changed }))
+    await frame.deliver(-1)
+    expect(frame.conflict).toHaveBeenCalled()
+  }
+)

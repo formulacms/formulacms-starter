@@ -53,8 +53,6 @@ export function reconcilePageFieldEcho(
     !echoed ||
     old.contentEpoch !== contentEpoch ||
     echoed.contentEpoch !== contentEpoch ||
-    old.catalogRevision !== catalogRevision ||
-    echoed.catalogRevision !== catalogRevision ||
     old.presentation !== echoed.presentation ||
     old.descriptor !== echoed.descriptor
   )
@@ -266,6 +264,11 @@ export function capturePageField(
   }
 }
 
+/**
+ * Compare-and-set one field: its block, descriptor, presentation, value and
+ * item. Not the list of all blocks (`catalogRevision`): the preview and the
+ * backend can hold different lists while a new block is on its way.
+ */
 export function applyPageField(
   blocks: Block[],
   locale: string,
@@ -278,8 +281,7 @@ export function applyPageField(
   if (
     !binding ||
     commit.locale !== locale ||
-    binding.contentEpoch !== contentEpoch ||
-    binding.catalogRevision !== catalogRevision
+    binding.contentEpoch !== contentEpoch
   )
     return null
   const current = capturePageField(
@@ -390,7 +392,6 @@ export function rebasePageField(
     !fresh ||
     !currentBlock ||
     old.contentEpoch !== contentEpoch ||
-    old.catalogRevision !== catalogRevision ||
     old.presentation !== fresh.presentation ||
     old.descriptor !== fresh.descriptor ||
     old.lastApplied !== fresh.lastApplied ||

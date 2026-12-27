@@ -3,7 +3,8 @@
 import { readBlockMetadata } from "@/lib/blocks/builder"
 
 import { useTranslations } from "next-intl"
-import { useState } from "react"
+import { useEffect, useEffectEvent, useState } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
 import Image from "next/image"
 import { useQuery } from "convex/react"
@@ -17,9 +18,11 @@ import {
   Sparkles,
 } from "lucide-react"
 import { api } from "@/convex/_generated/api"
+import type { BlockStates } from "@/lib/blocks/authoring/readiness"
 import type { BlockCatalogItem } from "@/lib/blocks/catalog"
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
 import { adminBlockGroupLabel } from "@/lib/i18n/admin-metadata"
+import { BlockStateNote, useBlockStates } from "@/components/admin/blocks/block-states"
 import { BlockCardActions } from "@/components/admin/blocks/block-card-actions"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -80,6 +83,13 @@ export function BlockCatalogGrid({
   const t = useTranslations("blocks.catalog")
   const [query, setQuery] = useState("")
   const [tab, setTab] = useState<Tab>("system")
+  const router = useRouter()
+  const { states } = useBlockStates()
+  // A block that another tab made: once for each new answer, until the server sends its card.
+  const showNewBlocks = useEffectEvent((types: string[]) => {
+    if (types.some((type) => !items.some((item) => item.type === type))) router.refresh()
+  })
+  useEffect(() => showNewBlocks(Object.keys(states)), [states])
 
   // Archiving is a settings-level change (admin-only), independent of the
   // dev-only file write that shipping is.
@@ -121,7 +131,7 @@ export function BlockCatalogGrid({
             {t("noMatch", { query })}
           </p>
         ) : (
-          <TileGrid items={matchingItems} />
+          <TileGrid items={matchingItems} states={states} />
         )}
       </div>
     )
@@ -161,7 +171,7 @@ export function BlockCatalogGrid({
 
       <div id={RESULTS_ID} className="space-y-6">
         {shown.length > 0 ? (
-          <TileGrid items={shown} caps={caps} showOrigin={tab === "archived"} />
+          <TileGrid items={shown} caps={caps} states={states} showOrigin={tab === "archived"} />
         ) : inTab.length > 0 ? (
           <p className="text-sm text-muted-foreground">
             {tab === "archived"
@@ -236,9 +246,11 @@ function CountBadge({ count }: { count: number }) {
 function TileGrid({
   items,
   caps,
+  states,
   showOrigin = false,
 }: {
   items: BlockCatalogTile[]
+  states: BlockStates["states"]
   /** Omitted where the archive authority failed to load — tiles stay readable
    *  but carry no lifecycle actions. */
   caps?: TileCapabilities
@@ -255,6 +267,7 @@ function TileGrid({
           key={item.type}
           item={item}
           caps={caps}
+          states={states}
           showOrigin={showOrigin}
         />
       ))}
@@ -265,9 +278,11 @@ function TileGrid({
 function BlockTile({
   item,
   caps,
+  states,
   showOrigin = false,
 }: {
   item: BlockCatalogTile
+  states: BlockStates["states"]
   caps?: TileCapabilities
   showOrigin?: boolean
 }) {
@@ -350,6 +365,8 @@ function BlockTile({
             )}
           </div>
         </div>
+
+        {!item.archived && <BlockStateNote types={[item.type]} states={states} />}
 
         <div className="mt-auto flex flex-wrap items-center gap-2">
           <Button asChild size="sm" variant="outline">

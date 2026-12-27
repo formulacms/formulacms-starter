@@ -85,34 +85,12 @@ import {
   isPageHeadingTarget,
   type PreviewInlineSession,
 } from "./preview-inline-session"
+import { PreviewInlineEditor } from "./preview-inline-editor"
 import {
   nextPendingClick,
   readPreviewClick,
   type PreviewClickPoint,
 } from "./rich-text-caret"
-
-type InlineEditorComponent =
-  typeof import("./preview-inline-editor").PreviewInlineEditor
-
-let inlineEditorLoad: Promise<InlineEditorComponent> | null = null
-
-/**
- * Loads the in-place editor's code once, as soon as editing in the preview is
- * on. Not `next/dynamic` or `React.lazy`: their Suspense fallback would empty
- * the field (`loading` gets no field props) and React holds a revealed
- * Suspense boundary back for up to 300 ms. Until the code is here the field
- * keeps its rendered text, so clicks keep landing on the same words.
- */
-function loadPreviewInlineEditor() {
-  inlineEditorLoad ??= import("./preview-inline-editor").then(
-    (module) => module.PreviewInlineEditor,
-    (error: unknown) => {
-      inlineEditorLoad = null
-      throw error
-    }
-  )
-  return inlineEditorLoad
-}
 
 type PreviewFieldTarget = {
   fieldPath: string
@@ -697,7 +675,6 @@ function AdminBlockPreviewZone({
   onBeginInlineEdit,
   registerBlockNode,
   activeSession,
-  inlineEditor: PreviewInlineEditor,
   initialPoint,
   onDraftChange,
   onCommit,
@@ -725,8 +702,6 @@ function AdminBlockPreviewZone({
   ) => PreviewInlineActivationResult
   registerBlockNode: (blockId: string, node: HTMLDivElement | null) => void
   activeSession: PreviewInlineSession | null
-  /** The loaded in-place editor; null while its code is still loading. */
-  inlineEditor: InlineEditorComponent | null
   initialPoint?: PreviewClickPoint
   onDraftChange: (value: string, removedLinks?: RemovedRichTextLink[]) => void
   onCommit: () => void
@@ -1140,7 +1115,6 @@ function AdminBlockPreviewZone({
                   if (!target && !editingThisField) return rendered
                   if (
                     editingThisField &&
-                    PreviewInlineEditor &&
                     isPreviewEditableContract(contract)
                   ) {
                     const editor = (
@@ -1184,7 +1158,6 @@ function AdminBlockPreviewZone({
                       : rendered
                   }
                   // Retain the exact public host, including flex-item geometry.
-                  // An opening field keeps it until its editor code is loaded.
                   if (!isValidElement<Record<string, unknown>>(rendered))
                     return rendered
                   const stamped = cloneElement(rendered, {
@@ -1219,7 +1192,6 @@ function AdminBlockPreviewZone({
                       : {}
                   if (
                     editingThisField &&
-                    PreviewInlineEditor &&
                     activeSession.kind === "text" &&
                     "data-preview-inline-contract" in marker
                   )
@@ -1351,6 +1323,8 @@ export function PageLivePreviewCanvas({
   locale,
   defaultLocale,
   contentEpoch = 0,
+  draftRevision,
+  getAcceptedDraftRevision,
   inlineEditEcho,
   selectedBlockId,
   onSelectBlock,
@@ -1373,6 +1347,9 @@ export function PageLivePreviewCanvas({
   locale: string
   defaultLocale: string
   contentEpoch?: number
+  /** The draft revision of this input, and of the last letter accepted here. */
+  draftRevision?: number
+  getAcceptedDraftRevision?: () => number
   inlineEditEcho?: PreviewInlineEditCommit
   selectedBlockId: string | null
   onSelectBlock: (blockId: string) => void
@@ -1433,8 +1410,6 @@ export function PageLivePreviewCanvas({
   const [initialPoint, setInitialPoint] = useState<
     PreviewClickPoint | undefined
   >()
-  const [inlineEditor, setInlineEditor] =
-    useState<InlineEditorComponent | null>(null)
   const sessionRef = useRef<PreviewInlineSession | null>(null)
   const composing = useRef(false)
   const conflict = useRef(false)
@@ -1461,9 +1436,8 @@ export function PageLivePreviewCanvas({
     onActiveEditConflict,
     onSelectField,
   })
-  // The latest pending click, also read when the editor's code fails.
+  // The latest pending click of the opening field.
   const pendingClick = useRef<PreviewClickPoint | undefined>(undefined)
-  const loadingEditor = useRef(false)
   const enabled = controlledInlineEnabled ?? false
   const ctx: BlockRenderContext = renderContext ?? {
     locale,
@@ -1497,6 +1471,11 @@ export function PageLivePreviewCanvas({
     callbacks.current.onActiveEditConflict?.()
   }
   const leaveFromEffect = useEffectEvent(leave)
+  const isOlderThanAcceptedLetter = useEffectEvent(
+    () =>
+      draftRevision !== undefined &&
+      draftRevision < (getAcceptedDraftRevision?.() ?? draftRevision)
+  )
   useLayoutEffect(() => {
     callbacks.current = {
       onInlineEditCommit,
@@ -1508,6 +1487,9 @@ export function PageLivePreviewCanvas({
   useLayoutEffect(() => {
     // The child root renders each accepted keystroke before the parent can echo
     // its draft. Only a new parent input may replace that local field baseline.
+    // An input taken before the last accepted letter is not new: the parent has
+    // that letter, and its next input, which follows, is compared instead.
+    if (isOlderThanAcceptedLetter()) return
     const current = sessionRef.current
     if (current && isPageHeadingTarget(current)) {
       // A late echo of an older accepted character keeps the session's value.
@@ -1527,8 +1509,7 @@ export function PageLivePreviewCanvas({
         canonical.current.heading,
         locale,
         { ...current, value: current.draft },
-        contentEpoch,
-        canonical.current.catalog
+        contentEpoch
       )
       if (accepted === null) {
         if (!composing.current && current.draft === current.cancellationValue)
@@ -1593,7 +1574,6 @@ export function PageLivePreviewCanvas({
         now.value !== binding.lastApplied &&
         current.locale === locale &&
         binding.contentEpoch === contentEpoch &&
-        binding.catalogRevision === canonical.current.catalog &&
         now.blockType === current.blockType &&
         now.kind === current.kind &&
         now.fieldBinding.presentation === binding.presentation &&
@@ -1611,6 +1591,7 @@ export function PageLivePreviewCanvas({
     heading,
     locale,
     contentEpoch,
+    draftRevision,
     ctx.presentationCatalog?.revision,
     inlineEditEcho,
   ])
@@ -1672,45 +1653,6 @@ export function PageLivePreviewCanvas({
     // enabled crosses the frame/root boundary; the canvas owns the session.
     if (!enabled) finishFromEffect()
   }, [enabled])
-  /**
-   * Loads the in-place editor's code. If it fails, an opening field falls
-   * back to the form, with the click's spot and count, as a form-only field;
-   * the next click tries the load again.
-   */
-  function ensureInlineEditor() {
-    if (inlineEditor || loadingEditor.current) return
-    loadingEditor.current = true
-    loadPreviewInlineEditor().then(
-      (component) => {
-        loadingEditor.current = false
-        setInlineEditor(() => component)
-      },
-      (error: unknown) => {
-        loadingEditor.current = false
-        inlineActivationDiagnostic("The in-place editor did not load", {
-          error: String(error),
-        })
-        const current = sessionRef.current
-        if (!current) return
-        composing.current = false
-        leave()
-        callbacks.current.onSelectField(
-          previewFieldSelection(
-            current.blockId,
-            current.fieldPath,
-            undefined,
-            pendingClick.current
-          ),
-          { status: "refused", reason: "unsupported" }
-        )
-      }
-    )
-  }
-  const ensureFromEffect = useEffectEvent(ensureInlineEditor)
-  useEffect(() => {
-    // Preload as soon as editing in the preview is allowed.
-    if (enabled) ensureFromEffect()
-  }, [enabled])
   useEffect(() => {
     const frameDocument =
       blockRefs.current?.values().next().value?.ownerDocument ?? document
@@ -1763,7 +1705,6 @@ export function PageLivePreviewCanvas({
         cancellationValue: binding.value,
         label: match.target.label,
       })
-      ensureInlineEditor()
       return { status: "activated" }
     }
     const targetBlock = current.blocks.find(
@@ -1844,8 +1785,6 @@ export function PageLivePreviewCanvas({
       cancellationValue: binding.value,
       label: match.target.label,
     })
-    // A load that failed before is tried again by this click.
-    ensureInlineEditor()
     return { status: "activated" }
   }
   function change(value: string, removedLinks: RemovedRichTextLink[] = []) {
@@ -1873,8 +1812,7 @@ export function PageLivePreviewCanvas({
           base.heading,
           base.locale,
           commit,
-          base.contentEpoch,
-          base.catalog
+          base.contentEpoch
         )
       if (
         accepted === false ||
@@ -1962,7 +1900,6 @@ export function PageLivePreviewCanvas({
           else blockRefs.current?.delete(id)
         }}
         activeSession={session}
-        inlineEditor={inlineEditor}
         initialPoint={initialPoint}
         onDraftChange={change}
         onCommit={leave}

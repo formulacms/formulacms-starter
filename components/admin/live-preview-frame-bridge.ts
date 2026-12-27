@@ -347,8 +347,7 @@ export function createLiveFrameController(
               ...active,
               value: active.fieldBinding?.lastApplied ?? active.value,
             },
-            next.contentEpoch ?? 0,
-            next.catalogRevision ?? ""
+            next.contentEpoch ?? 0
           ) !== null
         if (!own) echoesInvalidated = true
         input = {
@@ -501,8 +500,7 @@ export function createLiveFrameController(
               input.heading,
               input.locale,
               commit,
-              input.contentEpoch ?? 0,
-              input.catalogRevision ?? ""
+              input.contentEpoch ?? 0
             )
             if (heading === null || callbacks.commit(commit) === false) {
               echoesInvalidated = true
@@ -602,8 +600,7 @@ export function createLiveFrameController(
                   input.heading,
                   input.locale,
                   commit,
-                  input.contentEpoch ?? 0,
-                  input.catalogRevision ?? ""
+                  input.contentEpoch ?? 0
                 ) === null
               : !applyPageField(
                   input.blocks,

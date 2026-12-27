@@ -19,7 +19,7 @@ import { readManifest, registrationIdentifiers } from "./registration"
 import { withBlockWrite } from "./write-lock"
 import { isBlockNameError } from "./name-reservation"
 
-export type DuplicateError = "nameRefusal" | "empty" | "invalid" | "taken" | "source" | "presentation" | "stale" | "failed" | "field"
+export type DuplicateError = "nameRefusal" | "empty" | "invalid" | "taken" | "source" | "presentation" | "stale" | "failed" | "field" | "unconfirmed"
 export type DuplicateResult = { reason: DuplicateError; field?: string } | { type: string }
 type Checks = {
   catalog: () => Promise<BlockPresentationCatalog>
@@ -256,6 +256,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         validating = false
         if (!(await checks.unused(type))) refuse("taken")
         const catalog = await checks.catalog()
+        if (!catalog.installedTypes.includes(from)) refuse("unconfirmed")
         const variants = catalog.entries.filter(e => e.type === from)
         const resolution = resolveBlockPresentation(catalog, {
           type: from, presentationId: "default", intent: "new-assignment",

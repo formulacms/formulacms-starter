@@ -4239,8 +4239,7 @@ function PageEditorSession({
         headingRef.current,
         activeLocaleRef.current,
         commit,
-        blocksEpochRef.current,
-        presentationCatalog?.revision ?? ""
+        blocksEpochRef.current
       )
       if (next === null) return false
       handleHeadingChange(next)

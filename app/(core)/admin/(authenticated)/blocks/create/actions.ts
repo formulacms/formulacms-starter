@@ -224,6 +224,10 @@ async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = 
     ))
     if ("status" in result) return result
 
+    // The files are complete. Bringing them to Convex starts at once and goes on after this answer.
+    const { bringBlockToConvex } = await import("@/lib/blocks/authoring/readiness")
+    void bringBlockToConvex(process["cwd"](), result.type)
+
     revalidatePath("/admin/blocks")
     revalidatePath(`/admin/blocks/${result.type}`)
     revalidatePath(`/block-sim/${result.type}`)

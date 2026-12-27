@@ -473,7 +473,7 @@ test.each(["deleted", "archived", "incomplete", "malformed", "offline", "missing
         expect(await read("components/blocks/my-copy.tsx")).toContain("MyCopy")
         return
       }
-      if (!("reason" in result)) throw new Error("Expected refusal")
+      if (!("reason" in result) || result.reason === "unconfirmed") throw new Error("Expected refusal")
       const t = createTranslator({ locale: "en", messages: en, namespace: "blocks.catalog.duplicate" })
       const message = t(result.reason, { type: "photo-card", field: result.field ?? "" })
       if (scenario === "local") {

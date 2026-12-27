@@ -9,7 +9,7 @@ import {
 
 // A block that the site owner deleted takes its renderer out of the inventory.
 const DELETED_BLOCK_FILES = deletedBlockFiles(process.cwd())
-const REQUIRED_UI_FILE_COUNT = 286 - DELETED_BLOCK_FILES.size
+const REQUIRED_UI_FILE_COUNT = 289 - DELETED_BLOCK_FILES.size
 
 const SETUP_SURFACE_PATHS = new Set([
   "app/(core)/setup/layout.tsx",
@@ -303,6 +303,7 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "app/(core)/admin/(authenticated)/blocks/create/page.tsx",
   "app/(core)/admin/(authenticated)/blocks/gate.ts",
   "app/(core)/admin/(authenticated)/blocks/page.tsx",
+  "app/(core)/admin/(authenticated)/blocks/state-actions.ts",
   "components/admin/page-editor/hooks/use-pre-publish-checklist.ts",
   "components/admin/page-editor/lib/page-inline-draft.ts",
   "components/admin/page-editor/lib/page-save-refused-error.ts",
@@ -315,7 +316,9 @@ const OTHER_INVENTORY_ROUTES_PATHS = new Set([
   "components/admin/blocks/block-lifecycle-panel.tsx",
   "components/admin/blocks/block-presentation-panel.tsx",
   "components/admin/blocks/block-presentation-preview.tsx",
+  "components/admin/blocks/block-ready.tsx",
   "components/admin/blocks/block-sim-events.ts",
+  "components/admin/blocks/block-states.tsx",
   "components/admin/blocks/use-design-replace.tsx",
   "components/blocks/presentations/resolution.ts",
   "components/blocks/presentations/site-defaults.ts",
@@ -555,7 +558,7 @@ describe("admin literal ratchet", () => {
       ),
     }
     expect(otherInventoryRoutes.files).toHaveLength(
-      195 - DELETED_BLOCK_FILES.size
+      198 - DELETED_BLOCK_FILES.size
     )
     if (otherInventoryRoutes.findings.length > 0) {
       throw new Error(formatR1LiteralInventory(otherInventoryRoutes))

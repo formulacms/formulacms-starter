@@ -235,8 +235,7 @@ export function applyPageHeadingCommit(
   heading: string | undefined,
   locale: string,
   commit: PreviewInlineEditCommit,
-  contentEpoch: number,
-  catalogRevision = ""
+  contentEpoch: number
 ): string | null {
   const binding = commit.fieldBinding
   if (
@@ -249,7 +248,6 @@ export function applyPageHeadingCommit(
     commit.rendererSource ||
     !binding ||
     binding.contentEpoch !== contentEpoch ||
-    binding.catalogRevision !== catalogRevision ||
     binding.presentation !== "" ||
     binding.descriptor !== "page.heading:title" ||
     binding.lastApplied !== heading ||

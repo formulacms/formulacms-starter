@@ -3005,7 +3005,6 @@
       "remove": "Remove block",
       "chooseType": "Choose content to add",
       "cancel": "Cancel",
-      "registrationPending": "The new block is still being registered; try again shortly or restart the development server.",
       "checkingTypes": "Checking available block types…",
       "typesUnavailable": "Block types couldn't be checked. Adding is unavailable until we can confirm which types are active.",
       "sample": "Add example",
@@ -3551,6 +3550,11 @@
     }
   },
   "blocks": {
+    "ready": {
+      "waiting": "The block was created. FormulaCMS is getting it ready. This can take a minute.",
+      "failed": "The block is saved, but it is not ready yet. FormulaCMS could not reach Convex.",
+      "again": "Try again"
+    },
     "nameReserved": "The name “{name}” was used by a block on your pages. Choose another name.",
     "nameUnverified": "Could not check whether “{name}” was used before. Check your connection and sign-in, then try again.",
     "corners": {

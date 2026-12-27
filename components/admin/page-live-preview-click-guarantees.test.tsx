@@ -37,12 +37,12 @@
  * editor shows no notice for it: the focused form control is the feedback.
  *
  * jsdom covers the click mapping (field, offset, click count), the field host
- * while the in-place editor loads (never empty, same element) and the editor
+ * while the in-place editor opens (never empty, same element) and the editor
  * selection. Real layout (boxes, scroll) is checked in the browser by
  * scripts/verify-block-click-editing.ts in the block simulator.
  *
  * Test proportionally: every presentation gets one click per editing mode;
- * the delayed editor mount runs once per in-place mode and click count, on a
+ * the editor mount runs once per in-place mode and click count, on a
  * registered block and on the scaffolded block.
  */
 import * as React from "react"
@@ -85,8 +85,8 @@ import type { PreviewFieldSelection } from "./visual-editing-types"
 vi.mock("@/convex/lib/blocks", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 
-// The in-place editor's code loads on demand. A test holds that load to see
-// the field while the editor is on its way.
+// The in-place editor's code comes with the preview. A test holds every later
+// load of it, so an editor that waits for its code never opens.
 const editorLoad = vi.hoisted(() => ({ wait: Promise.resolve() }))
 vi.mock("./preview-inline-editor", async (importOriginal) => {
   await editorLoad.wait
@@ -638,7 +638,7 @@ function holdEditorLoad() {
   return release
 }
 
-describe("opening a field in place while the editor's code loads", () => {
+describe("opening a field in place with the preview's own code", () => {
   // Letter 4 of "U3 primary title" is in its second word.
   const counts = [
     { detail: 1, selection: "caret" },
@@ -653,7 +653,7 @@ describe("opening a field in place while the editor's code loads", () => {
   const covered = (source: (typeof sources)[number], mode: (typeof modes)[number]) =>
     !(source === "registered" && mode === "in-place basic")
   it.each(sources.flatMap((source) => modes.filter((mode) => covered(source, mode)).flatMap((mode) => (mode === "in-place full" ? [false, true] : [false]).flatMap((selected) => counts.map((count) => ({ source, mode, selected, ...count }))))))(
-    "$source block, $mode, selected=$selected, $detail click(s): the host keeps its text, then the editor selects it",
+    "$source block, $mode, selected=$selected, $detail click(s): the editor is there at once, in the same host, with the text selected",
     async ({ source, mode, detail, selected: blockSelected, selection }) => {
       const modules = await freshModules()
       const release = holdEditorLoad()
@@ -692,15 +692,14 @@ describe("opening a field in place while the editor's code loads", () => {
         const tag = host.tagName
         const staticText = host.textContent!
         expect(staticText.trim()).not.toBe("")
-        // Clicks 1, 2 and 3 of a triple click all land while the code loads.
-        for (let click = 1; click <= detail; click++) {
-          clickLetter(host, click)
-          await act(async () => {})
-          expect(hostOf(view.container, path)).toBe(host)
-          expect(host.tagName).toBe(tag)
-          expect(host.textContent, host.innerHTML).toBe(staticText)
-          expect(host.querySelector("[data-preview-inline-editor]"), host.innerHTML).toBeNull()
-        }
+        // Clicks 1, 2 and 3 of a triple click all land before React draws.
+        act(() => {
+          for (let click = 1; click <= detail; click++) clickLetter(host, click)
+        })
+        // No wait: a letter typed now has an editor to land in.
+        const editorHost = host.querySelector<HTMLElement>("[data-preview-inline-editor]")!
+        expect(editorHost, host.innerHTML).not.toBeNull()
+        expect(document.activeElement).toBe(editorHost)
         const activations = onSelectField.mock.calls.filter(
           ([, result]) => (result as { status?: string })?.status === "activated"
         )
@@ -708,12 +707,6 @@ describe("opening a field in place while the editor's code loads", () => {
           { blockId: block.id, fieldPath: path, inlineEditing: true },
           { status: "activated" },
         ])
-        release()
-        const editorHost = await waitFor(() => {
-          const found = host.querySelector<HTMLElement>("[data-preview-inline-editor]")
-          expect(found).not.toBeNull()
-          return found!
-        })
         expect(hostOf(view.container, path)).toBe(host)
         expect(host.tagName).toBe(tag)
         expect(host.textContent).toBe(staticText)
@@ -730,6 +723,7 @@ describe("opening a field in place while the editor's code loads", () => {
         if (detail === 1) expect(from).toBe(richTextPos(editor, LETTER_OFFSET))
         view.unmount()
       } finally {
+        release()
         restore()
       }
     }
@@ -863,60 +857,6 @@ describe("a plain text field of a factory block, edited in place", () => {
     } finally {
       restore()
     }
-  })
-})
-
-describe("the editor's code fails to load", () => {
-  it("falls back to the form with the click's spot and count, and retries on the next click", async () => {
-    const modules = await freshModules()
-    let fail!: (error: Error) => void
-    editorLoad.wait = new Promise<void>((_resolve, reject) => {
-      fail = reject
-    })
-    const catalog = await readRegisteredVerificationCatalog()
-    const { cases } = await registeredCases()
-    const found = cases.find(({ fields }) =>
-      fields.some((field) => field.mode === "in-place title")
-    )!
-    const { path } = found.fields.find((field) => field.mode === "in-place title")!
-    const { view, onSelectField } = mountCanvas(
-      modules.Canvas,
-      modules.render,
-      [found.block],
-      { enabled: true, catalog }
-    )
-    const host = hostOf(view.container, path)!
-    clickLetter(host, 1)
-    clickLetter(host, 2)
-    expect(lastSelection(onSelectField)).toEqual([
-      { blockId: found.block.id, fieldPath: path, inlineEditing: true },
-      { status: "activated" },
-    ])
-    await act(async () => {
-      fail(new Error("The editor chunk did not load"))
-      await editorLoad.wait.catch(() => {})
-    })
-    // The form control gets the field, at the clicked word.
-    await waitFor(() =>
-      expect(lastSelection(onSelectField)).toEqual([
-        {
-          blockId: found.block.id,
-          fieldPath: path,
-          textOffset: LETTER_OFFSET,
-          clickCount: 2,
-        },
-        { status: "refused", reason: "unsupported" },
-      ])
-    )
-    expect(host.textContent).not.toBe("")
-    expect(host.querySelector("[data-preview-inline-editor]")).toBeNull()
-    // The next click loads the code again and opens the field in place.
-    editorLoad.wait = Promise.resolve()
-    clickLetter(host, 1)
-    await waitFor(() =>
-      expect(host.querySelector("[data-preview-inline-editor]")).not.toBeNull()
-    )
-    view.unmount()
   })
 })
 

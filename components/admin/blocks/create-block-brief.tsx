@@ -49,6 +49,7 @@ import { cn } from "@/lib/utils"
 import { useModuleGate } from "@/components/admin/admin-module-state-provider"
 import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { api } from "@/convex/_generated/api"
+import { BlockStateNote, noteNewBlock, tellBlockStates, useBlockStates, useNewBlock } from "@/components/admin/blocks/block-states"
 import { DevAiReadinessNotice } from "@/components/admin/blocks/dev-ai-readiness-notice"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -263,6 +264,8 @@ export function CreateBlockBrief({
 }) {
   const t = useTranslations("blocks.create")
   const router = useRouter()
+  const { value: known, states } = useBlockStates()
+  useNewBlock(known)
   const createBlockProposal = createBlockProposalDev
   const createBlockRendererProposal = createBlockRendererProposalDev
   const inputRef = useRef<HTMLInputElement>(null)
@@ -538,16 +541,14 @@ export function CreateBlockBrief({
     usedDefaultLayout: boolean
   ) {
     const unrenderedFields = persisted.unrenderedFields ?? []
-    toast.success(t("toast.created", { label: persisted.label }))
+    // The page of the block says when it is ready.
+    tellBlockStates()
     router.refresh()
     dispatchFlow({
       type: "patch",
       patch: {
         status: "done",
-        message: t("status.created", {
-          label: persisted.label,
-          type: persisted.type,
-        }),
+        message: "",
         rendererFailure: null,
       },
     })
@@ -814,9 +815,12 @@ export function CreateBlockBrief({
         if (result.reasonInfo?.key === "code.noAnswer" || result.reasonInfo?.key === "code.diagnostic") router.refresh()
         return
       }
-      const saved = await createHeldBlockAction(preview.nonce).catch(() => ({ status: "refused", reason: "failed" } as const))
+      noteNewBlock(preview.type)
+      const saved = await createHeldBlockAction(preview.nonce)
+        .catch(() => ({ status: "refused", reason: "failed" } as const))
       if (signal.aborted) return
       if ("status" in saved) {
+        if (saved.reason !== "failed") noteNewBlock(null)
         // Nothing is held any more: back to Preview.
         if (saved.reason === "held") keepAnswers(mode, { [wanted]: null })
         throw new Error("message" in saved ? saved.message
@@ -864,8 +868,10 @@ export function CreateBlockBrief({
       originalSnapshotFormData(accepted),
       rendererBody,
     ] as const
+    noteNewBlock(JSON.parse(accepted.specJson).type)
     const result = await persistGeneratedBlock(...args)
     if ("status" in result) {
+      noteNewBlock(null)
       if (result.reason === "name") throw new NameRefusalError(result.message)
       throw new AdmissionFeedbackError(result, feedback(`admission.${result.cause}`))
     }
@@ -1107,6 +1113,7 @@ export function CreateBlockBrief({
           </div>
         )}
         {/* While the code is written, the status stands beside the button Write code. */}
+        {status === "done" && <BlockStateNote types={Object.keys(states)} states={states} />}
         {message && status !== "writing" && status !== "renderer-failed" && status !== "done" && (activeMode === "snapshot"
           ? <p role="status" className="text-sm whitespace-pre-wrap text-muted-foreground">{message}</p>
           : <p ref={messageRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{message}</p>)}
@@ -1650,7 +1657,7 @@ type Held = Extract<PasteRound, { status: "held" }>
 type Refused = Extract<PasteRound, { status: "refused" }>
 /** `notCopied`: what the block could not take over. `designOnly`: a part of it needs a script. The names of places: of the version for the site. */
 type CodePreview =
-  | { creatable: true; reasonInfo?: undefined } & Pick<Held, "nonce" | "until"> & Partial<Pick<Held, "notCopied" | "designOnly"> & PlaceNames>
+  | { creatable: true; reasonInfo?: undefined } & Pick<Held, "nonce" | "until" | "type"> & Partial<Pick<Held, "notCopied" | "designOnly"> & PlaceNames>
   | { creatable: false; nonce: null } & Pick<Refused, "reasonInfo" | "nameInfo">
 
 /** Shows a change at once and takes the keyboard to it, so that a screen reader says it. The page scrolls to `view`. */

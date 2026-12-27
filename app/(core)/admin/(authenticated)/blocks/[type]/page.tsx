@@ -1,4 +1,5 @@
 import { duplicateBlockAction } from "../actions"
+import { readBlockStatesAction } from "../state-actions"
 import { getLocale, getTranslations } from "next-intl/server"
 import Link from "next/link"
 import { notFound } from "next/navigation"
@@ -14,6 +15,7 @@ import { getStarterShipList } from "@/lib/blocks/starter-ship"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { BlockPresentationPanel } from "@/components/admin/blocks/block-presentation-panel"
+import { BlockReady } from "@/components/admin/blocks/block-ready"
 import { BlockLifecyclePanel } from "@/components/admin/blocks/block-lifecycle-panel"
 import { BlockWorkbenchPanel } from "@/app/(sim)/block-sim/[type]/block-workbench-panel"
 
@@ -105,6 +107,7 @@ export default async function AdminBlockDetailPage({
         </div>
       </div>
 
+      <BlockReady type={item.type} initial={canMutate ? await readBlockStatesAction() : null}>
       {notes && created && (
         <section className="space-y-4 rounded-xl border p-5 text-sm">
           <div className="flex gap-3">
@@ -131,6 +134,7 @@ export default async function AdminBlockDetailPage({
           </div>
         </section>
       )}
+      </BlockReady>
 
       {canMutate && (
         <section aria-label={t("editor")} className="min-w-0">

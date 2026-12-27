@@ -400,6 +400,8 @@ export async function duplicateBlockAction(type: string, revision: string, name:
     if ("type" in result) {
       revalidatePath("/admin/blocks")
       revalidatePath(`/admin/blocks/${result.type}`)
+      const { bringBlockToConvex } = await import("@/lib/blocks/authoring/readiness")
+      void bringBlockToConvex(process["cwd"](), result.type)
     }
     return result
   } catch (error) {

@@ -1034,7 +1034,7 @@ it.each([
   }
 )
 
-it.each(["locale", "frame", "catalog"] as const)(
+it.each(["locale", "frame"] as const)(
   "NEW P3 active primary session refuses a wrong %s update", blockProfile([]),
   (kind) => {
     expect.assertions(11 + blockValidator.members.length)
@@ -1083,17 +1083,8 @@ it.each(["locale", "frame", "catalog"] as const)(
             }
           : {}),
       }
-      if (kind === "catalog") {
-        expect(
-          view.replaceParent({
-            ...view.parent(),
-            catalogRevision: "catalog-b",
-          })
-        ).toBe(true)
-      } else {
-        view.frameCallbacks().change(invalid)
-        expect(view.callbacks.change).toHaveBeenCalledOnce()
-      }
+      view.frameCallbacks().change(invalid)
+      expect(view.callbacks.change).toHaveBeenCalledOnce()
       const before = JSON.stringify(view.parent())
       expect(
         view.frameCallbacks().commit({
@@ -1102,14 +1093,48 @@ it.each(["locale", "frame", "catalog"] as const)(
         })
       ).toBe(false)
       expect(view.callbacks.commit).not.toHaveBeenCalled()
-      if (kind === "catalog")
-        expect(view.callbacks.conflict).toHaveBeenCalledOnce()
-      else expect(view.callbacks.conflict).not.toHaveBeenCalled()
+      expect(view.callbacks.conflict).not.toHaveBeenCalled()
       expect(JSON.stringify(view.parent())).toBe(before)
       expect(JSON.stringify(block)).toBe(sourceBefore)
     })
   }
 )
+
+it("keeps an edit while the editor's list of blocks is missing, then changes", blockProfile([]), () => {
+  withPrimaryRepeatedField(2, (block, fieldPath) => {
+    const initial: LiveFrameInput = {
+      ...input,
+      blocks: [block],
+      contentEpoch: 7,
+      // The preview knows its list; the backend has not answered the editor.
+      catalogRevision: "",
+    }
+    const view = frameHarness(initial, "other-list")
+    expect(view.connect()).toBe(true)
+    const binding = capturePageField([block], "en", block.id, fieldPath, 7, "preview")
+    if (!binding) throw new Error("Expected a real nested primary capture")
+    const active = {
+      ...binding,
+      inlineSessionId: "other-list-session",
+      frameBinding: {
+        sessionId: initial.sessionId,
+        pageId: initial.pageId,
+        generation: view.bridge.generation,
+        buildId: initial.buildId,
+        languageVersion: initial.languageVersion,
+      },
+    }
+    view.frameCallbacks().change(active)
+    expect(
+      view.replaceParent({ ...view.parent(), catalogRevision: "backend" })
+    ).toBe(true)
+    expect(
+      view.frameCallbacks().commit({ ...active, value: pm("typed") })
+    ).toBe(true)
+    expect(view.callbacks.conflict).not.toHaveBeenCalled()
+    expect(JSON.stringify(view.parent().blocks)).toContain("typed")
+  })
+})
 
 it("NEW P3 primary own echo with changed ancestor refuses the next frame commit", blockProfile([]), () => {
   expect.assertions(12 + blockValidator.members.length)
@@ -1180,10 +1205,9 @@ it("binds page.heading to its own title-contract baseline, without a synthetic b
   const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Page" }] }] })
   const target = capturePageHeading(heading, "en", 7, "catalog")!
   expect(target).toMatchObject({ blockId: "page", fieldPath: "page.heading", kind: "richText" })
-  expect(applyPageHeadingCommit(heading, "en", target, 7, "catalog")).toBe(heading)
-  expect(applyPageHeadingCommit(heading, "fr", target, 7, "catalog")).toBeNull()
-  expect(applyPageHeadingCommit(heading, "en", target, 8, "catalog")).toBeNull()
-  expect(applyPageHeadingCommit(heading, "en", target, 7, "changed")).toBeNull()
+  expect(applyPageHeadingCommit(heading, "en", target, 7)).toBe(heading)
+  expect(applyPageHeadingCommit(heading, "fr", target, 7)).toBeNull()
+  expect(applyPageHeadingCommit(heading, "en", target, 8)).toBeNull()
 })
 
 it("toolbar callbacks stay optional and ignore a retired frame generation", blockProfile([]), () => {

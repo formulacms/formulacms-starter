@@ -65,7 +65,7 @@ function hold(from: Source, answer: AiAnswer, { spec, styleSource, body }: AiBlo
     if (entry && created - entry.mtimeMs > HOUR) rmSync(join(folder, name), { force: true })
   }
   writeFileSync(file, source, { flag: "wx", mode: 0o600 })
-  return { nonce: id, until: created + HOUR }
+  return { nonce: id, until: created + HOUR, type: spec.type }
 }
 
 /** The held block, judged again on each read. Undefined: unknown, too old or changed on disk. */

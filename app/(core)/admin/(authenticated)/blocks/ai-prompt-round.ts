@@ -89,7 +89,7 @@ export async function runPromptRound(input: PromptRoundInput, signal: AbortSigna
     const block = await holdWithoutPaste("", answer)
     if (signal.aborted && block.ok) dropAnswer(block.nonce)
     signal.throwIfAborted()
-    if (block.ok) return { status: "held", nonce: block.nonce, until: block.until, notCopied: [], ...designOnly && { designOnly } }
+    if (block.ok) return { status: "held", nonce: block.nonce, until: block.until, type: block.type, notCopied: [], ...designOnly && { designOnly } }
     faults = block.details
   } else faults = read.faults.map(({ line }) => line)
   return rounds >= MAX_ANSWERS ? notPossible("notCreated") : next(faults)

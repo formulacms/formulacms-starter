@@ -656,6 +656,9 @@ export function PreviewInlineEditor({
         return completed(chain.toggleMark(command).run())
       },
     })
+    // Focus now: TipTap's own focus comes one frame later, and a letter typed
+    // before it would be lost or land at the start of the field.
+    editor.view.focus()
     // Prefer the text offset read at click time: the frame can scroll
     // between the click and this mount, so the point may no longer be over
     // the clicked word. An inline field's paragraphs read the click's

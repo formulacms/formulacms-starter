@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   metadata: null as Record<string, BlockMetadata> | null,
   formGate: "on" as "on" | "off" | "loading" | "error" | "needs_setup",
   editorUpdates: new Map<string, (next: Block) => void>(),
+  states: {} as Record<string, "ready" | "waiting" | "failed">,
+  asked: true,
   registrationQuery: {
     current: null as null | { status: "pending" } | { status: "error"; error: Error } | { status: "success"; data: { installedTypes: string[] } },
   },
@@ -83,6 +85,10 @@ vi.mock("@/lib/blocks/builder", async (importOriginal) => {
   }
 })
 
+vi.mock("./blocks/block-states", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./blocks/block-states")>()),
+  useBlockStates: () => ({ states: mocks.states, asked: mocks.asked }),
+}))
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(() => []),
   useQuery_experimental: vi.fn(({ query }) =>
@@ -774,6 +780,8 @@ describe("BlockBuilder block list editing", () => {
     mocks.prompt.mockResolvedValue(null)
     mocks.installedTypes = null
     mocks.registrationQuery.current = null
+    mocks.states = {}
+    mocks.asked = true
     mocks.metadata = null
     mocks.formGate = "on"
     mocks.archivedTypesQuery.current = { status: "success", data: [] }
@@ -915,6 +923,8 @@ describe("BlockBuilder block list editing", () => {
     "error",
     "generation-off",
     "registration",
+    "not-ready",
+    "other-page",
   ])(
     "new: refuses a pending starter after its %s context changes", blockProfileAny(INSTALLED_BLOCK_TYPES),
     async (change) => {
@@ -942,6 +952,7 @@ describe("BlockBuilder block list editing", () => {
           status: "error",
           error: new Error("Unavailable"),
         }
+      if (change === "not-ready") mocks.states = { [type]: "waiting" }
       if (change === "registration")
         mocks.registrationQuery.current = { status: "success", data: { installedTypes: [] } }
       if (change === "unmounted") view.unmount()
@@ -949,6 +960,7 @@ describe("BlockBuilder block list editing", () => {
         view.rerender(
           <BlockBuilder
             blocks={[first]}
+            pageId={change === "other-page" ? "page-2" : undefined}
             currentLocale={change === "locale" ? "fr" : "en"}
             generate={change === "generation-off" ? undefined : generate}
             onChange={view.onChange}
@@ -964,8 +976,8 @@ describe("BlockBuilder block list editing", () => {
       if (change === "unmounted") expect(mocks.error).not.toHaveBeenCalled()
       else
         expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
-          change === "registration"
-            ? "The new block is still being registered; try again shortly or restart the development server."
+          change === "registration" ? en.blocks.ready.failed
+            : change === "not-ready" ? en.blocks.ready.waiting
             : "This block changed. Review it before trying again."
         )
     }
@@ -1241,6 +1253,7 @@ describe("BlockBuilder block list editing", () => {
     (locale) => {
       mocks.installedTypes = [bannerType, articleType]
       mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType] } }
+      mocks.states = { [bannerType]: "waiting" }
       const copy = (locale === "fr" ? fr : en).editor.blockBuilder
       const onChange = vi.fn()
       const props = { blocks: [], currentLocale: locale, pickerOpen: true, onChange, onPickerOpenChange: vi.fn() }
@@ -1248,20 +1261,19 @@ describe("BlockBuilder block list editing", () => {
       expect(screen.queryByRole("button", { name: `${copy.sample} — Banner` })).toBeNull()
       const existing = screen.getByRole("button", { name: new RegExp(`^${copy.sample} — `) })
       expect(existing).toBeEnabled()
-      const pending = locale === "fr"
-        ? "Le nouveau bloc est en cours d’enregistrement ; réessayez dans un instant ou redémarrez le serveur de développement."
-        : "The new block is still being registered; try again shortly or restart the development server."
-      expect(screen.getByRole("alert")).toHaveTextContent(pending)
+      const pending = (locale === "fr" ? fr : en).blocks.ready.waiting
+      expect(screen.getByText(pending)).toBeVisible()
       // A push that never succeeds remains actionable; no invented timeout or polling.
       view.rerender(<BlockBuilder {...props} />)
-      expect(screen.getByRole("alert")).toHaveTextContent(pending)
+      expect(screen.getByText(pending)).toBeVisible()
       expect(onChange).not.toHaveBeenCalled()
       fireEvent.click(existing)
       expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ type: articleType })])
       onChange.mockClear()
       mocks.registrationQuery.current = { status: "success", data: { installedTypes: [bannerType, articleType] } }
+      mocks.states = {}
       view.rerender(<BlockBuilder {...props} />)
-      expect(screen.queryByRole("alert")).toBeNull()
+      expect(screen.queryByText(pending)).toBeNull()
       expect(onChange).not.toHaveBeenCalled()
       const newActions = screen.getAllByRole("button", { name: new RegExp(`^${copy.sample} — `) })
       expect(newActions).toHaveLength(2)
@@ -1270,53 +1282,70 @@ describe("BlockBuilder block list editing", () => {
     }
   )
 
-  it.each(["en", "fr"] as const)(
-    "FCR-2 keeps local choices without restart advice on a catalog error in %s",
-    blockProfile([]),
-    (locale) => {
-      mocks.installedTypes = [bannerType, articleType]
-      mocks.registrationQuery.current = { status: "error", error: new Error("Offline") }
-      const block = sampleBlock(bannerType, "saved-before-registration")
-      const view = renderBuilder({ locale, blocks: [block], pickerOpen: true })
-      const copy = (locale === "fr" ? fr : en).editor.blockBuilder
-      expect(screen.queryByRole("alert")).toBeNull()
-      const choices = screen.getAllByRole("button", { name: new RegExp(`^${copy.sample} — `) })
-      expect(choices).toHaveLength(2)
-      fireEvent.click(choices.find((button) => !button.hasAttribute("aria-disabled"))!)
-      expect(view.onChange).toHaveBeenCalledWith([block, expect.anything()])
-    }
-  )
-
-  it("FCR-2 ignores a stale catalog while offline and rechecks it on reconnect", blockProfile([]), () => {
-    mocks.installedTypes = [bannerType, articleType]
-    mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType] } }
-    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true)
-    try {
-      renderBuilder({ pickerOpen: true })
-      expect(screen.getByRole("alert")).toBeVisible()
-      online.mockReturnValue(false)
-      act(() => { window.dispatchEvent(new Event("offline")) })
-      expect(screen.queryByRole("alert")).toBeNull()
-      expect(screen.getAllByRole("button", { name: /^Add example/ })).toHaveLength(2)
-      online.mockReturnValue(true)
-      act(() => { window.dispatchEvent(new Event("online")) })
-      expect(screen.getByRole("alert")).toBeVisible()
-      expect(screen.getAllByRole("button", { name: /^Add example/ })).toHaveLength(1)
-    } finally {
-      online.mockRestore()
-    }
-  })
-
-  it("FCR-1 offers local choices without a message on the first catalog load", blockProfile([]), () => {
+  it("offers nothing before the first answer of Convex, and keeps its last answer after a failure", blockProfile([]), () => {
     mocks.installedTypes = [bannerType, articleType]
     mocks.registrationQuery.current = { status: "pending" }
-    const view = renderBuilder({ pickerOpen: true })
-    expect(screen.queryByText("Checking available block types…")).toBeNull()
+    const props = { blocks: [], currentLocale: "en", pickerOpen: true, onChange: vi.fn(), onPickerOpenChange: vi.fn() }
+    const view = render(<BlockBuilder {...props} />)
+    const choices = () => screen.queryAllByRole("button", { name: /^Add example/ })
+    expect(choices()).toHaveLength(0)
+    expect(screen.getByText("Checking available block types…")).toBeVisible()
+    mocks.registrationQuery.current = { status: "error", error: new Error("Offline") }
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(0)
+    expect(screen.getByRole("alert")).toHaveTextContent(en.editor.blockBuilder.typesUnavailable)
+    mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType] } }
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(1)
+    mocks.registrationQuery.current = { status: "error", error: new Error("Offline") }
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(1)
+    expect(screen.queryByText(en.editor.blockBuilder.typesUnavailable)).toBeNull()
+  })
+
+  it("offers nothing before the first answer of the block states", blockProfile([]), () => {
+    mocks.installedTypes = [bannerType, articleType]
+    mocks.registrationQuery.current = { status: "success", data: { installedTypes: [bannerType, articleType] } }
+    mocks.asked = false
+    const props = { blocks: [], currentLocale: "en", pickerOpen: true, onChange: vi.fn(), onPickerOpenChange: vi.fn() }
+    const view = render(<BlockBuilder {...props} />)
+    const choices = () => screen.queryAllByRole("button", { name: /^Add example/ })
+    expect(choices()).toHaveLength(0)
+    expect(screen.getByText("Checking available block types…")).toBeVisible()
     expect(screen.queryByRole("alert")).toBeNull()
-    const choices = screen.getAllByRole("button", { name: /^Add example/ })
-    expect(choices).toHaveLength(2)
-    fireEvent.click(choices[0])
-    expect(view.onChange).toHaveBeenCalledOnce()
+    // Asked and not known: the list of Convex alone decides.
+    mocks.asked = true
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(2)
+    expect(screen.queryByText("Checking available block types…")).toBeNull()
+  })
+
+  it("offers what Convex has when the block states are not known, and says nothing of the others", blockProfile([]), () => {
+    mocks.installedTypes = [bannerType, articleType]
+    mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType] } }
+    render(<BlockBuilder blocks={[]} currentLocale="en" pickerOpen onChange={vi.fn()} onPickerOpenChange={vi.fn()} />)
+    expect(screen.getAllByRole("button", { name: /^Add example/ })).toHaveLength(1)
+    expect(screen.queryByText(en.blocks.ready.waiting)).toBeNull()
+    expect(screen.queryByText(en.blocks.ready.failed)).toBeNull()
+  })
+
+  it("does not offer a block that the server calls not ready, and says its state", blockProfile([]), () => {
+    mocks.installedTypes = [bannerType, articleType]
+    const props = { blocks: [], currentLocale: "en", pickerOpen: true, onChange: vi.fn(), onPickerOpenChange: vi.fn() }
+    mocks.states = { [bannerType]: "waiting", [articleType]: "ready" }
+    const view = render(<BlockBuilder {...props} />)
+    const choices = () => screen.getAllByRole("button", { name: /^Add example/ })
+    expect(choices()).toHaveLength(1)
+    expect(screen.getByText(en.blocks.ready.waiting)).toBeVisible()
+    mocks.states = { [bannerType]: "failed", [articleType]: "ready" }
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(1)
+    expect(screen.getByRole("alert")).toHaveTextContent(en.blocks.ready.failed)
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled()
+    mocks.states = { [bannerType]: "ready", [articleType]: "ready" }
+    view.rerender(<BlockBuilder {...props} />)
+    expect(choices()).toHaveLength(2)
+    expect(props.onChange).not.toHaveBeenCalled()
   })
 
   it.each([false, true])(
@@ -1325,6 +1354,7 @@ describe("BlockBuilder block list editing", () => {
     (multilingual) => {
       mocks.installedTypes = [bannerType, articleType]
       mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType] } }
+      mocks.states = { [bannerType]: "waiting" }
       const block = sampleBlock(articleType, "stored-block")
       const props = {
         blocks: [block],
@@ -1337,7 +1367,7 @@ describe("BlockBuilder block list editing", () => {
       }
       const view = render(<BlockBuilder {...props} />)
       const choices = () => screen.getAllByRole("button", { name: /^Add example/ })
-      expect(screen.getByRole("alert")).toHaveTextContent(en.editor.blockBuilder.registrationPending)
+      expect(screen.getByText(en.blocks.ready.waiting)).toBeVisible()
       expect(choices()).toHaveLength(1)
       expect(choices()[0]).not.toHaveAccessibleName(/Banner/)
       fireEvent.click(screen.getByTitle("Disable block"))
@@ -1345,12 +1375,12 @@ describe("BlockBuilder block list editing", () => {
 
       mocks.registrationQuery.current = { status: "pending" }
       view.rerender(<BlockBuilder {...props} />)
-      expect(screen.queryByRole("alert")).toBeNull()
       expect(choices()).toHaveLength(1)
       fireEvent.click(choices()[0])
       expect(props.onChange).toHaveBeenLastCalledWith([block, expect.objectContaining({ type: articleType })])
 
       mocks.registrationQuery.current = { status: "success", data: { installedTypes: [articleType, bannerType] } }
+      mocks.states = {}
       view.rerender(<BlockBuilder {...props} />)
       expect(screen.queryByRole("alert")).toBeNull()
       expect(choices()).toHaveLength(2)

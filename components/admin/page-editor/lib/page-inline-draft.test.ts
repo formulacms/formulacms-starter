@@ -332,7 +332,6 @@ describe("B1 parent-owned field draft", () => {
   it.each([
     "locale",
     "epoch",
-    "catalog",
     "same-field",
     "presentation",
     "removed",
@@ -361,10 +360,25 @@ describe("B1 parent-owned field draft", () => {
         kind === "locale" ? "fr" : "en",
         { ...binding, value: pm("late") },
         kind === "epoch" ? 4 : 3,
-        kind === "catalog" ? "catalog-b" : "catalog-a"
+        "catalog-a"
       )
     ).toBeNull()
     expect(JSON.stringify(blocks)).toBe(before)
+  })
+  it("accepts typing while only the list of all blocks differs", blockProfile([]), () => {
+    const { block, binding } = fixture()
+    const commit = { ...binding, value: pm("typed") }
+    for (const revision of ["catalog-b", ""]) {
+      const rebased = rebasePageField([block], "en", commit, 3, revision)
+      expect(rebased.fieldBinding).toEqual({
+        ...binding.fieldBinding,
+        catalogRevision: revision,
+      })
+      for (const edit of [commit, rebased])
+        expect(
+          applyPageField([block], "en", edit, 3, revision)?.[0].primary
+        ).toMatchObject({ description: pm("typed") })
+    }
   })
   it("NEW refuses a changed descriptor/profile, type and noncanonical field path", blockProfile([]), () => {
     const { block, binding } = fixture()
@@ -690,7 +704,7 @@ describe("B1 parent-owned field draft", () => {
       ).toBeNull()
       expect(applyPageField([block], "en", commit, 8, "catalog-a")).toBeNull()
       expect(applyPageField([block], "fr", commit, 7, "catalog-a")).toBeNull()
-      expect(applyPageField([block], "en", commit, 7, "catalog-b")).toBeNull()
+      expect(applyPageField([block], "en", commit, 7, "catalog-b")).not.toBeNull()
       expect(binding.repeatedTarget.ancestors).toHaveLength(1)
       expect(JSON.stringify(block)).toBe(sourceBefore)
     })

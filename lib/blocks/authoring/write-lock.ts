@@ -366,6 +366,11 @@ function pendingAt(root: string, state: StatePaths): BlockWriteRefusal | null {
   }
   return new BlockWriteRefusal({ kind: "pending", block })
 }
+/** False after a stopped write: its record is there, but nobody works on it. */
+export function blockWriterWorks(root: string): boolean {
+  const owner = lockSnapshot(resolveStatePaths(root).lock)?.owner
+  return !!owner && alive(owner)
+}
 export function assertBlockWritesReady(root = process.cwd()): void {
   readPlace(root)
   if (ownContext(root)) return
@@ -644,6 +649,19 @@ export async function withBlockWrite<T>(
   }
 }
 
+/** The lock for work that changes no block file: no record, so a stop leaves nothing to recover. */
+export async function withBlockLock<T>(root: string, source: string, operation: () => Promise<T>): Promise<T> {
+  const state = resolveStatePaths(root)
+  const lock = acquire(root, state, source)
+  try {
+    const pending = pendingAt(root, state)
+    if (pending) throw pending
+    return await operation()
+  } finally {
+    release(lock)
+  }
+}
+
 const BACKEND_WAIT_MS = 15_000
 const BACKEND_BACK_MS = 10_000
 const BACKEND_POLL_MS = 500
@@ -662,26 +680,10 @@ export class BlockArchiveNotTakenError extends Error {
   }
 }
 
-/** A block write that is done only when the backend has it. `operation` writes the
- * files, then calls `confirm`: `taken` reads the answer of the backend, `current`
- * says whether the files are still as written. The running Convex dev process brings
- * the change; when it does not, FormulaCMS brings it once itself. Not confirmed, or
- * any error after a file changed: the files go back and the backend is asked with
- * `asBefore`, because it can have the change already. The lock stays until then.
- * `backend.address` is where `read` asks: only that backend gets the push.
- * Call it outside `withBlockWrite`, which has only one lock for all its writes. */
-export async function withConfirmedBlockWrite<T>(
-  root: string,
-  label: { block: string; source: string },
-  backend: { address: string | undefined; read: () => Promise<unknown> },
-  operation: (
-    confirm: (
-      taken: (answer: unknown) => boolean,
-      current: () => Promise<boolean>
-    ) => Promise<void>
-  ) => Promise<T>,
-  asBefore: (answer: unknown) => boolean
-): Promise<T> {
+type BlockBackend = { address: string | undefined; read: () => Promise<unknown> }
+
+/** The questions to the backend about one block change, and the one push of FormulaCMS. */
+export function backendQuestions(root: string, backend: BlockBackend) {
   let signedOut = false
   const backendHas = async (has: (answer: unknown) => boolean, timeLeft: number) => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -699,7 +701,7 @@ export async function withConfirmedBlockWrite<T>(
     }
   }
   /** One question, asked again until the answer is yes or the time is over. */
-  const ask = async (has: (answer: unknown) => boolean, limit: number) => {
+  const ask = async (has: (answer: unknown) => boolean, limit = BACKEND_WAIT_MS) => {
     const deadline = Date.now() + limit
     for (let left = limit; left > 0; left = deadline - Date.now()) {
       if (await backendHas(has, left)) return true
@@ -712,18 +714,44 @@ export async function withConfirmedBlockWrite<T>(
   // Loaded only when it is needed: most block writes never push.
   const push = async () =>
     (await import("./convex-push")).pushToDevelopmentBackend(root, backend.address)
+  /** The running Convex dev process brings the change; when it does not, FormulaCMS brings it once itself. */
+  const takes = async (has: (answer: unknown) => boolean, first = BACKEND_WAIT_MS) => {
+    if (await ask(has, first)) return true
+    if (signedOut) return false
+    await push()
+    return ask(has, BACKEND_WAIT_MS)
+  }
+  return { ask, push, takes }
+}
+
+/** A block write that is done only when the backend has it. `operation` writes the
+ * files, then calls `confirm`: `taken` reads the answer of the backend, `current`
+ * says whether the files are still as written. The running Convex dev process brings
+ * the change; when it does not, FormulaCMS brings it once itself. Not confirmed, or
+ * any error after a file changed: the files go back and the backend is asked with
+ * `asBefore`, because it can have the change already. The lock stays until then.
+ * `backend.address` is where `read` asks: only that backend gets the push.
+ * Call it outside `withBlockWrite`, which has only one lock for all its writes. */
+export async function withConfirmedBlockWrite<T>(
+  root: string,
+  label: { block: string; source: string },
+  backend: BlockBackend,
+  operation: (
+    confirm: (
+      taken: (answer: unknown) => boolean,
+      current: () => Promise<boolean>
+    ) => Promise<void>
+  ) => Promise<T>,
+  asBefore: (answer: unknown) => boolean
+): Promise<T> {
+  const { ask, push, takes } = backendQuestions(root, backend)
   return withBlockWrite(
     root,
     label,
     () =>
       operation(async (taken, current) => {
-        let has = await ask(taken, BACKEND_WAIT_MS)
-        if (!has && !signedOut) {
-          await push()
-          has = await ask(taken, BACKEND_WAIT_MS)
-        }
         // An editor or a git command does not take the lock.
-        if (!has || !(await current())) throw new BlockArchiveNotTakenError("earlier")
+        if (!(await takes(taken)) || !(await current())) throw new BlockArchiveNotTakenError("earlier")
       }),
     async (error, kept) => {
       if (kept) {

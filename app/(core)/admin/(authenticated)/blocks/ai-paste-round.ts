@@ -32,7 +32,7 @@ export type PasteRoundInput = { press: string; pasted: Paste } | { id: string }
 export type PasteRound =
   /** The block that the server holds, as `previewAnswerAction` gives it, and what it could not take over.
    * `designOnly`: a part of a described section needs a script, which the block does not have. */
-  | { status: "held"; nonce: string; until: number; notCopied: NotCopied; designOnly?: true }
+  | { status: "held"; nonce: string; until: number; type: string; notCopied: NotCopied; designOnly?: true }
   /** The answer has faults. The id starts the repair, once. */
   | { status: "next"; id: string }
   /** `nameInfo`: the sentence of Create about this name, which the screen shows in place of `reasonInfo`. */

@@ -7,6 +7,68 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.6
+
+0.5.6 supports fresh installs only; there is no upgrade path from 0.5.5.
+Start a new site and a new Convex deployment from v0.5.6. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.5 to 0.5.6 hop as
+unsupported and exits 1.
+
+### Fixed
+
+- Page preview: the letters that you type in a title or a text are kept, also
+  when you click and type at once, or go fast from one block to another. In
+  0.5.5 the first letters could be lost, and no message said so. For the items
+  of a list, see Known limits. <!-- #407 -->
+- Page preview: the notice "The list changed while you were editing" could come
+  in 0.5.5 when nobody changed the list: right after you made a new block, or
+  when you typed fast in two blocks. These two causes are repaired. If the same
+  text was saved in another tab, your Save is still refused. <!-- #407 -->
+- After Create or Duplicate, the block page and the block list show the state of
+  the new block: it is getting ready, it is ready, or it is not ready yet and
+  you can press "Try again". The page picker says when a new block is not ready.
+  In 0.5.5 the page picker could leave out a new block for minutes, and no
+  message said so.
+- The Duplicate window says so when the block that you copy is not ready.
+- When Convex does not take a new block, formulacms tries again by itself. In
+  0.5.5 the block stayed out until the next file change or a restart of the
+  development server.
+
+### Known limits
+
+- Page preview: a click on a list item of your own block puts the cursor in the
+  form, not in the preview. Letters that you type before the cursor is in the
+  form are lost, and no message says so. Wait for the cursor, then type.
+- In local development, creating a block in another tab can reload the page
+  preview and stop your typing there without a message. Finish and save your
+  text before you create another block.
+- In local development, the page preview can become unavailable when the
+  computer or the connection is slow. Press "Retry preview". Your text is kept.
+- Page preview: Ctrl+B in the same moment as you select a text does nothing.
+  Press it again, or use the Bold button. <!-- #407 -->
+- The open Duplicate window can say that the block that you copy is not ready
+  when its state is only unknown. This can happen after the connection to Convex
+  is lost, or when somebody archives that block in another tab. No block is
+  lost.
+- When one block is not ready and another is still getting ready, the page
+  picker shows only the message for the first. The block list shows both.
+- A block that is not ready can say that Convex could not be reached, also when
+  Convex answered and refused the block. Look in the terminal of the
+  development server: when Convex refused the block, the reason is usually
+  there.
+- If the development server stops or restarts while Create is still working, no
+  message says so. The block can appear in the page picker, but it is not
+  finished. Run `pnpm blocks:recover` in the terminal. It removes that block.
+  Then create it again.
+- A block list that is open in another tab does not follow Archive and Restore.
+  Load that page again.
+- When Convex is away for longer (seen after about 35 seconds), open admin tabs
+  can go to the sign-in and stay there, also when Convex is back. Open the admin
+  again.
+- The other known limits of 0.5.5 still apply, except where a line under Fixed
+  names the repair.
+
 ## 0.5.5
 
 0.5.5 supports fresh installs only; there is no upgrade path from 0.5.4.

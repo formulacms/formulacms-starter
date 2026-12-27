@@ -16,7 +16,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react"
 import {
   PREVIEW_CLICK_SETTLE_MS,
@@ -63,6 +62,7 @@ import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { BlockEditor } from "./block-editor"
 import { useResilientQuery } from "./use-resilient-query"
+import { BlockStateNote, useBlockStates } from "./blocks/block-states"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import type { FieldTranslate, FieldGenerate } from "./fields/field-editor"
 import { ImageFieldLocaleProvider } from "./fields/image-field-editor"
@@ -223,6 +223,7 @@ function nthOfTypeInSource(
 
 type BlockBuilderLatest = {
   insertBlock?: (block: Block) => boolean
+  pageId?: string
   blocks: Block[]
   currentLocale: string
   onChange: (next: Block[]) => void
@@ -259,6 +260,7 @@ async function runStarterBlockGeneration({
   changedDuringEditMessage: string
   starterFailedMessage: string
 }): Promise<void> {
+  const page = latest.current?.pageId
   try {
     const block = await generate.runBlock(
       type,
@@ -267,6 +269,7 @@ async function runStarterBlockGeneration({
     const state = latest.current
     if (!state) return
     if (
+      state.pageId !== page ||
       state.currentLocale !== currentLocale ||
       !state.generationAvailable ||
       !state.archivedTypes ||
@@ -355,15 +358,6 @@ export function BlockPickerPicture({
   )
 }
 
-function subscribeToConnectivity(notify: () => void) {
-  window.addEventListener("online", notify)
-  window.addEventListener("offline", notify)
-  return () => {
-    window.removeEventListener("online", notify)
-    window.removeEventListener("offline", notify)
-  }
-}
-
 export function BlockBuilder({
   title,
   pageId,
@@ -409,6 +403,7 @@ export function BlockBuilder({
 }) {
   const sectionRegionsId = useId()
   const t = useTranslations("editor.blockBuilder")
+  const tReady = useTranslations("blocks.ready")
   const tMetadata = useTranslations("metadata")
   const adminLocale = useLocale()
   const confirm = useConfirm()
@@ -428,16 +423,11 @@ export function BlockBuilder({
   // Source registration can precede the Convex watch push. Only the served
   // catalog confirms that a new occurrence will pass the backend validator.
   const registrationQuery = useResilientQuery(api.cms.blocks.getPresentationCatalog, {})
-  const online = useSyncExternalStore(subscribeToConnectivity, () => navigator.onLine, () => true)
-  // Keep only answers received online. A cached result after a failure or
-  // disconnect must not restrict choices while the next read is pending.
-  const [lastInstalled, setLastInstalled] = useState<readonly string[] | null>(null)
-  const registeredTypes = !online || registrationQuery.error
-    ? null
-    : registrationQuery.status === "pending"
-      ? lastInstalled
-      : registrationQuery.data?.installedTypes ?? null
-  if (registeredTypes !== lastInstalled) setLastInstalled(registeredTypes)
+  // Its last answer: no answer yet offers nothing. The same for the states of the blocks.
+  const registeredTypes = registrationQuery.data?.installedTypes ?? null
+  const { states, asked } = useBlockStates()
+  const isOffered = (type: string) =>
+    asked && !!registeredTypes?.includes(type) && states[type] !== "waiting" && states[type] !== "failed"
   const moduleAvailability = useBlockModuleAvailability()
   const formModuleOff = useModuleGate("form").state === "off"
   const localTypes = activeBlockTypes(archivedTypes ?? []).filter(
@@ -445,16 +435,13 @@ export function BlockBuilder({
       isBlockModuleAvailable(readBlockDefinition(type), moduleAvailability) &&
       PICKER_BLOCK_ORIGINS.includes(readBlockMetadata(type)?.origin ?? "system")
   )
-  const availableTypes = registeredTypes
-    ? localTypes.filter((type) => registeredTypes.includes(type))
-    : localTypes
-  const registrationPending =
-    registrationQuery.status === "success" && availableTypes.length < localTypes.length
+  const availableTypes = localTypes.filter(isOffered)
   function insertBlock(block: Block) {
     const state = latest.current
     if (!state) return false
-    if (registeredTypes && !registeredTypes.includes(readBlock(block).type)) {
-      if (registrationPending) toast.error(t("registrationPending"))
+    const { type } = readBlock(block)
+    if (!isOffered(type)) {
+      toast.error(tReady(states[type] === "waiting" ? "waiting" : "failed"))
       return false
     }
     state.onChange([...repairBlockIds(state.blocks), block])
@@ -526,6 +513,7 @@ export function BlockBuilder({
   // updateBlock refuses a legitimate edit with the "block changed" toast.
   useLayoutEffect(() => {
     latest.current = {
+      pageId,
       blocks,
       currentLocale,
       onChange,
@@ -1022,7 +1010,7 @@ export function BlockBuilder({
               </button>
             )}
           </div>
-          {archivedTypesQuery.status === "pending" && (
+          {(archivedTypesQuery.status === "pending" || !asked || (registrationQuery.status === "pending" && !registeredTypes)) && (
             <div
               role="status"
               className="flex items-center gap-2 rounded-md bg-muted/50 p-3 text-sm text-muted-foreground"
@@ -1031,7 +1019,7 @@ export function BlockBuilder({
               {t("checkingTypes")}
             </div>
           )}
-          {archivedTypesQuery.status === "error" && (
+          {(archivedTypesQuery.status === "error" || (registrationQuery.error && !registeredTypes)) && (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
@@ -1040,15 +1028,7 @@ export function BlockBuilder({
               <span>{t("typesUnavailable")}</span>
             </div>
           )}
-          {registrationPending && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>{t("registrationPending")}</span>
-            </div>
-          )}
+          <BlockStateNote types={Object.keys(states)} states={states} />
           <div className="space-y-4">
             {BLOCK_GROUPS.map((group) => {
               if (archivedTypesQuery.status !== "success") return null

@@ -90,6 +90,8 @@ function ConnectedLivePreviewFrame({
   const inputRef = useRef<LiveFrameInput | null>(null)
   const callbacks = useRef<LiveFrameCallbacks | null>(null)
   const activeHandle = useRef<PreviewActiveEditHandle | null>(null)
+  // The editor's draft revision after the last letter it accepted from here.
+  const acceptedDraft = useRef(-1)
   function captureHandle(handle: PreviewActiveEditHandle | null) {
     activeHandle.current = handle
   }
@@ -104,6 +106,7 @@ function ConnectedLivePreviewFrame({
     let ordered = false
     let draftRevision = -1
     let inputRevision = -1
+    acceptedDraft.current = -1
     const accepts = (next: LiveFrameInput) =>
       live &&
       validLiveFrameInput(next) &&
@@ -147,7 +150,7 @@ function ConnectedLivePreviewFrame({
           Number.isSafeInteger(revision) &&
           revision > draftRevision
         )
-          draftRevision = revision
+          acceptedDraft.current = draftRevision = revision
       },
       disconnect() {
         callbacks.current?.activeEditor?.(null, { contract: "inline" })
@@ -288,6 +291,8 @@ function ConnectedLivePreviewFrame({
                     heading={input.heading}
                     blocks={input.blocks}
                     contentEpoch={input.contentEpoch}
+                    draftRevision={input.ordering?.draftRevision}
+                    getAcceptedDraftRevision={() => acceptedDraft.current}
                     inlineEditEcho={input.inlineEditEcho}
                     locale={input.locale}
                     defaultLocale={input.defaultLocale}

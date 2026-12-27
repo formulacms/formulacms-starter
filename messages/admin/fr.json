@@ -3005,7 +3005,6 @@
       "remove": "Supprimer le bloc",
       "chooseType": "Choisir le contenu à ajouter",
       "cancel": "Annuler",
-      "registrationPending": "Le nouveau bloc est en cours d’enregistrement ; réessayez dans un instant ou redémarrez le serveur de développement.",
       "checkingTypes": "Vérification des types de blocs disponibles…",
       "typesUnavailable": "Impossible de vérifier les types de blocs. Vous pourrez en ajouter lorsque les blocs disponibles seront confirmés.",
       "sample": "Ajouter l’exemple",
@@ -3551,6 +3550,11 @@
     }
   },
   "blocks": {
+    "ready": {
+      "waiting": "Le bloc a été créé. FormulaCMS le prépare. Cela peut prendre une minute.",
+      "failed": "Le bloc est enregistré, mais il n’est pas encore prêt. FormulaCMS n’a pas pu joindre Convex.",
+      "again": "Réessayer"
+    },
     "nameReserved": "Le nom « {name} » a déjà été utilisé par un bloc de vos pages. Choisissez un autre nom.",
     "nameUnverified": "Impossible de vérifier si le nom « {name} » a déjà été utilisé. Vérifiez votre connexion et votre session, puis réessayez.",
     "corners": {
