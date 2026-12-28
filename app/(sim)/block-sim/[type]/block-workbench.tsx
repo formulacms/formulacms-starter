@@ -42,11 +42,12 @@ import type { CanvasScale } from "./canvas-scale"
 import { VisualTweakSaveBar, VisualTweakStatus } from "./block-tweak-inspector"
 import type { SimFrameBridge } from "./sim-frame-bridge"
 import {
+  openingSampleLocale,
   useSimEmptyLook,
   useVisualTweak,
   VisualTweakProvider,
 } from "./visual-tweak-store"
-import { SimModeControl, SimContentLanguageControl } from "./sim-sample-controls"
+import { SimModeControl } from "./sim-sample-controls"
 import type { PreviewAxis } from "./block-tweak-toolbar-types"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 import {
@@ -66,6 +67,7 @@ import { fixedSiteMode } from "@/lib/site-mode"
 import { Button } from "@/components/ui/button"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
 import type { TypographyTokenValues } from "@/lib/blocks/visual-tweak/typography"
+import type { SimPart } from "./part-name"
 import { SIM_ACCENT } from "./sim-accent"
 import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -95,8 +97,8 @@ function serverPhoneViewportSnapshot() {
   return false
 }
 
-function subscribeContentLocale() {
-  // Only this workbench writes the preference, through its language control.
+function subscribeSampleLocale() {
+  // One opening keeps the language that it started with.
   return () => {}
 }
 
@@ -121,6 +123,28 @@ function postPreview(
   )
 }
 
+/** The canvas knows which part is the whole section, and answers with it. */
+function selectSection() {
+  window.dispatchEvent(new CustomEvent(BLOCK_HIGHLIGHT_EVENT, { detail: { path: null, mode: "select" } }))
+}
+
+/** The Help button stands beside the panel, on a phone above it: it covers no field. */
+function keepHelpClear(panel: HTMLElement) {
+  const { style } = document.documentElement
+  const reset = () => ["--help-right", "--help-bottom"].forEach((name) => style.removeProperty(name))
+  const observer = new ResizeObserver(() => {
+    reset()
+    if (!panel.offsetHeight) return
+    if (getComputedStyle(panel).position === "fixed") style.setProperty("--help-bottom", `${panel.offsetHeight + 12}px`)
+    else style.setProperty("--help-right", `${document.documentElement.clientWidth - panel.getBoundingClientRect().left + 12}px`)
+  })
+  observer.observe(panel)
+  return () => {
+    observer.disconnect()
+    reset()
+  }
+}
+
 export function BlockWorkbench({
   duplicate,
   type,
@@ -131,7 +155,6 @@ export function BlockWorkbench({
   previewWidths = BLOCK_PREVIEW_WIDTHS,
   initialSnapshot,
   outline,
-  enabledLocales = ["en"],
   defaultLocale = "en",
 }: {
   duplicate?: DuplicateCapability
@@ -142,36 +165,23 @@ export function BlockWorkbench({
   previewWidths?: Record<BlockPreviewView, number>
   initialSourceUrls: SourceUrlPair
   initialSnapshot: SnapshotState
-  enabledLocales?: string[]
+  /** Main language of the site. It decides which example text is shown. */
   defaultLocale?: string
   outline: TargetEntry[]
 }) {
   const fr = useLocale() === "fr"
-  const localeStorageKey = `nextcms:vt-content-locale:${type}`
-  const storedLocale = useSyncExternalStore<string | null>(
-    subscribeContentLocale,
-    () => {
-      try {
-        const stored = window.sessionStorage.getItem(localeStorageKey)
-        if (stored !== null && enabledLocales.includes(stored)) return stored
-      } catch {
-        // Editing still works when tab storage is unavailable.
-      }
-      return defaultLocale
-    },
-    () => enabledLocales.length > 1 ? null : defaultLocale
+  const contentLocale = useSyncExternalStore<string | null>(
+    subscribeSampleLocale,
+    () => openingSampleLocale(type, defaultLocale),
+    () => null
   )
-  const [pickedLocale, setPickedLocale] = useState<{ type: string; locale: string } | null>(null)
-  const contentLocale = pickedLocale?.type === type && enabledLocales.includes(pickedLocale.locale)
-    ? pickedLocale.locale
-    : storedLocale
   const [previewTheme, setPreviewTheme] = useState<"light" | "dark">(fixedSiteMode() ?? "light")
   const [view, setViewState] = useState<BlockPreviewView>("desktop")
   const [compareMode, setCompareModeState] =
     useState<CompareMode>("source-current")
   // The workbench owns selected field identity across frame revisions and devices.
   const [selected, setSelected] = useState<TargetInfo | null>(null)
-  const [availablePaths, setAvailablePaths] = useState<string[]>([])
+  const [parts, setParts] = useState<SimPart[]>([])
   const selectedRef = useRef<TargetInfo | null>(null)
   const pendingLayerPath = useRef<string | null>(null)
   const selectedSourceHash = selected?.sourceHash
@@ -186,19 +196,21 @@ export function BlockWorkbench({
   }
 
   // Selection is semantic state across all views/devices. Only an explicit
-  // clear or a missing-target acknowledgement removes it.
+  // clear or a missing-target acknowledgement removes it: the canvas then
+  // selects the whole section.
   function dropSelection() {
     if (!selectedRef.current && !pendingLayerPath.current) return
     selectedRef.current = null
     pendingLayerPath.current = null
     setSelected(null)
     window.dispatchEvent(new Event(BLOCK_TARGET_CLEAR_EVENT))
+    selectSection()
   }
   const clearRequested = useEffectEvent(() => dropSelection())
 
   useEffect(() => {
     function onParts(event: Event) {
-      setAvailablePaths((event as CustomEvent<string[]>).detail)
+      setParts((event as CustomEvent<SimPart[]>).detail)
     }
     window.addEventListener("formulacms:sim-parts", onParts)
     return () => window.removeEventListener("formulacms:sim-parts", onParts)
@@ -255,15 +267,6 @@ export function BlockWorkbench({
   function setView(next: BlockPreviewView) {
     if (frameBridge.current?.flush() === false) return
     setViewState(next)
-  }
-  function setContentLocale(locale: string) {
-    if (frameBridge.current?.flush() === false) return
-    setPickedLocale({ type, locale })
-    try {
-      window.sessionStorage.setItem(localeStorageKey, locale)
-    } catch {
-      // The selection remains usable for this opening.
-    }
   }
   const [showSource, setShowSource] = useState(false)
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
@@ -349,6 +352,7 @@ export function BlockWorkbench({
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return
     const target = event.target instanceof HTMLElement ? event.target : null
+    if (event.key === "Escape" && !phoneInspectorOpen && !target?.closest("input,textarea,[contenteditable]")) return dropSelection()
     if (
       event.key === "Escape" &&
       phoneInspectorOpen &&
@@ -387,7 +391,7 @@ export function BlockWorkbench({
   const restoreSelection = useEffectEvent(() => {
     if (snapshotView) return
     const path = pendingLayerPath.current ?? selectedRef.current?.path
-    if (path === undefined) return
+    if (path === undefined) return selectSection()
     window.dispatchEvent(
       new CustomEvent(BLOCK_HIGHLIGHT_EVENT, {
         detail: { path, mode: "restore" },
@@ -490,8 +494,8 @@ export function BlockWorkbench({
             </div>
   )
 
-  // Start the multilingual canvas and its draft provider together, after the
-  // browser resolves the saved locale. The server cannot read tab storage.
+  // Start the canvas and its draft provider together, after the browser chose
+  // the language. The server cannot read the drafts in the browser.
   if (contentLocale === null) return <WorkbenchSurface>{null}</WorkbenchSurface>
 
   return (
@@ -507,7 +511,7 @@ export function BlockWorkbench({
         <header
           role="toolbar"
           aria-label={fr ? "Barre d’outils de l’éditeur" : "Simulator toolbar"}
-          className="relative flex min-h-[49px] min-w-0 flex-wrap content-center items-center gap-1.5 border-b bg-background px-3 py-1.5 [@media(width>760px)]:col-span-2 min-[761px]:gap-1 min-[761px]:px-1.5 min-[1280px]:gap-4 min-[1280px]:px-3"
+          className="relative flex min-h-[49px] min-w-0 flex-wrap content-center items-center gap-1.5 border-b bg-background px-1.5 py-1.5 [@media(width>760px)]:col-span-2 min-[761px]:gap-1 min-[1280px]:gap-4 min-[1280px]:px-3"
         >
           <SimModeControl />
           <EditControls>{!phoneViewport && canvasTools}</EditControls>
@@ -568,11 +572,6 @@ export function BlockWorkbench({
               ))}
             </div>
           )}
-          <SimContentLanguageControl
-            locale={contentLocale}
-            languages={enabledLocales}
-            onLocaleChange={setContentLocale}
-          />
           <EditControls>
           <VisualTweakSaveBar duplicate={duplicate} />
           </EditControls>
@@ -671,7 +670,10 @@ export function BlockWorkbench({
           <EditControls>
           <div
             id="sim-inspector"
-            ref={inspectorRef}
+            ref={(panel) => {
+              inspectorRef.current = panel
+              return panel ? keepHelpClear(panel) : undefined
+            }}
             hidden={snapshotView || (phoneViewport && !mobileInspectorOpen)}
             className={
               snapshotView
@@ -687,7 +689,7 @@ export function BlockWorkbench({
             <BuilderSidebar
               type={type}
               outline={outline}
-              availablePaths={availablePaths}
+              parts={parts}
               onSelectPath={selectLayer}
               target={selected}
               sourceUrl={sourceUrl}

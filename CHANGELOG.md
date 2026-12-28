@@ -7,6 +7,112 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.9
+
+0.5.9 supports fresh installs only; there is no upgrade path from 0.5.8.
+Start a new site and a new Convex deployment from v0.5.9. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.8 to 0.5.9 hop as
+unsupported and exits 1.
+
+### Added
+
+- From code: with "Import block styles", a block keeps plain colours, text sizes
+  and line heights that the pasted section writes in `style`. This holds for
+  HTML and for React. Each one becomes a class, and you can change it in the
+  Block editor. What cannot become a class stays out, and "Not copied" names it.
+- Block editor: select a part of the block with a click, in the list of parts,
+  or with the arrow that goes to the part around it. This also works for boxes,
+  lists, links and buttons. The editor opens with the whole section selected.
+  Icons are not in the list: click them. A part that comes from a React
+  component, such as Card, can be selected too, but it has no controls of its
+  own.
+- Block editor: the panel shows the colour that the browser draws for the
+  selected part, also when a text takes its colour from the part around it. You
+  can change it for this text alone.
+- Block editor: the colour menu has two groups, "This block" and "Site". A
+  colour of the block changes only the mode that you see, light or dark. A
+  colour of the site follows light and dark. A background can be "None".
+- Block editor: with the whole section selected, "Block colours" replaces one
+  colour everywhere in the block in one step, in texts, backgrounds and borders.
+- Block editor: a part has a Border row. Choose "None" or a colour, and set the
+  width of all sides together or of each side.
+- Short texts of a new block, such as a badge, a name or one paragraph, can have
+  bold, italic and links. In the Block editor, select words and press Bold,
+  Italic or Link. A link there leads nowhere ("#"). The content editor sets the
+  real address in the page form, in a small editor with the same three buttons.
+  Some texts stay plain, for example a text inside a link, a button or a label.
+  The three example blocks keep their fields.
+
+### Changed
+
+- The Block editor no longer has a language menu. It shows one example text: the
+  French one when French is the main language of the site, else the English one.
+  The texts of your pages are not changed.
+
+### Fixed
+
+- A block with a link inside the button of your site (`site/parts/ui/button`)
+  can be duplicated, when the button has `asChild`, holds only the link and has
+  no other property than `variant`, `size` and `className`.
+- "Add link": a click in the address field or in the page search puts the cursor
+  there. Before, only the Tab key reached them.
+- Block editor: an example text with a link can be changed.
+- Page preview: a link in a short text keeps its underline while you write in
+  the text.
+
+### Known limits
+
+- From code: a text without a colour of its own can be almost invisible in dark,
+  when the pasted section has a light background and you made no dark version.
+  Pick a colour for the text in the Block editor.
+- From code does not copy the letter spacing in a `style`, the border colour in a
+  `style` when one side has a colour of its own, or the look of bold words inside
+  a text. "Not copied" names them. Fonts, `var(...)`, `clamp(...)` and gradients
+  in a `style` are not copied either.
+- Block editor: when a list draws lines between its cards, you cannot change
+  this line on one card.
+- Block editor: "None" and a first border count for all screen sizes, also when
+  you chose the phone. A width counts only for the chosen screen size.
+- Block editor: "This block" is missing or a row is grey where a change could
+  also change another part or the other mode. A colour with a condition in the
+  code is an example.
+- On a phone, Bold and Link cannot be reached in the Block editor. Use a wider
+  window.
+- Block editor: a text of several paragraphs is one part. You cannot select one
+  paragraph of it.
+- A link that keeps "#" on a page leads to the top of that page. The check
+  before publishing does not name it.
+- A link inside another component than the button of your site still stops
+  Duplicate. The message is "The field primary.link1 cannot be copied", with the
+  name of your field. Nothing is written.
+- A site without any block cannot be built, and the last block cannot be
+  deleted in the Blocks list. Create another block first.
+- Hero cannot be duplicated. Create a new block instead.
+- The before and after pictures in the Block editor are not marked as old after
+  you change a font file outside `site/fonts/`, a part in `site/parts` or a word
+  in `site/text`. The block and the public page are right.
+- The small picture of a block in the Blocks list keeps the old look after you
+  change the colours of the site, until you save the block in the Block editor.
+- When a block name is taken, the preview shows the name that you typed, and
+  Create saves it with a number, for example "Visit us 2".
+- The 404 page for an address outside every language shows your words, but not
+  your font. The button of a 404 page keeps its round corners.
+- In the preview of the Contact form, the hints stand on the border of the
+  fields. The public form is right.
+- The preview of a menu in the admin keeps the look of formulacms. It does not
+  show your own header.
+- When the code of the header or the footer itself fails on the built site, its
+  place stays empty and the rest of the page stays. `pnpm dev` shows the error
+  instead. Another fault in a server file of `site/`, for example in a part
+  inside the header, stops `pnpm build`, or shows visitors the error page.
+- The setting for light and dark mode is not in `site/`. It is one line in
+  `config/site-modes.ts`.
+- The fixed texts of the Contact form, such as the field labels and the error
+  messages, are not in `site/`. They are in `lib/i18n/public-message-catalog.ts`.
+- The other known limits of 0.5.8 still apply, except where a line above names
+  the change.
+
 ## 0.5.8
 
 0.5.8 supports fresh installs only; there is no upgrade path from 0.5.7.

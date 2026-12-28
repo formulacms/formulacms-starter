@@ -130,6 +130,7 @@ function canonicalNode(node: JSONContent): boolean {
               "target",
               "rel",
               "class",
+              "title",
               "pageId",
               "noFollow",
               "sponsored",

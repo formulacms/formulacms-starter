@@ -1,6 +1,6 @@
 "use client"
 
-import { RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
+import { RICH_TEXT_LINK_CLASSES, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 
 import type { Editor } from "@tiptap/core"
 import type { PreviewToolbarInfo } from "./rich-text-editor"
@@ -1129,7 +1129,9 @@ function AdminBlockPreviewZone({
                         className={
                           contract === "basic" || contract === "full"
                             ? RICH_TEXT_PROSE_CLASSES
-                            : undefined
+                            : contract === "inline"
+                              ? RICH_TEXT_LINK_CLASSES
+                              : undefined
                         }
                         sessionId={activeSession.inlineSessionId}
                         value={activeSession.draft}

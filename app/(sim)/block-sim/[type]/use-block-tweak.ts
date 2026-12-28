@@ -16,8 +16,8 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { CORNER_AXES, SITE_CORNER, type ColourAxis, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-import { cornerProperties, isColour, isCorner, isText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { borderProperties, cornerProperties, isBorder, isCorner, isLook, isText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { currentSimBridge } from "./sim-frame-bridge"
 import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
 import {
@@ -27,7 +27,7 @@ import {
 } from "@/lib/blocks/visual-tweak/capabilities"
 import type { ClassAnchorVerdict } from "@/lib/blocks/visual-tweak/class-anchor"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
-import { hasUnambiguousAutoMargin } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import { givesBorder, hasUnambiguousAutoMargin, unsafeSpacingOverride } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import {
   nextSignedSuffix,
   nextTextStep,
@@ -131,7 +131,7 @@ function siteCornerRem(loc: string): number {
   return rem
 }
 
-const SIDE_PROPERTIES = { ...cornerProperties, pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gap: "gap", "gap-x": "column-gap", "gap-y": "row-gap" } as const
+const SIDE_PROPERTIES = { ...cornerProperties, ...borderProperties, pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gap: "gap", "gap-x": "column-gap", "gap-y": "row-gap" } as const
 function cornerValues(target: TweakTarget, scope: TweakScope) {
   const frame = canvasFrame(target.loc)
   const element = Array.from(frame?.contentDocument?.querySelectorAll<HTMLElement>("[data-tweak-loc]") ?? [])
@@ -149,7 +149,7 @@ function cornerValues(target: TweakTarget, scope: TweakScope) {
 }
 
 function baselineValues(target: TweakTarget, scope: TweakScope) {
-  const current = Object.fromEntries(Object.keys(SIDE_PROPERTIES).filter((axis) => !isCorner(axis)).map((axis) => [axis, computedPxToRem(metricForAxis(axis as SideAxis, target.metrics!))]))
+  const current = Object.fromEntries(Object.keys(SIDE_PROPERTIES).filter((axis) => !isCorner(axis)).map((axis) => [axis, computedPxToRem(metricForAxis(axis as SideAxis | BorderAxis, target.metrics!))]))
   Object.assign(current, cornerValues(target, scope))
   const frame = canvasFrame(target.loc)
   const doc = frame?.contentDocument
@@ -194,7 +194,7 @@ function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
   })
 }
 
-type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | typeof SITE_CORNER>
+type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | typeof SITE_CORNER>
 
 export interface TextCell {
   shown: string
@@ -244,6 +244,8 @@ export interface UseBlockTweak {
   text: Record<TextAxis, TextCell> | null
   /** Whether this part has the site's corner on this screen size. */
   siteCorner: boolean
+  /** Whether this part has a border on this screen size, and whether its widths can change. */
+  border: { shown: boolean; locked: boolean }
   onSiteCorner: () => void
   onSpacingStep: (axis: CellAxis, direction: "up" | "down") => void
   /** Commit a custom px value, supplied as px / 16 in rem; a text axis takes
@@ -265,6 +267,7 @@ export function useBlockTweak({
   onPreview,
   linked = UNLINKED,
   cornersLinked = false,
+  bordersLinked = false,
 }: {
   target: TweakTarget | null
   /** Reflect a spacing nudge instantly as an inline style in the preview iframe
@@ -279,6 +282,7 @@ export function useBlockTweak({
    *  side moves all four padding sides together; same for `margin`. Gap is
    *  independent and never linked. */
   cornersLinked?: boolean
+  bordersLinked?: boolean
   linked?: LinkedTones
 }): UseBlockTweak {
   const store = useVisualTweak()
@@ -351,6 +355,33 @@ export function useBlockTweak({
     })
   }
 
+  /** The px that a border cell shows. A browser draws 1px a little thinner on some screens. */
+  function shownBorder(axis: BorderAxis) {
+    const edit = forPath[axis]
+    return Math.round(edit && !edit.remove ? edit.valueRem * 16 : computedPxToRem(metricForAxis(axis, target!.metrics!)) * 16)
+  }
+  const borderClasses = target?.sourceClassTokens ?? []
+  const conditional = store.targets.find(({ loc }) => loc === target?.loc)?.conditionalClassTokens ?? []
+  const line = store.colourEdits[target?.loc ?? ""]?.["border-style"]
+  const border = {
+    shown: !!target?.metrics && !(line ? line.suffix === "none" : borderClasses.includes("border-none")) && BORDER_AXES.some((axis) => shownBorder(axis) > 0 || forPath[axis] || findExpectedSpacingUtility(borderClasses, axis, store.scope)),
+    // A width of the editor would also draw over a class for the pointer, for dark mode or behind a condition.
+    locked: !!target?.metrics?.border?.locked || BORDER_AXES.some((axis) =>
+      unsafeSpacingOverride(borderClasses, axis, store.scope) || conditional.some((token) => givesBorder(token, axis))),
+  }
+
+  function setBorder(axis: BorderAxis, px: number) {
+    if (!target?.metrics || border.locked || px < 0 || !Number.isSafeInteger(px)) return
+    const axes = bordersLinked ? BORDER_AXES : [axis]
+    const valueRem = px / 16
+    for (const side of axes) onPreview(side, valueRem, target.loc, store.scope)
+    store.setEdits(target.loc, axes, {
+      suffix: String(px / 4), valueRem,
+      ...baselineValues(target, store.scope),
+      target: pendingTarget(target),
+    })
+  }
+
   const text = target && {
     text: textCell("text", target, store.scope, store.edits[target.loc]?.text),
     leading: textCell("leading", target, store.scope, store.edits[target.loc]?.leading),
@@ -373,6 +404,7 @@ export function useBlockTweak({
       if (next) setCorner(axis, Number(next) / 4)
       return
     }
+    if (isBorder(axis)) return setBorder(axis, shownBorder(axis) + (direction === "up" ? 1 : -1))
     const path = target.loc
     // Only margins may step past 0 into the negative ramp (ADR-0030 addendum:
     // Tailwind has no negative padding/gap). The sign is plumbed here, at the
@@ -426,6 +458,7 @@ export function useBlockTweak({
     if (!Number.isFinite(remValue)) return
     if (isText(axis)) return setText(axis, remValue)
     if (isCorner(axis)) return setCorner(axis, remValue)
+    if (isBorder(axis)) return setBorder(axis, remValue * 16)
     // Negative typed values are accepted on margin axes only; padding clamps by
     // rejecting them (the SideInput reverts its draft to the last good value).
     const allowNegative = canAxisGoNegative(axis)
@@ -505,6 +538,7 @@ export function useBlockTweak({
   if (target) {
     const corners = cornerValues(target, store.scope)
     for (const axis of CORNER_AXES) values[axis] = String(shownCorner(axis, corners))
+    if (target.metrics) for (const axis of BORDER_AXES) values[axis] = String(shownBorder(axis))
   }
   if (target && target.metrics?.autoMargins === undefined) {
     for (const axis of MARGIN_AXES) {
@@ -514,7 +548,7 @@ export function useBlockTweak({
     }
   }
   for (const [axis, edit] of Object.entries(forPath)) {
-    if (edit && !isText(axis) && !isColour(axis) && !isCorner(axis) && axis !== SITE_CORNER) {
+    if (edit && !isText(axis) && !isLook(axis) && !isCorner(axis) && !isBorder(axis) && axis !== SITE_CORNER) {
       const a = axis as ToolbarSpacingAxis
       values[a] = suffixToDisplay(edit.suffix)
       if (["stack", "section"].includes(edit.suffix)) {
@@ -530,6 +564,7 @@ export function useBlockTweak({
     values,
     text,
     siteCorner,
+    border,
     onSiteCorner: () => { if (!siteCorner) setCorners(null) },
     onSpacingStep,
     onSpacingSet,

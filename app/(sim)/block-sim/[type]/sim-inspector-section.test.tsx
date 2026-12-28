@@ -10,11 +10,12 @@ function Sections() {
       <SimInspectorSection
         name="character-style"
         label="Character style"
+        defaultOpen
         headerExtras={<span>H3</span>}
       >
         <button>Strong</button>
       </SimInspectorSection>
-      <SimInspectorSection name="paragraph-style" label="Paragraph style">
+      <SimInspectorSection name="paragraph-style" label="Paragraph style" defaultOpen>
         <button>Paragraph</button>
       </SimInspectorSection>
     </>
@@ -26,7 +27,7 @@ beforeEach(() => {
   window.localStorage.clear()
 })
 
-test("sections start open without writing, persist independently and reload their choices", () => {
+test("an open section starts open without writing, each keeps its own choice", () => {
   const write = vi.spyOn(Storage.prototype, "setItem")
   const { unmount } = render(<Sections />)
   expect(write).not.toHaveBeenCalled()
@@ -123,3 +124,13 @@ test.each(["getItem", "setItem"] as const)(
     expect(screen.getByRole("button", { name: "Strong" })).toBeVisible()
   }
 )
+
+test("a section starts closed, and what a person opened before stays open", () => {
+  const section = <SimInspectorSection name="spacing" label="Padding and margin"><button>Top</button></SimInspectorSection>
+  const { unmount } = render(section)
+  expect(screen.queryByRole("button", { name: "Top" })).toBeNull()
+  unmount()
+  window.localStorage.setItem(key, JSON.stringify({ spacing: true }))
+  render(section)
+  expect(screen.getByRole("button", { name: "Top" })).toBeVisible()
+})

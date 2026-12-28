@@ -29,7 +29,7 @@ export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapabil
   const hasDraft = dirty || Object.values(typography ?? {}).some((edits) => Object.keys(edits ?? {}).length > 0)
   if (mode === "preview") return null
   return (
-    <div ref={controls} className="flex shrink-0 items-center gap-1" aria-label={fr ? "Actions sur l’apparence" : "Appearance actions"}>
+    <div ref={controls} className="flex shrink-0 items-center gap-1 [@media(max-width:760px)]:shrink [@media(max-width:760px)]:flex-wrap [@media(max-width:760px)]:gap-0.5 [@media(max-width:760px)]:[&>button]:px-1" aria-label={fr ? "Actions sur l’apparence" : "Appearance actions"}>
       <Button variant="ghost" size="icon-sm" className="[@media(max-width:760px)]:size-7" aria-label={fr ? "Annuler" : "Undo"} title={fr ? "Annuler (⌘Z)" : "Undo (⌘Z)"} disabled={saving || !canUndo} onClick={undo}>
         <Undo2 />
       </Button>
@@ -40,7 +40,7 @@ export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapabil
         disabled={hasDraft || !!typedPending || saving || !!blockedReason} />}
       <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button ref={discardButton} variant="ghost" size="sm" className="[@media(max-width:760px)]:h-7" disabled={saving || !hasDraft}>
+          <Button ref={discardButton} variant="ghost" size="sm" className="px-2 [@media(max-width:760px)]:h-7" disabled={saving || !hasDraft}>
             {fr ? "Abandonner" : "Discard"}
           </Button>
         </AlertDialogTrigger>
@@ -66,7 +66,7 @@ export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapabil
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <Button size="sm" className="[@media(max-width:760px)]:h-7" aria-label={fr ? "Enregistrer les modifications de l’apparence" : "Save appearance changes"} disabled={saving || !canSave || !!blockedReason} onClick={save}>
+      <Button size="sm" className="px-2 [@media(max-width:760px)]:h-7" aria-label={fr ? "Enregistrer les modifications de l’apparence" : "Save appearance changes"} disabled={saving || !canSave || !!blockedReason} onClick={save}>
         {saving && <Loader2 className="animate-spin" />}{fr ? "Enregistrer" : "Save"}
       </Button>
     </div>

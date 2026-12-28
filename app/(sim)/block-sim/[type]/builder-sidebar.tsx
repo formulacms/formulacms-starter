@@ -1,7 +1,5 @@
 "use client"
 
-import { adminBlockFieldLabel } from "@/lib/i18n/admin-metadata"
-import { humanize } from "@/lib/humanize"
 import { useLocale } from "next-intl"
 import {
   Select,
@@ -17,6 +15,7 @@ import { ArrowUpToLine, Repeat2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { BLOCK_HIGHLIGHT_EVENT } from "./block-preview"
+import { partName, type SimPart } from "./part-name"
 import { useVisualTweak } from "./visual-tweak-store"
 import { InspectorRail } from "./inspector-rail"
 import { SavedAppearanceUndo } from "./visual-tweak-save-bar"
@@ -35,47 +34,51 @@ function isButtonList(items: Primitive | undefined) {
 export function BuilderSidebar({
   type,
   outline,
-  availablePaths,
+  parts = [],
   onSelectPath,
   ...properties
 }: ComponentProps<typeof InspectorRail> & {
   type: string
   outline: TargetEntry[]
-  availablePaths?: string[]
+  parts?: SimPart[]
   onSelectPath?: (path: string) => void
 }) {
   const store = useVisualTweak()
   const locale = useLocale()
   const fr = locale === "fr"
-  function partName(path: string) {
-    if (path === "items") return fr ? "Boutons" : "Buttons"
-    const declared = adminBlockFieldLabel({ blockType: type, path }, locale)
-    // One number per list level: the second link of the first person is "Link 1.2".
-    const positions = [...path.matchAll(/\[(\d+)\]|\.(\d+)(?=\.|$)/g)]
-      .map((match) => Number(match[1] ?? match[2]) + 1)
-    const label = declared ?? humanize(path.split(".").at(-1) ?? path)
-    return positions.length ? `${label} ${positions.join(".")}` : label
+  const { target } = properties
+  const generic = (path: string) => path.replace(/\[\d+\]|\.\d+(?=\.|$)/g, "[]")
+  const rows: (Omit<SimPart, "listed"> & { absent?: true })[] = parts.filter(({ listed, key }) => listed || key === target?.key)
+  // A field that this example does not show stands after the field before it.
+  let after = 0
+  const fields = outline.map(({ path }) => generic(path)).filter((path) => !/(?:^|\.)id$/.test(path))
+  if (isButtonList(readBlockDefinition(type)?.items)) fields.push("items")
+  for (const field of parts.length ? new Set(fields) : []) {
+    const shown = (part: { content?: string }) => !!part.content && generic(part.content) === field
+    const at = rows.findIndex(shown)
+    if (at >= 0) after = at
+    else if (!parts.some(shown))
+      rows.splice(++after, 0, {
+        key: field, path: field, ...partName({ label: "Buttons", field: field === "items" ? undefined : field }, type, locale),
+        depth: rows[after - 1]?.depth || 1, repeated: field.includes("[]"), content: field, absent: true,
+      })
   }
-  const listed = [...outline]
-  const definition = readBlockDefinition(type)
-  if (isButtonList(definition?.items))
-    listed.push({
-      path: "items",
-      fieldLabel: "Buttons",
-      text: "",
-      kind: "text",
-    })
-  const parts = listed
-    .filter((entry) => !/(?:^|\.)id$/.test(entry.path))
-    .map((entry) => ({ ...entry, fieldLabel: partName(entry.path) }))
-  const targetLabel = properties.target
-    ? (parts.find((entry) => entry.path === properties.target?.path)
-        ?.fieldLabel ?? properties.target.label)
-    : undefined
-  const canonical = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
-  const headingLevel = properties.target?.headingLevel
-    ? `H${properties.target.headingLevel}`
+  const headingLevel = target?.headingLevel
+    ? `H${target.headingLevel}`
     : null
+  const repeated = (
+    <span
+      role="img"
+      className="shrink-0"
+      aria-label={fr ? "Tous les éléments répétés" : "All repeated instances"}
+      title={fr ? "Tous les éléments répétés" : "All repeated instances"}
+    >
+      <Repeat2 className="size-3.5" />
+    </span>
+  )
+  const name = ({ label, words }: { label: string; words?: string }) => (
+    <span className="min-w-0 truncate">{label}{words && <> <span className="text-muted-foreground">{words}</span></>}</span>
+  )
   if (store.mode === "preview") return null
   return (
     <aside
@@ -84,55 +87,38 @@ export function BuilderSidebar({
     >
       <div className="flex flex-col gap-2 border-b p-3">
         <SavedAppearanceUndo />
+        <div className="flex items-center gap-2">
         <Select
-          value={properties.target ? properties.target.path || properties.target.loc : ""}
-          onValueChange={onSelectPath}
+          value={target ? target.key ?? target.path : ""}
+          onValueChange={(key) => onSelectPath?.(rows.find((row) => row.key === key)!.path)}
         >
           <SelectTrigger
             id="sim-part"
-            className="w-full"
+            className="w-0 min-w-0 flex-1"
             aria-label={fr ? "Champ du bloc" : "Block field"}
           >
-            <SelectValue
-              placeholder={fr ? "Choisir un champ" : "Choose a field"}
-            >
-              {targetLabel}
-            </SelectValue>
+            <SelectValue>{target && name(target)}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="w-64">
             <SelectGroup>
-              {parts.map((entry) => {
-                const shown =
-                  availablePaths?.some(
-                    (path) => canonical(path) === canonical(entry.path)
-                  ) ?? true
-                const reason = fr
-                  ? "Absent de cet exemple"
-                  : "Not shown in this sample"
-                return (
-                  <SelectItem
-                    key={entry.path}
-                    value={entry.path}
-                    disabled={!shown}
-                    textValue={entry.fieldLabel}
-                  >
-                    <span>
-                      {entry.fieldLabel}
-                      {!shown && (
-                        <span className="block text-xs">{reason}</span>
-                      )}
-                    </span>
-                  </SelectItem>
-                )
-              })}
+              {rows.map((row) => (
+                <SelectItem
+                  key={row.key}
+                  value={row.key}
+                  disabled={row.absent}
+                  textValue={row.label}
+                  className="[&>span:last-child]:min-w-0"
+                  style={{ paddingLeft: 8 + row.depth * 14 }}
+                >
+                  {row.absent
+                    ? <span>{row.label}<span className="block text-xs">{fr ? "Absent de cet exemple" : "Not shown in this sample"}</span></span>
+                    : name(row)}
+                  {row.repeated && !row.absent && <> {repeated}</>}
+                </SelectItem>
+              ))}
             </SelectGroup>
           </SelectContent>
         </Select>
-      </div>
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="text-xs font-medium">
-          {targetLabel ?? (fr ? "Inspecteur" : "Inspector")}
-        </span>
         {headingLevel && (
           <Badge
             variant="secondary"
@@ -142,47 +128,28 @@ export function BuilderSidebar({
             {headingLevel}
           </Badge>
         )}
-        {properties.target?.templateWide && (
-          <span
-            role="img"
-            aria-label={fr ? "Tous les éléments répétés" : "All repeated instances"}
-            title={fr ? "Tous les éléments répétés" : "All repeated instances"}
-          >
-            <Repeat2 className="size-3.5" />
-          </span>
-        )}
+        {(rows.find(({ key }) => key === target?.key)?.repeated ?? target?.templateWide) && repeated}
         <Button
           variant="ghost"
           size="icon-sm"
           className="border-0 shadow-none"
           aria-label={fr ? "Sélectionner le parent" : "Select parent"}
           title={fr ? "Sélectionner le parent" : "Select parent"}
-          disabled={!properties.target?.parentLoc}
+          disabled={!target?.parentLoc}
           onClick={() =>
             window.dispatchEvent(
               new CustomEvent(BLOCK_HIGHLIGHT_EVENT, {
-                detail: { path: properties.target?.parentLoc, mode: "select" },
+                detail: { path: target?.parentLoc, mode: "select" },
               })
             )
           }
         >
           <ArrowUpToLine />
         </Button>
+        </div>
       </div>
       <div>
-        <InspectorRail
-          {...properties}
-          target={
-            properties.target
-              ? {
-                  ...properties.target,
-                  label: targetLabel ?? properties.target.label,
-                }
-              : null
-          }
-          showHeader={false}
-          embedded
-        />
+        <InspectorRail {...properties} showHeader={false} embedded />
       </div>
     </aside>
   )

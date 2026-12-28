@@ -1,3 +1,4 @@
+import { posix } from "node:path"
 import ts from "typescript"
 import { CONTACT_TEXT_PATHS, needsForms } from "@/lib/forms/contact-block"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
@@ -21,6 +22,8 @@ const listTags = new Set(["ul", "ol", "li"])
 
 /** A component that the renderer of a site imports. This rule does not know its props. */
 const SITE_COMPONENT = "@site"
+/** The two places from which a site imports its own button. */
+const SITE_BUTTONS = ["site/parts/ui/button", "lib/site/parts.generated"]
 const KIT = new Map([
   ["Text", "text"],
   ["RichText", "richText"],
@@ -124,6 +127,7 @@ function analyzeRendererBindings(
     // Syntax references only: never infer field provenance from these.
     initializer?: ts.Expression
     component?: string
+    siteButton?: boolean
     engine?: "contact-presentation"
   }
   type Environment = { parent?: Environment; bindings: Map<string, Binding> }
@@ -283,8 +287,11 @@ function analyzeRendererBindings(
     // What the renderer of a site may import, it may also draw: its own parts and packages.
     if (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from)) {
       const names = [node.importClause?.name, ...(bindings ? ts.isNamedImports(bindings) ? bindings.elements.map((entry) => entry.name) : [bindings.name] : [])]
+      const place = from.startsWith(".") ? posix.join(posix.dirname(sourceTarget), from) : from.startsWith("@/") ? from.slice(2) : ""
+      const isButton = (name: ts.Identifier) => SITE_BUTTONS.includes(place) && ts.isImportSpecifier(name.parent) &&
+        (name.parent.propertyName ?? name).text === "Button"
       for (const name of names)
-        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT })
+        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT, siteButton: isButton(name) })
     }
   })
   for (const { name } of declarations)
@@ -942,7 +949,7 @@ function analyzeRendererBindings(
   // Returns the structural pattern, `primary.L[].linkM` or `primary.L[].K[].linkM`.
   const rowAnchor = (node: ts.JsxOpeningLikeElement) => {
     const calls = navCalls(node, true)
-    const map = calls && rowAround(node.parent)
+    const map = calls && rowAround(linkBox(node.parent))
     if (!map) return
     let link: string | undefined
     for (const call of calls) {
@@ -995,6 +1002,25 @@ function analyzeRendererBindings(
     const statement = init.parent.parent.parent
     return ts.isVariableStatement(statement) && ts.isBlock(statement.parent) &&
       ts.isFunctionDeclaration(statement.parent.parent) && statement.parent.parent.parent === file
+  }
+  // The button of the site may stand directly round a link, as in `<Button asChild><a …/></Button>`: it gives its look
+  // to its only child and draws no tag of its own. Another component may ignore asChild, and the link would lose its
+  // address. Returns the node from which the way up to the section starts.
+  const linkBox = (link: ts.Node) => {
+    const button = link.parent
+    if (!ts.isJsxElement(button) || !ts.isIdentifier(button.openingElement.tagName)) return link
+    const { tagName, attributes } = button.openingElement
+    const fixed = (attr: ts.JsxAttributeLike) => {
+      // The button hands any other property on to the link, and `inert` for one would make it dead.
+      if (!ts.isJsxAttribute(attr) || !["variant", "size", "className", "asChild"].includes(attr.name.getText(file))) return false
+      if (!attr.initializer || attr.name.getText(file) === "asChild") return !attr.initializer
+      const value = attrExpression(attr)
+      return ts.isStringLiteral(attr.initializer) || (!!value && literalExpression(value))
+    }
+    // Slot refuses a second child, and React keeps a space on the line of the link as one.
+    return lookup(tagName.text, tagName)?.siteButton && attribute(button.openingElement, "asChild") &&
+      attributes.properties.every(fixed) &&
+      button.children.every(child => child === link || (ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces)) ? button : link
   }
   const hostsByPath = new Map<string, ts.Node[]>()
   function recordHost(path: string, host: ts.Node) {
@@ -1501,7 +1527,7 @@ function analyzeRendererBindings(
     if (!helper || !KIT.has(helper)) {
       const parent = node.parent.parent
       const link = ts.isJsxOpeningElement(node) && node.tagName.getText(file) === "a" &&
-        (ts.isConditionalExpression(parent) ? buttonSwitch(parent) : (inSection(node.parent) && anchorLink(node)) || rowAnchor(node))
+        (ts.isConditionalExpression(parent) ? buttonSwitch(parent) : (inSection(linkBox(node.parent)) && anchorLink(node)) || rowAnchor(node))
       if (link) recordHost(link, ts.isConditionalExpression(parent) ? parent : node.parent)
       if (factory) {
         for (const attr of node.attributes.properties) {
@@ -1626,7 +1652,11 @@ function analyzeRendererBindings(
       const labels = hostsByPath.get(field.path + "Label")
       return hosts?.length === 1 && labels?.every(label => isAncestor(hosts[0], label))
     }
-    const unproven = `${field.path} needs content unless its label and destination share one canonical link or button`
+    // An inner list takes no component of the site (onlyDraws).
+    const inSite = sourceTarget?.startsWith("site/") && !/\[\].*\[\]/.test(field.path)
+    const unproven = `${field.path} needs content unless its label and destination share one canonical link or button. ` +
+      `Put the label and the address in one <a>, directly in ${field.path.includes("[]") ? "the list row" : "the section"}${inSite ? " or in the button of the site (site/parts/ui/button) with asChild" : ""}` +
+      `${factory ? "" : ", or give the example link an address"}.`
     if (paired && /^primary\.\w+$/.test(field.path)) {
       const sample = descriptor.preview?.primary as Record<string, unknown> | undefined
       const value = sample?.[field.path.slice("primary.".length)]

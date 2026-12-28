@@ -1,5 +1,9 @@
+import { readFile } from "node:fs/promises"
+import path from "node:path"
 import { siteColours } from "@/lib/blocks/authoring/style-values"
 import { buildDesignSystemInventory } from "@/lib/design-system/inventory"
+import { ownColours } from "@/lib/blocks/visual-tweak/own-colours"
+import { blockPaths } from "@/lib/site/paths"
 import { siteCss } from "@/lib/site/generated-outputs"
 import { TYPOGRAPHY_ROLES } from "@/lib/blocks/visual-tweak/capabilities"
 import {
@@ -13,9 +17,12 @@ export async function readSimulatorTypography(): Promise<TypographyTokenValues> 
   return simulatorTypographyFromSource(siteCss(process.cwd()))
 }
 
-/** The site's colours, with the ones of `site/styles`. */
-export async function readSiteColours() {
-  return siteColours(siteCss(process.cwd()))
+/** The site's colours, with the ones of `site/styles`, and the block's own ones. */
+export async function readSiteColours(type?: string) {
+  const site = siteColours(siteCss(process.cwd()))
+  if (!type) return site
+  const source = await readFile(path.join(/* turbopackIgnore: true */ process.cwd(), blockPaths(type).renderer), "utf8")
+  return [...site, ...ownColours(source, site)]
 }
 
 /** Inventory owns declaration identity/context; this read path never writes. */

@@ -83,24 +83,34 @@ export const CORNER_AXES = ["rounded-tl", "rounded-tr", "rounded-bl", "rounded-b
 export type CornerAxis = (typeof CORNER_AXES)[number]
 /** The site's own corner (`rounded-lg`) on all four corners: a name, not a number. */
 export const SITE_CORNER = "rounded" as const
+/** The width of the line on each side of a box, in whole px. */
+export const BORDER_AXES = ["border-t", "border-r", "border-b", "border-l"] as const
+export type BorderAxis = (typeof BORDER_AXES)[number]
 /** Font size (px) and line height (a number without a unit) of one text. */
 export const TEXT_AXES = ["text", "leading"] as const
 export type TextAxis = (typeof TEXT_AXES)[number]
 /** The colours of a tag, each with its class of dark mode, in the order that
  *  Tailwind ranks them. A colour has no screen size: it is kept under "desktop". */
-export const COLOUR_PREFIX = {
+const COLOURS = {
   color: "text",
   "background-color": "bg",
   "border-color": "border",
-  "hover:background-color": "hover:bg",
-  "dark:color": "dark:text",
-  "dark:background-color": "dark:bg",
-  "dark:border-color": "dark:border",
-  "dark:hover:background-color": "dark:hover:bg",
+  "border-top-color": "border-t",
+  "border-right-color": "border-r",
+  "border-bottom-color": "border-b",
+  "border-left-color": "border-l",
 } as const
-export type ColourAxis = keyof typeof COLOUR_PREFIX
+const COLOUR_VARIANTS = ["", "hover:", "dark:", "dark:hover:"] as const
+export type ColourAxis = `${(typeof COLOUR_VARIANTS)[number]}${keyof typeof COLOURS}`
+export const COLOUR_PREFIX = Object.fromEntries(COLOUR_VARIANTS.flatMap((variant) =>
+  Object.entries(COLOURS).map(([property, prefix]) => [variant + property, variant + prefix]))) as Record<ColourAxis, string>
 export const COLOUR_AXES = Object.keys(COLOUR_PREFIX) as ColourAxis[]
-export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | TextAxis | ColourAxis
+/** The plain classes of a border for all screen sizes: `border` gives a box its first one, `border-none` takes each one away.
+ *  Each condition has an axis of its own: a line style there would show the border again. Kept under "desktop", as a colour. */
+const LINE_CONDITIONS = ["", "sm:", "md:", "lg:", "xl:", "2xl:", "hover:", "focus:", "focus-visible:", "group-hover:", "dark:", "dark:hover:"] as const
+export type LineAxis = "border-width" | `${(typeof LINE_CONDITIONS)[number]}border-style`
+export const LINE_AXES: readonly LineAxis[] = ["border-width", ...LINE_CONDITIONS.map((condition) => `${condition}border-style` as const)]
+export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | ColourAxis | LineAxis
 
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 

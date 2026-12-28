@@ -3567,13 +3567,25 @@
       "rounded-bl": "Coin inférieur gauche",
       "rounded-br": "Coin inférieur droit"
     },
+    "borders": {
+      "title": "Largeur",
+      "all": "Tous les côtés liés",
+      "none": "Côtés indépendants",
+      "border-t": "Largeur de bordure en haut",
+      "border-r": "Largeur de bordure à droite",
+      "border-b": "Largeur de bordure en bas",
+      "border-l": "Largeur de bordure à gauche"
+    },
     "colours": {
       "block": "Couleurs du bloc",
       "part": "Couleurs",
       "color": "Texte",
       "background-color": "Fond",
       "border-color": "Bordure",
-      "hover:background-color": "Fond au survol"
+      "hover:background-color": "Fond au survol",
+      "own": "Ce bloc",
+      "site": "Site",
+      "none": "Aucun"
     },
     "typography": {
       "text": "Font size",

@@ -208,9 +208,10 @@ function HelpFloating({
   return (
     // `data-help-launcher`: app/globals.css gives the admin <main> bottom
     // space while this is on screen, so a page's last control scrolls clear.
+    // The Block editor sets the two variables: the button covers no field there.
     <div
       data-help-launcher=""
-      className="fixed right-6 bottom-6 z-30 flex flex-col items-end gap-3"
+      className="fixed right-(--help-right,1.5rem) bottom-(--help-bottom,1.5rem) z-30 flex flex-col items-end gap-3"
     >
       {open && (
         <section

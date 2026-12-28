@@ -156,6 +156,17 @@ test("rich text keeps public paragraph spacing when editing starts", blockProfil
   await waitFor(() => expect(bridge.controller()).not.toBeNull())
   expect(container.querySelector("[contenteditable]")).toHaveClass(gapClass)
 })
+test("an open text shows its links as the closed text does", blockProfile([]), async () => {
+  const { container } = render(frame())
+  const text = container.querySelector<HTMLElement>('[data-sim-field="primary.description"]')!
+  const look = (element: Element) => [...element.classList].filter((name) => name.startsWith("[&_a]:"))
+  const closed = look(text.querySelector("span")!)
+  expect(closed).toContain("[&_a]:underline")
+  fireEvent.click(text)
+  await waitFor(() => expect(container.querySelector("[data-preview-inline-editor]")).not.toBeNull())
+  expect(look(container.querySelector("[data-preview-inline-editor]")!)).toEqual(closed)
+})
+
 test("native iframe editor projects the fixture description and retains its owner through accepted echoes", blockProfile([]), async () => {
   const post = vi
     .spyOn(window.parent, "postMessage")

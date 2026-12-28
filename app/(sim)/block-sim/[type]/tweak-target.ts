@@ -12,6 +12,8 @@ export type TweakTargetMetadata = {
   conditionalClassTokens?: string[]
   editable: boolean
   templateWide: boolean
+  /** A component tag; "part" has the styles of the site and no controls. */
+  component?: "link" | "part"
 }
 export function tweakTargetsForSource(
   source: string,
@@ -22,10 +24,12 @@ export function tweakTargetsForSource(
   const originals = originalSource === source ? null : tweakTargetsForSource(originalSource, file)
   const locations = enumerateTweakLocations(source, file)
   let host = -1
+  let component = -1
   return locations.map((entry, index) => {
-    // The button of a `Buttons` tag takes no number of its own: an unsaved edit
-    // kept from before still finds its tag.
-    if (entry.attribute === "className") host += 1
+    // The button of a `Buttons` tag takes no number of its own, and a component
+    // counts apart: an unsaved edit kept from before still finds its tag.
+    if (entry.component) component += 1
+    else if (entry.attribute === "className") host += 1
     const literals =
       entry.className.kind === "literal"
         ? [entry.className.literal]
@@ -36,7 +40,7 @@ export function tweakTargetsForSource(
       ? entry.className.conditionalClassValues.flatMap((value) => value.split(/\s+/).filter(Boolean)) : []
     return {
       loc: entry.loc,
-      sourcePath: `jsx.${host}${entry.attribute === "className" ? "" : ".button"}`,
+      sourcePath: entry.component ? `component.${component}` : `jsx.${host}${entry.attribute === "className" ? "" : ".button"}`,
       tag: entry.tag,
       sourceHash,
       sourceClassTokens: literals.flatMap((literal) =>
@@ -47,6 +51,7 @@ export function tweakTargetsForSource(
       ...(conditional.length ? { conditionalClassTokens: conditional } : {}),
       editable: entry.className.kind !== "unsupported",
       templateWide: entry.templateWide,
+      ...(entry.component ? { component: entry.component } : {}),
     }
   })
 }

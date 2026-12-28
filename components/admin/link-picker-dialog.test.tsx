@@ -1,15 +1,25 @@
 import { useState } from "react"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import type { Editor } from "@tiptap/core"
 import { getFunctionName } from "convex/server"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { render } from "@/test-utils/admin-i18n"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
+import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { LinkPickerDialog } from "./link-picker-dialog"
+import { RichTextEditor } from "./rich-text-editor"
 
 const mocks = vi.hoisted(() => ({ useQuery: vi.fn() }))
 vi.mock("convex/react", () => ({ useQuery: mocks.useQuery }))
-vi.mock("./media-picker", () => ({ MediaPicker: () => null }))
+vi.mock("./media-browser", () => ({
+  MediaBrowser: ({ onItemClick }: { onItemClick: (media: object) => void }) => (
+    <>
+      <input aria-label="Search media" />
+      <button onClick={() => onItemClick({ url: "/menu.pdf" })}>menu.pdf</button>
+    </>
+  ),
+}))
 
 const page = {
   _id: "page-1",
@@ -111,5 +121,92 @@ describe("LinkPickerDialog content language", () => {
 
     await waitFor(() => expect(opener).toHaveFocus())
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+})
+
+// user-event is not in this repository: its press and typing, with the same rules.
+// A press moves the focus only when no handler stops it; keys go to the focused field.
+function press(element: HTMLElement) {
+  fireEvent.pointerDown(element)
+  if (fireEvent.mouseDown(element)) act(() => element.focus())
+  fireEvent.pointerUp(element)
+  fireEvent.mouseUp(element)
+  fireEvent.click(element)
+}
+function type(text: string) {
+  const field = document.activeElement
+  if (field instanceof HTMLInputElement) fireEvent.change(field, { target: { value: text } })
+}
+
+describe("the link window opened from the text bar takes the mouse", () => {
+  const t = en.editor.linkDialog
+  const button = (name: string | RegExp) => screen.getByRole("button", { name })
+
+  async function selectWords() {
+    mocks.useQuery.mockImplementation((_reference, args) =>
+      args === "skip" ? undefined : [{ ...page, path: "/about-us" }].filter(() => !args.search || args.search === "About")
+    )
+    const changes: string[] = []
+    render(
+      <ConfirmProvider>
+        <RichTextEditor locale="en" profile="inline" value="Visit our bakery" onChange={(next) => { changes.push(next) }} />
+      </ConfirmProvider>
+    )
+    const surface = await screen.findByRole("textbox")
+    const editor = (surface as HTMLElement & { editor: Editor }).editor
+    act(() => {
+      surface.focus()
+      editor.commands.setTextSelection({ from: 7, to: 17 })
+    })
+    return { surface, editor, changes }
+  }
+
+  test("External link: a click in the address field, then typing, puts the link in the text", async () => {
+    const { changes } = await selectWords()
+    press(button("Link"))
+    const address = await screen.findByRole("textbox", { name: t.urlLabel })
+    expect(button(t.add)).toBeDisabled()
+    press(address)
+    expect(address).toHaveFocus()
+    type("https://example.com")
+    expect(button(t.add)).toBeEnabled()
+    press(button(t.add))
+    expect(changes.at(-1)).toContain('"href":"https://example.com"')
+  })
+
+  test("Internal link: a click in the search field, then typing, finds the page", async () => {
+    const { changes } = await selectWords()
+    press(button("Link"))
+    press(await screen.findByRole("button", { name: t.pageTab }))
+    const search = screen.getByRole("searchbox", { name: t.searchLabel })
+    press(search)
+    expect(search).toHaveFocus()
+    type("About")
+    expect(mocks.useQuery.mock.calls.at(-1)?.[1]).toMatchObject({ search: "About" })
+    press(button("About us /about-us"))
+    press(button(t.add))
+    expect(changes.at(-1)).toContain('"pageId":"page-1"')
+  })
+
+  test("Media: a click in the search field of the media window takes the focus, a file becomes the link", async () => {
+    const { changes } = await selectWords()
+    press(button("Link"))
+    press(await screen.findByRole("button", { name: t.mediaTab }))
+    press(button(t.chooseMedia))
+    const search = await screen.findByRole("textbox", { name: "Search media" })
+    act(() => button("menu.pdf").focus()) // the window opens with the focus in the field
+    press(search)
+    expect(search).toHaveFocus()
+    press(button("menu.pdf"))
+    press(button(t.add))
+    expect(changes.at(-1)).toContain('"href":"/menu.pdf"')
+  })
+
+  test("B in the bar still leaves the focus and the selection in the text", async () => {
+    const { surface, editor, changes } = await selectWords()
+    press(button(/^Bold/))
+    expect(surface).toHaveFocus()
+    expect(editor.state.selection).toMatchObject({ from: 7, to: 17 })
+    expect(changes.at(-1)).toContain('"bold"')
   })
 })

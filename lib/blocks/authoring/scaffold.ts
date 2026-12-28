@@ -428,6 +428,7 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
           ...(typeof p.config.placeholder === "string"
             ? { placeholder: p.config.placeholder }
             : {}),
+          ...(p.config.smallEditor === true ? { smallEditor: true } : {}),
         } as RichTextContractConfig & { placeholder?: string },
       }
     case "link": {

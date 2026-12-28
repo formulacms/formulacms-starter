@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { CharacterCount } from "@tiptap/extensions/character-count"
 import { Editor, Extension, getSchema, type JSONContent } from "@tiptap/core"
-import { DOMSerializer, type Schema } from "@tiptap/pm/model"
+import { DOMSerializer, Slice, type Schema } from "@tiptap/pm/model"
 import { extensionsForContract, TITLE_CONTENT_RESEED_META, toEditorContent } from "@/lib/rich-text/extensions"
 import { BasicTextPaste, BASIC_PARAGRAPH_GAP } from "@/lib/rich-text/basic-text-paste"
 import { richTextToDocument } from "@/lib/rich-text/render"
@@ -108,10 +108,24 @@ export type PreviewInlineFormat =
   | "orderedList"
   | `H${HeadingLevel}`
   | "lineBreak"
+  | "link"
+/** In the Block editor a link is a look: it goes nowhere until the content
+ * editor sets its address in the page form. */
+const MOCK_LINK = { type: "link", attrs: { href: "#" } }
+/** Gives every link of a pasted document the mock address, and nothing else. */
+function mockLinks<T>(json: T): T {
+  return JSON.parse(
+    JSON.stringify(json, (_key, value) =>
+      value?.type === "link" ? MOCK_LINK : value
+    )
+  )
+}
 export type PreviewInlineTextState = {
   block: string
   headingLevel: number | null
   marks: string[]
+  /** Only a cursor, no selected words. */
+  empty: boolean
 }
 export type PreviewInlineController = {
   readonly historyOwnedExternally: true
@@ -360,7 +374,9 @@ export function PreviewInlineEditor({
           "highlight",
           "subscript",
           "superscript",
+          "link",
         ].filter((mark) => editor.isActive(mark)),
+        empty: editor.state.selection.empty,
       }
     }
     const isTitle = contract === "title" && !block && !plain
@@ -387,6 +403,14 @@ export function PreviewInlineEditor({
           (extension.name === "paragraph" || extension.name === "heading")
         )
           return extension.extend({ renderHTML: () => ["span", 0] })
+        // Nothing typed or pasted in the Block editor makes a link. The paste
+        // rule of Link asks only shouldAutoLink (ueberdosis/tiptap#4414).
+        if (sim && extension.name === "link")
+          return extension.configure({
+            autolink: false,
+            linkOnPaste: false,
+            shouldAutoLink: () => false,
+          })
         return extension
       })
     // React owns the host and Tiptap owns its descendants. Inline/title fields
@@ -436,6 +460,12 @@ export function PreviewInlineEditor({
         },
         ...(paragraphs
           ? { clipboardSerializer: paragraphClipboard(getSchema(extensions)) }
+          : {}),
+        ...(sim
+          ? {
+              transformPasted: (slice, view) =>
+                Slice.fromJSON(view.state.schema, mockLinks(slice.toJSON())),
+            }
           : {}),
         handleKeyDown(view, event) {
           if (event.isComposing || view.composing) return false
@@ -511,7 +541,8 @@ export function PreviewInlineEditor({
             ],
           }
           event.preventDefault()
-          editor.commands.insertContent(document.content?.[0].content ?? [])
+          const content = document.content?.[0].content ?? []
+          editor.commands.insertContent(sim ? mockLinks(content) : content)
           return true
         },
       },
@@ -653,6 +684,15 @@ export function PreviewInlineEditor({
             block &&
               chain.setHeading({ level: Number(command.slice(1)) as HeadingLevel }).run()
           )
+        if (command === "link") {
+          if (editor.isActive("link"))
+            return completed(chain.unsetMark("link", { extendEmptyMarkRange: true }).run())
+          // The old mark goes first: setMark would keep its other attributes.
+          return completed(
+            !editor.state.selection.empty &&
+              chain.unsetMark("link").setMark("link", MOCK_LINK.attrs).run()
+          )
+        }
         return completed(chain.toggleMark(command).run())
       },
     })

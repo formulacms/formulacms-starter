@@ -1,13 +1,12 @@
 "use client"
 
 import { useLocale } from "next-intl"
-import { ArrowUpToLine, MousePointer2, Repeat2 } from "lucide-react"
+import { ArrowUpToLine, Repeat2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { CanvasScale } from "./canvas-scale"
 import { BLOCK_HIGHLIGHT_EVENT, type TargetInfo } from "./block-preview"
 import { BlockTweakInspector } from "./block-tweak-inspector"
-import { ColourPanel } from "./colour-panel"
 import type { PreviewAxis } from "./block-tweak-toolbar-types"
 import type { TweakScope } from "@/lib/blocks/visual-tweak/class-operations"
 
@@ -83,14 +82,7 @@ export function InspectorRail({
             onClose={onClose}
           />
         </>
-      ) : (
-        <ColourPanel empty={
-          <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-            <MousePointer2 className="size-5" />
-            <span>{fr ? "Aucune sélection" : "Nothing selected"}</span>
-          </div>
-        } />
-      )}
+      ) : null}
     </div>
   )
 }

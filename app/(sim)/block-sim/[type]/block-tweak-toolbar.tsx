@@ -2,9 +2,9 @@
 
 
 import type { UseBlockTweak } from "./use-block-tweak"
-import { CORNER_AXES, TEXT_AXES, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { BORDER_AXES, CORNER_AXES, TEXT_AXES, type BorderAxis, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { nextTextStep } from "@/lib/blocks/visual-tweak/scale"
-import { isText, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { isBorder, isText, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { useLocale, useTranslations } from "next-intl"
 
 /** Token spacing controls for the approved simulator inspector. */
@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react"
 import {
   ArrowLeftRight,
@@ -77,7 +78,7 @@ function SideIcon({ side, active }: { side: Marker; active: boolean }) {
   )
 }
 
-type CellAxis = ToolbarSpacingAxis | CornerAxis | TextAxis
+type CellAxis = ToolbarSpacingAxis | CornerAxis | BorderAxis | TextAxis
 
 /** The number the field commits for a typed text, or null when it takes none.
  *  Tailwind's numeric spacing has quarter steps, so whole px only. Margins
@@ -437,26 +438,32 @@ export function BlockTweakToolbar({
 }
 
 
-export function CornerToolbar({
-  linked, onLinkedChange, siteCorner, onSiteCorner, values, busy, onSpacingStep, onSpacingSet, onTypedPending,
-}: Pick<UseBlockTweak, "siteCorner" | "onSiteCorner" | "values" | "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
+const SIDES = { "border-t": "top", "border-r": "right", "border-b": "bottom", "border-l": "left" } as const
+
+type FourProps = Pick<UseBlockTweak, "values" | "busy" | "onSpacingStep" | "onSpacingSet" | "onTypedPending"> & {
   linked: boolean
   onLinkedChange: (linked: boolean) => void
+}
+
+/** Four numbers of a part, and the button that changes all of them or each one. */
+function FourCells<A extends CornerAxis | BorderAxis>({
+  head, name, axes, words, own, linked, onLinkedChange, values, busy, onSpacingStep, onSpacingSet, onTypedPending,
+}: FourProps & {
+  head: ReactNode
+  name: string
+  axes: readonly A[]
+  words: (key: A | "all" | "none") => string
+  own?: null
 }) {
-  const t = useTranslations("blocks.corners")
-  const [focused, setFocused] = useState<CornerAxis | null>(null)
+  const [focused, setFocused] = useState<A | null>(null)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        {/* A press while it is on does nothing: a typed number takes its place. */}
-        <Button type="button" variant="secondary" size="sm" className={cn("px-2 text-xs", SIM_ACCENT.pressedTool)}
-          aria-pressed={siteCorner} data-state={siteCorner ? "on" : "off"} onClick={onSiteCorner} disabled={busy}>
-          {t("site")}
-        </Button>
-        <ToggleGroup type="single" size="sm" aria-label={t("title")}
+        {head}
+        <ToggleGroup type="single" size="sm" aria-label={name}
           value={linked ? "all" : "none"} onValueChange={(mode) => { if (mode) onLinkedChange(mode === "all") }}>
           {LINKS.map(({ value, icon: Icon }) => (value === "all" || value === "none") && (
-            <ToggleGroupItem key={value} value={value} disabled={busy} title={t(value)} aria-label={t(value)}>
+            <ToggleGroupItem key={value} value={value} disabled={busy} title={words(value)} aria-label={words(value)}>
               <Icon />
             </ToggleGroupItem>
           ))}
@@ -464,16 +471,34 @@ export function CornerToolbar({
       </div>
       <div className="relative grid grid-cols-2 gap-x-3 gap-y-5">
         {linked && <span aria-hidden className="pointer-events-none absolute inset-x-1/4 inset-y-3 rounded border border-primary/40" />}
-        {CORNER_AXES.map((axis) => (
-          <SideInput key={axis} axis={axis} side={axis} label={t(axis)}
+        {axes.map((axis) => (
+          <SideInput key={axis} axis={axis} side={isBorder(axis) ? SIDES[axis] : axis} label={words(axis)}
             active={focused !== null && (linked || focused === axis)}
             onActive={(active) => setFocused(active ? axis : null)}
-            disabled={busy} value={values[axis] ?? "0"} own={siteCorner ? null : undefined}
+            disabled={busy} value={values[axis] ?? "0"} own={own}
             onStep={onSpacingStep} onSet={onSpacingSet} onTypedPending={onTypedPending} />
         ))}
       </div>
     </div>
   )
+}
+
+export function CornerToolbar({ siteCorner, onSiteCorner, ...cells }: FourProps & Pick<UseBlockTweak, "siteCorner" | "onSiteCorner">) {
+  const t = useTranslations("blocks.corners")
+  return (
+    <FourCells {...cells} axes={CORNER_AXES} name={t("title")} words={t} own={siteCorner ? null : undefined} head={
+      // A press while it is on does nothing: a typed number takes its place.
+      <Button type="button" variant="secondary" size="sm" className={cn("px-2 text-xs", SIM_ACCENT.pressedTool)}
+        aria-pressed={siteCorner} data-state={siteCorner ? "on" : "off"} onClick={onSiteCorner} disabled={cells.busy}>
+        {t("site")}
+      </Button>} />
+  )
+}
+
+/** The width of the border on each side, on the chosen screen size. */
+export function BorderToolbar(cells: FourProps) {
+  const t = useTranslations("blocks.borders")
+  return <FourCells {...cells} axes={BORDER_AXES} name={t("title")} words={t} head={<span className="text-xs text-muted-foreground">{t("title")}</span>} />
 }
 
 /** Font size and line height of the selected text, on the chosen screen size. */

@@ -6,6 +6,8 @@ const mock = vi.hoisted(() => ({
   contract: "title",
   block: "heading",
   headingLevel: 2 as number | null,
+  marks: [] as string[],
+  empty: true,
   command: vi.fn(),
 }))
 vi.mock("./visual-tweak-store", () => ({
@@ -15,12 +17,14 @@ vi.mock("./visual-tweak-store", () => ({
       field: { path: "primary.title", contract: mock.contract },
       block: mock.block,
       headingLevel: mock.headingLevel,
-      marks: [],
+      marks: mock.marks,
+      empty: mock.empty,
     },
     formatSample: mock.command,
   }),
 }))
 import { SimTextFormatting } from "./sim-text-formatting"
+import { openInspectorSections } from "./sim-frame-test-support"
 import { SimInspectorSection } from "./sim-inspector-section"
 
 function Typography() {
@@ -36,10 +40,35 @@ function Typography() {
 
 beforeEach(() => {
   window.localStorage.clear()
+  openInspectorSections()
   mock.contract = "title"
   mock.block = "heading"
   mock.headingLevel = 2
+  mock.marks = []
+  mock.empty = true
   mock.command.mockClear()
+})
+test("Link stands after Strong where the field allows a link: off with only the cursor, on with words, pressed in a link", () => {
+  mock.contract = "inline"; mock.block = "paragraph"; mock.headingLevel = null
+  const { rerender } = render(<Typography />)
+  const button = () => screen.getByRole("button", { name: "Link" })
+  expect(button().previousElementSibling).toBe(screen.getByRole("button", { name: "Strong" }))
+  expect(button()).toBeDisabled()
+  mock.empty = false
+  rerender(<Typography />)
+  expect(button()).toBeEnabled()
+  expect(button()).toHaveAttribute("aria-pressed", "false")
+  fireEvent.click(button())
+  expect(mock.command).toHaveBeenCalledWith("link")
+  mock.marks = ["link"]; mock.empty = true
+  rerender(<Typography />)
+  expect(button()).toBeEnabled()
+  expect(button()).toHaveAttribute("aria-pressed", "true")
+  fireEvent.click(button())
+  expect(mock.command).toHaveBeenCalledTimes(2)
+  mock.contract = "title"
+  rerender(<Typography />)
+  expect(screen.queryByRole("button", { name: "Link" })).toBeNull()
 })
 test("titles expose semantic marks without the removed heading badge, without body or link controls", () => {
   mock.contract = "title"

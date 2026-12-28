@@ -447,7 +447,7 @@ describe("the dark version of a held copy", () => {
     expect(held).toMatchObject({ copyOf: id, paste, name: "Crew", spec: copy.spec, styleSource: copy.styleSource })
     expect(heldAnswer(id)!.body).toBe(copy.body)
     expect(prompt(0)).toContain('<section n="1" className="bg-slate-50 p-4 contain-paint">')
-    expect(prompt(0)).toMatch(/background is #0a0a0a[^]*<unreadable>\ncontrast \| tag 2, KitIcon[^\n]*\ncontrast \| tag 4, Text primary\.copy/)
+    expect(prompt(0)).toMatch(/background is #0a0a0a[^]*<unreadable>\ncontrast \| tag 2, KitIcon[^\n]*\ncontrast \| tag 4, RichText primary\.copy/)
     // A second press, also after a repair request that comes too late.
     for (const again of [false, true]) expect(await dark(id, again)).toMatchObject({ status: "held", nonce: round.nonce })
     expect(mocks.generate).toHaveBeenCalledTimes(1)
@@ -460,7 +460,7 @@ describe("the dark version of a held copy", () => {
     mocks.generate.mockResolvedValueOnce(says(wrong)).mockResolvedValueOnce(says(right))
     expect(await dark(id)).toEqual({ status: "next", id })
     expect(await dark(id, true)).toMatchObject({ status: "held" })
-    expect(prompt(1)).toMatch(/<answer>[^<]*dark:bg-slate-900[^<]*<\/answer>\s*<faults>\ncontrast \| tag 3, Text primary\.heading \|[^\n]*\n<\/faults>/)
+    expect(prompt(1)).toMatch(/<answer>[^<]*dark:bg-slate-900[^<]*<\/answer>\s*<faults>\ncontrast \| tag 3, RichText primary\.heading \|[^\n]*\n<\/faults>/)
 
     const other = await copyOf()
     mocks.generate.mockResolvedValueOnce(says(wrong)).mockResolvedValueOnce(says("Sorry."))
@@ -582,7 +582,7 @@ describe("the version of a held copy with the styles of the site", () => {
     expect(await cancelled).toBe(late.signal.reason)
     expect(round).toMatchObject({ status: "held", kept: [], check: [] })
     expect(body(round)).toContain('className="bg-accent-brand text-foreground"')
-    expect(prompt(1)).toMatch(/<Text row="1" [^]*<rows>\n1: bg-amber-100 text-amber-800\n<\/rows>[^]*<colours>\nname: light \| dark\nbackground: #ffffff/)
+    expect(prompt(1)).toMatch(/<RichText row="1" [^]*<rows>\n1: bg-amber-100 text-amber-800\n<\/rows>[^]*<colours>\nname: light \| dark\nbackground: #ffffff/)
     // A next press, also as a repair, gets the same one.
     for (const again of [false, true]) expect(await styled(id, again)).toEqual(round)
     expect(mocks.generate).toHaveBeenCalledTimes(2)

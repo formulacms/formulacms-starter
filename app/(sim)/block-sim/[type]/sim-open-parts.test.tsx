@@ -67,7 +67,7 @@ function open() {
   let revision = 0
   return {
     change,
-    messages: () => post.mock.calls.map(([message]) => message as { type: string; paths?: string[] }),
+    messages: () => post.mock.calls.map(([message]) => message as { type: string; parts?: { path: string; repeated: boolean }[] }),
     shows: (mode: "edit" | "preview") => act(() => {
       expect(bridge.replace({
         generation: bridge.generation, sessionId: "parent", revision: ++revision,
@@ -86,8 +86,8 @@ test("Edit shows every part of a group open, with its texts in the list; Preview
   expect(view.parts()).toEqual([true, true, true])
   view.shows("edit")
   expect(view.parts()).toEqual([true, true, true])
-  await waitFor(() => expect(view.messages().findLast(({ type }) => type === "parts-available")?.paths?.filter((path) => path.endsWith("body")))
-    .toHaveLength(3))
+  await waitFor(() => expect(view.messages().findLast(({ type }) => type === "parts-available")?.parts?.filter(({ path }) => path.endsWith("body")))
+    .toEqual([expect.objectContaining({ repeated: true })]))
   // A click selects: the part stays open.
   fireEvent.click(view.summary(1))
   expect(view.parts()).toEqual([true, true, true])

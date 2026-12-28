@@ -11,7 +11,9 @@ import { validateStrict } from "@/convex/lib/richtext/strict"
 import {
   PreviewInlineEditor,
   type PreviewInlineController,
+  type PreviewInlineTextState,
 } from "./preview-inline-editor"
+import { validSampleValue } from "@/app/(sim)/block-sim/[type]/sim-sample-state"
 const rangeRects = {
   getClientRects: Object.getOwnPropertyDescriptor(
     Range.prototype,
@@ -698,4 +700,121 @@ test.each([
   expect(editor.getJSON()).toEqual({ type: "doc", content: [
     { type: "paragraph", content: [{ type: "text", text: expected }] },
   ] })
+})
+
+// Unit 2 of 0.5.9: in the Block editor a link is a look. Its address is "#".
+const link = (href: string) => ({ type: "link", attrs: { href } })
+const words = (...content: { text: string; marks?: object[] }[]) => JSON.stringify({
+  type: "doc", content: [{ type: "paragraph", content: content.map((node) => ({ type: "text", ...node })) }],
+})
+/** Each run of words in the saved value, with the address of its link. */
+const runs = (value: string) => JSON.parse(value).content.flatMap(
+  (block: { content?: { text?: string; marks?: { type: string; attrs?: { href?: string } }[] }[] }) =>
+    (block.content ?? []).map((node) => {
+      const href = node.marks?.find((mark) => mark.type === "link")?.attrs?.href
+      return href === undefined ? node.text : [node.text, href]
+    }))
+async function openCanvas(value: string, contract: "inline" | "basic" | "full" = "inline") {
+  let controller: PreviewInlineController | null = null
+  const states: PreviewInlineTextState[] = []
+  const view = render(<PreviewInlineEditor
+    value={value} contract={contract} fieldPath="primary.badge" label="Badge"
+    onChange={vi.fn()} onCancel={vi.fn()} onCommit={vi.fn()} onCompositionChange={vi.fn()}
+    simulator={{ block: contract !== "inline", onController: (next) => { controller = next }, onSelection: (_range, state) => { states.push(state) } }}
+  />)
+  await waitFor(() => expect(controller).not.toBeNull())
+  const surface = view.container.querySelector<HTMLElement & { editor: Editor }>("[contenteditable]")!
+  return {
+    editor: surface.editor,
+    controller: controller! as PreviewInlineController,
+    value: () => controller!.flush().value,
+    state: () => states.at(-1)!,
+    select: (from: number, to = from) => act(() => { surface.editor.commands.setTextSelection({ from, to }) }),
+    click: () => { let done = false; act(() => { done = controller!.format("link") }); return done },
+    paste: (clipboard: Record<string, string>) => fireEvent.paste(surface, { clipboardData: clipboardOf(clipboard) }),
+  }
+}
+const typeLetters = (editor: Editor, text: string) => act(() => {
+  for (const letter of text) editor.view.dispatch(editor.state.tr.insertText(letter))
+})
+
+test('Link in the Block editor: one click marks the selected words with "#", one more takes it away', async () => {
+  const canvas = await openCanvas(words({ text: "Come by today" }))
+  canvas.select(6)
+  expect(canvas.state()).toMatchObject({ marks: [], empty: true })
+  expect(canvas.click()).toBe(false)
+  canvas.select(6, 8)
+  expect(canvas.state()).toMatchObject({ marks: [], empty: false })
+  expect(canvas.click()).toBe(true)
+  const linked = canvas.value()
+  expect(runs(linked)).toEqual(["Come ", ["by", "#"], " today"])
+  expect(canvas.state()).toMatchObject({ marks: ["link"], empty: false })
+  expect(canvas.controller.flush()).toMatchObject({ from: 6, to: 8 })
+  // The page form of a new page and Save accept what the canvas writes.
+  expect(validateStrict("inline", linked)).toEqual({ ok: true })
+  expect(validSampleValue({ path: "primary.badge", contract: "inline", value: linked }, linked)).toBe(true)
+  canvas.click()
+  expect(runs(canvas.value())).toEqual(["Come by today"])
+  expect(canvas.state()).toMatchObject({ marks: [], empty: false })
+  // Undo is the page's: it replays the value with the selection it had.
+  act(() => canvas.controller.replay(linked, { from: 6, to: 8 }))
+  expect(canvas.state()).toMatchObject({ marks: ["link"], empty: false })
+  canvas.select(1, 3)
+  expect(canvas.state()).toMatchObject({ marks: [], empty: false })
+})
+
+test('Link in the Block editor: an address from before stays until a click, then the look has "#"', async () => {
+  const kept = { type: "link", attrs: { href: "https://example.com/kept", target: "_blank", noFollow: true } }
+  const before = words({ text: "Read " }, { text: "the terms", marks: [kept] }, { text: " now" })
+  const canvas = await openCanvas(before)
+  canvas.select(8)
+  expect(canvas.state()).toMatchObject({ marks: ["link"], empty: true })
+  canvas.click()
+  expect(runs(canvas.value())).toEqual(["Read the terms now"])
+  act(() => canvas.controller.replay(before, { from: 8, to: 8 }))
+  expect(canvas.state()).toMatchObject({ marks: ["link"], empty: true })
+  expect(runs(canvas.value())).toEqual(["Read ", ["the terms", "https://example.com/kept"], " now"])
+  // Only the first letter: as bold, only that letter changes (tiptap#4237).
+  canvas.select(6, 7)
+  expect(canvas.state()).toMatchObject({ marks: ["link"] })
+  canvas.click()
+  expect(runs(canvas.value())).toEqual(["Read t", ["he terms", "https://example.com/kept"], " now"])
+  // Two words, one of them a link: both become one link, with nothing of the old one.
+  canvas.select(6, 19)
+  expect(canvas.state()).toMatchObject({ marks: [] })
+  canvas.click()
+  expect(runs(canvas.value())).toEqual(["Read ", ["the terms now", "#"]])
+  expect(canvas.value()).not.toMatch(/_blank|noFollow":true/)
+})
+
+test.each(["inline", "basic", "full"] as const)("nothing typed or pasted in a %s text of the Block editor gets a real address", async (contract) => {
+  const start = words({ text: "See " }, { text: "terms", marks: [link("https://example.com/kept")] })
+  const kept = ["terms", "https://example.com/kept"]
+  const typed = await openCanvas(start, contract)
+  typed.select(10)
+  typeLetters(typed.editor, " https://example.com ")
+  expect(runs(typed.value())).toEqual(["See ", kept, " https://example.com "])
+
+  const address = await openCanvas(start, contract)
+  address.select(1, 4)
+  address.paste({ "text/plain": "https://example.com/new" })
+  expect(runs(address.value())).toEqual(["https://example.com/new ", kept])
+
+  const formatted = await openCanvas(start, contract)
+  formatted.select(1, 4)
+  formatted.paste({ "text/html": '<p><a href="https://example.com/new" target="_blank" rel="nofollow"><b>Look</b></a> at</p>', "text/plain": "Look at" })
+  expect(runs(formatted.value())).toEqual([["Look", "#"], " at ", kept])
+  expect(formatted.value()).not.toMatch(/_blank|"noFollow":true/)
+})
+
+test("a typed address still becomes a link in the preview of a page", () => {
+  const change = vi.fn()
+  const { container } = render(<PreviewInlineEditor
+    value={pm} contract="inline" fieldPath="primary.content" label="Content"
+    onChange={change} onCancel={vi.fn()} onCommit={vi.fn()} onCompositionChange={vi.fn()}
+  />)
+  const { editor } = container.querySelector<HTMLElement & { editor: Editor }>("[contenteditable]")!
+  act(() => { editor.commands.setTextSelection(5) })
+  typeLetters(editor, " https://example.com ")
+  expect(runs(lastValue(change))).toEqual(["Body ", ["https://example.com", "https://example.com"], " "])
 })

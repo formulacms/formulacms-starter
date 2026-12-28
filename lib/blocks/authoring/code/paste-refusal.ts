@@ -7,6 +7,7 @@ import { colourProperties } from "./dark-colours"
 import type { pasteRefusals } from "./emit"
 import type { Lost } from "./not-copied"
 import { classParts } from "./paint-containment"
+import { namesOfStyles } from "./tag-styles"
 import { isSyntaxError, type BlockTree } from "./tree"
 
 // Never a block, a text or a picture.
@@ -80,8 +81,7 @@ const classesOf = ({ tagName, attrs }: D.Element) =>
   inert.test(tagName) ? [] : attrs.find(({ name }) => name === "class")?.value.split(/\s+/).filter(Boolean) ?? []
 const stylesOf = (page: D.ParentNode) => [...all(page)].filter(({ tagName }) => tagName === "style")
 /** The names of classes in the paste's own style elements. */
-const ownNames = (page: D.ParentNode) => new Set([...stylesOf(page).flatMap(({ childNodes }) =>
-  childNodes.map(child => "value" in child ? child.value : "")).join("\n").matchAll(/\.(-?[A-Za-z_][\w-]*)/g)].map(([, name]) => name))
+const ownNames = (page: D.ParentNode) => namesOfStyles([...all(page)])
 
 /** Fewer than one third of the different class names are known. Names of the paste's own style element are not. */
 async function withoutTailwind(page: D.ParentNode, body: D.ParentNode) {
@@ -116,7 +116,7 @@ const colourName = new RegExp(`^(?:${colourProperties})-(?!(?:\\d?x[sl]|sm|md|lg
 const noColour = /^(?:(?:inset-)?shadow-[^/]+|border-radius|text-(?:medium|uppercase))$/
 
 const shorter = (word: string) => [word, ...Array.from(word, (_, i) => word.slice(0, i) + word.slice(i + 1))]
-/** The colours and fonts of the prepared paste (`code`) that Tailwind cannot draw with the theme of this site, such as `layer` in
+/** The colours and fonts of the paste without what was cut (`code`) that Tailwind cannot draw with the theme of this site, such as `layer` in
  * `bg-layer`; no misspelling such as `outline-nones`: one letter away from a class that sets no colour. In the list of Tailwind
  * a colour takes the opacity 100. A class that the paste as it came defines in a style element is lost too, because a block
  * has no such element. It has its whole name, as a shadow has: what it sets is not known. */

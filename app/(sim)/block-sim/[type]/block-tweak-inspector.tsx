@@ -18,7 +18,7 @@
 
 import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
-import { BlockTweakToolbar, CornerToolbar, TextToolbar } from "./block-tweak-toolbar"
+import { BlockTweakToolbar, BorderToolbar, CornerToolbar, TextToolbar } from "./block-tweak-toolbar"
 import { ColourPanel } from "./colour-panel"
 import { useBlockTweak } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
@@ -58,13 +58,67 @@ export function BlockTweakInspector({
   // the mode across the session.
   const [linked, setLinked] = useState<LinkedTones>(UNLINKED)
   const [cornersLinked, setCornersLinked] = useState(false)
+  const [bordersLinked, setBordersLinked] = useState(false)
   const corners = useTranslations("blocks.corners")
   const fr = useLocale() === "fr"
   const store = useVisualTweak()
-  const tweak = useBlockTweak({ target, onPreview, linked, cornersLinked })
+  const tweak = useBlockTweak({ target, onPreview, linked, cornersLinked, bordersLinked })
+  // A link or a button keeps the size of its words on the tag of the words.
+  const words = useBlockTweak({ target: { ...target, ...target.textPart }, onPreview })
   if (!target.metrics) return null
+  if (target.component === "part")
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">
+          {fr ? "Cet élément utilise les styles de votre site." : "This part uses your site's styles."}
+          {target.inside && (fr ? " Sélectionnez un élément à l’intérieur pour le modifier." : " Select a part inside it to edit.")}
+        </p>
+        {target.section && <ColourPanel />}
+      </div>
+    )
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
+      <ColourPanel target={target} width={tweak.border.shown && (
+        <BorderToolbar
+          key={`${target.loc}|${store.scope}`}
+          values={tweak.values}
+          busy={tweak.busy || !tweak.capabilities.spacing || tweak.border.locked}
+          linked={bordersLinked}
+          onLinkedChange={setBordersLinked}
+          onSpacingStep={tweak.onSpacingStep}
+          onSpacingSet={tweak.onSpacingSet}
+          onTypedPending={tweak.onTypedPending}
+        />
+      )} />
+      {target.section && <ColourPanel />}
+      {(target.ownText || store.activeText || (TYPOGRAPHY_CONTROLS_ENABLED && target.role)) && (
+        <SimInspectorSection
+          name="typography"
+          label={fr ? "Texte" : "Text"}
+          className="border-t pt-2"
+        >
+          <div className="flex flex-col gap-3">
+            {target.ownText && words.text && (
+              <TextToolbar
+                key={`${target.loc}|${store.scope}`}
+                text={words.text}
+                busy={words.busy || !words.capabilities.spacing}
+                onSpacingStep={words.onSpacingStep}
+                onSpacingSet={words.onSpacingSet}
+                onTypedPending={words.onTypedPending}
+              />
+            )}
+            {TYPOGRAPHY_CONTROLS_ENABLED && (
+              <SimTypographyControls
+                target={target}
+                busy={tweak.busy}
+                onStep={tweak.onTypographyStep}
+              />
+            )}
+            <SimTextFormatting />
+          </div>
+        </SimInspectorSection>
+      )}
       <SimInspectorSection
         name="spacing"
         label={fr ? "Marges intérieures et extérieures" : "Padding and margin"}
@@ -103,35 +157,6 @@ export function BlockTweakInspector({
           onTypedPending={tweak.onTypedPending}
         />
       </SimInspectorSection>
-      {(target.ownText || store.activeText || (TYPOGRAPHY_CONTROLS_ENABLED && target.role)) && (
-        <SimInspectorSection
-          name="typography"
-          label={fr ? "Texte" : "Text"}
-          className="border-t pt-2"
-        >
-          <div className="flex flex-col gap-3">
-            {target.ownText && tweak.text && (
-              <TextToolbar
-                key={`${target.loc}|${store.scope}`}
-                text={tweak.text}
-                busy={tweak.busy || !tweak.capabilities.spacing}
-                onSpacingStep={tweak.onSpacingStep}
-                onSpacingSet={tweak.onSpacingSet}
-                onTypedPending={tweak.onTypedPending}
-              />
-            )}
-            {TYPOGRAPHY_CONTROLS_ENABLED && (
-              <SimTypographyControls
-                target={target}
-                busy={tweak.busy}
-                onStep={tweak.onTypographyStep}
-              />
-            )}
-            <SimTextFormatting />
-          </div>
-        </SimInspectorSection>
-      )}
-      <ColourPanel target={target} />
     </div>
   )
 }

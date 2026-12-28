@@ -146,7 +146,7 @@ function summarizeConfig(field: FieldSpec): string | undefined {
   switch (field.kind) {
     case "richText":
       summary = resolveFieldContract(field.config).contract
-      represented = ["contract", "profile"]
+      represented = ["contract", "profile", "smallEditor"]
       break
     case "select":
       summary = `options: ${summarizeValue(field.config.options)}`

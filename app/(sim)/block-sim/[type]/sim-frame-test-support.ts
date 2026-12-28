@@ -37,3 +37,10 @@ export function simTestStamp(
         : ++bridge.outgoingRevision,
   }
 }
+
+/** The sections of the inspector start closed, except Colours: open them as a person did before. */
+export function openInspectorSections() {
+  window.localStorage.setItem("formulacms:simulator:inspector-sections:v1", JSON.stringify(
+    Object.fromEntries(["spacing", "corners", "typography", "character-style", "paragraph-style", "block-colours"].map((name) => [name, true]))
+  ))
+}

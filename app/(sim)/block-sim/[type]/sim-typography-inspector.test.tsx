@@ -7,7 +7,7 @@ import { act, fireEvent, render as testingRender, screen, within } from "@testin
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { sampleFields } from "./sim-sample-state"
-import { installSimTestBridge } from "./sim-frame-test-support"
+import { openInspectorSections, installSimTestBridge } from "./sim-frame-test-support"
 import {
   SIM_FRAME_CONNECTED,
   type SimFrameCallbacks,
@@ -27,6 +27,7 @@ import { BuilderSidebar } from "./builder-sidebar"
 beforeEach(() => {
   window.localStorage.clear()
   window.sessionStorage.clear()
+  openInspectorSections()
 })
 afterEach(() => {
   delete (window as SimFrameWindow).__formulacmsSimFrame
@@ -122,6 +123,7 @@ for (const contract of ["title", "full", "plain"] as const)
           block: contract === "title" ? "heading" : "paragraph",
           headingLevel: contract === "title" ? 3 : null,
           marks: [],
+          empty: true,
         },
       })
     })

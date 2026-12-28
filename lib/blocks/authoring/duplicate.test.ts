@@ -458,6 +458,35 @@ test("child selection writes only independent site-owned files and preserves the
   expect(await copy("photo-card", "Second photo")).toEqual({ reason: "source" })
 })
 
+test("Duplicate copies a block of the site whose links stand in a button of the site (B1229)", async () => {
+  await fixture()
+  await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "child" }))
+  await mkdir(join(root, "site"))
+  await write("site/blocks.manifest.json", JSON.stringify({ $format: 1, blocks: [] }))
+  await write("site/content-types.manifest.json", JSON.stringify({ $format: 1, contentTypes: [] }))
+  const result = await emitBlockForCreate(parseBlockHtml(
+    '<section><a href="/sales">Contact sales</a><ul><li><a href="/call">Call</a></li><li><a href="/write">Write</a></li></ul></section>'),
+    { type: "photo-card", label: "Portrait" })
+  expect(result.creatable, result.reason).toBe(true)
+  const { spec, rendererBody, asPasted } = result
+  await persistBlockSpec(spec, { root, rendererBody, styleSource: asPasted })
+  // By hand, as a site owner does: both links go into the button of the site.
+  const source = blockPaths("photo-card", root)
+  const own = `import { Button } from "@/site/parts/ui/button"\n${(await read(source.renderer))
+    .replace(/<a\b[\s\S]*?<\/a>/g, '<Button asChild size="lg">$&</Button>')}`
+  expect(own.match(/<Button asChild size="lg"><a\b/g)).toHaveLength(2)
+  await write(source.renderer, own)
+  const kept = () => Promise.all([source.descriptor, source.renderer, source.style].map(read))
+  const before = await kept()
+  expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
+  const copied = await read(blockPaths("new-portrait", root).renderer)
+  const drawn = (text: string) => text.slice(text.indexOf("<section"), text.lastIndexOf("</section>"))
+  expect(drawn(copied)).toBe(drawn(own))
+  expect(copied).toContain('import { Button } from "@/site/parts/ui/button"')
+  expect((await definition("new-portrait")).preview).toEqual((await definition("photo-card")).preview)
+  expect(await kept()).toEqual(before)
+})
+
 const usage = vi.hoisted(() => vi.fn())
 let library: ReturnType<typeof readBlockPresentationCatalog>
 vi.mock("@/lib/auth/server", () => ({

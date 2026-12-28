@@ -1,7 +1,7 @@
 import { canAxisGoNegative } from "./capabilities"
 import { isSpacingSuffix } from "./write"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
-import { COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type ColourAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
 import { SPACING_SCOPES, spacingScopePrefix, type SpacingScreen as TweakScope } from "./responsive-spacing"
 
 export const cornerProperties = {
@@ -15,12 +15,38 @@ export function isCorner(axis: string): axis is CornerAxis {
   return CORNER_AXES.some((corner) => corner === axis)
 }
 
+export const borderProperties = {
+  "border-t": "border-top-width",
+  "border-r": "border-right-width",
+  "border-b": "border-bottom-width",
+  "border-l": "border-left-width",
+} as const
+
+export function isBorder(axis: string): axis is BorderAxis {
+  return Object.hasOwn(borderProperties, axis)
+}
+
 export function isText(axis: string): axis is TextAxis {
   return TEXT_AXES.some((text) => text === axis)
 }
 
 export function isColour(axis: string): axis is ColourAxis {
   return COLOUR_AXES.some((colour) => colour === axis)
+}
+
+export function isLine(axis: string): axis is LineAxis {
+  return LINE_AXES.some((line) => line === axis)
+}
+
+/** A look that the editor changes for all screen sizes at once. */
+export const isLook = (axis: string): axis is ColourAxis | LineAxis => isColour(axis) || isLine(axis)
+
+/** `border`: 1, `border-dashed`: dashed. A `border-none` of one screen size takes nothing away that None could not. */
+function lineSuffix(token: string, axis: LineAxis): string | null {
+  if (axis === "border-width") return token === "border" ? "1" : token === "border-0" ? "0" : null
+  const prefix = axis.slice(0, -"style".length)
+  const style = token.startsWith(prefix) ? token.slice(prefix.length) : ""
+  return /^(?:solid|dashed|dotted|double)$/.test(style) || (style === "none" && axis === "border-style") ? style : null
 }
 
 /** The colour of a plain class (`text-indigo-600`: `indigo-600`), else null.
@@ -34,8 +60,12 @@ export function colourSuffix(token: string, axis: ColourAxis): string | null {
     : null
 }
 
+/** The property of a colour class, before the colour. */
+const COLOUR_START = "(?:text|bg|border(?:-[trbl])?)-"
+const [colourStart, lateDark] = [new RegExp(`^${COLOUR_START}`), new RegExp(`^hover:dark:${COLOUR_START}`)]
+export const withoutProperty = (utility: string) => utility.replace(colourStart, "")
 /** The colour alone, also of a suffix that is a whole `hover:dark:` class. */
-export const colourName = (suffix: string) => suffix.replace(/^hover:dark:bg-/, "")
+export const colourName = (suffix: string) => suffix.replace(lateDark, "")
 
 // `text-` is also a colour, an alignment and a wrap: read only the forms written below.
 const textForms: Record<TextAxis, RegExp> = {
@@ -52,7 +82,9 @@ export function textSuffix(axis: TextAxis, value: number): string | null {
 
 export function operationGroup(axis: StyleAxis) {
   if (isColour(axis)) return `colour:${axis}` as const
+  if (isLine(axis)) return `line:${axis}` as const
   if (isText(axis)) return `typography:${axis}` as const
+  if (isBorder(axis)) return `border:${axis}` as const
   return isCorner(axis) || axis === SITE_CORNER ? `radius:${axis}` as const : `spacing:${axis}` as const
 }
 
@@ -64,14 +96,15 @@ export const TWEAK_SCOPE_LABELS: Record<TweakScope, string> = {
 
 export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: TweakScope): string | null {
   if (isColour(axis)) return scope === "desktop" ? colourSuffix(token, axis) : null
+  if (isLine(axis)) return scope === "desktop" ? lineSuffix(token, axis) : null
   const prefix = spacingScopePrefix(scope)
   if (!token.startsWith(prefix)) return null
   const match = new RegExp(`^(-?)${axis}-(.+)$`).exec(token.slice(prefix.length))
   if (isText(axis)) return (match && !match[1] && textForms[axis].exec(match[2])?.[1]) || null
   if (axis === SITE_CORNER) return match && !match[1] && match[2] === "lg" ? "lg" : null
-  // The editor stores quarter-rem steps. Radius utilities require a length,
-  // so accept only the exact whole-pixel form emitted below.
-  if (isCorner(axis)) {
+  // The editor stores quarter-rem steps. Radius and border utilities require a
+  // length, so accept only the exact whole-pixel form emitted below.
+  if (isCorner(axis) || isBorder(axis)) {
     const pixels = match && !match[1] && /^\[(0|[1-9]\d*)px\]$/.exec(match[2])
     return pixels && Number.isSafeInteger(Number(pixels[1])) ? String(Number(pixels[1]) / 4) : null
   }
@@ -84,9 +117,13 @@ export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: Tweak
  *  Not a colour: the words of a link take the colour of the link. */
 export function isEditorClass(token: string): boolean {
   return SPACING_SCOPES.some((scope) =>
-    [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...TEXT_AXES].some((axis) => scopedSpacingSuffix(token, axis, scope) !== null)
+    [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES].some((axis) => scopedSpacingSuffix(token, axis, scope) !== null)
   )
 }
+
+/** Save refuses a change of an axis that a class of a condition sets too, also while that condition is off. */
+export const heldByCondition = (conditional: readonly string[] = [], axis: StyleAxis, scope: TweakScope) =>
+  conditional.some((token) => scopedSpacingSuffix(token, axis, scope) !== null)
 
 export function emitScopedSpacingUtility(
   axis: StyleAxis,
@@ -94,9 +131,10 @@ export function emitScopedSpacingUtility(
   scope: TweakScope
 ): string {
   if (isColour(axis)) return suffix.startsWith("hover:dark:") ? suffix : `${COLOUR_PREFIX[axis]}-${suffix}`
+  if (isLine(axis)) return axis === "border-width" ? suffix === "0" ? "border-0" : "border" : `${axis.slice(0, -"style".length)}${suffix}`
   const prefix = spacingScopePrefix(scope)
   if (isText(axis)) return `${prefix}${axis}-[${suffix}${axis === "text" ? "px" : ""}]`
-  if (isCorner(axis)) return `${prefix}${axis}-[${Number(suffix) * 4}px]`
+  if (isCorner(axis) || isBorder(axis)) return `${prefix}${axis}-[${Number(suffix) * 4}px]`
   if (axis === SITE_CORNER) return `${prefix}${axis}-${suffix}`
   const negative = suffix.startsWith("-")
   const magnitude = negative ? suffix.slice(1) : suffix

@@ -1,9 +1,9 @@
 import { SPACING_SCOPES, unsafeSpacingOverride, type SpacingScreenSizes } from "./responsive-spacing"
-import { findExpectedSpacingUtility, isColour, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
+import { findExpectedSpacingUtility, heldByCondition, isLook, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
 import { createHash } from "node:crypto"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
 import { lintRendererSourceText } from "@/lib/blocks/authoring/renderer-source-lint"
-import { SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, COLOUR_AXES, type StyleAxis } from "./map-target"
+import { BORDER_AXES, SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, COLOUR_AXES, LINE_AXES, type StyleAxis } from "./map-target"
 import {
   enumerateTweakLocations,
   type TweakClassLiteral,
@@ -78,7 +78,7 @@ export function hashTweakSource(source: string): string {
 }
 
 function operationAxis(group: string): StyleAxis | null {
-  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...TEXT_AXES, ...COLOUR_AXES].find((axis) => operationGroup(axis) === group) ?? null
+  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES].find((axis) => operationGroup(axis) === group) ?? null
 }
 
 function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
@@ -499,13 +499,13 @@ export function applyClassOperationBatch({
       ? entry.className.conditionalClassValues.flatMap(tokens)
       : []
     if (entryOperations.some((operation) =>
-      conditional.some((token) => scopedAxisToken(token, operation.scope, operationAxis(operation.group)!))
+      heldByCondition(conditional, operationAxis(operation.group)!, operation.scope)
     )) {
       return failure("unsafe-spacing", "A conditional spacing rule prevents a safe edit.", [entry.loc])
     }
     for (const operation of replacements) {
       const axis = operationAxis(operation.group)!
-      if (isColour(axis)) continue
+      if (isLook(axis)) continue
       const incoming = replacements
         .filter((row) => row !== operation && row.scope === operation.scope)
         .map((row) => row.next)

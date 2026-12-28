@@ -13,7 +13,7 @@ import { SIM_ACCENT } from "./sim-accent"
 
 import { type ComponentPropsWithRef, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { useLocale } from "next-intl"
-import { adminBlockMetadata, adminBlockFieldLabel } from "@/lib/i18n/admin-metadata"
+import { partName, readName, readParts } from "./part-name"
 import { Monitor, Smartphone, Tablet } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -106,7 +106,23 @@ export type TargetInfo = {
   role?: string | null
   /** The element carries words of its own, so a font size on it shows. */
   ownText?: boolean
+  /** The row of this part in the list. */
+  key?: string
+  /** The first words in a container, after its name. */
+  words?: string
+  /** The outer part of the block. */
+  section?: boolean
+  /** A part of the site has no controls; `inside`: something in it has. */
+  component?: "link" | "part"
+  inside?: boolean
+  /** The other places of a repeated part: a change changes them all. */
+  twins?: TargetRect[]
+  /** The tag with the words of a link or a button: the text size stands there. */
+  textPart?: Partial<TargetInfo>
 }
+
+const readRects = (value: unknown) => (Array.isArray(value) ? value : []).filter((rect: TargetRect | null) =>
+  rect && [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)) as TargetRect[]
 
 function readHeadingLevel(value: unknown): TargetInfo["headingLevel"] {
   return typeof value === "number" &&
@@ -181,14 +197,6 @@ export function BlockPreview({
   fit?: boolean
 }) {
   const adminLocale = useLocale()
-  function fieldLabel(path: string, fallback: string) {
-    if (fallback === "Block") return adminBlockMetadata(type, adminLocale)?.label ?? type
-    if (!fallback || fallback === "Container") return adminLocale === "fr" ? "Conteneur" : "Container"
-
-    if (path === "items") return adminLocale === "fr" ? "Boutons" : "Buttons"
-    return adminBlockFieldLabel({ blockType: type, path }, adminLocale) ??
-      (fallback === "Buttons" && adminLocale === "fr" ? "Boutons" : fallback)
-  }
   const [internalView, setInternalView] = useState<BlockPreviewView>("desktop")
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [contentHeight, setContentHeight] = useState(
@@ -295,10 +303,10 @@ export function BlockPreview({
       const currentPath = bridge.readTargetPath
         ? bridge.readTargetPath()
         : selectedPath
-      if (data.type === "parts-available" && Array.isArray(data.paths)) {
+      if (data.type === "parts-available") {
         window.dispatchEvent(
           new CustomEvent("formulacms:sim-parts", {
-            detail: data.paths.filter((path) => typeof path === "string"),
+            detail: readParts(data.parts, type, adminLocale),
           })
         )
         return
@@ -327,7 +335,9 @@ export function BlockPreview({
       if (data.type === "target-refresh" && data.path !== currentPath) return
       const info = {
         ...data,
-        label: fieldLabel(String(data.path ?? ""), String(data.label ?? "")),
+        words: undefined,
+        ...partName(readName(data), type, adminLocale),
+        twins: readRects(data.twins),
         headingLevel: readHeadingLevel(data.headingLevel),
       } as unknown as TargetInfo
       setMeasuredSelection(info)
@@ -406,7 +416,7 @@ export function BlockPreview({
       if (data.type === "target-hover") {
         setHovered({
           path: data.path,
-          label: fieldLabel(data.path, data.label),
+          ...partName(readName(data), type, adminLocale),
           text: data.text,
           rect: data.rect,
           metrics: data.metrics,
@@ -667,7 +677,12 @@ export function BlockPreview({
           style={{ width, height: contentHeight }}
         />
         {editingEnabled && selected && selected.rect.width > 0 && selected.rect.height > 0 && (
-          <TargetBox target={selected} scale={1} variant="selected" />
+          <>
+            {selected.twins?.map((rect, index) => (
+              <TargetBox key={index} target={{ ...selected, rect }} scale={1} variant="hover" />
+            ))}
+            <TargetBox target={selected} scale={1} variant="selected" />
+          </>
         )}
         {editingEnabled && hovered && hovered.path !== selected?.path && (
           <>
@@ -757,7 +772,7 @@ function TargetBox({
     >
       {variant === "selected" && target.label && (
         <span
-          aria-label={`${fr ? "Sélectionné :" : "Selected"} ${target.label}${target.headingLevel ? ` · H${target.headingLevel}` : ""}`}
+          aria-label={`${fr ? "Sélectionné :" : "Selected"} ${target.label}${target.headingLevel ? ` · H${target.headingLevel}` : ""}${target.words ? ` ${target.words}` : ""}`}
           className={cn(
             "absolute top-0 left-0 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
             tagInside ? "rounded-br" : "-translate-y-full rounded-t",
@@ -766,6 +781,7 @@ function TargetBox({
         >
           {target.label}
           {target.headingLevel ? ` · H${target.headingLevel}` : ""}
+          {target.words && <> <span className="font-normal opacity-90">{target.words}</span></>}
         </span>
       )}
     </div>

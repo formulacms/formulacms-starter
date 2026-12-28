@@ -3,7 +3,7 @@ import { richTextToDocument } from "@/lib/rich-text/render"
 import { type BlockRenderContext } from "@/lib/blocks/links"
 import { renderStaticRichTextDocument } from "@/lib/rich-text/static-render"
 import { cn } from "@/lib/utils"
-import { BASIC_PARAGRAPH_GAP, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
+import { BASIC_PARAGRAPH_GAP, RICH_TEXT_LINK_CLASSES, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 
 export { isRenderableRichTextImageSource } from "@/lib/rich-text/render"
 
@@ -22,15 +22,12 @@ export function RichTextContent({
   fieldPath?: string
 }) {
   const document = richTextToDocument(value, profile, ctx)
-  const linkClasses =
-    "[&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_a]:transition-colors [&_a]:hover:text-brand [&_a]:focus-visible:outline [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
-
   const classes =
     profile === "inline"
-      ? cn(linkClasses, className)
+      ? cn(RICH_TEXT_LINK_CLASSES, className)
       : cn(
           RICH_TEXT_PROSE_CLASSES,
-          linkClasses,
+          RICH_TEXT_LINK_CLASSES,
           className,
           profile === "basic" && BASIC_PARAGRAPH_GAP
         )

@@ -4,14 +4,6 @@ import { useLocale } from "next-intl"
 import { Eye, Pencil } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useVisualTweak } from "./visual-tweak-store"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { SIM_ACCENT } from "./sim-accent"
 
 export function SimModeShortcuts() {
@@ -72,38 +64,5 @@ export function SimModeControl() {
       </ToggleGroupItem>
     </ToggleGroup>
     </>
-  )
-}
-export function SimContentLanguageControl({ locale, languages, onLocaleChange }: {
-  locale: string
-  languages: string[]
-  onLocaleChange: (locale: string) => void
-}) {
-  const fr = useLocale() === "fr"
-  return (
-    languages.length > 1 ? (
-        <Select value={locale} onValueChange={onLocaleChange}>
-          <SelectTrigger
-            size="sm"
-            className="font-medium"
-            aria-label={fr ? "Langue du contenu" : "Content language"}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {languages.map((language) => (
-                <SelectItem key={language} value={language}>
-                  {new Intl.DisplayNames([fr ? "fr" : "en"], {
-                    type: "language",
-                  })
-                    .of(language)
-                    ?.replace(/^./, (c) => c.toUpperCase()) ?? language}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-    ) : null
   )
 }

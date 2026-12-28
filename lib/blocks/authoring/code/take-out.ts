@@ -1,10 +1,12 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { settle as settleClasses } from "./class-order"
 import { hasDarkColours } from "./dark-colours"
+import { isReactPaste } from "./is-react-paste"
 import type { Lost } from "./not-copied"
 import { joinOpacity } from "./old-opacity"
 import { classParts } from "./paint-containment"
 import { looseControl } from "./parts"
+import { reactStylesAsClasses, stylesAsClasses } from "./tag-styles"
 import { hidesWords } from "./tree"
 
 type Node = D.ChildNode
@@ -294,8 +296,8 @@ export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: s
   return { code, lost, cutOnly, moved }
 }
 
-/** The text of a paste that AI, the comparison and every later check read: without what a block cannot hold. */
-export const preparedPaste = (paste: string) => takeOut(insideBody(paste)).code
+/** The text of a paste that AI, the comparison and every later check read: with its styles as classes, and without what a block cannot hold. */
+export const preparedPaste = (paste: string) => takeOut(insideBody(stylesAsClasses(paste))).code
 
-/** Whether the block of this paste has colours for dark already. The screen and the server both ask this. */
-export const bringsDark = (paste: string) => hasDarkColours(paste) && hasDarkColours(preparedPaste(paste))
+/** Whether the block of this paste has colours for dark already. The screen asks this with the text of the field, the server with its HTML. */
+export const bringsDark = (paste: string) => hasDarkColours(paste) && hasDarkColours(preparedPaste(isReactPaste(paste) ? reactStylesAsClasses(paste) : paste))

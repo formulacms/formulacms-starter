@@ -976,6 +976,17 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     ).toHaveLength(2)
     expect(view.getByRole("textbox")).toBe(host)
   })
+  it("a link in a short text keeps its look while the text is open", blockProfile([bannerType]), async () => {
+    const sample = createSampleBlock(bannerType)
+    const description = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+      { type: "text", text: "Bring a coat", marks: [{ type: "link", attrs: { href: "/coat" } }] },
+    ] }] })
+    const view = setup([{ ...sample, id: "hero-link", enabled: true, primary: { ...sample.primary, description } } as Block])
+    const closed = view.getByRole("link", { name: "Bring a coat" }).parentElement!.className
+    expect(closed).toContain("[&_a]:underline")
+    const { host } = await begin(view, "primary.description")
+    expect(host).toHaveClass(...closed.split(" "))
+  })
   it("NEW delivers consecutive exact values into the parent without persistence calls or replacing the island", blockProfile([]), async () => {
     const view = setup()
     const heading = view.container.querySelector("h2")!

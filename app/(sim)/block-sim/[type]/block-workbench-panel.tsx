@@ -34,7 +34,7 @@ export async function BlockWorkbenchPanel({
     getSourceReferences(type),
     getCapturedSnapshots(type),
     readSimulatorTypography(),
-    readSiteColours(),
+    readSiteColours(type),
     readSpacingScreenSizes(process.cwd()),
   ])
   const revision = duplicateAction
@@ -49,7 +49,6 @@ export async function BlockWorkbenchPanel({
       } : undefined}
       type={type}
       label={label}
-      enabledLocales={site.enabledLocales}
       defaultLocale={site.defaultLocale}
       initialSourceUrls={sourceImages}
       typographyTokens={typographyTokens}

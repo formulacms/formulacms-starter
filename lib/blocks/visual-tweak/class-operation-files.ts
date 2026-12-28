@@ -30,6 +30,8 @@ import {
   type SampleValueBatch,
 } from "../authoring/sample-values"
 import { rootFile } from "../authoring/paths"
+import { siteCss } from "../../site/generated-outputs"
+import { refusedColour } from "./own-colours"
 import { asBlockWriteRefusal } from "../../place"
 
 type Rename = (from: string, to: string) => Promise<void>
@@ -239,6 +241,11 @@ export async function applyClassOperationFileBatch(
             code: "invalid-operation",
             error: `Every operation must target ${file}.`,
           }
+        }
+        if (operations.some(({ group }) => /^(?:colour|line):/.test(group))) {
+          const refused = refusedColour(operations, source, await readOriginalClassSource(root, type, source), siteCss(root))
+          if (refused)
+            return { ok: false, code: "invalid-operation", error: `${refused} is not a class of this block, or a colour of the site.` }
         }
         let definition: Checkpoint["definition"]
         let definitionSource: string | undefined

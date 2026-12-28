@@ -3567,13 +3567,25 @@
       "rounded-bl": "Bottom left corner",
       "rounded-br": "Bottom right corner"
     },
+    "borders": {
+      "title": "Width",
+      "all": "All sides linked",
+      "none": "Unlinked sides",
+      "border-t": "Border width, top",
+      "border-r": "Border width, right",
+      "border-b": "Border width, bottom",
+      "border-l": "Border width, left"
+    },
     "colours": {
       "block": "Block colours",
       "part": "Colours",
       "color": "Text",
       "background-color": "Background",
       "border-color": "Border",
-      "hover:background-color": "Background, hover"
+      "hover:background-color": "Background, hover",
+      "own": "This block",
+      "site": "Site",
+      "none": "None"
     },
     "typography": {
       "text": "Font size",

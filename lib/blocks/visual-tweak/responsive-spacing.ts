@@ -1,6 +1,6 @@
 import { scanCss, type CssNode } from "@/lib/design-system/css-scan"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
-import type { StyleAxis, TextAxis } from "./map-target"
+import type { BorderAxis, StyleAxis, TextAxis } from "./map-target"
 
 /** Theme lengths in rem (px theme declarations are normalized at the CSS root size). */
 export type SpacingScreenSizes = Readonly<Record<string, number>>
@@ -65,6 +65,8 @@ export function spacingScopePrefix(scope: SpacingScreen): string {
 const spacingSides: Record<string, string> = {
   rounded: "abcd", "rounded-t": "ab", "rounded-b": "cd", "rounded-l": "ac", "rounded-r": "bd",
   "rounded-tl": "a", "rounded-tr": "b", "rounded-bl": "c", "rounded-br": "d",
+  border: "trbl", "border-x": "rl", "border-y": "tb", "border-t": "t", "border-r": "r", "border-b": "b", "border-l": "l",
+  "border-s": "rl", "border-e": "rl", "border-bs": "tb", "border-be": "tb",
   p: "trbl", px: "rl", py: "tb", pt: "t", pr: "r", pb: "b", pl: "l",
   ps: "rl", pe: "rl", pbs: "tb", pbe: "tb",
   m: "trbl", mx: "rl", my: "tb", mt: "t", mr: "r", mb: "b", ml: "l",
@@ -136,6 +138,22 @@ function setsTextProperty(utility: string, axis: TextAxis): boolean {
   // A bracket size sets no line height; a named size and `/7` do.
   return axis === "text" || !/^text-\[[^\]]*\]$/.test(utility)
 }
+/** `border`, `border-x`, `border-l`... of a class that sets a border width. `border-` is also a colour,
+ *  a line style and a table's spacing: tailwind-merge knows a width. */
+function borderWidth(utility: string): string | undefined {
+  const name = /^border(?:-(?:[xytrblse]|bs|be))?(?=-|$)/.exec(utility)?.[0]
+  return name && mergeTailwindClasses(`${utility} border-[1px]`) === "border-[1px]" ? name : undefined
+}
+
+/** Whether a class gives a side its border width, on a screen of `width` rem or without one at some size. */
+export function givesBorder(token: string, axis: BorderAxis, width?: number, sizes: SpacingScreenSizes = {}): boolean {
+  const variants = classParts(token)
+  const name = borderWidth(variants.pop()!.replace(/^!|!$/g, ""))
+  if (!name || !spacingSides[name].includes(axis.slice(-1))) return false
+  const { min, max } = screenInterval(variants, sizes)
+  return width === undefined || (min <= width && width < max &&
+    variants.every((variant) => variant === editVariant || Object.hasOwn(sizes, variant.replace(/^max-/, ""))))
+}
 const savedTextClass = /^(?:text-\[\d+px\]|leading-\[[\d.]+\])$/
 
 /** Refuse only when a possibly active, competing utility cannot be overridden safely. */
@@ -153,17 +171,20 @@ export function unsafeSpacingOverride(
     const important = raw.startsWith("!") || raw.endsWith("!") || /!_?important/i.test(raw)
     const utility = raw.replace(/^!|!$/g, "")
     const radius = axis.startsWith("rounded")
-    const other = radius
+    const border = axis.startsWith("border")
+    const other = border ? borderWidth(utility) : radius
       ? /^(rounded(?:-[trbl]{1,2})?)(?:-|$)/.exec(utility)?.[1]
       : /^-?(gap-[xy]|[pm][a-z]*|gap)-/.exec(utility)?.[1]
-    const arbitraryProperty = radius
+    const arbitraryProperty = border
+      ? /^\[border(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?(?:-width)?:/.test(utility) && "border"
+      : radius
       ? /^\[border(?:-[a-z]+)*-radius:/.test(utility) && "radius"
       : /^\[(padding|margin|gap|column-gap|row-gap)(?:-[a-z-]+)?:/.exec(utility)?.[1]
     const family = axis.startsWith("gap") ? "gap" : axis[0]
     const overlaps = other?.startsWith(family) &&
       [...(spacingSides[other] ?? "")].some((side) => spacingSides[axis].includes(side))
     if (text ? !setsTextProperty(utility, text) : !overlaps && !(arbitraryProperty && arbitraryProperty.includes(
-      radius ? "radius" : family === "gap" ? "gap" : family === "p" ? "padding" : "margin"
+      border ? "border" : radius ? "radius" : family === "gap" ? "gap" : family === "p" ? "padding" : "margin"
     ))) return false
 
     if (sizes) {
@@ -193,7 +214,7 @@ export function unsafeSpacingOverride(
       if (text && /^(?:min|max)-\[/.test(part)) return false
       return !((sizes && Object.hasOwn(sizes, name)) || /^(?:sm|md|lg|xl|2xl)$/.test(name) || containerWidthVariant.test(part))
     })
-    return important || (!text && Boolean(arbitraryProperty)) || state.length > 1 ||
+    return important || (!text && Boolean(arbitraryProperty)) || state.length > (border ? 0 : 1) ||
       state.some((part) => !singlePseudoClass.test(part))
   })
 }

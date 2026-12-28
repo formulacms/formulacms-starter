@@ -52,6 +52,8 @@ const propertyNames = {
   row: ["gap", "row-gap"],
   size: ["font-size"],
   line: ["line-height"],
+  borderTop: ["border-width", "border-block-width", "border-top-width"],
+  borderLeft: ["border-width", "border-inline-width", "border-left-width"],
 }
 type Side = keyof typeof propertyNames
 
@@ -198,6 +200,33 @@ describe("a saved side changes only its range in the compiled Tailwind CSS", () 
       expect(result).not.toHaveProperty("source")
     }
   )
+})
+
+describe("the width of a border on one side", () => {
+  test.each([
+    { base: "border-l border-background/15", scope: "tablet", left: [1, 1, 3, 3, 3, 1, 1, 1, 1], top: 0 },
+    { base: "border border-gray-200 dark:border-gray-700 hover:border-primary", scope: "desktop", left: [1, 1, 1, 1, 1, 3, 3, 3, 3], top: 1 },
+    { base: "md:border-2 border-dashed", scope: "mobile", left: [3, 3, 2, 2, 2, 2, 2, 2, 2], top: undefined },
+    { base: "border-x-4 xl:border-l-0", scope: "desktop", left: [4, 4, 4, 4, 4, 3, 3, 3, 3], top: 0 },
+  ] as const)("$base takes it on $scope alone, and the other sides stay", async ({ base, scope, left, top }) => {
+    const before = source(base)
+    const after = save(before, [[scope, "border-l", "0.75"]])
+    expect(await computed(after, widths, "borderLeft")).toEqual(left)
+    expect(await computed(after, widths, "borderTop")).toEqual(await computed(before, widths, "borderTop"))
+    if (top !== undefined) expect(await computed(after, widths, "borderTop")).toEqual(widths.map(() => top))
+    expect(save(after, [[scope, "border-l", null]])).toBe(before)
+  })
+
+  test.each(["dark:border-2", "hover:border-l-4", "border-2!", "[border-left:2px_solid]"])(
+    "is refused beside %s, which it would hide or could not change",
+    (token) => expect(apply(source(`border ${token}`), [["desktop", "border-l", "0.75"]])).toMatchObject({ ok: false, code: "unsafe-spacing" })
+  )
+
+  test("is one exact class: a whole number of px for one side", () => {
+    expect(scopedSpacingSuffix("lg:[&&&]:border-l-[3px]", "border-l", "desktop")).toBe("0.75")
+    for (const token of ["border-l-[3px]", "lg:border-l-[3px]", "lg:[&&&]:border-l-3", "lg:[&&&]:border-l-[1.5px]", "lg:[&&&]:border-l-[3rem]", "lg:[&&&]:-border-l-[3px]", "lg:[&&&]:border-[3px]"])
+      expect(scopedSpacingSuffix(token, "border-l", "desktop"), token).toBeNull()
+  })
 })
 
 test("compiled block spacing wins over earlier normal rules and yields to owner important rules", async () => {

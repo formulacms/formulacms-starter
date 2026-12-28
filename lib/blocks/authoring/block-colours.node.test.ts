@@ -1,16 +1,18 @@
 // Release 0.5.5 step 12: the owner gives parts of a pasted block the named colours of the site.
 // The saved block can then still be changed and duplicated.
-import { readFile, rm } from "node:fs/promises"
+import { cp, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import { blockRows, pickColour, type ColourRow } from "@/app/(sim)/block-sim/[type]/colour-rows"
 import { tweakTargetsForSource } from "@/app/(sim)/block-sim/[type]/tweak-target"
 import { duplicateSaved, saveBlock } from "@/test-utils/link-blocks"
 import { blockPaths } from "../../site/paths"
 import { applyClassOperationFileBatch } from "../visual-tweak/class-operation-files"
 import type { ClassTweakOperation } from "../visual-tweak/class-operations"
+import { ownColours, refusedColour } from "../visual-tweak/own-colours"
 import { COLOUR_AXES, SITE_CORNER } from "../visual-tweak/map-target"
 import { emitScopedSpacingUtility, findExpectedSpacingUtility, operationGroup } from "../visual-tweak/spacing-operation"
+vi.mock("@/config/site-modes", () => ({ SITE_MODES: "both" }))
 import { generateFromCode } from "./code/server"
 import { loadCurrentBlockDefinition } from "./despec"
 import { readBlockModelSourceRevision } from "./model-source-revision"
@@ -34,25 +36,27 @@ const source = (type = "price-cards") => readFile(join(root, blockPaths(type, ro
 const check = async (type: string) => validateRendererBindings(await source(type), type,
   await loadCurrentBlockDefinition(root, (await readManifest(root)).find(entry => entry.type === type)!), false)
 const targets = (text: string) => tweakTargetsForSource(text, file()).map(target => ({ ...target, label: target.tag, path: target.loc }))
-const row = (text: string, use: string, name: string) => blockRows(targets(text), {}, false).find(row => row.use === use && row.name === name)!
+const row = (text: string, use: string, name: string) => blockRows(targets(text), {}, false).find(row => row.places[0]!.use === use && row.name === name)!
 
 /** Saves one pick as the editor does. */
-async function pick(row: ColourRow, name: string) {
-  const operations = pickColour(row, name, {}).map(({ axis, edit: { target, suffix, remove } }): ClassTweakOperation => {
+async function pick(row: ColourRow, name: string, own = false) {
+  const operations = operationsOf(row, name, own)
+  expect(await applyClassOperationFileBatch({ root, type: "price-cards", operations })).toMatchObject({ ok: true, applied: operations.length })
+}
+const operationsOf = (row: ColourRow, name: string, own = false) => pickColour(row, name, {}, own).map(({ axis, edit: { target, suffix, remove } }): ClassTweakOperation => {
     const next = emitScopedSpacingUtility(axis, suffix, "desktop")
     const expected = findExpectedSpacingUtility(target.sourceClassTokens, axis, "desktop")
     const common = { target: target.loc, tag: target.tag, sourceHash: target.sourceHash, scope: "desktop" as const, group: operationGroup(axis) }
     return remove ? { ...common, kind: "class.remove", expected: expected!, postcondition: { kind: "class-absent" } }
       : { ...common, kind: "class.replace", expected, next, postcondition: { kind: "class-token", value: next } }
   })
-  expect(await applyClassOperationFileBatch({ root, type: "price-cards", operations })).toMatchObject({ ok: true, applied: operations.length })
-}
 
 it("saves the names of the site's colours, and a field change, Duplicate and the block check accept them", async () => {
   const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
   root = await saveBlock(spec, rendererBody)
+  await cp("app/globals.css", join(root, "app/globals.css"))
   const pasted = await source()
-  expect(blockRows(targets(pasted), {}, false).map(({ use, name, targets }) => `${use} ${name} ${targets.length}`)).toEqual([
+  expect(blockRows(targets(pasted), {}, false).map(({ name, places }) => `${[...new Set(places.map(({ use }) => use))].join("+")} ${name} ${places.length}`)).toEqual([
     "color [#0e7490] 1", "color gray-900 2", "color gray-700 1", "color white 1", "background-color blue-100 1", "background-color indigo-600 1",
     "border-color gray-200 1", "hover:background-color gray-50 1",
   ])
@@ -84,7 +88,7 @@ it("saves the names of the site's colours, and a field change, Duplicate and the
 
   // A paragraph that gets its colour, and that of dark mode, from the section.
   const paragraph = targets(before).find(({ sourceClassTokens }) => sourceClassTokens.join(" ") === "mt-2")!
-  await pick({ use: "color", name: "[#0e7490]", targets: [paragraph], dark: false }, "primary")
+  await pick({ name: "[#0e7490]", places: [{ use: "color", target: paragraph }], dark: false }, "primary")
   const saved = await source()
   expect(saved.replace("mt-2 text-primary", "mt-2")).toBe(before)
   expect(await check("price-cards")).toEqual([])
@@ -120,6 +124,25 @@ it("saves the names of the site's colours, and a field change, Duplicate and the
   expect(sorted(await source())).toBe(sorted(pasted))
 }, 60_000)
 
+it("saves a colour of the block for one mode, and refuses a colour that no menu offers", async () => {
+  const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
+  root = await saveBlock(spec, rendererBody)
+  await cp("app/globals.css", join(root, "app/globals.css"))
+  const pasted = await source()
+  const names = ownColours(pasted, siteColours(await readFile("app/globals.css", "utf8"))).map(({ name }) => name)
+  expect(names).toEqual(expect.arrayContaining(["gray-900", "gray-700", "[#0e7490]", "indigo-600", "neutral-700"]))
+  expect(names).not.toEqual(expect.arrayContaining(["transparent"]))
+  // The title had one class for both modes: dark mode keeps it.
+  await pick(row(pasted, "color", "gray-900"), "indigo-600", true)
+  const saved = await source()
+  expect(saved).toBe(pasted.replaceAll("text-gray-900", "text-indigo-600 dark:text-gray-900").replace(/(text-indigo-600) dark:text-gray-900([^"]+)"/g, '$1$2 dark:text-gray-900"'))
+  for (const name of ["red-500", "[#123456]", "(--admin-line)", "indigo-600/x"]) {
+    expect(await applyClassOperationFileBatch({ root, type: "price-cards", operations: operationsOf(row(saved, "color", "gray-700"), name) })).toMatchObject({ ok: false, code: "invalid-operation" })
+    expect(await source()).toBe(saved)
+  }
+  await pick(row(saved, "color", "gray-700"), "gray-900", true)
+}, 60_000)
+
 it("offers a colour that the site's CSS gets, and none of the admin", async () => {
   const css = await readFile("app/globals.css", "utf8")
   const names = (text: string) => siteColours(text).flatMap(({ name, second }) => second ? [] : [name])
@@ -128,4 +151,14 @@ it("offers a colour that the site's CSS gets, and none of the admin", async () =
   const more = css.replace("@theme inline {", "@theme inline {\n  --color-harbour: var(--harbour);") + "\n:root { --harbour: #123456; }"
   expect(names(more).filter(name => !names(css).includes(name))).toEqual(["harbour"])
   expect(siteColours(more).find(({ name }) => name === "harbour")).toEqual({ name: "harbour", value: "var(--harbour)" })
+})
+
+it("takes None on a button of the site in both modes", async () => {
+  const css = await readFile("app/globals.css", "utf8")
+  const refused = (next: string) => refusedColour([{ target: "jsx.1", tag: "Button", sourceHash: "", scope: "desktop", group: operationGroup("background-color"),
+    kind: "class.replace", expected: "bg-primary", next, postcondition: { kind: "class-token", value: next } }], "bg-primary", "bg-primary", css)
+  expect(["bg-transparent", "dark:bg-transparent", "bg-red-500"].filter(refused)).toEqual(["bg-red-500"])
+  const line = (next: string) => refusedColour([{ target: "jsx.1", tag: "div", sourceHash: "", scope: "desktop", group: operationGroup("border-style"),
+    kind: "class.replace", expected: null, next, postcondition: { kind: "class-token", value: next } }], "border-dotted", "", css)
+  expect(["border-none", "border-dotted", "border-dashed"].filter(line)).toEqual(["border-dashed"])
 })

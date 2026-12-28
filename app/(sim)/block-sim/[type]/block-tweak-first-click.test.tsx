@@ -23,7 +23,7 @@ vi.mock("@/lib/blocks/sample", async (importOriginal) => {
   }
 })
 
-import { installSimTestBridge } from "./sim-frame-test-support"
+import { openInspectorSections, installSimTestBridge } from "./sim-frame-test-support"
 import { SIM_FRAME_CONNECTED } from "./sim-frame-bridge"
 import { BlockTweakInspector, VisualTweakSaveBar } from "./block-tweak-inspector"
 import { VisualTweakProvider, useVisualTweak } from "./visual-tweak-store"
@@ -101,6 +101,7 @@ const undo = () => screen.getByRole("button", { name: "Undo" })
 
 beforeEach(() => {
   window.sessionStorage.clear()
+  openInspectorSections()
   mocks.applySpacingBatchAction.mockReset()
   mocks.applySpacingBatchAction.mockResolvedValue({
     ok: true,

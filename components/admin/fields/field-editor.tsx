@@ -804,6 +804,7 @@ function RichTextWidget({
         value={currentValue}
         onChange={onChange}
         profile={profile}
+        variant={contract.contract === "inline" && def.config.smallEditor === true ? "small" : undefined}
         contract={contract.contract === "title" ? "title" : undefined}
         titleDefaultLevel={contract.contract === "title" ? contract.headingDefaultLevel : undefined}
         label={label}

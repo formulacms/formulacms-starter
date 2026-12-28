@@ -19,6 +19,8 @@ export type RichTextContractConfig = {
   profile?: RichTextProfile
   /** `level` is the start level of a new title; a saved title keeps its own. */
   heading?: { role: HeadingRole; parent?: string; level?: HeadingLevel }
+  /** The page form shows a small editor for this short text. FormulaCMS writes it in new blocks. */
+  smallEditor?: true
 }
 
 export interface ResolvedFieldContract {

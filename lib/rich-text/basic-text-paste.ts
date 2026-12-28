@@ -6,6 +6,10 @@ import { Plugin } from "@tiptap/pm/state"
 export const RICH_TEXT_PROSE_CLASSES =
   "prose max-w-none prose-neutral prose-p:my-[var(--public-paragraph-gap)] dark:prose-invert"
 
+/** The look of a link, also in a text that is open in the Block editor. */
+export const RICH_TEXT_LINK_CLASSES =
+  "[&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_a]:transition-colors [&_a]:hover:text-brand [&_a]:focus-visible:outline [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
+
 export const BASIC_PARAGRAPH_GAP = "[&>p]:m-0 [&>p+p]:mt-[var(--public-paragraph-gap)]"
 
 /** Tidy only top-level pasted paragraphs; other nodes retain their content. */

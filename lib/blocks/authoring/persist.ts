@@ -707,6 +707,7 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
         }
       }
       config.placeholder = optString(raw.config, "placeholder")
+      if (optBoolean(raw.config, "smallEditor")) config.smallEditor = true
       resolveFieldContract(config)
       return { kind, ...optionalFlag(raw), config }
     }

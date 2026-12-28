@@ -1,6 +1,9 @@
 "use client"
 
-import { spacingScopeAtWidth, type SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import { BORDER_AXES } from "@/lib/blocks/visual-tweak/map-target"
+import { givesBorder, spacingScopeAtWidth, type SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import { borderProperties, isBorder } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { UNSEEN } from "./colour-rows"
 import { gapAxesForElement } from "./gap-layout"
 import {
   currentSimBridge,
@@ -12,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef } from "react"
 import { type TargetEntry } from "@/lib/blocks/flatten-content"
 import { roleFromClassName } from "@/lib/blocks/visual-tweak/capabilities"
 import { classAnchorVerdict } from "@/lib/blocks/visual-tweak/class-anchor"
+import { humanize } from "@/lib/humanize"
 import type { ToolbarMetrics } from "./block-tweak-toolbar-types"
 import type { TweakTargetMetadata } from "./tweak-target"
 
@@ -34,6 +38,65 @@ type TargetRect = { left: number; top: number; width: number; height: number }
  *  read from one layout pass. */
 type TargetBox = { rect: TargetRect; metrics: ToolbarMetrics }
 
+type Part = {
+  el: HTMLElement
+  target: TweakTargetMetadata
+  path: string
+  /** One place in the source: all rows of a list have the same key. */
+  key: string
+  /** The field that this part shows. */
+  content?: TargetEntry
+  /** On a link or a button round one text: the element with its words. */
+  words?: HTMLElement
+}
+
+const FIELD = "[data-tweak-path],[data-sim-field]"
+const fieldPath = (el: HTMLElement) => el.dataset.tweakPath ?? el.dataset.simField
+const visible = (el: Element) => el.getClientRects().length > 0
+
+type Fiber = { return: Fiber | null; alternate: Fiber | null; memoizedProps: Record<string, unknown> | null }
+/** The component tag in the code that put its mark on this element, one for each
+ *  time that it is drawn. Only React's own tree knows it; without it, null. */
+function drawnBy(el: HTMLElement): Fiber | null {
+  const name = Object.keys(el).find((key) => key.startsWith("__reactFiber$"))
+  let top: Fiber | null = null
+  for (let fiber = name ? (el as unknown as Record<string, Fiber>)[name] : null; fiber; fiber = fiber.return) {
+    const loc = fiber.memoizedProps?.["data-tweak-loc"]
+    if (loc === el.dataset.tweakLoc) top = fiber
+    else if (loc) break
+  }
+  return top
+}
+
+/** A background or a border of its own. */
+function hasFace(el: Element) {
+  const style = window.getComputedStyle(el)
+  return !/^(?:|transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) ||
+    !/^(?:|none)$/.test(style.backgroundImage) ||
+    ["Top", "Right", "Bottom", "Left"].some((side) => Number.parseFloat(style[`border${side}Width` as "borderTopWidth"]) > 0)
+}
+const isPainted = (el: Element) => hasFace(el) ||
+  (["borderTopLeftRadius", "borderBottomRightRadius"] as const).some((corner) => Number.parseFloat(window.getComputedStyle(el)[corner]) > 0)
+
+function wordsIn(el: Element) {
+  const words: string[] = []
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode()) if (!texts.currentNode.parentElement?.closest("style,script,svg")) words.push(texts.currentNode.nodeValue ?? "")
+  return words.join(" ").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").trim()
+}
+
+/** What is certain from the drawn element; every other box is a container. */
+function boxLabel(el: Element) {
+  const words = wordsIn(el)
+  const inside = [...el.children]
+  const { width, height } = el.getBoundingClientRect()
+  if (!words && !inside.length && Math.min(width, height) <= 1 && hasFace(el)) return { label: "Divider" }
+  if (!words && inside.length === 1 && inside[0].localName === "svg" && hasFace(el)) return { label: "Icon box" }
+  if (inside.length > 1 && inside.every((child) => child.matches("a,button") && hasFace(child))) return { label: "Button group" }
+  const first = words.split(" ").slice(0, 4).join(" ")
+  return { label: "Container", words: first.length < words.length ? `${first.replace(/[^\p{L}\p{N}]+$/u, "")}…` : first }
+}
+
 function roundedMetric(value: number): number {
   return Math.round(value * 10) / 10
 }
@@ -45,10 +108,39 @@ function elementRole(el: Element): string | null {
   return roleFromClassName(el.getAttribute("class") ?? "")
 }
 
+/** Whether a list draws a line on its cards at some screen size, on a side where the card has no width of its own at that size. */
+function dividesAt(list: Element, el: Element, sizes: SpacingScreenSizes = {}) {
+  const sides = (token: string) => /divide-x/.test(token) ? ["border-r", ...(/divide-x-reverse/.test(list.className) ? ["border-l"] as const : [])] as const
+    : ["border-b", ...(/divide-y-reverse/.test(list.className) ? ["border-t"] as const : [])] as const
+  return [...list.classList].filter((token) => /divide-[xy](?!-(?:0|reverse)\b)/.test(token)).some((token) => [0, ...Object.values(sizes)].some((width) =>
+    sides(token).some((axis) => givesBorder(token.replace("divide-", "border-"), axis, width, sizes) && ![...el.classList].some((own) => givesBorder(own, axis, width, sizes)))))
+}
+
+/** `divide-x` and `divide-y` of a list draw a line on its children: it belongs to the list, not to their border. */
+function measureBorder(el: Element, sizes?: SpacingScreenSizes) {
+  const list = /(?:^|[\s:])!?divide-[xy]/.test(el.parentElement?.getAttribute("class") ?? "") ? el.parentElement : null
+  const read = (part: Element) => {
+    const style = window.getComputedStyle(part)
+    const lines = BORDER_AXES.filter((axis) => list && Number.parseFloat(style.getPropertyValue(borderProperties[axis])) > 0 &&
+      ![...part.classList].some((token) => givesBorder(token, axis, window.innerWidth / 16, sizes)))
+    return { style, lines }
+  }
+  const { style, lines } = read(el)
+  const [top, right, bottom, left] = BORDER_AXES.map((axis) => {
+    const property = borderProperties[axis]
+    return /^(?:none|hidden)$/.test(style.getPropertyValue(property.replace("width", "style"))) || UNSEEN.test(style.getPropertyValue(property.replace("width", "color"))) || lines.includes(axis) ? "0px" : style.getPropertyValue(property)
+  })
+  // All the cards of a list share their classes, also the last one, which has no line.
+  const cards = [...(list?.children ?? [])].filter((part) => part.getAttribute("data-tweak-loc") === el.getAttribute("data-tweak-loc"))
+  const locked = cards.some((part) => read(part).lines.length > 0)
+  // A colour and None are for all screen sizes, a width is for one.
+  return { top, right, bottom, left, locked, divided: locked || cards.some((part) => part !== list!.lastElementChild && dividesAt(list!, part, sizes)) }
+}
+
 /** One layout read per measurement: the highlight rect and the inspector's box
  *  metrics both come out of the same `getBoundingClientRect()` call, so a hover,
  *  a select and a post-nudge re-measure each cost a single forced layout. */
-function measureTarget(el: Element): TargetBox {
+function measureTarget(el: Element, sizes?: SpacingScreenSizes): TargetBox {
   const r = el.getBoundingClientRect()
   const style = window.getComputedStyle(el)
   const element = el as Element & { computedStyleMap?(): { get(property: string): { toString(): string } | undefined } }
@@ -72,6 +164,7 @@ function measureTarget(el: Element): TargetBox {
         bottom: style.marginBottom,
         left: style.marginLeft,
       },
+      border: measureBorder(el, sizes),
       autoMargins: computed && ["top", "right", "bottom", "left"].filter((side) =>
         computed.get(`margin-${side}`)?.toString() === "auto"
       ),
@@ -99,6 +192,10 @@ const AXIS_STYLE_PROP: Record<string, string> = {
   mr: "marginRight",
   mb: "marginBottom",
   ml: "marginLeft",
+  "border-t": "borderTopWidth",
+  "border-r": "borderRightWidth",
+  "border-b": "borderBottomWidth",
+  "border-l": "borderLeftWidth",
   gap: "gap",
   "gap-x": "columnGap",
   "gap-y": "rowGap",
@@ -134,7 +231,7 @@ function setAxisStyle(
 ): boolean {
   const cssProp = axisCssProp(axis)
   if (!cssProp) return false
-  el.style.setProperty(cssProp, `${valueRem}${AXIS_UNIT[axis] ?? "rem"}`)
+  el.style.setProperty(cssProp, isBorder(axis) ? `${valueRem * 16}px` : `${valueRem}${AXIS_UNIT[axis] ?? "rem"}`)
   const props = appliedStyles.get(el) ?? new Set<string>()
   props.add(cssProp)
   appliedStyles.set(el, props)
@@ -184,6 +281,7 @@ export function BlockTargetLayer({
     function canonicalPath(path: string) {
       return path.replace(/\[(\d+)\]/g, ".$1")
     }
+    const genericPath = (path: string) => canonicalPath(path).replace(/\.\d+(?=\.|$)/g, "[]")
     function entryFor(path: string) {
       return latest.current.entries.find(
         (entry) => canonicalPath(entry.path) === canonicalPath(path)
@@ -198,6 +296,14 @@ export function BlockTargetLayer({
       const target = located?.dataset.tweakLoc
         ? targetFor(located.dataset.tweakLoc)
         : undefined
+      // One tag that is drawn on two elements is no part: what stands round it is.
+      if (located && target?.component) {
+        const drawn = drawnBy(located)
+        if (drawn && [...document.querySelectorAll<HTMLElement>("[data-tweak-loc]")].some((other) => {
+          const by = other !== located && other.dataset.tweakLoc === target.loc && drawnBy(other)
+          return by && (by === drawn || by === drawn.alternate)
+        })) return locElement(located.parentElement)
+      }
       return target && located?.isConnected && located.dataset.tweakSource === target.sourceHash
         ? located
         : null
@@ -243,49 +349,125 @@ export function BlockTargetLayer({
         structuralParts().some((part) => part.path === path)
     }
 
-    function resolveLoc(hit: Element | null) {
+    const isKitButton = (target: TweakTargetMetadata) => target.tag === "Button" && !target.component
+    /** The elements with the texts of `el`: one for each field. */
+    function textsIn(el: Element) {
+      return [...el.querySelectorAll<HTMLElement>(FIELD)].filter((field) => {
+        const entry = entryFor(fieldPath(field)!)
+        return entry && entry.kind !== "image" && !field.querySelector(FIELD)
+      })
+    }
+
+    function resolveLoc(hit: Element | null): Part | null {
       const el = locElement(hit)
       const loc = el?.dataset.tweakLoc
       const target = loc ? targetFor(loc) : undefined
-      if (!el || !loc || !target) return null
-      // A click beside the words of a button is still a click on its label.
-      const label = target.tag === "Button" ? el.querySelector<HTMLElement>("[data-sim-field]") : null
-      const stamped = label ?? hit?.closest<HTMLElement>(
-        "[data-tweak-path],[data-sim-field]"
-      )
-      const path = stamped?.dataset.tweakPath ?? stamped?.dataset.simField
+      if (!hit || !el || !loc || !target) return null
+      if (target.tag === "Buttons" && !target.component)
+        return { el, target, path: structuralPath(target, el)!, key: loc }
+      const field = hit.closest<HTMLElement>(FIELD)
+      // A link or a button round one text is one part with its words. Without a
+      // mark of its own it stands in a part of the site that passes on no mark.
+      const host = isKitButton(target) ? el : (field ?? el).closest<HTMLElement>("a,button")
+      const texts = host ? textsIn(host) : []
+      const marked = !!host && locElement(host) === host
+      const words = texts.length === 1 && entryFor(fieldPath(texts[0])!)!.kind !== "richText" && (marked
+        ? el === host || field === texts[0]
+        : field === texts[0] && !host!.contains(locElement(field.parentElement))) ? texts[0] : undefined
+      const stamped = words ?? field
+      const path = stamped && fieldPath(stamped)
       const entry = path ? entryFor(path) : undefined
       const content =
         entry && findElementForEntry(entry) === stamped ? entry : undefined
-      if (target.tag === "Buttons")
+      if (words && host) {
+        const own = marked ? targetFor(host.dataset.tweakLoc!)! : { ...target, editable: false, component: "part" as const }
         return {
-          el,
-          target,
-          path: structuralPath(target, el)!,
-          label: "Buttons",
-          text: "",
+          el: host, target: own, content, words,
+          path: content?.path ?? locPath(marked ? host : el, own.loc),
+          key: marked ? own.loc : `${loc} ${genericPath(path!)}`,
         }
-      if (!content?.fieldLabel) return {
-        el,
-        target,
-        path: locPath(el, loc),
-        label: locElement(el.parentElement) ? "Container" : "Block",
-        text: "",
       }
-      return {
-        el,
-        target,
-        path: content.path,
-        label: content.fieldLabel,
-        text: content.text,
+      if (!content?.fieldLabel) return { el, target, path: locPath(el, loc), key: loc }
+      return { el, target, content, path: content.path, key: el.contains(stamped!) && el !== stamped ? `${loc} ${genericPath(path!)}` : loc }
+    }
+
+    function outer() {
+      const marked = [...document.querySelectorAll<HTMLElement>("[data-tweak-loc]")].filter((el) => locElement(el) === el)
+      return marked.find(visible) ?? marked[0]
+    }
+    const above = (part: Part) => resolveLoc(part.el.parentElement)
+    /** The row of a list that holds all fields of this element: `primary.cards.2`. */
+    function rowOf(el: Element) {
+      const paths = [...(el.matches(FIELD) ? [el as HTMLElement] : []), ...el.querySelectorAll<HTMLElement>(FIELD)]
+        .map((field) => `${canonicalPath(fieldPath(field)!)}.`)
+      const rows = [...(paths[0]?.matchAll(/\.\d+(?=\.)/g) ?? [])].map((match) => paths[0].slice(0, match.index + match[0].length))
+      return rows.findLast((row) => paths.every((path) => path.startsWith(`${row}.`)))
+    }
+    /** The list whose item this element is, as a field path. */
+    function itemOf(el: HTMLElement) {
+      const row = targetFor(el.dataset.tweakLoc ?? "")?.templateWide ? rowOf(el) : undefined
+      const parent = locElement(el.parentElement)
+      const outermost = parent && (rowOf(parent) !== row || !targetFor(parent.dataset.tweakLoc!)?.templateWide)
+      return row && outermost ? row.replace(/\.\d+$/, "") : undefined
+    }
+    /** The list that this element lays out. */
+    function listOf(el: HTMLElement) {
+      const lists = new Set([...el.querySelectorAll<HTMLElement>("[data-tweak-loc]")]
+        .filter((child) => locElement(child.parentElement) === el).map(itemOf).filter((list) => list !== undefined))
+      return lists.size === 1 ? [...lists][0] : undefined
+    }
+
+    /** The name of a part, before its translation: the field goes first. */
+    function nameOf({ el, target, content, words }: Part): { label: string; field?: string; item?: boolean; words?: string } {
+      if (words) return { label: el.localName === "a" && !isKitButton(target) ? "Link" : "Button" }
+      if (content) return { label: content.fieldLabel, field: content.path }
+      const own = fieldPath(el)
+      if (target.tag === "Buttons" && !target.component) return { label: "Buttons", field: own === "items" ? undefined : own }
+      if (own) return { label: "Icon", field: own }
+      if (el === outer()) return { label: "Section" }
+      const list = listOf(el)
+      if (list) return { label: "Container", field: list }
+      const label = target.component === "part" ? { label: humanize(target.tag.replaceAll(".", " ")) }
+        : el.localName === "svg" || target.tag === "KitIcon" ? { label: "Icon" }
+        : el.localName === "a" ? { label: "Link" }
+        : el.localName === "button" ? { label: "Button" } : boxLabel(el)
+      const item = itemOf(el)
+      return item ? { ...label, field: item, item: true } : label
+    }
+
+    /** The parts that the marks in an element belong to, also a link round it. */
+    function partsIn(el: Element, marks = `[data-tweak-loc],${FIELD}`) {
+      const parts = [...el.querySelectorAll<HTMLElement>(marks)].map(resolveLoc).filter((part) => part !== null && part.el !== el)
+      return [...new Map(parts.map((part) => [part!.el, part!])).values()]
+    }
+    /** The texts and pictures in a box; a box with one of them is one line with it. */
+    const contentsOf = (el: Element) => partsIn(el, FIELD).filter((part) => (part.words || part.content) && el.contains(part.el))
+    const hasOwnWords = (el: Element) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim())
+    const isIcon = ({ el, target, content }: Part) => !content && (el.localName === "svg" || target.tag === "KitIcon" || !!fieldPath(el))
+    function isListed(part: Part) {
+      const { el, target, content, words } = part
+      if (content || words || el === outer() || el.matches("a,button") || hasOwnWords(el)) return true
+      if (target.tag === "Buttons" && !target.component) return true
+      return !isIcon(part) && (isPainted(el) || !!itemOf(el) || !!listOf(el)) && contentsOf(el).length !== 1
+    }
+    /** What a click selects: an empty place belongs to the nearest container of the list.
+     *  An element with no part in it is chosen itself: the arrow would not reach it.
+     *  It goes only up, and the one step down is the answer. */
+    function pick(hit: Element | null): Part | null {
+      let part = resolveLoc(hit)
+      while (part && !isListed(part) && !isIcon(part) && partsIn(part.el).some(({ el }) => visible(el))) {
+        const inner = isPainted(part.el) ? contentsOf(part.el) : []
+        if (inner.length === 1) return inner[0]
+        part = above(part)
       }
+      return part
     }
 
     // Font size and line height count on the element that carries the words: a
     // title, a short text, a label. A box would change other parts, and a basic
     // or full text is drawn in `.prose`, which sets its own sizes.
-    function hasOwnText(el: HTMLElement, tag: string, path: string) {
-      if (tag === "Buttons") return false
+    function hasOwnText(el: HTMLElement, { tag, component }: TweakTargetMetadata, path: string) {
+      if (component === "part" || (tag === "Buttons" && !component)) return false
       const own = canonicalPath(path)
       const holdsOthers = [...el.querySelectorAll<HTMLElement>("[data-tweak-loc],[data-tweak-path],[data-sim-field]")]
         .some(({ dataset }) => dataset.tweakLoc || canonicalPath(dataset.tweakPath ?? dataset.simField ?? "") !== own)
@@ -295,17 +477,12 @@ export function BlockTargetLayer({
       return [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
     }
 
-    function postLocTarget(
-      type: string,
-      resolved: {
-        el: HTMLElement
-        target: TweakTargetMetadata
-        path: string
-        label: string
-        text: string
-      },
-      advisory = false
-    ) {
+    function measured(el: HTMLElement) {
+      const className = el.getAttribute("class") ?? ""
+      return { ...measureTarget(el, latest.current.screenSizes), className, classAnchor: classAnchorVerdict(className), role: elementRole(el) }
+    }
+
+    function postLocTarget(type: string, resolved: Part, advisory = false) {
       if (
         !advisory &&
         (type === "target-select" || type === "target-refresh")
@@ -314,20 +491,29 @@ export function BlockTargetLayer({
         selectedEl.current = resolved.el
         latest.current.onSelectionChange?.(true)
       }
-      const className = resolved.el.getAttribute("class") ?? ""
-      const { rect, metrics } = measureTarget(resolved.el)
+      const { el, words, target } = resolved
+      // The size of a label stands on the tag of its words, when it has one.
+      const textEl = words && locElement(words) === words && target.component !== "part" ? words : el
+      const textTarget = targetFor(textEl.dataset.tweakLoc ?? "") ?? target
+      const name = nameOf(resolved)
       post({
         type,
         path: resolved.path,
-        label: resolved.label,
-        text: resolved.text,
-        rect,
-        metrics,
-        className,
-        classAnchor: classAnchorVerdict(className),
-        role: elementRole(resolved.el),
-        ownText: hasOwnText(resolved.el, resolved.target.tag, resolved.path),
-        parentLoc: resolveLoc(resolved.el.parentElement)?.path ?? null,
+        key: resolved.key,
+        label: name.label,
+        field: name.field,
+        item: name.item,
+        words: name.words,
+        section: el === outer(),
+        // A part of the site: is there something in it to select?
+        inside: target.component === "part" && partsIn(el).some((inner) => el.contains(inner.el)),
+        twins: resolved.key === target.loc
+          ? elementsForLoc(target.loc).filter((twin) => twin !== el && visible(twin)).map((twin) => measureTarget(twin).rect) : [],
+        text: resolved.content?.text ?? "",
+        ...measured(el),
+        ownText: hasOwnText(textEl, target.component === "part" ? target : textTarget, resolved.path),
+        ...(textEl === el ? {} : { textPart: { ...textTarget, ...measured(textEl) } }),
+        parentLoc: above(resolved)?.path ?? null,
         gapAxes: gapAxesForElement(resolved.el, resolved.target, targetFor),
         ...resolved.target,
         headingLevel: /^h[1-6]$/.test(resolved.el.localName)
@@ -351,32 +537,41 @@ export function BlockTargetLayer({
           ? structural[0]
           : null
       const entry = entryFor(path)
-      const el = entry ? findElementForEntry(entry) : null
-      const anchor = locElement(el)
-      const metadata = anchor?.dataset.tweakLoc
-        ? targetFor(anchor.dataset.tweakLoc)
-        : undefined
-      return entry && anchor && metadata
-        ? {
-            el: anchor,
-            target: metadata,
-            path: entry.path,
-            label: entry.fieldLabel,
-            text: entry.text,
-          }
-        : null
+      return entry ? resolveLoc(findElementForEntry(entry)) : null
     }
+    /** The parts of the block in their order, a repeated one once. */
     function reportParts() {
-      post({
-        type: "parts-available",
-        paths: [...new Set([
-          ...latest.current.entries.map((entry) => entry.path),
-          ...structuralParts().map((part) => part.path),
-        ])].filter((path) => {
-          const resolved = resolvePath(path)
-          return resolved && resolved.el.getClientRects().length > 0
-        }),
-      })
+      const parts = new Map<string, { path: string; repeated: boolean }>()
+      const listed = new Map<Element, boolean>()
+      const inList = (part: Part) => {
+        if (!listed.has(part.el)) listed.set(part.el, isListed(part))
+        return listed.get(part.el)!
+      }
+      for (const node of document.querySelectorAll(`[data-tweak-loc],${FIELD}`)) {
+        const part = resolveLoc(node)
+        if (!part || !visible(part.el)) continue
+        const known = parts.get(part.key)
+        if (known) {
+          known.repeated ||= known.path !== part.path
+          continue
+        }
+        let depth = 0
+        for (let parent = above(part); parent; parent = above(parent)) if (inList(parent)) depth += 1
+        parts.set(part.key, Object.assign(nameOf(part), {
+          key: part.key, path: part.path, depth, listed: inList(part),
+          repeated: part.target.templateWide, content: part.content?.path ?? fieldPath(part.el),
+        }))
+      }
+      post({ type: "parts-available", parts: [...parts.values()] })
+    }
+    /** Something is always selected: without another part, the whole section. */
+    function selectSection() {
+      const section = resolveLoc(outer() ?? null)
+      if (section) return postLocTarget("target-select", section)
+      selectedPath.current = null
+      selectedEl.current = null
+      latest.current.onSelectionChange?.(false)
+      post({ type: "target-clear" })
     }
     function refreshSelection() {
       if (refreshRaf) cancelAnimationFrame(refreshRaf)
@@ -390,7 +585,7 @@ export function BlockTargetLayer({
         const path = controlled
           ? bridge!.readTargetPath!()
           : selectedPath.current
-        if (!path) return
+        if (!path) return void (controlled && outer() && selectSection())
         const resolved = resolvePath(path)
         if (resolved) postLocTarget("target-refresh", resolved, controlled)
         else if (!controlled || knownPath(path))
@@ -435,7 +630,7 @@ export function BlockTargetLayer({
       raf = requestAnimationFrame(() => {
         raf = 0
         if (document.documentElement.dataset.simMode === "preview") return
-        const hit = resolveLoc(
+        const hit = pick(
           document.elementFromPoint(event.clientX, event.clientY)
         )
         if (!hit) {
@@ -487,15 +682,12 @@ export function BlockTargetLayer({
         event.stopPropagation()
       // Clicks already identify their DOM target. Keyboard/selector clicks can
       // have zero coordinates, so re-hit-testing would pick an unrelated node.
-      const hit = resolveLoc(
+      const hit = pick(
         event.target instanceof Element ? event.target : null
       )
       if (!hit) {
-        // Click away from any content leaf clears the selection.
-        selectedPath.current = null
-        selectedEl.current = null
-        latest.current.onSelectionChange?.(false)
-        post({ type: "target-clear" })
+        // A click beside the block selects its section.
+        selectSection()
         return
       }
       postLocTarget("target-select", hit)
@@ -509,10 +701,7 @@ export function BlockTargetLayer({
           event.target.closest("[data-preview-inline-editor]"))
       )
         return
-      selectedPath.current = null
-      selectedEl.current = null
-      latest.current.onSelectionChange?.(false)
-      post({ type: "target-clear" })
+      selectSection()
     }
 
     // Reverse channel from the brief panel's part index (via the parent frame):
@@ -652,12 +841,7 @@ export function BlockTargetLayer({
       if (!path) {
         if (advisory && !(isSelect && data.path === null)) return
         if (isHighlight) post({ type: "target-out" })
-        if (isSelect) {
-          selectedPath.current = null
-          selectedEl.current = null
-          latest.current.onSelectionChange?.(false)
-          post({ type: "target-clear" })
-        }
+        if (isSelect) selectSection()
         return
       }
       const resolved = resolvePath(path)

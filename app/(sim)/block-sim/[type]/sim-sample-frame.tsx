@@ -1,6 +1,6 @@
 "use client"
 
-import { RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
+import { RICH_TEXT_LINK_CLASSES, RICH_TEXT_PROSE_CLASSES } from "@/lib/rich-text/basic-text-paste"
 import {
   cloneElement,
   isValidElement,
@@ -365,8 +365,10 @@ export function SimSampleFrame({
           isEmptyRequired={(value) => retainSampleText(field, value, active.value) !== value}
           className={
             block
-              ? RICH_TEXT_PROSE_CLASSES
-              : undefined
+              ? `${RICH_TEXT_PROSE_CLASSES} ${RICH_TEXT_LINK_CLASSES}`
+              : field.contract === "inline"
+                ? RICH_TEXT_LINK_CLASSES
+                : undefined
           }
           simulator={{
             block,

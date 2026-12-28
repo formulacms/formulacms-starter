@@ -377,6 +377,9 @@ function SlashCommandMenu({
   )
 }
 
+/** The marks of the small editor. Other marks in the words stay. */
+const SMALL_MARKS: ReadonlySet<string> = new Set(["bold", "italic", "link"])
+
 export type PreviewToolbarInfo = {
   contract: FieldContract
   resolvedContract?: ResolvedFieldContract
@@ -420,8 +423,11 @@ export function Toolbar({
   locale,
   preview,
   hideParagraphStyle = false,
+  small = false,
 }: {
   hideParagraphStyle?: boolean
+  /** One row with only the buttons of the small editor. */
+  small?: boolean
   editor: Editor
   profile?: RichTextProfile
   contract?: FieldContract
@@ -443,7 +449,7 @@ export function Toolbar({
   const rules = preview ? previewToolbarRules(editor, preview) : null
   const { nodes, headingLevels } = rules ?? (contract === "title" ? contractSpec("title") : PROFILE_SPECS[profile])
   const isTitle = (preview?.contract ?? contract) === "title"
-  const marks = rules?.marks ?? (contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks)
+  const marks = small ? SMALL_MARKS : rules?.marks ?? (contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks)
   const Root = preview ? ToolbarPrimitive.Root : "div"
 
   // useEditorState subscribes to editor transactions and re-renders this
@@ -556,11 +562,16 @@ export function Toolbar({
           editor.view.focus()
         },
       } : {})}
-      onMouseDown={(e) => e.preventDefault()}
+      // A press in the bar keeps the selection of the text. React also sends the
+      // presses in a window opened from the bar here: there a field takes the focus.
+      onMouseDown={(e) => {
+        if (e.currentTarget.contains(e.target as Node)) e.preventDefault()
+      }}
       className={preview
         ? "flex w-max shrink-0 items-center gap-0.5 bg-background px-1.5 py-1 max-md:w-full max-md:max-w-full max-md:min-w-0 max-md:flex-wrap"
         : "sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b bg-background px-1.5 py-1"}
     >
+      {!small && (<>
       <ToolbarButton
         title={t("toolbar.undo")}
         disabled={historyAction.disabled}
@@ -579,6 +590,7 @@ export function Toolbar({
       >
         <Redo className="size-4" />
       </ToolbarButton>
+      </>)}
       {!hideParagraphStyle && !preview?.hideParagraphStyle && (nodes.has("paragraph") || isTitle) && (
         <Select value={state.headingLevel ? `H${state.headingLevel}` : "P"} onValueChange={(value) => {
           if (value === "P") editor.chain().setParagraph().run()
@@ -902,8 +914,8 @@ export function RichTextEditor({
   /** Set for a title field: Enter, paste, marks and the toolbar follow the title contract. */
   contract?: FieldContract
   titleDefaultLevel?: HeadingLevel
-  /** Page-owned heading typography; the editor and toolbar stay shared. */
-  variant?: "pageHeading"
+  /** Page-owned heading typography, or one line with a short toolbar; the editor and toolbar stay shared. */
+  variant?: "pageHeading" | "small"
   label?: string
   sourceValue?: string
   translate?: FieldTranslate
@@ -979,7 +991,7 @@ export function RichTextEditor({
         // style the editing surface, not the stored block content.
         class:
           "prose prose-sm prose-neutral prose-p:my-[var(--public-paragraph-gap)] dark:prose-invert max-w-none px-3 py-2 focus:outline-none [&_mark]:bg-mark-background [&_mark]:text-mark-foreground " +
-          (contract === "title" ? "min-h-11 [&_:is(h1,h2,h3,h4,h5,h6)]:[font-size:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[font-weight:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[line-height:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:my-0 " : "min-h-[8rem] ") +
+          (contract === "title" ? "min-h-11 [&_:is(h1,h2,h3,h4,h5,h6)]:[font-size:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[font-weight:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:[line-height:inherit] [&_:is(h1,h2,h3,h4,h5,h6)]:my-0 " : variant === "small" ? "min-h-11 [&_p]:my-0 " : "min-h-[8rem] ") +
           (variant === "pageHeading" ? "text-xl font-semibold [&_p]:my-0 " : "") +
           "[&_table]:w-full [&_table]:my-3 [&_table]:border-collapse [&_table]:table-fixed " +
           "[&_.tableWrapper]:overflow-x-auto " +
@@ -1000,7 +1012,7 @@ export function RichTextEditor({
 
     const activeEditor = editor
     const { nodes, headingLevels } = PROFILE_SPECS[profile]
-    const marks = contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks
+    const marks = variant === "small" ? SMALL_MARKS : contract ? contractSpec(contract).marks : PROFILE_SPECS[profile].marks
     const currentJson = JSON.stringify(activeEditor.getJSON())
     const hasContent = fieldHasContent(currentJson)
     const fieldLabel = label ?? t("richText")
@@ -1589,7 +1601,7 @@ export function RichTextEditor({
       className="rounded-md border bg-background"
       onKeyDownCapture={handleSlashKeyDown}
     >
-      <Toolbar hideParagraphStyle={variant === "pageHeading"} key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
+      <Toolbar hideParagraphStyle={!!variant} small={variant === "small"} key={editor.instanceId} editor={editor} profile={profile} contract={contract} locale={locale} />
       <EditorContent editor={editor} />
       <div className="sr-only" aria-live="polite" aria-atomic={true}>
         {slashState ? slashCommands[boundedSlashActiveIndex]?.label ?? "" : ""}

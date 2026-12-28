@@ -9,13 +9,13 @@ import type {
   ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
-import { SITE_CORNER, type ColourAxis, type CornerAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | TextAxis | ColourAxis
+import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | ColourAxis | LineAxis
 import {
   emitScopedSpacingUtility,
   operationGroup,
   findExpectedSpacingUtility,
-  isColour,
+  isLook,
   isCorner,
   isText,
   scopedSpacingSuffix,
@@ -42,6 +42,7 @@ export type PendingTweakTarget = {
   sourceClassTokens: string[]
   originalSourceClassTokens?: string[]
   conditionalClassTokens?: string[]
+  component?: "link" | "part"
   editable: boolean
   templateWide: boolean
   label: string
@@ -916,7 +917,7 @@ export function reducer(state: State, action: Action): State {
           (rows.some((row) => row.axis === SITE_CORNER) || !!values[action.scope][key]?.[SITE_CORNER]?.suffix))
         const matches = (values: AppearanceValues, value?: AppearanceValue) => value &&
           (value.suffix === suffix ||
-            (!edit.remove && !isText(axis) && !isColour(axis) && !named(values) && value.suffix !== "auto" && !value.notNumber && Math.abs(value.valueRem - edit.valueRem) < 0.0001))
+            (!edit.remove && !isText(axis) && !isLook(axis) && !named(values) && value.suffix !== "auto" && !value.notNumber && Math.abs(value.valueRem - edit.valueRem) < 0.0001))
         const value = matches(next.savedAppearance, saved) ? saved! : matches(next.initialAppearance, original) ? original! : {
           suffix,
           valueRem: edit.valueRem,
@@ -933,7 +934,8 @@ export function reducer(state: State, action: Action): State {
       const remembered = remember(next)
       let restorePreview = false
       for (const { key, axis, value } of intended) {
-        restorePreview ||= value === next.savedAppearance[action.scope][key]?.[axis] ||
+        // The canvas measures the widths again. A transparent border measures 0, so a border colour counts too.
+        restorePreview ||= (isLook(axis) && axis.includes("border")) || value === next.savedAppearance[action.scope][key]?.[axis] ||
           value === next.initialAppearance[action.scope][key]?.[axis]
         next = { ...next, appearance: put(next.appearance, action.scope, key, axis, value) }
       }

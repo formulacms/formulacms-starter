@@ -513,6 +513,28 @@ describe("title and description rich-text fields", () => {
     fireEvent.keyDown(surface, { key: "Enter" })
     expect(JSON.stringify(editor.getJSON()).split('"type":"paragraph"').length - 1).toBe(2)
   })
+
+  // Release 0.5.9 unit 2: only a field that FormulaCMS marked has the small editor.
+  it.each<[string, { profile: "inline"; smallEditor?: true }, string[], string]>([
+    ["with the mark", { profile: "inline", smallEditor: true }, ["Bold", "Italic", "Link"], "min-h-11"],
+    ["without the mark", { profile: "inline" }, ["Undo", "Redo", "Bold", "Italic", "Underline", "Strikethrough", "Highlight", "Subscript", "Superscript", "Link"], "min-h-[8rem]"],
+  ])("a short text %s has its own editor, and keeps the marks that it does not show", async (_name, config, buttons, height) => {
+    const onChange = vi.fn()
+    const words = (...marks: string[]) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Open daily", marks: marks.map(type => ({ type })) }] }] })
+    const { container } = render(
+      <ConfirmProvider>
+        <FieldsEditor fields={{ note: richText(config) }} value={{ note: JSON.stringify(words("underline")) }} onChange={onChange} basePath="primary" locale="en" />
+      </ConfirmProvider>
+    )
+    const surface = await screen.findByRole("textbox")
+    expect(surface).toHaveClass(height)
+    expect([...container.querySelectorAll("button[title]")].map(button => button.getAttribute("title")!.replace(/ \(.*/, ""))).toEqual(buttons)
+    expect(screen.queryByRole("combobox")).toEqual(config.smallEditor ? null : expect.anything())
+    const { editor } = surface as HTMLElement & { editor: import("@tiptap/core").Editor }
+    act(() => { editor.commands.selectAll() })
+    fireEvent.click(screen.getByTitle(/^Bold/))
+    expect(JSON.parse(onChange.mock.lastCall![0].note)).toEqual(words("bold", "underline"))
+  })
 })
 
 

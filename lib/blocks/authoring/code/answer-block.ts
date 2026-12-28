@@ -16,6 +16,7 @@ import type { ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
 import { readContentList } from "./content-list"
 import { checkBlockName, diagnostic, linkReason, pasteRefusals, reasonOf, sizeWarning, syntaxWarning, type Reason } from "./emit"
+import { withInlineTexts } from "./inline-texts"
 import { isReactPaste } from "./is-react-paste"
 import { notCopied, type Lost, type NotCopied } from "./not-copied"
 import { parseBlockHtml } from "./parse-html"
@@ -25,6 +26,7 @@ import { readRichText } from "./read-block"
 import { codeFaults, pasteFaults, repairFault, type RepairFault } from "./repair"
 import { reachedButtons } from "./script-reach"
 import { sampleFitsPublication, tooLargeToPublish } from "./server"
+import { withClasses } from "./tag-styles"
 import { insideBody, preparedPaste, takeOut } from "./take-out"
 import { isSyntaxError } from "./tree"
 
@@ -157,25 +159,28 @@ export async function readPaste(
   if (!identity.ok) return identity
   if (exceedsServerActionBody([paste])) return refused(sizeWarning, { key: "code.pasteLimit" })
   try {
-    const inside = insideBody(paste)
+    const styled = withClasses(paste), inside = insideBody(styled.code)
     const { code, lost, cutOnly, moved } = takeOut(inside)
     // A wrong sign inside a part that was cut does no harm. A tag without its end does: the cut may have taken too much.
     const tree = parseBlockHtml(inside)
     const warnings = tree.warnings.filter(warning => !isSyntaxError(warning) || warning.code === "missing-end-tag" || cutOnly[warning.range.start] === inside[warning.range.start])
     if (warnings.some(isSyntaxError)) return refused(syntaxWarning, { key: "code.syntax" })
-    const read = readContentList(code, reachedButtons(paste).map(start =>
+    // A script names a button by a class of the paste as it came.
+    const read = readContentList(code, reachedButtons(paste).map(styled.at).map(start =>
       moved.reduce((at, part) => start >= part.start && start < part.end ? at + part.by : at, start)))
     const nothing = !read.ok && read.refused.code === "empty" && (["form", "table"] as const).find(cut => lost.some(({ key }) => key === cut))
     const refusal = await pasteRefusal(paste, { ...tree, warnings }) ?? (nothing && (nothing === "form" ? "code.mostlyForm" : "code.onlyTable"))
     if (refusal) return refused(pasteRefusals[refusal], { key: refusal })
     if (!read.ok || isReactPaste(inside)) return cannotAdapt([`the paste: ${read.ok ? "react" : read.refused.code}`])
-    const other = react ? differences(react.list, read.list) : []
+    // The reader of React saw each `style`, so it is asked about the HTML as it was written.
+    const asWritten = takeOut(insideBody(paste)).code, plain = react && readContentList(asWritten)
+    const other = !react ? [] : plain?.ok ? differences(react.list, plain.list) : ["everything"]
     if (other.length) return cannotAdapt([`the HTML that was written from the React paste differs in: ${other.join(", ")}`])
     const { type } = identity
     if ((await readManifest(root)).some(entry => entry.type === type)) return thrown(`Block "${type}" is already registered.`)
     // The check of the finished block says the same, but only after a paid answer.
     assertBlockWritesReady(root)
-    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...await undrawnNames(paste, code)], list: read.list }
+    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...(await undrawnNames(paste, asWritten)).map(one => ({ ...one, at: styled.at(one.at) }))], list: read.list }
   } catch (error) {
     return thrown(error)
   }
@@ -184,7 +189,7 @@ export async function readPaste(
 /** Makes the block of an AI answer for a paste. `faults`: everything that AI can repair, all at once; the differences from
  * the paste are those of the answer as AI gave it. A block can be made and still have such differences. A refusal without
  * faults is final. `notCopied`: what the block could not take over. */
-export async function aiBlockFrom(paste: string, name: string, answer: AiAnswer, root = process.cwd(), react?: FromReact): Promise<
+export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, root = process.cwd(), react?: FromReact): Promise<
   ({ ok: true; faults: RepairFault[]; notCopied: NotCopied } & AiBlock) | Refused & { faults: RepairFault[] }
 > {
   const final = (block: Refused) => ({ ...block, faults: [] })
@@ -194,6 +199,7 @@ export async function aiBlockFrom(paste: string, name: string, answer: AiAnswer,
   const unsaved = (block: Refused) => block.reason.split("\n").map(sentence =>
     repairFault(["answer", "the json block", "a definition that can be saved", sentence], sentence))
   try {
+    const answer = withInlineTexts(given)
     const answered = readAnswer(answer, { type, label, description: label, icon: "Layers", group: "misc" })
     const fields = answered.spec?.primary.fields ?? answer.fields
     // The product writes this itself too: before the comparison, which then finds the classes at their place.
@@ -239,7 +245,7 @@ export async function aiBlockFrom(paste: string, name: string, answer: AiAnswer,
 /** Makes the block of an AI answer for a description or an image. Nothing is compared, so every link needs its name.
  * A refusal has every reason that can be known, for the repair. */
 export async function aiBlockWithoutPaste(
-  name: string, answer: AiAnswer, image?: ReferenceImage, root = process.cwd(),
+  name: string, given: AiAnswer, image?: ReferenceImage, root = process.cwd(),
 ): Promise<({ ok: true } & AiBlock) | Refused> {
   const reasons = (block: Refused, more: string[] = []): Refused => {
     const details = [...new Set([...block.details.flatMap(detail => detail.split("\n")), ...more])]
@@ -247,6 +253,7 @@ export async function aiBlockWithoutPaste(
     return block.reason === fromCodeCannotAdapt ? refused(details.join("\n"), diagnostic(details.join("\n")), details) : { ...block, details }
   }
   try {
+    const answer = withInlineTexts(given)
     if (image) await admitReferenceImage(image)
     const named = (typeof answer.label === "string" && answer.label.trim()) || name.trim()
     if (!named) return thrown("Invalid BlockSpec: label must be a non-empty string")

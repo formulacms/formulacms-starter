@@ -17,6 +17,7 @@ import { emptyScopedEdits, initialTweakState, reducer, scopedEditCount, type Axi
 import type { TargetInfo } from "./block-preview"
 import type { BlockPreviewView } from "./block-preview-frame"
 import { emitScopedSpacingUtility } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { openInspectorSections } from "./sim-frame-test-support"
 import type { PendingTweakTarget } from "./visual-tweak-reducer"
 
 // The canvas frame for the reload tests: the sim bridge answers for one loc.
@@ -104,6 +105,7 @@ const count = () => screen.getByLabelText("Pending count")
 
 beforeEach(() => {
   window.sessionStorage.clear()
+  openInspectorSections()
   mocks.applySpacingBatchAction.mockReset()
   mocks.applySpacingBatchAction.mockResolvedValue({
     ok: true, applied: 1, skipped: 0, results: [], files: [], version: 1, checkpointId: "checkpoint-1", diffs: [],

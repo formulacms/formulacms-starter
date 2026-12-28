@@ -84,7 +84,7 @@ import {
   emitScopedSpacingUtility,
   operationGroup,
   cornerProperties,
-  isColour,
+  isLook,
   isCorner,
   findExpectedSpacingUtility,
 } from "@/lib/blocks/visual-tweak/spacing-operation"
@@ -136,7 +136,7 @@ function isSavedCheckpoint(value: unknown): value is SavedCheckpoint {
         Object.values(receipt.sampleDefaults).every((sample) => sample !== null && typeof sample === "object" && !Array.isArray(sample) && Object.values(sample).every((value) => typeof value === "string"))))
 }
 
-type RecoveryOpening = { path: string; entry?: string; checked: Set<string>; prompted: boolean }
+type RecoveryOpening = { path: string; entry?: string; checked: Set<string>; prompted: boolean; sample?: { type: string; locale: string } }
 type RecoveryWindow = Window & {
   __formulacmsBlockOpening?: RecoveryOpening
   navigation?: { currentEntry?: { key: string } }
@@ -157,12 +157,17 @@ function batchStorageKey(type: string): string {
   return `nextcms:vt-batch:${type}`
 }
 
-function hasStoredSampleDraft(storage: Storage, type: string, fields: SampleField[]): boolean {
-  return sampleStorageKeys(storage, type).some((key) => {
+/** The stored example text of one language, for each preset, also a retired one. */
+function sampleDraftKeys(storage: Storage, type: string, locale: string): string[] {
+  return sampleStorageKeys(storage, type).filter((key) => key.split(":")[5] === encodeURIComponent(locale))
+}
+
+function hasStoredSampleDraft(storage: Storage, type: string, fields: SampleField[], locale: string): boolean {
+  return sampleDraftKeys(storage, type, locale).some((key) => {
     const parts = key.split(":")
     if (parts.length !== 7) return false
     try {
-      const defaults: Record<string, SampleValues> = buildSamplePresets(type, fields, decodeURIComponent(parts[5]!))
+      const defaults: Record<string, SampleValues> = buildSamplePresets(type, fields, locale)
       const preset = decodeURIComponent(parts[6]!)
       if (!Object.hasOwn(defaults, preset)) return false
       const baseline = defaults[preset]!
@@ -174,6 +179,24 @@ function hasStoredSampleDraft(storage: Storage, type: string, fields: SampleFiel
       return false
     }
   })
+}
+
+/** The one example text of this opening: French on a French site, else English,
+ *  the two that the canvas draws and Save writes. Unsaved words that stand only
+ *  in the other language are shown first, so that Keep and Discard have a subject. */
+export function openingSampleLocale(type: string, defaultLocale: string): string {
+  const opening = recoveryOpening()
+  // A link to another block renders before the address changes, so name the block too.
+  if (opening.sample?.type === type) return opening.sample.locale
+  const [main, other] = /^fr\b/i.test(defaultLocale) ? ["fr", "en"] : ["en", "fr"]
+  let locale = main
+  try {
+    const drafted = (language: string) => hasStoredSampleDraft(window.localStorage, type,
+      sampleFields(createSampleBlock(type as Parameters<typeof createSampleBlock>[0], { locale: language })), language)
+    if (!drafted(main) && drafted(other)) locale = other
+  } catch { /* Without browser storage there is no draft to show. */ }
+  opening.sample = { type, locale }
+  return locale
 }
 
 /** Flatten the keyed batch to the wire shape the reconcile channel forwards into
@@ -197,7 +220,7 @@ function flattenEdits(edits: ScopedEdits): {
     expected?: string
   }[] = []
   for (const { scope, axis, edit } of spacingEdits(edits)) {
-    if (!edit.disabledReason && !isColour(axis) && (!(isCorner(axis) || axis === SITE_CORNER) || edit.remove)) out.push({
+    if (!edit.disabledReason && !isLook(axis) && (!(isCorner(axis) || axis === SITE_CORNER) || edit.remove)) out.push({
       loc: edit.target.loc,
       axis,
       valueRem: edit.valueRem,
@@ -565,9 +588,8 @@ export function VisualTweakProvider({
     let storedDraft = false
     try {
       const storage = window.localStorage
-      // The opening belongs to the block, not the language currently shown.
-      // Stored keys also cover languages no longer in the site's settings.
-      storedDraft = hasStoredSampleDraft(storage, type, fields)
+      // Only words that this opening shows: Keep and Discard act on nothing else.
+      storedDraft = hasStoredSampleDraft(storage, type, fields, locale)
       stored = Object.fromEntries(
         SAMPLE_PRESETS.map((preset) => {
           const key = sampleStorageKey(type, presentation, locale, preset.key)
@@ -1141,7 +1163,7 @@ export function VisualTweakProvider({
     if (!flushSample() || state.saving) return false
     try {
       const storage = window.localStorage
-      for (const key of sampleStorageKeys(storage, type)) storage.removeItem(key)
+      for (const key of sampleDraftKeys(storage, type, locale)) storage.removeItem(key)
     } catch { /* Optional browser storage can be unavailable. */ }
     // Discard is undoable; retain field provenance for any restored history.
     dispatch({ kind: "clearEdits" })

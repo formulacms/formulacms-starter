@@ -196,7 +196,7 @@ describe("case 4: every creation entry point refuses, registered and update path
     const registered = { ...descriptor, primary: specToPrimitive(sales.spec.primary), coverage: sales.spec.coverage }
     expect(validateRendererBindings(rendererSource, "sales-links", registered, false)).toEqual([])
     expect(validateRendererBindings(rendererSource, "sales-links", registered, true)).toEqual([
-      "field coverage sales-links: primary.link1 needs content unless its label and destination share one canonical link or button",
+      expect.stringContaining("field coverage sales-links: primary.link1 needs content unless its label and destination share one canonical link or button"),
     ])
   })
 })
@@ -213,7 +213,101 @@ describe("case 1: a paired link the Block creator cannot prove", () => {
     const { rendererSource } = scaffoldBlock(spec)
     const descriptor = { primary: specToPrimitive(spec.primary), coverage: spec.coverage }
     const message = "field coverage row-links: primary.rows[].link needs content unless its label and destination share one canonical link or button"
-    expect(validateRendererBindings(rendererSource, spec.type, descriptor, true)).toContain(message)
-    expect(validateRendererBindings(rendererSource, spec.type, descriptor, false)).not.toContain(message)
+    expect(validateRendererBindings(rendererSource, spec.type, descriptor, true).join("\n")).toContain(message)
+    expect(validateRendererBindings(rendererSource, spec.type, descriptor, false).join("\n")).not.toContain(message)
+  })
+})
+
+// B1229: `<Button asChild>` gives its look to its only child and draws no tag of its own, so the link in it is as
+// proven as a link that stands directly in the section or in a row.
+describe("B1229: a link in a button of the site", () => {
+  const part = 'import { Button } from "@/site/parts/ui/button"\nimport { Badge } from "@/site/parts/ui/badge"\nimport Link from "next/link"\n'
+  const places = {
+    "the section": { html: "<section><div><a>Contact sales</a></div></section>", path: "primary.link1" },
+    "a list row": { html: "<section><ul><li><a>Call</a></li><li><a>Write</a></li></ul></section>", path: "primary.list1[].link1" },
+  }
+  const message = (path: string) => `${path} needs content unless its label and destination share one canonical link or button`
+  const check = (place: keyof typeof places, change: (link: string) => string, { factory = true, address = false, imports = part, target = "site/blocks/sales-links/renderer.tsx" } = {}) => {
+    const { spec, rendererBody } = emitBlock(parseBlockHtml(places[place].html), identity)
+    const changed = rendererBody.replace(/<a[\s\S]*<\/a>/, change)
+    expect(changed).not.toBe(rendererBody)
+    const preview = JSON.parse(JSON.stringify(spec.preview), (_, value) =>
+      address && value?.type === "none" ? { type: "external", url: "https://example.org" } : value)
+    expect(JSON.stringify(preview).includes('"none"')).toBe(!address)
+    const descriptor = { primary: specToPrimitive(spec.primary), coverage: spec.coverage, preview }
+    const { rendererSource } = scaffoldBlock(spec, { customRendererBody: changed })
+    return validateRendererBindings(`${imports}${rendererSource}`, spec.type, descriptor, factory, target)
+  }
+  const each = Object.keys(places) as (keyof typeof places)[]
+
+  it.each(each)("is proven in %s, with and without an address in the example, for a copy and for verify-block", place => {
+    for (const factory of [true, false])
+      for (const address of [true, false]) {
+        expect.soft(check(place, link => `<Button asChild size="lg">${link}</Button>`, { factory, address })).toEqual([])
+        expect.soft(check(place, link => `<Button size={"lg"} variant="outline" className="mt-4" asChild>\n  ${link}\n</Button>`, { factory, address })).toEqual([])
+      }
+  })
+
+  it("the message says what to do; an address in the example helps a block of the site, not a new block", () => {
+    const loose = (link: string) => `<Button size="lg">${link}</Button>`
+    const advice = "Put the label and the address in one <a>, directly in the section"
+    const start = `field coverage sales-links: ${message("primary.link1")}. ${advice} or in the button of the site (site/parts/ui/button) with asChild`
+    expect(check("the section", loose, { factory: false })).toEqual([`${start}, or give the example link an address.`])
+    expect(check("the section", loose, { factory: false, address: true })).toEqual([])
+    expect(check("the section", loose, { address: true })).toContain(`${start}.`)
+    expect(check("a list row", loose).join("\n")).toContain("directly in the list row or in the button of the site")
+    // Outside a site there is no button of the site.
+    expect(check("the section", loose, { target: "components/blocks/sales-links.tsx" })).toContain(`field coverage sales-links: ${message("primary.link1")}. ${advice}.`)
+  })
+
+  it.each([
+    ["a part without asChild", (link: string) => `<Button size="lg">${link}</Button>`],
+    ["asChild with a value", (link: string) => `<Button asChild={false}>${link}</Button>`],
+    ["a second child", (link: string) => `<Button asChild>${link}<span>New</span></Button>`],
+    ["a word beside the link", (link: string) => `<Button asChild>Go ${link}</Button>`],
+    // React keeps a space on the same line as a second child, and Slot then stops the page.
+    ["a space on the line of the link", (link: string) => `<Button asChild> ${link}</Button>`],
+    ["a computed attribute", (link: string) => `<Button asChild size={ctx.locale === "fr" ? "sm" : "lg"}>${link}</Button>`],
+    ["a spread", (link: string) => `<Button asChild {...{ size: "lg" }}>${link}</Button>`],
+    // The button hands every other property on to the link: nobody could click or reach this one.
+    ["inert", (link: string) => `<Button asChild inert>${link}</Button>`],
+    ["aria-hidden", (link: string) => `<Button asChild aria-hidden="true">${link}</Button>`],
+    ["a fixed tabIndex", (link: string) => `<Button asChild tabIndex={-1}>${link}</Button>`],
+    ["a part round the part", (link: string) => `<Badge asChild><Button asChild>${link}</Button></Badge>`],
+    ["a button inside a link", (link: string) => `<Link href="/"><Button asChild>${link}</Button></Link>`],
+    ["a button between the link and its label", (link: string) => link.replace(/<Text[\s\S]*\/>/, "<Button asChild>$&</Button>")],
+  ])("stays refused with %s", (_, change) => {
+    for (const place of each) expect.soft(check(place, change).join("\n"), place).toContain(message(places[place].path))
+  })
+
+  // Any other component may take asChild and ignore it. Then the page shows a button that has lost its address.
+  it.each([
+    ["the button of a package", 'import { Button } from "some-ui"\n'],
+    // Without "@/" this is the name of a package, not a path of the site.
+    ["a package with the path of the button", 'import { Button } from "site/parts/ui/button"\n'],
+    ["a package with the path of the list of parts", 'import { Button } from "lib/site/parts.generated"\n'],
+    ["another part of the site under the same name", 'import { Button } from "@/site/parts/cards"\n'],
+    ["another export of the button part", 'import { buttonVariants as Button } from "@/site/parts/ui/button"\n'],
+  ])("stays refused with %s", (_, imports) => {
+    for (const place of each) expect.soft(check(place, link => `<Button asChild>${link}</Button>`, { imports }).join("\n"), place).toContain(message(places[place].path))
+  })
+
+  it.each([
+    ["another name", 'import { Button as Cta } from "@/site/parts/ui/button"\n', "Cta"],
+    ["a relative path", 'import { Button } from "../../parts/ui/button"\n', "Button"],
+    ["the list of parts that FormulaCMS makes", 'import { Button } from "@/lib/site/parts.generated"\n', "Button"],
+  ])("is proven when the button of the site comes in with %s", (_, imports, name) => {
+    for (const place of each) expect.soft(check(place, link => `<${name} asChild>${link}</${name}>`, { imports }), place).toEqual([])
+  })
+
+  it("stays refused with a component that the site may not import, and outside a site", () => {
+    const own = (link: string) => `<Button asChild>${link}</Button>`
+    for (const place of each) {
+      for (const options of [{ imports: part.replace("site/parts", "components") }, { target: "components/blocks/sales-links.tsx" }]) {
+        const failures = check(place, own, options).join("\n")
+        expect.soft(failures).toContain("unsupported renderer output component <Button>")
+        expect.soft(failures).toContain(message(places[place].path))
+      }
+    }
   })
 })

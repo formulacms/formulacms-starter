@@ -104,6 +104,8 @@ export type SiteColour = {
   value: string
   /** Known, not offered: a second name for the variable of an earlier one, or a colour of the shadcn side bar, which is not for a block. */
   second?: true
+  /** A colour of the block itself: a pick of it changes one mode only. */
+  own?: true
 }
 
 /** The colours of the site: every `--color-X` of its CSS with the value that its class uses.

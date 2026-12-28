@@ -34,6 +34,8 @@ export type TweakLocationEntry = {
   line: number
   column: number
   tag: string
+  /** Only on a component tag: `next/link`, or a part that has the styles of the site. */
+  component?: "link" | "part"
   start: number
   end: number
   insertAttributeAt: number

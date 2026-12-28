@@ -9,6 +9,7 @@ import {
   Superscript,
   Ellipsis,
   CornerDownLeft,
+  Link,
   List,
   ListOrdered,
 } from "lucide-react"
@@ -36,6 +37,7 @@ import { SimInspectorSection } from "./sim-inspector-section"
 const primary = [
   { command: "italic", label: "Emphasis", icon: null },
   { command: "bold", label: "Strong", icon: Bold },
+  { command: "link", label: "Link", icon: Link },
 ] as const
 const more = [
   { command: "strike", label: "Strikethrough", icon: Strikethrough },
@@ -62,7 +64,7 @@ export function SimTextFormatting() {
     )
     if (changed) formatSample(changed.command)
   }
-  const markLabels: Record<string, string> = { Emphasis: "Emphase", Strong: "Gras", Strikethrough: "Barré", Underline: "Souligné", Highlight: "Surligné", Subscript: "Indice", Superscript: "Exposant" }
+  const markLabels: Record<string, string> = { Emphasis: "Emphase", Strong: "Gras", Link: "Lien", Strikethrough: "Barré", Underline: "Souligné", Highlight: "Surligné", Subscript: "Indice", Superscript: "Exposant" }
   const preventFocus = (event: React.MouseEvent) => event.preventDefault()
   return (
     <div data-preview-inline-toolbar="" className="flex flex-col gap-2" onMouseDownCapture={preventFocus}>
@@ -75,10 +77,11 @@ export function SimTextFormatting() {
             value={activeText.marks}
             onValueChange={(value) => marks(value, primary)}
           >
-            {primary.map(({ command, label, icon: Icon }) => (
+            {primary.filter(({ command }) => command !== "link" || contractSpec(contract).marks.has(command)).map(({ command, label, icon: Icon }) => (
               <ToggleGroupItem
                 key={command}
                 value={command}
+                disabled={command === "link" && activeText.empty && !activeText.marks.includes(command)}
                 aria-label={fr ? markLabels[label] : label}
                 title={fr ? markLabels[label] : label}
                 className={SIM_ACCENT.pressedTool}

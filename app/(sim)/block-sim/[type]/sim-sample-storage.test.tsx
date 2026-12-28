@@ -14,7 +14,7 @@ import { beforeEach, afterEach, expect, test, vi } from "vitest"
 import { sampleFields, sampleStorageKey } from "./sim-sample-state"
 import { buildSamplePresets } from "./sim-sample-presets"
 import * as samplePresets from "./sim-sample-presets"
-import { installSimTestBridge } from "./sim-frame-test-support"
+import { openInspectorSections, installSimTestBridge } from "./sim-frame-test-support"
 import {
   SIM_FRAME_CONNECTED,
   type SimFrameCallbacks,
@@ -49,6 +49,7 @@ function Values() {
   )
 }
 beforeEach(() => {
+  openInspectorSections()
   window.history.replaceState(null, "", `/admin/blocks/test-${crypto.randomUUID()}`)
 })
 afterEach(() => {
@@ -922,9 +923,10 @@ test.each(["en", "fr"])("repair2 %s: Undo from the other language rebases the pe
   window.history.replaceState(null, "", `/admin/blocks/legacy-undo-${crypto.randomUUID()}`)
   window.localStorage.setItem(key, JSON.stringify({ "primary.eyebrow": "Unknown draft", __sourceHash: "legacy" }))
   window.sessionStorage.setItem("block-save-checkpoint:screen-banner", JSON.stringify([{ id: "legacy-undo", diffs: [], sampleScope: JSON.stringify([bannerType, "default", locale]), sampleDefaults: { default: { "primary.eyebrow": original } } }]))
-  const legacy = render(tree(locale === "en" ? "fr" : "en"))
+  const legacy = render(tree(locale))
   act(() => window.dispatchEvent(new CustomEvent(SIM_FRAME_CONNECTED, { detail: bridge })))
   fireEvent.click(await screen.findByRole("button", { name: "Keep" }))
+  legacy.rerender(tree(locale === "en" ? "fr" : "en")); await act(async () => {})
   await act(async () => { await current.undoSaved() })
   expect(JSON.parse(window.localStorage.getItem(key)!).__expected?.["primary.eyebrow"]).toBeUndefined()
   legacy.rerender(tree(locale)); await act(async () => {})

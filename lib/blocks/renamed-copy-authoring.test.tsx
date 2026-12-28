@@ -187,7 +187,7 @@ describe("an owner's renamed copy of a shipped block", () => {
       "./fields": fields,
     }) as { fixtureOfferDef: RenamedCopyDef }
     expect(validateRendererBindings(generated.rendererSource, FIXTURE_OFFER_TYPE, fixtureOfferDef, true)).toEqual([
-      "field coverage fixture-offer: primary.link needs content unless its label and destination share one canonical link or button",
+      expect.stringContaining("field coverage fixture-offer: primary.link needs content unless its label and destination share one canonical link or button"),
     ])
   })
 
@@ -212,7 +212,7 @@ describe("an owner's renamed copy of a shipped block", () => {
     expect(
       validateRendererBindings(generated.rendererSource, "hero-copy", heroCopyDef, true)
     ).toEqual([
-      "field coverage hero-copy: primary.eyebrowLink needs content unless its label and destination share one canonical link or button",
+      expect.stringContaining("field coverage hero-copy: primary.eyebrowLink needs content unless its label and destination share one canonical link or button"),
     ])
     const { HeroCopy } = evaluate(generated.rendererSource, {
       "react/jsx-runtime": jsxRuntime,

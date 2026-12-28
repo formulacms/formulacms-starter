@@ -1,5 +1,5 @@
 import type { TypographyProperty } from "@/lib/blocks/visual-tweak/typography"
-import type { TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import type { BorderAxis, TextAxis } from "@/lib/blocks/visual-tweak/map-target"
 /**
  * Frozen prop contract for the contextual visual tweak inspector (ADR-0030).
  * It is a right-docked panel (not a floating overlay): controls sit off the
@@ -43,7 +43,7 @@ export type ToolbarSpacingAxis =
   | "gap-y"
 
 /** The axes the canvas previews itself; the host previews the corners. */
-export type PreviewAxis = ToolbarSpacingAxis | TextAxis
+export type PreviewAxis = ToolbarSpacingAxis | BorderAxis | TextAxis
 
 /** Typography properties the inspector exposes; each moves the element's role
  *  token site-wide. */
@@ -70,6 +70,8 @@ export interface ToolbarMetrics {
   size: { width: number; height: number }
   padding: { top: string; right: string; bottom: string; left: string }
   margin: { top: string; right: string; bottom: string; left: string }
+  /** Without the lines that a list draws between its children. `locked`: such a line would change with a width. */
+  border?: { top: string; right: string; bottom: string; left: string; locked: boolean; divided?: boolean }
   autoMargins?: string[]
   gap: string
   columnGap?: string
@@ -84,10 +86,18 @@ export interface ToolbarMetrics {
  *  the toolbar (which displays it) and the tweak hook (which snaps it onto the
  *  token scale) so the axis→metric mapping has one definition. */
 export function metricForAxis(
-  axis: ToolbarSpacingAxis,
+  axis: ToolbarSpacingAxis | BorderAxis,
   metrics: ToolbarMetrics
 ): string {
   switch (axis) {
+    case "border-t":
+      return metrics.border?.top ?? ""
+    case "border-r":
+      return metrics.border?.right ?? ""
+    case "border-b":
+      return metrics.border?.bottom ?? ""
+    case "border-l":
+      return metrics.border?.left ?? ""
     case "pt":
       return metrics.padding.top
     case "pr":

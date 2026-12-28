@@ -22,6 +22,7 @@ function preferences(value: string | null): Record<string, boolean> {
 export function SimInspectorSection({
   name,
   label,
+  defaultOpen = false,
   headerExtras,
   children,
   className,
@@ -29,23 +30,25 @@ export function SimInspectorSection({
 }: {
   name: string
   label: string
+  /** Until a person opens or closes it. */
+  defaultOpen?: boolean
   headerExtras?: ReactNode
   children: ReactNode
   className?: string
   contentClassName?: string
 }) {
-  const [open, setOpen] = useReducer((_: boolean, next: boolean) => next, true)
+  const [open, setOpen] = useReducer((_: boolean, next: boolean) => next, defaultOpen)
 
   useEffect(() => {
-    let remembered = true
+    let remembered = defaultOpen
     try {
       remembered =
-        preferences(window.localStorage.getItem(STORAGE_KEY))[name] ?? true
+        preferences(window.localStorage.getItem(STORAGE_KEY))[name] ?? defaultOpen
     } catch {
-      // Browser preferences are optional; every section starts open.
+      // Browser preferences are optional.
     }
     setOpen(remembered)
-  }, [name])
+  }, [name, defaultOpen])
 
   function changeOpen(next: boolean) {
     setOpen(next)
