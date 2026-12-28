@@ -1,0 +1,4 @@
+/* The CSS of every page that shows the look of the site: the public pages, the 404 page and the previews.
+ * The admin, setup and sign-in load globals.css alone, so no rule of site/styles reaches them. */
+@import "./globals.css";
+@import "./site-styles.generated.css";

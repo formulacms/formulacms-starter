@@ -1,7 +1,8 @@
 "use client"
 
 import { useActionState, useEffect, useId, useRef, useState, type ReactNode, type FormEvent } from "react"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { buttonVariants, Card, CardContent, CardHeader } from "@/lib/site/parts.generated"
+import { cn } from "@/lib/utils"
 import { submitContactAction, type ContactFormState } from "@/app/(public)/[locale]/_actions/contact"
 import { CONTACT_FIELDS, CONTACT_LIMITS, contactPayloadSchema, contactRefusalText, contactFieldErrorText, contactErrorCountText,
   type ContactFieldKey, type ContactFormCopy } from "./contact"
@@ -155,7 +156,7 @@ export function ContactFormClient({ locale, copy, slots, thankYouMessage, headin
               </div>
             })}
           </div>
-          <button type={preview ? "button" : "submit"} className="mt-stack inline-flex h-9 w-full items-center justify-center rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground shadow-xs outline-none hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50" disabled={pending} aria-busy={pending}>
+          <button type={preview ? "button" : "submit"} className={cn(buttonVariants(), "mt-stack w-full border-0 shadow-xs transition-none select-auto whitespace-normal focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-0 disabled:pointer-events-auto")} disabled={pending} aria-busy={pending}>
             {pending ? show("submittingLabel") : show("submitLabel")}
           </button>
         </form>

@@ -1,4 +1,5 @@
 import { blockProfile } from "@/test-utils/block-profile"
+import { blockPaths } from "@/lib/site/paths"
 import { beforeAll, describe, expect, test, vi } from "vitest"
 import { blockAuthoringContractState } from "./authoringState"
 import * as authoringState from "./authoringState"
@@ -455,10 +456,10 @@ describe("owned source presentation catalog", () => {
   })
 })
 
-// The source-path map changes no mother's catalog bytes or revision recipe.
-test("mother catalog retains the base renderer paths and revision", async () => {
+// The source-path map changes no catalog bytes or revision recipe: it gives the path that the tools use.
+test("the catalog keeps the renderer path of each block and its revision", async () => {
   const current = await readBlockPresentationCatalog()
-  const baseShape = { ...current, entries: current.entries.map((entry) => ({ ...entry, rendererSource: `components/blocks/${entry.type}.tsx` })) }
+  const baseShape = { ...current, entries: current.entries.map((entry) => ({ ...entry, rendererSource: blockPaths(entry.type).renderer })) }
   expect(current.entries.map((entry) => entry.rendererSource)).toEqual(baseShape.entries.map((entry) => entry.rendererSource))
   expect(await blockPresentationCatalogRevision(baseShape)).toBe(current.revision)
 })

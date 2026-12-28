@@ -14,6 +14,7 @@ import {
   type ThumbnailVariant,
 } from "@/lib/blocks/thumbnails"
 import { isComparisonSnapshotStale } from "./snapshot-freshness"
+import { siteLookFiles } from "@/lib/site/generated-outputs"
 import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
 import { spacingPreviewWidths } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import type { DuplicateResult } from "@/lib/blocks/authoring/duplicate"
@@ -84,6 +85,7 @@ async function getCapturedSnapshots(type: string): Promise<{
   const sourceFiles = [
     join(/* turbopackIgnore: true */ process.cwd(), blockPaths(type).renderer),
     join(process.cwd(), "app", "globals.css"),
+    ...siteLookFiles(process.cwd()),
   ]
   const [
     currentDesktop,

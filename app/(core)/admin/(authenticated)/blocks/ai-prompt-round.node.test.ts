@@ -3,12 +3,13 @@
 import { randomUUID } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { getFunctionName } from "convex/server"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { heldBlock } from "@/app/(sim)/block-sim/from-code/held"
 import { BLOCK_INPUT_CAPS } from "@/lib/blocks/authoring/contracts"
 import { readManifest } from "@/lib/blocks/authoring/registration"
+import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { anchor, bound, listOf, none, pair, rows, words } from "@/test-utils/link-blocks"
 import { runPasteRound, type PasteRound } from "./ai-paste-round"
 import { runPromptRound } from "./ai-prompt-round"
@@ -31,7 +32,7 @@ vi.mock("./gate", () => ({ runBlockGate: vi.fn() }))
 const repository = process.cwd()
 const free = { complete: true, archived: false, hasHistory: false, usageCount: 0 }
 let root: string
-beforeEach(() => {
+beforeEach(async () => {
   mocks.run.mockReset()
   mocks.prepare.mockReset().mockResolvedValue(mocks.run)
   mocks.owner.mockReset().mockResolvedValue({ authId: "owner" })
@@ -41,12 +42,9 @@ beforeEach(() => {
   mkdirSync(join(root, ".formulacms"))
   writeFileSync(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "mother" }))
   symlinkSync(join(repository, "node_modules"), join(root, "node_modules"), "dir")
-  for (const path of ["package.json", "tsconfig.json", "app/globals.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
+  await copyLibraryPaths(root, ["package.json", "tsconfig.json", "app/globals.css", "app/site.css", "app/site-styles.generated.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "lib/blocks/blocks.manifest.json",
-    "components/blocks/block-registry.tsx"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    cpSync(path, join(root, path), { recursive: true })
-  }
+    "components/blocks/block-registry.tsx"])
   process.chdir(root)
 })
 afterEach(() => {

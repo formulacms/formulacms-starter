@@ -1,4 +1,4 @@
-import { blockPaths, assertSiteBlockWritable } from "../../site/paths"
+import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable } from "../../site/paths"
 import type { SpacingScreenSizes } from "./responsive-spacing"
 import {
   lstat,
@@ -215,6 +215,7 @@ export async function applyClassOperationFileBatch(
       root,
       { block: type, source: "block-lab:save" },
       async () => {
+        assertBlockNotArchived(type, root)
         let file: string
         try {
           file = rendererFile(type, root)
@@ -410,6 +411,7 @@ export async function undoClassOperationCheckpoint(
       root,
       { block: type, source: "block-lab:undo" },
       async () => {
+        assertBlockNotArchived(type, root)
         let file: string
         let checkpoint: string
         try {

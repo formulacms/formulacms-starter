@@ -3457,7 +3457,7 @@ describe("B178 preview keyboard entry", () => {
       expect(fieldHost()).toHaveAttribute("data-preview-keyboard-focus")
       expect(previewScrollIntoView).toHaveBeenCalledWith({ block: "nearest" })
       expect(previewScrollIntoView.mock.contexts).toContain(fieldHost())
-      expect(entry.parentElement?.parentElement?.className).toContain("[&_[data-preview-keyboard-focus]]:outline-ring")
+      expect(entry.parentElement?.parentElement?.className).toContain("[&_[data-preview-keyboard-focus]]:outline-(--editor-ring)")
       fireEvent.keyDown(entry, { key: "x" })
       expect(entry).toBeEmptyDOMElement()
       expect(view.queryByRole("textbox")).toBeNull()
@@ -3832,8 +3832,9 @@ describe("no selection ring or block label while a Rich text body is written (A2
     const overlay = block.querySelector(":scope > div[aria-hidden='true']")!
     const chip = block.querySelector("[data-preview-block-control]")!
     return {
-      ring: tokens(block).includes("ring-2"),
-      overlayRing: tokens(overlay).includes("ring-2"),
+      // The colours of the admin: --primary is the brand colour of the site here.
+      ring: ["ring-2", "ring-(--editor-primary)/70"].every((token) => tokens(block).includes(token)),
+      overlayRing: ["ring-2", "ring-(--editor-primary)/55"].every((token) => tokens(overlay).includes(token)),
       chip: tokens(chip).some((token) => token === "opacity-100" || token === "group-hover:opacity-100"),
     }
   }
@@ -3892,7 +3893,7 @@ describe("an empty required field keeps a marked slot in the preview (Required f
       expect(slot).not.toBeNull()
       expect(slot.hasAttribute("data-preview-required")).toBe(true)
       expect(slot.tagName).not.toMatch(/^H[1-6]$/)
-      expect(slot.className).toMatch(/outline-ring/)
+      expect(slot.className).toContain("outline-(--editor-ring)")
       const [visual, spoken] = Array.from(slot.children) as HTMLElement[]
       expect(visual.textContent).toBe(marker)
       expect(visual.getAttribute("aria-hidden")).toBe("true")
@@ -4008,7 +4009,7 @@ describe("an empty required field keeps a marked slot in the preview (Required f
       '[data-preview-field="primary.body"]'
     )!
     expect(slot.hasAttribute("data-preview-required")).toBe(true)
-    expect(slot.className).not.toMatch(/outline-ring/)
+    expect(slot.className).not.toContain("outline-(--editor-ring)")
     expect(slot.textContent).toContain("Required: Body")
   })
 

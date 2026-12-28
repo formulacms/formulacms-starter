@@ -3,13 +3,13 @@
 import { readFileSync } from "node:fs"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { validate } from "convex-helpers/validators"
-import { blockProfile } from "../test-utils/block-profile"
+import { blockProfile, formulacmsBlockTypes } from "../test-utils/block-profile"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 import { api } from "./_generated/api"
 import type { Doc, Id } from "./_generated/dataModel"
 import type { QueryCtx } from "./_generated/server"
-import { readBlockDefinition, REGISTERED_BLOCK_TYPES, type Block } from "./lib/blocks"
+import { readBlockDefinition, type Block } from "./lib/blocks"
 import type { BlockDescriptorStructure } from "./lib/blocks/identity"
 import { readBlock } from "./lib/blocks/identity"
 import { createSampleBlock } from "./lib/blocks/sample"
@@ -270,7 +270,9 @@ const cases: Case[] = [
 ]
 
 describe("P5 legacy/shared checklist equivalence table", () => {
-  test.each(REGISTERED_BLOCK_TYPES)("catalog sample %s is unchanged", async (type) => {
+  // In a site: the delivered blocks that the owner has not changed. This repository compares every block.
+  if (!formulacmsBlockTypes.length) test.skip("no unchanged block of formulacms", () => {})
+  test.each(formulacmsBlockTypes)("catalog sample %s is unchanged", async (type) => {
     const result = await compare(createSampleBlock(type))
     expect(normalized(result.current)).toEqual(normalized(result.legacy.map(legacyExpected)))
   })

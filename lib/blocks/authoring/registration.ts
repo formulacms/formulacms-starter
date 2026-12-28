@@ -6,6 +6,7 @@ import {
   blockModulePaths, LIBRARY_BLOCK_MANIFEST,
   readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
 } from "../../site/list-source"
+import { renderSiteChrome, renderSiteFonts, renderSiteParts, renderSiteStyles, renderSiteText } from "../../site/generated-outputs"
 
 /**
  * Block-registration emitter (ADR-0021). `lib/blocks/blocks.manifest.json` is
@@ -85,7 +86,19 @@ export type BlockRegistration = BlockManifestEntry & {
 
 export type RegistrationFile =
   | "index" | "builder" | "blockRegistry" | "blockSim" | "tweakLocTypes"
-  | "blockStyles"
+  | "blockStyles" | SiteFile
+
+/** The files that take what the site owner has in `site/`. They depend on that folder, not on the block list. */
+const SITE_FILES = {
+  siteParts: { path: "lib/site/parts.generated.tsx", render: renderSiteParts },
+  siteStyles: { path: "app/site-styles.generated.css", render: renderSiteStyles },
+  siteChrome: { path: "lib/site/chrome.generated.tsx", render: renderSiteChrome },
+  siteFonts: { path: "lib/site/fonts.generated.ts", render: renderSiteFonts },
+  siteText: { path: "lib/site/text.generated.ts", render: renderSiteText },
+}
+type SiteFile = keyof typeof SITE_FILES
+const isSiteFile = (file: RegistrationFile): file is SiteFile => file in SITE_FILES
+export const SITE_FILE_PATHS = Object.values(SITE_FILES).map(({ path }) => path)
 
 export const MANIFEST_PATH = "lib/blocks/blocks.manifest.json"
 const INDEX_PATH = "convex/lib/blocks/index.ts"
@@ -97,7 +110,7 @@ const TWEAK_LOC_TYPES_PATH = "components/blocks/tweak-loc-modules.d.ts"
 export const BLOCK_STYLES_PATH = "components/blocks/block-styles.css"
 const GLOBALS_CSS_PATH = "app/globals.css"
 
-const FILE_PATHS: Record<RegistrationFile, string> = {
+const FILE_PATHS: Record<Exclude<RegistrationFile, SiteFile>, string> = {
   index: INDEX_PATH,
   builder: BUILDER_PATH,
   blockRegistry: BLOCK_REGISTRY_PATH,
@@ -105,6 +118,8 @@ const FILE_PATHS: Record<RegistrationFile, string> = {
   tweakLocTypes: TWEAK_LOC_TYPES_PATH,
   blockStyles: BLOCK_STYLES_PATH,
 }
+const filePath = (file: RegistrationFile) => isSiteFile(file) ? SITE_FILES[file].path : FILE_PATHS[file]
+export const BLOCK_REGISTRATION_PATHS = [...Object.values(FILE_PATHS), ...SITE_FILE_PATHS]
 
 const ALL_FILES: RegistrationFile[] = [
   "index",
@@ -113,6 +128,11 @@ const ALL_FILES: RegistrationFile[] = [
   "blockSim",
   "tweakLocTypes",
   "blockStyles",
+  "siteParts",
+  "siteStyles",
+  "siteChrome",
+  "siteFonts",
+  "siteText",
 ]
 
 export function toRegistration(entry: BlockManifestEntry, source?: ListSource): BlockRegistration {
@@ -531,7 +551,7 @@ export function renderTweakLocModuleDeclarations(
 }
 
 const REGION_RENDERERS: Record<
-  Exclude<RegistrationFile, "blockStyles">,
+  Exclude<RegistrationFile, "blockStyles" | SiteFile>,
   Array<[string, (regs: BlockRegistration[]) => string]>
 > = {
   index: [
@@ -647,6 +667,7 @@ export function renderRegistrationFile(
       (stylePath) =>
         assumeStyleFiles.includes(stylePath) || existsSync(rootFile(root, stylePath))
     )
+  if (isSiteFile(file)) return SITE_FILES[file].render(root)
   let next = current
   for (const [name, render] of REGION_RENDERERS[file]) {
     next = replaceRegion(next, name, render(regs))
@@ -687,14 +708,14 @@ export async function syncRegistration(
             try {
               return [
                 file,
-                await readFile(rootFile(root, FILE_PATHS[file]), "utf8"),
+                await readFile(rootFile(root, filePath(file)), "utf8"),
               ] as const
             } catch (error) {
               // Tools-absent created applications intentionally omit the simulator
               // projections. Older narrow fixtures also predate these files.
               // Regenerate them only where the selected application retains them.
               if (
-                (file === "blockSim" || file === "tweakLocTypes" || file === "blockStyles") &&
+                (file === "blockSim" || file === "tweakLocTypes" || file === "blockStyles" || isSiteFile(file)) &&
                 (error as NodeJS.ErrnoException).code === "ENOENT"
               ) {
                 return null
@@ -710,7 +731,7 @@ export async function syncRegistration(
     for (const file of ALL_FILES) {
       if (!targetSet.has(file)) continue
       if (!sources.has(file)) continue
-      const relPath = FILE_PATHS[file]
+      const relPath = filePath(file)
       const absPath = rootFile(root, relPath)
       const current = sources.get(file)!
       const next = renderRegistrationFile(file, current, regs, root, opts.assumeStyleFiles)

@@ -1,13 +1,29 @@
 "use client"
 
 import { useLayoutEffect, useRef, type ComponentProps } from "react"
+import type { HeaderMeasuredPlace } from "@/lib/menu/public-contract"
 
 /**
  * Puts `data-menu-button` on the header when its full row is wider than its
- * room. The classes in the header then show the menu button, not the full menu.
+ * room. The styles of the header then show the menu button, not the full menu.
+ * It finds the row by `data-header-fit="row"`, and in it `"name"` and
+ * `"controls"`, in any order, and gives back the parts to watch. Without these
+ * three names nothing is measured, and the header has no `data-menu-button`.
+ * Everything in the row counts, so put a part that only decorates outside it.
  * Its text also runs as an inline script, so it may use nothing from outside.
  */
-export function fitHeaderMenu(header: HTMLElement) {
+export function fitHeaderMenu(header: HTMLElement): Element[] {
+  const find = (from: Element | null, place: HeaderMeasuredPlace) =>
+    from?.querySelector(`[data-header-fit="${place}"]`) ?? null
+  const row = find(header, "row")
+  const name = find(row, "name")
+  const controls = find(row, "controls")
+  if (!row || !name || !controls) {
+    header.removeAttribute("data-menu-undecided")
+    header.removeAttribute("data-menu-button")
+    return []
+  }
+  const parts = [name, controls, ...row.children]
   // No transitions while it measures. With reduced motion every element has a
   // very short one, and the row would still have its old sizes.
   header.setAttribute("data-menu-measure", "")
@@ -16,24 +32,24 @@ export function fitHeaderMenu(header: HTMLElement) {
     header.removeAttribute("data-menu-undecided")
     // Always measure the full row: the answer never depends on the last one.
     header.removeAttribute("data-menu-button")
-    const row = header.firstElementChild
-    if (row?.firstElementChild && row.lastElementChild) {
-      const name = row.firstElementChild.getBoundingClientRect()
-      const controls = row.lastElementChild.getBoundingClientRect()
-      const used =
-        Math.max(name.right, controls.right) -
-        Math.min(name.left, controls.left)
-      const style = getComputedStyle(row)
-      const room =
-        row.getBoundingClientRect().width -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight)
-      // Browsers round widths to parts of a pixel.
-      header.toggleAttribute("data-menu-button", used > room + 0.1)
-    }
+    const style = getComputedStyle(row)
+    const borderLeft = parseFloat(style.borderLeftWidth)
+    const borderRight = parseFloat(style.borderRightWidth)
+    const room = row.getBoundingClientRect()
+    // Browsers round widths to parts of a pixel.
+    const left = room.left + borderLeft + parseFloat(style.paddingLeft) - 0.1
+    const right =
+      room.right - borderRight - parseFloat(style.paddingRight) + 0.1
+    // Against the edges of the row, so that the gap beside an empty name counts.
+    // A hidden or empty part has no width, and its place says nothing.
+    const isOutside = parts
+      .map((part) => part.getBoundingClientRect())
+      .some((box) => box.width && (box.left < left || box.right > right))
+    header.toggleAttribute("data-menu-button", isOutside)
     header.getBoundingClientRect() // The answer takes effect without transitions.
   }
   header.removeAttribute("data-menu-measure")
+  return parts
 }
 
 /**
@@ -58,17 +74,19 @@ export function SiteHeaderFit({
 
   useLayoutEffect(() => {
     const header: FitHeader | null = ref.current
-    const row = header?.firstElementChild
-    if (!header || !row) return
-    const fit = () => fitHeaderMenu(header)
-    fit()
+    if (!header) return
+    const fit = () => {
+      fitHeaderMenu(header)
+    }
+    const parts = fitHeaderMenu(header)
+    if (parts.length === 0) return
     header.menuSizes?.disconnect() // From here on React measures.
     const sizes = new ResizeObserver(fit)
-    for (const box of [header, ...row.children]) sizes.observe(box)
+    for (const box of [header, ...parts]) sizes.observe(box)
     // The account name, the menu and the language can change in a hidden part:
     // a ResizeObserver does not report that.
     const content = new MutationObserver(fit)
-    content.observe(row, {
+    content.observe(header, {
       childList: true,
       characterData: true,
       subtree: true,
@@ -101,9 +119,10 @@ export function SiteHeaderFit({
         suppressHydrationWarning
         dangerouslySetInnerHTML={{
           __html: `((fit, header) => {
-fit(header)
+const parts = fit(header)
+if (!parts.length) return
 header.menuSizes = new ResizeObserver(() => fit(header))
-for (const box of [header, ...header.firstElementChild.children]) header.menuSizes.observe(box)
+for (const box of [header, ...parts]) header.menuSizes.observe(box)
 document.fonts.ready.then(() => fit(header))
 })(${fitHeaderMenu}, document.currentScript.parentElement)`,
         }}

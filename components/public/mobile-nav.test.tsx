@@ -22,11 +22,11 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/fr/services",
 }))
 
-vi.mock("@/components/public/header-auth-controls", () => ({
+vi.mock("@/lib/site/templates/header/account-buttons", () => ({
   HeaderAuthControls: () => null,
 }))
 
-import { MobileNav as ClientMobileNav } from "./mobile-nav"
+import { MobileNav as ClientMobileNav } from "@/lib/site/templates/header/phone-menu"
 import { PresentationLocaleProvider } from "@/components/public/presentation-locale"
 
 function withPolicy(Nav: typeof ClientMobileNav) {

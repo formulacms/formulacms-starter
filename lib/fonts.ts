@@ -1,8 +1,11 @@
 import { Geist_Mono, Inter } from "next/font/google"
 
-// Shared font loaders for both root layouts ((public) + (core)). Declaring them
-// once here avoids invoking the next/font loaders twice and keeps the two
-// document shells in lockstep.
+// The fonts. In a site, site/fonts.ts has the fonts of the public site and
+// lib/fonts.ts those of the admin. A font file of your own, with its path from
+// this file:
+//   import localFont from "next/font/local"
+//   const mine = localFont({ src: "./fonts/mine.woff2", variable: "--font-mine" })
+// Next.js reads these calls while it builds, so write each value out, here.
 export const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",

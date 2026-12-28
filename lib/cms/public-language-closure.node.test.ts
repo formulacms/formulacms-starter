@@ -1,11 +1,8 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
 import { SUPPORTED_LOCALES } from "@/lib/i18n/config"
-import {
-  getPublicPreviewFallback,
-  PUBLIC_MESSAGES,
-  PUBLIC_PREVIEW_FALLBACK,
-} from "@/lib/i18n/public-messages"
+import { PUBLIC_MESSAGES, PUBLIC_PREVIEW_FALLBACK } from "@/lib/i18n/public-message-catalog"
+import { getPublicPreviewFallback } from "@/lib/i18n/public-messages"
 
 const ROOT = process.cwd()
 const read = (path: string) => readFileSync(`${ROOT}/${path}`, "utf8")

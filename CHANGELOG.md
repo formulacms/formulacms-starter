@@ -7,6 +7,108 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.8
+
+0.5.8 supports fresh installs only; there is no upgrade path from 0.5.7.
+Start a new site and a new Convex deployment from v0.5.8. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.7 to 0.5.8 hop as
+unsupported and exits 1.
+
+### Added
+
+- Your site has a folder of its own, `site/`. When it is not there yet,
+  `pnpm dev` makes it. It holds the colours, corners and space, the fonts, the
+  header and the footer, the frame of a page, fixed words such as "Menu", the
+  buttons and other parts, the blocks and the content types. Commit it, with
+  the generated files that change with it: without `site/` the build stops and
+  says so. A formulacms update never changes a file in this folder. The setting
+  for light and dark mode and the fixed texts of the Contact form are not in
+  it, see Known limits. `docs/starter/site-folder.md` says where to change what.
+  <!-- #414 #416 #417 #418 #419 -->
+- When `site/` is there, every block and content type that you create is written
+  into it, and the Block editor saves there. Run `pnpm content-type:new` only
+  when `site/` is there: a content type of yours that is older than the folder
+  stops the step that makes the folder. While that step runs, the command
+  refuses. <!-- #417 #419 -->
+- Hero, Rich text and Contact form are your own copies in `site/`.
+  Change them, or delete them in the Blocks list. A deleted example does not
+  come back. <!-- #418 -->
+- `npx shadcn@latest add <name>` puts a new part, for example `badge`, in
+  `site/parts/ui/`. It does not change the admin. <!-- #418 -->
+- `pnpm site:first-copies` makes the folder without starting the site.
+  <!-- #419 -->
+- The build stops when a code file in `site/` imports a formulacms file that an
+  update could move. The message names the file and the import. Test files are
+  not checked.
+  <!-- #419 -->
+
+### Changed
+
+- Rename, Archive, Restore and Delete of a block are now in one place, the
+  Blocks list. The Block editor and the page of a block no longer have them.
+  <!-- #415 -->
+- An archived block cannot be changed in the admin until you restore it.
+  <!-- #415 -->
+- A block that a page uses cannot be archived or deleted, also when the page is
+  in Trash. The window names the pages, at most 100. A block that no page uses
+  is deleted after one question; you do not have to archive it first. When
+  other code of your site still imports the block, the block stays and the
+  window names the file. Test files are not checked. <!-- #415 -->
+- A block has one name for all languages. Preview of a new block waits until
+  you write a name. <!-- #415 -->
+- The public site has its own buttons and other parts, apart from the admin. A
+  new site looks the same as in 0.5.7. <!-- #416 -->
+- `pnpm test:run` and `pnpm check:tokens` pass in your site also after
+  you change its colours, fonts, header, footer and words, or delete the three
+  example blocks. `pnpm check:tokens` lists colour pairs that are hard to read,
+  with their numbers. Your colours do not stop it. The admin colours of
+  formulacms do, and a style file with a fault in its code.
+  Of your own blocks, `pnpm test:run` checks only a few basic rules, for example
+  that each one has an `aiHint`. <!-- #419 -->
+
+### Fixed
+
+- The title of a main menu entry under the pointer can be read with every
+  accent colour. <!-- #419 -->
+- The 0.5.7 text on From code was too simple in two places. When only the
+  choice of an icon is uncertain, From code can make an icon field, and you
+  choose the icon. Rows with a second paragraph stay one list only when both
+  paragraphs end as a sentence.
+
+### Known limits
+
+- A site without any block cannot be built, and the last block cannot be
+  deleted in the Blocks list. Create another block first.
+- Hero cannot be duplicated. Create a new block instead.
+- A block with a link inside a button of `site/parts` cannot be duplicated. The
+  message is "The field primary.link1 cannot be copied", with the name of your
+  field. Nothing is written.
+- The before and after pictures in the Block editor are not marked as old after
+  you change a font file outside `site/fonts/`, a part in `site/parts` or a word
+  in `site/text`. The block and the public page are right. <!-- #418 -->
+- The small picture of a block in the Blocks list keeps the old look after you
+  change the colours of the site, until you save the block in the Block editor.
+- When a block name is taken, the preview shows the name that you typed, and
+  Create saves it with a number, for example "Visit us 2". <!-- #415 -->
+- The 404 page for an address outside every language shows your words, but not
+  your font. The button of a 404 page keeps its round corners. <!-- #418 -->
+- In the preview of the Contact form, the hints stand on the border of the
+  fields. The public form is right. <!-- #418 -->
+- The preview of a menu in the admin keeps the look of formulacms. It does not
+  show your own header. <!-- #416 -->
+- When the code of the header or the footer itself fails on the built site, its
+  place stays empty and the rest of the page stays. `pnpm dev` shows the error
+  instead. Another fault in a server file of `site/`, for example in a part
+  inside the header, stops `pnpm build`, or shows visitors the error page.
+  <!-- #416 -->
+- The setting for light and dark mode is not in `site/`. It is one line in
+  `config/site-modes.ts`.
+- The fixed texts of the Contact form, such as the field labels and the error
+  messages, are not in `site/`. They are in `lib/i18n/public-message-catalog.ts`.
+- The other known limits of 0.5.7 still apply, except where a line above names
+  the change.
+
 ## 0.5.7
 
 0.5.7 supports fresh installs only; there is no upgrade path from 0.5.6.

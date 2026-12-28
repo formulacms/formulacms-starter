@@ -8,13 +8,14 @@ import {
   DeletionOverlayProvider,
   useBlockDeletion,
 } from "./deletion-overlay-provider"
-import { BlockLifecyclePanel, type BlockLifecycleSummary } from "@/components/admin/blocks/block-lifecycle-panel"
-import { TooltipProvider } from "@/components/ui/tooltip"
+import { BlockCardActions } from "@/components/admin/blocks/block-card-actions"
+import type { BlockLifecycleSummary } from "@/components/admin/blocks/block-use-pages"
 
 const mocks = vi.hoisted(() => ({
   deleteBlockAction: vi.fn(),
   refresh: vi.fn(),
   connected: true,
+  use: undefined as unknown,
 }))
 
 vi.mock("@/app/(core)/admin/(authenticated)/blocks/actions", () => ({
@@ -26,10 +27,9 @@ vi.mock("@/app/(core)/admin/(authenticated)/blocks/actions", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }))
 vi.mock("convex/react", () => ({
   useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: mocks.connected }) }),
-  useQuery: () => ({ role: "admin" }),
+  useQueries: () => ({ use: mocks.use }),
 }))
 vi.mock("@/components/providers/confirm-provider", () => ({
-  useConfirm: () => async () => true,
   usePrompt: () => vi.fn(),
 }))
 
@@ -76,7 +76,10 @@ const usage = {
 }
 
 describe("DeletionOverlayProvider", () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.use = undefined
+  })
 
   it.each<[string, DeleteBlockResult, string]>([
     [
@@ -87,7 +90,7 @@ describe("DeletionOverlayProvider", () => {
     [
       "a use found by the Delete check",
       { status: "blocked", reason: "referenced", message: "raw referenced" },
-      "It is still used in a draft, a published version, a page in Trash or an AI suggestion. Remove each use shown on the block page, then try again.",
+      "Please remove the existing instances of this block from these pages.",
     ],
     [
       "an unfinished Delete check",
@@ -120,27 +123,26 @@ describe("DeletionOverlayProvider", () => {
     pageId: `p${index}` as Id<"pages">,
     title,
     deleted: index === 1,
+    uses: index === 1 ? [{ locale: "en", status: "in_trash" as const, count: 2 }] : [],
   }))
   const inUse = { ...usage, status: "blocked", reason: "in_use", message: "raw" } as const
   const listed = (trash: string, uses: string) =>
-    ["About us", `Offers · ${trash}`, "Team", "Prices", "Contact"].map((title) => `${title}2 ${uses} · EN, FR`).join("")
-  const usedEn =
-    "It is still used in a draft, a published version, a page in Trash or an AI suggestion. Remove each use shown on the block page, then try again."
-  const usedFr =
-    "Il est encore utilisé dans un brouillon, une version publiée, une page de la corbeille ou une suggestion IA. Retirez chaque utilisation indiquée sur la page du bloc, puis réessayez."
+    ["About us", `Offers`, "Team", "Prices", "Contact", "Jobs"]
+      .map((title, index) => `${title}about${index === 1 ? trash : ""}2 ${uses} · EN, FR`).join("")
   it.each<[string, () => Promise<DeleteBlockResult>, string[], string[]]>([
     ["running", () => new Promise(() => {}),
       ["Deleting Quote", "This may take a minute. Please don't close this tab.", "Checking lifecycle and cleaning up local files…"],
       ["Suppression de Quote", "Cela peut prendre une minute. Ne fermez pas cet onglet.", "Vérification du bloc et suppression de ses fichiers…"]],
     ["done", async () => ({ status: "deleted", type: "quote", files: [] }),
-      ["Deleted Quote", "Redirecting to block catalog..."],
-      ["Quote est supprimé", "Retour à la liste des blocs…"]],
-    ["in use on seven pages, one in Trash", async () => ({ ...inUse, pageCount: 7, pages }),
-      ["Can't delete Quote", usedEn, listed("In Trash", "uses"), "+ 2 more Pages not shown", "Close"],
-      ["Impossible de supprimer Quote", usedFr, listed("Dans la corbeille", "utilisations"), "+ 2 autres Pages non affichées", "Fermer"]],
-    ["not archived", async () => ({ ...usage, status: "blocked", reason: "active", message: "raw" }),
-      ["Can't delete Quote", "Archive it from the Block catalog, then retry.", "Close"],
-      ["Impossible de supprimer Quote", "Archivez-le dans la liste des blocs, puis réessayez.", "Fermer"]],
+      ["Deleted Quote"],
+      ["Quote est supprimé"]],
+    // The list is the live one: the answer of the server had one page.
+    ["in use on seven pages, one in Trash", async () => {
+      mocks.use = { ...usage, pageCount: 7, pages }
+      return inUse
+    },
+      ["Can't delete Quote", "Please remove the existing instances of this block from these pages.", listed("In Trash", "uses"), "+ 1 more Page not shown", "Close"],
+      ["Impossible de supprimer Quote", "Veuillez retirer ce bloc de ces pages.", listed("Dans la corbeille", "utilisations"), "+ 1 autre Page non affichée", "Fermer"]],
     ["earlier", async () => ({ status: "blocked", reason: "earlier" }),
       ["Can't delete Quote", "This block was not deleted. Restart FormulaCMS, then try again.", "Close"],
       ["Impossible de supprimer Quote", "Ce bloc n’a pas été supprimé. Redémarrez FormulaCMS, puis réessayez.", "Fermer"]],
@@ -210,45 +212,48 @@ describe("DeletionOverlayProvider", () => {
   })
 })
 
-// Walk of cc93cadf, step 4a: the text said "still used", the page behind it showed no use
-// and Delete stayed on until a reload; after Close nothing had the focus.
-describe("the block page after a refusal", () => {
-  const unused = { ...usage, pageCount: 0, usageCount: 0, pages: [] }
-  const page = (summary: BlockLifecycleSummary) => (
-    <TooltipProvider>
-      <DeletionOverlayProvider>
-        <BlockLifecyclePanel type="quote" label="Quote" origin="user" summary={summary} starterState={null} canMutate canShip={false} />
-      </DeletionOverlayProvider>
-    </TooltipProvider>
+// Walk of cc93cadf, step 4a: after Close nothing had the focus.
+describe("the block list after a refusal", () => {
+  const unused: BlockLifecycleSummary = { ...usage, pageCount: 0, usageCount: 0, pages: [] }
+  const list = (
+    <DeletionOverlayProvider>
+      <BlockCardActions type="quote" label="Quote" archived canManage canDelete canShip={false} shipped={false} />
+    </DeletionOverlayProvider>
   )
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.connected = true
+    mocks.use = unused
   })
-  afterEach(() => mocks.refresh.mockReset())
 
-  async function refuse(answer: () => Promise<DeleteBlockResult>, now: BlockLifecycleSummary) {
-    mocks.deleteBlockAction.mockImplementation(answer)
-    const view = render(page(unused))
-    mocks.refresh.mockImplementation(() => view.rerender(page(now)))
+  async function press() {
+    render(list)
     fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Block Type" }))
+  }
+  async function refuse(answer: () => Promise<DeleteBlockResult>) {
+    mocks.deleteBlockAction.mockImplementation(answer)
+    await press()
     fireEvent.click(await screen.findByRole("button", { name: "Close" }))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   }
 
-  it("shows the uses that refused the delete, and Close goes to the card because Delete is off", async () => {
-    await refuse(async () => ({ status: "blocked", reason: "referenced", message: "raw" }), usage)
+  it("shows the page that took the block between the look and the click", async () => {
+    mocks.deleteBlockAction.mockImplementation(async () => {
+      mocks.use = usage
+      return { status: "blocked", reason: "referenced", message: "raw" }
+    })
+    await press()
+    expect(await screen.findByText("Please remove the existing instances of this block from these pages.")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /About us/ })).toHaveAttribute("href", "/admin/pages/p1")
     expect(mocks.refresh).toHaveBeenCalledOnce()
-    expect(screen.getByRole("link", { name: /About us/ })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Delete" })).toHaveAttribute("aria-disabled", "true")
-    await waitFor(() => expect(document.activeElement).toHaveAttribute("id", "block-lifecycle"))
   })
 
   it.each<[string, () => Promise<DeleteBlockResult>]>([
     ["a file still uses the block", async () => ({ status: "blocked", reason: "code", files: ["a.tsx"] })],
     ["an error", async () => { throw new Error("raw") }],
-  ])("reads the page again after %s, and Close goes back to Delete", async (_case, answer) => {
-    await refuse(answer, unused)
+  ])("reads the list again after %s, and Close goes back to Delete", async (_case, answer) => {
+    await refuse(answer)
     expect(mocks.refresh).toHaveBeenCalledOnce()
     await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus())
   })
@@ -258,7 +263,7 @@ describe("the block page after a refusal", () => {
     "leaves the page alone for %s, so the reason stays on the screen",
     async (reason, connected) => {
       mocks.connected = connected
-      await refuse(async () => ({ status: "blocked", reason }) as DeleteBlockResult, unused)
+      await refuse(async () => ({ status: "blocked", reason }) as DeleteBlockResult)
       expect(mocks.refresh).not.toHaveBeenCalled()
     }
   )

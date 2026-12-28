@@ -10,6 +10,7 @@ import {
   type DevServerOrigin,
 } from "./lib/dev-server-origin"
 import { runLocalSetup } from "./lib/local-setup"
+import { watchSiteModels } from "../lib/site/watch-site-models"
 
 async function assertPortAvailable(config: DevServerOrigin): Promise<void> {
   await new Promise<void>((resolveAvailable, reject) => {
@@ -66,6 +67,8 @@ async function main(): Promise<void> {
   console.log(`[formulacms] Bundler: ${bundler}`)
   // Last, so the owner setup code does not scroll away in the Convex log.
   if (setup.box) console.log(setup.box)
+
+  watchSiteModels(projectRoot)
 
   const nextBinary = resolve(projectRoot, "node_modules/next/dist/bin/next")
   const child = spawn(

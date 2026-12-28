@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Footer } from "@/components/public/footer"
+import { Footer } from "@/test-utils/public-chrome"
 import { trimMenuTargetUrls } from "@/lib/admin/menu/validation"
 
 describe.each(["internal", "external"] as const)("public footer href safety (%s)", (type) => {

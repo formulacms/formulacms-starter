@@ -15,7 +15,8 @@ import { simulatorTypographyStyles } from "./sim-typography-styles"
 import type { TypographyPreviewEdits } from "@/lib/blocks/visual-tweak/typography"
 import { BlockList } from "@/components/blocks/block-list"
 import { BLOCK_SIM_COMPONENTS } from "@/components/blocks/block-sim-registry"
-import { PublicSurface } from "@/components/ui/public-surface"
+import { PublicSurface } from "@/lib/site/parts.generated"
+import { SiteFonts } from "../site-fonts"
 import {
   PreviewInlineEditor,
   type PreviewInlineController,
@@ -473,14 +474,16 @@ export function SimSampleFrame({
         html[data-sim-mode="preview"] [data-public-simulator] button * { cursor: pointer; }
       `}</style>
       <style data-sim-typography="">{simulatorTypographyStyles(typography)}</style>
-      <PublicSurface data-public-simulator="" data-block-preview-root="">
-        <BlockList
-          blocks={[editedBlock]}
-          ctx={ctx}
-          outline={outline}
-          registry={BLOCK_SIM_COMPONENTS}
-        />
-      </PublicSurface>
+      <SiteFonts>
+        <PublicSurface data-public-simulator="" data-block-preview-root="">
+          <BlockList
+            blocks={[editedBlock]}
+            ctx={ctx}
+            outline={outline}
+            registry={BLOCK_SIM_COMPONENTS}
+          />
+        </PublicSurface>
+      </SiteFonts>
       <BlockTargetLayer entries={entries} targets={targets} screenSizes={screenSizes} typographyRevision={JSON.stringify(typography)} />
       <SimSizeReporter />
     </>

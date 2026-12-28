@@ -15,13 +15,13 @@ vi.mock("next/link", () => ({
     <a href={href} {...props}>{children}</a>
   ),
 }))
-vi.mock("@/components/public/header-auth-controls", () => ({
+vi.mock("@/lib/site/templates/header/account-buttons", () => ({
   HeaderAuthControls: () => null,
 }))
 // The real closed Sheet omits its portaled links during SSR. Expose that
 // boundary to exercise MobileNav's own comparison; mobile-nav.test.tsx covers
 // opening the real Sheet. Desktop keeps the real Radix active-link primitive.
-vi.mock("@/components/ui/sheet", () => {
+vi.mock("@/lib/site/templates/ui/sheet", () => {
   const Boundary = ({ children }: { children: ReactNode }) => <>{children}</>
   return {
     Sheet: Boundary,
@@ -31,8 +31,8 @@ vi.mock("@/components/ui/sheet", () => {
   }
 })
 
-import { MainNav } from "./main-nav"
-import { MobileNav } from "../mobile-nav"
+import { MainNav } from "@/lib/site/templates/header/main-menu"
+import { MobileNav } from "@/lib/site/templates/header/phone-menu"
 
 function link(id: string, url: string): ShownNavItem {
   return {

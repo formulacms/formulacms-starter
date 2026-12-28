@@ -545,24 +545,7 @@ async function setupBoundary(locale: "en" | "fr") {
     pageId: pageId as string,
     locale: contentLocale,
   }
-  const shell = {
-    header: {
-      logoUrl: null,
-      locale: contentLocale,
-      defaultLocale: "en",
-      enabledLocales: ["en", "fr"],
-      languageVersion: 3,
-      mainMenuItems: [],
-    },
-    footer: {
-      logoUrl: null,
-      locale: contentLocale,
-      defaultLocale: "en",
-      cardsBySource: {},
-      footerMenu: null,
-      chrome: null,
-    },
-  }
+  const shell = { header: null, footer: null }
   const posted: unknown[] = []
   vi.spyOn(window.parent, "postMessage").mockImplementation((value) => {
     posted.push(value)

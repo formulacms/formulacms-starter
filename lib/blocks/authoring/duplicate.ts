@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
+import { posix } from "node:path"
 import ts from "typescript"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
@@ -8,6 +9,8 @@ import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/conve
 import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
 import { LIBRARY_BLOCK_MANIFEST, readListFile, readListSource } from "../../site/list-source"
 import { assertSiteBlockWritable, blockPaths } from "../../site/paths"
+import { isAllowedSiteImport } from "../../site/import-allowlist"
+import { resolveToRootModule } from "../../site/rewrite-imports"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
@@ -90,6 +93,7 @@ function property(object: ts.Expression, key: string) {
   return found.initializer
 }
 
+/** What a block outside site/ may import. A site has its own list, import-allowlist.json. */
 const shared = new Set([
   "convex/values", "./primitives", "./fields", "../richtext/build",
   "@/convex/lib/blocks/primitives", "@/convex/lib/blocks/fields",
@@ -98,12 +102,41 @@ const shared = new Set([
   "@/convex/lib/blocks", "react", "lucide-react", "@/lib/utils",
 ])
 
+/** Finds the names that the block itself has: from its definition or from the top of its own file. The same name can
+ * also come from another module or stand for a property, and then it must stay. */
+function ownNames(file: ts.SourceFile, isDefinition: (specifier: string) => boolean) {
+  const program = ts.createProgram([file.fileName], { noResolve: true, noLib: true, types: [], jsx: ts.JsxEmit.Preserve },
+    { ...ts.createCompilerHost({}), getSourceFile: (name) => name === file.fileName ? file : undefined })
+  const checker = program.getTypeChecker()
+  const isOwn = (node: ts.Declaration) => {
+    const statement = ts.findAncestor(node, ts.isImportDeclaration)
+    if (statement) return ts.isStringLiteral(statement.moduleSpecifier) && isDefinition(statement.moduleSpecifier.text)
+    return (ts.isVariableDeclaration(node) ? node.parent.parent : node).parent === file
+  }
+  return (node: ts.Identifier) => {
+    const { parent } = node
+    if (ts.isImportSpecifier(parent) && parent.propertyName === node) return isOwn(parent)
+    const symbol = ts.isShorthandPropertyAssignment(parent)
+      ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node)
+    const own = (symbol?.declarations ?? []).map(isOwn)
+    // One name for two things: the file does not compile.
+    if (own.includes(true) && own.includes(false)) refuse("source")
+    return own.includes(true)
+  }
+}
+
 // Preserve formatting, user strings, field names and every renderer expression.
 // Only descriptor discriminators, display labels and module bindings move.
-function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean) {
+function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean, path: string) {
   const file = ts.createSourceFile(renderer ? "renderer.tsx" : "descriptor.ts",
     source, ts.ScriptTarget.Latest, true)
   if (Reflect.get(file, "parseDiagnostics")?.length) refuse("source")
+  // The copy gets no other file of the folder, so an import from it would break or tie the copy to the first block.
+  const site = path.startsWith("site/")
+  const mayImport = (specifier: string) => site
+    ? isAllowedSiteImport(path, specifier) &&
+      !`${resolveToRootModule(path, specifier)}/`.startsWith(`@/${posix.dirname(path)}/`)
+    : shared.has(specifier)
   const edits: Edit[] = []
   const replace = (node: ts.Node, value: string) =>
     edits.push({ start: node.getStart(file), end: node.end, value })
@@ -114,6 +147,8 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
       : [[toCamel(from) + "Block", toCamel(to) + "Block"] as const]),
   ])
   const destinationNames = new Set(names.values())
+  const definitions = ["@/convex/lib/blocks/" + toCamel(from), `@/site/blocks/${from}/descriptor`, "./descriptor"]
+  const isOwnName = ownNames(file, (specifier) => renderer && ["@/convex/lib/blocks", ...definitions].includes(specifier))
   let found = false
   let primary: ts.Expression | undefined
   const headingEdits: Edit[] = []
@@ -125,10 +160,9 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
     if (ts.isImportDeclaration(node)) {
       const path = node.moduleSpecifier
       if (!ts.isStringLiteral(path)) refuse("source")
-      if (renderer && (path.text === "@/convex/lib/blocks/" + toCamel(from) ||
-          path.text === `@/site/blocks/${from}/descriptor` || path.text === "./descriptor"))
+      if (renderer && definitions.includes(path.text))
         replace(path, '"@/convex/lib/blocks"')
-      else if (!shared.has(path.text)) refuse("source")
+      else if (!mayImport(path.text)) refuse("source")
     }
     if (ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||
       ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
@@ -137,12 +171,8 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
     if (ts.isIdentifier(node) && destinationNames.has(node.text) && !names.has(node.text)
         && !(ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent)))
       refuse("invalid")
-    if (ts.isIdentifier(node) && names.has(node.text)) {
-      const parent = node.parent
-      if (!(ts.isPropertyAssignment(parent) && parent.name === node) &&
-          !(ts.isPropertyAccessExpression(parent) && parent.name === node))
-        replace(node, names.get(node.text)!)
-    }
+    if (ts.isIdentifier(node) && names.has(node.text) && isOwnName(node))
+      replace(node, `${ts.isShorthandPropertyAssignment(node.parent) ? `${node.text}: ` : ""}${names.get(node.text)}`)
     // The legacy slot is required in the new descriptor. Preserve its entire
     // header subtree while dropping only that slot's optional rendering guard.
     if (renderer && ts.isBinaryExpression(node)
@@ -268,8 +298,8 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         // No backend calls between this reread and exclusive creation.
         await available(await snapshot(from, root))
       }
-      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false)
-      const bindRenderer = prepareRebind(current.renderer, from, type, label, true)
+      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false, current.paths.descriptor)
+      const bindRenderer = prepareRebind(current.renderer, from, type, label, true, current.paths.renderer)
       const styleSource = scopedCss(current.css ?? "", from, type)
       validating = true
       const def = await loadCurrentBlockDefinition(root, current.entry)

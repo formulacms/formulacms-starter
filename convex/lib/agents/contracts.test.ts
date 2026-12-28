@@ -13,6 +13,7 @@ import {
   PAGE_CREATOR_CONTRACT,
 } from "./contracts"
 import { AGENTS } from "./registry"
+import { blockProfileAny } from "../../../test-utils/block-profile"
 
 const NO_GUESS =
   "If the brief does not give a fact (an address, a time, a price, a name), leave it out of the text rather than guess it; never write a placeholder or token for it."
@@ -70,7 +71,7 @@ describe("Page creator contract record", () => {
     expect(ENFORCERS["prompt-only"].description).toContain("Prompt-only")
   })
 
-  test("prompt-only advice is outside the fixed Page creator contract", () => {
+  test("prompt-only advice is outside the fixed Page creator contract", blockProfileAny(INSTALLED_BLOCK_TYPES), () => {
     const job = { kind: "write", outputContract: "page-creator", brief: "A bakery in Lyon", locale: "fr", title: "Bakery" } as const
     const unit = { index: 0, blockType: INSTALLED_BLOCK_TYPES[0], purpose: "Open the page" }
     const fixed = jobGenerationInput(job, unit, []).instructions

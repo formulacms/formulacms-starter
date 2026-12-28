@@ -1,13 +1,7 @@
 "use client"
 
-import { createContext, useContext, useState, type ComponentProps } from "react"
-
-// undefined retains Radix's document.body default for admin consumers. null is
-// a public surface whose same-document host has not mounted yet; never portal
-// into the admin document body while waiting for that host.
-const PublicPortalContainer = createContext<HTMLElement | null | undefined>(
-  undefined
-)
+import { useState, type ComponentProps } from "react"
+import { PublicPortalContainer } from "@/lib/site/public-portal"
 
 /** A public region owns both its tokens and the DOM destination of its portals.
  * Keep the existing host's geometry/classes; do not introduce a portal layer
@@ -27,6 +21,4 @@ export function PublicSurface({
   )
 }
 
-export function usePublicPortalContainer() {
-  return useContext(PublicPortalContainer)
-}
+export { usePublicPortalContainer } from "@/lib/site/public-portal"

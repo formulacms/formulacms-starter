@@ -1,17 +1,18 @@
 import { blockPaths } from "@/lib/site/paths"
 import { readOriginalClassSource } from "@/lib/blocks/visual-tweak/class-operation-files"
 import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
-import { PublicSurface } from "@/components/ui/public-surface"
+import { PublicSurface } from "@/lib/site/parts.generated"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { notFound } from "next/navigation"
+import { notFound, redirect } from "next/navigation"
 import { BlockList } from "@/components/blocks/block-list"
 import {
   createSampleRelationCards,
   createSampleBlock,
 } from "@/lib/blocks/sample"
 import {
+  ARCHIVED_BLOCK_TYPES,
   INSTALLED_BLOCK_TYPES,
   blockDefs,
   type Block,
@@ -21,10 +22,16 @@ import { emptyLookBlock, isEmptyLook } from "@/lib/blocks/empty-looks"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { BlockType } from "@/lib/blocks/builder"
 import { getBlockCatalogItem } from "@/lib/blocks/catalog"
+import { SiteFonts } from "../site-fonts"
+import { SiteLook } from "../site-look"
 import { SimSampleFrame } from "./sim-sample-frame"
 import { BlockWorkbenchPanel } from "./block-workbench-panel"
 import type { BlockSimPageProps } from "./page"
 import { tweakTargetsForSource, type TweakTargetMetadata } from "./tweak-target"
+
+/** Makes the body a public surface, before the first paint: the layout is also the
+ * one of the editor. So the background of the site stands behind the scrollbar too. */
+const sitePage = <script dangerouslySetInnerHTML={{ __html: 'document.body.dataset.publicUi=""' }} />
 
 export async function BlockSimDevPage({
   params,
@@ -69,18 +76,22 @@ export async function BlockSimDevPage({
   if (bare === "thumb") {
     const presentationCatalog = await readBlockPresentationCatalog()
     return (
-      <PublicSurface
-        data-public-simulator=""
-        className="flex min-h-screen flex-col items-center justify-center bg-background"
-      >
-        <div className="mx-auto w-full max-w-[960px]">
-          <BlockList
-            blocks={[block]}
-            ctx={{ ...ctx, presentationCatalog }}
-            outline={outline}
-          />
-        </div>
-      </PublicSurface>
+      <SiteFonts>
+        <PublicSurface
+          data-public-simulator=""
+          className="flex min-h-screen flex-col items-center justify-center bg-background"
+        >
+          <SiteLook />
+          {sitePage}
+          <div className="mx-auto w-full max-w-[960px]">
+            <BlockList
+              blocks={[block]}
+              ctx={{ ...ctx, presentationCatalog }}
+              outline={outline}
+            />
+          </div>
+        </PublicSurface>
+      </SiteFonts>
     )
   }
   if (bare) {
@@ -92,6 +103,8 @@ export async function BlockSimDevPage({
     // min-h-screen: the block's intrinsic height drives the parent iframe size.
     return (
       <div className={canvas === "1" ? "bg-gray-600" : "bg-background"}>
+        <SiteLook />
+        {canvas !== "1" && sitePage}
         {canvas === "1" && (
           <style data-block-editor-canvas="">{`
             html { scrollbar-gutter: auto; }
@@ -139,6 +152,8 @@ export async function BlockSimDevPage({
     )
   }
 
+  // Only the bare previews of an archived block stay: its editor is gone.
+  if (ARCHIVED_BLOCK_TYPES.includes(type)) redirect("/admin/blocks?tab=archived")
   const catalogItem = getBlockCatalogItem(type)
   const label = catalogItem?.label ?? type
   return (

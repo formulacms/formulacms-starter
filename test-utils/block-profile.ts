@@ -9,6 +9,10 @@ import {
   blockDefs,
 } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { existsSync, readFileSync } from "node:fs"
+import { originalBytes, parseOriginal } from "@/lib/site/originals"
+import { readRecord } from "@/lib/site/record"
+import project from "../.formulacms/place.json"
 import { hasBlockType } from "@/convex/lib/blocks/identity"
 import type { BlockDescriptorStructure } from "@/convex/lib/blocks/identity"
 
@@ -26,6 +30,20 @@ export function isBlockTypeInstalled(type: string): boolean {
 export function areBlockTypesInstalled(types: readonly string[]): boolean {
   return types.every(isBlockTypeInstalled)
 }
+
+/** The first copies of blocks whose files are still byte for byte as formulacms made them. */
+function unchangedFirstCopies(record: NonNullable<ReturnType<typeof readRecord>>): string[] {
+  return record.items.filter(({ kind, origin, original }) => kind === "block" && origin === "first-copy" &&
+    [...originalBytes(parseOriginal(readFileSync(original, "utf8")))].every(([path, bytes]) =>
+      existsSync(path) && readFileSync(path).toString("base64") === bytes.toString("base64"))).map(({ name }) => name)
+}
+
+/** The blocks whose sample and fields formulacms answers for: all of them in this repository and in a starter that has
+ * no site/ yet. In a site, the first copies that the owner has not changed. A changed or own block is the owner's:
+ * a block made from code starts with links that have no address, for example. */
+const firstCopies = project.place === "mother" ? null : readRecord(process.cwd())
+const unchanged = firstCopies && unchangedFirstCopies(firstCopies)
+export const formulacmsBlockTypes: readonly BlockType[] = REGISTERED_BLOCK_TYPES.filter((type) => !unchanged || unchanged.includes(type))
 
 /** Collection-time options keep prerequisites on skipped tasks in Vitest JSON. */
 export function blockProfile(types: readonly string[]) {

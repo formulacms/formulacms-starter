@@ -211,9 +211,27 @@
 }
 
 @layer base-tokens {
-  /* shadcn Neutral defaults — consumed by admin shell AND public UI primitives
-   * (Button, Dialog, Toaster, etc.). Both surfaces may reference these. */
+  /* shadcn Neutral defaults. The admin reads them from `:root`. A public surface
+   * has its own set, which `site/styles/tokens.css` of a site replaces. A control
+   * of the page preview inside that surface keeps the values of the admin.
+   * The two --primary names stand apart: a surface takes them from --brand. */
   :root {
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    /* The marks that the page editor draws on a part of the site. */
+    --editor-primary: oklch(0.205 0 0);
+    --editor-ring: oklch(0.556 0 0);
+  }
+  .dark {
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --editor-primary: oklch(0.922 0 0);
+    --editor-ring: oklch(0.708 0 0);
+  }
+
+  :root,
+  [data-public-ui],
+  [data-preview-block-control] {
     --public-paragraph-gap: 0.75em;
     color-scheme: light;
     --background: oklch(1 0 0);
@@ -222,8 +240,6 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
@@ -247,7 +263,9 @@
     --radius: 0.625rem;
   }
 
-  .dark {
+  .dark,
+  .dark [data-public-ui],
+  .dark [data-preview-block-control] {
     color-scheme: dark;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
@@ -255,8 +273,6 @@
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -314,6 +330,7 @@
    * Tailwind's @theme above only defines the shared utility vocabulary. */
   [data-public-ui] {
     --public-paragraph-gap: 0.75em;
+    --public-body-family: var(--font-inter);
     --public-heading-family: var(--font-inter);
     /* Opaque CTA focus in both themes; owners may override public tokens. */
     --public-cta-focus: #737373;
@@ -406,6 +423,13 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* A surface sets its own text and font. The body of a public page has this mark
+   * too and paints the background: a background on the surface itself would cover
+   * what a block puts behind its content (`-z-10`). */
+  [data-public-ui] {
+    color: var(--foreground);
+    font-family: var(--public-body-family);
+  }
   /* Tailwind's reset gives an svg this alignment; the span that holds ours needs
    * it too. In base, so a class of the paste such as `align-top` wins. */
   [data-icon-place="pasted"] {
@@ -417,16 +441,14 @@
   /* Selection controls are editor chrome even inside a public preview frame.
    * Do not let a site's brand overrides recolor those controls. */
   [data-preview-block-control],
-  [data-preview-inline-editor],
-  [data-preview-block-control] + [aria-hidden="true"] {
+  [data-preview-inline-editor] {
     --primary: oklch(0.205 0 0);
     --primary-foreground: oklch(0.985 0 0);
     --ring: oklch(0.556 0 0);
   }
 
   .dark [data-preview-block-control],
-  .dark [data-preview-inline-editor],
-  .dark [data-preview-block-control] + [aria-hidden="true"] {
+  .dark [data-preview-inline-editor] {
     --primary: oklch(0.922 0 0);
     --primary-foreground: oklch(0.205 0 0);
     --ring: oklch(0.708 0 0);
@@ -473,6 +495,35 @@
     /* Linux browsers reserve physical scrollbar width. Keep that width
      * present before hydration so route content cannot shift the page shell. */
     scrollbar-gutter: stable;
+  }
+}
+
+/* A rule of the site for every `button` must not change the buttons of the page editor that stand in the
+ * preview: the label of a block and the hidden buttons for the keyboard. This goes back to the browser's own
+ * button and gives it what Tailwind's reset gives. The inner layer keeps it below the button's own classes,
+ * and above the layer of site/styles. `all` does not reach ::before and ::after. */
+@layer utilities {
+  @layer editor-controls {
+    [data-preview-block-control],
+    [data-preview-keyboard-field] {
+      all: revert;
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      border: 0 solid var(--border);
+      border-radius: 0;
+      background-color: transparent;
+      /* Set by the preview's layout from the fonts of the admin; --font-inter there can be a font of the site. */
+      font-family: var(--editor-font);
+      line-height: 1.5;
+      cursor: pointer;
+    }
+    [data-preview-block-control]::before,
+    [data-preview-block-control]::after,
+    [data-preview-keyboard-field]::before,
+    [data-preview-keyboard-field]::after {
+      content: none;
+    }
   }
 }
 

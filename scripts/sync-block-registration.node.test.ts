@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { afterEach, expect, test, vi } from "vitest"
+import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { syncBlockRegistration } from "./sync-block-registration"
 
 const roots: string[] = []
-const sourceRoot = process.cwd()
 async function fixture(place: string) {
   const root = await mkdtemp(join(tmpdir(), "bb1-sync-cli-"))
   roots.push(root)
@@ -50,19 +50,27 @@ test.each(["mother", "child"])(
       "convex/lib/blocks/index.ts",
       "lib/blocks/builder.ts",
       "components/blocks/block-registry.tsx",
+      "lib/site/parts.generated.tsx",
+      "app/site-styles.generated.css",
+      "lib/site/chrome.generated.tsx",
+      "lib/site/fonts.generated.ts",
+      "lib/site/text.generated.ts",
     ]
-    for (const file of files) {
-      await mkdir(dirname(join(root, file)), { recursive: true })
-      await writeFile(join(root, file), await readFile(join(sourceRoot, file)))
-    }
+    await copyLibraryPaths(root, files)
+    const shipped = new Map(await Promise.all(files.map(async (file) => [file, await readFile(join(root, file))] as const)))
     await syncBlockRegistration(root, false)
     await syncBlockRegistration(root, true)
+    // A lost file: the site would build without its own parts or styles, and the check would say "up to date".
+    for (const file of files.slice(-5)) {
+      await rm(join(root, file))
+      for (const check of [true, false])
+        await expect(syncBlockRegistration(root, check)).rejects.toThrow(`The generated file ${file} is missing.`)
+      await writeFile(join(root, file), shipped.get(file)!)
+    }
     for (const file of files)
-      expect(await readFile(join(root, file))).toEqual(
-        await readFile(join(sourceRoot, file))
-      )
+      expect(await readFile(join(root, file))).toEqual(shipped.get(file))
     // The generated archive list is old: the check fails.
-    await writeFile(join(root, "engine.manifest.json"), await readFile(join(sourceRoot, "engine.manifest.json")))
+    await writeFile(join(root, "engine.manifest.json"), await readFile("engine.manifest.json"))
     const manifest = join(root, files[0]!)
     const entries = JSON.parse(await readFile(manifest, "utf8"))
     await writeFile(manifest, JSON.stringify([{ ...entries[0], archived: true }, ...entries.slice(1)]))

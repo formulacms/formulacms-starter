@@ -95,12 +95,13 @@ afterEach(async () => {
 })
 async function fixture() {
   root = await mkdtemp(join(tmpdir(), "bb3-sample-"))
-  for (const dir of ["convex/lib/blocks", "components/blocks", ".formulacms"])
+  for (const dir of ["convex/lib/blocks", "components/blocks", "lib/blocks", ".formulacms"])
     await mkdir(join(root, dir), { recursive: true })
   await writeFile(
     join(root, ".formulacms/place.json"),
     JSON.stringify({ format: 1, place: "mother" })
   )
+  await writeFile(join(root, "lib/blocks/blocks.manifest.json"), "[]")
   await writeFile(join(root, "convex/lib/blocks/hero.ts"), source)
   await writeFile(join(root, "components/blocks/hero.tsx"), renderer)
 }

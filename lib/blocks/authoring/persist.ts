@@ -1,5 +1,7 @@
-import { blockPaths, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
+import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { readListSource } from "../../site/list-source"
+import { siteCss } from "../../site/generated-outputs"
+import { RECORD_PATH, readRecord, serializeRecord, withDeletedItem } from "../../site/record"
 import { readPlace } from "../../place"
 import {
   withBlockWrite,
@@ -11,6 +13,9 @@ import {
 } from "./write-lock"
 export { BlockArchiveNotTakenError }
 import { readBlockModelSourceRevision } from "./model-source-revision"
+import { BLOCK_NAME_LIMIT } from "./admission-feedback"
+import { withOneBlockName, withOneNewBlockName } from "./block-names"
+import { ConvexError } from "convex/values"
 import { isHeadingLevel, resolveFieldContract } from "../../../convex/lib/richtext/contracts"
 import type { RichTextContractConfig } from "../../../convex/lib/richtext/contracts"
 import { visitProseMirrorNodes } from "../links"
@@ -143,6 +148,11 @@ export type BlockPersistenceStage =
   | "registration:block-sim"
   | "registration:tweak-loc-types"
   | "registration:block-styles"
+  | "registration:siteParts"
+  | "registration:siteStyles"
+  | "registration:siteChrome"
+  | "registration:siteFonts"
+  | "registration:siteText"
   | "cleanup"
 
 export type BlockPersistencePreviewFile = {
@@ -535,7 +545,7 @@ function validateBlockType(type: string): string {
 function validateBlockLabel(label: string): string {
   const trimmed = label.trim()
   if (!trimmed) failBlock("label must be a non-empty string")
-  if (trimmed.length > 80) failBlock("label must be 80 characters or less")
+  if (trimmed.length > BLOCK_NAME_LIMIT) failBlock(`label must be ${BLOCK_NAME_LIMIT} characters or less`)
   return trimmed
 }
 
@@ -1318,14 +1328,16 @@ function inferBlockGroup({
 }
 
 /** `newBlock` marks the creation parse of a new Block Type; ordinary
- * updates leave it out and are not judged again. An update hands over the
+ * updates leave it out and are not judged again. A new block has one name for
+ * all languages, on every way that creates one. An update hands over the
  * `stored` block, which tells what each of its icons does while it is empty. */
 export function parseBlockSpecJson(
   specJson: string,
   { newBlock = false, stored }: { newBlock?: boolean; stored?: BlockSpec } = {}
 ): BlockSpec {
   try {
-    return validateBlockSpec(JSON.parse(specJson), false, newBlock, stored)
+    const spec = validateBlockSpec(JSON.parse(specJson), false, newBlock, stored)
+    return newBlock ? withOneNewBlockName(spec) : spec
   } catch (error) {
     if (error instanceof SyntaxError) {
       fail("JSON could not be parsed")
@@ -1414,7 +1426,7 @@ function assertSafeBlockUpdate(
 
 /** Shared preflight/final admission: CLI dry-run, creation and the retained
  * admin action all pass through these persistence entry points. */
-function assertGeneratedFieldCoverage(spec: BlockSpec, source: string): string {
+function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererPath: string): string {
   const descriptor = {
     primary: specToPrimitive(spec.primary),
     preview: spec.preview?.primary === undefined ? resolveBlockSpecPreview(spec) : spec.preview,
@@ -1431,7 +1443,7 @@ function assertGeneratedFieldCoverage(spec: BlockSpec, source: string): string {
   }
   const normalized = normalizeRequiredFieldGuards(source, spec.type, descriptor)
   const failures = validateRendererBindings(
-    normalized, spec.type, descriptor, true
+    normalized, spec.type, descriptor, true, rendererPath
   )
   if (failures.length) throw new Error(failures.join("\n"))
   assertCompleteSample(spec)
@@ -1701,9 +1713,7 @@ function specToManifestEntry(
  *  same way: decline, don't guess. */
 export async function siteSpacingRemStep(root: string): Promise<number | null> {
   try {
-    return spacingRemStepFromCss(
-      await readFile(rootFile(root, "app/globals.css"), "utf8")
-    )
+    return spacingRemStepFromCss(siteCss(root))
   } catch {
     return null
   }
@@ -1767,7 +1777,7 @@ async function checkNewBlock(
     scaffold.rendererSource = copy.rendererSource
   }
   scaffold.rendererSource = assertGeneratedFieldCoverage(
-    spec, scaffold.rendererSource
+    spec, scaffold.rendererSource, scaffold.rendererPath
   )
   // An AI answer was already tidied before it was shown: its body must be written as it came in.
   if (options.bodyRules)
@@ -2006,6 +2016,7 @@ export async function renameBlockMetadata(
     root,
     { block: type, source: "renameBlockMetadata" },
     async () => {
+      assertBlockNotArchived(type, root)
       const blockType = validateBlockType(type)
       const nextLabel = validateBlockLabel(label)
       const entries = await readManifest(root)
@@ -2018,6 +2029,12 @@ export async function renameBlockMetadata(
       const next = entries.map((entry) =>
         entry.type === blockType ? { ...entry, label: nextLabel } : entry
       )
+      const descriptorPath = blockPaths(blockType, root).descriptor
+      const descriptor = await readSource(root, descriptorPath)
+      const renamed = admissionSpec.labels
+        ? withOneBlockName(descriptor, blockType, nextLabel)
+        : descriptor
+      if (renamed !== descriptor) await writeExistingSource(root, descriptorPath, renamed)
       const manifestChanged = await writeManifest(root, next)
       const synced = await syncRegistration(manifestToRegistrations(next), {
         root,
@@ -2031,6 +2048,7 @@ export async function renameBlockMetadata(
         type: blockType,
         label: nextLabel,
         files: [
+          ...(renamed !== descriptor ? [descriptorPath] : []),
           ...(manifestChanged ? [readListSource(root).blocks] : []),
           ...synced.files,
           ...cleanup.files,
@@ -2040,18 +2058,35 @@ export async function renameBlockMetadata(
   )
 }
 
+/** Refuses a block that a page uses, or a check of the pages that is not complete. */
+export function assertBlockUnused({ complete, used }: { complete: boolean; used: boolean }): void {
+  if (!complete) throw new ConvexError("BLOCK_USAGE_CHECK_INCOMPLETE")
+  if (used) throw new ConvexError("BLOCK_TYPE_REFERENCED_BY_PUBLICATION")
+}
+
 /** Archive or restore: the mark, the generated list, then the backend's own list.
- * `readArchivedTypes` asks the backend. */
+ * An archive asks for the use before the first write and again when the backend has
+ * the mark: from then on no page can add the block. */
 export async function setBlockArchived(
   type: string,
   archived: boolean,
-  backend: { address: string | undefined; read: () => Promise<unknown> },
+  backend: {
+    address: string | undefined
+    read: () => Promise<unknown>
+    readUsage: () => Promise<{ complete: boolean; usageCount: number }>
+  },
   root = projectRoot(),
   expectedRevision?: string
 ): Promise<string[]> {
+  assertSiteBlockWritable(type, root)
   let earlier: string[] = []
   const same = (answer: unknown, types: string[]) =>
     JSON.stringify(answer) === JSON.stringify(types)
+  const checkUse = async () => {
+    if (!archived) return
+    const { complete, usageCount } = await backend.readUsage()
+    assertBlockUnused({ complete, used: usageCount !== 0 })
+  }
   return withConfirmedBlockWrite(
     root,
     { block: type, source: "setBlockArchived" },
@@ -2065,6 +2100,7 @@ export async function setBlockArchived(
         (await readBlockModelSourceRevision(type, root)) !== expectedRevision
       )
         throw new BlockArchiveNotTakenError("stale")
+      await checkUse()
       const next = entries.map((entry) =>
         entry.type === type ? { ...entry, archived } : entry
       )
@@ -2079,6 +2115,7 @@ export async function setBlockArchived(
         (answer) => same(answer, types),
         async () => same(archivedBlockTypes(await readManifest(root)), types)
       )
+      await checkUse()
       return types
     },
     (answer) => same(answer, earlier)
@@ -2095,6 +2132,7 @@ export async function updateBlockType(
     root,
     { block: inputSpec.type, source: "updateBlockType" },
     async () => {
+      assertBlockNotArchived(inputSpec.type, root)
       const blockType = validateBlockType(inputSpec.type)
       const entries = await readManifest(root)
       const entry = entries.find((item) => item.type === blockType)
@@ -2167,6 +2205,7 @@ export async function updateBlockRendererBody(
     root,
     { block: type, source: "updateBlockRendererBody" },
     async () => {
+      assertBlockNotArchived(type, root)
       const blockType = validateBlockType(type)
       const canonical = canonicalizeRendererBody(rendererBody, {
         spacingRemStep: await siteSpacingRemStep(root),
@@ -2213,7 +2252,7 @@ export function blockDeletionSnapshotPaths(type: string, root = projectRoot()): 
   const paths = blockPaths(type, root)
   return [
     readListSource(root).blocks,
-    ...(isSiteBlockSource(root) ? [] : [STARTER_SHIP_LIST_PATH]),
+    isSiteBlockSource(root) ? RECORD_PATH : STARTER_SHIP_LIST_PATH,
     INDEX_PATH,
     BLOCK_STYLES_PATH,
     "lib/blocks/builder.ts",
@@ -2295,6 +2334,9 @@ export async function deleteBlockType(
       // runs this before its final backend read; this last local read catches a
       // supported seed source introduced while that read was in flight.
       await assertSeedFreeRetirement(root)
+      // Only a first copy is in the record. A record that cannot be read stops the delete here, before the first write.
+      const record = isSiteBlockSource(root) ? readRecord(root) : null
+      const firstCopy = record?.items.find((item) => item.kind === "block" && item.name === blockType)
 
       // Keep rollback-covered writes sequential: Promise.all rejects before other
       // writes necessarily settle, which could race the caller's file restore.
@@ -2306,6 +2348,7 @@ export async function deleteBlockType(
         }
       }
       await writeManifest(root, next)
+      if (record && firstCopy) writeBlockFileAtomically(root, RECORD_PATH, serializeRecord(withDeletedItem(record, firstCopy)))
       const shipList = isSiteBlockSource(root) ? undefined : await removeStarterShippedIfPresent(blockType, root)
       // Remove the style file before the sync: the generated index lists only
       // files that exist, so the sync then drops its import. Older blocks have none.
@@ -2351,6 +2394,7 @@ export async function deleteBlockType(
           ...(removedStyle ? [stylePath] : []),
           ...removedTests,
           readListSource(root).blocks,
+          ...(firstCopy ? [RECORD_PATH] : []),
           ...(shipList?.changed ? [STARTER_SHIP_LIST_PATH] : []),
           ...assetPaths,
           ...removedReferenceContracts,

@@ -1,15 +1,14 @@
-import type { ComponentProps, ReactNode } from "react"
-import { SiteHeader } from "./site-header"
-import { Footer } from "./footer"
-import { PublicSurface } from "@/components/ui/public-surface"
+import type { ReactNode } from "react"
+import { PublicSurface } from "@/lib/site/parts.generated"
 
 export type PublicSiteShellProps = {
-  header: ComponentProps<typeof SiteHeader>
-  footer: ComponentProps<typeof Footer>
+  /** The header of the site, rendered on the server (`lib/blocks/public-site-chrome.server`). */
+  header: ReactNode
+  footer: ReactNode
   children: ReactNode
 }
 
-/** The same layout wrappers and chrome are used by public Pages and previews. */
+/** The same layout wrappers are used by public Pages and previews. */
 export function PublicSiteShell({
   header,
   footer,
@@ -17,9 +16,9 @@ export function PublicSiteShell({
 }: PublicSiteShellProps) {
   return (
     <PublicSurface className="flex min-h-screen flex-col">
-      <SiteHeader {...header} />
+      {header}
       <main className="flex-1">{children}</main>
-      <Footer {...footer} />
+      {footer}
     </PublicSurface>
   )
 }

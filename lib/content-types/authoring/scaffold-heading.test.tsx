@@ -19,6 +19,7 @@ import * as outline from "@/lib/blocks/page-outline"
 import { bindBlockFields, PageHeading, RichText } from "@/components/block-kit"
 import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
 import type { BlockRenderContext } from "@/lib/blocks/links"
+import { libraryRoot } from "@/test-utils/fixture-place"
 import { asFixtureProse, fixtureProseDef, fixtureProseType } from "@/test-utils/fixture-blocks"
 import { DefaultBlockBodyRenderer } from "@/components/blocks/_shared/default-block-body"
 import type { BlockBodyRendererProps } from "@/components/content-types/types"
@@ -155,7 +156,7 @@ describe("factory page-owned Heading", () => {
                 }
               : {}),
           })
-          const generated = scaffoldContentType(spec)
+          const generated = scaffoldContentType(spec, libraryRoot())
           const { eventContentType: descriptor } = load<{
             eventContentType: ContentTypeDescriptor
           }>(generated.descriptorSource, {

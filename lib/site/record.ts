@@ -5,6 +5,7 @@ import {
 import { dirname, join, posix } from "node:path"
 import { findGitCopy, isShallowRepository } from "./git-history"
 import { guardedPath } from "./linked-paths"
+import { RECORD_PATH } from "./list-source"
 
 /**
  * The first-copy record of a child (ownership boundary design, section 5.3).
@@ -15,14 +16,14 @@ import { guardedPath } from "./linked-paths"
  */
 
 export const SITE_DIRECTORY = "site"
-export const RECORD_PATH = "site/.formulacms/first-copies.json"
+export { RECORD_PATH }
 export const ORIGINALS_DIRECTORY = "site/.formulacms/originals"
 
 /** Files of the record that may be absent: a missing one means "nothing recorded yet", never a refusal. */
 export const OPTIONAL_RECORD_FILES: readonly string[] = ["site/block-reference-contracts.json"]
 
 /** An open set. A reader ignores a kind it does not know, with a warning. */
-export const KNOWN_KINDS = ["block", "content-type", "part", "styles", "text", "settings", "manifest"] as const
+export const KNOWN_KINDS = ["block", "content-type", "part", "chrome", "styles", "text", "settings", "manifest"] as const
 
 /** Every reader asks this before it acts on an item: an unknown kind is left alone (design 5.3). A writer keeps the item as it is. */
 export function isKnownKind(kind: string): boolean {
@@ -192,6 +193,15 @@ export function writeFileDurably(root: string, path: string, bytes: Buffer | str
 
 export function writeRecord(root: string, record: FirstCopyRecord): void {
   writeFileDurably(root, RECORD_PATH, serializeRecord(validateRecord(record)))
+}
+
+/** The record after the delete of one item. It keeps the name and the asset paths, so no later run brings the item back. Every delete uses this. */
+export function withDeletedItem(record: FirstCopyRecord, { kind, name, assetPaths = [] }: Pick<RecordItem, "kind" | "name" | "assetPaths">): FirstCopyRecord {
+  return {
+    ...record,
+    items: record.items.filter((entry) => !(entry.kind === kind && entry.name === name)),
+    deleted: [...record.deleted, { kind, name, assetPaths }],
+  }
 }
 
 /** Kinds this release does not know. A reader warns and goes on. */

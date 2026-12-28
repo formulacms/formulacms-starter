@@ -141,7 +141,7 @@ function judge(file: string, specifier: string): string | undefined {
   }
   // Node built-ins are not formulacms modules and carry no look.
   if (specifier.startsWith("node:")) return undefined
-  if (!PACKAGE_NAME.test(specifier)) {
+  if (!PACKAGE_NAME.test(specifier) || specifier.split("/").includes("..")) {
     return `${file} imports "${specifier}", which is not a package name or a path inside site/. Use "@/site/..." or a relative path inside site/.`
   }
   if (packageRefused(specifier)) {
@@ -150,10 +150,15 @@ function judge(file: string, specifier: string): string | undefined {
   return undefined
 }
 
+/** Whether the site file `file` may import `specifier`. */
+export function isAllowedSiteImport(file: string, specifier: string): boolean {
+  return judge(file, specifier) === undefined
+}
+
 interface FoundImport {
   /** `undefined` when the module name is not a plain string. */
   specifier: string | undefined
-  kind: "import" | "dynamic import" | "require"
+  kind: "import" | "dynamic import" | "require" | "worker"
   line: number
 }
 
@@ -168,11 +173,21 @@ function literalText(node: ts.Node | undefined): string | undefined {
   return node && ts.isStringLiteralLike(node) ? node.text : undefined
 }
 
+/** The `X` of `new Worker(new URL(X, import.meta.url))`, which the bundler follows like an import. A web address is not one. */
+function workerAddress(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isNewExpression(node) || !/(?:^|\.)(?:Shared)?Worker$/.test(node.expression.getText())) return undefined
+  const url = node.arguments?.[0]
+  if (!url || !ts.isNewExpression(url) || url.expression.getText() !== "URL" || url.arguments?.[1]?.getText() !== "import.meta.url") return undefined
+  return /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(literalText(url.arguments[0]) ?? "") ? undefined : url.arguments[0]
+}
+
 function findImports(path: string, source: string): FoundImport[] {
   const script = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, scriptKind(path))
   const found: FoundImport[] = []
   const lineOf = (node: ts.Node) => script.getLineAndCharacterOfPosition(node.getStart(script)).line + 1
   function visit(node: ts.Node) {
+    const worker = workerAddress(node)
+    if (worker) found.push({ specifier: literalText(worker), kind: "worker", line: lineOf(node) })
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       found.push({ specifier: literalText(node.moduleSpecifier), kind: "import", line: lineOf(node) })
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
@@ -230,7 +245,7 @@ function firstSyntaxError(path: string, source: string): string | undefined {
 
 /**
  * Check the imports of one file. Reads static imports, `import type`,
- * re-exports, `import()` and `require()` with a plain string. A computed
+ * re-exports, `import()`, `require()` and the address of a worker with a plain string. A computed
  * module name is refused, because nothing can check it. Files that are not
  * scripts (CSS, JSON, images) are skipped. Never throws on bad source.
  */
@@ -248,7 +263,7 @@ export function checkSiteFileImports(path: string, source: string): ImportRefusa
   const refusals: ImportRefusal[] = []
   for (const found of findImports(path, source)) {
     if (found.specifier === undefined) {
-      const what = found.kind === "require" ? "require()" : "import()"
+      const what = found.kind === "worker" ? "a worker" : found.kind === "require" ? "require()" : "import()"
       refusals.push({ file: path, specifier: "", message: `${path} (line ${found.line}) uses ${what} with a computed module name. Write the module name as plain text in quotes, so that the build can check it.` })
       continue
     }

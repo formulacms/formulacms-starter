@@ -3,9 +3,9 @@ import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-/** Hash committed bytes for a clean tracked file, working bytes otherwise.
- * Links and directories (including submodules) are deliberately unsupported. */
-export function shippedHash(root: string, path: string): string | null | "unsupported" {
+/** What is at a path that the release names. It opens no file and does not ask Git, so call it before any read.
+ * A path outside the project and a private file throw. Links and directories (including submodules) are unsupported. */
+export function shippedKind(root: string, path: string): "file" | "absent" | "unsupported" {
   if (!path || path.startsWith("/") || path.split("/").some((p) => p === ".." || p === ".")) {
     throw new Error(`Expected a relative path: ${path}`)
   }
@@ -18,7 +18,7 @@ export function shippedHash(root: string, path: string): string | null | "unsupp
     try {
       stats = lstatSync(current)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent"
       throw error
     }
     if (stats.isSymbolicLink()) return "unsupported"
@@ -26,6 +26,13 @@ export function shippedHash(root: string, path: string): string | null | "unsupp
       if (!stats.isDirectory() || existsSync(join(current, ".git"))) return "unsupported"
     } else if (!stats.isFile()) return "unsupported"
   }
+  return "file"
+}
+
+/** Hash committed bytes for a clean tracked file, working bytes otherwise. */
+export function shippedHash(root: string, path: string): string | null | "unsupported" {
+  const kind = shippedKind(root, path)
+  if (kind !== "file") return kind === "absent" ? null : kind
   // Literal paths: to Git, `app/[id]/page.tsx` is also a pattern.
   const git = (args: string[]) => spawnSync("git", ["--literal-pathspecs", "-C", root, ...args], { encoding: "buffer", maxBuffer: 201 * 1024 * 1024 })
   const repo = git(["rev-parse", "--is-inside-work-tree"])

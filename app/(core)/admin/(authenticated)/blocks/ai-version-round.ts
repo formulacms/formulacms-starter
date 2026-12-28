@@ -3,17 +3,16 @@ import "server-only"
 // Another version of a held copy, dark or with the styles of the site: one job for each copy, so a second window or a second
 // press pays nothing. Like the rounds of a paste, the first answer and the repair each have a request of their own.
 
-import { readFile } from "node:fs/promises"
 import { heldAnswer, holdVersion } from "@/app/(sim)/block-sim/from-code/held"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { readDarkTable } from "@/lib/blocks/authoring/code/dark-version"
 import { reasonOf } from "@/lib/blocks/authoring/code/emit"
 import { repairFault, type RepairFault } from "@/lib/blocks/authoring/code/repair"
-import { rootFile } from "@/lib/blocks/authoring/paths"
 import { previewBlockSpecPersistence } from "@/lib/blocks/authoring/persist"
 import { assertBlockWritesReady } from "@/lib/blocks/authoring/write-lock"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import { asBlockWriteRefusal } from "@/lib/place"
+import { siteCss } from "@/lib/site/generated-outputs"
 import { BlockCreatorSetupError, prepareBlockCreatorRun } from "./ai-creator-run"
 import { HOUR, notAnswered, refused, type PasteRound } from "./ai-paste-round"
 
@@ -87,7 +86,9 @@ async function oneRound<More>(version: Version<More>, id: string, copy: Copy, jo
   const { last } = job
   // Save would refuse, so AI is not paid.
   assertBlockWritesReady()
-  const css = await readFile(rootFile(process.cwd(), "app/globals.css"), "utf8")
+  // The job knows its round before the round goes on.
+  await null
+  const css = siteCss(process.cwd())
   const prompt = version.question(copy, css, last && { answer: last.answer, faults: last.faults.map(({ line }) => line) })
   let text = "{}"
   if (prompt !== undefined) {

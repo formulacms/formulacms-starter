@@ -30,6 +30,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The starter repository has no site/ folder. A site made from it has its own in Git.
+      - name: Make the site folder (starter repository only)
+        if: github.repository == 'formulacms/formulacms-starter'
+        run: pnpm site:first-copies
+
       - name: Dependency high-advisory gate (DEP-09)
         run: pnpm audit --audit-level high
 

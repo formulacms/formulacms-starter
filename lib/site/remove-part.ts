@@ -4,7 +4,7 @@ import { PLACE_PATH, readPlace, type Place } from "../place"
 import { rootFile } from "../blocks/authoring/paths"
 import { generatedPaths } from "./adoption"
 import { LinkedPathError, assertWritable } from "./linked-paths"
-import { RECORD_PATH, isKnownKind, readRecord, RecordFormatError, writeRecord, type FirstCopyRecord, type RecordItem } from "./record"
+import { RECORD_PATH, isKnownKind, readRecord, RecordFormatError, withDeletedItem, writeRecord, type FirstCopyRecord, type RecordItem } from "./record"
 import type { Runners } from "./first-copies"
 import { REMOVE_SOURCE, lockTargets, withSiteStepLock } from "./step-lock"
 
@@ -156,12 +156,7 @@ export async function removePart(options: {
     }
     await step("files-deleted")
 
-    const current = readRecord(root)!
-    writeRecord(root, {
-      ...current,
-      items: current.items.filter((entry) => !(entry.kind === item.kind && entry.name === item.name)),
-      deleted: [...current.deleted, { kind: item.kind, name: item.name, assetPaths: item.assetPaths ?? [] }],
-    })
+    writeRecord(root, withDeletedItem(readRecord(root)!, item))
     await step("moved")
     log(`Removed "${item.name}" from site/. It stays removed: the first-copy step does not bring it back.`)
     return lines

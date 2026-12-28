@@ -4,10 +4,11 @@ import {
 import { dirname, join } from "node:path"
 import { PLACE_PATH, readPlace, type Place } from "../place"
 import { rootFile } from "../blocks/authoring/paths"
+import { hasCreationRecord, interruptedCreationMessage } from "../content-types/authoring/recovery"
 import { adoptionRefusal, generatedPaths } from "./adoption"
 import { applyAdditive } from "./additive"
 import {
-  firstCopyList, importClosureProblems, listHasPage, listProblems, listRenames,
+  firstCopyList, importClosureProblems, listProblems, listRenames,
   type FirstCopyItem, type FirstCopyList,
 } from "./first-copy-list"
 import { findGitCopy, isShallowRepository, SHALLOW_NOTE, siteHasCommit } from "./git-history"
@@ -39,8 +40,8 @@ import { FIRST_COPIES_SOURCE, lockTargets, withSiteStepLock } from "./step-lock"
  */
 
 export const STAGING_DIRECTORY = ".site-staging"
-export const NOT_READY_MESSAGE = "This formulacms release does not use a site/ folder yet."
-export const COMMIT_LINE = "Commit site/ now, so that Git can bring it back."
+export const COMMIT_LINE =
+  "Commit site/ now, with the generated files outside it that changed too. Then Git can bring them back, and a hosted build finds them."
 const NOTHING_CHANGED = "Nothing was changed."
 
 /** A refusal. The message is for the site owner; nothing was written. */
@@ -144,7 +145,8 @@ function decide(root: string, list: FirstCopyList): Plan {
     refuse(`formulacms cannot tell what this folder is, because .formulacms/place.json is missing or damaged. ${NOTHING_CHANGED}`)
   }
   if (place === "mother") refuse(`This folder is the formulacms source, not a site. The first-copy step only runs in a site that was made from a starter. ${NOTHING_CHANGED}`)
-  if (!listHasPage(list)) refuse(NOT_READY_MESSAGE)
+  // Every path of the step ends with the content-type sync, which would register a half-created type.
+  if (hasCreationRecord(root)) refuse(`${interruptedCreationMessage("Run pnpm dev again.")}\n${NOTHING_CHANGED}`)
   const problems = listProblems(list)
   if (problems.length > 0) throw new Error(`The first-copy list of this formulacms release has mistakes:\n${problems.join("\n")}`)
 
@@ -183,7 +185,7 @@ function decide(root: string, list: FirstCopyList): Plan {
   if (copy.kind === "found") refuse(`site/ was deleted. Git has a copy of it. Run \`${copy.command}\` to bring it back. ${notSiteRestore} ${never} ${NOTHING_CHANGED}`)
   if (copy.kind === "unknown") refuse(`Git could not tell whether site/ was committed before. Run \`${copy.command}\` to check. If it lists commits, bring site/ back with \`git restore --source=<that commit> site/\`. ${notSiteRestore} ${never} ${NOTHING_CHANGED}`)
 
-  const adoption = adoptionRefusal(root)
+  const adoption = adoptionRefusal(root, list.items.flatMap((item) => (item.kind === "content-type" ? [item.name] : [])))
   if (adoption) refuse(`${adoption}\n${NOTHING_CHANGED}`)
   assertTargets(root, [`${STAGING_DIRECTORY}/.folder-check`, ...sharedTargets(root)])
   return { kind: "first", shallow: isShallowRepository(root) }

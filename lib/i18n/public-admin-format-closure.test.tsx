@@ -7,7 +7,7 @@ import fr from "@/messages/admin/fr.json"
 import Dashboard from "@/app/(core)/admin/(authenticated)/page"
 import { formatLocalDate, formatLocalDateTime } from "./local-date-format"
 import { adminDateTimeFormats } from "./time-preferences"
-import { PUBLIC_MESSAGES } from "./public-messages"
+import { PUBLIC_MESSAGES } from "./public-message-catalog"
 
 const state = vi.hoisted(() => ({
   locale: "fr",

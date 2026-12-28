@@ -24,8 +24,8 @@ vi.mock("next-intl/server", () => ({
 vi.mock("next-intl", () => ({
   NextIntlClientProvider: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock("@/lib/blocks/public-site-shell.server", () => ({
-  loadPublicSiteShell: reads.shell,
+vi.mock("@/lib/blocks/public-site-chrome.server", () => ({
+  renderPublicSiteChrome: reads.shell,
 }))
 vi.mock("@/convex/lib/blocks/presentations", () => ({
   readBlockPresentationCatalog: reads.catalog,

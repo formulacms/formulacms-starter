@@ -18,5 +18,7 @@ export type AdmissionRefusal = {
   rule: BlockAdmissionRule
   cause: AdmissionCause
 }
+/** The longest name of a block, without the spaces around it. The screen asks this before AI starts. */
+export const BLOCK_NAME_LIMIT = 80
 /** The internal name is reserved or could not be checked; `message` is translated. */
 export type BlockNameRefusal = { status: "refused"; reason: "name"; message: string }

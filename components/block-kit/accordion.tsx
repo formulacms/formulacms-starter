@@ -4,7 +4,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-} from "@/components/ui/accordion"
+} from "@/lib/site/parts.generated"
 
 /** Bound content is resolved by the server renderer before these client
  * islands. No descriptor, context callback or editor write crosses the boundary.

@@ -25,6 +25,7 @@ import type { RenamedBlock, UpdatedBlock } from "@/lib/blocks/authoring/persist"
 import { BlockDeletionGateError, runBlockGate, runDeletionGate } from "./gate"
 import { shouldForceBlockDeletionGateFailure } from "@/lib/blocks/verification"
 import { readBlockModelSourceRevision } from "@/lib/blocks/authoring/model-source-revision"
+import { assertBlockNotArchived } from "@/lib/site/paths"
 
 function assertLocalBlockWrite(): void {
   assertLocalDevelopment("Block edits")
@@ -99,6 +100,7 @@ async function loadBlockService() {
 /**
  * Archive or restore a Block Type: a change of the blocks manifest, so local
  * development only, even when called by ID. The live site gets it with the code.
+ * "blocked": a page uses the block, or the check of the pages is not complete.
  */
 export async function setBlockArchivedAction({
   type,
@@ -106,7 +108,7 @@ export async function setBlockArchivedAction({
 }: {
   type: string
   archived: boolean
-}): Promise<void> {
+}): Promise<{ status: "done" | "blocked" }> {
   await requireAuth("Sign in to manage blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
@@ -119,15 +121,24 @@ export async function setBlockArchivedAction({
         read: async () =>
           (await fetchAuthQuery(api.cms.blocks.getBlockAuthoringState, {}))
             ?.archivedTypes,
+        readUsage: () =>
+          fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }),
       })
     )
   } catch (error) {
+    if (
+      error instanceof ConvexError &&
+      (error.data === "BLOCK_TYPE_REFERENCED_BY_PUBLICATION" ||
+        error.data === "BLOCK_USAGE_CHECK_INCOMPLETE")
+    )
+      return { status: "blocked" }
     // The button shows its own short message; the reason stands here.
     if (error instanceof BlockArchiveNotTakenError) console.error(error.message)
     throw error
   }
   revalidatePath("/admin/blocks")
   revalidatePath(`/admin/blocks/${type}`)
+  return { status: "done" }
 }
 
 /** Curate presentation choices through the trusted effective catalog. */
@@ -140,6 +151,7 @@ export async function setPresentationArchivedAction(args: {
   await requireAuth("Sign in to manage blocks.")
   assertLocalBlockWrite()
   await requireInstallationOwner("Only the installation owner can edit blocks.")
+  await withBlockWriteAction(async () => assertBlockNotArchived(args.type))
   const catalog = await fetchAuthMutation(
     api.cms.blocks.setPresentationArchived,
     args

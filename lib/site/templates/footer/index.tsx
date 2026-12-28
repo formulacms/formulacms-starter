@@ -1,11 +1,5 @@
-import {
-  decideMenu,
-  type ShownPanelSection,
-  type ShownTarget,
-} from "@/lib/admin/menu/public-visibility"
-import { safeHref, safeMenuHref } from "@/lib/navigation/safe-href"
-import { opensInNewTab } from "@/lib/menu/link-target"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
+import { MenuLink } from "@/components/public/behaviour/menu-link"
 import Image from "next/image"
 import Link from "next/link"
 import {
@@ -17,13 +11,14 @@ import {
   Rss,
   Code,
 } from "lucide-react"
-import { Separator } from "@/components/ui/separator"
+import { Separator } from "@/lib/site/parts.generated"
 import {
-  dynamicListSourceKey,
   isColumnPanel,
-  type CanonicalResolvedNavItem,
-  type MenuCardsBySource,
-} from "@/convex/lib/menu"
+  listCards,
+  type PublicFooterProps,
+  type PublicMenuCards,
+  type PublicMenuSection,
+} from "@/lib/menu/public-contract"
 import { cn } from "@/lib/utils"
 import { MenuLabel } from "@/components/menu-icons"
 
@@ -34,40 +29,12 @@ const columnClass = {
   4: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
 } as const
 
-function FooterTargetLink({
-  target,
-  className,
-  children,
-}: {
-  target: ShownTarget
-  className?: string
-  children: React.ReactNode
-}) {
-  const href = safeMenuHref(target)
-  if (href === null) return <span className={className}>{children}</span>
-  return target.type === "external" ? (
-    <a
-      href={href}
-      className={className}
-      {...(opensInNewTab(target)
-        ? { target: "_blank", rel: "noopener noreferrer" }
-        : {})}
-    >
-      {children}
-    </a>
-  ) : (
-    <Link href={href} className={className}>
-      {children}
-    </Link>
-  )
-}
-
 function FooterSection({
   section,
   cardsBySource,
 }: {
-  section: ShownPanelSection
-  cardsBySource: MenuCardsBySource
+  section: PublicMenuSection
+  cardsBySource: PublicMenuCards
 }) {
   if (section.kind === "featured") {
     if (section.link)
@@ -77,9 +44,7 @@ function FooterSection({
             section={{ ...section, link: undefined }}
             cardsBySource={cardsBySource}
           />
-          <FooterTargetLink target={section.link.target}>
-            {section.link.label}
-          </FooterTargetLink>
+          <MenuLink target={section.link.target}>{section.link.label}</MenuLink>
         </div>
       )
     const content = (
@@ -105,15 +70,15 @@ function FooterSection({
       "block text-body text-on-surface-muted hover:text-on-surface"
     )
     return section.target ? (
-      <FooterTargetLink target={section.target} className={className}>
+      <MenuLink target={section.target} className={className}>
         {content}
-      </FooterTargetLink>
+      </MenuLink>
     ) : (
       <div className={className}>{content}</div>
     )
   }
   if (section.kind === "dynamicList") {
-    const cards = cardsBySource[dynamicListSourceKey(section.source)] ?? []
+    const cards = listCards(section, cardsBySource)
     return (
       <section>
         {section.heading && (
@@ -124,7 +89,7 @@ function FooterSection({
         <ul className="space-y-stack">
           {cards.map((card) => (
             <li key={card.pageId}>
-              {card.href && safeHref(card.href) ? (
+              {card.href ? (
                 <Link
                   href={card.href}
                   className="text-body text-on-surface-muted hover:text-on-surface"
@@ -140,12 +105,12 @@ function FooterSection({
           ))}
         </ul>
         {section.seeAll && (
-          <FooterTargetLink
+          <MenuLink
             target={section.seeAll.target}
             className="mt-stack inline-block text-body font-semibold text-brand hover:underline"
           >
             {section.seeAll.label}
-          </FooterTargetLink>
+          </MenuLink>
         )}
       </section>
     )
@@ -160,7 +125,7 @@ function FooterSection({
       <ul className="space-y-stack">
         {section.links.map((link) => (
           <li key={link.id}>
-            <FooterTargetLink
+            <MenuLink
               target={link.target}
               className="flex items-start gap-2 text-body text-on-surface-muted hover:text-on-surface"
             >
@@ -170,7 +135,7 @@ function FooterSection({
                   <span className="block text-caption">{link.description}</span>
                 )}
               </span>
-            </FooterTargetLink>
+            </MenuLink>
           </li>
         ))}
       </ul>
@@ -178,39 +143,21 @@ function FooterSection({
   )
 }
 
-export type ChromeData = {
-  siteName?: string
-  contactEmail?: string
-  contactPhone?: string
-  contactAddress?: string
-  socialFacebook?: string
-  socialInstagram?: string
-  socialX?: string
-  socialLinkedin?: string
-}
-
-interface FooterProps {
-  footerMenu: { nav: CanonicalResolvedNavItem[] } | null
-  chrome: ChromeData | null
-  logoUrl: string | null
-  locale: string
-  defaultLocale: string
-  cardsBySource?: MenuCardsBySource
-}
-
-export function Footer({
-  footerMenu,
+/**
+ * The footer of every public page. It renders on the server.
+ *
+ * An error in `SiteFooter` itself leaves only the place of the footer empty, but an error in a component
+ * inside it, while the server renders, stops `next build` or answers a page made per request with status 500.
+ */
+export function SiteFooter({
+  menu: { items: navItems, cardsBySource },
   chrome,
   logoUrl,
   locale,
-  defaultLocale,
-  cardsBySource = {},
-}: FooterProps) {
+  homeHref,
+}: PublicFooterProps) {
   const messages = getPublicMessages(locale).chrome
-  const homeHref = defaultLocale === locale ? "/" : `/${locale}`
   const siteName = chrome?.siteName
-
-  const navItems = decideMenu(footerMenu?.nav ?? [], cardsBySource).items
 
   const hasContact =
     !!chrome?.contactEmail || !!chrome?.contactPhone || !!chrome?.contactAddress
@@ -287,12 +234,12 @@ export function Footer({
                   return (
                     <li key={item.id} className="space-y-6">
                       {item.target ? (
-                        <FooterTargetLink
+                        <MenuLink
                           target={item.target}
                           className="text-body font-semibold text-on-surface hover:text-brand"
                         >
                           <MenuLabel item={item} />
-                        </FooterTargetLink>
+                        </MenuLink>
                       ) : (
                         <h2 className="text-body font-semibold text-on-surface hover:text-brand">
                           {item.label}

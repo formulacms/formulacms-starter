@@ -361,16 +361,21 @@ export function generateMenuId(): string {
   return `menu_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
 }
 
+/** A panel with B in place of its sections, and L in place of its own texts. */
+type WithSections<T, B, L> = T extends readonly (infer Entry)[]
+  ? WithSections<Entry, B, L>[]
+  : T extends object
+    ? {
+        [K in keyof T]: K extends "sections"
+          ? B[]
+          : K extends "title" | "description"
+            ? L
+            : WithSections<T[K], B, L>
+      }
+    : T
+
 /** The two persisted layouts share one traversal and mapping boundary. */
-export type PanelTree<B, L = unknown> =
-  | { columns: 1 | 2 | 3 | 4; sections: B[]; footer?: { sections: B[] } }
-  | {
-      layout: "columns"
-      columns: { id: string; sections: B[] }[]
-      footer?: { sections: B[] }
-      title?: L
-      description?: L
-    }
+export type PanelTree<B, L = unknown> = WithSections<Panel, B, L>
 
 export function isColumnPanel<P extends { columns: unknown }>(
   panel: P

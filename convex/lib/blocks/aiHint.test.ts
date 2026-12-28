@@ -8,6 +8,8 @@ import { describe, expect, test } from "vitest"
 import { blockDefs, REGISTERED_BLOCK_TYPES } from "./index"
 
 describe("ADR-0014 — block descriptor aiHint", () => {
+  // A site can have no block, and vitest refuses a file without a test.
+  if (!REGISTERED_BLOCK_TYPES.length) test.skip("no block is registered", () => {})
   for (const type of REGISTERED_BLOCK_TYPES) {
     test(`${type} has a non-empty aiHint.purpose`, () => {
       const hint = blockDefs[type].aiHint

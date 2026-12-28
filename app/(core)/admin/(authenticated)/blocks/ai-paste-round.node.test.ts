@@ -15,6 +15,7 @@ import { SERVER_ACTION_BODY_LIMIT_BYTES } from "@/lib/server-action-body-limit"
 import { runSubscriptionCliProcess, type SpawnSubscriptionCli } from "@/scripts/lib/subscription-cli-process"
 import { writeHtml } from "@/lib/blocks/authoring/code/react-html"
 import * as siteStyles from "@/lib/blocks/authoring/code/site-styles"
+import * as siteOutputs from "@/lib/site/generated-outputs"
 import * as persist from "@/lib/blocks/authoring/persist"
 import * as creatorRun from "./ai-creator-run"
 import { runDarkRound } from "./ai-dark-round"
@@ -99,6 +100,8 @@ beforeEach(() => {
     getFunctionName(reference).endsWith("admitLocalAttempt")
       ? { admitted: true, attemptKey: request.attemptKey, estimateMicros: 1, priceRevision: "test" } : {})
   vi.spyOn(console, "error").mockImplementation(() => {})
+  // The answers in this file are made for the colours of formulacms, and a site has its own.
+  vi.spyOn(siteOutputs, "siteCss").mockReturnValue(readFileSync("app/globals.css", "utf8"))
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -543,6 +546,13 @@ describe("the version of a held copy with the styles of the site", () => {
     expect(await runDarkRound({ dark: id, again: false }, new AbortController().signal)).toMatchObject({ status: "refused", reason: "AI is not enabled. You can enable it here." })
     // A text that lies on another part: nobody can say what is behind it.
     expect(await styled(floating)).toMatchObject({ status: "held", kept: [], check: [{ text: "Our crew" }] })
+  }, 20_000)
+
+  // Release 0.5.8, unit A: the owner wrote a white text colour in site/styles/tokens.css.
+  it("reads the colours that the owner wrote in site/styles, and names the text that they make hard to read", async () => {
+    const id = await copyOf("text-slate-900")
+    vi.spyOn(siteOutputs, "siteCss").mockReturnValueOnce(`${readFileSync("app/globals.css", "utf8")}\n@layer site-public { [data-public-ui] { --foreground: #ffffff; } }`)
+    expect(await styled(id)).toMatchObject({ status: "held", check: expect.arrayContaining([{ text: "Open daily" }]) })
   }, 20_000)
 
   it("asks AI about the open place, once for two windows, and Cancel in one or in both keeps the copy", async () => {

@@ -29,6 +29,8 @@ export function appearanceError(intent: "save" | "undo", code: string | undefine
       return fr ? "Une autre modification est en cours. Attendez qu’elle se termine, puis réessayez." : "Another block change is in progress. Wait for it to finish, then try again."
     case "pending":
       return fr ? "Une modification précédente s’est interrompue. Demandez à votre développeur de la vérifier avant de réessayer." : "An earlier block change stopped before it finished. Ask your developer to check it before trying again."
+    case "archived":
+      return fr ? "Ce bloc est archivé. Restaurez-le d’abord." : "This block is archived. Restore it first."
     case "owner":
       return fr ? "Seul le propriétaire du site peut modifier ce bloc. Connectez-vous avec le compte propriétaire." : "Only the site owner can change this block. Sign in with the owner account."
     case "local-only":

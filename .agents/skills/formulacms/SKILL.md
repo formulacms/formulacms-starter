@@ -172,7 +172,8 @@ still read for one release. When that server is available:
 3. Treat results as metadata only. Never infer installation, entitlement, or
    write authority that the result does not explicitly provide.
 
-When MCP is unavailable, inspect `lib/blocks/blocks.manifest.json` and
+When MCP is unavailable, inspect `site/blocks.manifest.json` (or, without a
+`site/` folder, `lib/blocks/blocks.manifest.json`) and
 `convex/lib/blocks/index.ts`. Do not copy catalog entries into this skill.
 
 ## Examples

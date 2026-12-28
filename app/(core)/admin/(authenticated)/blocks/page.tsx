@@ -1,4 +1,4 @@
-import { getTranslations } from "next-intl/server"
+import { getLocale, getTranslations } from "next-intl/server"
 import { stat } from "node:fs/promises"
 import { connection } from "next/server"
 import { notFound } from "next/navigation"
@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
 import { getBlockCatalog } from "@/lib/blocks/catalog"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 import { getStarterShipList } from "@/lib/blocks/starter-ship"
 import { thumbnail } from "@/lib/blocks/thumbnails"
 import {
@@ -29,7 +30,7 @@ async function fileExists(absolutePath: string): Promise<boolean> {
 export default async function AdminBlocksPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ verify?: string | string[] }>
+  searchParams?: Promise<{ verify?: string | string[]; tab?: string | string[] }>
 }) {
   if (process.env.NODE_ENV === "production") notFound()
 
@@ -39,14 +40,14 @@ export default async function AdminBlocksPage({
   await connection()
 
   const t = await getTranslations("blocks.catalog")
+  const locale = await getLocale()
+  const query = await searchParams
   const catalog = getBlockCatalog()
 
   // Archived Block Types come from the siteSettings singleton. A failed read
   // is an explicit unknown state: the catalog stays browsable, but it must not
   // claim every type is active or expose lifecycle mutations.
-  const verificationScenario = resolveBlockVerificationScenario(
-    (await searchParams)?.verify
-  )
+  const verificationScenario = resolveBlockVerificationScenario(query?.verify)
   const archivedTypeList =
     verificationScenario === "archive-read-failure"
       ? null
@@ -66,8 +67,11 @@ export default async function AdminBlocksPage({
   const tiles: BlockCatalogTile[] = await Promise.all(
     catalog.map(async (item) => {
       const { url, file } = thumbnail(item.type)
+      const shown = adminBlockMetadata(item.type, locale)
       return {
         ...item,
+        label: shown?.label ?? item.label,
+        description: shown?.description ?? item.description,
         thumbnailUrl: (await fileExists(file)) ? url : null,
         archived: archivedTypes?.has(item.type) ?? null,
         shipped: shippedTypes.has(item.type),
@@ -101,6 +105,7 @@ export default async function AdminBlocksPage({
           `setStarterShippedAction` enforces. */}
       <BlockCatalogGrid
         items={tiles}
+        initialTab={query?.tab === "archived" || query?.tab === "user" ? query.tab : "system"}
         canShip={shipList !== null && isLocalDevelopment()}
         isEngine={shipList !== null}
       />

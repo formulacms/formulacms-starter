@@ -1,10 +1,19 @@
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { PresentationLocaleProvider } from "@/components/public/presentation-locale"
 import RootNotFound from "./not-found"
 import NotFound from "./(public)/[locale]/not-found"
 import ErrorPage from "./(public)/[locale]/error"
+
+// Real case: a site owner sets the light and dark modes of the site. With "both"
+// the root page follows the device of the visitor, and jsdom has no matchMedia.
+const site = vi.hoisted(() => ({ modes: "light" }))
+vi.mock("@/config/site-modes", () => ({ get SITE_MODES() { return site.modes } }))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function renderedTitle(element: ReactNode) {
   const markup = renderToStaticMarkup(element)
@@ -12,7 +21,11 @@ function renderedTitle(element: ReactNode) {
 }
 
 describe("public error document titles", () => {
-  test("the root not-found page has an English title", () => {
+  test.each(["light", "dark", "both"])("the root not-found page of a site that shows %s has an English title", (modes) => {
+    site.modes = modes
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false, addListener: vi.fn(), removeListener: vi.fn(),
+    }))
     expect(renderedTitle(<RootNotFound />)).toBe("Page not found")
   })
 

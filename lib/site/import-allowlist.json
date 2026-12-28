@@ -15,6 +15,11 @@
       "reason": "shared field descriptors such as the button group"
     },
     {
+      "path": "convex/lib/blocks/identity",
+      "kind": "behaviour",
+      "reason": "type of the notes on what the coverage check of a block cannot see"
+    },
+    {
       "path": "convex/lib/blocks",
       "kind": "behaviour",
       "reason": "block types and descriptors (generated registry) that a renderer reads"
@@ -55,6 +60,16 @@
       "reason": "outline helpers (which heading level a block may use)"
     },
     {
+      "path": "lib/forms/contact",
+      "kind": "frozen",
+      "reason": "fields, limits and texts of the contact form; the code that sends a message owns them"
+    },
+    {
+      "path": "lib/forms/contact-presentation",
+      "kind": "frozen",
+      "reason": "binds a contact block to the form of the Forms module"
+    },
+    {
       "path": "components/content-types/types",
       "kind": "behaviour",
       "reason": "renderer prop types for content types"
@@ -63,6 +78,71 @@
       "path": "lib/utils",
       "kind": "behaviour",
       "reason": "`cn` and its Tailwind merge setup (design section 6)"
+    },
+    {
+      "path": "lib/site/public-portal",
+      "kind": "behaviour",
+      "reason": "where menus and dialogs of the public surface open; shared with the controls of formulacms"
+    },
+    {
+      "path": "lib/site/parts.generated",
+      "kind": "behaviour",
+      "reason": "names the site's own parts (button, menus, sheet); the header and the footer take their parts from it"
+    },
+    {
+      "path": "lib/menu/public-contract",
+      "kind": "behaviour",
+      "reason": "what FormulaCMS gives to the header and the footer: the menu that a visitor may see, the languages, the settings"
+    },
+    {
+      "path": "components/public/presentation-locale",
+      "kind": "behaviour",
+      "reason": "the language of the page for client parts"
+    },
+    {
+      "path": "components/public/behaviour/menu-link",
+      "kind": "behaviour",
+      "reason": "a safe link of a menu and the mark of the page that is shown"
+    },
+    {
+      "path": "components/public/behaviour/site-header-fit",
+      "kind": "behaviour",
+      "reason": "chooses the full menu or the menu button by the free width"
+    },
+    {
+      "path": "components/public/behaviour/use-account",
+      "kind": "behaviour",
+      "reason": "sign-in state and sign-out of the visitor"
+    },
+    {
+      "path": "components/public/behaviour/use-languages",
+      "kind": "behaviour",
+      "reason": "the languages in which the page is published"
+    },
+    {
+      "path": "components/public/behaviour/use-menu-pathname",
+      "kind": "behaviour",
+      "reason": "the address of the page that is shown"
+    },
+    {
+      "path": "components/public/behaviour/use-phone-menu",
+      "kind": "behaviour",
+      "reason": "opens and closes the phone menu"
+    },
+    {
+      "path": "components/public/behaviour/without-javascript",
+      "kind": "behaviour",
+      "reason": "the menu and the languages as plain links for a visitor without JavaScript"
+    },
+    {
+      "path": "components/menu-icons",
+      "kind": "frozen",
+      "reason": "the text and icon of a menu entry, the same as in the menu preview of the admin; holds the icon size"
+    },
+    {
+      "path": "lib/i18n/public-messages",
+      "kind": "frozen",
+      "reason": "the words of the header and the footer for visitors, in each language; holds visitor text"
     },
     {
       "path": "lib/media/image-presentation",
@@ -75,9 +155,19 @@
       "reason": "binds block fields to markup; holds look until L1a splits it (design section 10)"
     },
     {
+      "path": "components/block-kit/heading-slot",
+      "kind": "behaviour",
+      "reason": "one heading tag at the level that the page asks for; the accordion part puts its trigger in it"
+    },
+    {
       "path": "components/blocks/render-helpers",
       "kind": "frozen",
       "reason": "link, image, button and icon helpers; hold look until L1a splits them"
+    },
+    {
+      "path": "components/blocks/contact-form-client",
+      "kind": "frozen",
+      "reason": "the form of the Forms module: its fields, checks and sending"
     },
     {
       "path": "components/blocks/block-list",

@@ -6,6 +6,7 @@ import {
   contentTypeDescriptorModule, SITE_CONTENT_TYPE_MANIFEST,
 } from "./list-source"
 import { rootFile } from "../blocks/authoring/paths"
+import { BlockWriteRefusal } from "../place"
 
 /** Tooling only: readers and writers resolve the same selected block files. */
 export function blockPaths(type: string, root = process.cwd()) {
@@ -51,6 +52,14 @@ export function isSiteBlockWritable(type: string, root = process.cwd(), creating
 export function assertSiteBlockWritable(type: string, root = process.cwd(), creating = false): void {
   if (!isSiteBlockWritable(type, root, creating))
     throw new Error(`Block "${type}" cannot be changed: its files belong to formulacms.`)
+}
+
+/** An archived block does not change until it is restored. Call this inside the write lock:
+ * the screen of the caller can be older than the archive. */
+export function assertBlockNotArchived(type: string, root = process.cwd()): void {
+  const entries = readListFile(root, readListSource(root).blocks, "blocks") as { type: string; archived?: boolean }[]
+  if (entries.some((entry) => entry.type === type && entry.archived))
+    throw new BlockWriteRefusal({ kind: "archived" })
 }
 
 /** Journal missing site parents before the first file write, so crash recovery

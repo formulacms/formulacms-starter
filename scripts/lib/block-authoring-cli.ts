@@ -948,6 +948,18 @@ function authoritativeUsage(
   return usage as import("../../lib/blocks/authoring/service").BlockRetirementUsage
 }
 
+/** A use that the last check found. The modules of the app bring their own copy of
+ * ConvexError, so `instanceof` does not know it; the mark of Convex does. */
+function blockedByUse(error: unknown) {
+  if (!(error instanceof Error) || !(Symbol.for("ConvexError") in error)) return null
+  const { data } = error as ConvexError<string>
+  if (data === "BLOCK_TYPE_REFERENCED_BY_PUBLICATION")
+    return { status: "blocked" as const, reason: "publication_references" as const }
+  if (data === "BLOCK_USAGE_CHECK_INCOMPLETE")
+    return { status: "blocked" as const, reason: "usage_check_incomplete" as const }
+  return null
+}
+
 async function modelCommand(
   options: BlockAuthoringOptions,
   root: string,
@@ -1078,32 +1090,9 @@ async function modelCommand(
       result: outcome,
     }
   } catch (error) {
-    if (
-      options.command === "delete" &&
-      error instanceof ConvexError &&
-      error.data === "BLOCK_TYPE_REFERENCED_BY_PUBLICATION"
-    )
-      return {
-        command: options.command,
-        expectedType: type,
-        result: {
-          status: "blocked" as const,
-          reason: "publication_references" as const,
-        },
-      }
-    if (
-      options.command === "delete" &&
-      error instanceof ConvexError &&
-      error.data === "BLOCK_USAGE_CHECK_INCOMPLETE"
-    )
-      return {
-        command: options.command,
-        expectedType: type,
-        result: {
-          status: "blocked" as const,
-          reason: "usage_check_incomplete" as const,
-        },
-      }
+    const blocked = options.command === "delete" && blockedByUse(error)
+    if (blocked)
+      return { command: options.command, expectedType: type, result: blocked }
     // System blocks are never deleted (ADR-0045 amendment, 2026-11-22).
     if (
       options.command === "delete" &&
@@ -1425,6 +1414,12 @@ async function lockedCommand(
               )
               return (answer as { archivedTypes?: unknown } | null)?.archivedTypes
             },
+            readUsage: async () => {
+              if (!transport.usage) refuse("backend")
+              return authoritativeUsage(
+                await transport.usage(options.backendUrl, await token(), options.type!, false)
+              )
+            },
           },
           root,
           options.expectedRevision
@@ -1437,6 +1432,9 @@ async function lockedCommand(
           },
         }
       } catch (error) {
+        if (error instanceof BlockAuthoringCliRefusal) throw error
+        const blocked = blockedByUse(error)
+        if (blocked) return { ...header, result: blocked }
         if (error instanceof persist.BlockArchiveNotTakenError) {
           if (error.reason === "stale")
             return {

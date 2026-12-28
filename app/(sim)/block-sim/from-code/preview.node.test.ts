@@ -76,6 +76,8 @@ it("renders Team samples through the kit with the canonical Create body and sele
   const dry = await previewBlockSpecPersistence(first.spec, { rendererBody: first.rendererBody })
   expect(readFileSync(file, "utf8").split("\n").slice(1).join("\n")).toBe(dry.rendererBody)
   const html = renderToStaticMarkup(await page(first.nonce!))
+  // A short block in the tall frame: the background of the site fills all of it.
+  expect(html).toMatch(/<div data-public-simulator="" class="min-h-screen bg-background"/)
   expect(html).toContain('data-block="team"')
   expect(html).toContain("Our Team")
   expect(html).toContain("@layer site-blocks")

@@ -1,0 +1,98 @@
+/* The look of your public site: colours, corners, space and fonts.
+ * Change a value and the public site and the previews follow; the admin keeps its own look.
+ * Every .css file in this folder is loaded on the public site: put rules of your own in a new file beside this one.
+ * The first part is light mode, the second part is dark mode.
+ * In your own CSS, write a colour with its name from this file, var(--brand); var(--color-brand) has no value there. */
+[data-public-ui] {
+  /* Buttons take --primary, and --primary takes your brand colour. */
+  --brand: oklch(0.205 0 0);
+  --brand-foreground: oklch(0.985 0 0);
+  --accent-brand: oklch(0.97 0 0);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.545 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.545 0.221 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.556 0 0);
+  --input-background: oklch(0.922 0 0);
+  --success: oklch(0.485 0.118 165.612);
+  --warning: oklch(0.52 0.163 48.998);
+  --ring: oklch(0.556 0 0);
+  --public-mark-background: oklch(0.9219060168 0 0);
+  --public-mark-foreground: var(--foreground);
+  --public-cta-focus: #737373;
+
+  /* The side bar of shadcn, when you add it. */
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.556 0 0);
+
+  /* Corners. */
+  --radius: 0.625rem;
+
+  /* The space around a block, and between two paragraphs. */
+  --public-block-padding: 1.5rem;
+  --public-block-margin: 0;
+  --public-paragraph-gap: 0.75em;
+
+  /* Fonts. */
+  --public-body-family: var(--font-inter);
+  --public-heading-family: var(--font-inter);
+}
+
+.dark [data-public-ui],
+[data-public-ui].dark,
+[data-public-ui] .dark {
+  --brand: oklch(0.922 0 0);
+  --brand-foreground: oklch(0.205 0 0);
+  --accent-brand: oklch(0.269 0 0);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(0.708 0 0);
+  --input-background: oklch(1 0 0 / 15%);
+  --success: oklch(0.765 0.177 163.223);
+  --warning: oklch(0.7 0.179 58.318);
+  --ring: oklch(0.708 0 0);
+  --public-mark-background: oklch(0.3406970569 0 0);
+  --public-mark-foreground: var(--foreground);
+
+  /* The side bar of shadcn, when you add it. */
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.708 0 0);
+}

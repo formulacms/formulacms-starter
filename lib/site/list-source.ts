@@ -7,6 +7,8 @@ export const LIBRARY_BLOCK_MANIFEST = "lib/blocks/blocks.manifest.json"
 export const LIBRARY_CONTENT_TYPE_MANIFEST = "convex/lib/contentTypes/content-types.manifest.json"
 export const SITE_BLOCK_MANIFEST = "site/blocks.manifest.json"
 export const SITE_CONTENT_TYPE_MANIFEST = "site/content-types.manifest.json"
+/** The first-copy record: a project that has it is a site with files of its own in site/. */
+export const RECORD_PATH = "site/.formulacms/first-copies.json"
 
 export type ListSource = Readonly<{
   blocks: string
@@ -26,8 +28,10 @@ export function readListSource(root = process.cwd()): ListSource {
     return { blocks: SITE_BLOCK_MANIFEST, contentTypes: SITE_CONTENT_TYPE_MANIFEST }
   if (blocks || contentTypes)
     throw new Error(`Missing ${blocks ? SITE_CONTENT_TYPE_MANIFEST : SITE_BLOCK_MANIFEST}; both site manifests are required.`)
-  // TRANSITION C2/S1: today's children have neither site manifest. C2 adds
-  // deleted-site refusal; S1 removes this single compatibility branch.
+  // Without its lists a site would write into the files of formulacms.
+  if (existsSync(join(root, RECORD_PATH)))
+    throw new Error(`Missing ${SITE_BLOCK_MANIFEST} and ${SITE_CONTENT_TYPE_MANIFEST}; both site manifests are required. Put them back, for example from Git.`)
+  // Neither a list nor a record: the first-copy step has not run here yet.
   return { blocks: LIBRARY_BLOCK_MANIFEST, contentTypes: LIBRARY_CONTENT_TYPE_MANIFEST }
 }
 

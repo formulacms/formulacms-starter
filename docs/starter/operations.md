@@ -92,10 +92,14 @@ Release 0.5.7 also supports fresh installs only: the v0.5.6 to v0.5.7 hop is
 `unsupported`, and the checker refuses it
 with exit 1. Start a new site and a new Convex deployment from v0.5.7; do not
 merge or pull it into a 0.5.6 site or reuse that site’s backend.
+Release 0.5.8 also supports fresh installs only: the v0.5.7 to v0.5.8 hop is
+`unsupported`, and the checker refuses it
+with exit 1. Start a new site and a new Convex deployment from v0.5.8; do not
+merge or pull it into a 0.5.7 site or reuse that site’s backend.
 From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6 and 0.5.7) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7 and 0.5.8) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for exact tagged source-to-target paths. Validate a
 named hop before merging it:
@@ -832,6 +836,13 @@ pnpm test:run
 pnpm blocks:sync --check
 pnpm check:tokens
 ```
+
+`pnpm test:run` proves that formulacms itself works in your site. Of your own
+blocks it checks only a few basic rules, for example that each one has an `aiHint`.
+Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and
+`pnpm build`, and look at the site.
+`pnpm check:tokens` lists the colour pairs of your site that are hard to read and
+stops only for the admin colours of formulacms.
 
 Run the browser services in one terminal. Bind the production server to
 `localhost` so the local serving origin matches Next's loopback URL handling:

@@ -8,6 +8,7 @@ import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { assertSiteBlockWritable } from "@/lib/site/paths"
 import { findBlockCreationReferenceConflicts } from "../create"
 import { BlockAdmissionError } from "../factory-policy"
+import { BLOCK_NAME_LIMIT } from "../admission-feedback"
 import { CODE_NAME_LIMIT, toCamel } from "../naming"
 import { parseBlockSpecJson, previewBlockSpecPersistence } from "../persist"
 import type { PromptRefusal } from "../paste-prompts"
@@ -692,8 +693,6 @@ const outOfFlow = "The outer element of this section is fixed or absolute, so th
 export const syntaxWarning = "Check the syntax of this section before creating the block."
 export const sizeWarning = "This section is too large to send to the server. Paste a smaller section."
 
-// Mirror the trimmed label limit in persist.ts.
-const labelLimit = 80
 const slugOf = (name: string) => name.normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g, "")
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 /** Whether a name gives its block a code name. One in Japanese, Arabic, Russian or Greek has no letter for it. */
@@ -702,9 +701,9 @@ export const hasCodeName = (name: string) => /[a-z]/.test(slugOf(name))
 const codeName = (name: string) => hasCodeName(name) ? slugOf(name) : `section-${slugOf(name)}`.replace(/-$/, "")
 export function checkBlockName(input: string, suppliedType?: string) {
   const label = input.trim()
-  if (label.length > labelLimit)
-    return invalidName(`Invalid block operation: label must be ${labelLimit} characters or less`,
-      { key: "code.labelLimit", values: { limit: labelLimit } })
+  if (label.length > BLOCK_NAME_LIMIT)
+    return invalidName(`Invalid block operation: label must be ${BLOCK_NAME_LIMIT} characters or less`,
+      { key: "code.labelLimit", values: { limit: BLOCK_NAME_LIMIT } })
   const type = suppliedType ?? codeName(label)
   if (toCamel(type).length > CODE_NAME_LIMIT)
     return invalidName(`Invalid block operation: code name must be ${CODE_NAME_LIMIT} characters or less`,

@@ -1,4 +1,5 @@
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
+import { BLOCK_NAME_LIMIT } from "./admission-feedback"
 import { SYSTEM_ICON_NAMES } from "@/convex/lib/blocks/iconNames"
 import {
   DEFAULT_ACTION_LIST_PATH,
@@ -454,7 +455,7 @@ export const BLOCK_INPUT_CAPS = {
   styleDeclarations: 20_000,
   targetText: 2_000,
   imageDataUrl: 950_000,
-  suggestedName: 120,
+  suggestedName: BLOCK_NAME_LIMIT,
 } as const
 
 const CREATE_BLOCK_SOURCE_LINES = {

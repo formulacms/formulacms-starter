@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import { stylesheetText } from "@/test-utils/stylesheets"
 
 // Tailwind v4 made buttons use the default cursor. The documented restore is
 // a base rule for enabled buttons (https://tailwindcss.com/docs/upgrade-guide,
 // "Buttons use the default cursor"); disabled buttons keep the default cursor.
 describe.each([
   "app/globals.css",
+  "app/site.css",
 ])("hand cursor in %s", (path) => {
-  const css = readFileSync(path, "utf8")
+  const css = stylesheetText(path)
 
   it("gives enabled buttons and [role=button] a pointer cursor", () => {
     const rule = css.match(

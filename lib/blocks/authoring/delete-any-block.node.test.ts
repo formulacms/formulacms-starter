@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
-import { writeFixturePlace } from "@/test-utils/fixture-place"
+import { libraryGeneratedFiles, writeFixturePlace } from "@/test-utils/fixture-place"
 import { runDeletionGate } from "./gate"
 import { readManifest } from "./registration"
 import { deleteBlockModelForCurrentRequest } from "./service"
@@ -12,14 +12,15 @@ import { deleteBlockModelForCurrentRequest } from "./service"
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
-/** The code of this checkout as a site: its blocks belong to the site owner, who archived two of them. */
-function site(): string {
+/** The code of formulacms as a site that has no files in site/ yet: its blocks belong to the site owner, who archived two of them. */
+async function site(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "delete-any-block-"))
   roots.push(root)
-  const left = new Set(["node_modules", ".git", ".next", ".handoffs", ".convex", "archive", "docs", "e2e", "parked", "public"])
+  const left = new Set(["node_modules", ".git", ".next", ".handoffs", ".convex", "archive", "docs", "e2e", "parked", "public", "site"])
   for (const entry of readdirSync(process.cwd()).filter((name) => !left.has(name)))
     cpSync(join(process.cwd(), entry), join(root, entry), { recursive: true, filter: (path) => !/\.(test|prototype)\.tsx?$|\.tsbuildinfo$|^\.env/.test(basename(path)) })
   symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"))
+  for (const [path, text] of Object.entries(await libraryGeneratedFiles())) writeFileSync(join(root, path), text)
   writeFixturePlace(root, "child")
   const list = join(root, "lib/blocks/blocks.manifest.json")
   const blocks: { type: string }[] = JSON.parse(readFileSync(list, "utf8"))
@@ -46,7 +47,7 @@ const remove = (type: string, root: string) => deleteBlockModelForCurrentRequest
 // Owner, 2026-12-23: every block of a site can be deleted. Hero is the last
 // block with a list, and the contact form is the block of a module.
 test("a site deletes the contact form and Hero with its real type check, or says which file still uses the block", { ...blockProfile(["contact-form", "hero", "rich-text"]), timeout: 240_000 }, async () => {
-  const root = site()
+  const root = await site()
   const user = join(root, "components/site-promo.tsx")
   writeFileSync(user, 'export { ContactForm as Promo } from "@/components/blocks/contact-form"\n')
   const before = files(root)

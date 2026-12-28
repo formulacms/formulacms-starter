@@ -366,10 +366,13 @@ function pendingAt(root: string, state: StatePaths): BlockWriteRefusal | null {
   }
   return new BlockWriteRefusal({ kind: "pending", block })
 }
-/** False after a stopped write: its record is there, but nobody works on it. */
-export function blockWriterWorks(root: string): boolean {
+/** The command that holds the lock now. Null after a stopped write: its record is there, but nobody works on it. */
+export function workingBlockWriter(root: string): string | null {
   const owner = lockSnapshot(resolveStatePaths(root).lock)?.owner
-  return !!owner && alive(owner)
+  return owner && alive(owner) ? owner.source : null
+}
+export function blockWriterWorks(root: string): boolean {
+  return workingBlockWriter(root) !== null
 }
 export function assertBlockWritesReady(root = process.cwd()): void {
   readPlace(root)

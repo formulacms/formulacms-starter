@@ -142,7 +142,7 @@ describe("frozen shipped selector invariants", () => {
     expect(() =>
       discoverR1ShippedFiles(
         process.cwd(),
-        new Set(files.filter((path) => path !== "components/public/footer.tsx"))
+        new Set(files.filter((path) => path !== "lib/site/templates/footer/index.tsx"))
       )
     ).toThrow("non-shipped path")
   })
@@ -181,18 +181,18 @@ describe("frozen shipped selector invariants", () => {
       writeFileSync(
         join(root, "i18n/admin-literal-allowlist.json"),
         JSON.stringify({
-          shippedFiles: ["components/public/footer.tsx"],
+          shippedFiles: ["components/public/public-site-shell.tsx"],
           entries: [],
         })
       )
       writeFileSync(
-        join(root, "components/public/footer.tsx"),
-        "export const footer = null"
+        join(root, "components/public/public-site-shell.tsx"),
+        "export const shell = null"
       )
       expect(discoverR1ShippedFiles(root)).toEqual([
         {
-          sourcePath: "components/public/footer.tsx",
-          shippedPath: "components/public/footer.tsx",
+          sourcePath: "components/public/public-site-shell.tsx",
+          shippedPath: "components/public/public-site-shell.tsx",
         },
       ])
     } finally {

@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import { describe, expect, test, vi } from "vitest"
 import type { CanonicalResolvedNavItem } from "@/convex/lib/menu"
+import { longestWordWidth } from "@/lib/site/templates/header"
+import { SiteHeader } from "@/test-utils/public-chrome"
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/fr/notre-histoire",
@@ -12,42 +13,32 @@ vi.mock("next/navigation", () => ({
 }))
 // next/image reads `document` on import; this test environment has none.
 vi.mock("next/image", () => ({ default: () => null }))
-vi.mock("@/components/public/header-auth-controls", () => ({
+vi.mock("@/lib/site/templates/header/account-buttons", () => ({
   HeaderAuthControls: () => null,
 }))
 
-const testDirectory = dirname(fileURLToPath(import.meta.url))
-const localHeaderSource = resolve(testDirectory, "site-header.tsx")
-const overlayHeaderSource = resolve(
-  testDirectory,
-  "../../scripts/starter/overlay/components/public/site-header.tsx"
-)
-const headerSources = [
-  localHeaderSource,
-  ...(existsSync(overlayHeaderSource) ? [overlayHeaderSource] : []),
-]
+const read = (name: string) =>
+  readFileSync(resolve(process.cwd(), "lib/site/templates/header", name), "utf8")
+const source = read("index.tsx")
 
 describe("public site header", () => {
-  test.each(headerSources)(
-    "%s forwards the complete resolved tree without a component-local type mirror",
-    (sourcePath) => {
-      const source = readFileSync(sourcePath, "utf8")
-
-      expect(source).toMatch(
-        /<MainNav\s+items=\{mainMenuItems\}\s+cardsBySource=\{cardsBySource\}\s*\/>/
+  test(
+    "forwards the complete resolved tree without a component-local type mirror",
+    () => {
+      expect(source).toContain(
+        "<MainNav {...menu} />"
       )
-      expect(source).toMatch(
-        /<MobileNav\s+items=\{mainMenuItems\}\s+logoSlot=\{logoSlot\}\s+cardsBySource=\{cardsBySource\}\s*\/>/
+      expect(source).toContain(
+        "<MobileNav {...menu} logoSlot={logoSlot} />"
       )
       expect(source).not.toContain("const navLinks")
       expect(source).not.toContain("as Parameters<typeof MainNav>")
     }
   )
 
-  test.each(headerSources)(
-    "%s reserves the configured logo dimensions before the image loads",
-    (sourcePath) => {
-      const source = readFileSync(sourcePath, "utf8")
+  test(
+    "reserves the configured logo dimensions before the image loads",
+    () => {
       const imageClasses = source.match(
         /<Image[\s\S]*?className="([^"]+)"[\s\S]*?(?:priority|preload)/
       )?.[1]
@@ -67,13 +58,11 @@ describe("public site header", () => {
 
   // Walk D of release 0.5.4: at 820 px the French header had a logo of 0 px
   // and a language menu cut off by the screen edge.
-  test.each(headerSources)(
-    "B903: %s shows the phone menu button, not the full menu, on a tablet",
-    (sourcePath) => {
-      const source = readFileSync(sourcePath, "utf8")
-
+  test(
+    "B903: the header shows the phone menu button, not the full menu, on a tablet",
+    () => {
       expect(source).toMatch(
-        /<div className="hidden [^"]*lg:not-in-data-menu-button:flex [^"]*">\s*\{rawMainMenuItems/
+        /<div className="hidden [^"]*lg:not-in-data-menu-button:flex [^"]*">\s*\{menu\.items/
       )
       expect(source).toMatch(
         /<div className="hidden lg:not-in-data-menu-button:block">\s*<HeaderAuthControls/
@@ -86,11 +75,9 @@ describe("public site header", () => {
     }
   )
 
-  test.each(headerSources)(
-    "B903: %s keeps the width of an image logo and lets a text name wrap",
-    (sourcePath) => {
-      const source = readFileSync(sourcePath, "utf8")
-
+  test(
+    "B903: the header keeps the width of an image logo and lets a text name wrap",
+    () => {
       expect(source).toMatch(
         /<Link[^>]*className=\{\s*logoUrl\s*\? "shrink-0"\s*: "min-w-0 lg:max-w-max lg:min-w-min lg:grow-9999 lg:basis-\[min-content\]"\s*\}/
       )
@@ -110,7 +97,7 @@ describe("public site header", () => {
       // From 1280 px "Communautaire" broke beside seven French entries while the
       // side margin was empty: the row may grow into it, up to the window's edge.
       const row = source.match(
-        /<div className="([^"]*)">\s*\{\/\* Logo \*\/\}/
+        /<div\s+className="([^"]*)"\s+data-header-fit="row"\s*>\s*\{\/\* Logo \*\/\}/
       )
       expect(row?.[1]?.split(" ")).toEqual(
         expect.arrayContaining([
@@ -124,10 +111,9 @@ describe("public site header", () => {
 
   // At 320 px with two languages "Communautaire" broke. The numbers are the
   // widths of the longest words in the site font, in units of the font size.
-  test.each(headerSources)(
-    "B903: %s takes the longest word of a text name a little wider than it is",
-    async (sourcePath) => {
-      const { longestWordWidth } = await import(/* @vite-ignore */ sourcePath)
+  test(
+    "B903: the header takes the longest word of a text name a little wider than it is",
+    () => {
       const measured = {
         "Boulangerie Communautaire": 7.76,
         "BOULANGERIE COMMUNAUTAIRE": 9.07,
@@ -147,10 +133,9 @@ describe("public site header", () => {
   )
 
   // At 820 px without JavaScript no menu link was left on /fr/notre-histoire.
-  test.each(headerSources)(
-    "B903: %s lists the menu as plain links for a visitor without JavaScript",
-    async (sourcePath) => {
-      const { SiteHeader } = await import(/* @vite-ignore */ sourcePath)
+  test(
+    "B903: the header lists the menu as plain links for a visitor without JavaScript",
+    () => {
       const mainMenuItems: CanonicalResolvedNavItem[] = [
         {
           id: "story",
@@ -182,59 +167,80 @@ describe("public site header", () => {
           id: "shop",
           label: "Boutique",
           target: { type: "external", url: "https://example.com/" },
+          // B921: an entry with its own address also shows the links of its panel.
+          panel: {
+            columns: 1,
+            sections: [
+              {
+                id: "offers",
+                kind: "featured",
+                heading: "Nouveau",
+                target: { type: "internal", url: "/fr/nouveau" },
+              },
+            ],
+          },
         },
       ]
-      const html = renderToString(
-        createElement(SiteHeader, {
-          logoUrl: null,
-          siteName: "Site",
-          mainMenuItems,
-          locale: "fr",
-          defaultLocale: "en",
-          enabledLocales: ["fr"],
-          languageVersion: 1,
-        })
-      )
-      const row = html.match(/<noscript>(<nav .*?<\/nav>)<\/noscript>/)?.[1] ?? ""
+      const render = (items: CanonicalResolvedNavItem[]) =>
+        renderToString(
+          createElement(SiteHeader, {
+            logoUrl: null,
+            siteName: "Site",
+            mainMenuItems: items,
+            locale: "fr",
+            defaultLocale: "en",
+            enabledLocales: ["fr"],
+            languageVersion: 1,
+          })
+        )
+      const plainMenu = (html: string) =>
+        html.match(/<noscript>(<nav .*?<\/nav>)<\/noscript>/)?.[1] ?? ""
+      const html = render(mainMenuItems)
+      const row = plainMenu(html)
 
       expect(
-        [...row.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(
+        [...row.matchAll(/<a (?=[^>]*(?<=\s)href="([^"]+)")[^>]*>([^<]+)<\/a>/g)].map(
           ([, href, label]) => [label, href]
         )
       ).toEqual([
         ["Notre histoire", "/fr/notre-histoire"],
         ["Équipe", "/fr/equipe"],
         ["Boutique", "https://example.com/"],
+        ["Nouveau", "/fr/nouveau"],
       ])
-      expect(row).toMatch(
-        /^<nav aria-label="Navigation principale" class="[^"]*\bflex-wrap\b[^"]* lg:hidden"/
-      )
+      // B921: a menu with submenus is the plain menu at every width, and the
+      // full bar gives way. Without submenus the full bar works from 1024 px.
+      const nav = (row: string) => row.match(/^<nav aria-label="Navigation principale" class="([^"]*)"/)?.[1]
+      const simple = render([mainMenuItems[0]!])
+      const bar = /<nav [^>]*data-slot="navigation-menu"[^>]*class="[^"]*noscript:hidden|<nav [^>]*class="[^"]*noscript:hidden[^>]*data-slot="navigation-menu"/
+      expect(nav(row)).toMatch(/\bflex-wrap\b/)
+      expect(nav(row)).not.toContain("lg:hidden")
+      expect(html).toMatch(bar)
+      expect(nav(plainMenu(simple))).toContain("lg:hidden")
+      expect(simple).not.toMatch(bar)
       // Last on screen in the header: the page order is the order on screen.
       expect(html).toMatch(/<\/noscript><script[^]*<\/script><\/header>$/)
     }
   )
 
-  test.each(headerSources)(
-    "B223: %s lets the language links shrink and wrap only without JavaScript",
-    (sourcePath) => {
-      expect(readFileSync(sourcePath, "utf8")).toMatch(
-        /<div className="[^"]* shrink-0 [^"]* noscript:shrink[ "]/
+  test(
+    "B223: the header lets the language links shrink and wrap only without JavaScript",
+    () => {
+      expect(source).toMatch(
+        /<div\s+className="[^"]* shrink-0 [^"]* noscript:shrink[ "]/
       )
     }
   )
 
   // At 1024 px a long admin name made the signed-in French header too wide. It
   // gives way before the site name; the buttons beside it keep their size.
-  test.each(headerSources)(
-    "B903: the signed-in name beside %s is cut first when the row is full",
-    (sourcePath) => {
-      expect(readFileSync(sourcePath, "utf8")).toMatch(
-        /<div className="[^"]* lg:shrink-9999 [^"]*lg:\[&>button\]:shrink-0[ "]/
+  test(
+    "B903: the signed-in name beside the menu is cut first when the row is full",
+    () => {
+      expect(source).toMatch(
+        /<div\s+className="[^"]* lg:shrink-9999 [^"]*lg:\[&>button\]:shrink-0[ "]/
       )
-      const controls = readFileSync(
-        resolve(dirname(sourcePath), "header-auth-controls.tsx"),
-        "utf8"
-      )
+      const controls = read("account-buttons.tsx")
       expect(controls).toMatch(
         /<Button[^>]*className="max-w-32 shrink xl:max-w-44 px-2"/
       )
@@ -247,7 +253,6 @@ describe("public site header", () => {
 
 
 test("ED3 logo preserves preloading through the documented preload prop", () => {
-  const source = readFileSync(localHeaderSource, "utf8")
   const image = source.match(/<Image[\s\S]*?\/>/)?.[0]
   expect(image).toMatch(/\s+preload(?:\s|\/>)/)
   expect(image).not.toMatch(/\s+priority(?:\s|\/>)/)

@@ -489,7 +489,7 @@ function acceptsFullestAnswer(type: InstalledBlockType): boolean {
   return parsed.parseGaps.length === 0 &&
     writableGaps(type, parsed).length === 0 &&
     blockFieldGaps(readInstalledBlockDefinition(type), parsed.block).every((gap) =>
-      gap.code === "placeholder_image" || ["link", "relation"].includes(gap.kind) ||
+      gap.code === "placeholder_image" || gap.code === "placeholder_icon" || ["link", "relation"].includes(gap.kind) ||
       blockOutputShape(readInstalledBlockDefinition(type)).some((field) =>
         field.path === gap.path && !field.writable && ["text", "richText"].includes(field.kind)) ||
       (gap.kind === "list" && blockOutputShape(readInstalledBlockDefinition(type)).some((field) =>

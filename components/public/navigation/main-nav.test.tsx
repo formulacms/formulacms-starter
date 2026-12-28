@@ -1,5 +1,5 @@
 import { MENU_ICON_NAMES } from "@/convex/lib/menu"
-import mainNavSource from "./main-nav.tsx?raw"
+import mainNavSource from "@/lib/site/templates/header/main-menu.tsx?raw"
 import { pageCards } from "@/test-utils/menu-visibility"
 import { decideMenu } from "@/lib/admin/menu/public-visibility"
 import type { CanonicalResolvedNavItem as RawNavItem } from "@/convex/lib/menu"
@@ -29,7 +29,7 @@ vi.mock("next/link", () => ({
   ),
 }))
 
-import { MainNav as ClientMainNav } from "./main-nav"
+import { MainNav as ClientMainNav } from "@/lib/site/templates/header/main-menu"
 import { PresentationLocaleProvider } from "@/components/public/presentation-locale"
 
 function withPolicy(Nav: typeof ClientMainNav) {

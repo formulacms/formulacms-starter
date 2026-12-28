@@ -2,15 +2,16 @@ import type { AdditiveSpec } from "../additive"
 import { isAllowedMotherModule } from "../import-allowlist"
 import { ORIGINS, isProjectPath, isSiteFilePath, type RecordOrigin } from "../record"
 import { listModuleReferences, resolveToRootModule, stripScriptExtension } from "../rewrite-imports"
+import { stylesPartsItems } from "./a-styles-parts"
+import { chromeItems } from "./b-chrome"
+import { contentItems } from "./c-content"
 import { coreAdditive, coreItems } from "./core"
-import { lane1Items } from "./lane1-blocks"
-import { lane2Items } from "./lane2-content-types"
 
 /**
  * Mother's list of what a child gets as its first copy (design 5.2). One index
- * joins one fragment file per owner (`core.ts`, `lane1-blocks.ts`,
- * `lane2-content-types.ts`), so lanes that run at the same time never edit
- * the same file.
+ * joins the fragment files. Only the first-copy step loads it: `c-content.ts`
+ * reads the library manifests while it loads, and `pnpm check:factories` must
+ * still start when one of them is damaged.
  *
  * Every import of every script file on the list is classified once, here:
  * - `allowed`: a formulacms module on the import allowlist (design section 6);
@@ -54,13 +55,8 @@ export type FirstCopyList = {
 }
 
 export const firstCopyList: FirstCopyList = {
-  items: [...coreItems, ...lane1Items, ...lane2Items],
+  items: [...coreItems, ...stylesPartsItems, ...chromeItems, ...contentItems],
   additive: [...coreAdditive],
-}
-
-/** Every site has the Page content type (decisions A14), so a list without it is not ready. */
-export function listHasPage(list: FirstCopyList): boolean {
-  return list.items.some((item) => item.kind === "content-type" && item.name === "page")
 }
 
 /** Module renames: each copied script file's old module to its new one, plus explicit `rewrites`. */

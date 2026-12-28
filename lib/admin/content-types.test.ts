@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import {
   CONTENT_TYPES,
   contentTypeDefs,
@@ -17,6 +17,11 @@ import {
   menuContentTypeOptionLabel,
   type MenuContentTypeOptionKey,
 } from "./content-types"
+
+// The site owner names the content types of a site; this file gives such names where a case needs them.
+vi.mock("@/convex/lib/contentTypes/registry.generated", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/convex/lib/contentTypes/registry.generated")>()), siteContentTypeLabels: undefined,
+}))
 
 // A site curates which types it activates, so "the non-routable one" is not a
 // fixed slug. A site may activate none, in

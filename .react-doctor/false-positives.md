@@ -2,7 +2,7 @@
 
 ## React Compiler accepted baseline — `react-hooks-js/todo`
 
-React Doctor 0.9.6 reports seven `todo` diagnostics because React Compiler 1.0
+React Doctor 0.9.6 reports six `todo` diagnostics because React Compiler 1.0
 cannot lower `try` statements with `finally` clauses (and one without a catch)
 inside event handlers. The handlers use `finally` to clear saving/pending state
 after successful, failed, or cancelled mutations; removing it would introduce a
@@ -11,8 +11,8 @@ but the rule remains an error globally so any new occurrence fails CI.
 
 - `components/admin/ai-settings-workbench.tsx:339`
 - `components/admin/author-member-panel.tsx:34`
-- `components/admin/blocks/block-card-actions.tsx:61,77`
-- `components/admin/blocks/block-lifecycle-panel.tsx:123,145,177`
+- `components/admin/blocks/block-card-actions.tsx:75,105,124`
+- `components/admin/blocks/block-lifecycle-panel.tsx:61`
 
 Re-evaluate this baseline when React Compiler gains `try`/`finally` lowering or
 when any affected handler is refactored.

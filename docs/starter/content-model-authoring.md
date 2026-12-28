@@ -64,15 +64,15 @@ free it, and choose **Try again**.
 
 Hand-author the type as reviewable code:
 
-1. Add a descriptor file under `convex/lib/contentTypes/`. Use the shipped
-   `page` descriptor as the model. Every descriptor needs a
+1. Add a descriptor file, `site/content-types/<type>/descriptor.ts`. Use the
+   `page` descriptor beside it as the model. Every descriptor needs a
    non-optional localized `title` text field. For `page`, that title is the
    page name: it stands in lists, menus and the browser tab, and is never
    printed on the page. Another routable type can have a Heading: it enables
    `pageHeading` and spreads `pageHeadingFields` from
    `convex/lib/contentTypes/perLanguageFields.ts` into its localized fields.
    Derive its validator from those fields; never declare `heading` again.
-2. Add its entry to `convex/lib/contentTypes/content-types.manifest.json`.
+2. Add its entry to `site/content-types.manifest.json`.
 3. Run `pnpm content-types:sync`. It regenerates the registry, page types,
    live and staging schema arms, draft input, starter selection, and renderer
    registration from the manifest.
@@ -182,8 +182,8 @@ Custom block-body renderers resolve the outline in `page` mode with
 `pageHeading`, and use the shared `PageHeading` host when
 `outline.hostRendersHeading` is true. They pass that same outline to
 `BlockList`. Never render a separate `<h1>{content.title}</h1>`.
-To show the type's own public fields, add `"renderer": "custom"` to the specification before you generate the type; the generator then writes and registers `components/content-types/<type>.tsx`.
-For a type that exists already, use the shipped `page` type as the model: write a renderer like `components/content-types/page.tsx`, set `renderer`, `rendererModule` and `rendererExport` in the type's entry in `convex/lib/contentTypes/content-types.manifest.json` as the `page` entry does (a pure-form type sets `renderer` to `custom-pure-form` instead of `custom-block-body`), then run `pnpm content-types:sync` and `pnpm typecheck`.
+To show the type's own public fields, add `"renderer": "custom"` to the specification before you generate the type; the generator then writes and registers `site/content-types/<type>/renderer.tsx`.
+For a type that exists already, use the `page` type as the model: write a renderer like `site/content-types/page/renderer.tsx`, set `renderer`, `rendererModule` and `rendererExport` in the type's entry in `site/content-types.manifest.json` as the `page` entry does (a pure-form type sets `renderer` to `custom-pure-form` instead of `custom-block-body`), then run `pnpm content-types:sync` and `pnpm typecheck`.
 
 Verify:
 
@@ -235,6 +235,9 @@ exact reviewed revision. `review-create` and `create` use a developer-authored
 specification and the current catalog revision. Writes check owner access,
 retained content compatibility, current source and installed gates, with
 rollback on failure. Archive/reactivate and deletion use the same interface.
+Both refuse a block that a draft or a published page still uses, in any
+language: remove the block from these pages first. Deletion needs no archive
+before it. An archived block cannot be changed until you restore it.
 An archive is a change of the blocks manifest: commit it, and the live site gets
 it with the code. Inspect the result before another command.
 
@@ -249,10 +252,10 @@ Run the [Block Type reuse triage](block-reuse-triage.md)
 first. Reuse a registered Block Type only when its editorial job and structural
 contract already match exactly; otherwise create a new typed Block Type by hand:
 
-1. Add the typed descriptor under `convex/lib/blocks/`, including its
-   validator, defaults, and `aiHint`.
-2. Add the local React renderer under `components/blocks/`.
-3. Add the manifest entry in `lib/blocks/blocks.manifest.json`.
+1. Add the typed descriptor in `site/blocks/<type>/descriptor.ts`, including
+   its validator, defaults, and `aiHint`.
+2. Add the React renderer in `site/blocks/<type>/renderer.tsx`.
+3. Add the manifest entry in `site/blocks.manifest.json`.
 4. Run `pnpm blocks:sync` to regenerate registration.
 5. Restart `pnpm dev`: stop it with Ctrl+C, then start it again. Until it
    restarts, the block simulator can answer 404 for the new block and the

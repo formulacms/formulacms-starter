@@ -4,6 +4,7 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) =>
 vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 import { blockProfile } from "@/test-utils/block-profile"
+import { stylesheetText } from "@/test-utils/stylesheets"
 import { readFileSync } from "node:fs"
 import { StrictMode, cloneElement, isValidElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -70,6 +71,7 @@ it.each([
   expect(override).toContain(".prose :where(blockquote p:first-of-type):not(:where(.not-prose, .not-prose *))::before,")
   expect(override).toContain(".prose :where(blockquote p:last-of-type):not(:where(.not-prose, .not-prose *))::after {")
   expect(override).toContain("content: none;")
+  expect(stylesheetText("app/site.css")).toContain(override)
 })
 
 // A2 owner order 2026-12-01 (9h, "yes wysiwg"): an empty paragraph (Enter
@@ -95,6 +97,7 @@ it.each(["full", "basic"] as const)("%s rich text keeps an empty paragraph one l
   expect(rule).toContain(".prose :where(p:empty):not(:where(.not-prose, .not-prose *)) {")
   expect(rule).toContain("min-height: 1lh;")
   expect(rule).not.toMatch(/\d+px/)
+  expect(stylesheetText("app/site.css")).toContain(rule)
 })
 
 describe("rich-text optional admin interception", () => {

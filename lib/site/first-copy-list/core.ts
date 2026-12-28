@@ -3,9 +3,7 @@ import type { FirstCopyItem } from "./index"
 
 /**
  * Core part B: the two site manifests, read by the block and content-type
- * syncs. They start with no entries; the library blocks (L1c) and the Page
- * content type (L2a) add the first ones through their own fragments. Part C
- * adds the style templates to this fragment (C4).
+ * syncs. They start with no entries; `c-content.ts` adds the blocks and Page.
  */
 export const coreItems: readonly FirstCopyItem[] = [
   {

@@ -1,14 +1,6 @@
-import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
-import { resolve } from "node:path"
-import tailwind from "@tailwindcss/postcss"
 import { describe, expect, it } from "vitest"
+import { compileStylesheet, stylesheetText, type CssRoot } from "@/test-utils/stylesheets"
 
-// PostCSS is a dependency of the Tailwind plugin, not a direct dependency.
-const installed = createRequire(resolve("package.json"))
-const postcss = createRequire(installed.resolve("@tailwindcss/postcss"))("postcss")
-type TailwindPlugin = Extract<ReturnType<typeof tailwind>, { postcssPlugin: string }>
-type CssRoot = Parameters<NonNullable<TailwindPlugin["Once"]>>[0]
 type CssRule = Parameters<Parameters<CssRoot["walkRules"]>[0]>[0]
 
 function layerOf(rule: CssRule): string {
@@ -24,11 +16,10 @@ const tokens = ["--public-mark-background", "--public-mark-foreground"]
 
 describe.each([
   "app/globals.css",
+  "app/site.css",
 ])("public highlight cascade in %s", (path) => {
   it("keeps mark defaults in base before utilities and custom layers", async () => {
-    const result = await postcss([tailwind({ base: process.cwd(), optimize: false })])
-      .process(readFileSync(path, "utf8"), { from: resolve(path) })
-    const compiled: CssRoot = result.root
+    const compiled = await compileStylesheet(stylesheetText(path))
     const declarations: { selector: string; layer: string; prop: string; value: string }[] = []
     const markRules: { prop: string; value: string }[][] = []
     compiled.walkRules((rule) => {
@@ -63,9 +54,7 @@ describe.each([
   })
 
   it("keeps the shared block space in base with zero specificity, below every utility", async () => {
-    const result = await postcss([tailwind({ base: process.cwd(), optimize: false })])
-      .process(readFileSync(path, "utf8"), { from: resolve(path) })
-    const compiled: CssRoot = result.root
+    const compiled = await compileStylesheet(stylesheetText(path))
     const layers: string[] = []
     compiled.walkAtRules("layer", (node) => {
       for (const name of node.params.split(",").map((part) => part.trim())) {

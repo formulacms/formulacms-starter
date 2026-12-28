@@ -11,7 +11,7 @@ import { revalidatePath } from "next/cache"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { requireInstallationOwner } from "@/lib/owner-server"
-import { assertSiteBlockWritable } from "@/lib/site/paths"
+import { assertBlockNotArchived, assertSiteBlockWritable } from "@/lib/site/paths"
 import {
   comparisonSnapshotFile,
   comparisonSnapshotUrl,
@@ -59,6 +59,7 @@ export async function captureBlockThumbnail(
       process.cwd(),
       { block: type, source: "block-lab:thumbnail" },
       async () => {
+        assertBlockNotArchived(type)
         const { captureMany } =
           await import("@/scripts/capture-block-thumbnails")
         const before = await preserveCurrentSnapshots(type)
@@ -162,6 +163,7 @@ export async function replaceSourceImageAction(input: {
       process.cwd(),
       { block: input.type, source: "block-lab:reference" },
       async () => {
+        assertBlockNotArchived(input.type)
         const [
           {
             decodeBlockReferenceDataUrl,

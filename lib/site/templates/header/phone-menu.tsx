@@ -1,27 +1,23 @@
 "use client"
 
-import type {
-  ShownPanelSection,
-  ShownNavItem,
-  ShownTarget,
-} from "@/lib/admin/menu/public-visibility"
-import { safeHref, safeMenuHref } from "@/lib/navigation/safe-href"
-import { opensInNewTab } from "@/lib/menu/link-target"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { usePresentationLocale } from "@/components/public/presentation-locale"
-import { resolveNavigationPathname } from "@/lib/i18n/presentation-locale"
-import { useId, useState } from "react"
+import { MenuLink } from "@/components/public/behaviour/menu-link"
+import { useMenuPathname } from "@/components/public/behaviour/use-menu-pathname"
+import { usePhoneMenu } from "@/components/public/behaviour/use-phone-menu"
+import { useId } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
 import { Menu } from "lucide-react"
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden"
 import {
-  dynamicListSourceKey,
   isColumnPanel,
-  type MenuCardsBySource,
-} from "@/convex/lib/menu"
-import { HeaderAuthControls } from "@/components/public/header-auth-controls"
+  listCards,
+  type PublicMenu,
+  type PublicMenuCards,
+  type PublicMenuSection,
+} from "@/lib/menu/public-contract"
+import { HeaderAuthControls } from "./account-buttons"
 import { cn } from "@/lib/utils"
 import { MenuLabel } from "@/components/menu-icons"
 import {
@@ -29,68 +25,15 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-} from "@/components/ui/accordion"
-import { Button } from "@/components/ui/button"
-import {
+  Button,
   Sheet,
   SheetContent,
   SheetTitle,
   SheetTrigger,
-} from "@/components/ui/sheet"
+} from "@/lib/site/parts.generated"
 
-interface MobileNavProps {
-  items: ShownNavItem[]
-  logoSlot?: React.ReactNode
-  cardsBySource?: MenuCardsBySource
-}
-
-function normalizePath(path: string): string {
-  const withoutQuery = path.split(/[?#]/, 1)[0] || "/"
-  return withoutQuery.length > 1
-    ? withoutQuery.replace(/\/+$/, "")
-    : withoutQuery
-}
-
-function TargetLink({
-  target,
-  pathname,
-  onNavigate,
-  className,
-  children,
-}: {
-  target: ShownTarget
-  pathname: string
-  onNavigate: () => void
-  className?: string
-  children: React.ReactNode
-}) {
-  const href = safeMenuHref(target)
-  if (href === null) return <span className={className}>{children}</span>
-  const current =
-    Boolean(pathname) &&
-    href.startsWith("/") &&
-    normalizePath(href) === normalizePath(pathname)
-  const shared = {
-    className,
-    onClick: onNavigate,
-    "aria-current": current ? ("page" as const) : undefined,
-  }
-  return target.type === "external" ? (
-    <a
-      href={href}
-      {...shared}
-      {...(opensInNewTab(target)
-        ? { target: "_blank", rel: "noopener noreferrer" }
-        : {})}
-    >
-      {children}
-    </a>
-  ) : (
-    <Link href={href} {...shared}>
-      {children}
-    </Link>
-  )
-}
+type MobileNavProps = Pick<PublicMenu, "items"> &
+  Partial<PublicMenu> & { logoSlot?: React.ReactNode }
 
 function MobileSection({
   section,
@@ -98,10 +41,10 @@ function MobileSection({
   onNavigate,
   cardsBySource,
 }: {
-  section: ShownPanelSection
+  section: PublicMenuSection
   pathname: string
   onNavigate: () => void
-  cardsBySource: MenuCardsBySource
+  cardsBySource: PublicMenuCards
 }) {
   const headingId = `mobile-menu-section-${useId().replace(/:/g, "")}`
   if (section.kind === "featured") {
@@ -114,13 +57,13 @@ function MobileSection({
             onNavigate={onNavigate}
             cardsBySource={cardsBySource}
           />
-          <TargetLink
+          <MenuLink
             target={section.link.target}
             pathname={pathname}
             onNavigate={onNavigate}
           >
             {section.link.label}
-          </TargetLink>
+          </MenuLink>
         </div>
       )
     const content = (
@@ -148,21 +91,21 @@ function MobileSection({
     )
     const className = cn("block overflow-hidden rounded-md border")
     return section.target ? (
-      <TargetLink
+      <MenuLink
         target={section.target}
         pathname={pathname}
         onNavigate={onNavigate}
         className={className}
       >
         {content}
-      </TargetLink>
+      </MenuLink>
     ) : (
       <div className={className}>{content}</div>
     )
   }
 
   if (section.kind === "dynamicList") {
-    const cards = cardsBySource[dynamicListSourceKey(section.source)] ?? []
+    const cards = listCards(section, cardsBySource)
     return (
       <section aria-labelledby={section.heading ? headingId : undefined}>
         {section.heading && (
@@ -176,7 +119,7 @@ function MobileSection({
         <ul className="space-y-stack">
           {cards.map((card) => (
             <li key={card.pageId}>
-              {card.href && safeHref(card.href) ? (
+              {card.href ? (
                 <Link
                   href={card.href}
                   onClick={onNavigate}
@@ -198,14 +141,14 @@ function MobileSection({
           ))}
         </ul>
         {section.seeAll && (
-          <TargetLink
+          <MenuLink
             target={section.seeAll.target}
             pathname={pathname}
             onNavigate={onNavigate}
             className="mt-stack inline-block text-body font-semibold text-brand"
           >
             {section.seeAll.label}
-          </TargetLink>
+          </MenuLink>
         )}
       </section>
     )
@@ -227,7 +170,7 @@ function MobileSection({
       >
         {section.links.map((link) => (
           <li key={link.id}>
-            <TargetLink
+            <MenuLink
               target={link.target}
               pathname={pathname}
               onNavigate={onNavigate}
@@ -241,7 +184,7 @@ function MobileSection({
                   </span>
                 )}
               </span>
-            </TargetLink>
+            </MenuLink>
           </li>
         ))}
       </ul>
@@ -254,12 +197,9 @@ export function MobileNav({
   logoSlot,
   cardsBySource = {},
 }: MobileNavProps) {
-  const presentation = usePresentationLocale()
-  const messages = getPublicMessages(presentation.locale).chrome
-  const [open, setOpen] = useState(false)
-  const routePathname = usePathname()
-  const pathname = resolveNavigationPathname(routePathname, presentation)
-  const close = () => setOpen(false)
+  const messages = getPublicMessages(usePresentationLocale().locale).chrome
+  const { open, setOpen, close } = usePhoneMenu()
+  const pathname = useMenuPathname()
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -298,14 +238,14 @@ export function MobileNav({
                       </AccordionTrigger>
                       <AccordionContent className="space-y-6">
                         {item.target && (
-                          <TargetLink
+                          <MenuLink
                             target={item.target}
                             pathname={pathname}
                             onNavigate={close}
                             className="block text-body font-semibold text-on-surface hover:text-brand"
                           >
                             <MenuLabel item={item} />
-                          </TargetLink>
+                          </MenuLink>
                         )}
                         {isColumnPanel(item.panel) ? (
                           <div className="flex flex-col gap-6">
@@ -353,14 +293,14 @@ export function MobileNav({
                 </li>
               ) : (
                 <li key={item.id}>
-                  <TargetLink
+                  <MenuLink
                     target={item.target}
                     pathname={pathname}
                     onNavigate={close}
                     className="text-lead font-medium text-on-surface hover:text-brand"
                   >
                     <MenuLabel item={item} />
-                  </TargetLink>
+                  </MenuLink>
                 </li>
               )
             )}

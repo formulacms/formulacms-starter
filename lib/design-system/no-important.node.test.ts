@@ -20,7 +20,8 @@ const unlayeredSonnerCloseButton =
 const unlayeredGoToFieldRing = '[data-admin-ui] .go-to-field-ring'
 const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
   .split("\0")
-  .filter(Boolean)
+  // The files in site/ are the site owner's.
+  .filter((path) => path && !path.startsWith("site/"))
 const isTest = (path: string) => /(?:^|\/)[^/]+\.(?:test|spec)\.[^.]+$/.test(path)
 const cssPaths = tracked.filter((path) =>
   /^(?:app|components|lib|scripts\/starter\/overlay)\/.*\.css$/.test(path) && !isTest(path)

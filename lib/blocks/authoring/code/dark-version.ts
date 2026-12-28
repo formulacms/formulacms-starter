@@ -52,25 +52,37 @@ export function readTags(body: string): Tag[] {
 
 /** Red, green and blue from 0 to 255, as a browser mixes them. */
 export type Rgb = readonly [number, number, number]
-type Paint = { rgb: Rgb; alpha: number }
+export type Paint = { rgb: Rgb; alpha: number }
 type Tokens = Map<string, string>
+type Place = "root" | "rootDark" | "own" | "ownDark"
 /** `inner`: where the class `dark` sets the colours again, so on a part with that class, and on the page around the public part. */
 export type SiteColours = { light: Tokens; dark: Tokens; inner: Tokens }
 
-/** The colours that the site gives its pages, from the text of `app/globals.css`.
- * What `[data-public-ui]` sets wins from what it takes over from `:root` or `.dark`. */
+/** The colours that the site gives its pages, from the CSS of the site (`siteCss`).
+ * What `[data-public-ui]` sets wins from what it takes over from `:root` or `.dark`. On one element the layer of
+ * `site/styles` wins from all of formulacms, so a value for light only holds in dark too, and a rule without a
+ * layer (`site/shadcn.css`) wins from both. */
 export function siteColoursOf(css: string): SiteColours {
-  const [theme, root, rootDark, own, ownDark]: Tokens[] = [new Map(), new Map(), new Map(), new Map(), new Map()]
-  const places: Record<string, Tokens> = { ":root": root, ".dark": rootDark, "[data-public-ui]": own,
-    ".dark [data-public-ui]": ownDark, "[data-public-ui].dark": ownDark, "[data-public-ui] .dark": ownDark }
+  const theme: Tokens = new Map()
+  const [base, site, bare] = Array.from({ length: 3 }, () => ({ root: new Map(), rootDark: new Map(), own: new Map(), ownDark: new Map() }) as Record<Place, Tokens>)
+  const ranks = [base!, site!, bare!]
+  const places: Record<string, Place> = { ":root": "root", ".dark": "rootDark", "[data-public-ui]": "own",
+    ".dark [data-public-ui]": "ownDark", "[data-public-ui].dark": "ownDark", "[data-public-ui] .dark": "ownDark" }
   walkCss(scanCss(css).nodes, (node, around) => {
     const at = around.at(-1)
     if (node.kind !== "declaration" || !node.property.startsWith("--")) return
     if (at?.kind === "at-block" && at.name === "theme") theme.set(node.property, node.value)
-    if (at?.kind === "rule") for (const name of at.selector.split(",")) places[name.trim()]?.set(node.property, node.value)
+    if (at?.kind !== "rule") return
+    const layers = around.flatMap((one) => one.kind === "at-block" && one.name === "layer" ? [one.params] : [])
+    const rank = layers.length === 0 ? bare! : layers.includes("site-public") ? site! : base!
+    for (const name of at.selector.split(",")) {
+      const place = places[name.trim().replace(/\s+/g, " ")]
+      if (place) rank[place].set(node.property, node.value)
+    }
   })
-  const light = new Map([...theme, ...root, ...own])
-  return { light, dark: new Map([...theme, ...root, ...rootDark, ...own, ...ownDark]), inner: new Map([...light, ...rootDark, ...ownDark]) }
+  const from = (...names: Place[]) => ranks.flatMap((rank) => names.flatMap((name) => [...rank[name]]))
+  const light = new Map([...theme, ...from("root"), ...from("own")])
+  return { light, dark: new Map([...theme, ...from("root", "rootDark"), ...from("own", "ownDark")]), inner: new Map([...light, ...from("rootDark", "ownDark")]) }
 }
 /** The value behind a name of the site. */
 function valueOf(name: string, tokens?: Tokens) {
@@ -86,7 +98,7 @@ export const palette = new Map(Object.entries(colors as unknown as Record<string
 /** `none` of a CSS colour counts as 0: https://www.w3.org/TR/css-color-4/#missing. So each `neutral` of the palette can be read. */
 const withoutNone = (css: string) => css.replace(/\bnone\b/g, "0")
 /** Undefined: a colour that this code cannot read, so the contrast on it or in it is not known. */
-function paintOf(css: string, opacity = 1): Paint | undefined {
+export function paintOf(css: string, opacity = 1): Paint | undefined {
   if (css === "transparent") return { rgb: [0, 0, 0], alpha: 0 }
   const [, hue, ...shares] = /^hsla?\(\s*([\d.]+)(?:deg)?[,\s]+([\d.]+)%?[,\s]+([\d.]+)%?\s*(?:[,/]\s*[\d.]+%?\s*)?\)$/i.exec(css) ?? []
   const [full = 0, bright = 0] = shares.map(share => Number(share) / 100)

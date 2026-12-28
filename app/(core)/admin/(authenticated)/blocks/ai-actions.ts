@@ -183,8 +183,8 @@ function assertCreateInputWithinCaps(brief: string, suggestedName?: string) {
       "Your instructions are too long. Shorten them and try again."
     )
   }
-  const name = suggestedName?.replace(/\s+/g, " ").trim() ?? ""
-  if (name.length > BLOCK_INPUT_CAPS.suggestedName) {
+  // As it is stored: the name of the block without the spaces around it.
+  if ((suggestedName?.trim().length ?? 0) > BLOCK_INPUT_CAPS.suggestedName) {
     throw new Error("The suggested name is too long. Shorten it and try again.")
   }
 }
@@ -282,9 +282,12 @@ export async function createBlockProposalDev(
       await readBlockPresentationCatalog()
     )
     if (authored && "status" in authored) return authored
+    const proposed = authored?.kind === "single-block" ? authored.specJson : null
+    // The block has the name that the person typed, as in the other tabs.
+    const typed = args.suggestedName?.trim()
     return {
       proposal: result.text.trim(),
-      specJson: authored?.kind === "single-block" ? authored.specJson : null,
+      specJson: proposed && typed ? JSON.stringify({ ...JSON.parse(proposed), label: typed }) : proposed,
       decomposition:
         authored?.kind === "decomposition" ? authored.sections : null,
       modelId: result.modelId,

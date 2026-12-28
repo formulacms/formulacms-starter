@@ -121,10 +121,11 @@ export function previewSpacingRem(suffix: string, loc: string): number {
 /** The site's corner as the canvas measures it, in rem. */
 function siteCornerRem(loc: string): number {
   const frame = canvasFrame(loc)
+  const surface = frame?.contentDocument?.querySelector("[data-block-preview-root]")
   const probe = frame?.contentDocument?.createElement("div")
-  if (!probe) return 0
+  if (!surface || !probe) return 0
   probe.style.borderRadius = "var(--radius)"
-  frame!.contentDocument!.body.append(probe)
+  surface.append(probe)
   const rem = computedPxToRem(frame!.contentWindow!.getComputedStyle(probe).borderTopLeftRadius)
   probe.remove()
   return rem

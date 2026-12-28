@@ -1,12 +1,15 @@
 /// <reference types="vite/client" />
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { blockProfileAny, createInstalledSampleBlock } from "../test-utils/block-profile"
-import { INSTALLED_BLOCK_TYPES } from "./lib/blocks"
+import { createInstalledSampleBlock } from "../test-utils/block-profile"
+import { fixtureCardsType } from "../test-utils/fixture-blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import schema from "./schema"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) =>
+  (await import("@/test-utils/fixture-blocks")).withFixtureBlocks(await importOriginal()))
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "home-owner", tokenIdentifier: "home-owner" }
@@ -326,7 +329,7 @@ describe("B52 empty published Home", () => {
     }
   })
 
-  test("publishing English blocks leaves the French Home empty", blockProfileAny(INSTALLED_BLOCK_TYPES), async () => {
+  test("publishing English blocks leaves the French Home empty", async () => {
     const { t, owner, homeId } = await installed()
     await enable(owner)
     await add(owner, "addSiteLanguage")
@@ -335,7 +338,7 @@ describe("B52 empty published Home", () => {
     const saved = await owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: homeId, locale: "en", slug: "home",
       expectedDraftGeneration: state!.draftGeneration, expectedLifecycleGeneration: page!.lifecycleGeneration,
-      draft: { pageType: "page", localized: { title: "Atelier Lune" }, blocks: [createInstalledSampleBlock(INSTALLED_BLOCK_TYPES[0]!)] },
+      draft: { pageType: "page", localized: { title: "Atelier Lune" }, blocks: [createInstalledSampleBlock(fixtureCardsType)] },
     })
     await owner.mutation(api.cms.publication.publishLocale, {
       pageId: homeId, locale: "en", expectedDraftGeneration: saved.generation,

@@ -1,6 +1,6 @@
 "use server"
 
-import { blockPaths, assertSiteBlockWritable } from "@/lib/site/paths"
+import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable } from "@/lib/site/paths"
 
 import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
 import { readFile } from "node:fs/promises"
@@ -176,6 +176,7 @@ export async function applyVisualTweakAction(
       root,
       { block: input.type, source: "block-lab:spacing" },
       async () => {
+        assertBlockNotArchived(input.type, root)
         const target = {
           file: blockPaths(input.type, root).renderer,
         }

@@ -2,10 +2,11 @@ import { duplicateBlockAction } from "../actions"
 import { readBlockStatesAction } from "../state-actions"
 import { getLocale, getTranslations } from "next-intl/server"
 import Link from "next/link"
-import { notFound } from "next/navigation"
+import { notFound, redirect } from "next/navigation"
 import { connection } from "next/server"
 import { ArrowLeft, CheckCircle2 } from "lucide-react"
 import { api } from "@/convex/_generated/api"
+import { ARCHIVED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"
 import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
@@ -63,6 +64,8 @@ export default async function AdminBlockDetailPage({
   const { type } = await params
   const item = getBlockCatalogItem(type)
   if (!item) notFound()
+  // An archived block has no page: an old link opens the list.
+  if (ARCHIVED_BLOCK_TYPES.includes(type)) redirect("/admin/blocks?tab=archived")
 
   const label = adminBlockMetadata(type, await getLocale())?.label ?? item.label
   const t = await getTranslations("blocks.catalog")
@@ -157,7 +160,6 @@ export default async function AdminBlockDetailPage({
             origin={item.origin}
             summary={lifecycleSummary}
             starterState={starterState}
-            canMutate={canMutate}
             canShip={shipList !== null && canMutate}
           />
 

@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { buttonVariants } from "@/components/ui/button"
+import { buttonVariants } from "@/lib/site/parts.generated"
 import type { ImageField, ButtonField, CMSLinkField } from "@/convex/lib/blocks"
 import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import type { BlockIconName } from "@/lib/blocks/icon-names"

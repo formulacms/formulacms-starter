@@ -21,7 +21,7 @@ import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
 import { blockProfile, createInstalledSampleBlock } from "../test-utils/block-profile"
-import { blockDefs, INSTALLED_BLOCK_TYPES, type Block, type ButtonField } from "./lib/blocks"
+import { blockDefs, type Block, type ButtonField } from "./lib/blocks"
 import heroSpecimen from "./lib/blocks/__fixtures__/page-creator-hero.json"
 import { image, link, relation } from "./lib/blocks/primitives"
 import { formatCopyName } from "./lib/copyNaming"
@@ -774,8 +774,8 @@ test.each([
   expect(formatCopyName("a-propos-copy-01", 2, "address", locale)).toBe("a-propos-copy-02")
 })
 
-// Source proves the retired Hero choice; emitted apps exercise their first Type.
-const copiedPresentation: { type: string } = { type: INSTALLED_BLOCK_TYPES[0] ?? "" }
+// Source proves the retired Hero choice; emitted apps exercise a block of the tests.
+const copiedPresentation: { type: string } = { type: fixtureCardsType }
 
 describe("duplicate presentation metadata", () => {
   test.each(["draft", "snapshot"] as const)(

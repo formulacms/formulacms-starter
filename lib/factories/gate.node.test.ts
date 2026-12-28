@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process"
 import {
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +16,7 @@ import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { FIXTURE_PROSE_TYPE, fixtureProseType } from "@/test-utils/fixture-blocks"
+import { copyLibraryPaths, writeFixturePlace } from "@/test-utils/fixture-place"
 import { RELEASE_GENERATED_FILES } from "../modules/generated-files"
 import { CREATION_RECORD_PATH } from "../content-types/authoring/recovery"
 import { definitionProblemLines } from "./definitions"
@@ -42,7 +42,6 @@ const FILES = [
   "package.json",
   "tsconfig.json",
   "engine.manifest.json",
-  ".formulacms/place.json",
   ...RELEASE_GENERATED_FILES,
   // The block style index lists the style files that exist, so the copy needs them.
   ...readdirSync(join(repo, "components/blocks")).filter((name) => name.endsWith(".custom.css")).map((name) => `components/blocks/${name}`),
@@ -72,17 +71,13 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true })
 })
 
-function copyOfTree(): string {
+async function copyOfTree(more: string[] = []): Promise<string> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "factory-gate-")))
   roots.push(root)
-  for (const path of REGISTRY_CLOSURE) {
-    cpSync(join(repo, path), join(root, path), { recursive: true })
-  }
   symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir")
-  for (const file of FILES) {
-    mkdirSync(dirname(join(root, file)), { recursive: true })
-    copyFileSync(join(repo, file), join(root, file))
-  }
+  // The files of formulacms: a site has its own lists beside them, and generated files that follow those.
+  await copyLibraryPaths(root, [...REGISTRY_CLOSURE, ...FILES, ...more])
+  writeFixturePlace(root)
   return root
 }
 
@@ -96,7 +91,7 @@ const TEXT_SPEC = parseBlockSpecJson(JSON.stringify({
 }))
 const TEXT_PATH = "convex/lib/blocks/fixtureProse.ts"
 async function copyWithText(): Promise<string> {
-  const root = copyOfTree()
+  const root = await copyOfTree()
   await persistBlockSpec(TEXT_SPEC, { root })
   return root
 }
@@ -137,7 +132,7 @@ describe("factory gate", () => {
   it.each(["sharedFieldKeys", "localizedFieldKeys", "pathPrefix"] as const)(
     "fails the definitions row for manifest %s drift while registration stays current",
     async (property) => {
-      const root = copyOfTree()
+      const root = await copyOfTree()
       const path = join(root, "convex/lib/contentTypes/content-types.manifest.json")
       const manifest = JSON.parse(readFileSync(path, "utf8")) as Array<{
         type: string; sharedFieldKeys: string[]; localizedFieldKeys: string[]; pathPrefix?: string
@@ -160,7 +155,7 @@ describe("factory gate", () => {
   )
 
   it("reports a missing generated registry as stale with sync repair and writes nothing", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     const missing = "convex/lib/contentTypes/registry.generated.ts"
     rmSync(join(root, missing), { force: true })
     const before = snapshot(root)
@@ -175,7 +170,7 @@ describe("factory gate", () => {
   })
 
   it("sync --check reports a missing generated registry with repair guidance", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     const missing = "convex/lib/contentTypes/registry.generated.ts"
     rmSync(join(root, missing), { force: true })
     const before = snapshot(root)
@@ -195,7 +190,7 @@ describe("factory gate", () => {
   })
 
   it("refuses an unknown module requirement through the copied registry loader", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     const path = "convex/lib/blocks/index.ts"
     const registry = readFileSync(join(root, path), "utf8")
     const entry = registry.match(/^  "[a-z0-9-]+": [A-Za-z0-9_]+Def,\n/m)
@@ -208,7 +203,7 @@ describe("factory gate", () => {
   })
 
   it("passes on the clean tree", async () => {
-    const report = factoryChecksReport(await runFactoryChecks(copyOfTree()))
+    const report = factoryChecksReport(await runFactoryChecks(await copyOfTree()))
     expect(report).toEqual({
       passed: true,
       text: "Factory checks passed: Release-owned generated files, Interrupted content-type creation, Content-type and block definitions, Block registration, Content-type registration, Interrupted block change.",
@@ -216,7 +211,7 @@ describe("factory gate", () => {
   })
 
   it("runs every check, reports every failure with its repair, and writes nothing", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     // Remove the first registered block, whatever its name: shipped blocks
     // are examples an owner may delete or replace.
     const registry = readFileSync(
@@ -272,7 +267,7 @@ describe("factory gate", () => {
   })
 
   it("reports a check that cannot run as a failure", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     writeFileSync(join(root, "lib/blocks/blocks.manifest.json"), "{}")
     const checks = await runFactoryChecks(root)
     expect(checks.map(({ failure }) => !!failure)).toEqual([
@@ -289,7 +284,7 @@ describe("factory gate", () => {
   })
 
   it("names the manifest and its repair when a manifest holds conflict markers", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     const manifest = join(root, "lib/blocks/blocks.manifest.json")
     writeFileSync(manifest, `<<<<<<< HEAD\n${readFileSync(manifest, "utf8")}`)
     const [, , , blocks] = await runFactoryChecks(root)
@@ -301,8 +296,25 @@ describe("factory gate", () => {
     )
   })
 
+  // The command loads more modules than the gate; none may read a manifest while it loads.
+  it.each([
+    ["lib/blocks/blocks.manifest.json", "pnpm blocks:sync"],
+    ["convex/lib/contentTypes/content-types.manifest.json", "pnpm content-types:sync"],
+  ])("the shipped command names %s and its repair when it holds conflict markers", async (path, repair) => {
+    const root = await copyOfTree(["components", "convex", "lib", "messages"])
+    mkdirSync(join(root, "scripts"))
+    copyFileSync(join(repo, "scripts/check-factories.ts"), join(root, "scripts/check-factories.ts"))
+    writeFileSync(join(root, path), `<<<<<<< HEAD\n${readFileSync(join(root, path), "utf8")}`)
+    const run = promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/check-factories.ts"], { cwd: root })
+    // The second one is the site folder, which this copy does not have.
+    await expect(run).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringMatching(new RegExp(`Could not read ${path}: [^]*then run ${repair}\\.[^]*2 of 7 factory checks failed`)),
+    })
+  })
+
   it("names --recover while a content-type creation is interrupted", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     mkdirSync(join(root, ".formulacms/local"), { recursive: true })
     writeFileSync(
       join(root, CREATION_RECORD_PATH),
@@ -318,7 +330,7 @@ describe("factory gate", () => {
   })
 
   it("fails the definitions row on a broken descriptor and still runs the other rows", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     edit(
       root,
       "convex/lib/contentTypes/page.ts",
@@ -340,7 +352,7 @@ describe("factory gate", () => {
   })
 
   it("catches a duplicate manifest row that the registry cannot see", async () => {
-    const root = copyOfTree()
+    const root = await copyOfTree()
     const path = join(root, "lib/blocks/blocks.manifest.json")
     const manifest = JSON.parse(readFileSync(path, "utf8")) as unknown[]
     writeFileSync(path, JSON.stringify([...manifest, manifest[0]], null, 2))
@@ -443,7 +455,7 @@ it("factory admission re-reads a descriptor after an earlier check", async () =>
 const missingPageMessage = "site/content-types.manifest.json has no Page content type (`page`). Every site needs it. Put back its entry in that file and the folder site/content-types/page, for example from a Git commit that still has them."
 
 it.each([false, true])("factory definitions report the Page refusal before loading a stale registry (other type=%s)", async (otherType) => {
-  const root = copyOfTree()
+  const root = await copyOfTree()
   writeFileSync(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "child" }))
   mkdirSync(join(root, "site"))
   writeFileSync(join(root, "site/blocks.manifest.json"), JSON.stringify({ $format: 1, blocks: [] }))
@@ -458,7 +470,7 @@ it.each([false, true])("factory definitions report the Page refusal before loadi
 })
 
 it.each(["mother", "child"] as const)("factory definitions keep the missing-library-manifest fallback for %s without site", async (place) => {
-  const root = copyOfTree()
+  const root = await copyOfTree()
   writeFileSync(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place }))
   expect(await definitionProblemLines(root)).toEqual([])
   rmSync(join(root, "convex/lib/contentTypes/content-types.manifest.json"))

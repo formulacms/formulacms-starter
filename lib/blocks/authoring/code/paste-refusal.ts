@@ -73,7 +73,7 @@ async function siteDesign() {
   const plugin = createRequire(join(process.cwd(), "package.json")).resolve("@tailwindcss/postcss")
   const tailwind: { __unstable__loadDesignSystem: (css: string, options: { base: string }) =>
     ReturnType<typeof LoadDesignSystem> } = createRequire(plugin)("@tailwindcss/node")
-  return tailwind.__unstable__loadDesignSystem(readFileSync(join(app, "globals.css"), "utf8"), { base: app })
+  return tailwind.__unstable__loadDesignSystem(readFileSync(join(app, "site.css"), "utf8"), { base: app })
 }
 
 const classesOf = ({ tagName, attrs }: D.Element) =>

@@ -161,7 +161,7 @@ describe("the list", () => {
     expect(listed).toHaveLength(1)
     expect(listed[0].message).toContain("leaves the site/ folder")
     expect(listed[0].message).toContain('"@/lib/blocks/links"')
-    const unlisted = refused(FILE, 'import { x } from "../../../lib/forms/contact"')
+    const unlisted = refused(FILE, 'import { x } from "../../../lib/forms/contact-form-client"')
     expect(unlisted).toHaveLength(1)
     expect(unlisted[0].message).toContain("leaves the site/ folder")
     expect(unlisted[0].message).not.toContain('Write it as "@/')
@@ -200,6 +200,28 @@ describe("the list", () => {
   test("refuses a name that is neither a package nor a path", () => {
     expect(refused(FILE, 'import x from "https://example.com/x.js"')).toHaveLength(1)
     expect(refused(FILE, 'import x from "/abs/path"')).toHaveLength(1)
+  })
+})
+
+describe("a worker, and a package name with ..", () => {
+  const check = (source: string) => checkSiteFileImports("site/parts/a.tsx", source).map(({ message }) => message)
+
+  test("the address of a worker is judged as an import; any other address is not", () => {
+    for (const name of ["Worker", "SharedWorker", "window.Worker"]) {
+      expect(check(`new ${name}(new URL("../../lib/w.ts", import.meta.url))`)).toEqual([expect.stringContaining('"../../lib/w.ts", which leaves the site/ folder')])
+      expect(check(`new ${name}(new URL("./w.ts", import.meta.url), { type: "module" })`)).toEqual([])
+    }
+    expect(check(`const at = "../../lib/w.ts"; new Worker(new URL(at, import.meta.url))`)).toEqual([expect.stringContaining("a worker with a computed module name")])
+    expect(check(`new Worker(new URL("some-package/worker.js", import.meta.url))`)).toEqual([])
+    expect(check(`new Worker(new URL("https://example.com/w.js", import.meta.url)); new Worker("/w.js")`)).toEqual([])
+    expect(check(`new Request(new URL("../../public/x.json", import.meta.url))`)).toEqual([])
+  })
+
+  test("a package name does not climb out of the package", () => {
+    for (const name of ["next/../../lib/utils", "@scope/a/b/../../../x", "next/.."]) {
+      expect(check(`import x from "${name}"`), name).toEqual([expect.stringContaining("is not a package name")])
+    }
+    expect(check(`import x from "a/b..c"`)).toEqual([])
   })
 })
 

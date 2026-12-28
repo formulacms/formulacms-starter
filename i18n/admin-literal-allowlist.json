@@ -101,8 +101,10 @@
     "components/admin/blocks/block-presentation-panel.tsx",
     "components/admin/blocks/block-presentation-preview.tsx",
     "components/admin/blocks/block-ready.tsx",
+    "components/admin/blocks/block-removal-dialog.tsx",
     "components/admin/blocks/block-sim-events.ts",
     "components/admin/blocks/block-states.tsx",
+    "components/admin/blocks/block-use-pages.tsx",
     "components/admin/blocks/create-block-brief.tsx",
     "components/admin/blocks/dev-ai-readiness-notice.tsx",
     "components/admin/blocks/from-code-preview-frame.tsx",
@@ -273,17 +275,24 @@
     "components/development-instance-badge.tsx",
     "components/edition/page-workflow.tsx",
     "components/edition/workflow-principal.tsx",
-    "components/public/footer.tsx",
-    "components/public/header-auth-controls.tsx",
-    "components/public/mobile-nav.tsx",
+    "components/public/behaviour/menu-link.tsx",
+    "components/public/behaviour/site-header-fit.tsx",
+    "components/public/behaviour/use-account.ts",
+    "components/public/behaviour/use-languages.ts",
+    "components/public/behaviour/use-menu-pathname.ts",
+    "components/public/behaviour/use-phone-menu.ts",
+    "components/public/behaviour/without-javascript.tsx",
+    "components/public/chrome-boundary.tsx",
+    "lib/site/templates/footer/index.tsx",
+    "lib/site/templates/header/account-buttons.tsx",
+    "lib/site/templates/header/phone-menu.tsx",
     "components/public/navigation/locale-path.ts",
-    "components/public/navigation/locale-switcher.tsx",
-    "components/public/navigation/main-nav.tsx",
+    "lib/site/templates/header/language-switcher.tsx",
+    "lib/site/templates/header/main-menu.tsx",
     "components/public/presentation-locale.tsx",
     "components/public/preview-banner.tsx",
     "components/public/public-site-shell.tsx",
-    "components/public/site-header-fit.tsx",
-    "components/public/site-header.tsx",
+    "lib/site/templates/header/index.tsx",
     "components/setup/setup-wizard.tsx",
     "components/ui/dialog.tsx",
     "components/ui/sheet.tsx",
@@ -469,7 +478,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/public/navigation/locale-switcher.tsx"
+        "lib/site/templates/header/language-switcher.tsx"
       ]
     },
     {
@@ -509,7 +518,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/public/footer.tsx"
+        "lib/site/templates/footer/index.tsx"
       ]
     },
     {
@@ -519,7 +528,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/public/footer.tsx"
+        "lib/site/templates/footer/index.tsx"
       ]
     },
     {
@@ -529,7 +538,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/public/footer.tsx"
+        "lib/site/templates/footer/index.tsx"
       ]
     },
     {
@@ -539,7 +548,7 @@
         "named-string-prop"
       ],
       "paths": [
-        "components/public/footer.tsx"
+        "lib/site/templates/footer/index.tsx"
       ]
     },
     {

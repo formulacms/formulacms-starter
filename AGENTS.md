@@ -107,7 +107,7 @@ repair. `pnpm check:factories` checks both kinds and writes nothing.
 Never edit a generated file by hand, and never delete or skip the check.
 
 The build checks definitions and generated files against the manifests, including stored field keys and routing. It does not check labels.
-`pnpm content-type:verify -- <type>` checks a type's fields and labels. Run it after any hand edit of `convex/lib/contentTypes/content-types.manifest.json`.
+`pnpm content-type:verify -- <type>` checks a type's fields and labels. Run it after any hand edit of `site/content-types.manifest.json`.
 
 ### Files that the release owns
 
@@ -124,8 +124,8 @@ The formulacms release owns the module list in
 ### Files that the site owns
 
 The block and content-type registration files belong to your site. They are
-generated from `lib/blocks/blocks.manifest.json` and
-`convex/lib/contentTypes/content-types.manifest.json`, and they list your
+generated from `site/blocks.manifest.json` and
+`site/content-types.manifest.json`, and they list your
 site's own block types and content types.
 
 Content-type outputs are six whole `*.generated.ts` files: the registry,
@@ -219,6 +219,13 @@ pnpm check:blocks:coverage
 pnpm check:tokens
 pnpm check:public:images
 ```
+
+`pnpm test:run` proves that formulacms itself works in this site. Of the
+owner's own blocks it checks only a few basic rules, for example that each one
+has an `aiHint`. Check the owner's blocks, parts and words with `pnpm typecheck`,
+`pnpm lint` and `pnpm build`, and look at the site.
+`pnpm check:tokens` lists the owner's colour pairs that are hard to read and
+stops only for the admin colours of formulacms.
 
 `pnpm check:blocks:coverage` checks that every text, rich text and image field
 of a registered block carries its page-editor click marker. `pnpm build` runs it

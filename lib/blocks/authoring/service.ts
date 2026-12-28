@@ -1,13 +1,13 @@
 import { blockPaths, assertSiteBlockWritable, isSiteBlockSource } from "../../site/paths"
 import { readListSource } from "../../site/list-source"
 import { BlockArchiveNotTakenError, withBlockWrite, withConfirmedBlockWrite } from "./write-lock"
-import { ConvexError } from "convex/values"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import type { BlockUsageDetail } from "./usage-types"
 import { assertAuthoringPaths } from "./paths"
 import {
+  assertBlockUnused,
   deleteBlockType,
   parseBlockSpecJson,
   blockDeletionSnapshotPaths,
@@ -46,7 +46,7 @@ export type DeleteBlockResult =
   | ({ status: "deleted" } & DeletedBlock)
   | (BlockRetirementUsage & {
       status: "blocked"
-      reason: "active" | "in_use"
+      reason: "in_use"
       message: string
     })
   | { status: "blocked"; reason: "system"; message: string }
@@ -104,11 +104,6 @@ export type BlockRetirementAdapters = {
    * can end during the gate. One transaction answers use and installed. */
   readStateAfterGate?: (type: string) => Promise<BlockDeleteState>
   forceGateFailure?: () => boolean
-}
-
-function assertStillUnused({ complete, used }: Omit<BlockDeleteState, "installed">): void {
-  if (!complete) throw new ConvexError("BLOCK_USAGE_CHECK_INCOMPLETE")
-  if (used) throw new ConvexError("BLOCK_TYPE_REFERENCED_BY_PUBLICATION")
 }
 
 async function fileContent(path: string): Promise<Buffer | null> {
@@ -245,8 +240,12 @@ export async function deleteBlockModelForCurrentRequest(
   const readBackend = async (): Promise<BlockDeleteState | undefined> => {
     if (readStateAfterGate) return readStateAfterGate(type)
     const types = await adapters.readBackendTypes()
-    // Here the use has its own read, just before the wait.
+    // Here the use has its own reads, before the wait and after it.
     return Array.isArray(types) ? { complete: true, used: false, installed: types.includes(type) } : undefined
+  }
+  const assertUseRead = async () => {
+    const { complete, usageCount } = await adapters.readRetirementUsage(type)
+    assertBlockUnused({ complete, used: usageCount !== 0 })
   }
   return withConfirmedBlockWrite<DeleteBlockResult>(
     root,
@@ -275,10 +274,8 @@ export async function deleteBlockModelForCurrentRequest(
       const snapshots = await snapshotFiles(root, paths)
       // This is the final asynchronous backend operation before source deletion.
       const usage = await adapters.readRetirementUsage(type)
-      // The mark is in the manifest; the backend must already have it too.
-      const archived = entry.archived === true && usage.archived
       const blockerBase = {
-        archived,
+        archived: usage.archived,
         usageCount: usage.usageCount,
         complete: usage.complete,
         hasHistory: usage.hasHistory,
@@ -286,13 +283,6 @@ export async function deleteBlockModelForCurrentRequest(
         deletedPageCount: usage.deletedPageCount,
         pages: usage.pages,
       }
-      if (!archived)
-        return {
-          ...blockerBase,
-          status: "blocked",
-          reason: "active",
-          message: "Archive this Block Type before deleting it.",
-        }
       if (!usage.complete)
         return {
           ...blockerBase,
@@ -333,11 +323,8 @@ export async function deleteBlockModelForCurrentRequest(
       await adapters.runDeletionGate(root)
       // The lock does not stop a restore of an older page version in the meantime.
       let latest: BlockDeleteState | undefined
-      if (readStateAfterGate) assertStillUnused(await readStateAfterGate(type))
-      else {
-        const { complete, usageCount } = await adapters.readRetirementUsage(type)
-        assertStillUnused({ complete, used: usageCount !== 0 })
-      }
+      if (readStateAfterGate) assertBlockUnused(await readStateAfterGate(type))
+      else await assertUseRead()
       // A page that takes the block after that read ends the wait, or stops the
       // push of the schema.
       await confirm(
@@ -346,7 +333,9 @@ export async function deleteBlockModelForCurrentRequest(
           return !!latest && (!latest.installed || latest.used || !latest.complete)
         },
         async () => {
-          assertStillUnused(latest!)
+          assertBlockUnused(latest!)
+          // The list of blocks says nothing about a use that came during the wait.
+          if (!readStateAfterGate) await assertUseRead()
           return !(await readManifest(root)).some((e) => e.type === type)
         }
       )

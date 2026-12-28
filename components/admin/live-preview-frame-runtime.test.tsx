@@ -223,24 +223,7 @@ function setup(
     page,
     config,
     publicPath: "/published",
-    shell: {
-      header: {
-        logoUrl: null,
-        locale: "en",
-        defaultLocale: "en",
-        enabledLocales: ["en"],
-        languageVersion: 2,
-        mainMenuItems: [],
-      },
-      footer: {
-        logoUrl: null,
-        locale: "en",
-        defaultLocale: "en",
-        cardsBySource: {},
-        footerMenu: null,
-        chrome: null,
-      },
-    },
+    shell: { header: null, footer: null },
   }
   const view = render(<LivePreviewFrameRuntime {...props} />)
   const bridge = (window as LiveFrameWindow).__formulacmsLiveFrame!

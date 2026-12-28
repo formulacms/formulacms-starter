@@ -2,16 +2,16 @@ import { act, fireEvent, render, screen } from "@testing-library/react"
 import { StrictMode } from "react"
 import { renderToString } from "react-dom/server"
 import { afterEach, expect, test, vi } from "vitest"
-import { HeaderAuthControls } from "./header-auth-controls"
+import { HeaderAuthControls } from "@/lib/site/templates/header/account-buttons"
 import { PresentationLocaleProvider } from "./presentation-locale"
-import { SiteHeader } from "./site-header"
+import { SiteHeader } from "@/test-utils/public-chrome"
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ refresh: () => {} }),
 }))
-vi.mock("@/components/public/navigation/locale-switcher", () => ({
+vi.mock("@/lib/site/templates/header/language-switcher", () => ({
   LocaleSwitcher: () => null,
 }))
 
@@ -74,6 +74,8 @@ function layout(measured: () => Measured) {
   vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
     element === document.querySelector("header > div")
       ? ({
+          borderLeftWidth: "0px",
+          borderRightWidth: "0px",
           paddingLeft: `${measured().startPadding ?? 24}px`,
           paddingRight: `${measured().endPadding}px`,
         } as CSSStyleDeclaration)

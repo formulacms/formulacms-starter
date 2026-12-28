@@ -12,12 +12,15 @@ import {
   isButtonDefinition,
   type CoverageDescriptor,
 } from "./field-coverage"
+import { isAllowedSiteImport } from "../../site/import-allowlist"
 import { toCamel } from "./naming"
 import { aiRendererResult, fromCodeRowKey, jsxProps, losesLinkName, losesNameMessage, partForm, type FromCodeFields } from "./renderer-expression-rule"
 import { isEditorClass } from "../visual-tweak/spacing-operation"
 
 const listTags = new Set(["ul", "ol", "li"])
 
+/** A component that the renderer of a site imports. This rule does not know its props. */
+const SITE_COMPONENT = "@site"
 const KIT = new Map([
   ["Text", "text"],
   ["RichText", "richText"],
@@ -255,7 +258,7 @@ function analyzeRendererBindings(
           recognize(entry.name.text, "Decoration")
         if (
           formBlock &&
-          from === "./contact-form-client" &&
+          ["./contact-form-client", "@/components/blocks/contact-form-client"].includes(from) &&
           imported === "ContactFormClient"
         )
           recognize(entry.name.text, imported)
@@ -276,6 +279,12 @@ function analyzeRendererBindings(
     ) {
       root.bindings.set(bindings.name.text, { kit: "@kit" })
       importedNames.add(bindings.name.text)
+    }
+    // What the renderer of a site may import, it may also draw: its own parts and packages.
+    if (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from)) {
+      const names = [node.importClause?.name, ...(bindings ? ts.isNamedImports(bindings) ? bindings.elements.map((entry) => entry.name) : [bindings.name] : [])]
+      for (const name of names)
+        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT })
     }
   })
   for (const { name } of declarations)
@@ -1277,12 +1286,14 @@ function analyzeRendererBindings(
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(file)
       const native = ts.isIdentifier(node.tagName) && /^[a-z]/.test(tag)
+      const owner = ts.isPropertyAccessExpression(node.tagName) ? node.tagName.expression : undefined
+      const siteComponent = lookup((owner ?? node.tagName).getText(file), node)?.component === SITE_COMPONENT
       const component =
         kitName(node.tagName) ??
         (ts.isIdentifier(node.tagName)
           ? lookup(tag, node)?.component
           : undefined)
-      if (!native && (!component || !props[component]))
+      if (!native && !siteComponent && (!component || !props[component]))
         fail(`unsupported renderer output component <${tag}>`)
       const clientSpreads = new Set<ts.JsxSpreadAttribute>()
       if (component === "ContactFormClient") {
@@ -1394,9 +1405,11 @@ function analyzeRendererBindings(
         if (
           native
             ? expression && !literal(expression) && !structural.test(name) && !partProp(attr)
-            : component &&
-              !structural.test(name) &&
-              (!props[component]?.includes(name) || invalidFrame)
+            : siteComponent
+              ? expression && !structural.test(name) && outputProvenance(expression).length
+              : component &&
+                !structural.test(name) &&
+                (!props[component]?.includes(name) || invalidFrame)
         )
           fail(`unsupported renderer output prop ${tag}.${name}`)
       }

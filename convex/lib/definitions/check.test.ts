@@ -1,5 +1,6 @@
 import { v } from "convex/values"
 import { describe, expect, test, vi } from "vitest"
+import { FIXTURE_PROSE_TYPE, fixtureProseDef } from "@/test-utils/fixture-blocks"
 import { blockDefs } from "../blocks"
 import { group, image, link, list, relation, richText, text, type Primitive } from "../blocks/primitives"
 import { buildPMDocForContract } from "../richtext/build"
@@ -399,7 +400,8 @@ describe("content-type manifest parity", () => {
 })
 
 describe("block rules", () => {
-  const [goodType, good] = Object.entries(blockDefs)[0]
+  const goodType = FIXTURE_PROSE_TYPE
+  const good = fixtureProseDef
 
   test.each([undefined, "form"])("accepts optional module requirement %s", (requiresModule) => {
     expect(blockDefinitionProblems({ definitions: { [goodType]: { ...good, requiresModule } } })).toEqual([])

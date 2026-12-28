@@ -22,7 +22,7 @@ vi.mock("next/navigation", async (original) => ({
 }))
 vi.mock("next/headers", () => ({ draftMode: async () => ({ isEnabled: false }) }))
 vi.mock("convex/nextjs", () => ({ fetchQuery: vi.fn() }))
-vi.mock("@/lib/fonts", () => ({ fontClassName: "font-test" }))
+vi.mock("@/lib/fonts", () => ({ fontClassName: "font-test", inter: { style: { fontFamily: "font-test" } } }))
 vi.mock("@/lib/auth/convexAuth", () => ({
   ConvexAuthNextjsServerProvider: ({ children }: { children: unknown }) => children,
 }))
@@ -34,7 +34,9 @@ vi.mock("@/components/public/public-site-shell", () => ({
 }))
 vi.mock("@/lib/blocks/public-site-shell.server", () => ({
   loadPublicBranding: async () => null,
-  loadPublicSiteShell: async () => ({}),
+}))
+vi.mock("@/lib/blocks/public-site-chrome.server", () => ({
+  renderPublicSiteChrome: async () => ({}),
 }))
 vi.mock("@/lib/cms/versioned-read", () => ({
   readFreshConfig: vi.fn(),

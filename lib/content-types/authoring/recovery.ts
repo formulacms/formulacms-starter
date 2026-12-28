@@ -125,6 +125,17 @@ export function hasCreationRecord(root = process.cwd()): boolean {
   return existsSync(join(root, CREATION_RECORD_PATH))
 }
 
+/** What to do while the record is there. The registration sync would register the half-created type, so nothing may run it. */
+export function interruptedCreationMessage(next: string): string {
+  return [
+    `An earlier pnpm content-type:new run did not finish. Its record is ${CREATION_RECORD_PATH}.`,
+    "To fix it:",
+    `  1. Run ${RECOVER_COMMAND}. It removes the half-created content type and keeps files you changed since.`,
+    `  2. ${next}`,
+    "Do not run pnpm content-types:sync for this: it would register the half-created type.",
+  ].join("\n")
+}
+
 function isRecord(value: unknown): value is CreationRecord {
   const record = value as CreationRecord | null
   return (
@@ -280,6 +291,8 @@ export type CreationWriteOptions = {
    * a process that dies would (a test seam).
    */
   afterWrite?: (written: number) => boolean | void
+  /** Called when the record stands, before the first planned file. When it throws, only the record goes. */
+  beforeWrite?: () => void
 }
 
 /**
@@ -322,6 +335,13 @@ export async function writeFilesUnderCreationRecord(
     rootFile(root, CREATION_RECORD_PATH),
     Buffer.from(`${JSON.stringify(record, null, 2)}\n`, "utf8")
   )
+
+  try {
+    options.beforeWrite?.()
+  } catch (error) {
+    await unlink(join(root, CREATION_RECORD_PATH))
+    throw error
+  }
 
   let interrupted = false
   try {

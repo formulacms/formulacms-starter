@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { relative } from "node:path"
 import { BlockWriteRefusal } from "../place"
-import { BLOCK_CHANGE_RECORD_PATH, BLOCK_WRITE_LOCK_PATH, blockChangeRecordPath, recoverBlockChange, withBlockWrite } from "../blocks/authoring/write-lock"
+import { BLOCK_CHANGE_RECORD_PATH, BLOCK_WRITE_LOCK_PATH, blockChangeRecordPath, recoverBlockChange, withBlockWrite, workingBlockWriter } from "../blocks/authoring/write-lock"
 import { localStateDirectory } from "../local-state/directory"
 
 /**
@@ -30,6 +30,8 @@ export function lockTargets(root: string): string[] {
   return [`${directory}/${BLOCK_WRITE_LOCK_PATH}/owner.json`, `${directory}/${BLOCK_CHANGE_RECORD_PATH}`]
 }
 
+export const SITE_STEP_WORKS = "FormulaCMS is still preparing the folder site/. Try again when pnpm dev is ready."
+
 /** Another run holds the lock. One plain message; nothing was changed. */
 export class SiteStepBusyError extends Error {
   constructor(startedAt: string | undefined) {
@@ -39,6 +41,11 @@ export class SiteStepBusyError extends Error {
     super(`Another run of a site command is working in this folder${since}. Wait until it finishes, then run the command again. Nothing was changed.`)
     this.name = "SiteStepBusyError"
   }
+}
+
+/** For a writer of the content-type list that does not take the lock: the site commands read that list and write what is made from it. */
+export function assertNoSiteStep(root: string): void {
+  if (OWN_SOURCES.includes(workingBlockWriter(root) ?? "")) throw new Error(SITE_STEP_WORKS)
 }
 
 function pendingSource(root: string): string | null {

@@ -62,6 +62,8 @@ const R1_SOURCE_PREFIXES = [
   "components/edition/",
   "app/(public)/",
   "components/public/",
+  "lib/site/templates/header/",
+  "lib/site/templates/footer/",
   "components/content-types/",
   "components/blocks/",
 ] as const

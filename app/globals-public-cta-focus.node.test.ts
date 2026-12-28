@@ -1,18 +1,11 @@
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
-import { resolve } from "node:path"
-import tailwind from "@tailwindcss/postcss"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { parseScript, walkScript } from "@/lib/design-system/source-scan"
-
-// Resolve PostCSS through its installed consumer; it is not a direct dependency.
-const installed = createRequire(resolve("package.json"))
-const postcss = createRequire(installed.resolve("@tailwindcss/postcss"))("postcss")
-type TailwindPlugin = Extract<ReturnType<typeof tailwind>, { postcssPlugin: string }>
-type CssRoot = Parameters<NonNullable<TailwindPlugin["Once"]>>[0]
-
+import { buttonVariants as adminButton } from "@/components/ui/button"
+import { buttonVariants as siteButton } from "@/lib/site/parts.generated"
+import { compileStylesheet, stylesheetText, type CssRoot } from "@/test-utils/stylesheets"
 
 const CTA_SELECTOR = "[data-public-ui] .public-cta-focus:focus-visible"
 const classTokens = (value: string) => value.split(/\s+/).filter(Boolean)
@@ -29,9 +22,8 @@ function literalsIn(path: string, pick: (node: ts.Node) => boolean): string[] {
   })
   return tokens
 }
-const buttonClasses = () =>
-  literalsIn("components/ui/button.tsx", (node) =>
-    ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cva")
+// The button of formulacms that the public blocks use. A site owner can have a button of their own.
+const siteButtonFile = "lib/site/templates/ui/button.tsx"
 const onBrandClasses = () =>
   literalsIn("components/blocks/render-helpers.tsx", (node) =>
     ts.isVariableDeclaration(node) && node.name.getText() === "ON_BRAND_VARIANT")
@@ -60,11 +52,12 @@ function specificity(selector: string): number {
 }
 
 describe.each([
-  "app/globals.css",
+  { path: "app/globals.css", button: "components/ui/button.tsx", variants: adminButton },
+  { path: "app/site.css", button: siteButtonFile, variants: siteButton },
 ])(
-  "public CTA focus in %s",
-  (path) => {
-    const source = readFileSync(path, "utf8")
+  "public CTA focus in $path, with $button",
+  ({ path, button, variants }) => {
+    const source = stylesheetText(path)
     const scan = scanCss(source)
 
     it("defines one opaque focus token in the shared public scope", () => {
@@ -129,10 +122,7 @@ describe.each([
     })
 
     it("compiles the CTA outline in utilities", async () => {
-      const result = await postcss([
-        tailwind({ base: process.cwd(), optimize: false }),
-      ]).process(source, { from: resolve(path) })
-      const compiled: CssRoot = result.root
+      const compiled = await compileStylesheet(source)
 
       const outlines: { layer: string; declarations: Record<string, string> }[] = []
       compiled.walkRules((rule) => {
@@ -168,14 +158,14 @@ describe.each([
       })
     })
 
-    const compile = async (text: string) =>
-      (await postcss([tailwind({ base: process.cwd(), optimize: false })]).process(text, { from: resolve(path) })).root as unknown as CssRoot
-
     it("keeps the CTA outline over every button focus utility (guard for finding 1: keyboard focus, every variant, plain and on brand, light and dark)", async () => {
-      const candidates = [...new Set([...buttonClasses(), ...onBrandClasses(), "public-cta-focus"])]
-      expect(candidates).toEqual(expect.arrayContaining(["outline-none", "focus-visible:ring-3", "bg-brand-foreground"]))
+      const buttonClasses = literalsIn(button, ts.isSourceFile)
+      expect(buttonClasses).toEqual(expect.arrayContaining(classTokens(variants())))
+      const known = ["outline-none", "focus-visible:ring-3"]
+      const candidates = [...new Set([...buttonClasses, ...onBrandClasses(), ...known, "public-cta-focus"])]
+      expect(candidates).toContain("bg-brand-foreground")
       const inline = candidates.map((name) => name.replace(/(["\\])/g, "\\$1")).join(" ")
-      const root = await compile(`${source}\n@source inline("${inline}");`)
+      const root = await compileStylesheet(`${source}\n@source inline("${inline}");`)
       const layers = layerOrder(root)
       const ranked: { selector: string; layer: number; spec: number; order: number }[] = []
       let order = 0
@@ -194,13 +184,13 @@ describe.each([
       const key = (rule: { layer: number; spec: number; order: number }) => [rule.layer, rule.spec, rule.order]
       const beats = (a: number[], b: number[]) => a.find((value, index) => value !== b[index]) === undefined ? false : a[a.findIndex((value, index) => value !== b[index])] > b[a.findIndex((value, index) => value !== b[index])]
       const competing = ranked.filter((rule) => rule.selector !== CTA_SELECTOR)
-      expect(competing.length).toBeGreaterThan(5)
+      for (const name of known) expect(competing.some((rule) => unescape(rule.selector).includes(`.${name}`)), name).toBe(true)
       expect(competing.filter((rule) => !beats(key(cta[0]), key(rule))).map((rule) => rule.selector)).toEqual([])
     })
 
     it("lets a site owner's block-layer focus outline beat the CTA rule (guard for the owner cascade rule)", async () => {
       const owner = "@layer site-blocks { [data-public-ui] .owner-cta:focus-visible { outline-color: rgb(255, 0, 0); outline-width: 4px; } }"
-      const root = await compile(`${source}\n@source inline("owner-cta public-cta-focus");\n${owner}`)
+      const root = await compileStylesheet(`${source}\n@source inline("owner-cta public-cta-focus");\n${owner}`)
       const names = layerOrder(root)
       expect(names.at(-1)).toBe("site-blocks")
       expect(names.indexOf("site-blocks")).toBeGreaterThan(names.indexOf("utilities"))

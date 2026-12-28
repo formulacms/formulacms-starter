@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, test } from "vitest"
+import { stylesheetText } from "@/test-utils/stylesheets"
 import { scanCss, walkCss } from "./design-system/css-scan"
 
 describe("font token wiring", () => {
-  test("keeps Next font variables distinct from Tailwind theme tokens", () => {
+  test.each(["app/globals.css", "app/site.css"])("keeps Next font variables distinct from Tailwind theme tokens in %s", (path) => {
     const fontSource = readFileSync(resolve("lib/fonts.ts"), "utf8")
-    const globalStyles = readFileSync(resolve("app/globals.css"), "utf8")
+    const globalStyles = stylesheetText(path)
 
     expect(fontSource).toContain('variable: "--font-inter"')
     expect(fontSource).toContain('variable: "--font-geist-mono"')
@@ -16,8 +17,8 @@ describe("font token wiring", () => {
     expect(globalStyles).not.toContain("--font-mono: var(--font-mono);")
   })
 
-  test("reserves the document scrollbar width before hydration", () => {
-    const globalStyles = readFileSync(resolve("app/globals.css"), "utf8")
+  test.each(["app/globals.css", "app/site.css"])("reserves the document scrollbar width before hydration in %s", (path) => {
+    const globalStyles = stylesheetText(path)
 
     expect(globalStyles).toContain("scrollbar-gutter: stable;")
   })
@@ -28,8 +29,9 @@ describe("font token wiring", () => {
     expect(fontSource.match(/style: "normal"/g)).toHaveLength(2)
     for (const path of [
       "app/globals.css",
+      "app/site.css",
     ]) {
-      const css = readFileSync(resolve(path), "utf8")
+      const css = stylesheetText(path)
       expect(css).toContain("--font-heading: var(--font-inter);")
       expect(css).toContain(
         "--font-public-heading: var(--public-heading-family);"

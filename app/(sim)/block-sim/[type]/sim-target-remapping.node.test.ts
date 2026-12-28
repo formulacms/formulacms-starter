@@ -90,6 +90,8 @@ async function expectRefusedWithoutWrites(
   try {
     await mkdir(dirname(join(root, file)), { recursive: true })
     await mkdir(checkpointDir, { recursive: true })
+    await mkdir(join(root, "lib/blocks"), { recursive: true })
+    await writeFile(join(root, "lib/blocks/blocks.manifest.json"), "[]")
     await writeFile(join(root, file), source)
     await writeFile(
       join(checkpointDir, "existing.json"),

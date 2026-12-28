@@ -6,6 +6,10 @@ import fr from "../messages/admin/fr.json"
 
 const mocks = vi.hoisted(() => ({ resolveAdminPreferences: vi.fn(), siteLabels: undefined as Record<string, { en: { singular: string; plural: string }; fr?: { singular: string; plural: string } }> | undefined }))
 
+// The site owner names the content types of a site; this file gives such names where a case needs them.
+vi.mock("@/convex/lib/contentTypes/registry.generated", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/convex/lib/contentTypes/registry.generated")>()), siteContentTypeLabels: undefined,
+}))
 vi.mock("@/lib/admin/content-types", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/admin/content-types")>()
   return { ...actual, applySiteContentTypeLabels: (messages: Record<string, unknown>, locale: string) => actual.applySiteContentTypeLabels(messages, locale, mocks.siteLabels) }

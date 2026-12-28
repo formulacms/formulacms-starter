@@ -7,7 +7,7 @@ import ts from "typescript"
 import { afterEach, describe, expect, test } from "vitest"
 import { factoryChecksReport } from "../factories/gate"
 import { runFirstCopies, type Runners } from "./first-copies"
-import { firstCopyList, listHasPage, type FirstCopyList } from "./first-copy-list"
+import { firstCopyList, type FirstCopyList } from "./first-copy-list"
 import { isIgnoredByGit } from "./git-history"
 import { originalPath, readRecord, serializeRecord, writeRecord, type FirstCopyRecord, type RecordItem } from "./record"
 import {
@@ -35,12 +35,6 @@ function git(root: string, ...args: string[]) {
   if (result.status !== 0) throw new Error(result.stderr)
   return result.stdout
 }
-
-const PAGE_LIST: FirstCopyList = {
-  items: [{ kind: "content-type", name: "page", template: "page", required: true, files: [] }],
-  additive: [],
-}
-const NO_PAGE_LIST: FirstCopyList = { items: [], additive: [] }
 
 function item(kind: string, name: string, paths: string[], required: boolean): RecordItem {
   return { kind, name, template: name, origin: "first-copy", required, paths, original: originalPath(kind, name) }
@@ -103,8 +97,8 @@ describe("a clean site", () => {
   test("passes with no refusal and no warning, and the run writes nothing", () => {
     const root = cleanChild()
     const before = snapshot(root)
-    expect(checkSite({ root, list: PAGE_LIST })).toEqual({ refusals: [], warnings: [] })
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual({ refusals: [], warnings: [] })
+    expect(checkSite({ root })).toEqual({ refusals: [], warnings: [] })
+    expect(checkSite({ root })).toEqual({ refusals: [], warnings: [] })
     expect(snapshot(root)).toEqual(before)
   })
 
@@ -113,36 +107,25 @@ describe("a clean site", () => {
     put(root, "site/blocks/promo/renderer.tsx", `import x from "@/lib/foo"\nexport default x\n`)
     put(root, "site/styles/public.css", `body { margin: 0 }\n`)
     const before = snapshot(root)
-    const result = checkSite({ root, list: PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals.length).toBeGreaterThan(0)
     expect(result.warnings.length).toBeGreaterThan(0)
     expect(snapshot(root)).toEqual(before)
   })
 })
 
-describe("no record (switched on by S1)", () => {
-  test("the shipped list has no Page yet, so a child without site/ passes, and so does a site/ with no record", () => {
-    // S1 adds Page to the shipped list and changes this line with it.
-    expect(listHasPage(firstCopyList)).toBe(false)
-    const none = tmp()
-    expect(checkSite({ root: none })).toEqual({ refusals: [], warnings: [] })
-    const loose = tmp()
-    put(loose, "site/styles/tokens.css", TOKENS)
-    expect(checkSite({ root: loose }).refusals).toEqual([])
-  })
-
-  test("a list that has Page refuses a child without site/ with the one message", () => {
-    const result = checkSite({ root: tmp(), list: PAGE_LIST })
+describe("no record", () => {
+  test("a child without site/ is refused with the one message", () => {
+    const result = checkSite({ root: tmp() })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/.formulacms/first-copies.json is missing")
-    expect(result.refusals[0]).toContain("pnpm dev")
-    expect(result.refusals[0]).toContain("commit site/")
+    expect(result.refusals[0]).toContain("Run `pnpm dev` once on your computer (or `pnpm site:first-copies`), commit all changes")
   })
 
-  test("a list that has Page refuses a site/ with files and no record", () => {
+  test("a site/ with files and no record is refused", () => {
     const root = tmp()
     put(root, "site/styles/tokens.css", TOKENS)
-    const result = checkSite({ root, list: PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("first-copies.json is missing")
   })
@@ -150,16 +133,16 @@ describe("no record (switched on by S1)", () => {
   test("an empty site/ folder counts as no site/", () => {
     const root = tmp()
     mkdirSync(join(root, "site"))
-    expect(checkSite({ root, list: PAGE_LIST }).refusals).toHaveLength(1)
-    expect(checkSite({ root, list: NO_PAGE_LIST }).refusals).toEqual([])
+    expect(checkSite({ root }).refusals).toHaveLength(1)
   })
 
   test("the other checks run whenever site/ exists, with or without a record", () => {
     const root = tmp()
     put(root, "site/blocks/promo/renderer.tsx", `import x from "@/lib/foo"\nexport default x\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
-    expect(result.refusals).toHaveLength(1)
-    expect(result.refusals[0]).toContain('"@/lib/foo"')
+    const result = checkSite({ root })
+    expect(result.refusals).toHaveLength(2)
+    expect(result.refusals[0]).toContain("first-copies.json is missing")
+    expect(result.refusals[1]).toContain('"@/lib/foo"')
   })
 })
 
@@ -167,7 +150,7 @@ describe("refusals, one plain message each", () => {
   test("a required file is missing and Git has it: the exact git restore command", () => {
     const root = cleanChild()
     rmSync(join(root, "site/blocks/promo/renderer.tsx"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/blocks/promo/renderer.tsx is missing")
     expect(result.refusals[0]).toContain("`git restore site/blocks/promo/renderer.tsx`")
@@ -177,7 +160,7 @@ describe("refusals, one plain message each", () => {
   test("a required file is missing and Git has no copy: the original that holds its content", () => {
     const root = cleanChild({ commit: false })
     rmSync(join(root, "site/blocks/promo/renderer.tsx"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("Git has no copy")
     expect(result.refusals[0]).toContain("site/.formulacms/originals/block--promo.json")
@@ -187,7 +170,7 @@ describe("refusals, one plain message each", () => {
   test("an unknown record format", () => {
     const root = cleanChild()
     put(root, "site/.formulacms/first-copies.json", `{"$format":2,"motherVersion":"1","items":[],"deleted":[]}\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("is not a record this release understands")
     expect(result.refusals[0]).toContain("format is 2")
@@ -197,7 +180,7 @@ describe("refusals, one plain message each", () => {
     const root = cleanChild()
     put(root, "site/blocks.manifest.json", `{"$format":2,"blocks":[]}\n`)
     put(root, "site/content-types.manifest.json", `<<<<<<< HEAD\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(2)
     expect(result.refusals[0]).toContain("site/blocks.manifest.json has the format 2")
     expect(result.refusals[1]).toContain("site/content-types.manifest.json is not valid JSON")
@@ -206,7 +189,7 @@ describe("refusals, one plain message each", () => {
   test("an import outside the list", () => {
     const root = cleanChild()
     put(root, "site/parts/strip.tsx", `import { thing } from "@/lib/foo"\nexport const Strip = () => thing\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/parts/strip.tsx imports \"@/lib/foo\"")
     expect(result.refusals[0]).toContain("lib/site/import-allowlist.json")
@@ -215,7 +198,7 @@ describe("refusals, one plain message each", () => {
   test("a look field", () => {
     const root = cleanChild()
     put(root, "site/blocks/promo/descriptor.ts", `import { select, text } from "@/convex/lib/blocks/primitives"\nexport const promo = { title: text({}), backgroundColor: select({}) }\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/blocks/promo/descriptor.ts (line 2) declares \"backgroundColor\"")
   })
@@ -225,11 +208,11 @@ describe("refusals, one plain message each", () => {
     for (const name of ["theme.d.ts", "theme.d.mts", "theme.d.cts"]) put(root, `site/types/${name}`, `declare module "leaflet-plugin" {\n  export const plugin: number\n}\nexport interface Theme { brand: string }\n`)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "types")
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual({ refusals: [], warnings: [] })
+    expect(checkSite({ root })).toEqual({ refusals: [], warnings: [] })
     // A refused import in one of them is named with its file; a syntax error gives the normal message. Neither throws.
     put(root, "site/types/theme.d.ts", `import type { X } from "@/lib/foo"\nexport type Y = X\n`)
     put(root, "site/types/theme.d.mts", `export interface {\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(2)
     expect(result.refusals.filter((message) => message.includes('site/types/theme.d.ts imports "@/lib/foo"'))).toHaveLength(1)
     expect(result.refusals.filter((message) => message.includes("site/types/theme.d.mts could not be read"))).toHaveLength(1)
@@ -246,14 +229,14 @@ describe("refusals, one plain message each", () => {
     }
 
     test("a test file with any import passes", () => {
-      const result = checkSite({ root: withTest(), list: NO_PAGE_LIST })
+      const result = checkSite({ root: withTest() })
       expect(result.refusals).toEqual([])
     })
 
     test("a normal file with the same imports is refused", () => {
       const root = withTest()
       put(root, "site/parts/other.tsx", OFF_LIST)
-      const result = checkSite({ root, list: NO_PAGE_LIST })
+      const result = checkSite({ root })
       expect(result.refusals.filter((message) => message.startsWith("site/parts/other.tsx"))).toHaveLength(2)
       expect(result.refusals.filter((message) => message.includes("renderer.test") || message.includes("descriptor.test"))).toEqual([])
     })
@@ -261,7 +244,7 @@ describe("refusals, one plain message each", () => {
     test("a normal file that imports a test file is refused, so a test file is no way around the list", () => {
       const root = withTest()
       put(root, "site/parts/other.tsx", `import { a } from "@/site/blocks/promo/renderer.test"\nimport { b } from "../blocks/promo/descriptor.test.ts"\nexport const c = [a, b]\n`)
-      const result = checkSite({ root, list: NO_PAGE_LIST })
+      const result = checkSite({ root })
       expect(result.refusals).toHaveLength(2)
       for (const message of result.refusals) {
         expect(message).toContain("site/parts/other.tsx")
@@ -273,7 +256,7 @@ describe("refusals, one plain message each", () => {
   test("a site that is a file, not a folder", () => {
     const root = tmp()
     put(root, "site", "x")
-    expect(checkSite({ root, list: NO_PAGE_LIST }).refusals[0]).toContain("not a plain folder")
+    expect(checkSite({ root }).refusals[0]).toContain("not a plain folder")
   })
 
   test("every problem of one run is shown together, and a damaged record does not skip the other checks", () => {
@@ -282,7 +265,7 @@ describe("refusals, one plain message each", () => {
     put(root, "site/blocks.manifest.json", `{"$format":9}\n`)
     put(root, "site/parts/strip.tsx", `import a from "@/lib/foo"\nimport b from "@/lib/bar"\nexport default [a, b]\n`)
     put(root, "site/blocks/promo/descriptor.ts", `import { text } from "@/convex/lib/blocks/primitives"\nexport const promo = { fontSize: text({}) }\n`)
-    const result = checkSite({ root, list: PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(5)
     const text = siteRefusalText(result)
     expect(text).toContain("5 problems")
@@ -334,7 +317,7 @@ describe("a script in site/.formulacms/ is checked like any other script", () =>
     put(root, "site/.formulacms/button.ts", OFF_LIST_HELPER)
     importer(root, "../.formulacms/button")
     expect(resolvedFile(root, "site/parts/strip.tsx", "../.formulacms/button")).toBe(realpathSync(join(root, "site/.formulacms/button.ts")))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain('site/.formulacms/button.ts imports "@/components/ui/button"')
   })
@@ -344,13 +327,13 @@ describe("a script in site/.formulacms/ is checked like any other script", () =>
     put(root, "site/.formulacms/helper.ts", `import { cn } from "@/lib/utils"\nexport const helper = cn("x")\n`)
     put(root, "site/parts/strip.tsx", `import { helper } from "../.formulacms/helper"\nexport const Strip = () => helper\n`)
     commitAll(root)
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual(CLEAN)
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 
   test("the JSON that the tools keep there is no script: a clean site with its record and originals passes", () => {
     const root = cleanChild()
     expect(readdirSync(join(root, "site/.formulacms/originals")).every((name) => name.endsWith(".json"))).toBe(true)
-    expect(checkSite({ root, list: PAGE_LIST })).toEqual(CLEAN)
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 })
 
@@ -362,7 +345,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     symlinkSync(join(outside, "helper.ts"), join(root, "site/lib/helper.ts"))
     importer(root, "../lib/helper")
     expect(resolvedFile(root, "site/parts/strip.tsx", "../lib/helper")).toBe(realpathSync(join(outside, "helper.ts")))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     // One refusal only: the code behind the link is not read, so its import is not judged.
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/helper.ts is a link")
@@ -377,7 +360,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     symlinkSync(outside, join(root, "site/lib/shared"))
     importer(root, "../lib/shared/util")
     expect(resolvedFile(root, "site/parts/strip.tsx", "../lib/shared/util")).toBe(realpathSync(join(outside, "util.ts")))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/shared is a link")
     expect(result.refusals[0]).toContain("cannot check the code behind a link")
@@ -390,7 +373,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     symlinkSync(outside, join(root, "site/.formulacms/shared"))
     importer(root, "../.formulacms/shared/util")
     expect(resolvedFile(root, "site/parts/strip.tsx", "../.formulacms/shared/util")).toBe(realpathSync(join(outside, "util.ts")))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/.formulacms/shared is a link")
   })
@@ -399,7 +382,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     const root = cleanChild()
     mkdirSync(join(root, "site/lib"), { recursive: true })
     symlinkSync(join(tmp(), "gone.ts"), join(root, "site/lib/gone.ts"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/gone.ts is a link")
   })
@@ -408,7 +391,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     const root = cleanChild()
     mkdirSync(join(root, "site/lib"), { recursive: true })
     symlinkSync("loop.ts", join(root, "site/lib/loop.ts"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/loop.ts is a link")
   })
@@ -418,7 +401,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     const outside = elsewhere({ "util.ts": "export {}\n" })
     mkdirSync(join(root, "site/lib"), { recursive: true })
     symlinkSync(outside, join(root, "site/lib/shared.ts"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/shared.ts is a link")
     expect(result.refusals[0]).toContain("real folder")
@@ -430,7 +413,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     mkdirSync(join(root, "site/lib"), { recursive: true })
     symlinkSync("../../components/ui/button.tsx", join(root, "site/lib/helper"))
     put(root, "site/parts/strip.tsx", `const { Button } = require("./helper")\nexport const Strip = () => Button\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     // One refusal only: the code behind the link is not read.
     expect(result.refusals).toHaveLength(1)
     expect(result.refusals[0]).toContain("site/lib/helper is a link")
@@ -443,7 +426,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     mkdirSync(join(root, "site/lib"), { recursive: true })
     symlinkSync("../../components/ui/button.tsx", join(root, "site/lib/first.png"))
     symlinkSync("first.png", join(root, "site/lib/second"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(2)
     expect(result.refusals.filter((message) => message.includes("site/lib/first.png is a link"))).toHaveLength(1)
     expect(result.refusals.filter((message) => message.includes("site/lib/second is a link"))).toHaveLength(1)
@@ -456,7 +439,7 @@ describe("a link under site/ that the check cannot see through is refused, and n
     symlinkSync(join(outside, "helper.ts"), join(root, "site/lib/helper.ts"))
     symlinkSync(outside, join(root, "site/lib/shared"))
     put(root, "site/parts/strip.tsx", `import x from "@/lib/foo"\nexport default x\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toHaveLength(3)
     const text = siteRefusalText(result)
     for (const part of ["site/lib/helper.ts is a link", "site/lib/shared is a link", '"@/lib/foo"']) expect(text).toContain(part)
@@ -470,7 +453,7 @@ describe("what stays allowed under site/ (no refusal, no new warning)", () => {
     mkdirSync(join(root, "site/blocks/promo/assets"), { recursive: true })
     symlinkSync(join(outside, "photo.png"), join(root, "site/blocks/promo/assets/photo.png"))
     commitAll(root)
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual(CLEAN)
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 
   test("a link to nothing with a name that is not a script passes, and the check does not throw", () => {
@@ -478,8 +461,8 @@ describe("what stays allowed under site/ (no refusal, no new warning)", () => {
     mkdirSync(join(root, "site/blocks/promo/assets"), { recursive: true })
     symlinkSync(join(tmp(), "gone.png"), join(root, "site/blocks/promo/assets/missing.png"))
     commitAll(root)
-    expect(() => checkSite({ root, list: NO_PAGE_LIST })).not.toThrow()
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual(CLEAN)
+    expect(() => checkSite({ root })).not.toThrow()
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 
   test("a link that points to itself, with a name that is not a script, passes, and the check does not throw", () => {
@@ -487,8 +470,8 @@ describe("what stays allowed under site/ (no refusal, no new warning)", () => {
     mkdirSync(join(root, "site/blocks/promo/assets"), { recursive: true })
     symlinkSync("loop.png", join(root, "site/blocks/promo/assets/loop.png"))
     commitAll(root)
-    expect(() => checkSite({ root, list: NO_PAGE_LIST })).not.toThrow()
-    expect(checkSite({ root, list: NO_PAGE_LIST })).toEqual(CLEAN)
+    expect(() => checkSite({ root })).not.toThrow()
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 
   test("an ordinary site with no links, with folders inside folders, passes", () => {
@@ -497,7 +480,7 @@ describe("what stays allowed under site/ (no refusal, no new warning)", () => {
     put(root, "site/lib/shared/deep/more.ts", `export { util } from "../util"\n`)
     put(root, "site/parts/strip.tsx", `import { util } from "../lib/shared/deep/more"\nexport const Strip = () => util\n`)
     commitAll(root)
-    expect(checkSite({ root, list: PAGE_LIST })).toEqual(CLEAN)
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 })
 
@@ -556,7 +539,7 @@ describe("a site made by formulacms's own tools (the real writers, then what a k
     expect(inside.length).toBeGreaterThan(1)
     expect(inside.every((path) => path.endsWith(".json"))).toBe(true)
     expect(readFileSync(join(root, "site/styles/tokens.css"), "utf8")).toContain("--public-width: 40rem")
-    expect(checkSite({ root, list: PAGE_LIST })).toEqual(CLEAN)
+    expect(checkSite({ root })).toEqual(CLEAN)
   })
 
   test("what a killed run leaves (temporary files in site/ and the root folder .site-staging) refuses nothing", async () => {
@@ -574,7 +557,7 @@ describe("a site made by formulacms's own tools (the real writers, then what a k
       `site/blocks/promo/.promo.formulacms-tweak-${UUID}.tmp`, // lib/blocks/visual-tweak/class-operation-files.ts
     ]
     for (const path of leftovers) put(root, path, "{")
-    const result = checkSite({ root, list: PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     // The one warning is the old one: a killed write is not committed. The folder outside site/ is not named.
     expect(result.warnings).toHaveLength(1)
@@ -589,17 +572,17 @@ describe("warnings never stop the build", () => {
     const root = cleanChild()
     put(root, "site/parts/extra.tsx", `export const Extra = () => null\n`)
     put(root, "site/parts/strip.tsx", `export const Strip = () => 1\n`)
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toContain("site/parts/extra.tsx, site/parts/strip.tsx")
     expect(result.warnings[0]).toContain("not committed")
     // No Git in the folder (an extracted copy): nothing to compare, no warning.
     const plain = cleanChild({ commit: false })
-    expect(checkSite({ root: plain, list: NO_PAGE_LIST }).warnings).toEqual([])
+    expect(checkSite({ root: plain }).warnings).toEqual([])
     const noGit = tmp()
     put(noGit, "site/styles/tokens.css", TOKENS)
-    expect(checkSite({ root: noGit, list: NO_PAGE_LIST }).warnings).toEqual([])
+    expect(checkSite({ root: noGit }).warnings).toEqual([])
   })
 
   test("owner CSS outside [data-public-ui], with its file and line", () => {
@@ -607,7 +590,7 @@ describe("warnings never stop the build", () => {
     put(root, "site/styles/public.css", `/* note */\n[data-public-ui] p { margin: 0 }\nbody, [data-public-ui] a { margin: 0 }\n@media (min-width: 1px) {\n  .admin-shell { color: red }\n}\n`)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "css")
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     expect(result.warnings).toHaveLength(2)
     expect(result.warnings[0]).toContain('site/styles/public.css (line 3) has a rule for "body"')
@@ -617,12 +600,12 @@ describe("warnings never stop the build", () => {
   test("a token name that formulacms reads and tokens.css lacks, and a name outside the catalog and --custom-*", () => {
     const root = cleanChild()
     const tokens = { catalog: ["--public-gap", "--public-width"], read: ["--public-gap", "--public-width"] }
-    const none = checkSite({ root, list: NO_PAGE_LIST })
+    const none = checkSite({ root })
     expect(none.warnings).toEqual([]) // no catalog yet: both token warnings are skipped
     put(root, "site/styles/tokens.css", `[data-public-ui] {\n  --public-gap: 1px;\n  --custom-brand: red;\n  --brand-extra: blue;\n}\n`)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "tokens")
-    const result = checkSite({ root, list: NO_PAGE_LIST, tokens })
+    const result = checkSite({ root, tokens })
     expect(result.refusals).toEqual([])
     expect(result.warnings).toHaveLength(2)
     expect(result.warnings[0]).toContain("no value for this name that formulacms reads: --public-width")
@@ -644,7 +627,7 @@ describe("warnings never stop the build", () => {
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "record")
     rmSync(join(root, "site/parts/strip.tsx"))
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     const warnings = result.warnings.filter((message) => message.includes("is optional"))
     expect(warnings).toHaveLength(2)
@@ -652,6 +635,27 @@ describe("warnings never stop the build", () => {
     expect(warnings[0]).toContain("pnpm site:remove strip")
     expect(warnings[1]).toContain('The block "side"')
     expect(warnings[1]).toContain("admin delete")
+  })
+
+  test("each optional file of the first copy that is gone: the text names site:remove only for a part, which is all that command takes", () => {
+    const root = cleanChild()
+    const optional = firstCopyList.items.filter((entry) => !entry.required)
+    const record: FirstCopyRecord = {
+      ...RECORD,
+      items: [...RECORD.items, ...optional.map((entry) => item(entry.kind, entry.name, entry.files.map(({ to }) => to), false))],
+    }
+    put(root, "site/.formulacms/first-copies.json", serializeRecord(record))
+    expect(optional.map(({ name }) => name)).toEqual(expect.arrayContaining(["fonts", "shadcn", "words-en", "words-fr"]))
+    const { warnings } = checkSite({ root })
+    for (const { kind, name, files } of optional) {
+      const own = warnings.filter((message) => message.includes(files[0].to))
+      expect(own, name).toHaveLength(1)
+      expect(own[0].includes("site:remove"), name).toBe(kind === "part")
+      // Until the sync has run, the build stops on the generated files: a text without that command would not be true.
+      if (kind !== "part" && kind !== "block") expect(own[0], name).toContain("After `pnpm blocks:sync`")
+      if (kind === "text" || name === "fonts") expect(own[0]).toContain("There is nothing else to do")
+      if (name === "shadcn") expect(own[0]).toContain("put the file back")
+    }
   })
 
   test("an item of a kind this release does not know is ignored: a missing required or optional file warns once and refuses nothing", () => {
@@ -663,7 +667,7 @@ describe("warnings never stop the build", () => {
     put(root, "site/.formulacms/first-copies.json", serializeRecord(record))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "record")
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     expect(result.warnings.filter((message) => message.includes('"odd"'))).toHaveLength(1)
     expect(result.warnings.filter((message) => message.includes('"other"'))).toHaveLength(1)
@@ -679,19 +683,19 @@ describe("warnings never stop the build", () => {
     put(root, "site/.formulacms/first-copies.json", serializeRecord(record))
     put(root, "site/odd.ts", "export {}\n")
     put(root, record.items[2].original, "{}\n")
-    const result = checkSite({ root, list: NO_PAGE_LIST })
+    const result = checkSite({ root })
     expect(result.refusals).toEqual([])
     expect(result.warnings.some((message) => message.includes('"gadget"'))).toBe(true)
   })
 
   test("a warning alone leaves the gate green; a refusal fails it", () => {
-    const warned = checkSite({ root: (() => { const root = cleanChild(); put(root, "site/styles/public.css", "body { margin: 0 }\n"); return root })(), list: NO_PAGE_LIST })
+    const warned = checkSite({ root: (() => { const root = cleanChild(); put(root, "site/styles/public.css", "body { margin: 0 }\n"); return root })() })
     expect(warned.warnings.length).toBeGreaterThan(0)
     expect(siteWarningsText(warned)).toContain("They do not stop the build.")
     expect(siteWarningsText({ refusals: ["x"], warnings: ["y"] })).not.toContain("do not stop the build")
     expect(siteRefusalText(warned)).toBeUndefined()
     expect(factoryChecksReport([{ name: "Site folder", failure: siteRefusalText(warned) }]).passed).toBe(true)
-    const refused = checkSite({ root: tmp(), list: PAGE_LIST })
+    const refused = checkSite({ root: tmp() })
     const report = factoryChecksReport([{ name: "Site folder", failure: siteRefusalText(refused) }])
     expect(report.passed).toBe(false)
     expect(report.text).toContain("Build refused")

@@ -1,7 +1,6 @@
 "use client"
 
 import { createContext, use, useEffect, useState } from "react"
-import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useConvex } from "convex/react"
 import { useTranslations } from "next-intl"
@@ -10,6 +9,8 @@ import {
   deleteBlockAction,
   type DeleteBlockResult,
 } from "@/app/(core)/admin/(authenticated)/blocks/actions"
+import { focusBlockActions } from "@/components/admin/blocks/block-removal-dialog"
+import { BlockUsePages, useBlockUse } from "@/components/admin/blocks/block-use-pages"
 import {
   Dialog,
   DialogContent,
@@ -26,21 +27,12 @@ type DeleteBlocker = Extract<DeleteBlockResult, { status: "blocked" }>
 
 type DeletionState =
   | { status: "idle" }
-  | { status: "deleting"; label: string }
-  | { status: "blocked"; label: string; blocker: DeleteBlocker }
-  | { status: "done"; label: string }
-  | { status: "error"; label: string; message: string }
-
-/** Back to Delete, or to the card of the block when Delete is off now. The ids are
- * in block-lifecycle-panel.tsx. */
-function focusBlockCard(event: Event) {
-  const target =
-    document.querySelector<HTMLElement>('#block-delete:not([aria-disabled="true"])') ??
-    document.getElementById("block-lifecycle")
-  if (!target) return
-  event.preventDefault()
-  target.focus()
-}
+  | ({ type: string; label: string } & (
+      | { status: "deleting" }
+      | { status: "blocked"; blocker: DeleteBlocker }
+      | { status: "done" }
+      | { status: "error"; message: string }
+    ))
 
 const DeletionContext = createContext<{
   startDeletion: (params: { type: string; label: string }) => void
@@ -57,7 +49,7 @@ export function DeletionOverlayProvider({
   const router = useRouter()
   const convex = useConvex()
 
-  // Reads the uses on the block page again. Without a connection the admin would
+  // Reads the block list again. Without a connection the admin would
   // go to the sign-in page, and the dialog with it.
   function readPageAgain() {
     if (convex.connectionState().isWebSocketConnected) router.refresh()
@@ -80,7 +72,8 @@ export function DeletionOverlayProvider({
     const timeout = setTimeout(() => {
       // Hard navigation so the browser waits for the dev server to finish
       // recompiling after file deletions instead of serving stale RSC cache.
-      window.location.replace("/admin/blocks")
+      // The address holds the tab.
+      window.location.replace(`/admin/blocks${window.location.search}`)
     }, 800)
     return () => clearTimeout(timeout)
   }, [doneLabel])
@@ -92,20 +85,21 @@ export function DeletionOverlayProvider({
     type: string
     label: string
   }) {
-    setState({ status: "deleting", label })
+    setState({ status: "deleting", type, label })
 
     try {
       await renewLogin()
       const result = await deleteBlockAction({ type })
       if (result.status === "blocked") {
-        setState({ status: "blocked", label, blocker: result })
+        setState({ status: "blocked", type, label, blocker: result })
         if (result.reason !== "signed_out") readPageAgain()
         return
       }
-      setState({ status: "done", label })
+      setState({ status: "done", type, label })
     } catch (error) {
       setState({
         status: "error",
+        type,
         label,
         message: caughtError(error, t("trash.deleteFailed")),
       })
@@ -126,11 +120,12 @@ export function DeletionOverlayProvider({
           if (!open && canDismiss) setState({ status: "idle" })
         }}
       >
-        {isOpen && (
+        {state.status !== "idle" && (
           <DialogContent
             showCloseButton={false}
             className="sm:max-w-sm"
-            onCloseAutoFocus={focusBlockCard}
+            {...(state.status === "done" ? { "aria-describedby": undefined } : {})}
+            onCloseAutoFocus={(event) => focusBlockActions(event, state.type)}
             onEscapeKeyDown={(e) => {
               if (!canDismiss) e.preventDefault()
             }}
@@ -146,6 +141,7 @@ export function DeletionOverlayProvider({
             )}
             {state.status === "blocked" && (
               <BlockedContent
+                type={state.type}
                 label={state.label}
                 blocker={state.blocker}
                 onClose={() => setState({ status: "idle" })}
@@ -183,10 +179,12 @@ function DeletingContent({ label }: { label: string }) {
 }
 
 function BlockedContent({
+  type,
   label,
   blocker,
   onClose,
 }: {
+  type: string
   label: string
   blocker: DeleteBlocker
   onClose: () => void
@@ -203,57 +201,39 @@ function BlockedContent({
     : blocker.reason === "system"
       ? t("deleteBlocked.system")
       : blocker.reason === "referenced" || blocker.reason === "in_use"
-        ? t("deleteBlocked.referenced")
+        ? t("removeFirst")
         : blocker.reason === "code"
           ? t(`deleteBlocked.${blocker.files.length > 1 ? "inFiles" : blocker.files.length === 1 ? "inFile" : "otherError"}`,
               { file: blocker.files[0] ?? "", others: blocker.files.length - 1 })
           : blocker.reason === "signed_out"
             ? tInventory("contentTypes.lifecycle.permissionTitle")
-            : blocker.reason === "active"
-              ? t("deleteDialog.archiveFirst")
-              : blocker.reason === "kept"
-                ? tWrite("pending", { block: label })
-                : blocker.reason === "failed"
-                  ? tInventory("trash.deleteFailed")
-                  : t(`deleteBlocked.${blocker.reason}`)
+            : blocker.reason === "kept"
+              ? tWrite("pending", { block: label })
+              : blocker.reason === "failed"
+                ? tInventory("trash.deleteFailed")
+                : t(`deleteBlocked.${blocker.reason}`)
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t("deleteDialog.cannotDelete", { label })}</DialogTitle>
         <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
       </DialogHeader>
-      {blocker.reason === "in_use" && !incomplete && (
-        <div className="space-y-3 text-sm">
-          <ul className="space-y-2">
-            {blocker.pages.slice(0, 5).map((page) => (
-              <li key={page.pageId}>
-                <Link
-                  href={`/admin/pages/${page.pageId}`}
-                  className="block rounded-md border p-2.5 transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <div className="font-medium">
-                    {page.title}
-                    {page.deleted ? ` · ${t("useStatus.inTrash")}` : ""}
-                  </div>
-                  <div className="text-muted-foreground">
-                    {t("uses", { count: page.count })} ·{" "}
-                    {page.locales
-                      .map((locale) => locale.toUpperCase())
-                      .join(", ")}
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {blocker.pageCount > blocker.pages.slice(0, 5).length && (
-            <p className="text-muted-foreground">
-              {t("morePages", { count: blocker.pageCount - blocker.pages.slice(0, 5).length })}
-            </p>
-          )}
-        </div>
+      {(blocker.reason === "referenced" || blocker.reason === "in_use") && !incomplete && (
+        <LiveBlockUse type={type} onOpenPage={onClose} />
       )}
       <CloseFooter onClose={onClose} />
     </>
+  )
+}
+
+/** The pages as they are now: the block can be on a page since the first look. */
+function LiveBlockUse({ type, onOpenPage }: { type: string; onOpenPage: () => void }) {
+  const use = useBlockUse(type)
+  if (!use || use instanceof Error || !use.pages.length) return null
+  return (
+    <div className="-m-1 max-h-[50dvh] min-w-0 space-y-2 overflow-y-auto p-1">
+      <BlockUsePages summary={use} onOpenPage={onOpenPage} />
+    </div>
   )
 }
 
@@ -276,7 +256,6 @@ function DoneContent({ label }: { label: string }) {
         <Check className="size-5 text-green-600" />
         {t("deleted", { label })}
       </DialogTitle>
-      <DialogDescription>{t("redirecting")}</DialogDescription>
     </DialogHeader>
   )
 }

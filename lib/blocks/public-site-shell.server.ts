@@ -7,7 +7,11 @@ import {
   dynamicListSourceKey,
   type MenuCardsBySource,
 } from "@/convex/lib/menu"
-import type { PublicSiteShellProps } from "@/components/public/public-site-shell"
+import type {
+  PublicFooterProps,
+  PublicHeaderProps,
+} from "@/lib/menu/public-contract"
+import { publicMenu } from "@/lib/menu/public-menu"
 
 /** Optional branding is shared by the public head, shell and page metadata. */
 export const loadPublicBranding = cache(() =>
@@ -19,7 +23,7 @@ export const loadPublicBranding = cache(() =>
   ).catch(() => null)
 )
 
-/** The public layout and private editor frame share one resolved shell. */
+/** What the header and the footer of the site show, on the public layout and in the private editor frame. */
 export async function loadPublicSiteShell(
   locale: string,
   config: {
@@ -27,7 +31,7 @@ export async function loadPublicSiteShell(
     enabledLocales: string[]
     languageVersion: number
   }
-): Promise<Omit<PublicSiteShellProps, "children">> {
+): Promise<{ header: PublicHeaderProps; footer: PublicFooterProps }> {
   const [mainMenu, branding, footerMenu, chrome, homes] = await Promise.all([
     cachedCmsRead(
       () =>
@@ -101,28 +105,27 @@ export async function loadPublicSiteShell(
   )
   const cardsBySource = Object.fromEntries(dynamicEntries) as MenuCardsBySource
 
-  const enabledLocales = config.enabledLocales
-  const defaultLocale = config.defaultLocale
+  const { defaultLocale, enabledLocales, languageVersion } = config
+  const shared = {
+    locale,
+    homeHref: defaultLocale === locale ? "/" : `/${locale}`,
+    logoUrl: branding?.logo ?? null,
+  }
 
   return {
     header: {
-      logoUrl: branding?.logo ?? null,
+      ...shared,
+      menu: publicMenu(mainMenu?.nav ?? [], cardsBySource),
       siteName: chrome?.siteName,
-      mainMenuItems: mainMenu?.nav ?? [],
-      locale,
       defaultLocale,
       enabledLocales,
-      languageVersion: config.languageVersion,
+      languageVersion,
       homeLinks: homes,
-      cardsBySource,
     },
     footer: {
-      footerMenu,
+      ...shared,
+      menu: publicMenu(footerMenu?.nav ?? [], cardsBySource),
       chrome,
-      logoUrl: branding?.logo ?? null,
-      locale,
-      defaultLocale,
-      cardsBySource,
     },
   }
 }

@@ -752,7 +752,7 @@ function isPublicSurfaceHost(name: string, source: ts.SourceFile): boolean {
       : specifier.startsWith(".")
         ? posix.normalize(posix.join(posix.dirname(source.fileName), specifier))
         : null
-    if (path?.replace(/\.tsx?$/, "") !== "components/ui/public-surface")
+    if (!/^(?:components\/ui\/public-surface|lib\/site\/parts\.generated)(?:\.tsx?)?$/.test(path ?? ""))
       return false
     const bindings = statement.importClause?.namedBindings
     return (
@@ -927,6 +927,13 @@ function unwrapExpression(expression: ts.Expression): ts.Expression {
     current = current.expression
   }
   return current
+}
+
+/** A generated file only names the file that has the fonts: that of the site, or ours. */
+function fontSourcePath(files: readonly DesignSystemSourceFile[], path: string): string {
+  const source = path.endsWith(".generated.ts") ? files.find((file) => file.path === path)?.content : undefined
+  const target = /^export \{ fontClassName \} from "@\/([^"]+)"$/m.exec(source ?? "")?.[1]
+  return target ? `${target}.ts` : path
 }
 
 function inventoryFonts(files: readonly DesignSystemSourceFile[]): {
@@ -1112,7 +1119,7 @@ function inventoryFonts(files: readonly DesignSystemSourceFile[]): {
       if (
         !ts.isImportDeclaration(statement) ||
         !ts.isStringLiteral(statement.moduleSpecifier) ||
-        !/(^|\/)fonts$/.test(statement.moduleSpecifier.text)
+        !/(^|\/)fonts(?:\.generated)?$/.test(statement.moduleSpecifier.text)
       ) {
         continue
       }
@@ -1128,7 +1135,7 @@ function inventoryFonts(files: readonly DesignSystemSourceFile[]): {
         if (!path) continue
         localImports.set(element.name.text, {
           name: element.propertyName?.text ?? element.name.text,
-          path: `${path}.ts`,
+          path: fontSourcePath(files, `${path}.ts`),
         })
       }
     }
@@ -1266,8 +1273,12 @@ export function publicFontChoices(
       font.capabilities &&
       font.capabilities.styles.includes("normal") &&
       font.variableAttachments?.includes("public-layout") &&
-      inventory.fonts.filter((entry) => entry.variable === font.variable)
-        .length === 1
+      // The fonts of the admin may use the same name: they are in another document.
+      inventory.fonts.filter(
+        (entry) =>
+          entry.variable === font.variable &&
+          (entry.sourcePath === font.sourcePath || entry.attachments.includes("public-layout"))
+      ).length === 1
   )
 }
 

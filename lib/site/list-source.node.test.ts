@@ -3,12 +3,13 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { afterEach, expect, test, vi } from "vitest"
 import ts from "typescript"
-import { blockModulePaths, readListSource, SITE_BLOCK_MANIFEST, SITE_CONTENT_TYPE_MANIFEST } from "./list-source"
+import { blockModulePaths, readListSource, RECORD_PATH, SITE_BLOCK_MANIFEST, SITE_CONTENT_TYPE_MANIFEST } from "./list-source"
 import { readManifest, manifestToRegistrations, syncRegistration } from "../blocks/authoring/registration"
 import { CONTENT_TYPE_REGISTRATION_FILES, readContentTypeManifest, syncContentTypeRegistration } from "../content-types/authoring/registration"
 import { parseBlockSpecJson } from "../blocks/authoring/persist"
 import { scaffoldBlock } from "../blocks/authoring/scaffold"
 import { readSiteRegistry } from "../factories/gate"
+import { copyLibraryPaths, libraryGeneratedFiles } from "@/test-utils/fixture-place"
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -48,13 +49,16 @@ test.each([site.blocks, site.contentTypes])("one manifest refuses and names the 
   expect(() => readListSource(root)).toThrow(path === site.blocks ? site.contentTypes : site.blocks)
 })
 
-const blockHosts = ["convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "components/blocks/block-registry.tsx", "components/blocks/block-sim-registry.tsx", "components/blocks/tweak-loc-modules.d.ts"]
-function registrationFixture(emptyBlocks = false) {
+test("a child with a first-copy record that lost both manifests refuses and names both", () => {
   const root = fixture()
-  for (const path of [...blockHosts, ...Object.values(CONTENT_TYPE_REGISTRATION_FILES), library.blocks, "engine.manifest.json"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    cpSync(join(process.cwd(), path), join(root, path))
-  }
+  put(root, RECORD_PATH, {})
+  expect(() => readListSource(root)).toThrow(`Missing ${site.blocks} and ${site.contentTypes}`)
+})
+
+const blockHosts = ["convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "components/blocks/block-registry.tsx", "components/blocks/block-sim-registry.tsx", "components/blocks/tweak-loc-modules.d.ts"]
+async function registrationFixture(emptyBlocks = false) {
+  const root = fixture()
+  await copyLibraryPaths(root, [...blockHosts, ...Object.values(CONTENT_TYPE_REGISTRATION_FILES), library.blocks, "engine.manifest.json"])
   const block = { label: "Owner banner", description: "Fixture", icon: "Layout", group: "layout", admission: { exempt: [] } }
   const contentType = { selected: true, blockBody: true, renderer: "default-block-body", sharedFieldKeys: [], localizedFieldKeys: [] }
   both(root,
@@ -64,7 +68,7 @@ function registrationFixture(emptyBlocks = false) {
 }
 
 test("child syncs all 11 files from its own lists and is idempotent", async () => {
-  const root = registrationFixture()
+  const root = await registrationFixture()
   const entries = await readManifest(root)
   expect(entries.map((entry) => entry.type)).toEqual(["owner-banner"])
   expect(readSiteRegistry("blocks", root).manifest).toBe(site.blocks)
@@ -99,11 +103,8 @@ test("a block style file path follows the layout: flat in the library, in the bl
 
 // Case 3 and the written rule "block file loads last" (J5): the sync lists exactly the style files on disk.
 test("child sync imports only the style files that exist, in layer site-blocks, and is idempotent", async () => {
-  const root = registrationFixture()
-  for (const path of ["components/blocks/block-styles.css", "app/globals.css"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    cpSync(join(process.cwd(), path), join(root, path))
-  }
+  const root = await registrationFixture()
+  await copyLibraryPaths(root, ["components/blocks/block-styles.css", "app/globals.css"])
   const regs = manifestToRegistrations(await readManifest(root))
   const index = () => readFileSync(join(root, "components/blocks/block-styles.css"), "utf8")
   await syncRegistration(regs, { root })
@@ -118,13 +119,113 @@ test("child sync imports only the style files that exist, in layer site-blocks, 
   expect(index()).not.toContain("owner-banner")
 })
 
+// Release 0.5.8, unit A: the site owner changes a part in site/parts/ui and the public site takes it from there.
+test("the sync takes a public part from site/ when the site has it, else from the template, and never writes in site/", async () => {
+  const root = await registrationFixture()
+  const outputs = ["lib/site/parts.generated.tsx", "app/site-styles.generated.css"]
+  await copyLibraryPaths(root, outputs)
+  const regs = manifestToRegistrations(await readManifest(root))
+  const parts = () => readFileSync(join(root, outputs[0]!), "utf8")
+  const styles = () => readFileSync(join(root, outputs[1]!), "utf8")
+  await syncRegistration(regs, { root })
+  expect(parts()).toBe((await libraryGeneratedFiles())[outputs[0]!])
+
+  const own = "export const buttonVariants = () => 'mine'\n"
+  mkdirSync(join(root, "site/parts/ui"), { recursive: true })
+  writeFileSync(join(root, "site/parts/ui/button.tsx"), own)
+  expect((await syncRegistration(regs, { root, dryRun: true })).files).toEqual(outputs)
+  expect((await syncRegistration(regs, { root })).files).toEqual(outputs)
+  expect(parts()).toContain('export { Button, buttonVariants } from "@/site/parts/ui/button"')
+  expect(parts()).toContain('from "@/lib/site/templates/ui/card"')
+  expect(styles()).not.toContain("templates/ui/button.tsx")
+  expect(styles()).toContain('@source "../lib/site/templates/ui/card.tsx";')
+  expect((await syncRegistration(regs, { root })).files).toEqual([])
+  expect(readFileSync(join(root, "site/parts/ui/button.tsx"), "utf8")).toBe(own)
+
+  rmSync(join(root, "site/parts/ui/button.tsx"))
+  await syncRegistration(regs, { root })
+  expect(parts()).toContain('from "@/lib/site/templates/ui/button"')
+})
+
+// Release 0.5.8, unit A: the site owner changes a colour in site/styles/tokens.css and the public site follows.
+test("the sync adds the style files of site/styles, in a layer before the classes, and drops a removed one", async () => {
+  const root = await registrationFixture()
+  const output = "app/site-styles.generated.css"
+  await copyLibraryPaths(root, [output])
+  const regs = manifestToRegistrations(await readManifest(root))
+  const styles = () => readFileSync(join(root, output), "utf8").split("\n")
+  await syncRegistration(regs, { root })
+  expect(styles().join("\n")).not.toContain("@import")
+
+  mkdirSync(join(root, "site/styles"), { recursive: true })
+  for (const name of ["tokens.css", "public.css", "notes.md"]) writeFileSync(join(root, "site/styles", name), "")
+  expect((await syncRegistration(regs, { root })).files).toEqual([output])
+  // CSS drops an @import after any other rule, so they are the first lines.
+  expect(styles().slice(1, 3)).toEqual([
+    '@import "../site/styles/public.css" layer(site-public);',
+    '@import "../site/styles/tokens.css" layer(site-public);',
+  ])
+  expect(styles().filter((line) => line.startsWith("@import"))).toHaveLength(2)
+
+  rmSync(join(root, "site/styles/tokens.css"))
+  await syncRegistration(regs, { root })
+  expect(styles().join("\n")).not.toContain("tokens.css")
+})
+
+// Release 0.5.8, unit B: the site owner's header, footer, fonts and words are in site/, and the public site takes them from there.
+test("the sync takes the header, the footer, the fonts and the words of the site, else those of formulacms, and never writes in site/", async () => {
+  const root = await registrationFixture()
+  const styles = "app/site-styles.generated.css"
+  const outputs = [styles, "lib/site/chrome.generated.tsx", "lib/site/fonts.generated.ts", "lib/site/text.generated.ts"]
+  const shipped = await libraryGeneratedFiles()
+  await copyLibraryPaths(root, outputs)
+  const regs = manifestToRegistrations(await readManifest(root))
+  const read = (path: string) => readFileSync(join(root, path), "utf8")
+  await syncRegistration(regs, { root })
+  for (const path of outputs) expect(read(path)).toBe(shipped[path])
+
+  const own: Record<string, string> = {
+    "site/header/index.tsx": "export const SiteHeader = () => null\n",
+    "site/header/header.css": "",
+    "site/fonts.ts": 'export const fontClassName = "mine"\n',
+    "site/text/pt-br.json": "{}\n",
+    "site/text/en.json": "{}\n",
+    "site/text/notes.md": "",
+  }
+  for (const [path, text] of Object.entries(own)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  expect((await syncRegistration(regs, { root, dryRun: true })).files).toEqual(outputs)
+  expect((await syncRegistration(regs, { root })).files).toEqual(outputs)
+  expect(read(outputs[1]!)).toContain('export { SiteHeader } from "@/site/header"')
+  expect(read(outputs[1]!).split("\n")[3]).toBe(shipped[outputs[1]!]!.split("\n")[3])
+  expect(read(styles)).toContain('@import "../site/header/header.css" layer(site-public);')
+  expect(read(styles)).toContain('@source not "../lib/site/templates/header";')
+  expect(read(outputs[2]!)).toContain('export { fontClassName } from "@/site/fonts"')
+  expect(read(outputs[3]!).split("\n").slice(1)).toEqual([
+    'import text0 from "@/site/text/en.json"',
+    'import text1 from "@/site/text/pt-br.json"',
+    'export const siteText: Readonly<Record<string, unknown>> = { "en": text0, "pt-br": text1 }',
+    "",
+  ])
+  expect((await syncRegistration(regs, { root })).files).toEqual([])
+  for (const [path, text] of Object.entries(own)) expect(read(path)).toBe(text)
+
+  rmSync(join(root, "site"), { recursive: true })
+  mkdirSync(join(root, "site"))
+  for (const path of ["blocks.manifest.json", "content-types.manifest.json"]) cpSync(join(process.cwd(), "lib/site/templates", path), join(root, "site", path))
+  await syncRegistration(regs, { root })
+  for (const path of outputs) expect(read(path)).toBe(shipped[path])
+})
+
 test("the shipped list selector imports no starter tooling", () => {
   expect(readFileSync(join(process.cwd(), "lib/site/list-source.ts"), "utf8")).not.toMatch(/(?:from|import\s*\()[^\n]*scripts\/starter/)
 })
 
 
 test("a child Convex registry reaches descriptors through a plain map without TSX or Node imports", async () => {
-  const root = registrationFixture()
+  const root = await registrationFixture()
   const descriptorPath = "site/blocks/owner-banner/descriptor.ts"
   mkdirSync(dirname(join(root, descriptorPath)), { recursive: true })
   const descriptor = readFileSync(join(process.cwd(), "test-utils/fixture-blocks.ts"), "utf8")
@@ -174,7 +275,7 @@ test("a child source revision includes the library list and place identity", asy
     primary: { kind: "group", fields: { caption: { kind: "text" } } },
   })))
   const source = { descriptor, renderer }
-  const root = registrationFixture()
+  const root = await registrationFixture()
   for (const [part, path] of [
     ["descriptor", "site/blocks/owner-banner/descriptor.ts"], ["renderer", "site/blocks/owner-banner/renderer.tsx"],
     ["descriptor", "convex/lib/blocks/ownerBanner.ts"], ["renderer", "components/blocks/owner-banner.tsx"],
@@ -205,7 +306,7 @@ function fileContents(root: string, directory = ""): Record<string, string> {
 }
 
 test.each([{ names: [] }, { names: ["other"] }])("site sync refuses missing internal page id without any write: $names", async ({ names }) => {
-  const root = registrationFixture()
+  const root = await registrationFixture()
   const [page] = await readContentTypeManifest(root)
   // Even another type displayed as Page cannot replace the internal id.
   put(root, site.contentTypes, { $format: 1, contentTypes: names.map((type) => ({ ...page, type, labels: { en: { singular: "Page", plural: "Pages" } } })) })
@@ -216,7 +317,7 @@ test.each([{ names: [] }, { names: ["other"] }])("site sync refuses missing inte
 })
 
 test("Page permits owner labels, fields, presentation and an empty starter selection alongside another type", async () => {
-  const root = registrationFixture(true)
+  const root = await registrationFixture(true)
   const [page] = await readContentTypeManifest(root)
   const entries = [
     { ...page!, selected: false, labels: { en: { singular: "Story", plural: "Stories" } }, sharedFieldKeys: ["ownerField"], localizedFieldKeys: ["headline"], renderer: "none" as const, blockBody: false },

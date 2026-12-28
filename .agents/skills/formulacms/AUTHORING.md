@@ -152,6 +152,12 @@ out of the descriptor.
   sibling Block Types that may share descriptor groups.
 - A Block reference depicts that section only, never a full page.
 
+In a project that has a `site/` folder, the owner's files are there: write the
+descriptor in `site/blocks/<type>/descriptor.ts`, the renderer in
+`site/blocks/<type>/renderer.tsx` and the entry in `site/blocks.manifest.json`,
+not at the paths below. Content types go in `site/content-types/<type>/` and
+`site/content-types.manifest.json`.
+
 1. Inspect field primitives, shared fields, render helpers, tokens, and similar
    blocks for vocabulary and implementation precedent.
 2. Add the typed descriptor under `convex/lib/blocks/`, including validator,

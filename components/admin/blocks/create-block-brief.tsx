@@ -24,7 +24,7 @@ import { fixedSiteMode } from "@/lib/site-mode"
 import { bringsDark } from "@/lib/blocks/authoring/code/take-out"
 import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import type { PlaceName, PlaceNames } from "@/lib/blocks/authoring/code/place-names"
-import type { AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
+import { BLOCK_NAME_LIMIT, type AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
 import {
   CircleAlert,
   ImagePlus,
@@ -293,8 +293,8 @@ export function CreateBlockBrief({
   /** From the latest answers: one that was paid since the press stays. */
   const dropAnswers = (mode: CreationMode, goes: (answer: CodePreview) => boolean) =>
     setAnswers((all) => ({ ...all, [mode]: { ...all[mode], ...without(all[mode], goes) } }))
-  /** The look of the pasted code, or that of the site. Nothing is chosen for the site owner. */
-  const [styles, setStyles] = useState<"import" | "site" | null>(null)
+  /** The look of the pasted code, or that of the site. */
+  const [styles, setStyles] = useState<"import" | "site">("site")
   const [dark, setDark] = useState(false)
   const darkOffered = activeMode === "code" && styles === "import" && fixedSiteMode() !== "light" && !bringsDark(text)
   const wanted = activeMode === "code" && styles === "site" ? "siteVersion" : darkOffered && dark ? "darkVersion" : "exact"
@@ -694,6 +694,11 @@ export function CreateBlockBrief({
       })
       return
     }
+    // The sentence of the other tabs. The server checks the name again.
+    if (name.trim().length > BLOCK_NAME_LIMIT) {
+      dispatchFlow({ type: "patch", patch: { message: t("code.labelLimit", { limit: BLOCK_NAME_LIMIT }) } })
+      return
+    }
     // Asked before any generation work so a missing answer costs nothing.
     const widthCheck = parseDesignWidth(designWidth)
     if (!widthCheck.ok) {
@@ -781,7 +786,6 @@ export function CreateBlockBrief({
     setChecking({ saving: preview?.creatable === true })
     dispatchFlow({ type: "reset" })
     try {
-      if (mode === "code" && !styles) throw new Error(t("code.chooseStyles"))
       // The hour can have ended since the screen last looked.
       if (tooOld(preview)) throw new Error(t("code.expired"))
       // A text the server cannot receive gets its message, not a request error.
@@ -1077,7 +1081,7 @@ export function CreateBlockBrief({
       <Button ref={previewButtonRef} type="button"
         // One button for Preview and Create: the rest of a double click on Preview must not create.
         onClick={(event) => { if (event.detail < 2) void previewOrCreate() }}
-        disabled={!text.trim() || isBusy || status === "done"
+        disabled={!name.trim() || !text.trim() || isBusy || status === "done"
           || (preview?.creatable && !loaded.includes(preview.nonce))
           // A held block and the recorded answers of a walk need no AI.
           || !(aiReady || made?.creatable || (activeMode === "code" && verificationScenario === "frozen-answer"))}>
@@ -1110,7 +1114,7 @@ export function CreateBlockBrief({
             <Button
               type="button"
               onClick={createFromSnapshot}
-              disabled={!aiReady || !image || isBusy}
+              disabled={!name.trim() || !aiReady || !image || isBusy}
             >
               {status === "generating-proposal" ? (
                 <Loader2 className="size-4 animate-spin" />
@@ -1178,12 +1182,12 @@ export function CreateBlockBrief({
       <CardContent className="space-y-5">
         {/* The box follows the group for the keyboard, and stands under "Import block styles" on the screen. */}
         <div className="grid gap-2.5">
-          <RadioGroup aria-label={t("code.notCopied.style")} value={styles ?? ""} disabled={isBusy || status === "done"}
+          <RadioGroup aria-label={t("code.notCopied.style")} value={styles} disabled={isBusy || status === "done"}
             className={cn("col-start-1 row-start-1 gap-2.5", darkOffered && "row-span-3 grid-rows-subgrid *:last:row-start-3")}
             onValueChange={(value) => changeLook(() => setStyles(value === "site" ? "site" : "import"))}>
             {(["import", "site"] as const).map((value) => (
               <div key={value} className="flex items-center gap-2">
-                <RadioGroupItem id={`code-styles-${value}`} value={value} aria-invalid={message === t("code.chooseStyles") || undefined} />
+                <RadioGroupItem id={`code-styles-${value}`} value={value} />
                 <Label htmlFor={`code-styles-${value}`}>{t(`code.styles.${value}`)}</Label>
               </div>
             ))}

@@ -82,7 +82,8 @@ page leaves out that block.
 Archive and Restore of a block change `site/blocks.manifest.json` in your code
 (`lib/blocks/blocks.manifest.json` in a site without that file). Commit the
 changed files and push. The live site then no longer offers an archived
-block for a page, and the pages that hold the block keep it.
+block for a page. Archive refuses a block that a page of your local site uses. A
+page of the live site that still holds the block keeps it.
 
 `pnpm site:restore` stops in the same way when a page in the chosen backup uses
 a block that the code of that record does not have. Choose another backup.

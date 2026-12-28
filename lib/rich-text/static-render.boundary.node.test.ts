@@ -1,17 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { extname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 const root = process.cwd()
-const publicClientIslands = [
-  "components/public/mobile-nav.tsx",
-  "components/public/navigation/main-nav.tsx",
-  "components/public/navigation/locale-switcher.tsx",
-  "components/public/header-auth-controls.tsx",
-  "components/public/presentation-locale.tsx",
-  "components/ui/accordion.tsx",
+// Files that the search below must find. The list is not the search: a new client file needs no line here.
+const publicClientWitnesses = [
+  "components/public/chrome-boundary.tsx",
 ]
+
+const COMPUTED = "computed import: "
 
 function runtimeSpecifiers(file: string): string[] {
   const source = ts.createSourceFile(
@@ -43,10 +41,10 @@ function runtimeSpecifiers(file: string): string[] {
       if (
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments.length === 1 &&
-        ts.isStringLiteral(node.arguments[0])
+        node.arguments.length > 0
       ) {
-        imports.push(node.arguments[0].text)
+        const [target] = node.arguments
+        imports.push(ts.isStringLiteralLike(target) ? target.text : `${COMPUTED}${target.getText(source)}`)
       }
       ts.forEachChild(node, visit)
     }
@@ -69,7 +67,9 @@ function runtimeSpecifiers(file: string): string[] {
   return imports
 }
 
+/** The code file of ours that an import names; undefined for a package, a style sheet or data. */
 function localFile(from: string, specifier: string): string | undefined {
+  if (specifier.startsWith(COMPUTED)) throw new Error(`${from}: cannot follow ${specifier}`)
   const base = specifier.startsWith("@/")
     ? resolve(root, specifier.slice(2))
     : specifier.startsWith(".")
@@ -90,19 +90,15 @@ function localFile(from: string, specifier: string): string | undefined {
       "index.jsx",
     ].map((name) => join(base, name)),
   ]
-  return candidates.find((candidate) => {
-    try {
-      return statSync(candidate).isFile() && extname(candidate) !== ".json"
-    } catch {
-      return false
-    }
-  })
+  const found = candidates.find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile())
+  if (!found) throw new Error(`${from}: cannot follow ${specifier}, there is no such file`)
+  return /\.[cm]?[jt]sx?$/.test(found) ? found : undefined
 }
 
 function runtimeGraph(
-  entry: string
+  ...entries: string[]
 ): Array<{ file: string; specifier: string }> {
-  const pending = [entry]
+  const pending = [...entries]
   const seen = new Set<string>()
   const result: Array<{ file: string; specifier: string }> = []
   while (pending.length > 0) {
@@ -124,6 +120,20 @@ function sourceFiles(directory: string): string[] {
     if (entry.isDirectory()) return sourceFiles(path)
     return /\.(?:ts|tsx|mts|cts)$/.test(entry.name) ? [path] : []
   })
+}
+
+function isClientFile(file: string): boolean {
+  const { statements } = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
+  return statements.some((statement) =>
+    ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression) && statement.expression.text === "use client")
+}
+
+/** Where the browser's code of the public site starts: every client file that a public page reaches. */
+function publicClientEntries(): string[] {
+  const pages = [...sourceFiles(resolve(root, "app/(public)")), resolve(root, "app/not-found.tsx")]
+    .filter((file) => !/\.(?:test|spec)\.tsx?$/.test(file))
+  const reached = runtimeGraph(...pages).map(({ file, specifier }) => localFile(file, specifier))
+  return [...new Set([...pages, ...reached])].filter((file) => file !== undefined).filter(isClientFile)
 }
 
 function reactHookCalls(file: string): string[] {
@@ -195,10 +205,22 @@ function reactHookCalls(file: string): string[] {
 }
 
 describe("R1 import and client-island boundaries", () => {
-  it("keeps the seven public client islands free of TipTap, rich-text, and kit-barrel imports", () => {
-    for (const relative of publicClientIslands) {
-      const entry = resolve(root, relative)
-      expect(existsSync(entry), relative).toBe(true)
+  it("keeps the public client islands free of TipTap, rich-text, and kit-barrel imports", () => {
+    const found = publicClientEntries()
+    // The parts of the site: a client file can take each of them, also one that is no client file itself.
+    const parts = resolve(root, "lib/site/parts.generated.tsx")
+    const partFiles = runtimeSpecifiers(parts).map((specifier) => localFile(parts, specifier)!)
+    // The header and the footer that the site uses: the ones of formulacms or the ones in site/.
+    const chrome = resolve(root, "lib/site/chrome.generated.tsx")
+    const chromeFiles = runtimeSpecifiers(chrome)
+      .filter((specifier) => specifier !== "server-only")
+      .flatMap((specifier) => sourceFiles(resolve(localFile(chrome, specifier)!, "..")))
+      .filter((file) => !/\.(?:test|spec)\.tsx?$/.test(file))
+    expect(chromeFiles).not.toEqual([])
+    const witnesses = [...publicClientWitnesses.map((path) => resolve(root, path)), ...[...partFiles, ...chromeFiles].filter(isClientFile)]
+    expect(found).toEqual(expect.arrayContaining(witnesses))
+    for (const entry of [parts, ...found]) {
+      const relative = entry.replace(`${root}/`, "")
       const offenders = runtimeGraph(entry).filter(({ file, specifier }) => {
         const local = localFile(file, specifier)
         return (
@@ -233,20 +255,7 @@ describe("R1 import and client-island boundaries", () => {
 
   it("keeps the client-compatible adapter directive-free and hook-free", () => {
     const file = resolve(root, "lib/rich-text/static-render.tsx")
-    const source = ts.createSourceFile(
-      file,
-      readFileSync(file, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX
-    )
-    const useClient = source.statements.some(
-      (statement) =>
-        ts.isExpressionStatement(statement) &&
-        ts.isStringLiteral(statement.expression) &&
-        statement.expression.text === "use client"
-    )
-    expect(useClient).toBe(false)
+    expect(isClientFile(file)).toBe(false)
     expect(reactHookCalls(file)).toEqual([])
   })
 

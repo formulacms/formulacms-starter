@@ -9,8 +9,11 @@ import { existsSync } from "node:fs"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { tmpdir } from "node:os"
 import { blockProfile } from "@/test-utils/block-profile"
+import { copyLibraryPaths } from "@/test-utils/fixture-place"
+import { savedEntry } from "@/test-utils/link-blocks"
 import { dirname, join } from "node:path"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
+import { checkSiteFileImports } from "../../site/import-allowlist"
 import { blockPaths } from "../../site/paths"
 import { adaptPaste } from "./code/adapt-paste"
 import { emitBlockForCreate } from "./code/emit"
@@ -29,17 +32,14 @@ async function fixture() {
   await mkdir(join(root, ".formulacms"))
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
-  for (const path of [
+  await copyLibraryPaths(root, [
     "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx",
     "components/blocks/block-styles.css",
     // The site owner can delete Rich text.
     ...["convex/lib/blocks/richText.ts", "components/blocks/rich-text.tsx", "components/blocks/rich-text.custom.css"].filter((path) => existsSync(path)),
-  ]) {
-    await mkdir(dirname(join(root, path)), { recursive: true })
-    await cp(path, join(root, path), { recursive: true })
-  }
+  ])
 }
 afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 
@@ -77,11 +77,10 @@ async function legacyText() {
 }
 async function catalog(library = readBlockPresentationCatalog()) {
   const real = await library
-  const base = real.entries[0]!
-  const types = ["notes", "photo-card"] as unknown as typeof base.type[]
+  const types = ["notes", "photo-card"] as unknown as (typeof real.entries)[number]["type"][]
   return { ...real, installedTypes: [...real.installedTypes, ...types],
-    contractDigests: { ...real.contractDigests, ...Object.fromEntries(types.map((type) => [type, base.contractSha256])) },
-    entries: [...real.entries, ...types.map((type) => ({ ...base, type, rendererSource: blockPaths(type, root).renderer }))] }
+    contractDigests: { ...real.contractDigests, ...Object.fromEntries(types.map((type) => [type, "0".repeat(64)])) },
+    entries: [...real.entries.map((entry) => ({ ...entry, rendererSource: blockPaths(entry.type, root).renderer })), ...types.map((type) => savedEntry(type, root))] }
 }
 async function copy(type: string, label: string, options: Partial<Parameters<typeof duplicateBlock>[3]> = {}) {
   return duplicateBlock(type, (await duplicateRevision(type, root))!, label, { root, catalog, unused: async () => true, ...options })
@@ -424,6 +423,39 @@ test("child selection writes only independent site-owned files and preserves the
   expect(await read(copied.renderer)).toContain("bindBlockFields(sitePhotoDef, block)")
   expect(await read("lib/blocks/blocks.manifest.json")).toEqual(library)
   expect((await readManifest(root)).at(-1)).toMatchObject({ type: "site-photo", origin: "user" })
+
+  // The owner's renderer uses a link and a part of the site.
+  const renderer = blockPaths("photo-card", root).renderer
+  const created = await read(renderer)
+  const own = created.replace(/<Text\b[^>]*\/>/, '<Badge><Link href="/">$&</Link></Badge>')
+  expect(own).toContain("<Badge><Link")
+  const importing = (path: string) => write(renderer, `import Link from "next/link"\nimport { Badge } from "${path}"\n${own}`)
+  await importing("@/site/parts/ui/badge")
+  expect(await copy("photo-card", "Linked photo")).toEqual({ type: "linked-photo" })
+  const linked = blockPaths("linked-photo", root)
+  expect(await read(linked.renderer)).toContain('import { Badge } from "@/site/parts/ui/badge"')
+  for (const path of [linked.descriptor, linked.renderer]) expect(checkSiteFileImports(path, await read(path))).toEqual([])
+  // Not on the list of the site, and files that the copy would not have.
+  for (const path of ["@/lib/auth/server", "./helper", "@/site/blocks/photo-card"]) {
+    await importing(path)
+    expect(await copy("photo-card", "Second photo"), path).toEqual({ reason: "source" })
+  }
+  // The visitor's address comes from a link field, never from a text of the page.
+  await importing("@/site/parts/ui/badge")
+  await write(renderer, (await read(renderer)).replace("</section>", '<a href={primary.caption}>More</a></section>'))
+  expect(await copy("photo-card", "Second photo")).toEqual({ reason: "source" })
+
+  // Another module of the site has the same names as the block. They stay: only the names of the block change.
+  const shared = 'import { PhotoCard as Frame, PhotoCardBlock } from "@/site/parts/photo-card"'
+  await write(renderer, `${shared}\n${created
+    .replace("{ PhotoCardBlock }", "{ PhotoCardBlock as Own }").replace("block: PhotoCardBlock", "block: Own")
+    .replace(/<Text\b[^>]*\/>/, '<Frame photoCardDef="x"><PhotoCardBlock>$&</PhotoCardBlock></Frame>')}`)
+  expect(await copy("photo-card", "Framed photo")).toEqual({ type: "framed-photo" })
+  const framed = await read(blockPaths("framed-photo", root).renderer)
+  for (const text of [shared, "{ FramedPhotoBlock as Own }", "function FramedPhoto(", "bindBlockFields(framedPhotoDef, block)", '<Frame photoCardDef="x"><PhotoCardBlock>'])
+    expect(framed).toContain(text)
+  await write(renderer, `import { PhotoCard } from "@/site/parts/photo-card"\n${created}`)
+  expect(await copy("photo-card", "Second photo")).toEqual({ reason: "source" })
 })
 
 const usage = vi.hoisted(() => vi.fn())

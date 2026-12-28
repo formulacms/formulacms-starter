@@ -17,7 +17,9 @@ vi.mock("@/components/public/public-site-shell", () => ({
 }))
 vi.mock("@/lib/blocks/public-site-shell.server", () => ({
   loadPublicBranding: async () => null,
-  loadPublicSiteShell: async () => ({}),
+}))
+vi.mock("@/lib/blocks/public-site-chrome.server", () => ({
+  renderPublicSiteChrome: async () => ({}),
 }))
 vi.mock("@/lib/cms/versioned-read", () => ({
   readFreshConfig: vi.fn(),

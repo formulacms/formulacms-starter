@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { blockProfileAny } from "@/test-utils/block-profile"
 // @vitest-environment node
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 
@@ -54,17 +55,20 @@ describe.skipIf(requests.length === 0).each(["development", "test"] as const)("%
     "forwards $type archived=$archived for the owner", blockProfileAny(requests.map(({ type }) => type)),
     async (args) => {
       vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210")
-      await expect(setBlockArchivedAction(args)).resolves.toBeUndefined()
+      await expect(setBlockArchivedAction(args)).resolves.toEqual({ status: "done" })
       expect(mocks.requireAuth).toHaveBeenCalledWith(
         "Sign in to manage blocks."
       )
       expect(mocks.requireInstallationOwner).toHaveBeenCalledWith(
         "Only the installation owner can edit blocks."
       )
-      expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(args.type, args.archived, { address: "http://127.0.0.1:3210", read: expect.any(Function) })
+      expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(args.type, args.archived, { address: "http://127.0.0.1:3210", read: expect.any(Function), readUsage: expect.any(Function) })
       mocks.query.mockResolvedValue({ archivedTypes: [args.type] })
       expect(await mocks.archive.mock.calls[0]![2].read()).toEqual([args.type])
       expect(getFunctionName(mocks.query.mock.calls[0]![0])).toBe("cms/blocks:getBlockAuthoringState")
+      await mocks.archive.mock.calls[0]![2].readUsage()
+      expect(getFunctionName(mocks.query.mock.calls[1]![0])).toBe("cms/blockLibrary:getBlockUsageSummary")
+      expect(mocks.query.mock.calls[1]![1]).toEqual({ type: args.type })
       expect(mocks.revalidate.mock.calls).toEqual([
         ["/admin/blocks"],
         [`/admin/blocks/${args.type}`],
@@ -80,6 +84,16 @@ describe.skipIf(requests.length === 0).each(["development", "test"] as const)("%
     }
   )
 })
+
+test.each(["BLOCK_TYPE_REFERENCED_BY_PUBLICATION", "BLOCK_USAGE_CHECK_INCOMPLETE"])(
+  "answers blocked for %s, so that the dialog stays with the pages",
+  async (code) => {
+    vi.stubEnv("NODE_ENV", "development")
+    mocks.archive.mockRejectedValue(new ConvexError(code))
+    await expect(setBlockArchivedAction({ type: "quote-card", archived: true })).resolves.toEqual({ status: "blocked" })
+    expect(mocks.revalidate).not.toHaveBeenCalled()
+  }
+)
 
 test.skipIf(requests.length === 0).each(requests)(
   "production refuses $type archived=$archived before any write", blockProfileAny(requests.map(({ type }) => type)),

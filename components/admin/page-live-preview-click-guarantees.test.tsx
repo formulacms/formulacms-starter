@@ -61,6 +61,7 @@ import {
 } from "vitest"
 import type { Editor } from "@tiptap/core"
 import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
+import { libraryRoot } from "@/test-utils/fixture-place"
 import { withScreenRenderers } from "@/test-utils/screen-blocks"
 import {
   blockDefs,
@@ -467,7 +468,7 @@ it("selects uploaded required, optional and list icons and keeps system and empt
     expect(grey).toHaveAttribute("data-preview-required")
     expect(grey.querySelector("[data-icon-placeholder]")).not.toBeNull()
     expect(Array.from(grey.querySelectorAll("*"), (node) => node.className).join(" ")).not.toContain("text-muted-foreground")
-    expect(grey.className).not.toContain("outline-ring")
+    expect(grey.className).not.toContain("outline-(--editor-ring)")
     expect(grey.querySelector(".sr-only")).toHaveTextContent(/required/i)
     for (const path of ["primary.grey", "primary.greyOptional"]) {
       fireEvent.click(hostOf(view.container, path)!.querySelector("[data-icon-placeholder]")!)
@@ -500,7 +501,7 @@ function scaffoldedBlock(modules: FreshModules) {
       },
     },
   }
-  const { descriptorSource, rendererSource } = scaffoldBlock(spec)
+  const { descriptorSource, rendererSource } = scaffoldBlock(spec, { root: libraryRoot() })
   const compile = (source: string) => {
     const output = ts.transpileModule(source, {
       compilerOptions: {

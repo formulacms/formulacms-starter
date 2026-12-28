@@ -1,24 +1,19 @@
 "use client"
 
-import type {
-  ShownPanelSection,
-  ShownNavItem,
-  ShownTarget,
-} from "@/lib/admin/menu/public-visibility"
-import { safeHref, safeMenuHref } from "@/lib/navigation/safe-href"
-import { opensInNewTab } from "@/lib/menu/link-target"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { usePresentationLocale } from "@/components/public/presentation-locale"
-import { resolveNavigationPathname } from "@/lib/i18n/presentation-locale"
-import { useId } from "react"
+import { menuAddress, MenuLink } from "@/components/public/behaviour/menu-link"
+import { useMenuPathname } from "@/components/public/behaviour/use-menu-pathname"
+import { useId, type ComponentProps } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
 import {
-  dynamicListSourceKey,
   isColumnPanel,
-  type MenuCardsBySource,
-} from "@/convex/lib/menu"
+  listCards,
+  type PublicMenu,
+  type PublicMenuCards,
+  type PublicMenuSection,
+} from "@/lib/menu/public-contract"
 import { MenuLabel } from "@/components/menu-icons"
 import { cn } from "@/lib/utils"
 import {
@@ -28,58 +23,16 @@ import {
   NavigationMenuLink,
   NavigationMenuList,
   NavigationMenuTrigger,
-} from "@/components/ui/navigation-menu"
+} from "@/lib/site/parts.generated"
 
-function normalizePath(path: string): string {
-  const withoutQuery = path.split(/[?#]/, 1)[0] || "/"
-  return withoutQuery.length > 1
-    ? withoutQuery.replace(/\/+$/, "")
-    : withoutQuery
-}
-
-function isCurrentHref(href: string, pathname: string): boolean {
-  return (
-    Boolean(pathname) &&
-    href.startsWith("/") &&
-    normalizePath(href) === normalizePath(pathname)
-  )
-}
-
-function TargetLink({
-  target,
-  pathname,
-  className,
-  children,
-}: {
-  target: ShownTarget
-  pathname: string
-  className?: string
-  children: React.ReactNode
-}) {
-  const href = safeMenuHref(target)
-  if (href === null) return <span className={className}>{children}</span>
-  const current = isCurrentHref(href, pathname)
-  const shared = {
-    className,
-    "aria-current": current ? ("page" as const) : undefined,
-  }
+/** Text (an unsafe address) stays outside Radix: the keyboard does not stop at it. */
+function TargetLink(props: ComponentProps<typeof MenuLink>) {
+  const { href, current } = menuAddress(props.target, props.pathname)
+  const link = <MenuLink {...props} />
+  if (href === null) return link
   return (
     <NavigationMenuLink asChild active={current}>
-      {target.type === "external" ? (
-        <a
-          href={href}
-          {...shared}
-          {...(opensInNewTab(target)
-            ? { target: "_blank", rel: "noopener noreferrer" }
-            : {})}
-        >
-          {children}
-        </a>
-      ) : (
-        <Link href={href} {...shared}>
-          {children}
-        </Link>
-      )}
+      {link}
     </NavigationMenuLink>
   )
 }
@@ -110,9 +63,9 @@ function PanelSectionView({
   pathname,
   cardsBySource,
 }: {
-  section: ShownPanelSection
+  section: PublicMenuSection
   pathname: string
-  cardsBySource: MenuCardsBySource
+  cardsBySource: PublicMenuCards
 }) {
   const headingId = `menu-section-${useId().replace(/:/g, "")}`
   if (section.kind === "featured") {
@@ -170,7 +123,7 @@ function PanelSectionView({
   }
 
   if (section.kind === "dynamicList") {
-    const cards = cardsBySource[dynamicListSourceKey(section.source)] ?? []
+    const cards = listCards(section, cardsBySource)
     return (
       <section
         className={spanClass[section.span ?? 1]}
@@ -188,10 +141,10 @@ function PanelSectionView({
         <ul className="space-y-1">
           {cards.map((card) => (
             <li key={card.pageId}>
-              {card.href && safeHref(card.href) ? (
+              {card.href ? (
                 <Link
                   href={card.href}
-                  className="block rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+                  className="block rounded-md px-2 py-1.5 text-sm hover:bg-muted hover:text-foreground"
                 >
                   <span className="block font-medium">{card.title}</span>
                   {card.excerpt && (
@@ -239,7 +192,7 @@ function PanelSectionView({
             <TargetLink
               target={link.target}
               pathname={pathname}
-              className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+              className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted hover:text-foreground"
             >
               <span>
                 <span className="block"><MenuLabel item={link} /></span>{" "}
@@ -264,11 +217,11 @@ function PanelRegion({
   className,
   cardsBySource,
 }: {
-  sections: ShownPanelSection[]
+  sections: PublicMenuSection[]
   columns: 1 | 2 | 3 | 4
   pathname: string
   className?: string
-  cardsBySource: MenuCardsBySource
+  cardsBySource: PublicMenuCards
 }) {
   return (
     <div className={cn("grid gap-6", columnClass[columns], className)}>
@@ -287,20 +240,20 @@ function PanelRegion({
 export function MainNav({
   items,
   cardsBySource = {},
-}: {
-  items: ShownNavItem[]
-  cardsBySource?: MenuCardsBySource
-}) {
-  const presentation = usePresentationLocale()
-  const messages = getPublicMessages(presentation.locale).chrome
-  const routePathname = usePathname()
-  const pathname = resolveNavigationPathname(routePathname, presentation)
+}: Pick<PublicMenu, "items"> & Partial<PublicMenu>) {
+  const messages = getPublicMessages(usePresentationLocale().locale).chrome
+  const pathname = useMenuPathname()
 
   return (
     <NavigationMenu
       viewport={false}
       aria-label={messages.mainNavigation}
-      className="max-w-none justify-start"
+      // B921: a submenu does not open without JavaScript. The plain links of the
+      // header are then the menu.
+      className={cn(
+        "max-w-none justify-start",
+        items.some(({ panel }) => panel) && "noscript:hidden"
+      )}
     >
       <NavigationMenuList className="justify-start noscript:flex-wrap">
         {items.map((item) =>
@@ -377,7 +330,7 @@ export function MainNav({
               <TargetLink
                 target={item.target}
                 pathname={pathname}
-                className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
+                className="rounded-md px-3 py-2 text-sm font-medium hover:bg-muted hover:text-foreground"
               >
                 <MenuLabel item={item} />
               </TargetLink>

@@ -5,12 +5,14 @@
  * Checks the semantic token pairs used by starter renderers in both themes.
  */
 
-import fs from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { paintOf, siteColoursOf, type Paint } from "../lib/blocks/authoring/code/dark-version"
+import { contrastRatio, parseColor } from "../lib/design-system/color"
 import { scanCss, walkCss } from "../lib/design-system/css-scan"
-
-type Rgb = { r: number; g: number; b: number; alpha?: number }
+import { readPlace } from "../lib/place"
+import { siteCss } from "../lib/site/generated-outputs"
 
 type ContrastCheck = {
   name: string
@@ -24,7 +26,6 @@ type ContrastCheck = {
 }
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const CSS_PATH = path.join(ROOT, "app/globals.css")
 
 const CHECKS: ContrastCheck[] = [
   {
@@ -197,151 +198,37 @@ const CHECKS: ContrastCheck[] = [
   },
 ]
 
-/** Read the supported default public surface.
- * This is a gate adapter for our selectors, not a general CSS cascade engine. */
-export function extractProperties(
-  css: string,
-  selector: ":root" | ".dark"
-): Map<string, string> {
-  const props = new Map<string, string>()
-  const publicRoot = "[data-public-ui]"
-  const allowed = new Set(
-    selector === ":root"
-      ? [":root", "[data-public-ui]", publicRoot]
-      : [
-          ".dark",
-          ".dark [data-public-ui]",
-          "[data-public-ui].dark",
-          "[data-public-ui] .dark",
-          `${publicRoot} .dark`,
-        ]
-  )
-  const scan = scanCss(css)
-  if (scan.issues.length)
+/** The values of the default public surface in one theme, as the block checks read them. */
+export function extractProperties(css: string, selector: ":root" | ".dark"): Map<string, string> {
+  if (scanCss(css).issues.length)
     throw new Error("Cannot check public contrast: invalid stylesheet")
-  walkCss(scan.nodes, (node) => {
-    if (node.kind !== "rule") return
-    // Supported selector lists have no commas inside their functional selectors.
-    const selectors = node.selector
-      .split(",")
-      .map((part) => part.trim().replace(/\s+/g, " "))
-    if (!selectors.some((part) => allowed.has(part))) return
-    for (const child of node.children) {
-      if (child.kind === "declaration" && child.property.startsWith("--")) {
-        props.set(child.property, child.value)
-      }
-    }
-  })
-  return props
+  return siteColoursOf(css)[selector === ":root" ? "light" : "dark"]
 }
 
-function resolveColor(
-  props: Map<string, string>,
-  name: string,
-  stack: string[] = []
-): Rgb {
-  if (stack.includes(name)) {
-    throw new Error(
-      `Circular CSS variable reference: ${[...stack, name].join(" -> ")}`
-    )
-  }
+/** A reason that is printed in the list: this check does not know the colour, so it does not know the contrast. */
+class UnreadableColour extends Error {}
 
+function colour(props: Map<string, string>, name: string, stack: string[] = []): Paint {
+  if (stack.includes(name))
+    throw new UnreadableColour(`circular reference ${[...stack, name].join(" -> ")}`)
   const raw = name.startsWith("#") ? name : props.get(name)
-  if (!raw) throw new Error(`Missing CSS variable ${name}`)
-
-  const hex = raw.match(/^#([0-9a-f]{6})$/i)
-  if (hex?.[1]) {
-    const channel = (i: number) => {
-      const v = Number.parseInt(hex[1]!.slice(i, i + 2), 16) / 255
-      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-    }
-    return { r: channel(0), g: channel(2), b: channel(4) }
-  }
-
-  const varRef = raw.match(/^var\((--[-\w]+)\)$/)
-  if (varRef?.[1]) {
-    return resolveColor(props, varRef[1], [...stack, name])
-  }
-
-  const oklch = raw.match(
-    /^oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:deg)?(?:\s*\/\s*([0-9.]+%?))?\s*\)$/
-  )
-  if (!oklch) {
-    throw new Error(`Unsupported color value for ${name}: ${raw}`)
-  }
-
-  const l = Number(oklch[1])
-  const c = Number(oklch[2])
-  const h = Number(oklch[3])
-  const alpha = oklch[4]
-  return {
-    ...oklchToLinearSrgb(l, c, h),
-    alpha: alpha
-      ? Number.parseFloat(alpha) / (alpha.endsWith("%") ? 100 : 1)
-      : 1,
-  }
+  if (!raw) throw new UnreadableColour(`${name} has no value`)
+  const reference = raw.match(/^var\((--[-\w]+)\)$/)
+  if (reference?.[1]) return colour(props, reference[1], [...stack, name])
+  const paint = paintOf(raw)
+  if (!paint) throw new UnreadableColour(`cannot read ${name}: ${raw}`)
+  return paint
 }
 
-function oklchToLinearSrgb(l: number, c: number, hDegrees: number): Rgb {
-  const h = (hDegrees * Math.PI) / 180
-  const a = c * Math.cos(h)
-  const b = c * Math.sin(h)
-
-  const lPrime = l + 0.3963377774 * a + 0.2158037573 * b
-  const mPrime = l - 0.1055613458 * a - 0.0638541728 * b
-  const sPrime = l - 0.0894841775 * a - 1.291485548 * b
-
-  const lCube = lPrime ** 3
-  const mCube = mPrime ** 3
-  const sCube = sPrime ** 3
-
-  return {
-    r: clamp01(
-      4.0767416621 * lCube - 3.3077115913 * mCube + 0.2309699292 * sCube
-    ),
-    g: clamp01(
-      -1.2684380046 * lCube + 2.6097574011 * mCube - 0.3413193965 * sCube
-    ),
-    b: clamp01(
-      -0.0041960863 * lCube - 0.7034186147 * mCube + 1.707614701 * sCube
-    ),
-  }
+/** Lays a colour over an opaque ground. CSS does this in encoded sRGB, not in linear light. */
+function over({ rgb, alpha }: Paint, ground: Paint, opacity = 1): Paint {
+  const share = alpha * opacity
+  return { rgb: rgb.map((value, i) => value * share + ground.rgb[i]! * (1 - share)) as unknown as Paint["rgb"], alpha: 1 }
 }
 
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value))
-}
-
-function luminance(rgb: Rgb): number {
-  return 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
-}
-
-function contrast(foreground: Rgb, background: Rgb): number {
-  const a = luminance(foreground)
-  const b = luminance(background)
-  const lighter = Math.max(a, b)
-  const darker = Math.min(a, b)
-  return (lighter + 0.05) / (darker + 0.05)
-}
-
-function formatRatio(ratio: number): string {
-  return `${ratio.toFixed(2)}:1`
-}
-
-/** CSS alpha compositing happens in encoded sRGB, not linear luminance. */
-function composite(color: Rgb, canvas: Rgb, opacity = 1): Rgb {
-  const alpha = (color.alpha ?? 1) * opacity
-  const encode = (v: number) =>
-    v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055
-  const decode = (v: number) =>
-    v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-  const channel = (fg: number, bg: number) =>
-    decode(encode(fg) * alpha + encode(bg) * (1 - alpha))
-  return {
-    r: channel(color.r, canvas.r),
-    g: channel(color.g, canvas.g),
-    b: channel(color.b, canvas.b),
-  }
+function contrast(a: Paint, b: Paint): number {
+  const [first, second] = [a, b].map(({ rgb }) => parseColor(`rgb(${rgb.join(" ")})`)!)
+  return contrastRatio(first!, second!)
 }
 
 const SONNER_LIGHT_SELECTOR =
@@ -363,56 +250,81 @@ function extractSonnerLight(css: string): Map<string, string> {
   return props
 }
 
-export function evaluateTokenContrast(css: string) {
+type Result = { theme: "light" | "dark"; name: string; min: number; ratio: number; unread?: string }
+
+/** `ratio` is 0 for a pair with a colour that this check cannot read; `unread` says which one. */
+export function evaluateTokenContrast(css: string): Result[] {
   const lightProps = extractProperties(css, ":root")
-  const darkProps = new Map(lightProps)
-  for (const [name, value] of extractProperties(css, ".dark"))
-    darkProps.set(name, value)
+  const darkProps = extractProperties(css, ".dark")
   for (const [name, value] of extractSonnerLight(css)) {
     lightProps.set(name, value)
     darkProps.set(name, value)
   }
   return (
     [
-      ["light", lightProps],
-      ["dark", darkProps],
+      ["light", lightProps, "#ffffff"],
+      ["dark", darkProps, "#000000"],
     ] as const
-  ).flatMap(([theme, props]) =>
-    CHECKS.filter(
+  ).flatMap(([theme, props, browser]) => {
+    // A see-through ground shows the page, and a see-through page shows the browser.
+    const page = () => over(colour(props, "--background"), colour(props, browser))
+    const ground = (name: string) => name === "--background" ? page() : over(colour(props, name), page())
+    return CHECKS.filter(
       (check) => !check.themes || check.themes.includes(theme)
-    ).map((check) => {
-      const background = resolveColor(props, check.background)
-      const bg = check.backgroundCanvas
-        ? composite(
-            background,
-            resolveColor(props, check.backgroundCanvas),
-            check.backgroundOpacity?.[theme]
-          )
-        : background
-      const fg = composite(resolveColor(props, check.foreground), bg)
-      return {
-        theme,
-        name: check.name,
-        min: check.min,
-        ratio: contrast(fg, bg),
+    ).map(({ name, min, foreground, background, backgroundCanvas, backgroundOpacity }) => {
+      try {
+        const bg = backgroundCanvas
+          ? over(colour(props, background), ground(backgroundCanvas), backgroundOpacity?.[theme])
+          : ground(background)
+        return { theme, name, min, ratio: contrast(over(colour(props, foreground), bg), bg) }
+      } catch (error) {
+        if (!(error instanceof UnreadableColour)) throw error
+        return { theme, name, min, ratio: 0, unread: error.message }
       }
     })
-  )
+  })
 }
 
-function main() {
-  const css = fs.readFileSync(CSS_PATH, "utf8")
-  const failures: string[] = []
-  for (const { theme, name, min, ratio } of evaluateTokenContrast(css)) {
-    if (ratio < min)
-      failures.push(`${theme} ${name}: ${formatRatio(ratio)} (needs ${min}:1)`)
-    else console.log(`✓ ${theme} ${name}: ${formatRatio(ratio)}`)
-  }
+/** The colours of the admin: those of `app/globals.css` without the values that only the public site has. */
+function adminColours(css: string): string {
+  return css.replaceAll("[data-public-ui]", "[data-not-the-admin]")
+}
 
-  if (failures.length > 0) {
+/**
+ * In this repository every weak pair stops the check. In a site the look belongs to the site owner: a weak pair
+ * of the public site is listed with its numbers and stops nothing. Only the admin colours of formulacms still stop.
+ */
+export function checkTokenContrast(root: string): { good: Result[]; weak: Result[]; stops: Result[] } {
+  const results = evaluateTokenContrast(siteCss(root))
+  const isWeak = ({ ratio, min }: Result) => ratio < min
+  const weak = results.filter(isWeak)
+  return {
+    good: results.filter((result) => !isWeak(result)),
+    weak,
+    stops: readPlace(root) !== "child" ? weak
+      // The admin has no brand colour.
+      : evaluateTokenContrast(adminColours(readFileSync(path.join(root, "app/globals.css"), "utf8")))
+        .filter((result) => isWeak(result) && !result.name.includes("text-brand")),
+  }
+}
+
+const formatRatio = (ratio: number) => `${ratio.toFixed(2)}:1`
+const line = ({ theme, name, min, ratio, unread }: Result) =>
+  `${theme} ${name}: ${unread ? `not checked, ${unread}` : `${formatRatio(ratio)} (needs ${min}:1)`}`
+
+function main() {
+  const { good, weak, stops } = checkTokenContrast(ROOT)
+  for (const { theme, name, ratio } of good) console.log(`✓ ${theme} ${name}: ${formatRatio(ratio)}`)
+
+  if (stops.length > 0) {
     console.error("\n✗ Public token contrast failures:")
-    for (const failure of failures) console.error(`  ${failure}`)
+    for (const result of stops) console.error(`  ${line(result)}`)
     process.exit(1)
+  }
+  if (weak.length > 0) {
+    console.log("\nThe colours of your site are your choice, so this list stops nothing. These pairs are hard to read for some visitors:")
+    for (const result of weak) console.log(`  ${line(result)}`)
+    return
   }
 
   console.log(

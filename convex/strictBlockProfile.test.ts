@@ -18,8 +18,10 @@ import { createSampleBlock } from "./lib/blocks/sample"
 import { writeBlockFields } from "./lib/richtext/write"
 import { convertBlockFields } from "./lib/blocks/validate"
 import { hasBlockType, readBlock } from "./lib/blocks/identity"
-import manifest from "../lib/blocks/blocks.manifest.json"
+import { readManifestSync } from "../lib/blocks/authoring/registration"
 
+// The list of this checkout: that of formulacms, or in a site that of the site owner.
+const manifest = readManifestSync()
 const modules = import.meta.glob("./**/*.ts")
 const ownerIdentity = {
   subject: "strict-profile-owner",

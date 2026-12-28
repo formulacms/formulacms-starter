@@ -346,6 +346,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.5.7-to-v0.5.8",
+      "source": {
+        "tag": "v0.5.7",
+        "tagObjectOid": "309b13db5536e8e5061f022b3465cc318be27bd4",
+        "starterCommitOid": "c7b94be822593ca84e93a25d35d5fe49f5b8f3ca",
+        "engineCommitOid": "4a6734e6715b7b7d90d726de049c6e6781034a43",
+        "generatedTreeDigest": "67da07925a3b830a1873ad27309d2ed5772c8ac7c71e53d93e4e544cf910e23f"
+      },
+      "targetTag": "v0.5.8",
+      "class": "unsupported",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "unsupported",
+        "boundary": "There is no upgrade from v0.5.7 to v0.5.8: release 0.5.8 supports fresh installs only. Do not merge or pull v0.5.8 into a 0.5.7 site; start a new site and a new Convex deployment from v0.5.8 instead. Do not reuse the older site or its Convex deployment."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

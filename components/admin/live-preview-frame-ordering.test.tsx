@@ -151,24 +151,7 @@ async function setup() {
     config,
     publicPath: "/published",
     presentationCatalog: catalog,
-    shell: {
-      header: {
-        logoUrl: null,
-        locale: "en",
-        defaultLocale: "en",
-        enabledLocales: ["en", "fr"],
-        languageVersion: 3,
-        mainMenuItems: [],
-      },
-      footer: {
-        logoUrl: null,
-        locale: "en",
-        defaultLocale: "en",
-        cardsBySource: {},
-        footerMenu: null,
-        chrome: null,
-      },
-    },
+    shell: { header: null, footer: null },
   }
   const view = render(<LivePreviewFrameRuntime {...props} />)
   const actual = (window as LiveFrameWindow).__formulacmsLiveFrame!

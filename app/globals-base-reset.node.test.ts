@@ -4,12 +4,11 @@ import { dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import tailwind from "@tailwindcss/postcss"
 import { describe, expect, it } from "vitest"
+import { compileStylesheet, stylesheetText, type CssRoot } from "@/test-utils/stylesheets"
 
 // Resolve PostCSS through its installed consumer; it is not a direct dependency.
 const installed = createRequire(resolve("package.json"))
 const postcss = createRequire(installed.resolve("@tailwindcss/postcss"))("postcss")
-type TailwindPlugin = Extract<ReturnType<typeof tailwind>, { postcssPlugin: string }>
-type CssRoot = Parameters<NonNullable<TailwindPlugin["Once"]>>[0]
 type CssRule = Parameters<Parameters<CssRoot["walkRules"]>[0]>[0]
 
 function layerOf(rule: CssRule): string {
@@ -29,12 +28,10 @@ function layerOf(rule: CssRule): string {
 // utility (https://ui.shadcn.com/docs/tailwind-v4).
 describe.each([
   "app/globals.css",
+  "app/site.css",
 ])("border and page-colour reset in %s", (path) => {
   it("compiles into the base layer, before utilities", async () => {
-    const result = await postcss([
-      tailwind({ base: process.cwd(), optimize: false }),
-    ]).process(readFileSync(path, "utf8"), { from: resolve(path) })
-    const compiled: CssRoot = result.root
+    const compiled = await compileStylesheet(stylesheetText(path))
 
     const layers: string[] = []
     compiled.walkAtRules("layer", (node) => {
@@ -69,17 +66,15 @@ describe.each([
 // The text for AI is full of example classes. A site has none of them.
 describe.each([
   "app/globals.css",
+  "app/site.css",
 ])("the text for AI adds no class to %s", (path) => {
   it("leaves out each class that stands only there", async () => {
     const text = readFileSync("lib/blocks/authoring/paste-prompts.ts", "utf8")
-    const source = readFileSync(path, "utf8")
+    const source = stylesheetText(path)
     const line = '@source not "../lib/blocks/authoring/paste-prompts.ts";\n'
-    // Both stand in app/ of their own project, and `@source` is read from there.
-    const from = resolve("app/globals.css")
     const rules = async (css: string) => {
-      const { root } = await postcss([tailwind({ base: process.cwd(), optimize: false })]).process(css, { from })
       const found = new Set<string>()
-      ;(root as CssRoot).walkRules((rule) => { found.add(rule.selector) })
+      ;(await compileStylesheet(css)).walkRules((rule) => { found.add(rule.selector) })
       return found
     }
     const site = await rules(source)
@@ -109,12 +104,12 @@ function lostFiles(css: CssRoot, root: string): string[] {
 // Real case: the test words `bg-[url(x)_0_1px]` became a style, and a new app looked for a file "x".
 describe.each([
   "app/globals.css",
+  "app/site.css",
 ])("a word in a test never becomes a style in %s", (path) => {
-  const source = readFileSync(path, "utf8")
+  const source = stylesheetText(path)
 
   it("names only files that exist, with the real sources", async () => {
-    const { root } = await postcss([tailwind({ base: process.cwd(), optimize: false })])
-      .process(source, { from: resolve("app/globals.css") })
+    const root = await compileStylesheet(source)
     expect(lostFiles(root, process.cwd())).toEqual([])
     // The Block editor reads these two at run time. No class of a shipped block has to use them.
     for (const name of ["--spacing-stack:", "--spacing-section:"]) expect(root.toString()).toContain(name)

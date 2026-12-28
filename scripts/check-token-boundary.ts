@@ -2,7 +2,7 @@
 /**
  * ADR-0025 §3 — enforces the public/admin token boundary.
  *
- * Public surface (components/public/**, app/(public)/**) MAY use:
+ * Public surface (components/public/**, lib/site/templates/{header,footer}/**, app/(public)/**) MAY use:
  *   - any utility resolving to base-tokens (shadcn neutrals)
  *   - any utility resolving to public-tokens (ADR-0020 design system)
  *
@@ -31,7 +31,7 @@ import { glob } from "glob";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
-const PUBLIC_GLOBS = ["components/public/**/*.{ts,tsx}", "app/(public)/**/*.{ts,tsx}"];
+const PUBLIC_GLOBS = ["components/public/**/*.{ts,tsx}", "lib/site/templates/{header,footer}/**/*.{ts,tsx}", "app/(public)/**/*.{ts,tsx}"];
 const ADMIN_GLOBS = ["components/admin/**/*.{ts,tsx}", "app/(core)/**/*.{ts,tsx}"];
 
 // Negative lookbehind `(?<![-\w])` keeps the regex from matching tokens that

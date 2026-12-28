@@ -1,19 +1,20 @@
 // Blocks with links, written by hand, for the tests of the link rules (0.5.5 steps 3.1 and 4.1).
-import { cp, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import * as kit from "@/components/block-kit"
 import { blockLinkAttrs } from "@/components/blocks/render-helpers"
-import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
+import { readBlockPresentationCatalog, type BlockPresentationEntry } from "@/convex/lib/blocks/presentations"
 import { duplicateBlock, duplicateRevision } from "@/lib/blocks/authoring/duplicate"
 import { persistBlockSpec } from "@/lib/blocks/authoring/persist"
 import { validateRendererBindings } from "@/lib/blocks/authoring/renderer-binding-rule"
 import { fromCodeRowKey } from "@/lib/blocks/authoring/renderer-expression-rule"
 import { scaffoldBlock, specToPrimitive, type BlockSpec, type FieldSpec } from "@/lib/blocks/authoring/scaffold"
 import { blockPaths } from "@/lib/site/paths"
+import { copyLibraryPaths } from "./fixture-place"
 
 export const none = { type: "none" }
 export const external = (url: string) => ({ type: "external", url })
@@ -62,18 +63,20 @@ export async function saveBlock(spec: BlockSpec, body: string) {
   await mkdir(join(root, ".formulacms"))
   await writeFile(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
-  for (const path of ["package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/richtext",
-    "convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx", "components/blocks/block-styles.css"]) {
-    await mkdir(dirname(join(root, path)), { recursive: true })
-    await cp(path, join(root, path), { recursive: true })
-  }
+  await copyLibraryPaths(root, ["package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/richtext",
+    "convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx", "components/blocks/block-styles.css"])
   await persistBlockSpec(spec, { root, rendererBody: body })
   return root
 }
+/** The row that the catalog of blocks has for a block of that project. */
+export const savedEntry = (type: string, root: string): BlockPresentationEntry => ({
+  type: type as BlockPresentationEntry["type"], id: "default", label: "Default", state: "active", installed: true,
+  contractSha256: "0".repeat(64), rendererSource: blockPaths(type, root).renderer,
+})
 export async function duplicateSaved(type: string, label: string, root: string) {
   const catalog = async () => {
     const real = await readBlockPresentationCatalog()
-    const extra = { ...real.entries[0]!, type: type as never, rendererSource: blockPaths(type, root).renderer }
+    const extra = savedEntry(type, root)
     return { ...real, installedTypes: [...real.installedTypes, extra.type], entries: [...real.entries, extra],
       contractDigests: { ...real.contractDigests, [extra.type]: extra.contractSha256 } }
   }

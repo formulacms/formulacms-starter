@@ -3,10 +3,12 @@ import {
   syncContentTypeRegistration,
 } from "../lib/content-types/authoring/registration"
 import { siteFilesFailureMessage } from "../lib/factories/gate"
+import { assertNoSiteStep } from "../lib/site/step-lock"
 
 const check = process.argv.slice(2).includes("--check")
 
 try {
+  if (!check) assertNoSiteStep(process.cwd())
   const entries = await readContentTypeManifest()
   const result = await syncContentTypeRegistration(entries, {
     dryRun: check,

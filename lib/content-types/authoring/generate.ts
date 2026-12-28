@@ -19,6 +19,7 @@ import {
   writeFilesUnderCreationRecord,
   type CreationWriteOptions,
 } from "./recovery"
+import { assertNoSiteStep, SITE_STEP_WORKS } from "../../site/step-lock"
 import { LIBRARY_CONTENT_TYPE_MANIFEST, readListFile, readListSource, SITE_CONTENT_TYPE_MANIFEST } from "../../site/list-source"
 
 export type PlannedContentTypeFile = {
@@ -274,12 +275,19 @@ export async function generateContentType(
       pendingCreationMessage((await readCreationRecord(root))?.type)
     )
   }
+  assertNoSiteStep(root)
+  const listed = readListSource(root).contentTypes
   const plan = await planContentTypeGeneration(spec, root)
   if (options.dryRun) return plan
-  const { interrupted } = await writeFilesUnderCreationRecord(
-    root,
-    plan,
-    options
-  )
+  const { interrupted } = await writeFilesUnderCreationRecord(root, plan, {
+    ...options,
+    // The first-copy step takes its lock and then looks for our record. We look
+    // for its lock when our record stands, so one of the two always stops. A
+    // step that ran in between has moved the list, and the plan is for the old one.
+    beforeWrite: () => {
+      assertNoSiteStep(root)
+      if (readListSource(root).contentTypes !== listed) throw new Error(SITE_STEP_WORKS)
+    },
+  })
   return interrupted ? { ...plan, interrupted } : plan
 }

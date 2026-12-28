@@ -53,9 +53,9 @@ type Origin = BlockCatalogItem["origin"]
 type Tab = Origin | "archived"
 
 /** Which tile actions this reader and this install can perform. Resolved once
- *  for the whole grid — `canArchive` is one permission read, not one per tile. */
+ *  for the whole grid — `canManage` is one permission read, not one per tile. */
 type TileCapabilities = {
-  canArchive: boolean
+  canManage: boolean
   canShip: boolean
 }
 
@@ -69,10 +69,13 @@ function inCategoryOrder(items: BlockCatalogTile[]): BlockCatalogTile[] {
 
 export function BlockCatalogGrid({
   items,
+  initialTab = "system",
   canShip = false,
   isEngine = false,
 }: {
   items: BlockCatalogTile[]
+  /** From the address (`?tab=`), so a full reload and an old link open the right tab. */
+  initialTab?: Tab
   /** Engine-only: the ship-list resolves *and* this is a local dev server. */
   canShip?: boolean
   /** This checkout is the engine, where authoring a block produces a System
@@ -82,7 +85,7 @@ export function BlockCatalogGrid({
 }) {
   const t = useTranslations("blocks.catalog")
   const [query, setQuery] = useState("")
-  const [tab, setTab] = useState<Tab>("system")
+  const [tab, setTab] = useState<Tab>(initialTab)
   const router = useRouter()
   const { states } = useBlockStates()
   // A block that another tab made: once for each new answer, until the server sends its card.
@@ -91,12 +94,18 @@ export function BlockCatalogGrid({
   })
   useEffect(() => showNewBlocks(Object.keys(states)), [states])
 
-  // Archiving is a settings-level change (admin-only), independent of the
-  // dev-only file write that shipping is.
   const owner = useQuery(api.cms.owner.getOwnerSession)
   const caps: TileCapabilities = {
-    canArchive: owner !== undefined && owner !== null,
+    canManage: owner !== undefined && owner !== null,
     canShip,
+  }
+
+  function openTab(next: Tab) {
+    setTab(next)
+    const address = new URL(window.location.href)
+    if (next === "system") address.searchParams.delete("tab")
+    else address.searchParams.set("tab", next)
+    window.history.replaceState(null, "", address)
   }
 
   const q = query.trim().toLowerCase()
@@ -155,7 +164,7 @@ export function BlockCatalogGrid({
     <div className="space-y-6">
       <CatalogSearch query={query} onQueryChange={setQuery} />
 
-      <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
+      <Tabs value={tab} onValueChange={(value) => openTab(value as Tab)}>
         <TabsList aria-label={t("originTabs")}>
           <TabsTrigger value="system" aria-controls={RESULTS_ID}>
             {t("system")} <CountBadge count={countFor("system")} />
@@ -292,37 +301,45 @@ function BlockTile({
 
   const t = useTranslations("blocks.catalog")
   const tMetadata = useTranslations("metadata")
+  const picture = (
+    <div className="relative aspect-video overflow-hidden border-b bg-muted/40">
+      {item.thumbnailUrl ? (
+        <Image
+          src={item.thumbnailUrl}
+          alt={t("previewAlt", { label: item.label })}
+          fill
+          sizes="(min-width: 1280px) 33vw, (min-width: 640px) 50vw, 100vw"
+          className="object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+          unoptimized
+        />
+      ) : (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+          <Icon className="size-8 text-muted-foreground/60" />
+          <span className="flex items-center gap-1 text-xs">
+            <ImageOff className="size-3.5 text-muted-foreground/60" />
+            {t("noSnapshot")}{" "}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+  // An archived block has no page, so its card has no link.
   return (
     <div
       data-testid="block-card"
       data-block-type={item.type}
       className="group flex flex-col overflow-hidden rounded-xl border bg-card transition-shadow hover:shadow-md"
     >
-      <Link
-        href={`/admin/blocks/${item.type}`}
-        className="block focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <div className="relative aspect-video overflow-hidden border-b bg-muted/40">
-          {item.thumbnailUrl ? (
-            <Image
-              src={item.thumbnailUrl}
-              alt={t("previewAlt", { label: item.label })}
-              fill
-              sizes="(min-width: 1280px) 33vw, (min-width: 640px) 50vw, 100vw"
-              className="object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
-              unoptimized
-            />
-          ) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-              <Icon className="size-8 text-muted-foreground/60" />
-              <span className="flex items-center gap-1 text-xs">
-                <ImageOff className="size-3.5 text-muted-foreground/60" />
-                {t("noSnapshot")}{" "}
-              </span>
-            </div>
-          )}
-        </div>
-      </Link>
+      {item.archived ? (
+        picture
+      ) : (
+        <Link
+          href={`/admin/blocks/${item.type}`}
+          className="block focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {picture}
+        </Link>
+      )}
 
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="min-w-0 space-y-1">
@@ -338,12 +355,16 @@ function BlockTile({
               tMetadata
             )}
           </p>
-          <Link
-            href={`/admin/blocks/${item.type}`}
-            className="block truncate font-medium hover:underline"
-          >
-            {item.label}
-          </Link>
+          {item.archived ? (
+            <p className="truncate font-medium">{item.label}</p>
+          ) : (
+            <Link
+              href={`/admin/blocks/${item.type}`}
+              className="block truncate font-medium hover:underline"
+            >
+              {item.label}
+            </Link>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline" className="font-mono text-[11px]">
               {item.type}
@@ -369,17 +390,20 @@ function BlockTile({
         {!item.archived && <BlockStateNote types={[item.type]} states={states} />}
 
         <div className="mt-auto flex flex-wrap items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/admin/blocks/${item.type}`}>
-              {t("open")} <ArrowRight className="size-4" />
-            </Link>
-          </Button>
+          {!item.archived && (
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/admin/blocks/${item.type}`}>
+                {t("open")} <ArrowRight className="size-4" />
+              </Link>
+            </Button>
+          )}
           {caps && item.archived !== null && (
             <BlockCardActions
               type={item.type}
               label={item.label}
               archived={item.archived}
-              canArchive={caps.canArchive}
+              canManage={caps.canManage}
+              canDelete={item.origin === "user"}
               canShip={caps.canShip}
               shipped={item.shipped}
             />

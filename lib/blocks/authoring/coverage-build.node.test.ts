@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { describe, expect, test } from "vitest"
-import { group, list, text, richText, type Block } from "@/convex/lib/blocks"
+import { group, list, REGISTERED_BLOCK_TYPES, text, richText, type Block } from "@/convex/lib/blocks"
 import { bindBlockFields, RichText, Text } from "@/components/block-kit"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { COVERAGE_EXCLUSIONS } from "./field-coverage"
@@ -177,7 +177,7 @@ describe("block field coverage in pnpm build", () => {
 
   test("every registered presentation passes", async () => {
     const outcomes = await checkBlockFieldCoverage()
-    expect(outcomes.length).toBeGreaterThan(0)
+    expect(new Set(outcomes.map(({ type }) => type))).toEqual(new Set(REGISTERED_BLOCK_TYPES))
     for (const outcome of outcomes)
       expect([outcome.type, outcome.outcome]).toEqual([outcome.type, "passed"])
   })

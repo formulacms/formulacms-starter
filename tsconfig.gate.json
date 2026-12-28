@@ -26,6 +26,8 @@
     "playwright.config.ts",
     "vitest.config.ts",
     "vitest.server-only.ts",
-    "vitest.setup.dom.ts"
+    "vitest.setup.dom.ts",
+    "vitest.setup.next-font.ts",
+    "vitest.setup.site.ts"
   ]
 }

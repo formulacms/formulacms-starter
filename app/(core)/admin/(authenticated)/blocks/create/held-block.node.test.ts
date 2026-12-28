@@ -1,9 +1,9 @@
 // Release 0.5.5 step 8c: Create sends the id of the answer that the server holds, and exactly the block that
 // was shown is saved. Every section and every answer here is written by hand.
 import { createHash } from "node:crypto"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { createTranslator } from "next-intl"
 import { renderToStaticMarkup } from "react-dom/server"
 import sharp from "sharp"
@@ -26,6 +26,7 @@ import { applyClassOperationBatch, hashTweakSource } from "@/lib/blocks/visual-t
 import { enumerateTweakLocations } from "@/lib/blocks/visual-tweak/tweak-loc-core.cjs"
 import { blockPaths } from "@/lib/site/paths"
 import en from "@/messages/admin/en.json"
+import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { anchor, bound, listOf, none, pair, rows, words } from "@/test-utils/link-blocks"
 import { createHeldBlockAction, persistGeneratedBlock } from "./actions"
 
@@ -50,19 +51,16 @@ vi.mock("@/lib/blocks/authoring/create", async importOriginal => {
 const repository = process.cwd()
 let root: string
 const free = { complete: true, archived: false, hasHistory: false, usageCount: 0 }
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   mocks.usage.mockReset().mockResolvedValue(free)
   root = mkdtempSync(join(tmpdir(), "held-block-"))
   mkdirSync(join(root, ".formulacms"))
   writeFileSync(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "mother" }))
   symlinkSync(join(repository, "node_modules"), join(root, "node_modules"), "dir")
-  for (const path of ["package.json", "tsconfig.json", "app/globals.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
+  await copyLibraryPaths(root, ["package.json", "tsconfig.json", "app/globals.css", "app/site.css", "app/site-styles.generated.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "lib/blocks/blocks.manifest.json",
-    "components/blocks/block-registry.tsx"]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    cpSync(path, join(root, path), { recursive: true })
-  }
+    "components/blocks/block-registry.tsx"])
   process.chdir(root)
 })
 afterEach(() => {
@@ -531,3 +529,17 @@ test.each<[string, (header: { styleSource: string; spec: { preview: { primary: R
   await expect(draw(id)).rejects.toThrow(/404/)
   expect(await createHeldBlockAction(id)).toEqual(gone)
 })
+
+// Owner, 2026-12-27: a block has one name for all languages. A recorded proposal gave two.
+test("a proposal with two names saves the one name in both languages, and each description stays", async () => {
+  const labels = { en: { label: "Weekly shop times", description: "Times of a shop" }, fr: { label: "Horaires du magasin", description: "Les horaires" } }
+  expect(await persistGeneratedBlock(JSON.stringify({
+    type: "shop-times", label: "Opening hours", description: "Times of a shop", icon: "Layers", group: "misc", labels,
+    primary: { kind: "group", fields: { title: { kind: "text" } } }, preview: { primary: { title: "Open every day" } },
+  }))).toMatchObject({ type: "shop-times", label: "Opening hours" })
+  const entry = (await readManifest(root)).find(({ type }) => type === "shop-times")!
+  expect(entry.label).toBe("Opening hours")
+  expect((await loadCurrentBlockDefinition(root, entry)).labels).toEqual({
+    en: { ...labels.en, label: "Opening hours" }, fr: { ...labels.fr, label: "Opening hours" },
+  })
+}, 20_000)

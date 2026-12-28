@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from "next-intl"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { fetchAuthQuery } from "@/lib/auth/server"
-import { loadPublicSiteShell } from "@/lib/blocks/public-site-shell.server"
+import { renderPublicSiteChrome } from "@/lib/blocks/public-site-chrome.server"
 import { withVersionPinnedConfig } from "@/lib/cms/versioned-read"
 import { isLivePreviewPage } from "@/components/admin/live-preview-page-type"
 import { LivePreviewFrameRuntime } from "@/components/admin/live-preview-frame-runtime"
@@ -35,8 +35,8 @@ export default async function LiveFramePage({
     run: async (config) => {
       if (!config.enabledLocales.includes(locale)) notFound()
       // This read stays anonymous: a private draft path is not a public Page path.
-      const [shell, publicPaths] = await Promise.all([
-        loadPublicSiteShell(locale, config),
+      const [chrome, publicPaths] = await Promise.all([
+        renderPublicSiteChrome(locale, config),
         fetchQuery(api.cms.pages.getLocalizedPathsByIds, {
           ids: [id as Id<"pages">],
           locale,
@@ -49,7 +49,7 @@ export default async function LiveFramePage({
             identity={{ pageId: id, locale, sessionId: session }}
             page={page}
             config={config}
-            shell={shell}
+            shell={chrome}
             publicPath={publicPaths[id] ?? null}
             presentationCatalog={await readBlockPresentationCatalog()}
           />

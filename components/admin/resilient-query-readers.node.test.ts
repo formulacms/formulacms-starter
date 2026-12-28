@@ -39,7 +39,6 @@ const KNOWN = Object.entries({
   "components/admin/ai-writing/page-wizard.tsx": ["api.cms.settings.getSettings"],
   "components/admin/archive-list.tsx": ["api.cms.settings.getSiteConfig"],
   "components/admin/blocks/block-catalog-grid.tsx": ["api.cms.owner.getOwnerSession"],
-  "components/admin/blocks/block-lifecycle-panel.tsx": ["api.cms.owner.getOwnerSession"],
   "components/admin/blocks/block-presentation-panel.tsx": ["api.cms.blocks.getPresentationCatalog", "api.cms.owner.getOwnerSession"],
   "components/admin/content-types/content-type-languages-card.tsx": ["api.cms.settings.getSiteConfig"],
   "components/admin/content-types/content-type-lifecycle-panel.tsx": ["api.cms.owner.getOwnerSession"],

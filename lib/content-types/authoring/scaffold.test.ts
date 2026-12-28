@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest"
+import { libraryRoot } from "@/test-utils/fixture-place"
 import { scaffoldContentType } from "./scaffold"
 import { parseContentTypeSpecJson } from "./spec"
 
@@ -83,7 +84,7 @@ describe("scaffoldContentType", () => {
       })
     )
 
-    const output = scaffoldContentType(spec)
+    const output = scaffoldContentType(spec, libraryRoot())
 
     expect(output.descriptorPath).toBe(
       "convex/lib/contentTypes/event.ts"
@@ -166,7 +167,7 @@ describe("scaffoldContentType — renderer emission", () => {
   })
 
   test("emits a renderer and registers it when the spec asks for one", () => {
-    const output = scaffoldContentType(customRendererSpec())
+    const output = scaffoldContentType(customRendererSpec(), libraryRoot())
 
     expect(output.rendererPath).toBe(
       "components/content-types/job-opening.tsx"

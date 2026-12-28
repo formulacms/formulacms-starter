@@ -1,9 +1,8 @@
 import { toCamel } from "./naming"
-import { blockProfileAny, installedBlockType } from "@/test-utils/block-profile"
-import { BLOCK_TYPES } from "@/convex/lib/blocks"
+import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
 import { createBlockRecoverably } from "./create"
 import {
@@ -11,10 +10,10 @@ import {
   renameBlockMetadata,
   updateBlockType,
 } from "./persist"
-import { blockTypeToSpec } from "./despec"
+import manifest from "../blocks.manifest.json"
 
-const sourceRoot = process.cwd()
-const existingType = BLOCK_TYPES[0] ?? "quote-card"
+// The first block that formulacms ships. Its files stay in a site that deleted the block.
+const existingType = manifest[0]!.type
 const camel = toCamel(existingType)
 const roots: string[] = []
 const files = [
@@ -30,10 +29,7 @@ const placeMessage =
 async function fixture(place?: string) {
   const root = await mkdtemp(join(tmpdir(), "bb1-boundary-"))
   roots.push(root)
-  for (const file of files) {
-    await mkdir(dirname(join(root, file)), { recursive: true })
-    await writeFile(join(root, file), await readFile(join(sourceRoot, file)))
-  }
+  await copyLibraryPaths(root, files)
   if (place !== undefined) {
     await mkdir(join(root, ".formulacms"), { recursive: true })
     await writeFile(join(root, ".formulacms/place.json"), place)
@@ -58,7 +54,7 @@ afterEach(async () => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true })
 })
-describe("block writer identity boundary", blockProfileAny(BLOCK_TYPES), () => {
+describe("block writer identity boundary", () => {
   for (const marker of [undefined, "{"]) {
     test.each(["create", "update", "rename"])(
       `%s refuses ${marker === undefined ? "missing" : "invalid JSON"} place before any write`,
@@ -72,7 +68,7 @@ describe("block writer identity boundary", blockProfileAny(BLOCK_TYPES), () => {
             ? createBlockRecoverably(spec(), { root })
             : kind === "update"
               ? updateBlockType(
-                  blockTypeToSpec(installedBlockType(existingType)),
+                  { ...spec(), type: existingType },
                   { usageCount: 0 },
                   root
                 )

@@ -12,9 +12,8 @@ import {
   syncContentTypeRegistration,
 } from "../content-types/authoring/registration"
 import {
-  CREATION_RECORD_PATH,
-  RECOVER_COMMAND,
   hasCreationRecord,
+  interruptedCreationMessage,
 } from "../content-types/authoring/recovery"
 import { definitionProblemLines } from "./definitions"
 import {
@@ -144,13 +143,7 @@ async function readSiteManifest<T>(
 // would register it, so this row comes first and names the recovery.
 function checkInterruptedCreation(root: string): string | undefined {
   if (!hasCreationRecord(root)) return undefined
-  return [
-    `An earlier pnpm content-type:new run did not finish. Its record is ${CREATION_RECORD_PATH}.`,
-    "To fix it:",
-    `  1. Run ${RECOVER_COMMAND}. It removes the half-created content type and keeps files you changed since.`,
-    "  2. Run pnpm check:factories again.",
-    "Do not run pnpm content-types:sync for this: it would register the half-created type.",
-  ].join("\n")
+  return interruptedCreationMessage("Run pnpm check:factories again.")
 }
 
 // The registries' load-time definition check, with the manifest rows. A

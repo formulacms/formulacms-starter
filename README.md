@@ -53,6 +53,8 @@ To stop the site, press Ctrl+C. To start it again, run `pnpm dev`.
 
 If something goes wrong, see [Local setup](docs/starter/local-setup.md).
 
+When the folder `site/` is not there yet, `pnpm dev` makes it. It holds the look, the words and the blocks of your site: colours, fonts, header, footer, fixed words and blocks. Commit all changes: some generated files outside `site/` change with it. See [The site folder](docs/starter/site-folder.md).
+
 ## Put your site online
 
 Vercel can serve the Next.js app, and Convex runs the backend in its cloud. Follow [`docs/starter/hosting.md`](docs/starter/hosting.md) from the folder where the Quickstart works.
@@ -159,7 +161,7 @@ If you forget your password, or wrong guesses lock your account, run `pnpm owner
 
 ## Development
 
-The main commands are `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test:run`, `pnpm blocks:sync --check`, `pnpm check:tokens`, `pnpm check:public:images` and `pnpm check:preflight`. `pnpm dev` runs one Convex watcher and starts Next.js after Convex is ready. `pnpm dev:dashboard` opens the Convex dashboard.
+The main commands are `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test:run`, `pnpm blocks:sync --check`, `pnpm check:tokens`, `pnpm check:public:images` and `pnpm check:preflight`. `pnpm test:run` proves that formulacms itself works in your site. Of your own blocks it checks only a few basic rules, for example that each one has an `aiHint`. Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and `pnpm build`, and look at the site. `pnpm dev` runs one Convex watcher and starts Next.js after Convex is ready. `pnpm dev:dashboard` opens the Convex dashboard.
 
 Cookies belong to the host name, not the port, so `localhost:3000` and `localhost:3001` share sign-in cookies. If one local app sends you to `/sign-in` unexpectedly, stop the other app, use separate browser profiles or host names, or clear the local session. This affects local browsers only.
 
@@ -202,19 +204,19 @@ Add a `CONVEX_DEPLOY_KEY` repository secret to also run a dry run of the Convex 
 
 Blocks are code-first content units. Each one has a typed Convex descriptor, a React renderer, registry entries, sample data and optional preview images. This starter does not use Prismic, Slice Machine or custom type JSON.
 
-1. Add the typed descriptor, with its validator, defaults and `aiHint`, under `convex/lib/blocks/`.
-2. Add the React renderer under `components/blocks/`.
-3. Add the entry in `lib/blocks/blocks.manifest.json`.
+1. Add the typed descriptor, with its validator, defaults and `aiHint`, in `site/blocks/<type>/descriptor.ts`.
+2. Add the React renderer in `site/blocks/<type>/renderer.tsx`.
+3. Add the entry in `site/blocks.manifest.json`.
 4. Run `pnpm blocks:sync` to regenerate the registration.
 5. Restart `pnpm dev`: stop it with Ctrl+C, then start it again. Until it restarts, the block simulator can answer 404 for the new block and the block library can leave it out.
-6. Run `pnpm typecheck`, `pnpm blocks:sync --check`, `pnpm check:blocks:coverage` and `pnpm lint`. `pnpm build` also runs `pnpm check:blocks:coverage`. Then review the diff in `convex/lib/blocks/`, `components/blocks/` and `lib/blocks/`.
+6. Run `pnpm typecheck`, `pnpm blocks:sync --check`, `pnpm check:blocks:coverage` and `pnpm lint`. `pnpm build` also runs `pnpm check:blocks:coverage`. Then review the diff.
 
 ## Authoring Content Types
 
 The shipped content types are examples, and no domain model is special. Add the types your site needs as code:
 
-1. Write a descriptor under `convex/lib/contentTypes/`.
-2. Add it to `convex/lib/contentTypes/content-types.manifest.json`.
+1. Write a descriptor in `site/content-types/<type>/descriptor.ts`.
+2. Add it to `site/content-types.manifest.json`.
 3. Run `pnpm content-types:sync`. It regenerates the registry and schema files from the manifest.
 4. Restart `pnpm dev`: stop it with Ctrl+C, then start it again. Until it restarts, the admin can show raw label keys, such as `sidebar.contentType.<type>.plural`, instead of the new type's labels.
 5. Run `pnpm exec convex codegen --typecheck disable`, `pnpm content-types:sync -- --check`, `pnpm typecheck` and `pnpm lint`.

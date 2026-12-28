@@ -182,14 +182,15 @@ async function save(page: Page, locale: AdminLocale) {
   await page.getByRole("button", { name: messages.editor.page.save, exact: true }).click()
   await expect(page.getByText(messages.editor.pageSave.saved, { exact: true }).first()).toBeVisible()
   // A toast over the scaled preview takes the click; Playwright skips the admin-page hit check above a transformed iframe.
-  const visibleToasts = page.locator("[data-sonner-toast]:visible")
-  let count = await visibleToasts.count()
-  while (count > 0) {
-    await visibleToasts.first().getByRole("button", { name: messages.accessibility.closeToast }).click()
-    await expect.poll(() => visibleToasts.count()).toBeLessThan(count)
-    count = await visibleToasts.count()
-  }
-  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0)
+  // A toast that leaves by itself counts as gone. The pointer moves away first: Sonner keeps a hovered toast open.
+  const toasts = page.locator("[data-sonner-toast]")
+  const staying = page.locator('[data-sonner-toast][data-removed="false"]').first()
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    if (await staying.count())
+      await staying.getByRole("button", { name: messages.accessibility.closeToast }).click({ timeout: 1_000 })
+    await expect(toasts).toHaveCount(0, { timeout: 1_000 })
+  }, "no message stays over the preview after a save").toPass({ timeout: 20_000 })
 }
 
 async function expectStored(page: Page, locale: AdminLocale, word: string) {

@@ -1,8 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
+import { readListSource } from "@/lib/site/list-source"
+import { blockProfile } from "@/test-utils/block-profile"
 import { manifestOriginMessage } from "./registration"
 
-const metadataType = REGISTERED_BLOCK_TYPES[0]
+const metadataType = REGISTERED_BLOCK_TYPES[0] ?? "own-block"
 
 afterEach(() => {
   vi.doUnmock("@/lib/site/list-source")
@@ -29,11 +31,11 @@ test("synchronous blockTypeToSpec refuses originless metadata through metaFor", 
       return blockTypeToSpec(metadataType)
     })()
   ).rejects.toThrow(
-    manifestOriginMessage(metadataType, "lib/blocks/blocks.manifest.json")
+    manifestOriginMessage(metadataType, readListSource().blocks)
   )
 })
 
-test("blockTypeToSpec retains its synchronous successful return", async () => {
+test("blockTypeToSpec retains its synchronous successful return", blockProfile([metadataType]), async () => {
   const { blockTypeToSpec } = await import("./despec")
   const result = blockTypeToSpec(metadataType)
   expect(result).not.toBeInstanceOf(Promise)

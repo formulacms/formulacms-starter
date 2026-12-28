@@ -6,6 +6,7 @@
  *   pnpm blocks:sync --check   # exit 1 if any file would change (CI gate)
  */
 import {
+  SITE_FILE_PATHS,
   manifestToRegistrations,
   readManifest,
   syncRegistration,
@@ -14,7 +15,8 @@ import {
   assertBlockWritesReady,
   withBlockWrite,
 } from "../lib/blocks/authoring/write-lock"
-import { resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { siteFilesFailureMessage } from "../lib/factories/gate"
 
@@ -35,6 +37,10 @@ export async function syncBlockRegistration(
 
 async function sync(root: string, check: boolean) {
   const regs = manifestToRegistrations(await readManifest(root))
+  // Without them the site does not use its own files in site/, and nothing else says so.
+  for (const file of SITE_FILE_PATHS)
+    if (!existsSync(join(root, file)))
+      throw new Error(`The generated file ${file} is missing. To restore it, run git checkout -- ${file}.`)
   const { files } = await syncRegistration(regs, { root, dryRun: check })
 
   if (files.length === 0) {

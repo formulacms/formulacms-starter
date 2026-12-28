@@ -38,6 +38,7 @@ vi.mock("@/components/blocks/block-sim-registry", () => ({
     ),
   },
 }))
+vi.mock("@/lib/site/fonts.generated", () => ({ fontClassName: "fonts-of-the-site" }))
 vi.mock("./sim-size-reporter", () => ({ SimSizeReporter: () => null }))
 import { SimSampleFrame } from "./sim-sample-frame"
 const geometry = Object.fromEntries(
@@ -120,6 +121,8 @@ test("actual button labels expose editorial hooks while the native bridge refuse
     reset: 0,
     mode: "edit" as const,
   }
+  // The block has the fonts of the site; the frame round it has those of the admin.
+  expect(container.querySelector('[data-sim-field="items.0.label"]')!.closest(".fonts-of-the-site")).not.toBeNull()
   expect(bridge.replace(input)).toBe(false)
   expect(bridge.fields.some((field) => /\.id$/.test(field.path))).toBe(false)
   expect(container.querySelector('[data-sim-field="items.0.id"]')).toBeNull()

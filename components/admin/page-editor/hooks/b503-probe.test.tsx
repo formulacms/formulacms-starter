@@ -1034,10 +1034,7 @@ it("B503 fix7 runtime bridge carries pending history into the real preview edito
   const props = {
     identity: input, page: { pageType: "page" } as BlockBodyDoc,
     config: { defaultLocale: "en", enabledLocales: ["en"], languageVersion: 1 },
-    shell: {
-      header: { logoUrl: null, locale: "en", defaultLocale: "en", enabledLocales: ["en"], languageVersion: 1, mainMenuItems: [] },
-      footer: { logoUrl: null, locale: "en", defaultLocale: "en", cardsBySource: {}, footerMenu: null, chrome: null },
-    },
+    shell: { header: null, footer: null },
   }
   render(<AdminI18nProvider locale="en"><LivePreviewFrameRuntime {...props} /></AdminI18nProvider>)
   const bridge = (window as LiveFrameWindow).__formulacmsLiveFrame!

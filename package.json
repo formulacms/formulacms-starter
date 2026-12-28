@@ -1,6 +1,6 @@
 {
   "name": "formulacms-starter",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "type": "module",
   "private": true,
   "repository": {
@@ -20,7 +20,7 @@
     "prebuild": "tsx scripts/clean-from-code-preview.ts",
     "build": "pnpm check:factories && pnpm check:blocks:coverage && next build .",
     "start": "pnpm start:local",
-    "dev": "convex dev --start \"pnpm dev:frontend\"",
+    "dev": "pnpm site:first-copies && convex dev --start \"pnpm dev:frontend\"",
     "dev:frontend": "tsx scripts/start-next-dev.ts",
     "dev:dashboard": "convex dashboard",
     "restart": "sh scripts/restart.sh",
@@ -57,6 +57,8 @@
     "check:e2e": "tsx scripts/verify-starter-e2e.ts",
     "check:e2e:specs": "playwright test --config=playwright.config.ts --project=non-disposable",
     "check:e2e:specs:disposable": "playwright test --config=playwright.config.ts --project=disposable",
+    "site:first-copies": "tsx scripts/site-first-copies.ts",
+    "site:remove": "tsx scripts/site-remove.ts",
     "deploy:backend": "pnpm check:factories && convex deploy",
     "build:local": "NEXT_PUBLIC_SITE_URL=http://localhost:3000 pnpm build",
     "start:local": "convex dev --tail-logs disable --start \"NEXT_PUBLIC_SITE_URL=http://localhost:3000 FORMULACMS_ALLOW_LOCAL_IMAGE_IPS=1 pnpm exec next start -p 3000\"",

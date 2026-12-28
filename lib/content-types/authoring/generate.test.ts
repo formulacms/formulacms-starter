@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
+import { copyLibraryPaths, libraryRoot } from "@/test-utils/fixture-place"
 import { planContentTypeGeneration } from "./generate"
 import { parseContentTypeSpecJson } from "./spec"
 
@@ -44,9 +45,13 @@ function eventSpec(labels: Record<string, unknown> = LABELS) {
   )
 }
 
+// A project of formulacms itself: in a site the plan writes in site/.
+const root = libraryRoot()
+beforeAll(() => copyLibraryPaths(root, ["convex/lib/contentTypes", "messages/admin"]))
+
 describe("planContentTypeGeneration", () => {
   test("plans every projection for a new content type without writing", async () => {
-    const plan = await planContentTypeGeneration(eventSpec(), process.cwd())
+    const plan = await planContentTypeGeneration(eventSpec(), root)
     const paths = plan.files.map((file) => file.path)
 
     expect(paths).toContain("convex/lib/contentTypes/event.ts")
@@ -68,7 +73,7 @@ describe("planContentTypeGeneration", () => {
   test("reads the admin languages from the declared list, not the folder", async () => {
     declared.locales = ["en"]
     const paths = (
-      await planContentTypeGeneration(eventSpec(), process.cwd())
+      await planContentTypeGeneration(eventSpec(), root)
     ).files.map((file) => file.path)
     expect(paths).toContain("messages/admin/en.json")
     expect(paths).not.toContain("messages/admin/fr.json")
@@ -81,7 +86,7 @@ describe("planContentTypeGeneration", () => {
       de: { singular: "Veranstaltung", plural: "Veranstaltungen" },
     })
     await expect(
-      planContentTypeGeneration(spec, process.cwd())
+      planContentTypeGeneration(spec, root)
     ).rejects.toThrow("messages/admin/de.json is missing.")
   })
 })

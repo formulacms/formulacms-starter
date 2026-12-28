@@ -1,13 +1,14 @@
 export const BLOCK_WRITE_ERROR_PREFIX = "FORMULACMS_BLOCK_WRITE_REFUSED:"
 /** Safe, finite block-write problems shared by the terminal and admin error area. */
 export type BlockWriteProblem = {
-  kind: "place" | "busy" | "pending"
+  kind: "place" | "busy" | "pending" | "archived"
   block?: string
   startedAt?: string
 }
 export type BlockWriteTranslate = (
   key:
     | "write.place"
+    | "write.archived"
     | "write.busyToday"
     | "write.busyEarlier"
     | "write.pending"
@@ -39,6 +40,7 @@ export function blockWriteMessage(
   now = new Date()
 ): string {
   if (problem.kind === "place") return t("write.place")
+  if (problem.kind === "archived") return t("write.archived")
   if (problem.kind === "pending")
     return t("write.pending", { block: problem.block ?? "?" })
   const started = new Date(problem.startedAt!)
@@ -97,7 +99,7 @@ export function blockWriteProblem(data: unknown): BlockWriteProblem | null {
   if (!data || typeof data !== "object") return null
   const value = data as Record<string, unknown>
   if (value.code !== "BLOCK_WRITE_REFUSED") return null
-  if (value.kind === "place") return { kind: "place" }
+  if (value.kind === "place" || value.kind === "archived") return { kind: value.kind }
   if (
     value.kind === "pending" &&
     typeof value.block === "string" &&

@@ -2,7 +2,7 @@ import { pageCards } from "@/test-utils/menu-visibility"
 import { render, screen, within } from "@testing-library/react"
 import type { ComponentPropsWithRef } from "react"
 import { expect, test, vi } from "vitest"
-import { Footer } from "./footer"
+import { Footer } from "@/test-utils/public-chrome"
 
 vi.mock("next/link", () => ({
   default: ({ children, href, ...props }: ComponentPropsWithRef<"a">) => (

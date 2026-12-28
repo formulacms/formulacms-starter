@@ -1,4 +1,4 @@
-import { blockPaths, assertSiteBlockWritable } from "../../site/paths"
+import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable } from "../../site/paths"
 import { blockModelRevision, blockModelSourcePaths } from "./model-source-revision"
 import {
   withBlockWrite,
@@ -279,6 +279,7 @@ export async function updateReviewedBlockRenderer(
     root,
     { block: request.expectedType, source: "updateReviewedBlockRenderer" },
     async () => {
+      assertBlockNotArchived(request.expectedType, root)
       const prepared = prepare(request, root)
       if (!prepared) return stale
       if (!prepared.batch.ok)

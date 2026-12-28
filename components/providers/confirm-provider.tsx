@@ -61,6 +61,8 @@ type PromptOptions = {
   cancelText?: string;
   /** Allow submitting an empty value (e.g. to clear a link). Default false. */
   allowEmpty?: boolean;
+  /** As in ConfirmOptions, and also after a confirm. */
+  returnFocusTo?: HTMLElement;
   /** Multi-line input. Renders a textarea instead of an Input. */
   multiline?: boolean;
   /** Curated picker shown above the input. Click an entry to overwrite the
@@ -123,6 +125,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   function prompt(options: PromptOptions) {
     return new Promise<string | null>((resolve) => {
       resolverRef.current = (r) => resolve(r as string | null);
+      confirmedRef.current = false;
       setValue(options.defaultValue ?? "");
       setActivePresetId(null);
       setPending({
@@ -204,10 +207,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             // warn about a missing description (the title is sufficient).
             {...(opts.description ? {} : { "aria-describedby": undefined })}
             onCloseAutoFocus={(event) => {
-              const target =
-                pending.mode === "confirm"
-                  ? pending.options.returnFocusTo
-                  : undefined;
+              const target = pending.options.returnFocusTo;
               if (confirmedRef.current || !target?.isConnected) return;
               event.preventDefault();
               target.focus();

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import ts from "typescript"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { buildDesignSystemInventory, type InventoryDeclaration } from "@/lib/design-system/inventory"
+import { siteCss } from "@/lib/site/generated-outputs"
 
 /**
  * Turns the design's values (custom-property declarations) into the content of
@@ -77,13 +78,13 @@ function isLength(v: string): boolean {
     (v.match(/[a-z]+/g) ?? []).every((word) => LENGTH_WORDS.has(word))
 }
 
-/** Names that app/globals.css points a Tailwind colour at (`--color-X: var(--Y)` gives `--Y`),
+/** Names that the CSS of the site points a Tailwind colour at (`--color-X: var(--Y)` gives `--Y`),
  *  the class names of those colours (`X`, as in `text-X`), and every name it defines.
  *  Read by code, never from a hand list. */
 function readSiteNames(root: string): { colors: Set<string>; classes: Set<string>; defined: Set<string> } | null {
   let css: string
   try {
-    css = readFileSync(join(root, "app/globals.css"), "utf8")
+    css = siteCss(root)
   } catch {
     return null
   }
@@ -101,7 +102,7 @@ function readSiteNames(root: string): { colors: Set<string>; classes: Set<string
 export type SiteColour = {
   name: string
   value: string
-  /** A second name for the variable of an earlier one: known, not offered. */
+  /** Known, not offered: a second name for the variable of an earlier one, or a colour of the shadcn side bar, which is not for a block. */
   second?: true
 }
 
@@ -117,7 +118,12 @@ export function siteColours(css: string): SiteColour[] {
   const behind = (name: string, seen: string[] = []): string => {
     const values = named(name).filter(isPublic)
     const scoped = values.filter((d) => d.selectorPath.some((selector) => selector.includes("[data-public-ui]")))
-    const next = new Set((scoped.length ? scoped : values).map((d) => target(d.value)))
+    // A value of site/styles goes over all of formulacms, and its value for light holds in dark too.
+    const own = scoped.filter((d) => d.layerPath.includes("site-public"))
+    const isLight = (d: InventoryDeclaration) => d.selectorPath.some((selector) => selector.split(",").some((part) => !part.includes(".dark")))
+    const light = own.findLast(isLight)
+    const used = light ? [light, own.findLast((d) => !isLight(d)) ?? light] : scoped.length ? scoped : values
+    const next = new Set(used.map((d) => target(d.value)))
     const [only] = next
     return next.size === 1 && only && !seen.includes(only) ? behind(only, [...seen, name]) : name
   }
@@ -130,7 +136,7 @@ export function siteColours(css: string): SiteColour[] {
     const own = target(value) ?? name
     const order = all.findIndex((d) => d.name === own && !inTheme(d))
     colours.set(name, { name: name.slice("--color-".length), value: value.trim(), order: order < 0 ? all.length : order,
-      ...(first.get(variable) !== name ? { second: true as const } : {}) })
+      ...(first.get(variable) !== name || /^--color-sidebar\b/.test(name) ? { second: true as const } : {}) })
   }
   return [...colours.values()].sort((a, b) => a.order - b.order).map(({ name, value, second }) => ({ name, value, second }))
 }

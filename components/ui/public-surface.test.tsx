@@ -1,8 +1,10 @@
 import type { ReactNode } from "react"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import { toast } from "@/lib/toast"
 import { NextIntlClientProvider } from "next-intl"
 import { PublicSurface } from "./public-surface"
+import { PublicSurface as SiteSurface, Toaster } from "@/lib/site/parts.generated"
 import {
   Dialog,
   DialogContent,
@@ -134,12 +136,17 @@ function Locale({ children }: { children: ReactNode }) {
   )
 }
 
-describe("public overlay container seam", () => {
+// Release 0.5.8, unit A: the surface of the site is another file than the one of the
+// admin. Both keep the same promises, and a menu or dialog of formulacms opens inside each.
+describe.each([
+  ["formulacms", PublicSurface],
+  ["the site", SiteSurface],
+])("the public surface of %s", (_owner, Surface) => {
   test("forwards a design-system binding to its existing native host", () => {
     render(
-      <PublicSurface data-register="editorial" className="owner-class">
+      <Surface data-register="editorial" className="owner-class">
         Content
-      </PublicSurface>
+      </Surface>
     )
     const host = screen.getByText("Content")
     expect(host.tagName).toBe("DIV")
@@ -152,7 +159,7 @@ describe("public overlay container seam", () => {
     async (_name, overlay) => {
       render(
         <Locale>
-          <PublicSurface data-testid="public">{overlay()}</PublicSurface>
+          <Surface data-testid="public">{overlay()}</Surface>
         </Locale>
       )
       const content = await screen.findByTestId("overlay")
@@ -162,6 +169,37 @@ describe("public overlay container seam", () => {
       )
     }
   )
+  test("a nested themed public region owns its portal instead of escaping into its parent", async () => {
+    render(
+      <Surface data-testid="outer">
+        <Surface className="dark" data-testid="inner">
+          <Popover defaultOpen>
+            <PopoverTrigger>Open</PopoverTrigger>
+            <PopoverContent data-testid="overlay">Content</PopoverContent>
+          </Popover>
+        </Surface>
+      </Surface>
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId("overlay").closest("[data-public-ui]")).toBe(
+        screen.getByTestId("inner")
+      )
+    )
+  })
+})
+
+describe("public overlay container seam", () => {
+  test("a message on the public site takes the colours and corners of the site", async () => {
+    render(<Toaster theme="light" />)
+    act(() => void toast("Saved"))
+    const toaster = (await screen.findByText("Saved")).closest<HTMLElement>(
+      "[data-sonner-toaster]"
+    )
+    expect(toaster?.style.getPropertyValue("--normal-bg")).toBe("var(--popover)")
+    expect(toaster?.style.getPropertyValue("--border-radius")).toBe(
+      "var(--radius)"
+    )
+  })
   test.each(overlays)(
     "%s keeps the existing admin portal default",
     async (_name, overlay) => {
@@ -217,22 +255,5 @@ describe("public overlay container seam", () => {
       }
       cleanup()
     }
-  })
-  test("a nested themed public region owns its portal instead of escaping into its parent", async () => {
-    render(
-      <PublicSurface data-testid="outer">
-        <PublicSurface className="dark" data-testid="inner">
-          <Popover defaultOpen>
-            <PopoverTrigger>Open</PopoverTrigger>
-            <PopoverContent data-testid="overlay">Content</PopoverContent>
-          </Popover>
-        </PublicSurface>
-      </PublicSurface>
-    )
-    await waitFor(() =>
-      expect(screen.getByTestId("overlay").closest("[data-public-ui]")).toBe(
-        screen.getByTestId("inner")
-      )
-    )
   })
 })

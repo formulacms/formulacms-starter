@@ -32,12 +32,12 @@ vi.mock("next/cache", () => ({
     return run
   },
 }))
-vi.mock("@/components/public/site-header", () => ({
+vi.mock("@/lib/site/chrome.generated", () => ({
   SiteHeader: ({
-    cardsBySource,
+    menu: { cardsBySource },
     homeLinks,
   }: {
-    cardsBySource: Record<string, unknown>
+    menu: { cardsBySource: Record<string, unknown> }
     homeLinks: { url: string }[]
   }) => (
     <div data-testid="header-sources">
@@ -48,9 +48,11 @@ vi.mock("@/components/public/site-header", () => ({
       <span data-testid="header-cards">{JSON.stringify(cardsBySource)}</span>
     </div>
   ),
-}))
-vi.mock("@/components/public/footer", () => ({
-  Footer: ({ cardsBySource }: { cardsBySource: Record<string, unknown> }) => (
+  SiteFooter: ({
+    menu: { cardsBySource },
+  }: {
+    menu: { cardsBySource: Record<string, unknown> }
+  }) => (
     <div data-testid="footer-sources">
       {Object.keys(cardsBySource).join(",")}
     </div>

@@ -1,7 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 import { siteColours } from "@/lib/blocks/authoring/style-values"
 import { buildDesignSystemInventory } from "@/lib/design-system/inventory"
+import { siteCss } from "@/lib/site/generated-outputs"
 import { TYPOGRAPHY_ROLES } from "@/lib/blocks/visual-tweak/capabilities"
 import {
   typographyTokenName,
@@ -11,14 +10,12 @@ import {
 
 /** Fixed public CSS input for the existing dev-only simulator server component. */
 export async function readSimulatorTypography(): Promise<TypographyTokenValues> {
-  return simulatorTypographyFromSource(
-    await readFile(join(process.cwd(), "app/globals.css"), "utf8")
-  )
+  return simulatorTypographyFromSource(siteCss(process.cwd()))
 }
 
-/** The site's colours, from the same file. */
+/** The site's colours, with the ones of `site/styles`. */
 export async function readSiteColours() {
-  return siteColours(await readFile(join(process.cwd(), "app/globals.css"), "utf8"))
+  return siteColours(siteCss(process.cwd()))
 }
 
 /** Inventory owns declaration identity/context; this read path never writes. */
@@ -37,12 +34,16 @@ export function simulatorTypographyFromSource(
       "letter-spacing",
     ] as const) {
       const name = typographyTokenName(role, property)
-      const declarations = inventory.declarations.filter(
+      const named = inventory.declarations.filter(
         (entry) => entry.name === name
       )
-      if (
+      const inSite = (entry: (typeof named)[number]) => entry.layerPath[0] === "site-public"
+      // Tailwind makes the class from the last @theme, and the one of the site comes last.
+      const own = named.findLast((entry) => inSite(entry) && entry.atRuleContext.at(-1)?.name === "theme")
+      const declarations = named.filter((entry) => !inSite(entry))
+      if (own) roleValues[property] = own.value
+      else if (
         declarations.length === 1 &&
-        !declarations[0].ambiguous &&
         declarations[0].atRuleContext.length === 1 &&
         declarations[0].atRuleContext[0].name.toLowerCase() === "theme" &&
         declarations[0].atRuleContext[0].params.trim() === "inline" &&

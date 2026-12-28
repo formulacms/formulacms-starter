@@ -881,7 +881,7 @@ function AdminBlockPreviewZone({
           {
             className: cn(
               rendered.props.className as string | undefined,
-              target.profile !== "full" && !target.iconPlaceholder && "outline outline-1 outline-ring"
+              target.profile !== "full" && !target.iconPlaceholder && "outline outline-1 outline-(--editor-ring)"
             ),
             "data-preview-required": "",
           },
@@ -1064,10 +1064,11 @@ function AdminBlockPreviewZone({
           className={cn(
             "group relative isolate cursor-pointer transition-[box-shadow]",
             // The field a keyboard entry focuses shows the editing outline
-            // (the in-place editor's own outline-1 outline-ring).
-            "[&_[data-preview-keyboard-focus]]:outline [&_[data-preview-keyboard-focus]]:outline-1 [&_[data-preview-keyboard-focus]]:outline-ring",
+            // (the in-place editor's own outline-1). Both take the colours of
+            // the admin: the part under them has the colours of the site.
+            "[&_[data-preview-keyboard-focus]]:outline [&_[data-preview-keyboard-focus]]:outline-1 [&_[data-preview-keyboard-focus]]:outline-(--editor-ring)",
             inlineEditingEnabled && "cursor-text",
-            selected && !writingBody && "ring-2 ring-primary/70"
+            selected && !writingBody && "ring-2 ring-(--editor-primary)/70"
           )}
         >
           {pageHost && entries}
@@ -1248,7 +1249,7 @@ function AdminBlockPreviewZone({
             className={cn(
               "pointer-events-none absolute inset-0 z-20 opacity-0 transition-opacity",
               !writingBody &&
-                "ring-2 ring-primary/55 ring-inset group-hover:opacity-100 group-focus-visible:opacity-100",
+                "ring-2 ring-(--editor-primary)/55 ring-inset group-hover:opacity-100 group-focus-visible:opacity-100",
               selected && !writingBody && "opacity-100"
             )}
           />

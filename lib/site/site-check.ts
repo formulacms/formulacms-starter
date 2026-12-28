@@ -1,6 +1,5 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { firstCopyList, listHasPage, type FirstCopyList } from "./first-copy-list"
 import { isIgnoredByGit, uncommittedSiteFiles } from "./git-history"
 import { checkSiteImports, type SiteSourceFile } from "./import-allowlist"
 import { checkSiteLookFields } from "./look-field-check"
@@ -17,9 +16,7 @@ import {
  * imports nothing from `scripts/starter/**`, and nothing that Convex bundles
  * may import it.
  *
- * Refusals (the build stops): no record (only once the shipped first-copy list
- * has Page, see `listHasPage`), a record or manifest this release does not
- * understand, a missing required file, an import outside the list, a look
+ * Refusals (the build stops): no record, a record or manifest this release does not understand, a missing required file, an import outside the list, a look
  * field, a link that hides code from the check (see `opaqueLink`). Every script
  * under `site/` is read, also one in `site/.formulacms/`. Warnings (the build
  * goes on): uncommitted files, owner CSS outside `[data-public-ui]`, token
@@ -46,8 +43,6 @@ export type TokenNames = {
 
 export type SiteCheckOptions = {
   root?: string
-  /** The first-copy list; the shipped list by default. A test passes its own. */
-  list?: FirstCopyList
   tokens?: TokenNames
 }
 
@@ -55,8 +50,8 @@ export type SiteCheckResult = { refusals: string[]; warnings: string[] }
 
 export const NO_RECORD_MESSAGE =
   "site/.formulacms/first-copies.json is missing, so formulacms cannot tell what your site is made of. "
-  + "formulacms makes site/ the first time you run `pnpm dev`. Run `pnpm dev` once on your computer, commit site/, then build again. "
-  + "If this build runs from a clone, the clone does not have site/ yet: commit site/ on your computer and push it."
+  + "formulacms makes site/ the first time you run `pnpm dev`. Run `pnpm dev` once on your computer (or `pnpm site:first-copies`), commit all changes, then build again. "
+  + "If this build runs from a clone, the clone does not have site/ yet: commit all changes on your computer and push them."
 
 function lstat(path: string) {
   try {
@@ -348,6 +343,15 @@ function manifestProblem(root: string, path: string): string | undefined {
   return undefined
 }
 
+/** What the site does without an optional file that is no block, content type or part. No command takes such an item out of the record. */
+function withoutOptionalFile({ kind, name }: RecordItem): string {
+  if (kind === "text") return "After `pnpm blocks:sync` your site uses the words of formulacms for this language. There is nothing else to do."
+  if (kind === "styles" && name === "fonts") return "After `pnpm blocks:sync` your site uses the fonts of formulacms. There is nothing else to do."
+  if (kind === "styles" && name === "shadcn")
+    return "After `pnpm blocks:sync` your site builds without it, but a part that you added with the shadcn command loses the colours and animations that it had there. To keep or add such a part, put the file back, for example from Git."
+  return "After `pnpm blocks:sync` your site builds without it."
+}
+
 /** An item of a kind this release does not know is ignored: it has its own warning, and no other. */
 function optionalItemWarnings(root: string, record: FirstCopyRecord): string[] {
   const warnings: string[] = []
@@ -355,11 +359,16 @@ function optionalItemWarnings(root: string, record: FirstCopyRecord): string[] {
     if (item.required || item.state === "removing" || !isKnownKind(item.kind)) continue
     const gone = item.paths.filter((path) => !OPTIONAL_RECORD_FILES.includes(path) && lstat(join(root, path)) === null)
     if (gone.length === 0) continue
+    const start = `The ${item.kind} "${item.name}" is optional, but ${shown(gone)} ${gone.length === 1 ? "is" : "are"} gone.`
+    if (!["block", "content-type", "part"].includes(item.kind)) {
+      warnings.push(`${start} ${withoutOptionalFile(item)}`)
+      continue
+    }
     const how = item.kind === "block" || item.kind === "content-type"
       ? `use the admin delete for this ${item.kind === "block" ? "block" : "content type"}`
       : `run \`pnpm site:remove ${item.name}\``
     warnings.push(
-      `The ${item.kind} "${item.name}" is optional, but ${shown(gone)} ${gone.length === 1 ? "is" : "are"} gone. It stays removed. If you removed it on purpose, ${how}, so that the record says so.`
+      `${start} It stays removed. If you removed it on purpose, ${how}, so that the record says so.`
     )
   }
   return warnings
@@ -370,7 +379,6 @@ function optionalItemWarnings(root: string, record: FirstCopyRecord): string[] {
 /** One run of the site check. Reads only; never throws on a damaged `site/`. Every problem is collected. */
 export function checkSite(options: SiteCheckOptions = {}): SiteCheckResult {
   const root = options.root ?? process.cwd()
-  const list = options.list ?? firstCopyList
   const refusals: string[] = []
   const warnings: string[] = []
   const state = siteState(root)
@@ -380,8 +388,7 @@ export function checkSite(options: SiteCheckOptions = {}): SiteCheckResult {
     return { refusals, warnings }
   }
   if (state === "absent") {
-    // The no-record refusal is switched on by S1: only a release whose list has Page makes site/.
-    if (listHasPage(list)) refusals.push(NO_RECORD_MESSAGE)
+    refusals.push(NO_RECORD_MESSAGE)
     return { refusals, warnings }
   }
 
@@ -395,7 +402,7 @@ export function checkSite(options: SiteCheckOptions = {}): SiteCheckResult {
     warnings.push(...unknownKindWarnings(record))
     for (const missing of missingRequiredFiles(root, record)) refusals.push(missing.message)
     warnings.push(...optionalItemWarnings(root, record))
-  } else if (refusals.length === 0 && listHasPage(list)) {
+  } else if (refusals.length === 0) {
     refusals.push(NO_RECORD_MESSAGE)
   }
 

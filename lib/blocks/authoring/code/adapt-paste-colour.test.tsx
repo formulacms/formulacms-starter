@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import tailwind from "@tailwindcss/postcss"
@@ -6,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { beforeAll, describe, expect, it } from "vitest"
 import { bindBlockFields, RichText } from "@/components/block-kit"
 import { group, richText } from "@/convex/lib/blocks/primitives"
+import { stylesheetText } from "@/test-utils/stylesheets"
 import { adaptPaste } from "./adapt-paste"
 
 // jsdom applies no cascade layers. So this test finds the winning rule itself, by layer, weight and order,
@@ -13,11 +13,12 @@ import { adaptPaste } from "./adapt-paste"
 const postcss = createRequire(createRequire(resolve("package.json")).resolve("@tailwindcss/postcss"))("postcss")
 type Node = { type: string; name?: string; params?: string; parent?: Node }
 type Rule = { layer: number; selector: string; prop: string; value: string }
-const layers = readFileSync("app/globals.css", "utf8").split("\n")[0]!.replace(/^@layer |;$/g, "").split(", ")
+const css = stylesheetText("app/site.css")
+const layers = /^@layer ([^{;]+);$/m.exec(css)![1]!.split(", ")
 
-async function compile(css: string): Promise<Rule[]> {
+async function compile(own: string): Promise<Rule[]> {
   const { root } = await postcss([tailwind({ base: process.cwd(), optimize: { minify: false } })]).process(
-    `${readFileSync("app/globals.css", "utf8")}\n@source inline("text-gray-900 text-white bg-black bg-white text-sm text-lg");\n@layer site-blocks {\n${css}}`, { from: resolve("app/globals.css") })
+    `${css}\n@source inline("text-gray-900 text-white bg-black bg-white text-sm text-lg");\n@layer site-blocks {\n${own}}`, { from: resolve("app/globals.css") })
   const rules: Rule[] = []
   root.walkDecls(/^(?:color|font-size|line-height|background-color|border-.*color|--.+)$/, (decl: { prop: string; value: string; parent: Node & { selectors?: string[] } }) => {
     let layer = layers.length
@@ -136,7 +137,7 @@ describe("a long text has the colour of the pasted HTML around it", () => {
     const [dark, bright] = [light(letters), background].sort((a, b) => a - b)
     return (bright! + 0.05) / (dark! + 0.05)
   }
-  // The page itself: --background in app/globals.css.
+  // The page itself: --background in app/globals.css, which app/site.css loads.
   const page = { light: "oklch(100% 0 0)", dark: "oklch(14.5% 0 0)" }
   it.each([["a white card", "bg-white text-gray-900", "#fff"], ["a dark card", "bg-black text-white", "#000"], ["no card", "", undefined]] as const)(
     "a code sample keeps its letters and can be read on %s, in light and dark", (_name, around, card) => {

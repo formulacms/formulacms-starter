@@ -30,7 +30,7 @@ import {
   PLACEHOLDER_IMAGE_URL,
 } from "./primitives"
 import { createSampleBlock } from "./sample"
-import { blockProfile } from "@/test-utils/block-profile"
+import { blockProfile, formulacmsBlockTypes } from "@/test-utils/block-profile"
 import {
   blockFieldGaps,
   blockOutputShape,
@@ -233,7 +233,7 @@ describe("blockFieldGaps", () => {
     ).toHaveLength(2)
   })
 
-  test.each(REGISTERED_BLOCK_TYPES)(
+  test.each(formulacmsBlockTypes)(
     "%s curated Add block sample has no gaps (including registered Contact)",
     (type) => {
       expect(blockFieldGaps(blockDefs[type], createSampleBlock(type))).toEqual(

@@ -1,6 +1,10 @@
-import { existsSync, readFileSync } from "node:fs"
-import { describe, expect, test } from "vitest"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, onTestFinished, test } from "vitest"
+import { writeFixturePlace } from "../test-utils/fixture-place"
 import {
+  checkTokenContrast,
   extractProperties,
   evaluateTokenContrast,
 } from "./check-public-token-contrast"
@@ -174,5 +178,53 @@ describe("public token scope / contrast adapter", () => {
     expect(extractProperties(override, ".dark").get("--brand")).toBe(
       "oklch(0.9 0.1 260)"
     )
+  })
+})
+
+describe("the colours of a site owner", () => {
+  /** A project with these values in the style layer of the site. */
+  function project(place: "mother" | "child", values: string, globals = css) {
+    const root = mkdtempSync(join(tmpdir(), "token-contrast-"))
+    onTestFinished(() => rmSync(root, { recursive: true }))
+    writeFixturePlace(root, place)
+    for (const folder of ["app", "site/styles"]) mkdirSync(join(root, folder), { recursive: true })
+    writeFileSync(join(root, "app/globals.css"), globals)
+    writeFileSync(join(root, "app/site-styles.generated.css"), '@import "../site/styles/tokens.css" layer(site-public);\n')
+    writeFileSync(join(root, "site/styles/tokens.css"), `[data-public-ui] { ${values} }`)
+    return checkTokenContrast(root)
+  }
+  const pair = (results: ReturnType<typeof evaluateTokenContrast>, name: string) =>
+    results.find((result) => result.theme === "light" && result.name === name)
+
+  test("lays a see-through colour over its ground", () => {
+    const { good, weak } = project("child", "--background: #ffffff; --card: transparent; --foreground: rgba(0, 0, 0, 0.5); --muted: rgb(0 0 0 / 50%);")
+    // Half black over white is #808080: 3.95 on white, and on a ground of half black it is 1.90.
+    expect(pair(weak, "text-on-surface on bg-surface")?.ratio).toBeCloseTo(3.95, 1)
+    // A transparent card shows the page.
+    expect(pair(weak, "text-on-surface on bg-surface-3")?.ratio).toBe(pair(weak, "text-on-surface on bg-surface")?.ratio)
+    expect(pair(weak, "text-on-surface on bg-surface-2")?.ratio).toBeLessThan(3)
+    expect(pair(good, "text-on-surface-muted on bg-surface")?.ratio).toBeGreaterThan(4.5)
+  })
+
+  test("a see-through page background counts once: the page itself is the ground", () => {
+    const { weak } = project("child", "--background: rgba(0, 0, 0, 0.5); --foreground: #ffffff; --muted-foreground: #ffffff;")
+    for (const name of ["text-on-surface on bg-surface", "placeholder on input fill on background"])
+      expect(weak.find((result) => result.theme === "light" && result.name === name)?.ratio, name).toBeCloseTo(3.98, 2)
+  })
+
+  test("a weak pair and a colour that cannot be read are listed, and only this repository stops on them", () => {
+    const values = "--foreground: #dddddd; --brand: color-mix(in oklab, red, blue);"
+    const site = project("child", values)
+    expect(pair(site.weak, "text-on-surface on bg-surface")).toMatchObject({ min: 4.5, ratio: expect.any(Number) })
+    expect(pair(site.weak, "text-brand link on bg-surface")?.unread).toBe("cannot read --brand: color-mix(in oklab, red, blue)")
+    expect(site.stops).toEqual([])
+    const source = project("mother", values)
+    expect(source.stops).toEqual(source.weak)
+    expect(source.weak).toEqual(site.weak)
+  })
+
+  test("a weak admin colour of formulacms still stops in a site, whatever the public colours are", () => {
+    const { stops } = project("child", "--muted-foreground: #000000;", css.replace("--muted-foreground: oklch(0.545 0 0)", "--muted-foreground: oklch(0.9 0 0)"))
+    expect(stops.map(({ name }) => name)).toContain("text-on-surface-muted on bg-surface")
   })
 })

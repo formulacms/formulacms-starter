@@ -1,0 +1,5 @@
+@custom-variant dark (&:is(.dark *));
+
+/* `npx shadcn@latest add <name>` writes the colours and animations of a new part here: change them in this file.
+ * The colours of your site stay in site/styles/tokens.css. Only inside a part of a page with the class `dark`,
+ * a `.dark` value of this file wins from the one in site/styles. */

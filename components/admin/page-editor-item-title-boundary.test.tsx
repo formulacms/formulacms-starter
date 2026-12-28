@@ -319,10 +319,7 @@ async function setupBoundary(fieldPath: "items.0.title" | "primary.heading", loc
   const child = iframe.contentWindow as LiveFrameWindow
   const sessionId = new URL(iframe.src).searchParams.get("session")!
   const identity = { sessionId, pageId: pageId as string, locale }
-  const shell = {
-    header: { logoUrl: null, locale, defaultLocale: "en", enabledLocales: ["en", "fr"], languageVersion: 3, mainMenuItems: [] },
-    footer: { logoUrl: null, locale, defaultLocale: "en", cardsBySource: {}, footerMenu: null, chrome: null },
-  }
+  const shell = { header: null, footer: null }
   const posted: unknown[] = []
   vi.spyOn(window.parent, "postMessage").mockImplementation(value => { posted.push(value) })
   const runtime = render(<LivePreviewFrameRuntime identity={identity} page={{ pageType: "page" } as never}

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { act, renderHook } from "@testing-library/react"
-import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
+import { formulacmsBlockTypes } from "@/test-utils/block-profile"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { ConvexError } from "convex/values"
 import { NextIntlClientProvider } from "next-intl"
@@ -120,7 +120,7 @@ it.each([
     const edited = {
       ...draft,
       title: blankFrench ? "" : "Changed title",
-      blocks: kind === "validator" ? INSTALLED_BLOCK_TYPES.map((type) => {
+      blocks: kind === "validator" ? formulacmsBlockTypes.map((type) => {
         const block = createSampleBlock(type)
         // Stored repeated items already have stable identities (strictBlockProfile).
         if ("items" in block)

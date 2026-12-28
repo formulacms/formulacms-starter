@@ -6,7 +6,9 @@ import ts from "typescript"
 import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "@/components/block-kit"
 import { blockLinkAttrs } from "@/components/blocks/render-helpers"
 import { BlockList } from "@/components/blocks/block-list"
-import { PublicSurface } from "@/components/ui/public-surface"
+import { PublicSurface } from "@/lib/site/parts.generated"
+import { SiteFonts } from "../site-fonts"
+import { SiteLook } from "../site-look"
 import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
@@ -27,7 +29,7 @@ async function previewUtilities(sourcePath: string, nonce: string) {
   const source = relative(app, sourcePath).split(sep).join("/")
   const css = `
     @import "tailwindcss/utilities.css" layer(utilities) source(none);
-    @reference "./globals.css";
+    @reference "./site.css";
     @source "./${source}";
   `
   // A virtual input per paste keeps PostCSS incremental scans separate. No CSS file is written.
@@ -75,12 +77,15 @@ export async function renderPreview(nonce: string) {
       view(React, Text, RichText, KitImage, KitIcon, fields, ctx, blockLinkAttrs, sample, sample.primary),
   }
   return (
-    <PublicSurface data-public-simulator="" className="bg-background">
-      <style>{utilities}</style>
-      <style>{`html { scrollbar-gutter: auto; }
+    <SiteFonts>
+      <PublicSurface data-public-simulator="" className="min-h-screen bg-background">
+        <SiteLook />
+        <style>{utilities}</style>
+        <style>{`html { scrollbar-gutter: auto; }
 @layer site-blocks {\n${styleSource}\n}`}</style>
-      <BlockList blocks={blocks} ctx={{ locale: "en", defaultLocale: "en", pagePaths: {}, previewLinklessButtons: true }}
-        registry={registry} outline={outline} />
-    </PublicSurface>
+        <BlockList blocks={blocks} ctx={{ locale: "en", defaultLocale: "en", pagePaths: {}, previewLinklessButtons: true }}
+          registry={registry} outline={outline} />
+      </PublicSurface>
+    </SiteFonts>
   )
 }

@@ -22,8 +22,7 @@ import {
   type MenuCardsBySource,
 } from "@/convex/lib/menu"
 import * as visibility from "@/lib/admin/menu/public-visibility"
-import { SiteHeader } from "./site-header"
-import { Footer } from "./footer"
+import { Footer, SiteHeader } from "@/test-utils/public-chrome"
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
 vi.mock("next/link", () => ({
@@ -33,10 +32,10 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }))
-vi.mock("@/components/public/header-auth-controls", () => ({
+vi.mock("@/lib/site/templates/header/account-buttons", () => ({
   HeaderAuthControls: () => null,
 }))
-vi.mock("@/components/public/navigation/locale-switcher", () => ({ LocaleSwitcher: () => null }))
+vi.mock("@/lib/site/templates/header/language-switcher", () => ({ LocaleSwitcher: () => null }))
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -143,9 +142,11 @@ function mount(
   render(<SiteHeader logoUrl={null} mainMenuItems={items} locale="en" defaultLocale="en" enabledLocales={["en"]} languageVersion={1} cardsBySource={cardsBySource} />)
   if (surface === "mobile")
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }))
-  const nav = screen.getByRole("navigation", {
+  const nav = screen.queryByRole("navigation", {
     name: surface === "main" ? "Main navigation" : "Site navigation",
   })
+  // A header with no entry to show has no main navigation.
+  if (!nav) return null
   const panel = within(nav).queryByRole("button", { name: "Panel" })
   if (panel) {
     panel.focus()
@@ -458,6 +459,6 @@ test("public client files never value-import the server visibility policy or URL
       }
     }
   }
-  visit(resolve(process.cwd(), "components/public"))
+  for (const folder of ["components/public", "lib/site/templates"]) visit(resolve(process.cwd(), folder))
   expect(violations).toEqual([])
 })

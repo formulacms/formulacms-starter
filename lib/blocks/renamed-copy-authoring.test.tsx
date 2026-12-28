@@ -26,6 +26,7 @@ import { createSampleBlock } from "@/lib/blocks/sample"
 import { scaffoldBlock } from "@/lib/blocks/authoring/scaffold"
 import { verifyFieldCoverage } from "@/lib/blocks/authoring/verify-coverage"
 import { validateRendererBindings } from "@/lib/blocks/authoring/renderer-binding-rule"
+import { libraryRoot } from "@/test-utils/fixture-place"
 import { blockProfile } from "@/test-utils/block-profile"
 import { FIXTURE_OFFER_TYPE } from "@/test-utils/fixture-blocks"
 import {
@@ -57,8 +58,9 @@ vi.mock("@/lib/site/list-source", async (importOriginal) => {
   return { ...actual, readListFile: (...args: Parameters<typeof actual.readListFile>) => {
     const entries = actual.readListFile(...args) as { type: string }[]
     if (args[2] !== "blocks") return entries
-    return [...entries, { ...entries[0]!, type: "fixture-offer", origin: "user" }, ...Object.entries(RENAMED_COPY_SOURCES).map(([type, source]) => ({
-      ...(entries.find((entry) => entry.type === source) ?? entries[0]!), type, origin: "user",
+    const row = { label: "Offer", description: "An offer", icon: "Layout", group: "misc", admission: { exempt: [] } }
+    return [...entries, { ...row, type: "fixture-offer", origin: "user" }, ...Object.entries(RENAMED_COPY_SOURCES).map(([type, source]) => ({
+      ...(entries.find((entry) => entry.type === source) ?? row), type, origin: "user",
     }))]
   } }
 })
@@ -147,7 +149,7 @@ describe("an owner's renamed copy of a shipped block", () => {
     test(`despec: the regenerated ${type} builds its EN and FR samples`, blockProfile([RENAMED_COPY_SOURCES[type]]), () => {
       const copy = copies[type]
       const french = copy.localizedSample!.fr!
-      const regenerated = evaluate(scaffoldBlock(blockTypeToSpec(type as blocks.BlockType)).descriptorSource, {
+      const regenerated = evaluate(scaffoldBlock(blockTypeToSpec(type as blocks.BlockType), { root: libraryRoot() }).descriptorSource, {
         "convex/values": { v },
         "./primitives": primitives,
         "./fields": fields,
@@ -178,7 +180,7 @@ describe("an owner's renamed copy of a shipped block", () => {
     const generated = scaffoldBlock({
       ...blockTypeToSpec(FIXTURE_OFFER_TYPE as unknown as blocks.BlockType),
       coverage: [{ path: "primary.link", status: "structural", reason: "The label opens it." }],
-    })
+    }, { root: libraryRoot() })
     const { fixtureOfferDef } = evaluate(generated.descriptorSource, {
       "convex/values": { v },
       "./primitives": primitives,
@@ -197,7 +199,7 @@ describe("an owner's renamed copy of a shipped block", () => {
       fieldLabels: copy.fieldLabels,
       coverage: copy.coverage,
     })
-    const generated = scaffoldBlock(spec)
+    const generated = scaffoldBlock(spec, { root: libraryRoot() })
     const { heroCopyDef } = evaluate(generated.descriptorSource, {
       "convex/values": { v },
       "./primitives": primitives,

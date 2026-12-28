@@ -62,7 +62,7 @@ vi.mock("convex/react", async () =>
   )
 )
 
-vi.mock("@/components/ui/dropdown-menu", () => ({
+vi.mock("@/lib/site/templates/ui/dropdown-menu", () => ({
   DropdownMenu: ({
     children,
     onOpenChange,
@@ -98,7 +98,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
   ),
 }))
 
-import { LocaleSwitcher } from "./locale-switcher"
+import { LocaleSwitcher } from "@/lib/site/templates/header/language-switcher"
 import { PresentationLocaleProvider } from "@/components/public/presentation-locale"
 
 function switcher(
@@ -500,10 +500,10 @@ test("frame draft-only path never queries its admin route as a public Page", () 
 // suspends useSearchParams() there, so the menu itself is never in it.
 describe("B223: the server HTML of the switcher", () => {
   const homeLinks = [
-    { locale: "en", url: "/" },
-    { locale: "fr", url: "/fr" },
-    { locale: "de", url: "/de" },
-    { locale: "it", url: "/it" },
+    { locale: "en", url: "/", indexable: true },
+    { locale: "fr", url: "/fr", indexable: true },
+    { locale: "de", url: "/de", indexable: true },
+    { locale: "it", url: "/it", indexable: true },
   ]
 
   function serverDocument(enabledLocales: string[]) {

@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "app/globals.css",
+    "css": "site/shadcn.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""
@@ -13,11 +13,11 @@
   "iconLibrary": "lucide",
   "rtl": false,
   "aliases": {
-    "components": "@/components",
+    "components": "@/site/parts",
     "utils": "@/lib/utils",
-    "ui": "@/components/ui",
+    "ui": "@/site/parts/ui",
     "lib": "@/lib",
-    "hooks": "@/hooks"
+    "hooks": "@/site/parts/hooks"
   },
   "menuColor": "default",
   "menuAccent": "subtle",

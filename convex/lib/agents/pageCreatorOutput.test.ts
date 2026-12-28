@@ -6,12 +6,13 @@ import { contentTypeDefs } from "../contentTypes"
 import type { ContentTypeDescriptor } from "../contentTypes/types"
 import { assemblePageCreatorBlock, writableRequiredGaps, buildPageCreatorFieldInstructions, buildPageOutlineGenerationInput } from "./contentWriterContract"
 import { AGENTS } from "./registry"
+import { formulacmsBlockTypes } from "../../../test-utils/block-profile"
 import { assistantInstructionsForProfile, ASSISTANT_PROFILES, JOB_ASSISTANT, SHOWN_ASSISTANT_IDS, TASK_PROFILE_REQUIREMENTS } from "../../../lib/ai/task-profiles"
 
 const tag = (path: string, value: string) => `[${path}]${value}[/${path}]`
 
 describe("Page creator definition output", () => {
-  test.each(INSTALLED_BLOCK_TYPES)("%s prompts and parses exactly its writable definition paths", (type) => {
+  test.each(formulacmsBlockTypes)("%s prompts and parses exactly its writable definition paths", (type) => {
     const output = blockOutputShape(installedBlockDefs[type])
     const shape = output.filter((field) => field.writable)
     const prompt = buildPageCreatorFieldInstructions(type)

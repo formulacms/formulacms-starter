@@ -4,6 +4,8 @@
 
 ## What `pnpm dev` sets up
 
+When the folder `site/` is not there yet, `pnpm dev` makes it, with the look, the words and the blocks of your site. Commit all changes: some generated files outside `site/` change with it. See [The site folder](site-folder.md).
+
 Each time `pnpm dev` starts, after Convex is ready and before Next.js starts, it checks three things:
 
 - `.env.local` must hold `CONTACT_IP_PROOF_SECRET` and `REVALIDATE_SECRET`. A missing or placeholder secret gets the value Convex already has, or a new random value. If the value in Convex holds characters that cannot be written safely to `.env.local`, it prints a line asking you to add it by hand. A real value is never changed, and `.env.local.example` is never copied over your file.
