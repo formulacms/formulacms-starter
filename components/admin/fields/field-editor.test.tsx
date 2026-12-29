@@ -6,7 +6,7 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
 })
 import { useState } from "react"
 import { blockProfile } from "@/test-utils/block-profile"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { screen, fireEvent, act, cleanup, waitFor } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
@@ -32,7 +32,7 @@ import { toast } from "@/lib/toast"
 import { FieldsEditor, ListItemsEditor } from "./field-editor"
 import type { Editor } from "@tiptap/core"
 import { closeHistory } from "@tiptap/pm/history"
-import { installedBlockDefs } from "@/convex/lib/blocks"
+import { blockDefs, installedBlockDefs } from "@/convex/lib/blocks"
 
 const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
@@ -734,7 +734,7 @@ describe("Required mark on block fields", () => {
     ["en", "required", { eyebrow: "Eyebrow", description: "Description", image: "Image" }],
     ["fr", "obligatoire", { eyebrow: "Surtitre", description: "Description", image: "Image" }],
   ] as const)(
-    "2026-12-06: %s marks every Hero editorial field as required",
+    "%s marks the Hero fields that Publish asks for, not the optional Eyebrow and its link label",
     blockProfile(["hero"]),
     (locale, spoken, names) => {
       const def = installedBlockDefs.hero
@@ -753,13 +753,12 @@ describe("Required mark on block fields", () => {
         { locale }
       )
       const shown = marks(container)
-      expect(shown[names.eyebrow]).toBe(spoken)
+      expect(shown[names.eyebrow]).toBeNull()
       expect(shown[names.description]).toBe(spoken)
       expect(shown[names.image]).toBe(spoken)
       expect(
         Object.entries(shown).filter(([, mark]) => mark).map(([name]) => name)
-      ).toEqual([names.eyebrow,
-        locale === "en" ? "Eyebrow Link Label" : "Libellé du lien de surtitre",
+      ).toEqual([
         locale === "en" ? "Eyebrow Link" : "Lien du surtitre",
         names.description, names.image])
     }
@@ -788,7 +787,7 @@ describe("Required mark on block fields", () => {
     ).toEqual(["Items", "Body"])
   })
 
-  it("2026-12-06: controls expose required content independently of storage optionality", blockProfile(["hero"]), async () => {
+  it("a control says that it is required only when Publish asks for its field", blockProfile(["hero"]), async () => {
     const def = installedBlockDefs.hero
     render(
       <ConfirmProvider>
@@ -804,7 +803,28 @@ describe("Required mark on block fields", () => {
     )
     // Description is rich text: the TipTap editable carries the attribute.
     expect(await screen.findByRole("textbox", { name: "Description" })).toHaveAttribute("aria-required", "true")
-    expect(screen.getByRole("textbox", { name: "Eyebrow" })).toHaveAttribute("aria-required", "true")
+    expect(screen.getByRole("textbox", { name: "Eyebrow" })).not.toHaveAttribute("aria-required", "true")
+  })
+
+  // Only the fields that Publish asks for have the star.
+  it("an optional field of a Hero has no star, shipped or added by the owner", blockProfile(["hero"]), () => {
+    const shipped = blockDefs.hero
+    const fields = { ...shipped.primary.config.fields as Record<string, Primitive>, subtitle: text().optional() }
+    onTestFinished(() => { Object.assign(blockDefs, { hero: shipped }) })
+    Object.assign(blockDefs, { hero: { ...shipped, primary: group(fields) } })
+    const { container } = render(
+      <ConfirmProvider>
+        <FieldsEditor
+          fields={fields}
+          value={shipped.preview.primary}
+          onChange={vi.fn()}
+          basePath="primary"
+          locale="en"
+          blockType="hero"
+        />
+      </ConfirmProvider>
+    )
+    expect(marks(container)).toMatchObject({ Description: "required", Eyebrow: null, "Eyebrow Link Label": null, Subtitle: null })
   })
 
   it("en: a list row's required text inputs say they are required", blockProfile(["contact-form"]), () => {

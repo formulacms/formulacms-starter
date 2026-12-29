@@ -114,7 +114,8 @@ export async function runDeletionGate(type: string, root = process.cwd()): Promi
 
 export async function runBlockGate(
   type: string,
-  root = process.cwd()
+  root = process.cwd(),
+  emptySamples: string[] = []
 ): Promise<void> {
   await runTypecheckGate(type, root)
   try {
@@ -126,6 +127,7 @@ export async function runBlockGate(
         pathToFileURL(require.resolve("tsx")).href,
         join(root, "scripts/verify-block.ts"),
         type,
+        ...emptySamples.map((path) => `--empty-sample=${path}`),
       ],
       {
         cwd: root,

@@ -3,6 +3,7 @@ import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import {
   blockFieldGaps,
   fieldPath,
+  isWarningGap,
   type BlockFieldGap,
 } from "@/convex/lib/blocks/requiredFields"
 import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
@@ -73,6 +74,7 @@ const CHECKLIST_MESSAGE_KEYS = {
   missing_address: "missingAddress",
   placeholder_image: "placeholderImage",
   placeholder_icon: "placeholderIcon",
+  optional_empty: "optionalEmpty",
 } as const satisfies Record<KnownChecklistCode, ChecklistMessageKey>
 
 /** The missing text is a page name; other types miss a title. */
@@ -171,6 +173,11 @@ export function translateChecklistItem(
     return t(key, {
       label: resolved ?? (labels.field?.(params?.fieldName ?? item.field ?? "") ?? params?.fieldName ?? item.field ?? t("field")),
     })
+  }
+  if (item.code === "optional_empty") {
+    // The resolved label is "Block › Field"; the sentence names the two apart.
+    const field = labels.block?.(item)?.slice(`${blockType} › `.length)
+    return t(key, { block: blockType, field: field ?? params?.fieldName ?? t("field") })
   }
   if (item.code === "missing_required_block_field") {
     const resolved = labels.block && params?.blockType ? labels.block(item) : undefined
@@ -283,7 +290,8 @@ function blockGapFieldName(locale: string, block: Pick<BlockStructure, "type">, 
  * severity, params, field and locales), so item keys, wording and warning
  * acknowledgement match: a grey placeholder image is the warning
  * `placeholder_image` (owner 2026-11-30) and an empty icon that shows a
- * placeholder the warning `placeholder_icon`; every other gap is the blocker
+ * placeholder the warning `placeholder_icon`, an empty optional field the
+ * warning `optional_empty`; every other gap is the blocker
  * `missing_required_block_field`. Its codes are known, so the shown text
  * always comes from the dictionary (translateChecklistItem); the server's
  * English fallback `message` is left empty.
@@ -296,7 +304,7 @@ export function blockGapChecklistItem(
   const { id: blockId, type: blockType } = block
   const fieldName = blockGapFieldName(locale, block, gap.path)
   const field = fieldPath(locale, block, gap.path)
-  if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") {
+  if (isWarningGap(gap.code)) {
     return {
       code: gap.code,
       severity: "warning",
@@ -326,7 +334,7 @@ export function blockChecklistItems(
 ): PrePublishChecklistItem[] {
   const definition = readBlockDefinition(block.type)
   if (!definition) return []
-  return blockFieldGaps(definition, block as BlockStructure).map((gap) =>
+  return blockFieldGaps(definition, block as BlockStructure, { warnOptional: true }).map((gap) =>
     blockGapChecklistItem(gap, block, locale)
   )
 }
@@ -345,7 +353,7 @@ export function blockGapPath(
   const owner = owners.length === 1 && owners[0].enabled ? owners[0] : undefined
   const definition = owner && readBlockDefinition(owner.type)
   if (!definition) return
-  const found = blockFieldGaps(definition, owner).find((gap) =>
+  const found = blockFieldGaps(definition, owner, { warnOptional: true }).find((gap) =>
     checklistItemKey(blockGapChecklistItem(gap, owner, locale)) === checklistItemKey(item)
   )
   return found?.emptyPaths?.[0] ?? found?.path
@@ -370,7 +378,7 @@ function checklistBlockFieldKind(item: PrePublishChecklistItem, locale: string):
 /** Whether `blockChecklistItems` owns (and so can recompute) a server item of `locale`. */
 function isBlockGapItem(item: PrePublishChecklistItem, locale: string): boolean {
   if (!item.locales?.includes(locale) || !item.field?.startsWith(`content.${locale}.blocks.`)) return false
-  if (item.code === "missing_required_block_field" || item.code === "placeholder_icon") return true
+  if (item.code === "missing_required_block_field" || item.code === "placeholder_icon" || item.code === "optional_empty") return true
   // A grey box inside rich text shares the code but is not a block gap: the
   // server keeps reporting it until Save.
   return item.code === "placeholder_image" && checklistBlockFieldKind(item, locale) === "image"

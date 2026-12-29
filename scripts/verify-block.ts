@@ -110,6 +110,8 @@ const types = contracted
 let failed = false
 for (const type of types as (typeof INSTALLED_BLOCK_TYPES)[number][]) {
   const result = await verifyBlock(type, { candidateDir, skipFidelity })
+  // An update names what the stored sample left empty before. A new block has no such list.
+  result.failures = result.failures.filter((line) => !process.argv.includes(line.replace(/^sample: (\S+) needs content$/, "--empty-sample=$1")))
   const accessibility = await verifyBlockAccessibility(type)
   result.failures.push(...accessibility.failures)
   result.warnings.push(...accessibility.warnings)

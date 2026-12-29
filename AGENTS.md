@@ -106,6 +106,13 @@ change `components/` or `app/globals.css` for the look of the site. Files in
 To make a block, follow "Authoring Blocks" in `README.md`. The files and the
 names of a block are in `docs/starter/content-model-authoring.md`.
 
+When the owner wants another name for a field, change only its label in
+`fieldLabels` in `site/blocks/<type>/descriptor.ts`, in English and French. The
+key is the full path, such as `"primary.subtitle"`. Keep the name of the field in
+the code. Never replace the field, never split a refused change into a removal
+and an addition, and never add a line to `site/removed-fields.json` for another
+name: each of these takes the owner's words off every page.
+
 ## Generated files
 
 There are two kinds of generated file. Each kind has its own owner and its own

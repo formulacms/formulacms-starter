@@ -80,11 +80,20 @@ describe("private push records and backup retention", () => {
       await utimes(path, i, i)
       backups.push(path)
     }
+    for (const path of backups) await store.append(record(path))
     await writeFile(join(store.backupsPath, "notes.txt"), "fixture")
     await store.retainBackups(10)
     expect((await readdir(store.backupsPath)).filter((p) => p.endsWith(".zip"))).toHaveLength(10)
     await store.retainBackups(1, [backups[2]])
     expect(await readdir(store.backupsPath)).toEqual(expect.arrayContaining(["fixture-12.zip", "fixture-3.zip", "notes.txt"]))
+    expect(await readdir(store.backupsPath)).toHaveLength(3)
+  })
+
+  test("deletes no backup while the list of versions cannot be read", async () => {
+    const store = await createStore()
+    await writeFile(store.recordsPath, "{")
+    for (let i = 0; i < 3; i++) await writeFile(store.newBackupPath(), "fixture")
+    await store.retainBackups(1)
     expect(await readdir(store.backupsPath)).toHaveLength(3)
   })
 

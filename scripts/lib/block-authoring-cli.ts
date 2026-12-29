@@ -974,18 +974,23 @@ async function modelCommand(
   let changes:
     import("../../lib/blocks/authoring/spec-diff").SpecFieldChange[] | undefined
   if (options.command !== "delete") {
+    const { FieldChangeRefusedError } = await appModule<
+      typeof import("../../lib/site/removed-fields")
+    >(root, loader, "lib/site/removed-fields.ts")
     try {
       const { parseBlockSpecJson } = await appModule<
         typeof import("../../lib/blocks/authoring/persist")
       >(root, loader, "lib/blocks/authoring/persist.ts")
+      const { readStoredBlockSpec } = await appModule<typeof import("../../lib/blocks/authoring/service")>(root, loader, "lib/blocks/authoring/service.ts")
       const { diffBlockSpecs } = await appModule<
         typeof import("../../lib/blocks/authoring/spec-diff")
       >(root, loader, "lib/blocks/authoring/spec-diff.ts")
-      const spec = parseBlockSpecJson(specJson!, { stored: current.spec })
+      const spec = parseBlockSpecJson(specJson!, { stored: await readStoredBlockSpec(type, root) })
       if (spec.type !== type || !current.spec) refuse("spec")
       normalizedSpecJson = JSON.stringify(spec, null, 2)
       changes = diffBlockSpecs(current.spec, spec)
-    } catch {
+    } catch (error) {
+      if (error instanceof FieldChangeRefusedError) throw new BlockAuthoringCliRefusal("spec", error.message)
       return refuse("spec")
     }
     if (options.command === "review-model")
@@ -1015,8 +1020,7 @@ async function modelCommand(
         ? await service.updateBlockModel(
             { ...reviewed, specJson: normalizedSpecJson! },
             {
-              runModelGate: (target, selectedRoot) =>
-                gate.runBlockGate(target, selectedRoot),
+              runModelGate: gate.runBlockGate,
             },
             root
           )

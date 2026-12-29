@@ -2,7 +2,7 @@ import { currentBlocks } from "./current"
 import { ConvexError } from "convex/values"
 import { readBlockDefinition } from "./index"
 import type { BlockStructure } from "./identity"
-import { blockFieldGaps, fieldPath } from "./requiredFields"
+import { blockFieldGaps, fieldPath, isWarningGap } from "./requiredFields"
 
 /** Publish admission; incomplete drafts remain saveable under the 2026-11-28 rule. */
 export function assertRequiredBlockContent(locale: string, content: Record<string, unknown>, code: "PAGE_PUBLISH_BLOCKED" = "PAGE_PUBLISH_BLOCKED"): void {
@@ -10,7 +10,7 @@ export function assertRequiredBlockContent(locale: string, content: Record<strin
   const blockers = blocks.flatMap((block) => {
     const def = readBlockDefinition(block.type)
     if (!def) throw new ConvexError("UNKNOWN_BLOCK_TYPE")
-    return blockFieldGaps(def, block).filter((gap) => gap.code !== "placeholder_image" && gap.code !== "placeholder_icon")
+    return blockFieldGaps(def, block).filter((gap) => !isWarningGap(gap.code))
       .map((gap) => ({
         code: "missing_required_block_field",
         params: {

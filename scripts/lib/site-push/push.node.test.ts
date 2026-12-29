@@ -50,7 +50,7 @@ const runner: CommandRunner = async (command, args, options) => {
   return { code: 0, stdout: command === "vercel" ? "https://fixture.vercel.app\n" : "" }
 }
 const storeFor = () => PushStore.create({ root, home, backend, vercelProjectId: "prj_fixture" })
-const push = (env: Partial<NodeJS.ProcessEnv> = {}) => pushSite({ root, home, env: { NODE_ENV: "test", ...env }, runner, readZip, print: (line) => lines.push(line) })
+const push = (env: Partial<NodeJS.ProcessEnv> = {}, run = runner) => pushSite({ root, home, env: { NODE_ENV: "test", ...env }, runner: run, readZip, print: (line) => lines.push(line) })
 const seed = async (kind: PushRecord["kind"] = "push", steps: PushRecord["steps"] = { backend: "passed", pages: "passed" }) => {
   const store = await storeFor()
   return store.append({
@@ -220,7 +220,7 @@ describe("site:prod", () => {
     await seed()
     fail = "deploy --prebuilt"
     const failure = await push().then(() => "", (error: unknown) => failureLine("Push", error))
-    expect(failure).toMatch(new RegExp(`^The backend of your site is updated, but the step that puts its pages online failed\\. Page deployment failed \\(exit 1\\)\\. Correct the problem, then run pnpm site:prod again\\. Or go back to the code of the version of .+ \\(number 1\\): run git checkout ${previousSha}, then pnpm site:prod\\.$`))
+    expect(failure).toMatch(new RegExp(`^The backend of your site is updated\\. It is not known which version of the pages is online\\. Page deployment failed \\(exit 1\\)\\. Correct the problem, then run pnpm site:prod again\\. Or go back to the code of the version of .+ \\(number 1\\): run pnpm site:rollback 1\\.$`))
     const latest = (await (await storeFor()).readRecords()).at(-1)
     expect(latest?.steps).toMatchObject({ backend: "passed", pages: "failed" })
     expect(`${lines.join("\n")} ${failure}`).not.toMatch(/restore/i)
@@ -250,12 +250,48 @@ describe("site:prod", () => {
     expect((await push()).steps.backend).toBe("passed")
   })
 
-  test("a refused push keeps the older backup, also when only one is kept", async () => {
+  const backupPaths = async () => {
+    const { backupsPath } = await storeFor()
+    return (await readdir(backupsPath)).map((name) => join(backupsPath, name))
+  }
+
+  test.each(["a block that the code does not have", "deploy:backend"])("three pushes refused by %s leave the last good backup and at most one more", async (step) => {
     await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":1}')
-    const earlier = await push()
-    tables = backupOf(livePage("home", "en", "Home", ["hero"]))
-    await expect(push()).rejects.toThrow("Your site was not put online.")
-    expect(await readFile(earlier.backupPath, "utf8")).toBe("fixture backup")
+    const good = await push()
+    if (step === "deploy:backend") fail = step
+    else tables = backupOf(livePage("home", "en", "Home", ["hero"]))
+    for (let run = 0; run < 3; run++) await expect(push()).rejects.toThrow()
+    expect(await backupPaths()).toContain(good.backupPath)
+    expect(await backupPaths()).toHaveLength(2)
+  })
+
+  test("the list of versions is missing: refused pushes never delete a backup that it does not name", async () => {
+    await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":1}')
+    const store = await storeFor()
+    const old = [1, 2, 3].map(() => store.newBackupPath())
+    for (const path of old) await writeFile(path, "old backup")
+    fail = "deploy:backend"
+    for (let run = 0; run < 2; run++) await expect(push()).rejects.toThrow()
+    expect(await backupPaths()).toEqual(expect.arrayContaining(old))
+    expect(await backupPaths()).toHaveLength(4)
+  })
+
+  test("pages that failed, then a refused push: the backups of the last version online and of the version that site:restore takes stay", async () => {
+    await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":1}')
+    const good = await push()
+    for (fail of ["deploy --prebuilt", "deploy --prebuilt", "deploy:backend", "deploy:backend"]) await expect(push()).rejects.toThrow("failed")
+    const records = await (await storeFor()).readRecords()
+    expect(await backupPaths()).toEqual(expect.arrayContaining([good.backupPath, records[2].backupPath]))
+    expect(await backupPaths()).toHaveLength(3)
+  })
+
+  test("a connection that is lost after the backend update began does not say that the site is unchanged", async () => {
+    await seed()
+    const lost: typeof runner = async (command, args, options) =>
+      args[0] === "deploy:backend" ? { code: 1, stdout: "", unsure: true } : runner(command, args, options)
+    const failure = await push({}, lost).then(() => "", (error: unknown) => failureLine("Push", error))
+    expect(failure).toBe("It is not known which version of your site is online. The update of the backend began, but its end was not confirmed. Run pnpm site:prod again.")
+    expect((await (await storeFor()).readRecords()).at(-1)).toMatchObject({ steps: { backend: "failed", pages: "not_run" } })
   })
 
   test("a first-push page failure never invents an earlier commit", async () => {

@@ -5,7 +5,7 @@ import { readManifestSync } from "../../../lib/blocks/authoring/registration"
 import { readPlace } from "../../../lib/place"
 import { readRemovals } from "../../../lib/site/removed-fields"
 import { assertBlocksInstalled, codeBlocks, SiteStoppedError } from "./block-uses"
-import { checkedCommand, runCommand, type CommandRunner } from "./process"
+import { checkedCommand, runCommand, unsureLine, CommandError, type CommandRunner } from "./process"
 import { PushStore, readKeepBackups, versionName, type PushRecord, type StepResult } from "./store"
 import { assertPushIdentity, backendUrl, convexSelector, readBackendIdentity, selectPushTarget } from "./target"
 import { readBackup, type BackupTables } from "./zip"
@@ -66,7 +66,7 @@ export function deploymentUrl(stdout: string): string {
 }
 
 /** The address for visitors, found as the pages find it (lib/seo/site-url.ts): the address of one deployment can ask for a Vercel login. */
-async function publicAddress(root: string, tables: BackupTables): Promise<unknown> {
+export async function publicAddress(root: string, tables: BackupTables): Promise<unknown> {
   const [settings] = tables.get("siteSettings")?.values() ?? []
   return settings?.siteUrl || parse(await readFile(join(root, ".vercel/.env.production.local"), "utf8").catch(() => "")).NEXT_PUBLIC_SITE_URL
 }
@@ -132,8 +132,9 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     backedUp = true
     steps.backup = "passed"
     print(`Backup saved: ${backupPath} (${size} bytes). It holds visitor messages and password hashes. Keep it private.`)
-    // Before old backups are removed: a refused push must not cost the last
-    // backup that can be restored.
+    // Before anything can refuse this push: trying again must not fill the disk,
+    // and it must not cost the backups that the owner can go back to.
+    await store.retainBackups(keep, [backupPath])
     const tables = await (options.readZip ?? readBackup)(backupPath)
     assertBlocksInstalled("push", tables, codeBlocks(readManifestSync(root)))
     const removals = readRemovals(root)
@@ -141,7 +142,6 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     const { checkFields } = await import("./field-check")
     checkFields(tables, removals).forEach((line) => print(line))
     address = await publicAddress(root, tables)
-    await store.retainBackups(keep, [backupPath])
     await store.assertNoRestore()
     await assertClean()
     active = "backend"
@@ -171,6 +171,8 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     return result
   } catch (error) {
     if (steps[active] !== "passed") steps[active] = "failed"
+    const result = active === "backend" && error instanceof CommandError ? error.result : undefined
+    if (result?.unsent) steps.backend = "not_run"
     if (!backedUp) {
       try { await store.discardIncompleteBackup(backupPath) }
       catch { print(`An incomplete backup remains at ${backupPath}. It is not a restore backup.`) }
@@ -179,14 +181,15 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
       try { await store.append(record) }
       catch { print(`This version could not be saved in the list of your versions. Its backup remains at ${backupPath}.`) }
     }
+    if (result?.unsure) throw new SiteStoppedError(unsureLine("pnpm site:prod"), { cause: error })
     const cause = error instanceof Error ? error.message : "The command did not finish."
     if (steps.pages === "passed") {
       throw new SiteStoppedError(`Your site is online: ${address || record.deploymentUrl}. ${cause}${
         steps.words === "failed" ? " The words of the removed fields may still be there. Run pnpm site:prod again to delete them." : ""}`, { cause: error })
     }
     if (steps.backend === "passed") {
-      throw new SiteStoppedError(`The backend of your site is updated, but the step that puts its pages online failed. ${cause} Correct the problem, then run pnpm site:prod again. ${previous
-        ? `Or go back to the code of the ${versionName(previous)}: run git checkout ${previous.commitSha}, then pnpm site:prod.`
+      throw new SiteStoppedError(`The backend of your site is updated. It is not known which version of the pages is online. ${cause} Correct the problem, then run pnpm site:prod again. ${previous
+        ? `Or go back to the code of the ${versionName(previous)}: run pnpm site:rollback ${previous.number}.`
         : "There is no earlier version to go back to."}`, { cause: error })
     }
     throw error

@@ -61,9 +61,9 @@ describe.skipIf(!fixtureDef)("review1/review2 AI completeness regressions", () =
         { ...valid, items: valid.items.map((row, i) => i ? row : { ...row, label: "" }) },
       ]
       for (const sample of samples) {
-        const gaps = blockFieldGaps(def, sample).filter(gap => gap.code !== "placeholder_image")
+        const gaps = blockFieldGaps(def, sample, { warnOptional: true }).filter(gap => gap.code !== "placeholder_image")
         // AI never writes destinations, embeds or tables; its writable gaps must
-        // nevertheless be backed by the very same Publish gap; paired labels remain owner-only.
+        // nevertheless be backed by the very same gap or warning at Publish; paired labels remain owner-only.
         const repairs = writableRequiredGaps(def, sample)
         expect(repairs.length).toBe(sample === samples[6] ? 1 : 0)
         for (const repair of repairs) expect(gaps.some(gap => (gap.emptyPaths ?? [gap.path]).includes(repair.field))).toBe(true)

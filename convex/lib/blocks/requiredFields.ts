@@ -11,14 +11,17 @@ import { walkDef, walkFieldMap } from "./walk"
 
 type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?: string }
 
-/** The shipped blocks store their fields as optional only for old rows: an
- * empty one still stops publishing (owner, 2026-12-06). */
-const STORAGE_OPTIONAL_TYPES = ["contact-form", "hero", "rich-text"]
-const countsOptional = (def: Definition, options?: RequiredOptions) =>
-  options?.optional === true || STORAGE_OPTIONAL_TYPES.includes(def.type ?? "")
+/** The blocks whose publication checklist names an optional field that is empty (owner, 2026-12-29). */
+const WARNS_OPTIONAL_EMPTY = ["contact-form", "hero", "rich-text"]
+
+/** The gaps that Publish accepts after a warning. */
+const WARNING_GAPS = ["placeholder_image", "placeholder_icon", "optional_empty"] as const
+export type WarningGapCode = (typeof WARNING_GAPS)[number]
+export const isWarningGap = (code: string): code is WarningGapCode =>
+  (WARNING_GAPS as readonly string[]).includes(code)
 
 export interface BlockFieldGap {
-  code: "required_empty" | "placeholder_image" | "placeholder_icon" | "link_pair"
+  code: "required_empty" | "link_pair" | WarningGapCode
   blockId: string
   blockType: string
   path: string
@@ -39,6 +42,11 @@ export interface BlockOutputField {
 export function isOptionalField(def: Primitive): boolean {
   return def.validator.isOptional === "optional"
 }
+
+/** Optional for the site owner. A `requiredToPublish` field is optional in
+ * storage only, for old rows: empty, it stops publishing (owner, 2026-12-06). */
+const mayStayEmpty = (def: Primitive) =>
+  isOptionalField(def) && def.config.requiredToPublish !== true
 
 export function fieldPath(
   locale: string,
@@ -103,7 +111,7 @@ function requiredAt(
 ): boolean {
   const def = nodes.get(path)
   if (!def || def.kind === "group" || def.config.editorial === false) return false
-  if (!optional && isOptionalField(def)) return false
+  if (!optional && mayStayEmpty(def)) return false
   if (!titles && def.kind === "richText" && def.config.contract === "title") return false
   // A check for filled content is for copy: a number is not something it asks for.
   if (["boolean", "select", ...(optional ? ["number"] : [])].includes(def.kind)) return false
@@ -123,7 +131,7 @@ export function isRequiredField(
   const nodes = definitionNodes(def)
   const at = dotted(path)
   if (block !== undefined && isInactive(at, block, nodes)) return false
-  return requiredAt(nodes, schemaPath(at), { ...options, optional: countsOptional(def, options) || asksForIcon(at, block) })
+  return requiredAt(nodes, schemaPath(at), { ...options, optional: options?.optional || asksForIcon(at, block) })
 }
 
 const dotted = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
@@ -187,21 +195,28 @@ function isLeftOut(path: string, values: unknown, nodes: Map<string, Primitive>)
   return parts.some((_, i) => {
     const at = parts.slice(0, i + 1).join(".")
     const def = nodes.get(schemaPath(at))
-    return def !== undefined && isOptionalField(def) &&
+    return def !== undefined && mayStayEmpty(def) &&
       (def.kind === "group" ? readAt(values, at) === undefined
         : def.kind === "link" ? hasNoDestination(readAt(values, at))
         : isPrimitiveValueEmpty(def, readAt(values, at)))
   })
 }
 
-/** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept. */
+/** A field that Publish never asks for: a title, and a switch or a choice,
+ * which are never empty: without a value the editor shows the default. */
+function isNeverAskedFor(def: Primitive): boolean {
+  return def.kind === "boolean" || def.kind === "select" || def.config.editorial === false ||
+    (def.kind === "richText" && def.config.contract === "title")
+}
+
+/** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept.
+ * Only the publication checklist asks for `optional_empty` (`warnOptional`). */
 export function blockFieldGaps(
   def: Definition,
   block: BlockStructure,
-  asked?: RequiredOptions
+  { warnOptional, ...options }: RequiredOptions & { warnOptional?: boolean } = {}
 ): BlockFieldGap[] {
   if (block.enabled === false) return []
-  const options = { ...asked, optional: countsOptional(def, asked) }
   const nodes = definitionNodes(def)
   const labels = pairLabels(nodes)
   const gaps: BlockFieldGap[] = []
@@ -239,7 +254,7 @@ export function blockFieldGaps(
           labelDef,
           readAt(block, labelPath)
         )
-        const labelMayBeEmpty = !options.optional && isOptionalField(labelDef)
+        const labelMayBeEmpty = !options.optional && mayStayEmpty(labelDef)
         if (destinationEmpty || (labelEmpty && !labelMayBeEmpty)) {
           gaps.push({ code: "link_pair", blockId: block.id, blockType: block.type, path, kind: leaf.def.kind,
             emptyPaths: [...(destinationEmpty ? [path] : []), ...(labelEmpty ? [labelPath] : [])] })
@@ -269,6 +284,20 @@ export function blockFieldGaps(
       )
     }
   )
+  if (!warnOptional || !WARNS_OPTIONAL_EMPTY.includes(def.type ?? "")) return gaps
+  for (const [schema, field] of nodes) {
+    // A link with a label keeps its own rule.
+    if (nodes.has(pairLabel(schema, field) ?? "") || isNeverAskedFor(field)) continue
+    const pair = labels.get(schema)
+    for (const path of positions(schema, block)) {
+      const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")))
+      // A label matters only while its link leads somewhere.
+      const link = pair && `${parent}.${pair}`
+      if (link && isPrimitiveValueEmpty(nodes.get(schemaPath(link))!, readAt(block, link))) continue
+      if (isLeftOut(path, block, nodes) && !isLeftOut(parent, block, nodes) &&
+        !isInactive(path, block, nodes) && !asksForIcon(path, block)) add("optional_empty", path, field.kind)
+    }
+  }
   return gaps
 }
 

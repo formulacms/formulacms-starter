@@ -7,6 +7,71 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.11
+
+0.5.11 supports fresh installs only; there is no upgrade path from 0.5.10.
+Start a new site and a new Convex deployment from v0.5.11. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.10 to 0.5.11 hop as
+unsupported and exits 1.
+
+### Added
+
+- Give a field of your block another name, and all words stay. Change its label
+  in `fieldLabels` in `site/blocks/<type>/descriptor.ts`, in English and French.
+  The page editor then shows the new name; your pages do not change. See
+  "Change the fields of a block" in `docs/starter/site-folder.md`.
+- `pnpm site:rollback` puts the earlier code of your live site online again, for
+  example after a block with a wrong look. Your pages, messages and bookings of
+  today stay, and so do your folder and your Git branch. Before you answer, it
+  names the fields whose words visitors will not see, and the pages. It also
+  names the fields that come back empty, because their words were deleted. It
+  stops when the earlier code does not fit your content. See
+  `docs/starter/put-online.md`.
+
+### Changed
+
+- `update-model` stops when an update removes a field and adds one of the same
+  type in its place, because the words would be deleted. It says how to change
+  only the name. To replace a field, add the new one first, then remove the old
+  one in a second update.
+- To have another type of field, such as a date in place of text, the messages
+  and the guide now say: add the new field first, then remove the old one.
+- After a lost connection, `pnpm site:prod` says that it is not known which
+  version is online. Before, it said that the deployment failed. It names the
+  command to run again, or `pnpm site:rollback` with the number of the earlier
+  version.
+
+### Fixed
+
+- `update-model` keeps what your update does not name: the example texts and
+  pictures, the hints for AI, the labels, the French texts, and which fields are
+  not required. It replaced some of these with texts of its own.
+- `review-model` and `update-model` stop when an example text is longer than a
+  new limit, and name the field, the language and the limit.
+- `update-model` says why it refuses a change, and it accepts a `renderer.tsx`
+  that imports `./descriptor`.
+- In the Block editor and in the page editor, a click reaches a text of a card
+  under an empty link that covers the card, or under a title link stretched over
+  it. This does not change for a big link that shows its own words. To change
+  the text underneath, use the page editor's form.
+- `pnpm lint` stays green after `pnpm site:prod`. It reported errors in the
+  folder `.vercel`, which that command makes.
+- An empty optional field in Hero, Rich text or Contact form no longer stops
+  Publish. A warning names the block and the field. This holds for a field that
+  you add, for the Eyebrow of a Hero and its link label, and for the button label
+  and the thank-you message of a Contact form.
+- In the page list of a menu entry or of a link in a block, type part of a title
+  and press Enter: that page is chosen. The arrow keys move through the results.
+  Before, Enter did nothing there.
+- The page editor of a site with one language no longer shows two thin lines
+  with nothing between them.
+- A duplicated block gets its own name as its description when the old block had
+  only its name there. A description that you wrote stays.
+- `pnpm site:prod` never deletes the backup of the last version that went online,
+  nor the newest backup that `pnpm site:restore` saved, also when it is refused
+  several times. Before, a refused deployment could cost your last backup.
+
 ## 0.5.10
 
 0.5.10 supports fresh installs only; there is no upgrade path from 0.5.9.
@@ -26,18 +91,22 @@ unsupported and exits 1.
   your own table with `useLiveData` and names a sample, which the Block editor
   shows. See "Show it in a block" in the same guide.
 - Change the fields of a block that pages use already. A field that you remove
-  goes from the editor and from every page at once, in each language. Its words
-  are deleted everywhere, also in older versions: on your computer at the next
-  start of `pnpm dev`, on the live site at the end of `pnpm site:prod`. Both
-  make a backup first. A field that you add is empty on each page, and visitors
-  see nothing there. Only a required image is different: visitors see a grey
-  placeholder in its place until you choose a picture. See "Change the fields of a block" in
-  `docs/starter/site-folder.md`.
+  goes from the editor and from every page at once, in each language.
+  `update-model` records the removal in `site/removed-fields.json`. The words of
+  a recorded field are deleted everywhere, also in older versions: on your
+  computer at the next start of `pnpm dev`, on the live site at the end of
+  `pnpm site:prod`. Both make a backup first. When you only take a field out of
+  `descriptor.ts` by hand, its words are no longer shown, but they stay stored.
+  A field that you add is empty on each page, and visitors see nothing there.
+  Only a required image or icon is different: visitors see a grey placeholder in
+  its place until you choose one. A required icon in a button shows nothing. See
+  "Change the fields of a block" in `docs/starter/site-folder.md`.
 - `pnpm dev` names the file and line of a `renderer.tsx` that still uses a field
   that its block no longer has.
 - The Dashboard says when a newer version of formulacms exists, on your computer
   and on the live site, with a link to the page of that version. The server of
-  your site asks GitHub once a day and sends nothing about your site.
+  your site asks GitHub, keeps the answer for a day and sends nothing about your
+  site. After a failed request it can ask again sooner.
 
 ### Changed
 
@@ -68,8 +137,8 @@ unsupported and exits 1.
   the block that fails. See "When a file has a fault" in
   `docs/starter/site-folder.md`.
 - `pnpm site:prod` stops when a block, the header or the footer has an error
-  on a page that it builds. It names what fails and the page, and your live
-  site stays as it is.
+  on a page that it builds. It names what fails, and the page when it knows it.
+  Your live site stays as it is.
 - The contact form keeps the text of your visitor when it cannot be sent, for
   example without a connection, or when you put a new version online while the
   form is open. A sentence says to copy the message and reload the page if a

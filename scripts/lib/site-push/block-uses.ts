@@ -3,6 +3,8 @@ import { listEntries } from "../../../lib/site/list-source"
 import type { BackupRow, BackupTables } from "./zip"
 
 export const NOT_ONLINE = "Your site was not put online."
+export const NOT_BACK = "The earlier code was not put online."
+export const STAY_OR_CHOOSE = "The live site was not changed. Go back to another version with its number, or correct the code in your folder and run pnpm site:prod."
 
 /** Every word of the stop, in one place. */
 const PLACES = {
@@ -18,7 +20,7 @@ const WORDS = {
       ? `1 page uses this block: ${block}. Remove it from this page on the live site, then run pnpm site:prod again: ${pages}.`
       : `${count} pages use this block: ${block}. Remove it from these pages on the live site, then run pnpm site:prod again: ${pages}.`,
     unreadable: "A published page on the live site cannot be read:",
-    unchanged: "The live site was not changed.",
+    unchanged: ["The live site was not changed."],
     end: [],
   },
   restore: {
@@ -27,17 +29,25 @@ const WORDS = {
       ? `1 page in this backup uses a block that its code does not have: ${block}.`
       : `${count} pages in this backup use a block that its code does not have: ${block}.`,
     unreadable: "A published page in this backup cannot be read:",
-    unchanged: "The site was not changed.",
+    unchanged: ["The site was not changed."],
     end: ["Choose another version."],
+  },
+  rollback: {
+    start: NOT_BACK,
+    uses: (count: number, block: string, pages: string) =>
+      `That code has no block "${block}", but ${count === 1 ? "1 page uses" : `${count} pages use`} this block: ${pages}.`,
+    unreadable: "A published page on the live site cannot be read:",
+    unchanged: [],
+    end: [STAY_OR_CHOOSE],
   },
 }
 
 export class SiteStoppedError extends Error {}
 
 /** The line that a command prints when it ends early. A stop has its own words. */
-export function failureLine(command: "Push" | "Restore", error: unknown): string {
+export function failureLine(command: "Push" | "Restore" | "Rollback", error: unknown): string {
   if (error instanceof SiteStoppedError) return error.message
-  return `${command === "Push" ? NOT_ONLINE : "Restore failed:"} ${error instanceof Error ? error.message : "The command did not finish."}`
+  return `${{ Push: NOT_ONLINE, Restore: "Restore failed:", Rollback: NOT_BACK }[command]} ${error instanceof Error ? error.message : "The command did not finish."}`
 }
 
 /** `selected` is what the schema accepts for the output of an AI job; every other place accepts `installed`. */
@@ -176,7 +186,7 @@ export function assertBlocksInstalled(command: keyof typeof WORDS, tables: Backu
       const own = uses.filter((use) => use.type === type)
       return words.uses(own.length, humanize(type), pageNames(own))
     }),
-    ...(unreadable.length ? [`${words.unreadable} ${pageNames(unreadable)}.`, words.unchanged] : []),
+    ...(unreadable.length ? [`${words.unreadable} ${pageNames(unreadable)}.`, ...words.unchanged] : []),
     ...words.end,
   ].join(" ")
   throw new SiteStoppedError(printable(message))

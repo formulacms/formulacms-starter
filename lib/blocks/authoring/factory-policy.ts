@@ -250,7 +250,10 @@ export function assertCompleteSample(spec: BlockSpec): void {
 }
 
 /** The reason for each field of the sample that has no content. */
-export function emptySampleFields(spec: BlockSpec): string[] {
+export const emptySampleFields = (spec: BlockSpec) =>
+  emptySamplePaths(spec).map((path) => `Invalid BlockSpec: preview.${path} needs content`)
+
+export function emptySamplePaths(spec: BlockSpec): string[] {
   const sample = resolveBlockSpecPreview(spec)
   return sampleFieldGaps({
     primary: specToPrimitive(spec.primary),
@@ -261,7 +264,7 @@ export function emptySampleFields(spec: BlockSpec): string[] {
   }, {
     id: "preview", type: spec.type, enabled: true,
     primary: sample.primary as Record<string, unknown>, items: sample.items as unknown[],
-  }).map(({ path }) => `Invalid BlockSpec: preview.${path} needs content`)
+  }).map(({ path }) => path)
 }
 
 /** Refuse incomplete proposals before spending a renderer call. Registered

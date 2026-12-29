@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { expect, test, vi } from "vitest"
 import { strictPushBuildReadError } from "../../../lib/cms/cache"
-import { checkedCommand, pageBuildEnvironment, runCommand, withShellProvenance } from "./process"
+import { checkedCommand, pageBuildEnvironment, PAGES_BUILT, runCommand, withShellProvenance } from "./process"
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>()
@@ -44,6 +44,20 @@ test("the long answer of convex function-spec stays whole", async () => {
   const answer = "process.stdout.write(JSON.stringify({ url: 1, functions: Array(6e6).fill(0) }))"
   const { stdout } = await runCommand(process.execPath, ["-e", answer], { cwd: process.cwd(), env: { NODE_ENV: "test" } })
   expect(JSON.parse(stdout).url).toBe(1)
+})
+
+test.each([
+  { name: "after the page build", text: PAGES_BUILT, code: 1, unsure: true },
+  { name: "after the page build, with the exit of an interruption", text: PAGES_BUILT, code: 130, unsure: true },
+  { name: "in the page build", text: "vercel build failed", code: 1, unsent: true },
+  { name: "with a schema that does not fit", text: `${PAGES_BUILT}\n✖ Schema validation failed.`, code: 1 },
+  { name: "with a push that was refused at its start", text: `${PAGES_BUILT}\nError: Unable to start push to http://127.0.0.1`, code: 1 },
+  { name: "never", text: PAGES_BUILT, code: 0 },
+])("a deployment that fails $name: unsure is $unsure, unsent is $unsent", async ({ text, code, unsure, unsent }) => {
+  const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }
+  const result = await runCommand(process.execPath, ["-e", "console.error(process.argv[1]); process.exitCode = Number(process.argv[2])", text, String(code)], options)
+  expect(result.unsure).toBe(unsure)
+  expect(result.unsent).toBe(unsent)
 })
 
 test("a failed child exposes only the step and exit, never its output", async () => {

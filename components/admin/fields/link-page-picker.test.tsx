@@ -1,7 +1,7 @@
-import { fireEvent, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { LinkPagePicker } from "./link-page-picker"
@@ -67,7 +67,7 @@ describe("LinkPagePicker", () => {
     fireEvent.click(screen.getByRole("button"))
     expect(screen.getByText("/equipe/services-fr")).toBeVisible()
     expect(screen.queryByText("/services-fr")).toBeNull()
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/equipe/" } })
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "/equipe/" } })
     expect(screen.getByText("/equipe/services-fr")).toBeVisible()
   })
 
@@ -96,12 +96,105 @@ describe("LinkPagePicker", () => {
       limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
     })
     fireEvent.click(screen.getByRole("button", { name: /select a page/i }))
-    fireEvent.change(screen.getByRole("textbox", { name: /search pages/i }), {
+    fireEvent.change(screen.getByRole("combobox", { name: /search pages/i }), {
       target: { value: "services-fr" },
     })
-    fireEvent.click(screen.getByRole("button", { name: /services français/i }))
+    fireEvent.click(screen.getByRole("option", { name: /services français/i }))
 
     expect(onChange).toHaveBeenCalledWith(liveId)
+  })
+
+  describe("the keys of the search field", () => {
+    const pageOf = (title: string) => ({
+      _id: `page_${title}` as Id<"pages">,
+      slug: title,
+      localizedTitles: { en: title },
+      status: "published" as const,
+      pageType: "page" as const,
+    })
+    /** Opens the list, types `text` and presses `keys`; none of these keys may act on the form around it. */
+    function press(text: string, keys: string[], value?: Id<"pages">) {
+      const onChange = vi.fn()
+      render(<LinkPagePicker value={value} onChange={onChange} locale="en" />)
+      fireEvent.click(screen.getByRole("button"))
+      const search = screen.getByLabelText(/search pages/i)
+      if (text) fireEvent.change(search, { target: { value: text } })
+      for (const key of keys) {
+        const reachesForm = fireEvent.keyDown(search, { key })
+        if (key === "Enter") expect(reachesForm).toBe(false)
+      }
+      return { onChange, search }
+    }
+
+    beforeEach(() => {
+      mocks.pages = ["Bakery", "Bakery hours", "Contact"].map(pageOf)
+    })
+
+    it("part of a title and Enter choose the first result and close the list", () => {
+      const { onChange } = press("bak", ["Enter"])
+      expect(onChange).toHaveBeenCalledExactlyOnceWith("page_Bakery")
+      expect(screen.queryByLabelText(/search pages/i)).toBeNull()
+    })
+
+    const markOf = (search: HTMLElement) =>
+      document.getElementById(search.getAttribute("aria-activedescendant")!)
+
+    it("the arrows move the mark, and Enter chooses the marked page", () => {
+      const { onChange, search } = press("bak", ["ArrowDown", "ArrowDown", "ArrowUp"])
+      expect(markOf(search)).toHaveTextContent("Bakery hours")
+      fireEvent.keyDown(search, { key: "Enter" })
+      expect(onChange).toHaveBeenCalledExactlyOnceWith("page_Bakery hours")
+    })
+
+    it("Enter in a list that was only opened keeps the chosen page", () => {
+      const { onChange } = press("", ["Enter"], "page_Contact" as Id<"pages">)
+      expect(onChange).toHaveBeenCalledExactlyOnceWith("page_Contact")
+    })
+
+    it("keeps the mark in view: at the chosen page on opening, at the first result after a search is cleared", () => {
+      mocks.pages = Array.from({ length: 20 }, (_, index) => pageOf(`Event ${index + 10}`))
+      // jsdom has no layout: rows of 48 in a list of 300.
+      onTestFinished(() => { vi.restoreAllMocks() })
+      vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+        return [...this.parentElement!.children].indexOf(this) * 48
+      })
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48)
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300)
+      const { onChange, search } = press("", [], "page_Event 27" as Id<"pages">)
+      const list = screen.getByRole("listbox")
+      expect(markOf(search)).toHaveTextContent("Event 27")
+      expect(list.scrollTop).toBe(18 * 48 - 300)
+
+      fireEvent.change(search, { target: { value: "2" } })
+      fireEvent.change(search, { target: { value: "" } })
+      expect(markOf(search)).toHaveTextContent("Event 10")
+      expect(list.scrollTop).toBe(0)
+
+      list.scrollTop = 500 // the mouse wheel
+      fireEvent.keyDown(search, { key: "Enter" })
+      expect(onChange).not.toHaveBeenCalled()
+      expect(list.scrollTop).toBe(0)
+      fireEvent.keyDown(search, { key: "Enter" })
+      expect(onChange).toHaveBeenCalledExactlyOnceWith("page_Event 10")
+    })
+
+    it("Escape closes the list and chooses nothing", () => {
+      const { onChange } = press("bak", ["Escape"])
+      expect(screen.queryByLabelText(/search pages/i)).toBeNull()
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it("Enter chooses nothing without a result, while the pages load, or while an input method composes", () => {
+      expect(press("zzz", ["Enter"]).onChange).not.toHaveBeenCalled()
+      cleanup()
+      const { onChange, search } = press("bak", [])
+      fireEvent.keyDown(search, { key: "Enter", isComposing: true })
+      fireEvent.keyDown(search, { key: "Enter", keyCode: 229 })
+      expect(onChange).not.toHaveBeenCalled()
+      cleanup()
+      mocks.pages = undefined
+      expect(press("bak", ["Enter"]).onChange).not.toHaveBeenCalled()
+    })
   })
 
   it.each([
@@ -126,10 +219,10 @@ describe("LinkPagePicker", () => {
       )
       fireEvent.click(screen.getByRole("button", { expanded: false }))
 
-      const servicesRow = screen.getByRole("button", { name: /^services/i })
+      const servicesRow = screen.getByRole("option", { name: /^services/i })
       expect(within(servicesRow).getByText(page)).toBeInTheDocument()
       expect(within(servicesRow).getByText("/services")).toBeInTheDocument()
-      const offerRow = screen.getByRole("button", { name: /^offer/i })
+      const offerRow = screen.getByRole("option", { name: /^offer/i })
       expect(within(offerRow).getByText(page)).toBeInTheDocument()
     }
   )

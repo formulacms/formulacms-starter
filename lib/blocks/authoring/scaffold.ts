@@ -69,6 +69,8 @@ export type FieldSpec =
       kind: "text"
       optional?: boolean
       config?: {
+        /** Only `true` is written: optional in storage, still asked for at Publish. */
+        requiredToPublish?: true
         ownerOnly?: boolean
         multiline?: boolean
         maxLength?: number
@@ -392,6 +394,7 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
   switch (p.kind) {
     case "text": {
       const config = compactConfig({
+        requiredToPublish: p.config.requiredToPublish === true ? (true as const) : undefined,
         ownerOnly: p.config.ownerOnly === true ? true : undefined,
         multiline:
           typeof p.config.multiline === "boolean"
@@ -920,7 +923,7 @@ export interface ScaffoldOutput {
   rendererSource: string
 }
 
-function buildDescriptor(spec: BlockSpec): string {
+function buildDescriptor(spec: BlockSpec, stored?: BlockSpec): string {
   const camel = toCamel(spec.type)
   const pascal = toPascal(spec.type)
   const factories = new Set<string>()
@@ -973,7 +976,10 @@ function buildDescriptor(spec: BlockSpec): string {
     ),
   ]
   const authoredFields = spec.aiHint?.fields ?? generatedFieldInstructions
-  const fieldsLines = appendPrimaryListGuidance(authoredFields, spec)
+  // An update adds a line only for what is new, and a line that we made goes with its field: the site owner wrote the others.
+  const before = spec.aiHint?.fields && stored ? appendPrimaryListGuidance([], stored) : []
+  const now = appendPrimaryListGuidance([], spec)
+  const fieldsLines = appendPrimaryListGuidance(authoredFields.filter((line) => now.includes(line) || !before.includes(line)), spec, before)
 
   const validatorLines = [
     "    id: v.string(),",
@@ -1054,7 +1060,8 @@ function fieldPathAttribute(fieldPath: string): string {
 
 function appendPrimaryListGuidance(
   fields: string[],
-  spec: BlockSpec
+  spec: BlockSpec,
+  before: string[] = []
 ): string[] {
   const protocol = primaryFieldProtocol(specToPrimitive(spec.primary))
   const paths = protocol.lists
@@ -1085,7 +1092,7 @@ function appendPrimaryListGuidance(
   ]
   const output = [...fields]
   for (const entry of guidance) {
-    if (!entry || output.join("\n").includes(entry)) continue
+    if (!entry || before.includes(entry) || output.join("\n").includes(entry)) continue
     output.push(entry)
   }
   return output
@@ -1471,7 +1478,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
  *  vertical scaffold is emitted. */
 export function scaffoldBlock(
   fullSpec: BlockSpec,
-  options: { customRendererBody?: string; root?: string } = {}
+  options: { customRendererBody?: string; root?: string; stored?: BlockSpec } = {}
 ): ScaffoldOutput {
   if (fullSpec.renamedFrom !== undefined) throw new Error("renamedFrom is reserved; field renames are not supported")
   const spec = withLiveFacts(fullSpec)
@@ -1479,9 +1486,9 @@ export function scaffoldBlock(
   const site = paths.descriptor.startsWith("site/")
   return {
     descriptorPath: paths.descriptor,
-    descriptorSource: site ? buildDescriptor(spec)
+    descriptorSource: site ? buildDescriptor(spec, options.stored)
       .replaceAll('from "./primitives"', 'from "@/convex/lib/blocks/primitives"')
-      .replaceAll('from "./fields"', 'from "@/convex/lib/blocks/fields"') : buildDescriptor(spec),
+      .replaceAll('from "./fields"', 'from "@/convex/lib/blocks/fields"') : buildDescriptor(spec, options.stored),
     rendererPath: paths.renderer,
     rendererSource: site ? buildRenderer(spec, options.customRendererBody)
       .replaceAll('from "./render-helpers"', 'from "@/components/blocks/render-helpers"') : buildRenderer(spec, options.customRendererBody),

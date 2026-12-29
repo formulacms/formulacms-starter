@@ -179,7 +179,7 @@ The pages and media you made on your computer stay there. The hosted site starts
 ## Later
 
 - New code: commit it, then run `pnpm site:prod`. `git push` saves your code. It does not change your live site. `pnpm site:prod` deploys your code to your live site. Do not edit the live site while it runs. See [`docs/starter/put-online.md`](put-online.md). If the new code narrows the schema of a table that already holds data, read [`docs/starter/staged-schema-changes.md`](staged-schema-changes.md) first.
-- Go back when the new code is wrong: deploy the earlier code again. Run `git checkout <earlier commit>`, then `pnpm site:prod`, then `git switch -`. Today's pages and messages stay. In an emergency, `pnpm site:restore` also replaces the pages and messages with those of an earlier version.
+- Go back when the new code is wrong: run `pnpm site:rollback`. The earlier code is online again, and today's pages and messages stay. When content is lost, `pnpm site:restore` replaces the pages and messages with those of an earlier version.
 - Email and AI values on the hosted site: use the README commands with `--prod`, for example `pbpaste | pnpm exec convex env set EMAIL_SMTP_PASSWORD --prod` or `pbpaste | pnpm exec convex env set RESEND_API_KEY --prod`.
 - Your own domain: add it to the project in Vercel. Then repeat steps 8 to 10 with the new address, and run `vercel deploy --prod` again.
 - Locked out of the hosted site: run `pnpm owner:recover --prod`. It prints a one-time link to your site address that works once and expires after 15 minutes. See "Owner recovery" in [`docs/starter/operations.md`](operations.md#owner-recovery).

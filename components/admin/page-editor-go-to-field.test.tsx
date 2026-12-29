@@ -144,6 +144,8 @@ type Case = {
   path: string
   /** Its control with the cursor, when it is not the text box of the field. */
   control?: () => HTMLElement
+  /** Only a warning: the header names what stops Publish, the panel names both. */
+  warns?: true
 }
 const cases: Case[] = [
   {
@@ -172,9 +174,9 @@ const cases: Case[] = [
     blocks: () => [],
     edit: () => {
       fireEvent.click(screen.getByRole("button", { name: /^Add example.*Hero/ }))
-      empty("primary.eyebrow")
+      empty("items.0.label")
     },
-    path: "primary.eyebrow",
+    path: "items.0.label",
   },
   {
     editor: "empties the Eyebrow of a saved Hero",
@@ -185,11 +187,13 @@ const cases: Case[] = [
       open(/^Food menu/)
     },
     path: "primary.eyebrow",
+    warns: true,
   },
   {
     editor: "saved a Hero without an Eyebrow",
     blocks: () => [menu(), hero((block) => { delete block.primary.eyebrow })],
     path: "primary.eyebrow",
+    warns: true,
   },
   {
     editor: "has a group without a dish",
@@ -230,6 +234,7 @@ const cases: Case[] = [
       empty("primary.eyebrowLinkLabel")
     },
     path: "primary.eyebrowLinkLabel",
+    warns: true,
   },
   {
     editor: "links a button to a page and chooses none",
@@ -271,7 +276,7 @@ const cases: Case[] = [
   },
 ]
 
-test.each(cases.flatMap((entry) => (["header", "panel"] as const).map((from) => [entry.editor, from, entry] as const)))(
+test.each(cases.flatMap((entry) => (entry.warns ? ["panel"] as const : ["header", "panel"] as const).map((from) => [entry.editor, from, entry] as const)))(
   "an editor who %s gets the cursor there (button in the %s)",
   blockProfile(["hero"]),
   async (_editor, from, { blocks, edit, path, control }) => {

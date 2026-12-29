@@ -3,7 +3,15 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parse } from "dotenv"
 
-export type CommandResult = { code: number | null; stdout: string; diagnostic?: string; faults?: string[] }
+export type CommandResult = { code: number | null; stdout: string; diagnostic?: string; faults?: string[]; misfit?: string; unsure?: boolean; unsent?: boolean }
+/** The page build prints this last. Convex changes the backend only after it. */
+export const PAGES_BUILT = "The pages are built. The update of the backend begins."
+/** `unsure`: the change of the backend began, and no clear answer came back. `unsent`: it never began. */
+export class CommandError extends Error {
+  constructor(message: string, readonly result: CommandResult) { super(message) }
+}
+export const unsureLine = (command: string) =>
+  `It is not known which version of your site is online. The update of the backend began, but its end was not confirmed. Run ${command} again.`
 /** `onFaults` gets what a page build left out. Without it, such a build stops the command. */
 export type CommandOptions = { cwd: string; env: NodeJS.ProcessEnv; privateFiles?: boolean; onFaults?: (faults: string[]) => void }
 export type CommandRunner = (
@@ -76,7 +84,13 @@ export const runCommand: CommandRunner = (command, args, options) =>
     child.once("close", (code) => {
       cleanup()
       const faults = [...new Set([...pageFaults(stdout), ...pageFaults(stderr)])]
-      resolve({ code, stdout, ...(diagnostic ? { diagnostic } : {}), ...(faults.length ? { faults } : {}) })
+      // Convex prints the whole row: only the name of its table passes.
+      const output = `${stdout}${stderr}`
+      const misfit = output.match(/in table "(\w+)" does not match the schema/)?.[1]
+      // Convex prints these two refusals before the call that puts the functions online.
+      const unsent = code !== 0 && !output.includes(PAGES_BUILT)
+      const unsure = code !== 0 && !unsent && !/Schema validation failed|Unable to start push to/.test(output)
+      resolve({ code, stdout, ...(unsure ? { unsure } : {}), ...(unsent ? { unsent } : {}), ...(misfit ? { misfit } : {}), ...(diagnostic ? { diagnostic } : {}), ...(faults.length ? { faults } : {}) })
     })
   })
 
@@ -85,12 +99,12 @@ export async function checkedCommand(
 ): Promise<string> {
   const result = await runner(command, args, options)
   if (result.faults && !options.onFaults) {
-    throw new Error(["The new pages have an error.", ...result.faults, ...(result.diagnostic ? [result.diagnostic] : []),
-      "The live site was not changed. To see the whole error on this computer, run vercel build --prod. Correct it, commit it, then run pnpm site:prod again."].join("\n"))
+    throw new CommandError(["The new pages have an error.", ...result.faults, ...(result.diagnostic ? [result.diagnostic] : []),
+      "The live site was not changed. To see the whole error on this computer, run vercel build --prod. Correct it, commit it, then run pnpm site:prod again."].join("\n"), result)
   }
   if (result.faults) options.onFaults?.(result.faults)
   if (result.code !== 0) {
-    throw new Error(`${label} ${result.code === null ? "was interrupted" : `failed (exit ${result.code})`}.${result.diagnostic ? ` ${result.diagnostic}` : ""}`)
+    throw new CommandError(`${label} ${result.code === null ? "was interrupted" : `failed (exit ${result.code})`}.${result.diagnostic ? ` ${result.diagnostic}` : ""}`, result)
   }
   return result.stdout.trim()
 }

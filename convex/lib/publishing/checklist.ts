@@ -20,7 +20,7 @@ import {
   isPlaceholderImage,
   type Primitive,
 } from "../blocks/primitives"
-import { blockFieldGaps, fieldPath, isOptionalField } from "../blocks/requiredFields"
+import { blockFieldGaps, fieldPath, isOptionalField, isWarningGap, type WarningGapCode } from "../blocks/requiredFields"
 import {
   createPublicSnapshotProjectionReader,
   isPageHiddenInLocaleOrAncestry,
@@ -66,7 +66,9 @@ export const prePublishChecklistCodeValidator = v.union(
   // The grey placeholder image is still in place: a warning only.
   v.literal("placeholder_image"),
   // An icon that shows a placeholder is not chosen yet: a warning only.
-  v.literal("placeholder_icon")
+  v.literal("placeholder_icon"),
+  // A field that the site owner marked as optional is empty: a warning only.
+  v.literal("optional_empty")
 )
 
 export const prePublishChecklistParamsValidator = v.object({
@@ -132,6 +134,7 @@ export type PrePublishChecklistItem = {
     | "missing_link_address"
     | "placeholder_image"
     | "placeholder_icon"
+    | "optional_empty"
   severity: "blocker" | "warning"
   message: string
   params?: PrePublishChecklistParams
@@ -402,9 +405,10 @@ function blockFieldName(locale: string, block: Block, path: string): string {
   return field.slice(formatBlockField(locale, block, root).length).replace(/^\./, "") || root
 }
 
-/** A required image or icon still showing its placeholder: a warning, never a blocker. */
-function placeholderBlockField(
-  block: Block, locale: string, path: string, code: "placeholder_image" | "placeholder_icon" = "placeholder_image"
+/** A required image or icon still showing its placeholder, or an empty optional
+ * field: a warning, never a blocker. */
+function warningBlockField(
+  block: Block, locale: string, path: string, code: WarningGapCode = "placeholder_image"
 ): PrePublishChecklistItem {
   const { type: blockType, id: blockId } = readBlock(block)
   const fieldName = blockFieldName(locale, block, path)
@@ -412,7 +416,7 @@ function placeholderBlockField(
   return {
     code,
     severity: "warning",
-    message: `${locale.toUpperCase()} ${blockType} ${image ? "still shows the grey placeholder image" : "has a missing icon"} in ${fieldName}.`,
+    message: `${locale.toUpperCase()} ${blockType} ${image ? "still shows the grey placeholder image" : code === "placeholder_icon" ? "has a missing icon" : "has an empty optional field"} in ${fieldName}.`,
     params: { ...(image ? { variant: "image" as const } : {}), blockType, blockId, fieldName },
     field: formatBlockField(locale, block, path),
     locales: [locale],
@@ -436,9 +440,9 @@ function inspectBlockForChecklist(
   const firstBlocker = blockers.length
   // Completeness (blockFieldGaps) and emitted addresses (fieldPath) each have
   // one shared owner. Compact relative field names keep the checklist params.
-  for (const gap of blockFieldGaps(def, readBlock(block))) {
-    if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") {
-      warnings.push(placeholderBlockField(block, locale, gap.path, gap.code))
+  for (const gap of blockFieldGaps(def, readBlock(block), { warnOptional: true })) {
+    if (isWarningGap(gap.code)) {
+      warnings.push(warningBlockField(block, locale, gap.path, gap.code))
       continue
     }
     if (gap.kind === "image") {
@@ -963,7 +967,7 @@ export async function buildPrePublishChecklistWithReferences(
     if (leaf.def.kind !== "richText" || (locale && !cfg.enabledLocales.includes(locale))) return
     if (!richTextImageSources(leaf.value).some((url) => isPlaceholderImage({ url }))) return
     if (entry.area === "block") {
-      checklist.warnings.push(placeholderBlockField(entry.block, entry.locale, entry.fieldPath))
+      checklist.warnings.push(warningBlockField(entry.block, entry.locale, entry.fieldPath))
       return
     }
     const fieldName = leaf.path

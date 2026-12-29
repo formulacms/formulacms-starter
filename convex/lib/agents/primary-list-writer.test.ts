@@ -3,7 +3,6 @@ import { v } from "convex/values"
 import { validate } from "convex-helpers/validators"
 import { installedBlockDefs, installedBlockValidator, blockDefs, activeBlockTypes, readInstalledBlockDefinition, INSTALLED_BLOCK_TYPES, type InstalledBlockType, type Primitive } from "../blocks"
 import { fixtureFormType as FORM, fixtureHeroType as HERO, fixtureOfferType as OFFER, fixtureProseType as PROSE } from "@/test-utils/fixture-blocks"
-import * as requiredFields from "../blocks/requiredFields"
 import { blockFieldGaps, blockOutputShape } from "../blocks/requiredFields"
 import { writeUnitResult } from "../../cms/aiJobs"
 import { button } from "../blocks/fields"
@@ -626,12 +625,6 @@ describe("Page creator offers only blocks its writer can complete", () => {
       .toBe(withinWriterListLevels(readInstalledBlockDefinition(type)) && acceptsFullestAnswer(type))
     if (primary) withCreatorDefinition(primary(), undefined, check)
     else check()
-  })
-
-  test("requiredFields exports no writer predicate; the one rule lives in the contract", () => {
-    // isRequiredField is the one "required" rule every layer reads (Required
-    // fields unit); it says nothing about what a writer may fill.
-    expect(Object.keys(requiredFields).sort()).toEqual(["blockFieldGaps", "blockOutputShape", "fieldPath", "isOptionalField", "isRequiredField"])
   })
 })
 

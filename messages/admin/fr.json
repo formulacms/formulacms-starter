@@ -2862,6 +2862,7 @@
         "missingAddress": "Ajoutez un identifiant d’URL dans Paramètres.",
         "placeholderImage": "{label} : encore l’image grise provisoire.",
         "placeholderIcon": "{label} : icône manquante.",
+        "optionalEmpty": "{block} : {field} est vide.",
         "missingLinkAddress": "{label} : adresse de lien manquante."
       },
       "goToField": "Aller au champ",

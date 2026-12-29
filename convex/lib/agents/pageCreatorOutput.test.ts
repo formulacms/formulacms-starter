@@ -21,10 +21,10 @@ describe("Page creator definition output", () => {
     const result = assemblePageCreatorBlock(type, raw)
     expect(result.parseGaps).toEqual([])
     expect(validate(installedBlockValidator, result.block)).toBe(true)
-    // Owner-only button labels and destinations remain Publish gaps, never AI repairs.
+    // Destinations remain Publish gaps, never AI repairs; an optional label only warns.
     expect(writableRequiredGaps(installedBlockDefs[type], result.block)).toEqual([])
     const ownerGaps = blockFieldGaps(installedBlockDefs[type], result.block).filter((gap) => gap.code !== "placeholder_image" && gap.kind !== "link" && gap.kind !== "relation")
-    expect(ownerGaps.map(({ path }) => path)).toEqual("items" in installedBlockDefs[type] ? ["items"] : output.filter((field) => !field.writable && field.kind === "text").map((field) => field.path))
+    expect(ownerGaps.map(({ path }) => path)).toEqual("items" in installedBlockDefs[type] ? ["items"] : [])
     expect(prompt).not.toContain("[primary.image]")
     for (const field of output.filter((field) => !field.writable)) {
       expect(prompt).not.toContain(`[${field.path}]`)

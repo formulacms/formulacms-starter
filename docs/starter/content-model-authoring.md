@@ -329,8 +329,10 @@ Block editor cannot change a class that the code puts together.
 
 An empty field stops Publish, unless the field has `.optional()`. An empty
 title, a switch and a choice list never stop it. A list without `.optional()`
-needs one row, or as many as its `min`. Hero, Rich text and Contact form are
-stricter: in these three, an empty `.optional()` field stops Publish too.
+needs one row, or as many as its `min`. In Hero, Rich text
+and Contact form, an empty `.optional()` field gives a warning before Publish,
+and the owner can publish anyway. A `text()` with `requiredToPublish: true`
+stops Publish while it is empty, also with `.optional()`.
 
 When a block has a title field, the site owner chooses its level, H1
 to H6. A title field can name its start level: the Hero starts at H1. A block
@@ -354,6 +356,11 @@ Open **Settings**, **Blocks** and select a block. The Block editor opens at
 original design. You change its fields in the code, in `site/blocks/<type>/`; see
 "Change the fields of a block" in `docs/starter/site-folder.md`. To rename,
 archive or delete a block, use the menu of that block in the list.
+
+To give a field another name, change only its label in `fieldLabels` in
+`site/blocks/<type>/descriptor.ts`, in English and French. The key is the full
+path, such as `"primary.subtitle"` or `"items[].label"`. Keep the name of the
+field in the code: a new field in its place loses the words on every page.
 
 These screens run only on your computer: the hosted site does not have them.
 Commit the changes, and the hosted site gets them with the code.

@@ -161,6 +161,7 @@
     "components/admin/languages/tokens.ts",
     "components/admin/languages/types.ts",
     "components/admin/leave-guard.tsx",
+    "components/admin/link-covers.tsx",
     "components/admin/link-picker-dialog.tsx",
     "components/admin/list-row-text.tsx",
     "components/admin/live-preview-frame-bridge.ts",
@@ -304,6 +305,16 @@
     "lib/forms/contact-presentation.tsx"
   ],
   "entries": [
+    {
+      "literal": "@layer theme { [data-cover-before]::before, [data-cover-after]::after, [data-link-cover] { pointer-events: none !important; } [data-under-cover] { pointer-events: auto !important; } }",
+      "reason": "CSS rules for the previews, written into a style element; never visible interface copy.",
+      "categories": [
+        "helper-return-label"
+      ],
+      "paths": [
+        "components/admin/link-covers.tsx"
+      ]
+    },
     {
       "literal": "publish-blockers",
       "reason": "Stable Sonner identity prefix, so that a second click replaces the message; used only as toast options.id, never visible interface copy.",
@@ -512,6 +523,7 @@
         "named-string-prop"
       ],
       "paths": [
+        "components/admin/fields/link-page-picker.tsx",
         "components/admin/search-list-picker.tsx"
       ]
     },

@@ -88,14 +88,26 @@ Run `pnpm content-type:new` only when `site/` is there. A content type of yours 
 Ask your AI helper to change the block, or change its spec and run `update-model`. Every page that uses the block follows, in each language, also a published page.
 
 - **Remove a field.** It goes from the editor and from the pages, and its words are deleted: in each language, in drafts, in published pages and in older versions. `update-model` adds one line to `site/removed-fields.json`; commit that file. On your computer the words go at the next start of `pnpm dev`, on the live site at the end of `pnpm site:prod`. Both make a backup first and show where it is. The backup is the only way back: put the field back in the code first, then restore the backup.
-- **Add a field.** It is empty on each page and visitors see nothing there. Only a required image is different: visitors see a grey placeholder in its place until you choose a picture. With `.optional()` you can publish while it is empty. Without `.optional()` it is required: fill it on each page before you publish that page again. Until then the published page stays as it is. The command `update-model` adds a field as not required, unless its spec says `"optional": false`.
-- **A field keeps its type.** To have a date in place of text, remove the field and add a new field with another name. When the type was changed by hand in the code, `pnpm site:prod` stops before it changes the live site.
+- **Add a field.** It is empty on each page and visitors see nothing there. Only a required image or icon is different: visitors see a grey placeholder in its place until you choose one. A required icon in a button shows nothing. With `.optional()` you can publish while it is empty: in Hero, Rich text and Contact form a warning first names the field, and you select **Publish anyway**. Without `.optional()` it is required: fill it on each page before you publish that page again. Until then the published page stays as it is. The command `update-model` adds a field as not required, unless its spec says `"optional": false`.
+- **A field keeps its type.** To have a date in place of text, add a new field with another name first, then remove the old one. When the type was changed by hand in the code, `pnpm site:prod` stops before it changes the live site.
 - **Remove a choice** from a field. When pages use that choice, `pnpm site:prod` names them and stops before it changes the live site. Pick another choice on these pages first, or put the choice back.
-- **Another name** is a removed field and a new field. The words do not move to the new name.
+- **Another name.** Change only the label of the field, in English and French. All words stay. See below.
+
+To give a field another name, change its label in `fieldLabels` in `site/blocks/<type>/descriptor.ts`. Put `fieldLabels` beside `labels`; when it is there already, change only the line of this field. The key is the full path of the field. This shows "Intro" in place of "Subtitle":
+
+```ts
+fieldLabels: {
+  "primary.subtitle": { en: "Intro", fr: "Introduction" },
+},
+```
+
+Keep the name `subtitle` in the code. For a field in the list `items` the key is, for example, `"items[].label"`. You need no sign-in for this. Never replace the field by a new one, and never add a line to `site/removed-fields.json` for another name: the pages lose the words. `update-model` refuses an update that removes a field and adds one of the same type in its place. To replace a field and delete its words, add the new one first, then remove the old one in a second update.
 
 When you remove a field by hand in `descriptor.ts`, its words are no longer shown but they are not deleted. `pnpm site:prod` names the pages and prints the line for `site/removed-fields.json` that deletes them. An update of formulacms never adds such a line.
 
 When `renderer.tsx` still uses a field that you removed, `pnpm dev` names the file and the line in the terminal. Correct that line.
+
+After you take a file back with Git, for example with `git restore`, stop `pnpm dev` and start it again: it no longer sees changes of that file.
 
 A page that was open in the editor during the change can still be saved: the removed field is left out. Texts that AI made and that nobody accepted are deleted seven days after their job started.
 

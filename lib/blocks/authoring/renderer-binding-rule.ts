@@ -269,7 +269,8 @@ function analyzeRendererBindings(
         if (
           (from === "@/convex/lib/blocks" ||
             from === `@/convex/lib/blocks/${toCamel(type)}` ||
-            from === `@/site/blocks/${type}/descriptor`) &&
+            from === `@/site/blocks/${type}/descriptor` ||
+            (from === "./descriptor" && sourceTarget === `site/blocks/${type}/renderer.tsx`)) &&
           imported === descriptorName
         ) {
           root.bindings.set(entry.name.text, { origin: "@descriptor" })

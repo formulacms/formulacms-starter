@@ -136,7 +136,7 @@ A published formulacms release is identified only by its immutable, annotated Se
 
 formulacms is before version 1.0. Until then, any release, for example 0.3.0 to 0.3.1 or 0.3 to 0.4, may bring breaking changes and may have no upgrade path. When a release has no upgrade path, start a fresh site with it. The release notes and `starter.transitions.json` say whether you can upgrade to a release. From 1.0 on, a breaking change or a release without an upgrade path comes only with a new major version.
 
-This starter becomes your own fork. Regeneration creates a fresh starter for a new project; it never updates or overwrites an existing fork. To adopt a compatible release, use the [manual fork-upgrade playbook](./docs/starter/operations.md#fork-upgrade-playbook) and review every change in your own upgrade branch. Read the upgrade file for your version, if the release declares one, before any `git pull` or merge of a release, for example `git show <new-tag>:upgrades/<your-tag>-to-<new-tag>.md`. The releases 0.2.0 to 0.5.10 cannot update an older site: each one is for new sites only. Before you merge, validate the exact declared pair in `starter.transitions.json`:
+This starter becomes your own fork. Regeneration creates a fresh starter for a new project; it never updates or overwrites an existing fork. To adopt a compatible release, use the [manual fork-upgrade playbook](./docs/starter/operations.md#fork-upgrade-playbook) and review every change in your own upgrade branch. Read the upgrade file for your version, if the release declares one, before any `git pull` or merge of a release, for example `git show <new-tag>:upgrades/<your-tag>-to-<new-tag>.md`. The releases 0.2.0 to 0.5.11 cannot update an older site: each one is for new sites only. Before you merge, validate the exact declared pair in `starter.transitions.json`:
 
 ```bash
 node --import tsx scripts/check-release-transition.ts \
@@ -179,6 +179,8 @@ If you forget your password, or wrong guesses lock your account, run `pnpm owner
 ## Development
 
 The main commands are `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test:run`, `pnpm blocks:sync --check`, `pnpm check:tokens`, `pnpm check:public:images` and `pnpm check:preflight`. `pnpm test:run` proves that formulacms itself works in your site. Of your own blocks it checks only a few basic rules, for example that each one has an `aiHint`. Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and `pnpm build`, and look at the site. `pnpm lint` also shows warnings in the code of formulacms: look at the errors, and at the files in `site/`. `pnpm dev` runs one Convex watcher and starts Next.js after Convex is ready. `pnpm dev:dashboard` opens the Convex dashboard.
+
+Three commands work on your live site: `pnpm site:prod` deploys your code, `pnpm site:rollback` brings the earlier code back and keeps today's content, and `pnpm site:restore` brings back the code and the content of an earlier version. See [`docs/starter/put-online.md`](docs/starter/put-online.md).
 
 Cookies belong to the host name, not the port, so `localhost:3000` and `localhost:3001` share sign-in cookies. If one local app sends you to `/sign-in` unexpectedly, stop the other app, use separate browser profiles or host names, or clear the local session. This affects local browsers only.
 

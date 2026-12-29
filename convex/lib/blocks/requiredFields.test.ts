@@ -23,6 +23,7 @@ import {
   image,
   link,
   list,
+  number,
   relation,
   richText,
   select,
@@ -226,6 +227,23 @@ describe("blockFieldGaps", () => {
         block()
       )
     ).toHaveLength(1)
+  })
+
+  test("an empty line in a required list of plain texts stops Publish", () => {
+    const def = { primary: group({ days: list(text()) }) }
+    expect(codes(blockFieldGaps(def, block({ days: ["Monday", "", "Friday"] })))).toEqual([
+      { code: "required_empty", path: "primary.days.1", kind: "text" },
+    ])
+    expect(blockFieldGaps(def, block({ days: ["Monday", "Friday"] }))).toEqual([])
+  })
+
+  test.each([
+    { row: "shown", enabled: true, gaps: [{ code: "required_empty", path: "items.10.label", kind: "text" }] },
+    { row: "hidden", enabled: false, gaps: [] },
+  ])("an empty required field in row 11 stops Publish only while the row is shown: $row", ({ enabled, gaps }) => {
+    const def = { primary: group({}), items: list(group({ label: text() })) }
+    const rows = Array.from({ length: 10 }, (_, index) => ({ label: `Row ${index + 1}`, enabled: true }))
+    expect(codes(blockFieldGaps(def, block({}, [...rows, { label: "", enabled }])))).toEqual(gaps)
   })
 
   test("absent groups expose storage-optional content gaps", () => {
@@ -477,7 +495,7 @@ test("Fix4 internal gaps and schema-pattern paths stay dotted while emitted addr
 })
 
 describe("isRequiredField", () => {
-  test("Hero: all editorial fields and the button list are required", blockProfile(["hero"]), () => {
+  test("Hero: the button list and every field without .optional() are required", blockProfile(["hero"]), () => {
     const hero = blockDefs.hero
     expect(
       Object.fromEntries(
@@ -493,9 +511,9 @@ describe("isRequiredField", () => {
         ].map((path) => [path, isRequiredField(hero, path)])
       )
     ).toEqual({
-      "primary.eyebrow": true,
+      "primary.eyebrow": false,
       "primary.eyebrowLink": true,
-      "primary.eyebrowLinkLabel": true,
+      "primary.eyebrowLinkLabel": false,
       items: true,
       "primary.description": true,
       "primary.image": true,
@@ -512,7 +530,7 @@ describe("isRequiredField", () => {
     const def = blockDefs["rich-text"]
     expect(isRequiredField(def, "primary.body")).toBe(true)
     expect(isRequiredField(def, "primary.heading")).toBe(false)
-    expect(isRequiredField(def, "primary.heading", undefined, { titles: true })).toBe(true)
+    expect(isRequiredField(def, "primary.heading", undefined, { titles: true, optional: true })).toBe(true)
   })
 
   test("an accordion question may stay empty; its answer, the button label and the list itself may not", () => {
@@ -573,6 +591,56 @@ describe("isRequiredField", () => {
     expect(isRequiredField(def, "primary.rows.1.label", rows)).toBe(true)
   })
 
+  // In the shipped blocks each field follows its own definition.
+  test("an optional field of a Hero warns, also renamed; required it blocks, removed it is silent", () => {
+    const gaps = (fields: Parameters<typeof group>[0], primary: Record<string, unknown> = {}, type = "hero") => codes(blockFieldGaps(
+      { type, primary: group(fields) }, { ...block(primary), type }, { warnOptional: true }))
+    const warns = (path: string, kind = "text") => ({ code: "optional_empty", path, kind })
+    expect(gaps({ subtitle: text().optional() })).toEqual([warns("primary.subtitle")])
+    expect(gaps({ intro: text().optional() }, { subtitle: "Old words" })).toEqual([warns("primary.intro")])
+    expect(gaps({}, { subtitle: "" })).toEqual([])
+    expect(gaps({ subtitle: text() })).toEqual([{ ...warns("primary.subtitle"), code: "required_empty" }])
+    expect(gaps({ subtitle: text({ requiredToPublish: true }).optional() })).toEqual([{ ...warns("primary.subtitle"), code: "required_empty" }])
+    // Any kind of content; a field in a part that is left out goes with its part.
+    expect(gaps({
+      photo: image().optional(), rows: list(group({ note: text().optional() })), tags: list(text()).optional(),
+      card: group({ note: text().optional(), copy: text() }).optional(),
+    }, { photo: image().default, rows: [{ note: "Here" }, {}] })).toEqual([
+      warns("primary.photo", "image"), warns("primary.rows.1.note"), warns("primary.tags", "list"), warns("primary.card", "group"),
+    ])
+    // Titles, switches, choices, links and other blocks keep their rule.
+    expect(gaps({
+      heading: richText({ contract: "title" }).optional(), wide: boolean({ default: false }).optional(),
+      label: text().optional(), more: link({ pairsWith: "label" }).optional(),
+    })).toEqual([])
+    // The label of a link warns while the link leads somewhere; a link that does not work blocks.
+    const pair = { label: text().optional(), more: link({ pairsWith: "label" }) }
+    const more = (url: string) => ({ more: { type: "external", url } })
+    expect(gaps(pair, more("/menu"))).toEqual([warns("primary.label")])
+    expect(gaps(pair, more("#"))).toEqual([{ code: "link_pair", path: "primary.more", kind: "link" }])
+    expect(gaps(pair, more("/menu"), "own-block")).toEqual([])
+    expect(gaps({ subtitle: text().optional() }, {}, "own-block")).toEqual([])
+    // An address that does not work still blocks, once.
+    expect(gaps({ more: link().optional() }, { more: { type: "external", url: "#" } })).toEqual([{ code: "required_empty", path: "primary.more", kind: "link" }])
+  })
+
+  test("an optional number of a Hero warns while it is empty, 0 is a number; a choice without a value and a button without an icon are silent", () => {
+    const def = { type: "hero", items: list(button), primary: group({
+      price: number({ default: 10 }).optional(), size: select({ options: ["small", "large"], default: "small" }).optional(),
+    }) }
+    const row = { label: "Order", link: { type: "external", url: "/order" }, withIcon: false, enabled: true }
+    const gaps = (primary: Record<string, unknown>) => codes(blockFieldGaps(def, { ...block(primary, [row]), type: "hero" }, { warnOptional: true }))
+    expect(gaps({})).toEqual([{ code: "optional_empty", path: "primary.price", kind: "number" }])
+    expect(gaps({ price: 0 })).toEqual([])
+  })
+
+  test("only the checklist asks for the warning: the writer and the second check at Publish are as before", () => {
+    const def = { type: "hero", primary: group({ subtitle: text().optional() }) }
+    const hero = { ...block({ subtitle: "" }), type: "hero" }
+    expect(blockFieldGaps(def, hero)).toEqual([])
+    expect(codes(blockFieldGaps(def, hero, { optional: true }))).toEqual([{ code: "required_empty", path: "primary.subtitle", kind: "text" }])
+  })
+
   test("blockOutputShape follows the same rule for every registered block, titles included", () => {
     for (const type of REGISTERED_BLOCK_TYPES) {
       const def = blockDefs[type]
@@ -584,7 +652,7 @@ describe("isRequiredField", () => {
           type,
           path: field.path,
           // The shape also asks for content that a block of the owner may leave empty.
-          required: isRequiredField(def, field.path, undefined, { titles: true, optional: !formulacmsBlockTypes.includes(type) }),
+          required: isRequiredField(def, field.path, undefined, { titles: true, optional: true }),
         })
     }
   })
@@ -604,7 +672,6 @@ describe("isRequiredField", () => {
     hero.items = []
     expect(codes(blockFieldGaps(blockDefs.hero, hero))).toEqual([
       { code: "required_empty", path: "items", kind: "list" },
-      { code: "required_empty", path: "primary.eyebrow", kind: "text" },
       { code: "link_pair", path: "primary.eyebrowLink", kind: "link" },
       { code: "required_empty", path: "primary.description", kind: "richText" },
     ])

@@ -87,7 +87,7 @@ test("an update or a wrong merge that loses a field deletes nothing: the push na
   expect(deletions()).toEqual([])
   const [line] = lines.filter((text) => text.includes("Subtitle"))
   expect(line).toContain(`The block "Rich Text" has no field "Subtitle" now, but there are words of it on 3 pages: Home (English), `)
-  expect(line).toContain("They are not deleted.")
+  expect(line).toContain("They are not deleted. To show them, put the field back. If you only wanted another name, put the field back and change its label in fieldLabels. To delete them,")
   expect(line).toContain("when this file does not exist, create it with the line between [ and ]")
   expect(line).toMatch(/^The block .*\}$/)
   // The line that it prints works as it is.
@@ -107,7 +107,7 @@ test("a type that is changed by hand stops the push before the first change; a f
   await push()
   calls = []
   tables = backupOf(draft("home", "en", { body: ["The boat"] }), published("about", "fr", "About", { body: 5 }))
-  await expect(push()).rejects.toThrow('Your site was not put online. The field "Body" of the block "Rich Text" keeps its type. Remove it and add a new field with another name. It has words on 2 pages: Untitled page (English), About (French). The live site was not changed.')
+  await expect(push()).rejects.toThrow('Your site was not put online. The field "Body" of the block "Rich Text" keeps its type. Add a new field with another name first, then remove this one. It has words on 2 pages: Untitled page (English), About (French). The live site was not changed.')
   expect(calls.some((call) => call.includes("deploy:backend"))).toBe(false)
 })
 

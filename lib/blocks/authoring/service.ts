@@ -17,6 +17,7 @@ import {
   type UpdatedBlock,
 } from "./persist"
 import { blockTypeToCurrentSpecs } from "./despec"
+import { emptySamplePaths } from "./factory-policy"
 import { changedFields, namesField } from "./gate-errors"
 import { readBlockModelSourceRevision } from "./model-source-revision"
 import { readManifest } from "./registration"
@@ -83,7 +84,8 @@ export class BlockSourceConflictError extends Error {
  * Callers enforce local/owner/installation authority before entering this
  * source-only service; these callbacks are not an authorization bypass. */
 export type BlockModelAdapters = {
-  runModelGate: (type: string, root: string) => Promise<void>
+  /** `emptySamples`: what the stored sample left empty before the update. It is not judged again. */
+  runModelGate: (type: string, root: string, emptySamples: string[]) => Promise<void>
 }
 
 /** The use of a block and whether the backend still has it. */
@@ -155,11 +157,14 @@ async function reviewedSourceIsCurrent(
   }
 }
 
-/** The block as its files are now, for the parse of an update. */
-export async function readStoredBlockSpec(type: string, root = process.cwd()) {
+async function readStoredBlock(type: string, root: string) {
   const entry = (await readManifest(root)).find((item) => item.type === type)
-  return entry && (await blockTypeToCurrentSpecs(root, entry)).spec
+  return entry && blockTypeToCurrentSpecs(root, entry)
 }
+
+/** The block as its files are now, for the parse of an update. */
+export const readStoredBlockSpec = async (type: string, root = process.cwd()) =>
+  readStoredBlock(type, root).then((block) => block && { ...block.spec, preview: block.preview })
 
 export async function updateBlockModel(
   request: { specJson: string } & ReviewedBlockSource,
@@ -171,10 +176,9 @@ export async function updateBlockModel(
     root,
     { block: request.expectedType, source: "updateBlockModel" },
     async () => {
-      const stored = (await reviewedSourceIsCurrent(request, request.expectedType, root))
-        ? await readStoredBlockSpec(request.expectedType, root)
-        : undefined
-      const spec = parseBlockSpecJson(request.specJson, { stored })
+      const { spec: stored, preview } = ((await reviewedSourceIsCurrent(request, request.expectedType, root)) &&
+        await readStoredBlock(request.expectedType, root)) || {}
+      const spec = parseBlockSpecJson(request.specJson, { stored: stored && { ...stored, preview } })
       const modules = blockPaths(spec.type, root)
       const paths = [modules.descriptor, modules.renderer, "lib/blocks/builder.ts", readListSource(root).blocks].map((path) => join(/* turbopackIgnore: true */ root, path))
       assertAuthoringPaths(root, paths)
@@ -187,7 +191,7 @@ export async function updateBlockModel(
       // A file that somebody saved after that keeps its newer content.
       const result = await updateBlockType(spec, root)
       try {
-        await adapters.runModelGate(spec.type, root)
+        await adapters.runModelGate(spec.type, root, stored ? emptySamplePaths({ ...stored, preview }) : [])
       } catch (error) {
         // The drawing can only follow after its fields. When nothing else is
         // wrong the update stays, and the answer says where to correct it.

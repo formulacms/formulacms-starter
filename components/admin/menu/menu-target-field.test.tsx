@@ -94,7 +94,7 @@ describe("MenuTargetField shared page picker", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Internal link" }))
     fireEvent.click(screen.getByRole("button", { name: /select page \(fr\)/i }))
-    fireEvent.click(screen.getByRole("button", { name: /services français/i }))
+    fireEvent.click(screen.getByRole("option", { name: /services français/i }))
 
     expect(onChange).toHaveBeenLastCalledWith({
       type: "internal",

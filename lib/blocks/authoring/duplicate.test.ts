@@ -150,6 +150,23 @@ test("custom text and image keep their actual renderer, values and scoped style 
   await renameBlockMetadata("new-portrait", "New picture", root)
   expect((await readManifest(root)).slice(-2).map(e => e.label)).toEqual(["Portrait", "New picture"])
 })
+test.each([
+  { description: "Portrait", shown: "New Portrait" },
+  { description: "Photo card", shown: "New Portrait" },
+  { description: "Portrait of a person", shown: "Portrait of a person" },
+])("the description $description becomes $shown in the copy", async ({ description, shown }) => {
+  await fixture()
+  await persistBlockSpec(parseBlockSpecJson(JSON.stringify({
+    type: "photo-card", label: "Portrait", description, icon: "Layers", group: "misc",
+    labels: { en: { label: "Portrait", description }, fr: { label: "Portrait", description: "Une photo et un nom" } },
+    primary: { kind: "group", fields: { caption: { kind: "text" } } },
+  })), { root })
+  expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
+  expect((await readManifest(root)).at(-1)).toMatchObject({ type: "new-portrait", description: shown })
+  expect((await definition("new-portrait")).labels).toEqual({
+    en: { label: "New Portrait", description: shown }, fr: { label: "New Portrait", description: "Une photo et un nom" },
+  })
+})
 test("registered Rich text keeps localized content, title role and body contract without legacy exemptions", blockProfile(["rich-text"]), async () => {
   await fixture()
   const before = await read(blockPaths("rich-text", root).descriptor)

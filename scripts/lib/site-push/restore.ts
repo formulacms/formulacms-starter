@@ -1,11 +1,11 @@
 import { unlinkSync } from "node:fs"
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { readPlace } from "../../../lib/place"
-import { LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../../lib/site/list-source"
 import { tableOfFile } from "../../../lib/site/own-tables"
-import { assertBlocksInstalled, failureLine, parseBlockList } from "./block-uses"
+import { assertBlocksInstalled, failureLine } from "./block-uses"
+import { addCheckout, blocksOfCommit, removeCheckout } from "./checkout"
 import { checkedCommand, pageBuildEnvironment, runCommand, type CommandRunner } from "./process"
 import { deploymentUrl, readVercelProject, type PushOptions } from "./push"
 import { PushStore, readKeepBackups, RESTORE_PENDING, versionName, type PushRecord, type StepResult } from "./store"
@@ -157,9 +157,7 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       // Read/validate the chosen layout before taking any new backup.
       const chosenTables = await readZip(chosen.backupPath)
       // The code of that version comes back with its data, so today's list does not count.
-      const siteList = await run("Block list lookup", "git", ["ls-tree", "--name-only", chosen.commitSha, SITE_BLOCK_MANIFEST])
-      const list = await run("Block list lookup", "git", ["show", `${chosen.commitSha}:${siteList || LIBRARY_BLOCK_MANIFEST}`])
-      assertBlocksInstalled("restore", chosenTables, parseBlockList(list))
+      assertBlocksInstalled("restore", chosenTables, await blocksOfCommit(run, chosen.commitSha))
       assertRunning()
       await run("Pre-restore backup", "pnpm", ["exec", "convex", "export", ...convexSelector(target, "export"),
         "--include-file-storage", "--path", comparisonPath], root, true)
@@ -215,24 +213,13 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       if (settingsPath !== path) await run("Vercel settings", "vercel", ["pull", "--yes", "--environment=production"], path, true)
       settingsPath = path
     }
-    const checkout = async (sha: string): Promise<string> => {
-      const work = join(store.directory, "work")
-      await mkdir(work, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error })
-      if (!(await lstat(work)).isDirectory() || (await lstat(work)).isSymbolicLink()) throw new Error("Restore work folder must be a real directory.")
-      await chmod(work, 0o700)
-      const path = await mkdtemp(join(work, `${state.phase}-`))
-      state.worktrees.push(path)
-      await writeMarker(store, state)
-      await run("Temporary checkout", "git", ["worktree", "add", "--detach", path, sha], root, true)
-      const installEnv = { ...env, CI: "true" }
-      try { await run("Offline dependency install", "pnpm", ["install", "--frozen-lockfile", "--offline"], path, true, installEnv) }
-      catch { assertRunning(); await run("Dependency install", "pnpm", ["install", "--frozen-lockfile"], path, true, installEnv) }
-      await mkdir(join(path, ".vercel"), { mode: 0o700, recursive: true })
-      if (!(await lstat(join(path, ".vercel"))).isDirectory()) throw new Error("Checkout .vercel must be a real directory.")
-      await copyFile(join(root, ".vercel/project.json"), join(path, ".vercel/project.json"))
-      await chmod(join(path, ".vercel/project.json"), 0o600)
-      return path
-    }
+    const checkout = (sha: string): Promise<string> => addCheckout({
+      root, directory: store.directory, env, run, name: state.phase, sha, assertRunning,
+      onFolder: async (path) => {
+        state.worktrees.push(path)
+        await writeMarker(store, state)
+      },
+    })
     const verifyCheckoutTarget = async (path: string) => {
       const actual = await identityOf("Checkout backend identity", path)
       assertPushIdentity({ backend: actual, vercelProjectId: await readVercelProject(path, env) }, chosen)
@@ -354,18 +341,6 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       await writeMarker(store, state)
       await replaceContent(live)
     }
-    const removeCheckout = async (path: string) => {
-      try { await lstat(path) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return
-        throw error
-      }
-      try { await run("Remove temporary checkout", "git", ["worktree", "remove", "--force", path]) }
-      catch (error) {
-        // worktree add may have failed after mkdtemp but before registration.
-        // rmdir only removes an empty directory; it cannot erase any checkout.
-        try { await rmdir(path) } catch { throw error }
-      }
-    }
     try {
       if (state.phase === "restoring") {
         try {
@@ -411,7 +386,7 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       // These are our detached checkouts only. Generated files and installs are
       // disposable; --force is bounded to marker paths validated by readMarker.
       for (const worktree of [...state.worktrees]) {
-        try { await removeCheckout(worktree) }
+        try { await removeCheckout(run, worktree) }
         catch { print(`Warning: temporary checkout left at ${worktree}.`) }
       }
       try { await store.retainBackups(keep, [state.freshBackupPath ?? chosen.backupPath, chosen.backupPath]) }
@@ -431,7 +406,7 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       if (!interrupted && !state.backendState) {
         await removeMarker(store)
         for (const path of state.worktrees) {
-          try { await removeCheckout(path) }
+          try { await removeCheckout(run, path) }
           catch { print(`Warning: temporary checkout left at ${path}.`) }
         }
         print("Restore stopped before changing the site.")

@@ -377,7 +377,7 @@ export async function updateBlockAction({
       updateBlockModel(
         { specJson, expectedType, expectedSourceRevision },
         {
-          runModelGate: (type) => runBlockGate(type),
+          runModelGate: runBlockGate,
         },
         process["cwd"]()
       )

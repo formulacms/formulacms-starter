@@ -64,6 +64,8 @@ export async function duplicateRevision(type: string, root = process.cwd()) {
   try { return (await snapshot(type, root)).revision } catch { return null }
 }
 
+const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, "-")
+
 type Edit = { start: number; end: number; value: string }
 function edit(source: string, edits: Edit[]) {
   for (const { start, end, value } of edits.sort((a, b) => b.start - a.start))
@@ -129,7 +131,7 @@ function ownNames(file: ts.SourceFile, isDefinition: (specifier: string) => bool
 
 // Preserve formatting, user strings, field names and every renderer expression.
 // Only descriptor discriminators, display labels and module bindings move.
-function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean, path: string) {
+function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean, path: string, onlyName: (text: string) => boolean) {
   const file = ts.createSourceFile(renderer ? "renderer.tsx" : "descriptor.ts",
     source, ts.ScriptTarget.Latest, true)
   if (Reflect.get(file, "parseDiagnostics")?.length) refuse("source")
@@ -206,6 +208,8 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
           for (const locale of labels.properties) {
             if (!ts.isPropertyAssignment(locale)) refuse("source")
             replace(property(locale.initializer, "label"), JSON.stringify(label))
+            const description = property(locale.initializer, "description")
+            if (ts.isStringLiteralLike(description) && onlyName(description.text)) replace(description, JSON.stringify(label))
           }
         }
       }
@@ -308,7 +312,6 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       async function available(latest: typeof current) {
         if (latest.revision !== expected) refuse("stale")
         const library = readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") as typeof latest.entries
-        const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, "-")
         for (const entry of [...latest.entries, ...library]) {
           const labels = readBlockDefinition(entry.type)?.labels
           if (entry.type === type || normalized(entry.label) === type ||
@@ -338,8 +341,10 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         // No backend calls between this reread and exclusive creation.
         await available(await snapshot(from, root))
       }
-      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false, current.paths.descriptor)
-      const bindRenderer = prepareRebind(current.renderer, from, type, label, true, current.paths.renderer)
+      // A description that a person wrote stays. One that is only the old name or type becomes the new name.
+      const onlyName = (text: string) => [from, normalized(current.entry.label)].includes(normalized(text))
+      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false, current.paths.descriptor, onlyName)
+      const bindRenderer = prepareRebind(current.renderer, from, type, label, true, current.paths.renderer, onlyName)
       const styleSource = scopedCss(current.css ?? "", from, type)
       validating = true
       const def = await loadCurrentBlockDefinition(root, current.entry)
@@ -354,6 +359,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       if (requireHeading) delete heading.optional
       spec.type = type
       spec.label = label
+      if (onlyName(spec.description)) spec.description = label
       spec.preview = structuredClone(def.preview)
       const chosen: string[] = []
       const pageFields = [...emptyPageFields(spec.primary, "primary", spec.preview.primary, chosen),

@@ -200,6 +200,8 @@ export function text(
     placeholder?: string
     /** False for stored text that is identity/structure, not editor-authored copy. */
     editorial?: boolean
+    /** On an optional field: optional in storage only, for old rows. Publish still asks for it. */
+    requiredToPublish?: boolean
     /** Editor-authored copy reserved for the site owner, never an AI writer. */
     ownerOnly?: boolean
     /**

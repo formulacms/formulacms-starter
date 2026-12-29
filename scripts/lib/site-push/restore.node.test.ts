@@ -705,6 +705,27 @@ describe("N1-N3 recovery", () => {
     expect(signals.listenerCount(signal)).toBe(0)
   })
 
+  test.each([1, 3])("keepBackups %s: refused tries of site:prod after a restore keep the backup from before the restore, and the one that site:restore takes", async (keep) => {
+    await writeFile(join(root, "formulacms.versions.json"), JSON.stringify({ keepBackups: keep }))
+    await mkdir(join(root, "convex/_generated"), { recursive: true })
+    for (const name of ["api.js", "api.d.ts", "server.js", "dataModel.d.ts"]) await writeFile(join(root, "convex/_generated", name), "fixture")
+    await mkdir(join(root, "lib/blocks"), { recursive: true })
+    await writeFile(join(root, "lib/blocks/blocks.manifest.json"), JSON.stringify([{ type: "rich-text", label: "Rich text",
+      description: "Fixture", icon: "Box", group: "Fixture", origin: "system", admission: { exempt: [] } }]))
+    await restore({ number: 1 })
+    const records = await store.readRecords()
+    const beforeRestore = records.find((row) => row.kind === "backup")!.backupPath
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(pushSite({ root, home, env: { NODE_ENV: "test" }, runner, print: () => {},
+        readZip: async () => backupOf(livePage("home", "en", "Home", ["hero"])) })).rejects.toThrow("Your site was not put online")
+      expect((await readdir(store.backupsPath)).length).toBeLessThanOrEqual(keep + 3)
+    }
+    expect((await lstat(beforeRestore)).isFile()).toBe(true)
+    calls = []
+    expect((await restore({ number: undefined })).outcome).toBe("restored")
+    expect(calls.find((call) => call.args.includes("import"))?.args).toContain(records[1].backupPath)
+  })
+
   test("site:prod refuses the same pending marker", async () => {
     await mkdir(join(root, "convex/_generated"), { recursive: true })
     for (const name of ["api.js", "api.d.ts", "server.js", "dataModel.d.ts"]) await writeFile(join(root, "convex/_generated", name), "fixture")

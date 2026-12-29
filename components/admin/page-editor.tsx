@@ -4786,7 +4786,7 @@ function PageEditorSession({
                   locale: getLocaleDisplayName(targetDraftLocale),
                 })}
               </Badge>
-            ) : (
+            ) : otherLocales.length > 0 && (
               // The language switch never shrinks: a control that does not fit
               // beside it (Translate) wraps onto its own line below.
               <div className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-1">
@@ -4847,7 +4847,10 @@ function PageEditorSession({
               </div>
             )}
 
-            <div className="mx-1 hidden h-6 w-px shrink-0 bg-border md:block" />
+            {/* One language has no such tools, so also no line after them. */}
+            {(targetDraftLocale || otherLocales.length > 0) && (
+              <div className="mx-1 hidden h-6 w-px shrink-0 bg-border md:block" />
+            )}
 
             {/* Lifecycle actions apply to the whole page. */}
             <div className="col-start-3 row-start-2 flex items-center gap-1 sm:gap-2">

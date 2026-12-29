@@ -1,4 +1,5 @@
 import { isMissingPageName } from "./checklist"
+import { isWarningGap } from "@/convex/lib/blocks/requiredFields"
 import type { PrePublishChecklist } from "./types"
 import en from "@/messages/admin/en.json"
 import type { ChecklistTarget } from "./checklist-target"
@@ -42,6 +43,7 @@ const CONTENT_ISSUE_CODES = new Set([
   "missing_link_address",
   "placeholder_image",
   "placeholder_icon",
+  "optional_empty",
 ])
 
 export function isChecklistHeading(item: PrePublishChecklistItem) {
@@ -58,8 +60,7 @@ export function hasChecklistBlockField(item: PrePublishChecklistItem) {
     item.code === "broken_internal_link" ||
     item.code === "archived_relation_target" ||
     isLinkWarning(item) ||
-    item.code === "placeholder_image" ||
-    item.code === "placeholder_icon"
+    isWarningGap(item.code)
 }
 
 export function buildPageReadinessSuggestions(
@@ -109,10 +110,10 @@ export function buildPageReadinessSuggestions(
   const fieldBlocker = checklist.blockers.find((item) =>
     item.code !== "h1_missing" && item.code !== "h1_multiple" && CONTENT_ISSUE_CODES.has(item.code)
   )
-  // One focus action: a blocker first, else the first link or
-  // placeholder warning's field.
+  // One focus action: a blocker first, else the field of the first link,
+  // placeholder or empty field warning.
   const fieldWarning = checklist.warnings.find((item) =>
-    isLinkWarning(item) || item.code === "placeholder_image" || item.code === "placeholder_icon")
+    isLinkWarning(item) || isWarningGap(item.code))
   if (!fieldBlocker && fieldWarning && resolveTarget) {
     const target = resolveTarget(fieldWarning)
     suggestions.push({

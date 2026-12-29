@@ -570,8 +570,9 @@ export function PageJobCard({
 }
 
 function reviewGapItems(block: Block | undefined, locale: string): PrePublishChecklistItem[] {
-  // The editor's own mapping: a grey box is a warning, not a blocker.
-  return block ? blockChecklistItems(block, locale) : []
+  // The editor's own mapping: a grey box is a warning, not a blocker. Only the
+  // publication checklist names an empty optional field.
+  return block ? blockChecklistItems(block, locale).filter((item) => item.code !== "optional_empty") : []
 }
 
 function ReviewList({

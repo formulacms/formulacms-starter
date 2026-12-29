@@ -1,6 +1,6 @@
 import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { readListSource, SITE_BLOCK_MANIFEST } from "../../site/list-source"
-import { REMOVED_FIELDS_PATH, removedPaths, withRemovals } from "../../site/removed-fields"
+import { FieldChangeRefusedError, REMOVED_FIELDS_PATH, removedPaths, withRemovals } from "../../site/removed-fields"
 import { siteCss } from "../../site/generated-outputs"
 import { RECORD_PATH, readRecord, serializeRecord, withDeletedItem } from "../../site/record"
 import { readPlace } from "../../place"
@@ -609,6 +609,50 @@ function withIconOptIns(field: FieldSpec, stored?: FieldSpec, inButton = false):
     isButtonDefinition(specToPrimitive(field))) }
 }
 
+/** What an update does not name stays as it is stored: a label, a hint or a sample
+ * text goes only with its field. withStoredSample keeps the example by the same rule.
+ * A label with a wrong path is refused, before the dead ones are dropped. */
+function withStoredFacts(spec: BlockSpec, stored: BlockSpec): BlockSpec {
+  const fieldLabels = { ...stored.fieldLabels, ...spec.fieldLabels }
+  removedFields(stored, { ...spec, fieldLabels })
+  const [now, before] = [spec, stored].map((from) => [...specFieldsByPath(from).keys()].filter((path) => path !== "primary" && !path.endsWith("[]")))
+  const plain = (path: string) => path.replace(/^primary\.|\[\d*\]/g, "")
+  for (const key of Object.keys(spec.fieldLabels ?? {}))
+    if (!now!.includes(key) && !before!.includes(key))
+      throw new FieldChangeRefusedError("label", key, now!.find((path) => plain(path) === plain(key)) ?? "")
+  const localizedSample = { ...stored.localizedSample, ...spec.localizedSample }
+  for (const [language, copy] of Object.entries(stored.localizedSample ?? {})) {
+    const given = spec.localizedSample?.[language] ?? {}
+    const named = new Set(Object.keys(given).map((key) => localizedSamplePath(key).join(".")))
+    const kept = Object.entries(copy).filter(([key]) => !named.has(localizedSamplePath(key).join(".")))
+    localizedSample[language] = { ...Object.fromEntries(kept), ...given }
+  }
+  const { labels, markdownImport, coverage, emptyLookApproved, aiHint } = stored
+  return {
+    markdownImport, coverage, emptyLookApproved,
+    // The block has one name for all languages, so a new name goes into the stored ones.
+    labels: spec.label === stored.label ? labels : withOneNewBlockName({ ...spec, labels }).labels,
+    ...spec, fieldLabels, localizedSample,
+    aiHint: { purpose: spec.aiHint?.purpose ?? aiHint?.purpose, fields: spec.aiHint?.fields ?? aiHint?.fields },
+  }
+}
+
+/** Each sample text that an update leaves in the block fits its field, in each language:
+ * a lower limit never puts a text of ours in place of the site owner's. */
+function assertSampleTextsFit(spec: BlockSpec, preview: Record<string, unknown>) {
+  const texts = (value: unknown, key = ""): [string, string][] => typeof value === "string" ? [[key, value]]
+    : Array.isArray(value) ? value.flatMap((row, index) => texts(row, `${key}[${index}]`))
+    : isRecord(value) ? Object.entries(value).flatMap(([name, child]) => texts(child, key ? `${key}.${name}` : name)) : []
+  const fields = specFieldsByPath(spec)
+  const { localizedSample = {} } = withLiveFacts({ ...spec, localizedSample: { ...spec.localizedSample, preview: Object.fromEntries(texts(preview)) } })
+  for (const [place, copy] of Object.entries(localizedSample))
+    for (const [key, text] of Object.entries(copy)) {
+      const field = fields.get((/[.[]/.test(key) ? key : `primary.${key}`).replace(/\[\d+\]/g, "[]"))
+      const max = field?.kind === "text" ? field.config?.maxLength as number | undefined : undefined
+      if (max !== undefined && text.length > max) throw new FieldChangeRefusedError("sample", key, place, `${max}`)
+    }
+}
+
 type BlockFields = Pick<BlockSpec, "primary" | "items">
 function withBlockIconOptIns<S extends BlockFields>(spec: S, stored?: BlockFields): S {
   const rows = (from?: BlockFields) => from?.items && { kind: "list" as const, item: from.items.item }
@@ -619,7 +663,7 @@ function withBlockIconOptIns<S extends BlockFields>(spec: S, stored?: BlockField
 
 /** A field that an update adds is not required: the pages that use the block
  * have no value for it, and each of them would stop at Publish (owner,
- * 2026-12-28). A spec that wants it required says `"optional": false`. */
+ * 2026-12-28). A spec that wants it required says `"optional": false`. Without a word the stored mark stays. */
 function withNewFieldsOptional<F extends FieldSpec>(field: F, raw: unknown, stored?: FieldSpec): F
 function withNewFieldsOptional(field: FieldSpec, raw: unknown, stored?: FieldSpec): FieldSpec {
   const input = isRecord(raw) ? raw : {}
@@ -630,9 +674,12 @@ function withNewFieldsOptional(field: FieldSpec, raw: unknown, stored?: FieldSpe
   const before = stored?.kind === "group" ? stored.fields : {}
   return { ...field, fields: Object.fromEntries(Object.entries(field.fields).map(([name, child]) => {
     const own = inputs[name]
-    const next = withNewFieldsOptional(child, own, before[name])
-    return [name, before[name] || ["group", "boolean", "select"].includes(child.kind) ? next
-      : { ...next, optional: !(isRecord(own) && own.optional === false) } as FieldSpec]
+    const stays = !(isRecord(own) && typeof own.optional === "boolean") && before[name]?.kind === "text" && before[name].config?.requiredToPublish
+    const next = withNewFieldsOptional(stays && child.kind === "text"
+      ? { ...child, config: { ...child.config, requiredToPublish: true } } : child, own, before[name])
+    const optional = isRecord(own) && typeof own.optional === "boolean" ? own.optional
+      : before[name] ? before[name].optional : !["group", "boolean", "select"].includes(child.kind) || undefined
+    return [name, optional === undefined ? next : { ...next, optional } as FieldSpec]
   })) }
 }
 
@@ -677,6 +724,7 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
           // The default (translatable) is omitted.
           translatable:
             optBoolean(config, "translatable") === false ? false : undefined,
+          requiredToPublish: optBoolean(config, "requiredToPublish") === true ? true : undefined,
           ownerOnly: optBoolean(config, "ownerOnly") === true ? true : undefined,
           shownWith: shownWithNames(config, path),
         },
@@ -1106,6 +1154,34 @@ function settleLocalizedSample(
   return spec.localizedSample
 }
 
+/** The sample that an update leaves out stays as it is stored. Only a new field,
+ * and a stored value that its field does not take any more, gets an example. */
+function withStoredSample(spec: BlockSpec, stored: BlockSpec, preview: BlockSpec["preview"]): BlockSpec {
+  const example = resolveBlockSpecPreview({ ...spec, preview: undefined })
+  const keep = (field: FieldSpec, old: FieldSpec | undefined, value: unknown, made: unknown): unknown => {
+    if (!old) return made
+    if (field.kind === "group" && old.kind === "group" && isRecord(value) && isRecord(made))
+      return Object.fromEntries(Object.entries(field.fields).map(([name, child]) => [name, keep(child, old.fields[name], value[name], made[name])])
+        .filter(([, kept]) => kept !== undefined))
+    if (value === undefined && field.optional) return undefined
+    const next = field.kind === "list" && old.kind === "list" && Array.isArray(value)
+      // Rows that fit stay; a higher minimum adds only the missing ones.
+      ? [...value, ...(made as unknown[]).slice(value.length, field.config?.min ?? 0)].slice(0, field.config?.max)
+        .map((row) => keep(field.item, old.item, row, synthesizedPreviewValue(field.item, "items", 0))) : value
+    try {
+      validatePreviewValue(field, next, "preview")
+      return next
+    } catch { return made }
+  }
+  const rows = (from: BlockSpec) => from.items && { kind: "list" as const, item: from.items.item, config: { min: from.items.min, max: from.items.max } }
+  const items = rows(spec)
+  return { ...spec, preview: {
+    primary: keep(spec.primary, stored.primary, preview?.primary, example.primary),
+    ...(items && { items: keep(items, rows(stored), preview?.items, example.items) }),
+    ...spec.preview,
+  } }
+}
+
 /** An update never sets the level of a sample title, whatever the answer says:
  * a title that the stored sample has keeps its level, in each language, and a
  * new one starts at the level of its field. */
@@ -1232,7 +1308,7 @@ export function assertNewPairedLinkCoverage(
 
 function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, stored?: BlockSpec): BlockSpec {
   if (!isRecord(raw)) fail("root must be an object")
-  if (raw.renamedFrom !== undefined) fail("renamedFrom is reserved; field renames are not supported")
+  if (raw.renamedFrom !== undefined) throw new FieldChangeRefusedError("renamed")
 
   const type = reqString(raw, "type")
   if (!KEBAB.test(type)) fail("type must be kebab-case")
@@ -1249,7 +1325,7 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, 
 
   const group =
     raw.group === undefined
-      ? inferBlockGroup({ type, label, description })
+      ? stored?.group ?? inferBlockGroup({ type, label, description })
       : reqString(raw, "group")
   if (!ALLOWED_GROUPS.has(group)) {
     fail(
@@ -1277,8 +1353,9 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, 
     primary = withNewFieldsOptional(primary, raw.primary, stored.primary)
     if (items && isRecord(raw.items)) {
       const { item } = items
+      const optional = raw.items.optional ?? (!stored.items || stored.items.optional)
       items = { ...items, item: withNewFieldsOptional(item, raw.items.item, stored.items?.item),
-        ...(!stored.items && raw.items.optional !== false && { optional: true }) }
+        ...(typeof optional === "boolean" && { optional }) }
     }
   }
 
@@ -1331,7 +1408,9 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, 
   }
   // A new block's own rows are judged before dead rows are pruned.
   if (creation) assertNewPairedLinkCoverage(declared)
-  const parsed = withLiveFacts(withStoredUnnamedLinks(declared, stored))
+  const update = stored?.type === type ? withStoredFacts(declared, stored) : declared
+  const parsed = withLiveFacts(withStoredUnnamedLinks(update, stored))
+  if (stored?.type === type) assertSampleTextsFit(parsed, { ...stored.preview, ...parsed.preview })
   // Localized copy overrides the preview when the page editor inserts a sample.
   if (proposal && parsed.localizedSample)
     raw.localizedSample = settleLocalizedSample(parsed, (field, value) => settleProposedDoc(field, value))
@@ -2142,6 +2221,8 @@ export async function setBlockArchived(
 
 const definitionOf = ({ primary, items }: BlockSpec) =>
   ({ primary: specToPrimitive(primary), items: items && specToPrimitive({ kind: "list", item: items.item }) })
+const removedFields = (before: BlockSpec, after: BlockSpec) =>
+  removedPaths(after.type, definitionOf(before), definitionOf(after), { ...after.fieldLabels, ...before.fieldLabels })
 
 export async function updateBlockType(
   inputSpec: BlockSpec,
@@ -2160,16 +2241,17 @@ export async function updateBlockType(
       const { spec: previousSpec, admissionSpec: previousAdmissionSpec, preview } =
         await blockTypeToCurrentSpecs(root, entry)
       const spec = withStoredTitleLevels(
-        withStoredUnnamedLinks(withBlockIconOptIns(inputSpec, previousSpec), previousSpec),
+        withStoredUnnamedLinks(withStoredSample(withBlockIconOptIns(inputSpec, previousSpec), previousSpec, preview), previousSpec),
         { preview, localizedSample: previousSpec.localizedSample })
-      const removed = removedPaths(blockType, definitionOf(previousSpec), definitionOf(spec))
+      const removed = removedFields(previousSpec, spec)
       const writesRemovals = removed.length > 0 && readListSource(root).blocks === SITE_BLOCK_MANIFEST
       admitBlockSpec(spec, existingAdmissionExemptions(previousAdmissionSpec, entry.admission.exempt))
       assertBlockSpecHasValidDefaults(spec)
       assertBlockSpecPreview(spec)
       assertEditorialContent(spec, previousSpec)
-      assertCompleteSample(spec)
-      const scaffold = scaffoldBlock(spec, { root })
+      // A stored sample is not judged again: only what this update gives.
+      assertCompleteSample(inputSpec)
+      const scaffold = scaffoldBlock(spec, { root, stored: previousSpec })
       const descriptorPath = scaffold.descriptorPath
       const rendererPath = scaffold.rendererPath
 

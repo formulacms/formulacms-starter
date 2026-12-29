@@ -2862,6 +2862,7 @@
         "missingAddress": "Add a URL identifier in Settings.",
         "placeholderImage": "{label}: still the grey placeholder image.",
         "placeholderIcon": "{label}: missing icon.",
+        "optionalEmpty": "{block}: {field} is empty.",
         "missingLinkAddress": "{label}: missing link address."
       },
       "goToField": "Go to field",

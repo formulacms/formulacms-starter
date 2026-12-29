@@ -93,6 +93,7 @@ import {
   readPreviewClick,
   type PreviewClickPoint,
 } from "./rich-text-caret"
+import { LinkCovers } from "./link-covers"
 
 type PreviewFieldTarget = {
   fieldPath: string
@@ -1887,6 +1888,7 @@ export function PageLivePreviewCanvas({
   )
   return (
     <div className="contents" ref={canvasHost}>
+      <LinkCovers />
       <AdminBlockPreviewZone
         pageType={pageType}
         heading={

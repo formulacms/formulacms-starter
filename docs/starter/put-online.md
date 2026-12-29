@@ -1,40 +1,45 @@
 # Put your site online and go back
 
-Two commands work on your live site:
+Three commands work on your live site:
 
 - `pnpm site:prod` deploys your code to your live site. Visitors then see it.
-- `pnpm site:restore` is for an emergency. It goes back to an earlier version and
-  also replaces your pages and messages with those of that version.
+- `pnpm site:rollback` goes back when the new code is wrong. The earlier code is
+  online again. Today's pages, messages and bookings stay.
+- `pnpm site:restore` goes back when content is lost. It replaces your pages and
+  messages with those of an earlier version, and also brings back its code.
 
 **`git push` saves your code. It does not change your live site.
 `pnpm site:prod` deploys your code to your live site.**
 
 Run them in your own site's folder, after linking it to its Convex backend and
 Vercel project. They do not run in the formulacms source repository. Commit your
-changes first: both commands refuse changes that are not saved in Git. Keep the
-Git history: going back needs the code of that version.
+changes first: `site:prod` and `site:restore` refuse changes that are not saved in
+Git. `site:rollback` leaves them as they are. Keep the Git history: going back
+needs the code of that version.
 
-Both commands support sites served at the domain root (no basePath).
+The commands support sites served at the domain root (no basePath).
 
 The contact form needs the modules Email, Inbox and Form on the live site. Turn
 them on in Settings, Modules: Email first.
 
 ```sh
 pnpm site:prod
+pnpm site:rollback [<number of a version>]
 pnpm site:restore [<number of a version>]
 ```
 
-**To go back when the new code is wrong, deploy the earlier code again.** Today's
-pages and messages stay. Only the words of a field that you removed do not come
-back. `git log` shows the commits:
+## Which way back
 
-```sh
-git checkout <earlier commit>
-pnpm site:prod
-git switch -
-```
+- **The code is wrong**, for example a block looks bad: `pnpm site:rollback`.
+  Nothing that you or your visitors saved is lost.
+- **Content is lost**, for example pages were deleted: `pnpm site:restore 12`. You
+  get the pages and messages from just before version 12 went online. Newer
+  changes and messages go away; they stay in a backup.
 
-The last line brings your newest code back to your folder.
+Do not use Instant Rollback in Vercel alone: it changes only the pages, and the
+backend keeps the newer code.
+
+## Versions
 
 Each time that you put your site online, the command saves a **version**: the
 code, the data from just before, and the date. The messages name a version by its
@@ -47,10 +52,62 @@ Your site is online: https://example.vercel.app. This is the version of Fri 18:2
 A version that is older than six days has its day too (`Fri Dec 4, 14:10`). A
 version of another year also has the year.
 
-In an emergency, when the pages and messages must go back too, give the number:
-`pnpm site:restore 12`. Without a number, restore
-chooses the latest version whose backend was updated. If a restore was
-interrupted, the same command without a number resumes it instead.
+Without a number, `pnpm site:restore` chooses the latest version whose backend was
+updated. If a restore was interrupted, the same command without a number resumes it
+instead.
+
+## Go back to the earlier code
+
+```sh
+pnpm site:rollback
+```
+
+The command proposes the last earlier version with other code whose pages were
+online. For another version, give its number: `pnpm site:rollback 12`. This also
+works when the backup of that version is gone.
+
+Before you answer, it shows the date, the number and the commit message of the
+version that is online and of the version that comes back. It also says:
+
+- which fields only the newer code has. Their words do not show for now, but they
+  are not deleted.
+- which fields come back empty, because you removed them and their words were
+  deleted. Earlier code cannot bring these words back.
+
+Answer `y` or `yes` to go on. Any other answer changes nothing. Do not change pages
+until the command is finished: it compares the earlier code with the pages of the
+moment when it started. A broken block in your folder does not stop the command.
+
+The command makes a backup, builds the pages of the earlier code in a temporary
+folder, updates the backend and puts the pages online. Your folder, your Git branch
+and your unsaved changes stay as they are.
+
+**Then correct the block in your folder and run `pnpm site:prod`.** That command
+puts the code of your folder online again. Without a correction, the mistake comes
+back too. A rollback is also a version with a number, and its last line gives the
+command that returns to the newer code.
+
+After a rollback or a restore, `pnpm site:rollback` asks for a number. It names the
+version further back and the newer one. It also asks when it is not known whether
+the last version is online, for example after a lost connection. It then names the
+last confirmed version. After a page build that failed, nothing was sent: the
+command proposes the earlier version by itself.
+
+The command stops, and the live site stays as it is, when the earlier code does not
+fit today's content:
+
+- A page uses a block or a choice that the earlier code does not have, or a field
+  has another type there. The message names the page.
+- Your own data does not fit, for example bookings with a new field. The message
+  names the table.
+- The pages of the earlier code do not build. This also happens when they read a
+  backend function that your newer code no longer has.
+
+Then correct your newest code and run `pnpm site:prod`, or go back to another
+version.
+
+When the connection is lost during the update, the message says that it is not known
+which version is online. Run the command of the message again: it finishes the work.
 
 ## What happens when you put your site online
 
@@ -87,11 +144,11 @@ behavior. Public pages keep static rendering and refresh through ISR (normally 3
 seconds); paths missing at build time can render when first requested.
 
 If the backend was updated but its pages did not go online, **correct the problem
-and run `pnpm site:prod` again**. Or go back to the code of the earlier version
-that the message names: run the `git checkout` command of the message, then
-`pnpm site:prod`. After that, `git switch -` brings your newest code back to your
-folder. A data restore also undoes content changes and visitor messages; use it
-only when that is what you intend.
+and run `pnpm site:prod` again**. Or go back to an earlier version: the message names
+its number for `pnpm site:rollback`. When the connection is lost during the
+update, the message says that it is not known which version is online: run
+`pnpm site:prod` again. A data restore also undoes content changes and visitor
+messages; use it only when that is what you intend.
 
 ## Deleted and archived blocks
 
@@ -153,18 +210,22 @@ After saving a backup the command prints its path and size, never its contents.
 **Backups hold visitor messages and password hashes. Keep them private.** Do not
 commit them or attach them to a support report.
 
-The default is to keep the 10 newest backups. To change that, put this setting in
-`formulacms.versions.json` at your site's root and commit it:
+The default is to keep the 10 newest backups. `pnpm site:prod` deletes older ones
+that the list names, but never the backup of the last version that went online,
+nor the one that `pnpm site:restore` takes when you give no number, nor the newest
+backup that `pnpm site:restore` saved. So up to three more of these can stay.
+To change the number, put this setting in `formulacms.versions.json` at your
+site's root and commit it:
 
 ```json
 { "keepBackups": 10 }
 ```
 
-Use a positive whole number. Backups needed by the current restore are protected,
-so there can temporarily be more than this number. A version stays in the list
-when its backup is removed, but it cannot be restored without its backup. These
-files live on this machine, not in Git or on Vercel. Keep a private copy elsewhere
-if you need recovery after losing the machine.
+Use a positive whole number. Backups needed by the current restore are
+protected, so there can temporarily be more than this number. A version stays in
+the list when its backup is removed, but it cannot be restored without its
+backup. These files live on this machine, not in Git or on Vercel. Keep a private
+copy elsewhere if you need recovery after losing the machine.
 
 ## Restore code and data
 
@@ -267,7 +328,8 @@ has. Convex runs imports one after the other, so a repeated import also waits fo
 the interrupted one. Once the data and code are back, a retry only rebuilds the
 pages, checks them and opens the site, unless the pages trigger the one-time undo
 described above. Once the site has started to open, a retry never replaces data.
-While it is present, `pnpm site:prod` and restore with a number refuse to start.
+While it is present, `pnpm site:prod`, `pnpm site:rollback` and restore with a
+number refuse to start.
 
 ## Supported limits
 

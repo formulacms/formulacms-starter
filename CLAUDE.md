@@ -46,6 +46,11 @@ Supported customer-application customization includes:
 - integrations and site-specific business behavior; and
 - the tests, migrations, and supporting documentation for those changes.
 
+When the owner wants another name for a field, change only its label in
+`fieldLabels` of the block and keep the name in the code. Never replace the
+field: that takes its words off every page. See "Change the fields of a block"
+in `docs/starter/site-folder.md`.
+
 During ordinary site work, do not modify or bypass these protected surfaces.
 Fresh Community has one durable installation owner with one fixed
 code-defined `admin` role. Ownership and role identity are distinct.

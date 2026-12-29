@@ -278,6 +278,8 @@ test.each(scenarios)(
     expect(controls.queryByRole("tablist")).toBe(
       multilingual ? controls.getByRole("tablist") : null
     )
+    // Presence | languages | actions: without a language switch there is one line.
+    expect(toolbar.querySelectorAll(":scope > .w-px")).toHaveLength(multilingual ? 2 : 1)
     if (multilingual) {
       // The language switch keeps its width; a control that does not fit beside
       // it (Translate) wraps below it instead of covering a language tab.

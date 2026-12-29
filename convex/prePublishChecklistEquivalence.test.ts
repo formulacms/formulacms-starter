@@ -369,8 +369,7 @@ test("Publish has no independent block required-field decision", () => {
   expect(end).toBeGreaterThan(start)
   const walker = source.slice(start, end)
   expect(source).not.toContain("requiredBlockFieldGaps")
-  expect(source).toMatch(/import\s*\{\s*blockFieldGaps,\s*fieldPath,\s*isOptionalField\s*\}\s*from\s*["']\.\.\/blocks\/requiredFields["']/)
-  expect(walker).toContain("blockFieldGaps(def, readBlock(block))")
+  expect(walker).toContain("blockFieldGaps(def, readBlock(block), { warnOptional: true })")
   expect(walker).not.toMatch(/isOptionalField\(|isPrimitiveValueEmpty\(|isRichTextEmpty\(|const required\b/)
   expect(source).not.toContain("function isOptionalField(")
   // Whole-file counts: a renamed second walker cannot hide outside the anchors.

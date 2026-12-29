@@ -35,6 +35,7 @@ import { flattenBlockContent } from "@/lib/blocks/flatten-content"
 import { drawParts } from "@/lib/blocks/open-parts"
 import type { TweakTargetMetadata } from "./tweak-target"
 import type { SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
+import { LinkCovers } from "@/components/admin/link-covers"
 import { BlockTargetLayer } from "./block-target-layer"
 import { SimSizeReporter } from "./sim-size-reporter"
 import {
@@ -478,6 +479,7 @@ export function SimSampleFrame({
         html[data-sim-mode="preview"] [data-public-simulator] button * { cursor: pointer; }
       `}</style>
       <style data-sim-typography="">{simulatorTypographyStyles(typography)}</style>
+      {mode === "edit" && <LinkCovers />}
       <SiteFonts>
         <PublicSurface data-public-simulator="" data-block-preview-root="">
           <BlockList

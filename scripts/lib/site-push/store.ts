@@ -19,6 +19,8 @@ export type PushRecord = {
   backupPath: string
   deploymentUrl: string | null
   steps: Record<string, StepResult>
+  /** Made by `pnpm site:rollback`: the number of the version whose code went online again. */
+  rollbackOf?: number
 }
 
 /** Local time of this computer: "Fri 14:10", with the day after six days and with the year when it is another one. */
@@ -208,7 +210,9 @@ export class PushStore {
     }
   }
 
-  async retainBackups(keep: number, protectedPaths: readonly string[] = []): Promise<void> {
+  /** Deletes the older backups. Beside `protectedPaths` it never deletes one that
+   * the owner can still need, nor one that the list of versions does not name. */
+  async retainBackups(keep: number, protectedPaths: readonly (string | undefined)[] = []): Promise<void> {
     parseKeepBackups({ keepBackups: keep })
     const files = []
     for (const name of await readdir(this.backupsPath)) {
@@ -217,9 +221,19 @@ export class PushStore {
       await privateFile(path)
       files.push({ path, time: (await lstat(path)).mtimeMs })
     }
+    const records = await this.readRecords().catch(() => [])
+    const needed = [
+      // The last version whose pages went online.
+      records.findLast((record) => record.kind !== "backup" && record.steps.pages === "passed"),
+      // The version that site:restore takes without a number: its pages can have failed.
+      records.findLast((record) => record.kind === "push" && record.steps.backend === "passed"),
+      // The site as it was before the last restore changed it.
+      records.findLast((record) => record.kind === "backup"),
+    ].map((record) => record?.backupPath)
+    const named = new Set(records.map((record) => record.backupPath))
     files.sort((a, b) => b.time - a.time || b.path.localeCompare(a.path))
     for (const file of files.slice(keep)) {
-      if (!protectedPaths.includes(file.path)) await unlink(file.path)
+      if (named.has(file.path) && ![...protectedPaths, ...needed].includes(file.path)) await unlink(file.path)
     }
   }
 }
